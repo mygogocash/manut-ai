@@ -29,7 +29,7 @@ export const th: ReceiptStrings = {
   signInBody: "ใบเสร็จไม่เปิดเป็นสาธารณะ",
   signIn: "เข้าสู่ระบบ",
   subscriptionLine: "การสมัครใช้ Manut AI",
-  fromLine: (business) => `จาก ${business}`,
+  billedToLine: (business) => `ลูกค้า: ${business}`,
   referenceLine: (reference) => `เลขอ้างอิง ${reference}`,
   notFoundTitle: "เปิดใบเสร็จนี้ไม่ได้",
   notFoundBody: "อาจไม่มีใบเสร็จนี้ หรือเป็นของเวิร์กสเปซที่คุณไม่ได้เป็นเจ้าของ เข้าสู่ระบบในฐานะเจ้าของเวิร์กสเปซนั้นเพื่อดู",

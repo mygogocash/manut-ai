@@ -46,7 +46,7 @@ describe("History's jobs", () => {
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     expect(days.map((d) => d.label)).toEqual(["Today", "Yesterday"]);
     expect(days[0].rows.map((r) => r.title)).toEqual(["Replies about project dates", "Captions for the portfolio page", "Replies about overdue invoices", "Deposit reminder to Kla", "Daily invoice summary"]);
-    expect(days[1].rows.map((r) => r.title)).toEqual(["Spring launch teaser post", "Project-status replies to 5 clients", "Thank-you notes to 3 clients"]);
+    expect(days[1].rows.map((r) => r.title)).toEqual(["Spring launch teaser post", "Project-status replies to 5 clients", "A price list", "Thank-you notes to 3 clients"]);
     expect(days[0].rows.map((r) => [r.who, r.time, r.kind])).toEqual([
       ["Nam", "09:51", "job"],
       ["Pim", "09:40", "job"],
@@ -56,7 +56,9 @@ describe("History's jobs", () => {
     ]);
     // a job that failed is red, and one partly done amber (item 237o's staged jobs)
     expect(days[0].rows[3].tag).toMatchObject({ cls: "tag err" });
-    expect(days[1].rows[2].tag).toMatchObject({ cls: "tag warn" });
+    expect(days[1].rows[3].tag).toMatchObject({ cls: "tag warn" });
+    // Ton's price list (item 237q3) drafted only and kept privately: green
+    expect(days[1].rows[2].tag).toMatchObject({ cls: "tag ok" });
     // the tag is the stage's: working blue, checked green, a proposal amber
     expect(days[0].rows[0].tag).toMatchObject({ cls: "tag run" });
     expect(days[0].rows[2].tag).toMatchObject({ cls: "tag ok" });
@@ -104,7 +106,7 @@ describe("History's jobs", () => {
     const { store, jobs } = await demo();
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     const html = renderToString(<HistoryView days={days} query="" hasThreads onQuery={noop} onActivity={noop} />);
-    expect(count(html, 'data-testid="history-row"')).toBe(8);
+    expect(count(html, 'data-testid="history-row"')).toBe(9);
     // the same chip on every row says nothing (item 307)
     expect(count(html, '<span class="tag">Job</span>')).toBe(0);
     // beside a chat the kind tells them apart, so the Job tag comes back

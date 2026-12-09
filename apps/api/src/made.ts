@@ -8,8 +8,8 @@
 ///   exactly `{ id, name }`, `/removal/decision` with `{ approval, seenRevision, approve }`, `/remove` with `{ id, approval }`)
 ///   ask, decide and consume an exact approval-core approval, as an artifact link's removal does. Each is the owner's alone: a
 ///   helper sees and does not change (item 237q's rule), and is told 403 `owner_only`.
-/// - `keepMade` is the producer's way in: a member's job that makes a page or a sheet keeps it here once per attempt. No job does
-///   yet (made-store.ts says why).
+/// - `keepMade` is the producer's way in: a member's job that makes a page or a sheet keeps it here once per attempt, through
+///   its port (job-flow.ts `keepMade`). Pim's page and Ton's price list do (item 237q3, workers.ts).
 ///
 /// Nothing here logs, so no name or word of an item can reach a log from here.
 

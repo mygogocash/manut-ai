@@ -20,15 +20,29 @@ export function PaneEdge({ width, onDrag, scope }: { width: number | null; onDra
   const setWidth = (w: number | null, at = scope) => (at ? setPaneWidthIn(at, w) : setPaneWidth(w));
   const edge = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState(width ?? 380);
+  // The pane this edge announces. A switch to another lane replaces the pane (it is keyed by the lane) but keeps this edge, so after
+  // each draw the edge looks again and, when the pane is another element, watches that one instead: `aria-valuenow` then follows the
+  // pane on screen, the keyboard's steps included (CodeRabbit on #830).
+  const watched = useRef<{ pane: HTMLElement; observer: ResizeObserver } | null>(null);
   useEffect(() => {
-    const pane = edge.current?.parentElement?.querySelector<HTMLElement>(".lpane");
+    const pane = edge.current?.parentElement?.querySelector<HTMLElement>(".lpane") ?? null;
+    if (watched.current?.pane === pane) return;
+    watched.current?.observer.disconnect();
+    watched.current = null;
     if (!pane) return;
     const read = () => setMeasured(Math.round(pane.getBoundingClientRect().width));
     read();
     const observer = new ResizeObserver(read);
     observer.observe(pane);
-    return () => observer.disconnect();
-  }, []);
+    watched.current = { pane, observer };
+  });
+  useEffect(
+    () => () => {
+      watched.current?.observer.disconnect();
+      watched.current = null;
+    },
+    [],
+  );
   // A drag writes to the project it began in, even if another lane is shown by the time it ends (rule 4).
   const start = useRef<{ x: number; width: number; scope?: SizeScope } | null>(null);
   const latest = useRef<number | null>(null);

@@ -22,6 +22,7 @@ import { Avatar, ModelIcon, SourceIcon } from "../ui";
 import { runtimeKind } from "../runtime";
 import { shownId } from "../ui/face";
 import { Modes, Toggle } from "./window/controls";
+import { doneOrFail } from "./window/save";
 import { SoundsRows } from "./SoundsRows";
 import { NotifyStatus } from "./NotifyStatus";
 import { reasoningLabel } from "../chat/model/levels";
@@ -832,7 +833,7 @@ function GeneralPage() {
           <Modes
             label={t("lang.title")}
             value={s.ui.lang}
-            onChange={(v) => s.setLanguage(v as Lang)}
+            onChange={(v) => doneOrFail(s.setLanguage(v as Lang))}
             options={LANGS.map((l) => ({ value: l, label: LANG_NAMES[l] }))}
             testId="language"
           />

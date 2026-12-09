@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatMoney, formatSignedMoney, splitVat } from "@manut/format";
 import { useApiSetup } from "../api";
 import { formatClock, formatIsoDate, formatShortDate } from "../format";
@@ -6,6 +6,7 @@ import { ActionButton, ActionLink, LinkActions, LinkCard, LinkPage, LinkSkeleton
 import { signInThenReturn } from "../router";
 import { linkLocale } from "../ui/locale";
 import { loadDemoReceipt, type ReceiptOutcome, type ReceiptView } from "./demo";
+import { onSessionEnded } from "../app/sessionSignal";
 import { loadLiveReceipt } from "./live";
 import { receiptStrings, type ReceiptStrings } from "./strings";
 
@@ -31,23 +32,39 @@ export function ReceiptPage({ token }: { token: string }) {
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
   const [attempt, setAttempt] = useState(0);
   const [noFile, setNoFile] = useState(false);
+  // Counts the sign-ins another tab has ended while this page was open. A read begun under an earlier count is dropped.
+  const sessionGen = useRef(0);
 
   useEffect(() => {
     let cancelled = false;
+    const gen = sessionGen.current;
+    const current = () => !cancelled && gen === sessionGen.current;
     setPhase({ name: "loading" });
     setNoFile(false);
     (mode === "fake" ? loadDemoReceipt(token) : loadLiveReceipt(api, token)).then(
       (outcome) => {
-        if (!cancelled) setPhase({ name: "ready", outcome });
+        if (current()) setPhase({ name: "ready", outcome });
       },
       () => {
-        if (!cancelled) setPhase({ name: "error" });
+        if (current()) setPhase({ name: "error" });
       },
     );
     return () => {
       cancelled = true;
     };
   }, [api, mode, token, attempt]);
+
+  // A receipt is private to the owner's session. When another tab of this browser ends it (owner app, sessionSignal.ts), the
+  // card goes at once, with any read still out, and the page asks for a sign-in, which comes back here (CodeRabbit on #867).
+  useEffect(
+    () =>
+      onSessionEnded(() => {
+        sessionGen.current += 1;
+        setNoFile(false);
+        setPhase({ name: "ready", outcome: { kind: "signIn" } });
+      }),
+    [],
+  );
 
   let title = s.title;
   let card;
@@ -155,7 +172,7 @@ function ReceiptCard({
       <p className="hint">{note}</p>
       {receipt.live && (
         <>
-          <p className="hint">{s.fromLine(receipt.live.business)}</p>
+          <p className="hint">{s.billedToLine(receipt.live.business)}</p>
           <p className="hint">{s.referenceLine(receipt.live.reference)}</p>
         </>
       )}

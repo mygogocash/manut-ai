@@ -81,7 +81,8 @@ test("sits under Kit's panel on the Lanes tab; the terminals are a tab of their 
   await expect(page.getByTestId("side-sessions")).toHaveCount(0);
   await codeTab(page, "terminals");
   await expect(page.getByTestId("side-sessions")).toBeVisible();
-  await expect(page.getByTestId("running-panel")).toHaveCount(0);
+  // the Lanes tab's body, with this panel under Kit's, stays mounted behind the Terminals tab, out of sight (DevTabs.tsx `keep`)
+  await expect(page.getByTestId("running-panel")).toBeHidden();
 });
 
 test("shows CPU and memory for the app, terminal, lane, preview and command in the existing panel", async ({ page }, info) => {

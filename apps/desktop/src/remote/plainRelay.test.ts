@@ -76,6 +76,14 @@ describe("the plain sentence a phone is sent", () => {
     expect(sent(ask({ title: "Delete `old.ts`", command: "", tool: tool({ kind: "delete" }) })).plain).toEqual({ says: "deleteAny", files: ["Delete `old.ts`"] });
   });
 
+  it("keeps a command step's descriptive title under the sentence, since the phone has no Details, and omits a generic one (CodeRabbit on #858)", () => {
+    // the title names a file the command does not
+    expect(sent(ask({ title: "Delete old.ts", command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })).plain).toEqual({ says: "run", files: ["Delete old.ts"] });
+    expect(sent(ask({ title: "Run this command?", command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })).plain).toEqual({ says: "run" });
+    // masked as every title is
+    expect(JSON.stringify(sent(ask({ title: `Delete ${TOKEN}.ts`, command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })))).not.toContain(TOKEN);
+  });
+
   it("sends no sentence where the card keeps the title: a plan, a request in its own words, a computer use card", () => {
     expect(sent(ask({ plan: "1. test" })).plain).toBeUndefined();
     expect(sent(ask({ title: "Add a row to Books?", command: "" })).plain).toBeUndefined();

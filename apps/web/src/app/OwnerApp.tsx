@@ -19,6 +19,7 @@ import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, typ
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { OneChat } from "./OneChat";
+import { announceSessionEnded } from "./sessionSignal";
 import { appRefOf, isAppChatPath } from "../open/chatLink";
 import { returnPathOf, usePathname } from "../router";
 
@@ -334,6 +335,8 @@ export function OwnerApp({ cloud: transport }: {
     setBusy(null);
     flow.reset(reasonNote);
     setPhase({ name: "signIn" });
+    // A receipt open in another tab reads under this same session, so it hears that the session ended and stops showing it.
+    announceSessionEnded();
   }
 
   /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded

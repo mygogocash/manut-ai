@@ -797,7 +797,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const askPause = () => (state.kind === "unavailable" ? dispatch({ type: "failed", message: state.message }) : dispatch({ type: "ask" }));
   const askRef = useRef(askPause);
   askRef.current = askPause;
-  const pausePlace = useMemo(() => (offersPause ? { ask: () => askRef.current() } : null), [offersPause]);
+  // The question lives in the grid: from a member's page the palette's Pause goes back to the grid first, so it is seen (CodeRabbit on #849)
+  const pausePlace = useMemo(() => (offersPause ? { ask: () => (setViewing(null), askRef.current()) } : null), [offersPause]);
   usePlace("pause", pausePlace);
   // Picks a currently laid-out element so narrow-viewport focus recovery lands on the visible overflow trigger when desktop buttons are hidden.
   const visibleEl = (selector: string): HTMLElement | null => {
@@ -845,7 +846,11 @@ function ShopTeam({ shop }: { shop: string | null }) {
     if (!addDraft || helped || state.kind !== "ready") return;
     if (addDraft.shop !== shop) return;
     s.clearAddMemberDraft();
-    if (offer.why) return;
+    if (offer.why) {
+      // the grid says why adding is not offered; a member's page does not, so the page goes back to the grid to show it
+      setViewing(null);
+      return;
+    }
     const wanted = addDraft.template && offer.roles.some((r) => r.name === addDraft.template) ? addDraft.template : null;
     // Focus the visible team Add trigger (or phone overflow menu button) before opening so `useDialogFocus` returns focus cleanly on Escape/Close.
     const opener =
