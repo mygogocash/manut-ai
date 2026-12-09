@@ -12,6 +12,8 @@ import { bindLaneOwner, POLL_MS, type LaneAccess } from "./laneOwner";
 import type { Intent, Receipt, Result } from "./protocol";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
+import { createWindowDraft } from "./windowDraft";
+import { MASK } from "../lib/secrets";
 
 type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; choice?: string };
 
@@ -25,6 +27,8 @@ interface Options {
   sendResult?: () => Promise<boolean>;
   interruptResult?: boolean;
   settle?: () => Promise<"accepted" | "elsewhere">;
+  /** What the window passes besides (item 221d): the core it sends and stops through while `away`, and where it keeps its words. */
+  extra?: Pick<Parameters<typeof createLaneActions>[0], "core" | "away" | "kept">;
 }
 
 let shell: FakeShell;
@@ -64,7 +68,7 @@ afterEach(() => {
 });
 
 /** Main's side of the lane, with every effect noted, and the window's side over it. */
-async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => WindowBridge = (b) => b) {
+async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => WindowBridge = (b) => b, extra?: Options["extra"]) {
   // each rig is a shell of its own, so a test may make two
   shell = new FakeShell(assignedTo(lane("lane-1")));
   draftOf = options.draft ?? "";
@@ -110,7 +114,7 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
   await client.connect();
   await flush();
   const view = client.getSnapshot().snapshot!.view;
-  const actions = createLaneActions({ client, bridge, draft: view.kind === "lane" ? view.draft : "" });
+  const actions = createLaneActions({ client, bridge, draft: view.kind === "lane" ? view.draft : "", ...(extra ?? options.extra) });
   return { client, bridge, actions };
 }
 const types = (actions: LaneActions, text: string) => actions.type(text);
@@ -620,5 +624,141 @@ describe("every action is one operation of its own", () => {
     expect(effects).toEqual([]);
     const fake: Result<Receipt> = { ok: false, reason: "not_available" };
     expect(fake.ok).toBe(false);
+  });
+});
+
+describe("while main is away, Send and Stop go through the core, and the words are kept (item 221d)", () => {
+  type Sent = Awaited<ReturnType<CoreActs["send"]>>;
+  type Stopped = Awaited<ReturnType<CoreActs["stopTurn"]>>;
+  type CoreActs = NonNullable<Parameters<typeof createLaneActions>[0]["core"]>;
+  /** A core the window sends and stops through, each answer given by the test. */
+  const core = (send: () => Promise<Sent> = async () => "sent", stop: () => Promise<Stopped> = async () => "stopped") => {
+    const sent: string[] = [];
+    let stops = 0;
+    const acts: CoreActs = {
+      send: (text) => (sent.push(text), send()),
+      stopTurn: () => ((stops += 1), stop()),
+    };
+    return { acts, sent, stops: () => stops };
+  };
+  /** Local storage for the kept words, as a map. */
+  const memory = () => {
+    const m = new Map<string, string>();
+    return { m, storage: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } };
+  };
+
+  it("sends through the core once, never asks main, and clears the box", async () => {
+    let away = true;
+    const c = core();
+    const { actions } = await rig({}, undefined, { core: c.acts, away: () => away });
+    types(actions, "fix the totals");
+    expect((await drive(actions.send())).kind).toBe("done");
+    expect(c.sent).toEqual(["fix the totals"]);
+    expect(effects.filter((e) => e.op === "send")).toEqual([]);
+    expect(actions.getState()).toMatchObject({ text: "", sending: false, note: null });
+    // main back: the next send is main's, as before
+    away = false;
+    types(actions, "and this");
+    expect((await drive(actions.send())).kind).toBe("done");
+    expect(c.sent).toEqual(["fix the totals"]);
+    expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "and this" }]);
+  });
+
+  it("sends a doubled press once", async () => {
+    let release!: (s: Sent) => void;
+    const c = core(() => new Promise<Sent>((done) => (release = done)));
+    const { actions } = await rig({}, undefined, { core: c.acts, away: () => true });
+    types(actions, "once only");
+    const first = actions.send();
+    expect((await actions.send()).kind).toBe("unavailable");
+    release("sent");
+    expect((await first).kind).toBe("done");
+    expect(c.sent).toEqual(["once only"]);
+  });
+
+  it.each([
+    ["busy", "busy"],
+    ["not_sent", "not_sent"],
+    ["unavailable", "not_sent"],
+  ] as const)("keeps the words when the core says %s, and says %s", async (answer, note) => {
+    const c = core(async () => answer);
+    const { actions } = await rig({}, undefined, { core: c.acts, away: () => true });
+    types(actions, "keep these");
+    await drive(actions.send());
+    expect(actions.getState()).toMatchObject({ text: "keep these", sending: false, note });
+  });
+
+  it("says a send whose answer was lost could not be confirmed, and never sends it again by itself", async () => {
+    const c = core(async () => "unconfirmed");
+    const { actions } = await rig({}, undefined, { core: c.acts, away: () => true });
+    types(actions, "maybe sent");
+    expect((await drive(actions.send())).kind).toBe("unknown");
+    expect(actions.getState()).toMatchObject({ text: "maybe sent", note: "unconfirmed" });
+    await flush(60_000);
+    expect(c.sent).toEqual(["maybe sent"]);
+  });
+
+  it("changes nothing when the answer comes after the window went", async () => {
+    let release!: (s: Sent) => void;
+    const c = core(() => new Promise<Sent>((done) => (release = done)));
+    const { actions } = await rig({}, undefined, { core: c.acts, away: () => true });
+    types(actions, "late");
+    const going = actions.send();
+    const before = actions.getState();
+    actions.dispose();
+    release("sent");
+    await going;
+    expect(actions.getState()).toBe(before);
+  });
+
+  it.each([
+    ["stopped", null],
+    ["nothing_to_stop", "nothing_to_stop"],
+    ["not_stopped", "not_stopped"],
+    ["unavailable", "not_stopped"],
+    ["unconfirmed", "stop_unconfirmed"],
+  ] as const)("stops through the core: %s is said as %s, and main is asked nothing", async (answer, note) => {
+    const c = core(undefined, async () => answer);
+    const { actions } = await rig({}, undefined, { core: c.acts, away: () => true });
+    await drive(actions.stop());
+    expect(c.stops()).toBe(1);
+    expect(effects.filter((e) => e.op === "interrupt")).toEqual([]);
+    expect(actions.getState()).toMatchObject({ stopping: false, note });
+  });
+
+  it("keeps the words main cannot take, starts again with them after a reload, and clears them once main holds them", async () => {
+    const { m, storage } = memory();
+    const kept = createWindowDraft(1, "lane-1", storage);
+    const { actions } = await rig({ draft: "older" }, undefined, { core: core().acts, away: () => true, kept });
+    // main does not answer: the draft cannot reach it, and the words are kept here at once
+    shell.failNext.set("enqueue", 1_000);
+    types(actions, "typed while main reloads");
+    expect(kept.read()).toBe("typed while main reloads");
+    await flush(DRAFT_MS + 4_000);
+    // the words are kept, so the box does not say they were not saved
+    expect(actions.getState().note).toBe(null);
+    actions.dispose();
+    // the window loads again: main still holds its older draft, and the box starts with the newer words, then passes them on
+    shell.failNext.clear();
+    const bridge = shell.bridgeFor("secondary");
+    const client = createViewClient(shell.assigned, bridge);
+    await client.connect();
+    await flush();
+    const again = createLaneActions({ client, bridge, draft: "older", kept });
+    expect(again.getState().text).toBe("typed while main reloads");
+    await drive(new Promise((done) => setTimeout(done, DRAFT_MS + 2_000)));
+    expect(draftOf).toBe("typed while main reloads");
+    expect(kept.read()).toBe(null);
+    expect([...m.values()]).toEqual(["{}"]);
+    again.dispose();
+  });
+
+  it("never takes kept words over a draft that carries the mask, nor keeps any while it does", async () => {
+    const { storage } = memory();
+    const kept = createWindowDraft(1, "lane-1", storage);
+    kept.write("kept words");
+    const { actions } = await rig({ draft: `token ${MASK}` }, undefined, { kept });
+    expect(actions.getState()).toMatchObject({ text: `token ${MASK}`, locked: true });
+    expect(kept.read()).toBe("kept words");
   });
 });

@@ -51,10 +51,21 @@ const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_ROUTINES = 50;
 /// Runs kept per routine. The list shows the newest; the audit log keeps every run's outcome for longer.
 const RUNS_KEPT = 30;
-/// Press records kept per routine, the newest by instant. A retry arrives within seconds or minutes of its press, so 200 is
-/// far beyond any real retry, and it keeps the records bounded. A press older than that is refused `already_pressed` when
-/// its run is no longer in the list, never started again.
-const PRESSES_KEPT = 200;
+/// How long a press of Run it again may be answered, measured from the `pressedAt` its client sent with it. A press older
+/// than this is refused `press_expired` before anything else is read, and its record is kept at least this long, so every
+/// press inside its time is either the same press (answered from its record) or a new one, and none starts a job twice
+/// (docs/decisions/crpress-press-expiry.md). The page keeps a press id only while it is open and retries only on the
+/// person's press, so an hour is far beyond any real retry.
+// @public The press contract tests read this declaration by name.
+export const PRESS_TTL_MS = 60 * 60 * 1000;
+/// How far ahead of this server's clock a press's `pressedAt` may be. A device whose clock runs fast by more than this is
+/// refused `press_clock`: its press would otherwise outlive its record by the difference.
+export const PRESS_SKEW_MS = 5 * 60 * 1000;
+/// Press records inside their time kept per routine. A record leaves only once its press has expired, so at the cap a new
+/// press is refused `too_many_presses` (429) rather than pushing out a record whose press could still be retried. Only a
+/// press that wrote a run keeps a record, and a running run holds the next press, so the cap is met only by more than 200
+/// started runs of one routine within `PRESS_TTL_MS + PRESS_SKEW_MS`, one every 19 seconds for an hour and five minutes.
+export const PRESSES_KEPT = 200;
 /// How long a run may stay `running` and still hold the owner's next press. A job ends within one Worker request, so a run
 /// still `running` after this long lost its finish write (the shop's object could not be reached after the job ended): its
 /// outcome is unknown, not "still working", and refusing every later press for ever would be saying more than is known.
@@ -198,7 +209,7 @@ const keys = {
   allRuns: (tenant: string) => `routine-run:${enc(tenant)}:`,
   runs: (tenant: string, routineId: string) => `routine-run:${enc(tenant)}:${routineId}:`,
   /// The record of an owner's press, kept apart from the routine's 30 kept runs so a retried press still finds its run after
-  /// 30 newer runs have pushed that run out of the list.
+  /// 30 newer runs have pushed that run out of the list. Each is kept until its press has expired (`PRESS_TTL_MS`).
   presses: (tenant: string, routineId: string) => `routine-press:${enc(tenant)}:${routineId}:`,
   press: (tenant: string, routineId: string, press: string) => `routine-press:${enc(tenant)}:${routineId}:${press}`,
   allPresses: (tenant: string) => `routine-press:${enc(tenant)}:`,
@@ -430,12 +441,27 @@ function pruneRuns(kv: SyncKvStorage, tenant: string, routineId: string): void {
   for (const key of all.slice(0, Math.max(0, all.length - RUNS_KEPT))) kv.delete(key);
 }
 
-/// Deletes a routine's press records beyond the newest `PRESSES_KEPT` by instant.
-function prunePresses(kv: SyncKvStorage, tenant: string, routineId: string): void {
-  const all = [...kv.list<{ instant: number }>({ prefix: keys.presses(tenant, routineId) })];
-  if (all.length <= PRESSES_KEPT) return;
-  all.sort((a, b) => a[1].instant - b[1].instant);
-  for (const [key] of all.slice(0, all.length - PRESSES_KEPT)) kv.delete(key);
+/// The record of one owner's press: the instant of the run it wrote, and the `pressedAt` its client sent, which binds the
+/// time to the id. A record kept from before presses carried a time has no `pressedAt`.
+type PressRecord = { instant: number; pressedAt?: number };
+
+/// Whether a press record's press can no longer be answered at `nowMs`. A record kept from before presses carried a time is
+/// timed from the run it wrote, which was the server's own clock at the press.
+function pressExpired(record: PressRecord, nowMs: number): boolean {
+  return nowMs - (record.pressedAt ?? record.instant) > PRESS_TTL_MS;
+}
+
+/// Deletes a routine's press records whose press has expired, and answers how many are still inside their time. A record
+/// inside its time is never deleted here, so a retry of its press always finds it. The list is bounded: the claim refuses a
+/// new press once `PRESSES_KEPT` are inside their time, and the ones past it are deleted on this same read.
+function prunePresses(kv: SyncKvStorage, tenant: string, routineId: string, nowMs: number): number {
+  let live = 0;
+  // Read whole before any delete, so the deletes never change the list being walked.
+  for (const [key, record] of [...kv.list<PressRecord>({ prefix: keys.presses(tenant, routineId) })]) {
+    if (pressExpired(record, nowMs)) kv.delete(key);
+    else live += 1;
+  }
+  return live;
 }
 
 /// The routine and its runs go, with the audit entry, inside the caller's transaction. Its clock goes after, from the
@@ -798,15 +824,26 @@ const WRITES: Readonly<Record<string, Write>> = {
   /// `{ routineId, instant, late, gate, nowMs }`: a clock's claim on the run meant for `instant`. `gate` is the code
   /// of the switch or consent that refused the run, or null. See the module note for what each answer means.
   ///
-  /// With `press` (the owner's Run it again, item 237t, never a clock's), the claim is the owner's: the same press sent
-  /// again answers the run it started (`recorded`), a routine whose last run is still `running` is refused `running`, and
-  /// a run that would not start is refused with its reason and nothing written, so a refused press changes nothing.
+  /// With `press` and its `pressedAt` (the owner's Run it again, item 237t, never a clock's), the claim is the owner's: a
+  /// press older than `PRESS_TTL_MS` is refused `press_expired` and one dated more than `PRESS_SKEW_MS` ahead `press_clock`,
+  /// before anything else; the same press sent again answers the run it started (`recorded`), or `already_pressed` once that
+  /// run has left the kept list; the same id with another time is refused `press_mismatch`; a routine whose last run is
+  /// still `running` is refused `running`; a run that would not start is refused with its reason; and a new press past
+  /// `PRESSES_KEPT` records inside their time is refused `too_many_presses`. A refused press writes no run.
   "POST /routines/claim": (kv, tenant, body) => {
-    const { routineId, instant, late, gate, nowMs, press } = body;
+    const { routineId, instant, late, gate, nowMs, press, pressedAt } = body;
     if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(instant) || typeof late !== "boolean" ||
         !(gate === null || (typeof gate === "string" && CODE.test(gate))) || !isTime(nowMs) ||
-        !(press === undefined || (typeof press === "string" && PRESS_ID.test(press) && !late))) {
+        !(press === undefined || (typeof press === "string" && PRESS_ID.test(press) && !late)) ||
+        // A press comes with its time, and a time only with a press.
+        (press === undefined ? pressedAt !== undefined : !isTime(pressedAt))) {
       return refuse(400, "invalid_request");
+    }
+    // Refused before admission: an expired press cannot be told from a new one once its record has gone, so it is never
+    // taken as either. The clock check bounds how long a record must outlive its press (`PRESS_SKEW_MS`).
+    if (press !== undefined && isTime(pressedAt)) {
+      if (pressedAt - nowMs > PRESS_SKEW_MS) return refuse(409, "press_clock");
+      if (nowMs - pressedAt > PRESS_TTL_MS) return refuse(409, "press_expired");
     }
     const state = readState(kv, tenant);
     const routine = state.routines.find((candidate) => candidate.id === routineId);
@@ -814,10 +851,16 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (press !== undefined) {
       // The routine's kept runs, newest first: at most RUNS_KEPT, so this read is bounded.
       const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run);
+      const record = kv.get<PressRecord>(keys.press(tenant, routineId, press));
+      // The time is bound to the id: a retry is the same press only with the time it was first sent with, so a client
+      // cannot keep an old id alive by sending it again with a newer time.
+      if (record !== undefined && record.pressedAt !== pressedAt) return refuse(409, "press_mismatch");
       const same = runs.find((run) => run.press === press);
-      if (same) return ok({ outcome: "recorded", run: same } satisfies ClaimAnswer);
-      // A press whose run has left the 30 kept is still the same press: answering it with a new run would start the job twice.
-      if (kv.get(keys.press(tenant, routineId, press)) !== undefined) return refuse(409, "already_pressed");
+      if (record !== undefined && same) return ok({ outcome: "recorded", run: same } satisfies ClaimAnswer);
+      // A press whose run has left the 30 kept is still the same press: answering it with a new run would start the job
+      // twice. A kept run with this press but no record is from before presses carried a time, so its time cannot be
+      // checked, and it is refused the same way rather than answered as this press.
+      if (record !== undefined || same) return refuse(409, "already_pressed");
       // Any kept run still running holds the press, not only the newest: a clock claim that was skipped while the switch was
       // off can sit newer than a manual run that is still working, and would hide it.
       // A run that has been running longer than RUN_HOLDS_PRESS_MS lost its finish write and holds nothing.
@@ -837,6 +880,9 @@ const WRITES: Readonly<Record<string, Write>> = {
     const held = routine.paused ? "routine_paused" : heldFor(state.team, routine.member) ??
       (teamWaits(kv, tenant) ? NOT_COUNTED_IN : null);
     if (press !== undefined && (held || gate)) return refuse(409, (held ?? gate) as string);
+    // At the cap a new press is refused, never admitted by pushing out a record whose press could still be retried: that
+    // record's retry would then be taken as new and start the job twice. Only expired records are deleted on the way.
+    if (press !== undefined && prunePresses(kv, tenant, routineId, nowMs) >= PRESSES_KEPT) return refuse(429, "too_many_presses");
     const status: RunStatus = held ? "skipped" : late ? "missed" : gate ? "skipped" : "running";
     const reason = held ?? (late ? null : gate);
     const run: RoutineRun = { routineId, instant: iso(instant), status, ...(reason ? { reason } : {}),
@@ -846,9 +892,8 @@ const WRITES: Readonly<Record<string, Write>> = {
       .map(([, earlier]) => earlier).find((earlier) => earlier.status === "done" && Date.parse(earlier.instant) < instant);
     kv.put(key, run);
     pruneRuns(kv, tenant, routineId);
-    if (press !== undefined) {
-      kv.put(keys.press(tenant, routineId, press), { instant });
-      prunePresses(kv, tenant, routineId);
+    if (press !== undefined && isTime(pressedAt)) {
+      kv.put(keys.press(tenant, routineId, press), { instant, pressedAt } satisfies PressRecord);
     }
     if (status === "running") {
       return ok({ outcome: "claimed", run, routine, since: previous?.instant ?? null } satisfies ClaimAnswer);

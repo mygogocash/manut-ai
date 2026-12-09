@@ -345,10 +345,12 @@ function fence(kv: SyncKvStorage, tenant: string, attemptId: string): SyncAnswer
   const stoppedAt = Date.now();
   pruneFences(kv, tenant, stoppedAt);
   kv.put(keys.source(tenant, attemptId), { stoppedAt } satisfies Source);
-  kv.put(keys.fence(tenant, stoppedAt, attemptId), true);
-  // Over the cap the oldest goes, fence or not within its retention; the one just written is the newest, so it stays.
+  const written = keys.fence(tenant, stoppedAt, attemptId);
+  kv.put(written, true);
+  // Over the cap the oldest goes, fence or not within its retention, but never the one just written: with a clock that has not
+  // moved its key can sort first (same time, smaller attempt id), and dropping it would answer `fenced` for a fence that is gone.
   const held = [...kv.list({ prefix: keys.fences(tenant), limit: MAX_FENCES + 1 })].map(([key]) => key);
-  if (held.length > MAX_FENCES) dropFence(kv, tenant, held[0]!);
+  if (held.length > MAX_FENCES) dropFence(kv, tenant, held.find((key) => key !== written)!);
   return { status: 200, body: { fenced: true } };
 }
 

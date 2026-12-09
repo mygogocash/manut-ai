@@ -143,15 +143,20 @@ export type RunOutcome =
 /** Refusals that do not say whether the run started: the answer was lost on the way. */
 const LOST = new Set(["unavailable", "offline", "disconnected", "timeout", "unknown", "internal"]);
 
+/** One press of Run it again: its id, and the time it was made, which the API binds to the id and expires it by
+ *  (docs/decisions/crpress-press-expiry.md), so a retry sends both unchanged. */
+type Press = { id: string; at: number };
+
 /** The presses of Run it again, keyed by workspace and routine (rule 5). One press is on its way per routine at a time, so a double
- *  press starts one run; a press whose answer was lost keeps its id, so pressing again is the same press, which the runtime runs at
- *  most once (rule 3); an answer from a press the page dropped (a workspace switch) is not applied (rule 1). */
+ *  press starts one run; a press whose answer was lost keeps its id and its time, so pressing again is the same press, which the
+ *  runtime runs at most once (rule 3); an answer from a press the page dropped (a workspace switch) is not applied (rule 1). A press
+ *  the API refused as expired is a refusal like any other: its id is dropped and nothing is sent again by itself. */
 export class RunPresses {
   private busy = new Set<string>();
-  private kept = new Map<string, string>();
+  private kept = new Map<string, Press>();
   /** Moves on at each reset: a press from an older generation was for a page that is gone. */
   private generation = 0;
-  constructor(private readonly newId: () => string) {}
+  constructor(private readonly newId: () => string, private readonly now: () => number = Date.now) {}
 
   private static key(shop: string | null, routine: string): string {
     return JSON.stringify([shop, routine]);
@@ -171,13 +176,13 @@ export class RunPresses {
 
   /** Presses Run it again: `busy` while one is already on its way for this routine, `dropped` when the page reset before the
    *  answer, else how it went. */
-  async press(shop: string | null, routine: string, call: (press: string) => Promise<{ run: RoutineLastRun }>): Promise<RunOutcome | "busy" | "dropped"> {
+  async press(shop: string | null, routine: string, call: (press: string, pressedAt: number) => Promise<{ run: RoutineLastRun }>): Promise<RunOutcome | "busy" | "dropped"> {
     const key = RunPresses.key(shop, routine);
     if (this.busy.has(key)) return "busy";
-    const press = this.kept.get(key) ?? this.newId();
+    const press = this.kept.get(key) ?? { id: this.newId(), at: this.now() };
     const generation = this.generation;
     this.busy.add(key);
-    const answer = await answerOf(() => call(press));
+    const answer = await answerOf(() => call(press.id, press.at));
     // The reset already cleared this press's flag and kept ids, and a newer press of the same routine may hold the flag now.
     if (generation !== this.generation) return "dropped";
     this.busy.delete(key);

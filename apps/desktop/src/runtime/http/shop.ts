@@ -363,7 +363,8 @@ function decodeAttempts(v: Obj, events: unknown[], unreadable: unknown[]): ShopA
       tokens,
       model,
       skippedAt: secMs(a.skippedAt),
-      seq: claim?.seq ?? Number.MAX_SAFE_INTEGER,
+      // A claim the log no longer holds was compacted away, which drops the oldest first, so it is older than any kept.
+      seq: claim?.seq ?? -1,
     });
   }
   return attempts.sort((x, y) => x.seq - y.seq || (x.deadline ?? 0) - (y.deadline ?? 0)).map(({ seq: _seq, ...attempt }) => attempt);

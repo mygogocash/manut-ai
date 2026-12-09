@@ -292,7 +292,7 @@ describe("the lane while main is not answering", () => {
   const feedOf = (rows: ViewItem[], more: Partial<FeedState> = {}) => {
     let reads = 0;
     const state: FeedState = { status: "live", rows, cut: false, older: "none", asks: new Set(), answers: { answering: [], notes: {} }, ...more };
-    const feed: CoreFeed = { getSnapshot: () => (reads++, state), subscribe: () => () => {}, answer: async () => "unavailable", stop() {} };
+    const feed: CoreFeed = { getSnapshot: () => (reads++, state), subscribe: () => () => {}, answer: async () => "unavailable", send: async () => "unavailable", stopTurn: async () => "unavailable", stop() {} };
     return { feed, reads: () => reads };
   };
   const page = lanePage([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { kind: "text", itemId: "act-1", text: "Working" }]);
@@ -326,6 +326,18 @@ describe("the lane while main is not answering", () => {
     const li = markup.slice(at, markup.indexOf("</li>", at));
     return [...li.matchAll(/<button[^>]*data-testid="second-ask-(\w+)"[^>]*>/g)].map((m) => `${m[1]}${/ disabled=""/.test(m[0]) ? " off" : ""}`);
   };
+
+  // Item 221d: with the core to send and stop through, the box does not wait for main, and the banner says why it may still be used.
+  it("offers Stop while main is away when the window reads the core, and waits for main when it does not", () => {
+    const stop = (markup: string) => /<button[^>]*data-testid="second-stop"[^>]*>/.exec(markup)![0];
+    const { feed } = feedOf([{ kind: "text", itemId: "m1", text: "four" }]);
+    const withCore = drawWith(true, feed);
+    expect(stop(withCore)).not.toContain('disabled=""');
+    expect(withCore).toContain("The main window is reloading. You can still send and stop here, and what you type is kept.");
+    const without = renderToStaticMarkup(<SecondaryView model={modelOf({ kind: "ready", title: "Fix the cart", stale: true })} client={clientOf(page)} bridge={bridge} feed={null} />);
+    expect(stop(without)).toContain('disabled=""');
+    expect(without).toContain("Waiting for the main window. Sending is paused, and what you type is kept.");
+  });
 
   it("offers a card the core drew while main is away, and keeps main's own card waiting for main", () => {
     const withMainsAsk = lanePage([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { ...card("approval-old", 1), renderReceipt: "main-1" } as ViewItem]);

@@ -1045,7 +1045,7 @@ export function CustomizePage() {
     if (presses.current.running(shop, row.id)) return;
     setRunning((now) => [...now, row.id]);
     setRunNote(null);
-    const outcome = await presses.current.press(shop, row.id, (press) => s.routineRun(shop, row.id, press));
+    const outcome = await presses.current.press(shop, row.id, (press, pressedAt) => s.routineRun(shop, row.id, press, pressedAt));
     if (outcome === "busy" || outcome === "dropped" || viewingRef.current !== at) return;
     setRunning((now) => now.filter((id) => id !== row.id));
     if (outcome.kind === "ran") {
@@ -1082,7 +1082,7 @@ export function CustomizePage() {
     // it was on its way. The owner's own switch on the routine's card is unchanged.
     const turn = (nightTurn.current += 1);
     void checkOffer(getStore().actions, night.shop, night.routine).then((found) => {
-      if (nightTurn.current === turn && found.kind === "open") routineQuestion({ type: "nightAsk", routine: found.row.id });
+      if (nightTurn.current === turn && found.kind === "open") routineQuestion({ type: "nightOffer", routine: found.row.id });
     }, () => undefined);
     // `routineQuestion` and `s` are the page's own and the store's; the hint and the list are what this waits on.
     // oxlint-disable-next-line react-hooks/exhaustive-deps

@@ -265,12 +265,13 @@ impl AgentAsks {
     /// `deliver`. The same command id gets the same receipt and nothing more.
     #[cfg(test)]
     pub fn answer(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> Receipt {
-        self.answer_once(chat, a, deliver).0
+        self.answer_once(chat, a, |_| deliver()).0
     }
 
     /// [`AgentAsks::answer`], and whether the receipt is one saved for the same press sent again (so the caller announces an
-    /// undelivered ask once, for the press that failed, and never again for its retries).
-    pub fn answer_once(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> (Receipt, bool) {
+    /// undelivered ask once, for the press that failed, and never again for its retries). `deliver` is given the generation of the
+    /// ask the answer decided, so what it records of the decision (item 221d, `ask.decided`) names that exact ask.
+    pub fn answer_once(&self, chat: u32, a: &Answer, deliver: impl FnOnce(u64) -> Result<(), String>) -> (Receipt, bool) {
         let mut receipts = self.answering.lock().unwrap_or_else(|e| e.into_inner());
         // An id the core would refuse is answered before the cache is touched, so a refused press never costs it a byte.
         if a.command_id.is_empty() || a.command_id.len() > BY_MAX {
@@ -298,7 +299,7 @@ impl AgentAsks {
         receipts.by_id.get(&(chat, a.command_id.clone())).filter(|c| c.is_the_press_of(a)).map(|c| c.receipt.clone())
     }
 
-    fn decide_then_deliver(&self, chat: u32, a: &Answer, deliver: impl FnOnce() -> Result<(), String>) -> Receipt {
+    fn decide_then_deliver(&self, chat: u32, a: &Answer, deliver: impl FnOnce(u64) -> Result<(), String>) -> Receipt {
         if a.by.is_empty() || a.by.len() > BY_MAX || a.request_id.is_empty() {
             return Receipt::refused("invalid");
         }
@@ -319,7 +320,7 @@ impl AgentAsks {
         // passkey answer checked out. A helper's role is the connected runtime's, which never reaches these asks.
         let decision = Decision { request_id: key, option_id: a.option.clone(), seen_revision: a.seen_revision, decided_by: a.by.clone(), role: "owner".into() };
         match self.store.decide(&decision, &Stamp::default()) {
-            DecideResult::Settled(_) => match deliver() {
+            DecideResult::Settled(_) => match deliver(generation) {
                 Ok(()) => Receipt::Accepted,
                 Err(why) => Receipt::Undelivered { why },
             },
@@ -442,7 +443,7 @@ mod tests {
         // the original press still reads its receipt, and one that closed with its chat can be replayed
         assert_eq!(asks.replay(1, &press("c1", "r1", "once")), Some(Receipt::Accepted));
         assert_eq!(asks.replay(1, &press("c1", "r2", "once")), None);
-        assert_eq!(asks.answer_once(1, &press("c1", "r1", "once"), || panic!("nothing is sent")), (Receipt::Accepted, true));
+        assert_eq!(asks.answer_once(1, &press("c1", "r1", "once"), |_| panic!("nothing is sent")), (Receipt::Accepted, true));
         asks.ended(1);
         assert_eq!(asks.replay(1, &press("c1", "r1", "once")), Some(Receipt::Accepted));
         // an oversized id is refused before the cache sees it

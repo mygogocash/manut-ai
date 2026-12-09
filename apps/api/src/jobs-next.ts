@@ -70,7 +70,8 @@ export function nextOffers(found: Pick<JobToRedo, "newest" | "actions">, nowMs: 
   if (newest.status === "active" && newest.leaseUntil > nowS && newest.deadline > nowS) return [];
   if (newest.skippedAt !== undefined) return [];
   if (newest.outcome === "failed" || newest.status === "active") return ["retry", "skip"];
-  if (newest.outcome === "cancelled") return ["restart"];
+  // A stop does not stop a send the owner approved that is dispatching, which may still go, so no restart while one is.
+  if (newest.outcome === "cancelled") return actions.includes("dispatching") ? [] : ["restart"];
   if (newest.outcome === "awaiting_owner" && actions.length > 0 &&
       actions.every((state) => state === "rejected" || state === "expired")) {
     return ["restart"];
