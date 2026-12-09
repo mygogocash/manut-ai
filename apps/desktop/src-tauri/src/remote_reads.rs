@@ -12,8 +12,8 @@
 //!   another agent) is the page's alone and is not listed until a page is back; the list says so (`partial`).
 //! - A chat's messages are folded from its journal (`session_core/journal.rs`), already masked there, and its asks are the
 //!   journal's ask events the core still holds open, each at the generation of its record (the revision a phone sends back).
-//!   The fold is deliberately narrower than the store's: an answer of a turn whose blocks the app reads itself (helpers,
-//!   reach, share) is left out rather than shown with its blocks, and a turn's current step is not said.
+//!   The fold is deliberately narrower than the store's: an answer that opens a block the app reads itself (helpers,
+//!   reach, share; `holds_app_block`) is left out rather than shown with its blocks, and a turn's current step is not said.
 //! - An Allow, a No, an answer and a Stop are this shell's to take as well (item 222b, `remote_chat_acts.rs`): the passkey
 //!   checked by the gate as the page checks it, and only then the core's one answer path, `ChatSessions::answer`.
 //! - A `catchup` is answered with the whole chat, which every client takes, and while the phone keeps the chat in front its
@@ -321,11 +321,13 @@ pub(crate) struct Said {
     pub message: Value,
     pub front: Option<String>,
     pub asks: Vec<(String, u64)>,
+    /// The rows a list answer carried, so the channel is sent their changes once it has them (item 222c).
+    pub listed: Option<crate::remote_rows::Listed>,
 }
 
 impl Said {
     pub(crate) fn plain(message: Value) -> Said {
-        Said { message, front: None, asks: Vec::new() }
+        Said { message, front: None, asks: Vec::new(), listed: None }
     }
 }
 
@@ -399,7 +401,12 @@ impl Reads {
             if let Some(front) = said.front.clone() {
                 reads.watch(&channel, front, reply.clone());
             }
-            reply.send(&bytes(&said.message));
+            let sent = reply.send(&bytes(&said.message));
+            // The rows' changes are sent from what the phone was sent, so the channel lists only once its list went: a row
+            // that moves before then is compared with the rows the answer carried at the next tick. A refusal carries none.
+            if let (true, Some(listed)) = (sent, said.listed) {
+                reads.list_sent(&channel, listed, reply.clone());
+            }
         });
         if spawned.is_err() {
             drop(Place(self));
@@ -438,7 +445,11 @@ impl Reads {
             return refuse(reason);
         }
         let answer = match read {
-            Request::List => Ok(Said::plain(json!({"t": "chats", "id": id, "chats": self.rows(), "partial": true}))),
+            Request::List => {
+                let listed = self.listed();
+                let chats: Vec<Value> = listed.rows.iter().map(crate::remote_rows::Row::json).collect();
+                Ok(Said { listed: Some(listed), ..Said::plain(json!({"t": "chats", "id": id, "chats": chats, "partial": true})) })
+            }
             Request::Chat { session, .. } => self.chat(id, session.as_deref()),
             Request::Act(_) => Err("unknown_request"),
         };
@@ -450,26 +461,22 @@ impl Reads {
         Some(answer.unwrap_or_else(|reason| Said::plain(refused(Some(id), name, reason))))
     }
 
-    /// The chats as a phone's list shows them: each recorded chat that has said anything, the newest first.
-    fn rows(&self) -> Vec<Value> {
-        let mut rows: Vec<(u64, Value)> = self
+    /// The chats as a phone's list shows them: each recorded chat that has said anything, the newest first, at most
+    /// `CHATS_MAX`. Each row's changes are pushed from these too (`remote_rows.rs`), so a phone is sent nothing the list
+    /// would not show it.
+    pub(crate) fn row_list(&self) -> Vec<crate::remote_rows::Row> {
+        let mut rows: Vec<crate::remote_rows::Row> = self
             .core
             .chats()
             .into_iter()
             .filter_map(|chat| {
                 let at = self.core.newest_at(&chat.session)?;
-                let row = json!({
-                    "chat": format!("{KEY_PREFIX}{}", chat.session),
-                    "title": mask_secrets(&chat.title),
-                    "state": state(&chat),
-                    "updatedAt": seconds(at),
-                });
-                Some((at, row))
+                Some(crate::remote_rows::Row { title: mask_secrets(&chat.title), state: state(&chat), at, session: chat.session })
             })
             .collect();
-        rows.sort_by(|a, b| b.0.cmp(&a.0));
+        rows.sort_by(|a, b| b.at.cmp(&a.at));
         rows.truncate(CHATS_MAX);
-        rows.into_iter().map(|(_, row)| row).collect()
+        rows
     }
 
     /// A recorded chat as it stands now, by its SESSIONS id.
@@ -507,7 +514,7 @@ impl Reads {
             }
             answer = whole(&shown);
         }
-        Ok(Said { message: answer, front: Some(session.to_owned()), asks: shown.asks.iter().filter_map(ask_shown).collect() })
+        Ok(Said { message: answer, front: Some(session.to_owned()), asks: shown.asks.iter().filter_map(ask_shown).collect(), listed: None })
     }
 
     /// Notes that `device` was sent the asks `asks` of the chat `session` (each request id with the generation it was shown
@@ -558,7 +565,7 @@ pub(crate) fn ask_shown(ask: &Value) -> Option<(String, u64)> {
     Some((ask.get("id")?.as_str()?.to_owned(), ask.get("revision")?.as_u64()?))
 }
 
-fn seconds(ms: u64) -> f64 {
+pub(crate) fn seconds(ms: u64) -> f64 {
     ms as f64 / 1000.0
 }
 
@@ -608,14 +615,43 @@ fn refused_sends(entries: &[Entry]) -> std::collections::HashSet<usize> {
     refused
 }
 
+/// The words that open a block of the app's own, which the chat hides and turns into a card: Helpers'
+/// (`HELPER_FENCES`, jobs/helperBlocks.ts), reach's (`REACH_FENCES`, jobs/reachBlocks.ts) and share's (`SHARE_FENCES`,
+/// jobs/shareBlocks.ts). A word added there is added here, or a phone reading the core shows that block raw.
+const APP_BLOCK_WORDS: [&str; 6] = ["manut-helpers", "helpers", "manut-read", "manut-send", "manut-open", "manut-share"];
+
+/// Whether an answer opens a block of the app's own: a line whose fence (three or more backticks or tildes) is followed by
+/// one of `APP_BLOCK_WORDS` and then nothing, a space, or the block's JSON. Deliberately wider than the page's walk
+/// (helperBlocks.ts `fencedBlocks`), which skips a fence inside a quote or inside another fence: an answer that only quotes
+/// such a block as an example is left out too, which costs the phone one bubble the app still shows, where the narrower
+/// walk could show a real block's JSON raw.
+fn holds_app_block(said: &str) -> bool {
+    said.lines().any(|line| {
+        let line = line.trim_start_matches(|c: char| c.is_whitespace() || c == '>');
+        let Some(mark) = line.chars().next().filter(|c| *c == '`' || *c == '~') else { return false };
+        let rest = line.trim_start_matches(mark);
+        if line.len() - rest.len() < 3 {
+            return false;
+        }
+        let rest = rest.trim_start_matches([' ', '\t']);
+        APP_BLOCK_WORDS.iter().any(|w| {
+            rest.strip_prefix(w).is_some_and(|after| after.is_empty() || after.starts_with([' ', '\t', '\r', '{', '[', '`']))
+        })
+    })
+}
+
 /// The messages a session's entries (oldest first) come to, as a phone's view carries them, the newest `MESSAGES_MAX`.
 fn fold(entries: &[Entry]) -> Vec<Value> {
     let refused = refused_sends(entries);
     let mut messages: Vec<Message> = Vec::new();
     let mut turn = 0u64;
     // A turn whose answers may hold blocks the app reads itself (helpers, reach, share; reducer.ts `onMessage`): its answers are
-    // left out, since only the store knows which part of them shows.
+    // left out, since only the store knows which part of them shows. The page adds those marks to `turn.start` after the
+    // core has journalled it (sessions.ts, `leads.before`), so a journal rarely holds them; an answer is therefore also
+    // left out when its own text opens such a block (`holds_app_block`), whatever its turn's marks.
     let mut blocks = false;
+    // The answers left out so far, by id and turn: a stream's later update stays out even if it no longer holds the block.
+    let mut hidden: std::collections::HashSet<(&str, u64)> = std::collections::HashSet::new();
     for (at, e) in entries.iter().enumerate() {
         let ev = &e.event;
         let ts = seconds(e.at);
@@ -630,8 +666,15 @@ fn fold(entries: &[Entry]) -> Vec<Value> {
                     messages.push(Message { id: id.into(), role: "user", text: said.into(), ts, turn, queued: false });
                 }
             }
-            Some("message") if !blocks => {
+            Some("message") => {
                 let (Some(id), Some(said)) = (text(ev, "id").filter(|i| !i.is_empty()), text(ev, "text")) else { continue };
+                // An answer of a marked turn, or one that opens a block of the app's own, is kept as an empty bubble, which
+                // the retain below leaves out, so a later update of the same id cannot bring an earlier part of it back.
+                let hide = blocks || holds_app_block(said) || hidden.contains(&(id, turn));
+                if hide {
+                    hidden.insert((id, turn));
+                }
+                let said = if hide { "" } else { said };
                 // Within a turn an id is one answer, a stream of updates to it.
                 if let Some(m) = messages.iter_mut().rev().find(|m| m.role == "assistant" && m.id == id && m.turn == turn) {
                     m.text = said.into();

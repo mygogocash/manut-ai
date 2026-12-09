@@ -3,7 +3,8 @@
 //! picture in flight dropped. The simulators are the stand-in of the acts' own tests, so no test starts one or reads a screen.
 
 use super::*;
-use crate::remote_sim_acts::views::{js_number, view_option, Holds, FRAME_MAX_BYTES, FRAME_PART, FRAME_SIDE_MAX, PICTURE_EVERY, TAP_MAX, TEXT_MAX_BYTES, VIEWS_MAX, VIEWS_PER_PHONE, VIEW_ID_MAX, VIEW_LEASE, VIEW_OPEN, VIEW_PREFIX};
+use crate::remote_sim_acts::views::{js_number, view_option, Holds, FRAME_MAX_BYTES, FRAME_PART, FRAME_SIDE_MAX, PICTURE_EVERY, TAP_MAX, TEXT_MAX_BYTES, VIEWS_MAX, VIEWS_PER_PHONE, VIEW_LEASE, VIEW_OPEN};
+use crate::remote_sim_acts::views::{is_shell_view, uuid};
 use crate::remote_sim_acts::views::read as read_view;
 
 fn all_on(s: &Setup) {
@@ -75,8 +76,8 @@ fn a_simulators_view_is_claimed_and_a_previews_goes_to_the_page() {
         &br#"{"t":"view_open","id":1,"simulator":"android:Pixel_8_API_35"}"#[..],
         br#"{"t":"view_open","id":1,"simulator":5}"#,
         br#"{"t":"view_open","id":1,"simulator":"x","port":3000}"#,
-        br#"{"t":"view_input","id":1,"view":"sim-00","action":{"kind":"picture","frame":null,"offset":0}}"#,
-        br#"{"t":"view_close","id":1,"view":"sim-gone"}"#,
+        br#"{"t":"view_input","id":1,"view":"01234567-89ab-8def-8123-456789abcdef","action":{"kind":"picture","frame":null,"offset":0}}"#,
+        br#"{"t":"view_close","id":1,"view":"00000000-0000-8000-8000-000000000000"}"#,
     ] {
         assert!(claim(ours).is_some(), "{}", String::from_utf8_lossy(ours));
     }
@@ -86,6 +87,9 @@ fn a_simulators_view_is_claimed_and_a_previews_goes_to_the_page() {
         br#"{"t":"view_close","id":1,"view":"0b1c7d2e-1111-4222-8333-444455556666"}"#,
         br#"{"t":"view_close","id":1,"view":5}"#,
         br#"{"t":"send","id":1,"message":"view_open sim-"}"#,
+        // Not the shell's form: an upper-case spelling, and the names it gave before (item 206j's first form).
+        br#"{"t":"view_close","id":1,"view":"01234567-89AB-8DEF-8123-456789ABCDEF"}"#,
+        br#"{"t":"view_close","id":1,"view":"sim-0123456789abcdef0123456789abcdef"}"#,
     ] {
         assert!(claim(page).is_none(), "{}", String::from_utf8_lossy(page));
     }
@@ -118,7 +122,7 @@ fn a_phone_at_work_opens_a_view_and_reads_its_frame_in_parts_from_the_shell() {
     let bytes = png(FRAME_PART + 100);
     *s.tools.picture.lock().unwrap() = Some(Ok((bytes.clone(), 640, 1280)));
     let view = open(&s, PIXEL);
-    assert!(view.starts_with(VIEW_PREFIX) && view.len() == VIEW_PREFIX.len() + 32, "{view}");
+    assert!(is_shell_view(&view), "{view}");
     let first = ask(&s, picture(&view));
     let p = &first["picture"];
     assert_eq!((p["total"].as_u64(), p["offset"].as_u64(), p["width"].as_u64(), p["height"].as_u64()), (Some(bytes.len() as u64), Some(0), Some(640), Some(1280)));
@@ -309,7 +313,7 @@ fn a_tap_on_a_view_that_is_not_open_or_not_this_channels_or_with_no_hold_is_not_
     assert_eq!(ask(&s, control(&view, true))["t"], "done");
     assert_eq!(reason(&ask_as(&s, PHONE, 8, tap(&view, 0.5, 0.5))), "not_taken", "another channel's view");
     assert_eq!(reason(&ask_as(&s, PHONE, 8, close(&view))), "not_taken");
-    assert_eq!(reason(&ask(&s, tap("sim-00000000000000000000000000000000", 0.5, 0.5))), "not_taken", "never opened");
+    assert_eq!(reason(&ask(&s, tap("00000000-0000-8000-8000-000000000000", 0.5, 0.5))), "not_taken", "never opened");
     assert_eq!(ask(&s, close(&view))["t"], "done");
     assert_eq!(reason(&ask(&s, tap(&view, 0.5, 0.5))), "not_taken", "closed");
     assert!(!s.tools.asked().iter().any(|a| a.starts_with("tap")));
@@ -401,14 +405,32 @@ fn typing_one_byte_past_its_limit_is_malformed() {
 }
 
 #[test]
-fn a_view_name_past_its_limit_is_malformed() {
+fn a_view_name_not_of_the_shells_form_is_malformed() {
     let s = ready(7);
-    let long = format!("{VIEW_PREFIX}{}", "0".repeat(VIEW_ID_MAX + 1 - VIEW_PREFIX.len()));
-    let (r, _rx) = reply();
-    let now = s.acts.take(PHONE, 7, 1, &close(&long), r).expect("at once");
-    assert_eq!(reason(&serde_json::from_slice(&now).unwrap()), "malformed");
-    let at = format!("{VIEW_PREFIX}{}", "0".repeat(VIEW_ID_MAX - VIEW_PREFIX.len()));
-    assert_eq!(reason(&ask(&s, close(&at))), "not_taken", "read, and no view of that name");
+    let shell = "00000000-0000-8000-8000-000000000000";
+    for other in [format!("{shell}0"), shell[1..].to_owned(), shell.replace("-8000-8000", "-4000-8000"), shell.to_uppercase().replace('0', "A"), format!("sim-{}", "0".repeat(32))] {
+        let (r, _rx) = reply();
+        let now = s.acts.take(PHONE, 7, 1, &close(&other), r).expect("at once");
+        assert_eq!(reason(&serde_json::from_slice(&now).unwrap()), "malformed", "{other}");
+    }
+    assert_eq!(reason(&ask(&s, close(shell))), "not_taken", "read, and no view of that name");
+}
+
+/// The names the shell gives are ones the phone takes: `uuid` makes the vector's view and frame ids from the same bytes,
+/// and the vector (written by `src/remote/simActsVector.test.ts` from machine-client's `PREVIEW_ID`) says the phone takes
+/// both and none of the other spellings. The view's is the shell's; the frame's, of version 4, is not.
+#[test]
+fn a_view_and_a_frame_are_named_as_the_phone_takes_them() {
+    let vector: Value = serde_json::from_str(include_str!("../../remote_sim_acts_vector.json")).unwrap();
+    let ok = |id: &str| vector["viewIds"].as_array().unwrap().iter().find(|c| c["id"] == id).map(|c| c["ok"] == true);
+    let bytes: [u8; 16] = data_encoding::HEXLOWER.decode(b"0123456789abcdef0123456789abcdef").unwrap().try_into().unwrap();
+    let (view, frame) = (uuid(bytes, 8), uuid(bytes, 4));
+    assert_eq!((ok(&view), ok(&frame)), (Some(true), Some(true)), "{view} {frame}");
+    assert!(is_shell_view(&view) && !is_shell_view(&frame));
+    for case in vector["viewIds"].as_array().unwrap() {
+        let id = case["id"].as_str().unwrap();
+        assert_eq!(is_shell_view(id), id == view, "{id}");
+    }
 }
 
 #[test]
@@ -493,6 +515,43 @@ fn a_second_tap_while_one_is_under_way_is_busy_and_the_hold_stands() {
     assert_eq!(s.tools.asked().iter().filter(|a| a.starts_with("tap")).count(), 1);
 }
 
+/// A hold let go while the device is looked up (an Android's serial can take `adb` a while) is read again right before the
+/// tap is sent: nothing reaches the device, and the phone is told `not_taken`.
+#[test]
+fn a_hold_let_go_while_the_device_is_looked_up_sends_nothing() {
+    let s = ready(7);
+    let view = open(&s, PIXEL);
+    assert_eq!(ask(&s, control(&view, true))["t"], "done");
+    let (release, began) = s.tools.input_hold.arm();
+    let pending = held(&s, 7, tap(&view, 0.1, 0.1));
+    began.recv_timeout(WAIT).unwrap();
+    assert_eq!(ask(&s, control(&view, false))["t"], "done");
+    release.send(()).unwrap();
+    assert_eq!(reason(&pending.recv_timeout(WAIT).unwrap()), "not_taken");
+    assert!(!s.tools.asked().iter().any(|a| a.starts_with("tap")), "{:?}", s.tools.asked());
+}
+
+/// A phone that lets go and takes control again while a tap is under way holds a newer turn: the old tap is not sent, and
+/// its failure leaves the new hold standing, so the next tap is taken.
+#[test]
+fn an_old_inputs_failure_never_lets_go_of_a_hold_taken_again_meanwhile() {
+    let s = ready(7);
+    let view = open(&s, PIXEL);
+    assert_eq!(ask(&s, control(&view, true))["t"], "done");
+    let (release, began) = s.tools.input_hold.arm();
+    let pending = held(&s, 7, tap(&view, 0.1, 0.1));
+    began.recv_timeout(WAIT).unwrap();
+    assert_eq!(ask(&s, control(&view, false))["t"], "done");
+    assert_eq!(ask(&s, control(&view, true))["t"], "done");
+    *s.tools.input_word.lock().unwrap() = Some("not_delivered".into());
+    release.send(()).unwrap();
+    assert_eq!(reason(&pending.recv_timeout(WAIT).unwrap()), "not_taken");
+    assert_eq!(s.acts.holds().simulators, vec![PIXEL.to_string()], "the newer hold stands");
+    assert!(!s.tools.asked().iter().any(|a| a.starts_with("tap")), "the old tap was never sent");
+    *s.tools.input_word.lock().unwrap() = None;
+    assert_eq!(ask(&s, tap(&view, 0.2, 0.2))["t"], "done");
+}
+
 // --- How a view ends, and a frame in flight dropped ---------------------------------------------------------------------
 
 #[test]
@@ -513,14 +572,22 @@ fn a_view_with_no_picture_asked_for_its_lease_ends_and_lets_go() {
 #[test]
 fn a_lease_renewed_while_the_sweep_looks_keeps_its_view() {
     let s = ready(7);
+    // The test's sweep is the only one, so the renewal below happens inside it, after it read the lease.
+    s.acts.views_no_sweep();
     let (r, rx) = reply();
     assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "view_open", "id": 1, "simulator": PIXEL}), r.clone()).is_none());
     let view = rx.recv_timeout(WAIT).unwrap()["view"].as_str().unwrap().to_owned();
     let began = s.acts.views_lease(&view).unwrap();
     // Between the sweep's reading of the lease and its close, the session is looked at: the picture is asked then.
     let (acts, touched) = (s.acts.clone(), view.clone());
-    *r.at_alive.lock().unwrap() = Some(Box::new(move || acts.views_touch(&touched)));
+    let (renewed, was_renewed) = mpsc::channel();
+    *r.at_alive.lock().unwrap() = Some(Box::new(move || {
+        acts.views_touch(&touched);
+        renewed.send(acts.views_lease(&touched)).unwrap();
+    }));
     s.acts.sweep(began + VIEW_LEASE);
+    let lease = was_renewed.try_recv().expect("the lease was renewed inside the test's sweep");
+    assert!(lease.is_some_and(|l| l > began), "renewed after the sweep read it");
     assert_eq!(s.acts.views_open(), 1);
 }
 

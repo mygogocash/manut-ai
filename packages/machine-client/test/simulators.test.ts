@@ -11,7 +11,8 @@ import { SIM_ID, SIM_LIST_MS, SIM_POWER_MS, SIM_TEXT_PARTS, readSimDevice, readS
 import { memoryVault } from "../src/vault";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
 
-const ID = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";
+/** A view's name as the shell gives it since item 206j: a UUID of version 8 (remote_sim_acts/views.rs `uuid`). */
+const SHELL_VIEW = "01234567-89ab-8def-8123-456789abcdef";
 const IPHONE = "ios:0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9";
 const PIXEL = "android:Pixel_Test_API_36";
 const LISTING = { ios: "ready", android: "ready", devices: [
@@ -79,7 +80,7 @@ async function setup(requests = ["list", "status", "view_open", "view_input", "v
       if (m.t === "list") return { t: "chats", chats: [] };
       if (m.t === "sim_list") return { t: "simulators", simulators: LISTING };
       if (m.t === "sim_power") return m.passkey ? { t: "done" } : challenge(["sim_power", { simulator: m.simulator, action: m.action }]);
-      if (m.t === "view_open") return m.passkey ? { t: "done", view: ID } : challenge(["view_open", { simulator: m.simulator }]);
+      if (m.t === "view_open") return m.passkey ? { t: "done", view: SHELL_VIEW } : challenge(["view_open", { simulator: m.simulator }]);
       return { t: "done" };
     } };
     return { ok: true, link };

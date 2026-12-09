@@ -29,7 +29,11 @@ async function open(page: Page) {
     // every system notification, instead of showing it
     const notes: { title: string; body?: string }[] = [];
     w.__manutNotes = notes;
-    w.__watched = false;
+    // whether the person looks at the app: a notification is shown only while they do not (`notify.ts`: visible and focused is watched).
+    // A spec that wants the app unwatched on its next load sets `__mockCoreUnwatched` in the tab's storage, which a reload keeps.
+    w.__watched = sessionStorage.getItem("__mockCoreUnwatched") !== "1";
+    Object.defineProperty(document, "visibilityState", { get: () => (w.__watched ? "visible" : "hidden") });
+    document.hasFocus = () => w.__watched as boolean;
     w.Notification = class {
       static permission = "granted";
       static requestPermission = async () => "granted";
@@ -171,6 +175,8 @@ test("a turn that ends while the page reloads is drawn once, worked once and tol
   expect(waiting!.chats[0]!.notices).toHaveLength(1);
   expect(waiting!.effects).toHaveLength(4);
 
+  // the person is elsewhere when the page loads, so the turn that ended in the dark is told to them once, in a system notification
+  await page.evaluate(() => sessionStorage.setItem("__mockCoreUnwatched", "1"));
   await page.reload();
   await expect(page.getByTestId("menu-code")).toBeVisible();
   await show(page, id);
@@ -183,6 +189,8 @@ test("a turn that ends while the page reloads is drawn once, worked once and tol
   expect(ids.map((x) => x.split(":")[2])).toEqual(["finished", "agent_title", "branch", "title_run"]);
   expect(await done(page)).toEqual(ids);
   expect((await noticesTaken(page)).map((n) => n[1])).toEqual(["given"]);
+  await expect.poll(() => notes(page)).toHaveLength(1);
+  expect((await notes(page))[0]).toContain("second");
   expect(await sends(page)).toEqual([]);
   const after = await processOf(page);
   expect(after!.effects).toEqual([]);
@@ -197,6 +205,7 @@ test("a turn that ends while the page reloads is drawn once, worked once and tol
   expect(await taken(page)).toEqual([]);
   expect(await done(page)).toEqual([]);
   expect(await noticesTaken(page)).toEqual([]);
+  expect(await notes(page)).toEqual([]);
   expect(await sends(page)).toEqual([]);
   expect(await journal(page, id)).toEqual(journalled);
 });
@@ -205,6 +214,12 @@ test("an app restart draws the chat from the journal: nothing lost, nothing doub
   await open(page);
   const id = await chatWith(page, "first");
   await sendIn(page, id, "second", 2);
+  // an exchange only the journal holds: it ended while no page listened, so the page's own snapshot (`manut.resume`) never saw it
+  await page.evaluate((i) => {
+    const away = (window as unknown as { __manutMockCoreAway: (s: string, e: unknown[]) => void }).__manutMockCoreAway;
+    away(i, [{ event: "turn.start" }, { event: "message", id: "m9", text: "(Claude Code, Practice) You said: fourth" }, { event: "turn.end", outcome: "done" }]);
+  }, id);
+  expect((await journal(page, id)).some((l) => l.includes("You said: fourth"))).toBe(true);
   const before = await journal(page, id);
   const process = await processOf(page);
   // the app's process starts again: its chats, outbox and notices are gone, its journal file stays
@@ -213,7 +228,8 @@ test("an app restart draws the chat from the journal: nothing lost, nothing doub
   await expect(page.getByTestId("menu-code")).toBeVisible();
   await show(page, id);
   await expect.poll(() => said(page, "user")).toEqual(["first", "second"]);
-  await expect.poll(() => said(page, "bot")).toEqual(["first", "second"]);
+  // the answer only the journal held is drawn once, beside the history the snapshot has: this fails if the journal is not restored
+  await expect.poll(() => said(page, "bot")).toEqual(["first", "second", "fourth"]);
   const after = await processOf(page);
   expect(after!.started).not.toBe(process!.started);
   expect(after!.chats).toEqual([]);
