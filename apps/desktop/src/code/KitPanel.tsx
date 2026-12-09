@@ -34,7 +34,8 @@ import { laneBase, laneNoteBase, laneOrder, LanesView, openLane, useLaneRows, us
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
-import { openFolderInEditor } from "./editor";
+import { projectEditorPlace } from "./editor";
+import { sayToast } from "../ui/toasts";
 import { KeptLanes, useLaneProjects } from "./KeptLanes";
 import { LaneFolderRemove } from "./LaneFolderRemove";
 import { setLaneView, useLaneView, type LaneView } from "./laneView";
@@ -354,28 +355,11 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   // The command palette offers New lane while a project is open here, and presses this very link's function.
   const laneAction = useMemo(() => (root ? { newLane: () => openNewSessionMenu({ chat: true, folder: root }) } : null), [root]);
   usePlace("lane", laneAction);
-  // The palette's Open the project in <editor>: the developer's own folder of the open project, never a lane's. A failure is said
-  // on this page, in the app's own words, since the palette has closed.
-  const [editorWhy, setEditorWhy] = useState("");
-  const editorAction = useMemo(
-    () =>
-      root
-        ? {
-            open: () => {
-              setEditorWhy("");
-              void openFolderInEditor(getHost(), root).catch((e: unknown) => setEditorWhy(e instanceof Error ? e.message : ""));
-            },
-            folder: root,
-          }
-        : null,
-    [root],
-  );
+  // The palette's Open the project in <editor>: the developer's own folder of the open project, never a lane's. A failure is said in
+  // the app's toasts, in the app's own words: the palette has closed, and this body is hidden while the Terminals tab shows, so a line
+  // drawn here would say nothing then.
+  const editorAction = useMemo(() => (root ? projectEditorPlace(root, getHost(), (words) => sayToast(words)) : null), [root]);
   usePlace("editorProject", editorAction);
-  useEffect(() => {
-    if (!editorWhy) return;
-    const id = window.setTimeout(() => setEditorWhy(""), 8000);
-    return () => window.clearTimeout(id);
-  }, [editorWhy]);
   // the lane whose Bring it back panel is open: one at a time
   const [backFor, setBackFor] = useState<string | null>(null);
   const closeBack = useCallback(() => setBackFor(null), []);
@@ -423,11 +407,6 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   else if (offersNextStep(ss.list, root)) next = <NextStep root={root} />;
   return (
     <>
-      {editorWhy && (
-        <p className="kit-editor-why" role="alert" data-testid="kit-editor-why">
-          {editorWhy}
-        </p>
-      )}
       <KitPanelView
         root={root}
         projects={projects}

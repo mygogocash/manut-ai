@@ -367,12 +367,6 @@
   font-size: var(--fs-12);
   color: var(--muted);
 }
-.kitp .kit-editor-why {
-  margin: 0;
-  padding: 6px 10px;
-  font-size: var(--fs-12);
-  color: var(--muted);
-}
 
 /* The Board keeps the list's row and one mark, wrapping its parts within a scrollable column. */
 /* the List and Board choice is a pair of the kit's chips (Lanes.tsx), which draw the chosen one filled; this only places the pair */
