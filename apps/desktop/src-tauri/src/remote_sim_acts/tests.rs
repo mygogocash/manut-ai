@@ -350,6 +350,10 @@ fn a_simulator_id_is_only_a_shape_a_machine_gives_and_an_android_name_holds_its_
 fn only_a_message_named_sim_is_claimed_and_everything_else_goes_to_the_page() {
     assert!(claim(br#"{"t":"sim_list","id":1}"#).is_some());
     assert!(claim(br#"{"t":"sim_erase","id":1}"#).is_some(), "a name that stays on the Mac is refused here, not by the page");
+    // The same name spelt with a JSON escape is the same request once decoded, so it is claimed too.
+    assert!(claim(br#"{"t":"\u0073im_list","id":1}"#).is_some());
+    assert!(claim(br#"{"t":"\u0073im_power","id":1}"#).is_some());
+    assert!(claim(br#"{"t":"stat\u0075s","id":1}"#).is_none(), "an escape that spells another name still goes to the page");
     for other in [&br#"{"t":"list","id":1}"#[..], br#"{"t":"send","id":1,"message":"sim_list"}"#, br#"["sim_list"]"#, b"sim_list", br#"{"t":5,"x":"sim_"}"#] {
         assert!(claim(other).is_none(), "{}", String::from_utf8_lossy(other));
     }
@@ -716,9 +720,12 @@ fn an_act_that_ends_after_its_session_closed_is_answered_to_nobody_and_renews_no
     assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r.clone()).is_none());
     began.recv_timeout(WAIT).unwrap();
     r.alive.store(false, Ordering::SeqCst);
+    // The test's own handle goes, so the channel disconnects only when the worker has finished and dropped its reply: a bare
+    // timeout would pass with the worker not yet done (CodeRabbit on #926).
+    drop(r);
     s.env.gate.lock().unwrap().as_mut().unwrap().end(PHONE, "7");
     release.send(()).unwrap();
-    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "nothing was sent");
+    assert!(matches!(rx.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Disconnected)), "the worker ended and sent nothing");
     assert_eq!(s.tools.asked(), vec![format!("Boot {PIXEL}")]);
     assert!(!s.env.gate.lock().unwrap().as_ref().unwrap().in_grace(PHONE, "7", Instant::now()), "no grace was begun again");
 }

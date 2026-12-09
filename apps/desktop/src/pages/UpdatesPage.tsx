@@ -450,9 +450,14 @@ export function UpdatesPage() {
   /** Moves the focus off the offer card `id` before it is removed, to the next card's Allow, or else the page itself, so it is never left on
    *  a button that is about to go. The busy mark is cleared first, in this step: while it stands every card's buttons are disabled, and
    *  focus() on a disabled button does nothing, which would leave the focus where it was (CodeRabbit on #860). */
-  const leaveCard = (id: string) => {
+  const leaveCard = (id: string, rows: readonly RoutineRow[]) => {
     flushSync(() => setOfferBusy(null));
-    const next = viewRef.current?.querySelector<HTMLButtonElement>(`[data-testid="upd-offer"]:not([data-routine="${CSS.escape(id)}"]) [data-testid="upd-offer-allow"]`);
+    // Only a card that the rows about to be set still offer can take the focus: a card the same check found closed goes with this one, and
+    // focus left on it would be lost again by the next step (CodeRabbit on #915). With none left the page itself takes it.
+    const stays = new Set(offersOf([...rows]).map((r) => r.id));
+    stays.delete(id);
+    const cards = [...(viewRef.current?.querySelectorAll<HTMLElement>('[data-testid="upd-offer"]') ?? [])];
+    const next = cards.find((c) => stays.has(c.dataset.routine ?? ""))?.querySelector<HTMLButtonElement>('[data-testid="upd-offer-allow"]');
     (next && !next.disabled ? next : viewRef.current)?.focus();
   };
   const allowOffer = useCallback(async (row: RoutineRow) => {
@@ -472,7 +477,7 @@ export function UpdatesPage() {
         return;
       }
       if (found.kind === "gone") {
-        leaveCard(row.id);
+        leaveCard(row.id, found.rows);
         setOffers({ ...at, rows: found.rows });
         setOfferNote(t("alwoffer.gone"));
       } else setOfferError({ routine: row.id, message: t("alwoffer.checkFailed") });
@@ -494,8 +499,9 @@ export function UpdatesPage() {
       if (offerGen.current !== gen || shopNow().shop !== shop) return;
       // The card goes only now that the decline is written. Focus moves first, to the next card's Allow or else the page itself, so
       // it is never left on a button that is about to go.
-      leaveCard(row.id);
-      setOffers({ ...at, rows: at.rows.map((r) => (r.id === routine.id ? routine : r)) });
+      const rows = at.rows.map((r) => (r.id === routine.id ? routine : r));
+      leaveCard(row.id, rows);
+      setOffers({ ...at, rows });
     } catch {
       if (offerGen.current !== gen) return;
       // Whether the decline was written is not known (its answer may have been lost), so the card stays as it was read and says so;
@@ -504,7 +510,7 @@ export function UpdatesPage() {
       // It is read again: if the decline did land, the card goes as on a success; otherwise it stays with its error.
       void checkOffer(getStore().actions, at.read, row.id).then((found) => {
         if (offerGen.current !== gen || shopNow().shop !== shop || found.kind !== "gone") return;
-        leaveCard(row.id);
+        leaveCard(row.id, found.rows);
         setOffers({ ...at, rows: found.rows });
         setOfferError(null);
       }, () => undefined);

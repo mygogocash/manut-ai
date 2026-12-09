@@ -396,7 +396,15 @@ export function ArtifactsPage() {
   const [madeCopied, setMadeCopied] = useState(false);
   const [madeNote, setMadeNote] = useState<string | null>(null);
   const loader = useRef<MadeLoader | null>(null);
-  loader.current ??= new MadeLoader((after) => getStore().actions.madeList(after), setMade);
+  // The newest Copy: its feedback is applied only while it is still the one, and a new selection, a filter, a reload or leaving the page
+  // makes it stale, so "Copied" is never shown on an item the clipboard does not hold (CodeRabbit on #863). A reload the list starts by
+  // itself (a Show more that met another collection) is one too: the item under the same id may now hold another draft (#915).
+  const copyGen = useRef(0);
+  loader.current ??= new MadeLoader((after) => getStore().actions.madeList(after), setMade, () => {
+    copyGen.current += 1;
+    setMadeCopied(false);
+    setMadeNote(null);
+  });
   // An item's Rename, Download and Delete (item 237q2): each change is the controller's, dropped on a workspace switch or unmount.
   const [change, setChange] = useState<{ state: ChangeState; note: ChangeNote }>({ state: { kind: "idle" }, note: null });
   const changes = useRef<MadeChanges | null>(null);
@@ -421,9 +429,6 @@ export function ArtifactsPage() {
   viewingRef.current = viewing;
   const shareOpener = useRef<HTMLElement | null>(null);
   const madeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // The newest Copy: its feedback is applied only while it is still the one, and a new selection, a filter, a reload or leaving the page
-  // makes it stale, so "Copied" is never shown on an item the clipboard does not hold (CodeRabbit on #863).
-  const copyGen = useRef(0);
 
   useEffect(() => {
     const l = loader.current;

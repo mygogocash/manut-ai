@@ -23,7 +23,7 @@ const ask = (kind: string, extra: Record<string, unknown> = {}, standing: Record
 const PASSED = { by: "h-1", name: "Mali", note: "Over my limit", at: 5 };
 
 /** A client whose pass-on route answers by `answerOf`, counting its posts, and whose requests list is `listing()`. */
-function setup(answerOf: (n: number) => CloudReply | "lost" | Promise<CloudReply>, listing: () => unknown[]) {
+function setup(answerOf: (n: number) => CloudReply | "lost" | Promise<CloudReply>, listing: () => unknown[] | Promise<unknown[]>) {
   const posts: CloudRequest[] = [];
   let listed = 0;
   const client = cloudClient({
@@ -36,7 +36,7 @@ function setup(answerOf: (n: number) => CloudReply | "lost" | Promise<CloudReply
       }
       if (r.path === "/v1/web/approvals") {
         listed += 1;
-        return { status: 200, body: { approvals: listing(), next: null } };
+        return { status: 200, body: { approvals: await listing(), next: null } };
       }
       return { status: 200, body: { posts: [], approvals: [], next: null, thread: { id: "c" }, messages: [], current: { id: "c" }, earlier: [] } };
     },
@@ -239,6 +239,49 @@ describe("focus", () => {
   });
 });
 
+describe("focus the person has moved on", () => {
+  it("is left where it is when the delayed 200 arrives after the person focused another control (CodeRabbit on #922)", async () => {
+    let answer: (reply: CloudReply) => void = () => undefined;
+    const t = setup(() => new Promise<CloudReply>((resolve) => (answer = resolve)), () => [ask("money")]);
+    render(<><Page client={t.client} workspace={HELPER} /><button type="button" data-testid="elsewhere">Elsewhere</button></>);
+    await screen.findByTestId("cloud-ask-pass-on");
+    type("Over my limit");
+    const send = screen.getByTestId("cloud-ask-pass-on-send");
+    send.focus();
+    fireEvent.click(send);
+    await waitFor(() => expect(t.posts).toHaveLength(1));
+    const elsewhere = screen.getByTestId("elsewhere");
+    // A real move of focus: the form's control blurs with the other control as its new target.
+    act(() => elsewhere.focus());
+    expect(document.activeElement).toBe(elsewhere);
+    await act(async () => answer({ status: 200, body: {} }));
+    await screen.findByTestId("cloud-ask-passed");
+    expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("is handed on when the delayed reread removes the card while focus sits on the status line a 200 moved it to (CodeRabbit on #922)", async () => {
+    let release: (rows: unknown[]) => void = () => undefined;
+    let reads = 0;
+    const t = setup(() => ({ status: 200, body: {} }), () => {
+      reads += 1;
+      return reads === 1 ? [ask("money")] : new Promise<unknown[]>((resolve) => (release = resolve));
+    });
+    render(<Page client={t.client} workspace={HELPER} />);
+    await screen.findByTestId("cloud-ask-pass-on");
+    type("Over my limit");
+    const send = screen.getByTestId("cloud-ask-pass-on-send");
+    send.focus();
+    fireEvent.click(send);
+    const line = await screen.findByTestId("cloud-ask-passed");
+    await waitFor(() => expect(document.activeElement).toBe(line));
+    await act(async () => release([]));
+    await waitFor(() => expect(screen.queryByTestId("cloud-ask")).toBeNull());
+    // The status line took the focus when the 200 replaced the form, and the delayed reread then removed the whole card: the focus is
+    // handed to the card's container and not dropped on the page body.
+    expect(document.activeElement).not.toBe(document.body);
+  });
+});
+
 describe("a late answer", () => {
   it("after a workspace switch changes nothing in the new workspace", async () => {
     let answer: (reply: CloudReply) => void = () => undefined;
@@ -310,6 +353,31 @@ describe("the hook, without the card's busy button in the way", () => {
     });
     expect(t.posts).toHaveLength(2);
     expect(t.posts[1]).toMatchObject({ body: { shop: "t_2" } });
+  });
+
+  it("clears an earlier request's could-not-confirm notice when a later request's reread shows the listing, though its own reread was overtaken (CodeRabbit on #922)", async () => {
+    const other = { taskId: "task-2", record: { status: "pending", request: { id: "req-2", kind: "money", options: [], revision: 1, createdAt: 1, expiresAt: 9e12, detail: { text: "Pay the courier" } } }, standing: { state: "open", reason: "waiting" } };
+    let release: (rows: unknown[]) => void = () => undefined;
+    let reads = 0;
+    const t = setup((n) => (n === 1 ? "lost" : { status: 200, body: {} }), () => {
+      reads += 1;
+      // The first read is the load, the second is the lost pass-on's own reread, held; the third is the next pass-on's.
+      if (reads === 2) return new Promise<unknown[]>((resolve) => (release = resolve));
+      return [ask("money"), other];
+    });
+    const hook = read(t.client, HELPER, () => undefined);
+    await waitFor(() => expect(hook.result.current.asks.state).toBe("ok"));
+    const [a, b] = (hook.result.current.asks as { value: Parameters<typeof hook.result.current.passOn>[0][] }).value;
+    act(() => void hook.result.current.passOn(a!, "Over my limit"));
+    await waitFor(() => expect([...hook.result.current.passes.values()]).toEqual(["unclear"]));
+    await act(async () => {
+      await hook.result.current.passOn(b!, "Over my limit");
+    });
+    // The newer read showed the listing, with the first request still open: its notice is over, and only the newer pass-on's remains.
+    await waitFor(() => expect([...hook.result.current.passes.values()]).toEqual(["done"]));
+    // The older read answers now, overtaken: it changes nothing.
+    await act(async () => release([ask("money"), other]));
+    expect([...hook.result.current.passes.values()]).toEqual(["done"]);
   });
 
   it("keeps the could-not-confirm notice when the reread after a lost answer fails", async () => {

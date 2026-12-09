@@ -1150,7 +1150,9 @@ impl Road {
             return Ok(None);
         }
         let Some(hub) = slot.as_ref().filter(|d| d.serves(host_id, origin)).and_then(|d| d.hub()) else { return Ok(None) };
-        serve()?;
+        // The page tells this refusal from a fresh start that failed by its prefix: a refused reuse must leave the running door
+        // and its phones' sessions alone, where a failed fresh start is cleaned up (CodeRabbit on #926).
+        serve().map_err(|e| format!("{}{e}", crate::remote_door_link::DOOR_KEPT))?;
         Ok(hub.attach_from(page, sink))
     }
 
@@ -2408,7 +2410,8 @@ mod tests {
         let dir = stub("reuse-taken", &theirs, &theirs, &theirs);
         let exe = dir.join("tailscale");
         let serve = || crate::tailscale_serve::serve_on_with(Some(&exe), port, Duration::from_secs(1));
-        assert!(road.attach(HOST, ORIGIN, page, serve, sink()).unwrap_err().contains("something else"));
+        let refused = road.attach(HOST, ORIGIN, page, serve, sink()).unwrap_err();
+        assert!(refused.starts_with(crate::remote_door_link::DOOR_KEPT) && refused.contains("something else"), "{refused}");
         assert!(road.door.lock().unwrap().is_some(), "the door and its sessions stay");
         std::fs::remove_dir_all(dir).unwrap();
     }
