@@ -46,16 +46,21 @@ impl Hold {
 }
 
 #[derive(Default)]
-struct FakeTools {
+pub(crate) struct FakeTools {
     asked: Mutex<Vec<String>>,
     listing: Mutex<Option<Value>>,
     power_word: Mutex<Option<String>>,
     list_hold: Hold,
     power_hold: Hold,
+    /// The picture the device shows: a PNG's bytes and its size, or the module's word.
+    pub(crate) picture: Mutex<Option<Result<(Vec<u8>, u32, u32), String>>>,
+    picture_hold: Hold,
+    pub(crate) input_word: Mutex<Option<String>>,
+    input_hold: Hold,
 }
 
 impl FakeTools {
-    fn asked(&self) -> Vec<String> {
+    pub(crate) fn asked(&self) -> Vec<String> {
         self.asked.lock().unwrap().clone()
     }
 }
@@ -87,13 +92,45 @@ impl Tools for FakeTools {
             None => Ok(()),
         }
     }
+
+    fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String> {
+        self.asked.lock().unwrap().push(format!("picture {id}"));
+        self.picture_hold.pass();
+        self.picture.lock().unwrap().clone().unwrap_or_else(|| Ok((png(1), 4, 8)))
+    }
+
+    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String> {
+        let what = match input {
+            crate::simulators::Input::Click { x, y } => format!("tap {x} {y}"),
+            crate::simulators::Input::Text { text } => format!("type {text}"),
+        };
+        self.asked.lock().unwrap().push(format!("{what} {id}"));
+        self.input_hold.pass();
+        match self.input_word.lock().unwrap().clone() {
+            Some(word) => Err(word),
+            None => Ok(()),
+        }
+    }
 }
 
-struct FakeEnv {
-    on: AtomicBool,
-    gate: Mutex<Option<Gate>>,
+/// A PNG's signature followed by `fill` bytes of `seed`: what a frame looks like to the shell, which reads only its signature.
+pub(crate) fn png(fill: usize) -> Vec<u8> {
+    png_of(fill, 7)
+}
+
+pub(crate) fn png_of(fill: usize, seed: u8) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+    bytes.extend(std::iter::repeat_n(seed, fill));
+    bytes
+}
+
+pub(crate) struct FakeEnv {
+    pub(crate) on: AtomicBool,
+    pub(crate) gate: Mutex<Option<Gate>>,
     tools: Option<Arc<FakeTools>>,
     store_hold: Hold,
+    /// How many times main's page was woken to read the holds.
+    pub(crate) woken: std::sync::atomic::AtomicUsize,
 }
 
 impl Env for FakeEnv {
@@ -109,6 +146,9 @@ impl Env for FakeEnv {
     fn store_count(&self, _device: &str, _count: u32) -> Result<(), String> {
         self.store_hold.pass();
         Ok(())
+    }
+    fn holds_changed(&self) {
+        self.woken.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -159,7 +199,7 @@ fn setup_for(id: &str, level: Level) -> Setup {
     gate.learn(&Doc { v: 1, host: None, devices: vec![device(id, level, &phone)] });
     gate.begin(rp());
     let tools = Arc::new(FakeTools::default());
-    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(Some(gate)), tools: Some(tools.clone()), store_hold: Hold::default() });
+    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(Some(gate)), tools: Some(tools.clone()), store_hold: Hold::default(), woken: Default::default() });
     let acts = Acts::new(env.clone());
     Setup { env, tools, acts, phone }
 }
@@ -367,7 +407,7 @@ fn with_the_switch_off_nothing_is_offered() {
 #[test]
 fn with_no_simulators_in_the_shell_nothing_is_offered() {
     let s = setup(Level::Work);
-    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(s.env.gate.lock().unwrap().take()), tools: None, store_hold: Hold::default() });
+    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(s.env.gate.lock().unwrap().take()), tools: None, store_hold: Hold::default(), woken: Default::default() });
     let acts = Acts::new(env);
     let (r, rx) = reply();
     assert!(acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 1}), r).is_none());
@@ -655,3 +695,6 @@ fn the_shell_holds_its_limit_of_acts_and_one_past_is_busy() {
     }
     assert_eq!(s.acts.running(), 0, "every slot was given back");
 }
+
+/// A simulator's view from the phone (item 206j).
+mod views;
