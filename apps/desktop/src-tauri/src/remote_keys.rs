@@ -218,6 +218,96 @@ pub fn valid_doc(doc: &Doc) -> bool {
         })
 }
 
+/// The keychain item's account for phones a pairing kept and has not finished (item 206k), beside `remote`.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const PENDING_ACCOUNT: &str = "remote-pending";
+
+/// The most phones the pending item holds: one pairing is open at a time, and each new pairing sweeps what an earlier one
+/// left (and is refused when it cannot), so a second is never written. A pending item holding more is read as damaged.
+pub const MAX_PENDING: usize = 1;
+
+/// The phones a pairing kept before the page's last word (item 206k), in an item of their own (`PENDING_ACCOUNT`). The
+/// main document keeps only phones that are paired: a phone moves into it at `finish`, before it is told, so a pairing cut
+/// off between `keep` and `finish` (the app quitting, or a keychain that refused a failed pairing's removal) leaves no phone
+/// the Mac loads as paired, and a build from before this item, which never reads this item, sees none either. The main
+/// document's form is unchanged, so an older build still reads it: a `pending` field in it would have made `Doc`'s
+/// `deny_unknown_fields` read the whole document as none, and that build's next change would write a fresh one over every
+/// paired phone and the relay key.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
+pub struct PendingDoc {
+    pub v: u32,
+    pub devices: Vec<Device>,
+}
+
+impl Default for PendingDoc {
+    fn default() -> Self {
+        PendingDoc { v: 1, devices: Vec::new() }
+    }
+}
+
+/// The pending item checked whole: version 1, at most `MAX_PENDING` valid phones, no id twice.
+pub fn valid_pending(pending: &PendingDoc) -> bool {
+    pending.v == 1
+        && pending.devices.len() <= MAX_PENDING
+        && pending.devices.iter().all(valid_device)
+        && pending.devices.iter().enumerate().all(|(i, d)| pending.devices[..i].iter().all(|e| e.id != d.id))
+}
+
+/// The pending item, or `None` for one this build cannot read. A damaged pending item holds no phone anyone can use, so the
+/// sweep clears it; it never makes a phone paired.
+pub fn parse_pending(text: &str) -> Option<PendingDoc> {
+    serde_json::from_str::<PendingDoc>(text).ok().filter(valid_pending)
+}
+
+/// The pending item as it is kept, in a buffer wiped when dropped.
+pub fn write_pending_text(pending: &PendingDoc) -> Result<Zeroizing<String>, &'static str> {
+    if !valid_pending(pending) {
+        return Err("invalid");
+    }
+    serde_json::to_string(pending).map(Zeroizing::new).map_err(|_| "invalid")
+}
+
+/// Keeps a phone pending. Refused for a malformed record, an id or a passkey that a paired or a pending phone holds
+/// (`exists`, `credential_taken`), a Mac that keeps seven paired phones (`full`), and a pending item that holds one already
+/// (`busy`: the sweep at the pairing's start could not clear it).
+pub fn with_pending(doc: &Doc, mut pending: PendingDoc, device: Device) -> Result<PendingDoc, &'static str> {
+    if !valid_device(&device) {
+        return Err("invalid");
+    }
+    let held = || doc.devices.iter().chain(pending.devices.iter());
+    if held().any(|d| d.id == device.id) {
+        return Err("exists");
+    }
+    if held().any(|d| d.credential_id == device.credential_id) {
+        return Err("credential_taken");
+    }
+    if doc.devices.len() >= MAX_PHONES {
+        return Err("full");
+    }
+    if pending.devices.len() >= MAX_PENDING {
+        return Err("busy");
+    }
+    pending.devices.push(device);
+    Ok(pending)
+}
+
+/// Moves the pending phone `id` into the paired phones, by `with_device`'s rules. Refused (`not_found`) when it is not
+/// pending, as when a removal or a sweep took it first.
+pub fn promoted(doc: Doc, mut pending: PendingDoc, id: &str) -> Result<(Doc, PendingDoc), &'static str> {
+    let at = pending.devices.iter().position(|d| d.id == id).ok_or("not_found")?;
+    let device = pending.devices.remove(at);
+    Ok((with_device(doc, device)?, pending))
+}
+
+/// The pending item without `id`, and whether it held it.
+pub fn without_pending(mut pending: PendingDoc, id: &str) -> (PendingDoc, bool) {
+    let before = pending.devices.len();
+    pending.devices.retain(|d| d.id != id);
+    let removed = pending.devices.len() != before;
+    (pending, removed)
+}
+
 /// The relay key as the page is given it: its public half, never `d`.
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct HostPublic {
@@ -540,13 +630,83 @@ pub fn without_device(mut doc: Doc, id: &str) -> Doc {
 /// What the item holds now, as the page is given it (`page_text`: no `d` and, since item 206c, never a phone's K), or
 /// `None`. The shell's sessions (`remote_channel.rs`) hold K and answer every hello, so the page has no use for it, and a
 /// script in the window can no longer read what opens every phone's session.
+///
+/// A pending phone (item 206k) is in it only while it is the open pairing's own, kept and awaiting the page's last word, so
+/// the page can read back the phone it is about to register (`adopt` in keys.ts); never otherwise.
 pub fn read() -> Result<Option<Zeroizing<String>>, String> {
     let with_k = false;
+    // Read before the keychain's lock, never under it: the pairing's own lock is never held around a keychain call.
+    let read_back = crate::remote_pairing::PAIRING.read_back_id();
     #[cfg(target_os = "macos")]
-    return mac::read_with(crate::api_link::mac::default_keychain, with_k).map_err(String::from);
+    return mac::read_with(crate::api_link::mac::default_keychain, with_k, read_back.as_deref()).map_err(String::from);
     #[cfg(not(target_os = "macos"))]
     return {
-        let _ = with_k;
+        let _ = (with_k, read_back);
+        Err("unavailable".into())
+    };
+}
+
+/// Keeps a newly paired phone pending (item 206k), spending the open pairing first. The gate, the sessions and the page's
+/// read leave it out until `promote` moves it among the paired phones.
+pub fn keep_pending(device: Device) -> Result<(), String> {
+    gate().take_pairing(Instant::now())?;
+    #[cfg(target_os = "macos")]
+    return mac::keep_pending(&crate::api_link::mac::default_keychain()?, device).map_err(String::from);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = device;
+        Err("unavailable".into())
+    };
+}
+
+/// Moves the pending phone `id` among the paired phones, only while the switch is on.
+pub fn promote(id: &str) -> Result<(), String> {
+    gate().require_on()?;
+    #[cfg(target_os = "macos")]
+    return mac::promote(&crate::api_link::mac::default_keychain()?, id).map_err(String::from);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = id;
+        Err("unavailable".into())
+    };
+}
+
+/// Whether `id` is paired now: in the paired phones and not pending. A read that fails is an error, never "paired".
+pub fn is_paired(id: &str) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    return mac::is_paired(&crate::api_link::mac::default_keychain()?, id).map_err(String::from);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = id;
+        Err("unavailable".into())
+    };
+}
+
+/// Forgets a phone wherever it is kept, paired or pending: Unpair, and a pairing that failed. Both are tried; the first
+/// failure is returned, and a pending phone that could not be removed stays pending for the next sweep.
+pub fn remove_device(id: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return {
+        let keychain = crate::api_link::mac::default_keychain()?;
+        let pending = mac::drop_pending(&keychain, id).map(|_| ());
+        let paired = mac::change(&keychain, |doc| Ok(without_device(doc, id)));
+        paired.and(pending).map_err(String::from)
+    };
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = id;
+        Err("unavailable".into())
+    };
+}
+
+/// Clears every pending phone but `spare` (the open pairing's own), at the app's start and at each new pairing. A sweep
+/// that cannot read or write the pending item leaves it as it is, pending, and the next one tries again.
+pub fn sweep_pending(spare: Option<&str>) -> Result<usize, String> {
+    #[cfg(target_os = "macos")]
+    return mac::sweep_pending(&crate::api_link::mac::default_keychain()?, spare).map_err(String::from);
+    #[cfg(not(target_os = "macos"))]
+    return {
+        let _ = spare;
         Err("unavailable".into())
     };
 }
@@ -582,12 +742,6 @@ pub fn sign_host(message: &str) -> Result<String, String> {
         let _ = message;
         Err("unavailable".into())
     };
-}
-
-/// Keeps a newly paired phone, spending the open pairing first.
-pub fn add_device(device: Device) -> Result<(), String> {
-    gate().take_pairing(Instant::now())?;
-    change(|doc| with_device(doc, device))
 }
 
 /// Notes a phone seen and its counter, only while the switch is on.
@@ -723,8 +877,11 @@ pub fn forget_on_failure<T>(read: Result<T, &'static str>) -> Result<T, &'static
 
 #[cfg(target_os = "macos")]
 pub mod mac {
-    use super::{b64url, host_id, is_relay_challenge, page_text, parse, relay_key, write_text, Doc, ACCOUNT};
-    use crate::api_link::mac::{read_item, write_item};
+    use super::{
+        b64url, host_id, is_relay_challenge, page_text, parse, parse_pending, promoted, relay_key, with_pending, without_pending, write_pending_text, write_text, Device, Doc, PendingDoc, ACCOUNT,
+        PENDING_ACCOUNT,
+    };
+    use crate::api_link::mac::{clear_item, read_item, write_item};
     use security_framework::os::macos::keychain::SecKeychain;
     use std::sync::Mutex;
     use zeroize::Zeroizing;
@@ -740,10 +897,11 @@ pub mod mac {
     pub fn read_with(
         lookup: impl FnOnce() -> Result<SecKeychain, String>,
         with_k: bool,
+        read_back: Option<&str>,
     ) -> Result<Option<Zeroizing<String>>, String> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         match lookup() {
-            Ok(keychain) => read_locked(&keychain, with_k).map_err(String::from),
+            Ok(keychain) => read_locked(&keychain, with_k, read_back).map_err(String::from),
             Err(error) => {
                 crate::remote_gate::learn(None);
                 crate::remote_channel::learn(None);
@@ -756,11 +914,34 @@ pub mod mac {
     #[cfg(test)]
     pub fn read(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        read_locked(keychain, with_k)
+        read_locked(keychain, with_k, None)
     }
 
-    /// `read`'s body, for callers that already hold `LOCK`.
-    fn read_locked(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
+    /// The page's read during the open pairing's read-back of `id`, for the tests.
+    #[cfg(test)]
+    pub fn read_back(keychain: &SecKeychain, id: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        read_locked(keychain, false, Some(id))
+    }
+
+    /// The pending item: `None` when there is none or this build cannot read it, an error when the keychain refused.
+    fn read_pending(keychain: &SecKeychain) -> Result<Option<PendingDoc>, &'static str> {
+        Ok(read_item(keychain, PENDING_ACCOUNT)?.and_then(|held| parse_pending(&held)))
+    }
+
+    /// Writes the pending item, or deletes it when it holds nothing, so an empty store leaves no item behind.
+    fn write_pending(keychain: &SecKeychain, pending: &PendingDoc) -> Result<(), &'static str> {
+        if pending.devices.is_empty() {
+            clear_item(keychain, PENDING_ACCOUNT)
+        } else {
+            write_item(keychain, PENDING_ACCOUNT, &write_pending_text(pending)?)
+        }
+    }
+
+    /// `read`'s body, for callers that already hold `LOCK`. `read_back` is the open pairing's kept phone: when it is
+    /// pending, it is added to what the page is given (never to what the gate and the sessions learn). A pending item that
+    /// cannot be read leaves it out, so the page's read-back fails and the pairing is refused.
+    fn read_locked(keychain: &SecKeychain, with_k: bool, read_back: Option<&str>) -> Result<Option<Zeroizing<String>>, &'static str> {
         // The shell's gate learns each phone's level from what is kept, here and after every write (item 206), so the page
         // never tells it one. An item that is missing or unreadable keeps no phone, so the gate admits none.
         let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
@@ -772,10 +953,78 @@ pub mod mac {
         crate::remote_gate::learn(doc.as_ref());
         // The shell's sessions learn each K the same way (item 206c), so a phone unpaired or given a new K loses its session.
         crate::remote_channel::learn(doc.as_ref());
-        match doc {
-            Some(doc) => page_text(&doc, with_k).map(Some),
-            None => Ok(None),
+        let Some(mut doc) = doc else { return Ok(None) };
+        if let Some(id) = read_back {
+            let pending = read_pending(keychain).ok().flatten().unwrap_or_default();
+            if let Some(device) = pending.devices.into_iter().find(|d| d.id == id) {
+                doc.devices.push(device);
+            }
         }
+        page_text(&doc, with_k).map(Some)
+    }
+
+    /// Keeps `device` pending, checked against the paired phones and the pending ones under the one lock. A paired document
+    /// that cannot be read refuses the pairing, as does a pending item the keychain will not read: neither is read as
+    /// empty. A damaged pending item holds no usable phone and is replaced.
+    pub fn keep_pending(keychain: &SecKeychain, device: Device) -> Result<(), &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = super::forget_on_failure(read_item(keychain, ACCOUNT))?.and_then(|held| parse(&held)).ok_or("invalid")?;
+        let pending = read_pending(keychain)?.unwrap_or_default();
+        let next = with_pending(&doc, pending, device)?;
+        write_pending(keychain, &next)
+    }
+
+    /// Moves the pending phone `id` among the paired phones. The pending item is written first, without it, and the paired
+    /// document after: a quit between the two loses a phone that was never told it paired, and never leaves one both
+    /// pending and paired. A paired document the keychain cannot write leaves the phone in neither, so it is refused.
+    pub fn promote(keychain: &SecKeychain, id: &str) -> Result<(), &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let doc = super::forget_on_failure(read_item(keychain, ACCOUNT))?.and_then(|held| parse(&held)).ok_or("invalid")?;
+        let pending = read_pending(keychain)?.ok_or("not_found")?;
+        let (next, left) = promoted(doc, pending, id)?;
+        write_pending(keychain, &left)?;
+        write_item(keychain, ACCOUNT, &write_text(&next)?)?;
+        crate::remote_gate::learn(Some(&next));
+        crate::remote_channel::learn(Some(&next));
+        Ok(())
+    }
+
+    /// Whether `id` is among the paired phones and not pending; a read that fails is an error.
+    pub fn is_paired(keychain: &SecKeychain, id: &str) -> Result<bool, &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let paired = read_item(keychain, ACCOUNT)?.and_then(|held| parse(&held)).is_some_and(|doc| doc.devices.iter().any(|d| d.id == id));
+        let pending = read_item(keychain, PENDING_ACCOUNT)?.is_some_and(|held| parse_pending(&held).is_none_or(|p| p.devices.iter().any(|d| d.id == id)));
+        Ok(paired && !pending)
+    }
+
+    /// Removes `id` from the pending item; whether it was there.
+    pub fn drop_pending(keychain: &SecKeychain, id: &str) -> Result<bool, &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(pending) = read_pending(keychain)? else { return Ok(false) };
+        let (left, removed) = without_pending(pending, id);
+        if removed {
+            write_pending(keychain, &left)?;
+        }
+        Ok(removed)
+    }
+
+    /// Clears every pending phone but `spare`, and a pending item this build cannot read; how many phones went. A read or
+    /// a write the keychain refuses is an error, and what was pending stays pending.
+    pub fn sweep_pending(keychain: &SecKeychain, spare: Option<&str>) -> Result<usize, &'static str> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(held) = read_item(keychain, PENDING_ACCOUNT)? else { return Ok(0) };
+        let Some(pending) = parse_pending(&held) else {
+            clear_item(keychain, PENDING_ACCOUNT)?;
+            return Ok(0);
+        };
+        let before = pending.devices.len();
+        let mut left = pending;
+        left.devices.retain(|d| spare == Some(d.id.as_str()));
+        let gone = before - left.devices.len();
+        if gone > 0 {
+            write_pending(keychain, &left)?;
+        }
+        Ok(gone)
     }
 
     /// The whole document, for the shell's own pairing (item 206h, remote_pairing.rs), which needs the host id and how many
@@ -872,6 +1121,7 @@ mod tests {
                 Err("keychain".to_string())
             },
             false,
+            None,
         );
         assert_eq!(result.err().as_deref(), Some("keychain"));
         let gate = crate::remote_gate::gate();
@@ -1202,6 +1452,107 @@ mod tests {
         assert_eq!(relay_key::sign(&host_with(|h| h.d = "short".into()), b"x"), Err("invalid"));
     }
 
+    /// The paired document's parser as the build before item 206k had it, field for field, so a downgrade is tested
+    /// against what that build reads, not against this build's own types.
+    mod old_build {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code)]
+        pub struct Doc {
+            pub v: u32,
+            pub host: Option<serde_json::Value>,
+            pub devices: Vec<Device>,
+        }
+
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        #[allow(dead_code)]
+        pub struct Device {
+            pub id: String,
+            pub name: String,
+            pub paired_at: u64,
+            pub last_seen: Option<u64>,
+            pub k: String,
+            pub token_hash: String,
+            pub credential_id: String,
+            pub public_key: String,
+            pub sign_count: u32,
+            #[serde(default)]
+            pub level: Option<String>,
+            #[serde(default)]
+            pub terminal: bool,
+            #[serde(default)]
+            pub manage: bool,
+        }
+    }
+
+    /// Item 206k: a phone kept pending changes nothing in the paired document, so a build from before the item still reads
+    /// every paired phone and the relay key, and sees no pending phone as paired. The pending item is another account.
+    #[test]
+    fn a_build_from_before_pending_reads_the_paired_document_whole_and_no_pending_phone() {
+        let doc = with_device(with_host(Doc::default(), host()).unwrap(), device(1)).unwrap();
+        let pending = with_pending(&doc, PendingDoc::default(), device(2)).unwrap();
+        let text = write_text(&doc).unwrap();
+        let old: old_build::Doc = serde_json::from_str(&text).expect("the build before reads the paired document");
+        assert_eq!(old.devices.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), vec![device(1).id.as_str()]);
+        assert!(old.host.is_some());
+        assert!(!text.contains(&device(2).id) && !text.contains("pending"), "{}", text.as_str());
+        // A paired document with a field the build before does not know is what it reads as none: never written here.
+        let with_field = text.replace("\"devices\":[", "\"pending\":[],\"devices\":[");
+        assert!(serde_json::from_str::<old_build::Doc>(&with_field).is_err());
+        // The pending item is an account of its own, which neither build reads as the paired document.
+        let pending_text = write_pending_text(&pending).unwrap();
+        assert_ne!(PENDING_ACCOUNT, ACCOUNT);
+        assert_eq!(parse_pending(&pending_text), Some(pending));
+    }
+
+    #[test]
+    fn keeps_one_phone_pending_and_refuses_one_past_it() {
+        let doc = with_device(Doc::default(), device(1)).unwrap();
+        let one = with_pending(&doc, PendingDoc::default(), device(2)).unwrap();
+        assert_eq!(one.devices.len(), MAX_PENDING);
+        assert_eq!(with_pending(&doc, one.clone(), device(3)), Err("busy"));
+        // A pending item that holds one past the limit is read as damaged, and none is written.
+        let two = PendingDoc { v: 1, devices: vec![device(2), device(3)] };
+        assert!(write_pending_text(&two).is_err());
+        let text = serde_json::to_string(&two).unwrap();
+        assert_eq!(parse_pending(&text), None);
+        for bad in [String::new(), "{}".into(), text.replace("\"v\":1", "\"v\":2"), serde_json::to_string(&one).unwrap().replace("\"devices\"", "\"x\":1,\"devices\"")] {
+            assert_eq!(parse_pending(&bad), None, "{bad}");
+        }
+        // An id or a passkey held by a paired or a pending phone is refused, as is a Mac with seven paired phones.
+        assert_eq!(with_pending(&doc, PendingDoc::default(), device(1)), Err("exists"));
+        assert_eq!(with_pending(&doc, one.clone(), device_with(2, |d| d.id = device(4).id.clone())), Err("credential_taken"));
+        assert_eq!(with_pending(&doc, PendingDoc::default(), device_with(4, |d| d.credential_id = device(1).credential_id.clone())), Err("credential_taken"));
+        assert_eq!(with_pending(&doc, PendingDoc::default(), device_with(4, |d| d.k = "x".into())), Err("invalid"));
+        let mut full = Doc::default();
+        for n in 10..10 + MAX_PHONES as u8 {
+            full = with_device(full, device(n)).unwrap();
+        }
+        assert_eq!(with_pending(&full, PendingDoc::default(), device(2)), Err("full"));
+    }
+
+    #[test]
+    fn a_pending_phone_moves_among_the_paired_ones_once_and_never_both() {
+        let doc = with_device(Doc::default(), device(1)).unwrap();
+        let pending = with_pending(&doc, PendingDoc::default(), device(2)).unwrap();
+        let (paired, left) = promoted(doc.clone(), pending.clone(), &device(2).id).unwrap();
+        assert_eq!(paired.devices, vec![device(1), device(2)]);
+        assert!(left.devices.is_empty());
+        assert_eq!(promoted(paired, left, &device(2).id).err(), Some("not_found"), "a second move finds nothing");
+        assert_eq!(promoted(doc, pending.clone(), &device(3).id).err(), Some("not_found"));
+        let (gone, removed) = without_pending(pending.clone(), &device(2).id);
+        assert!(removed && gone.devices.is_empty());
+        assert_eq!(without_pending(pending.clone(), &device(3).id), (pending, false));
+    }
+
+    /// A pending phone's K and token hash are never printed, as a paired one's are not.
+    #[test]
+    fn a_pending_record_never_shows_k_or_its_token_hash() {
+        let shown = format!("{:?}", PendingDoc { v: 1, devices: vec![device(7)] });
+        assert!(!shown.contains(&device(7).k[..16]) && !shown.contains(&device(7).token_hash[..12]), "{shown}");
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn has_no_keychain_outside_macos_yet() {
@@ -1325,6 +1676,55 @@ mod tests {
             assert!(read(&s.keychain).unwrap().is_none());
             mac::change(&s.keychain, |doc| with_host(doc, host())).unwrap();
             assert_eq!(parse(&read(&s.keychain).unwrap().unwrap()).unwrap().host, Some(host()));
+        }
+
+        /// Item 206k: a phone kept pending is in no table that admits a request and in no read of the page's but the open
+        /// pairing's read-back; moved among the paired phones, it is in all of them; swept, it is gone.
+        #[test]
+        fn a_pending_phone_is_refused_everywhere_until_it_is_moved_and_a_sweep_clears_it() {
+            use super::super::{PENDING_ACCOUNT, Level};
+            let s = scratch("remote-keys-pending");
+            mac::change(&s.keychain, |doc| with_host(doc, host())).unwrap();
+            mac::change(&s.keychain, |doc| with_device(doc, device(1))).unwrap();
+            // An id no other test teaches the shared gate, so a concurrent test cannot admit it by its own document.
+            let mut phone = device(0xA6);
+            phone.level = Level::Work;
+            let id = phone.id.clone();
+            mac::keep_pending(&s.keychain, phone).unwrap();
+            assert_eq!(mac::keep_pending(&s.keychain, device(3)), Err("busy"), "one pending at a time");
+            {
+                let page = mac::read(&s.keychain, false).unwrap().unwrap();
+                assert!(!page.contains(&id), "the page's read leaves the pending phone out");
+                let gate = crate::remote_gate::gate();
+                assert_eq!(gate.as_ref().unwrap().admit(&id, "list", crate::remote_gate::Form::Full), Err("unknown_device"));
+            }
+            let back = mac::read_back(&s.keychain, &id).unwrap().unwrap();
+            assert!(back.contains(&id) && !back.contains(&device(0xA6).k), "the read-back shows it, never its K");
+            assert!(!mac::read_back(&s.keychain, &device(3).id).unwrap().unwrap().contains(&device(3).id));
+            assert_eq!(mac::is_paired(&s.keychain, &id), Ok(false));
+            mac::promote(&s.keychain, &id).unwrap();
+            assert_eq!(mac::is_paired(&s.keychain, &id), Ok(true));
+            assert!(read_item(&s.keychain, PENDING_ACCOUNT).unwrap().is_none(), "an empty pending item is not kept");
+            assert_eq!(mac::promote(&s.keychain, &id), Err("not_found"), "moved once");
+            assert!(mac::read(&s.keychain, false).unwrap().unwrap().contains(&id));
+
+            // A phone left pending is swept, and a damaged pending item is cleared; neither is ever paired.
+            mac::keep_pending(&s.keychain, device(3)).unwrap();
+            assert_eq!(mac::sweep_pending(&s.keychain, Some(&device(3).id)), Ok(0), "the open pairing's own is spared");
+            assert_eq!(mac::sweep_pending(&s.keychain, None), Ok(1));
+            assert!(read_item(&s.keychain, PENDING_ACCOUNT).unwrap().is_none());
+            write_item(&s.keychain, PENDING_ACCOUNT, "{\"v\":1,\"devices\":[{\"id\":\"x\"}]}").unwrap();
+            assert_eq!(mac::is_paired(&s.keychain, &id), Ok(false), "a pending item it cannot read is never read as none pending");
+            assert_eq!(mac::sweep_pending(&s.keychain, None), Ok(0));
+            assert!(read_item(&s.keychain, PENDING_ACCOUNT).unwrap().is_none());
+            assert_eq!(mac::sweep_pending(&s.keychain, None), Ok(0), "nothing to sweep");
+            let doc = parse(&read(&s.keychain).unwrap().unwrap()).unwrap();
+            assert_eq!(doc.devices.iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![device(1).id.clone(), id.clone()]);
+
+            // A removal takes a pending phone too.
+            mac::keep_pending(&s.keychain, device(4)).unwrap();
+            assert_eq!(mac::drop_pending(&s.keychain, &device(4).id), Ok(true));
+            assert_eq!(mac::drop_pending(&s.keychain, &device(4).id), Ok(false));
         }
 
         #[test]
