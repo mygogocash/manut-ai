@@ -472,11 +472,17 @@ it("on MacTab shows the project picker on the machine overview and only the lane
   };
 
   render(<MacTab s={en} backend={backend} scanner={{ available: false, scan: async () => null }} />);
-  const projectSelect = await screen.findByLabelText(m.editor.project);
+  await screen.findByLabelText(m.editor.project);
   expect(screen.getByLabelText(m.editor.editor)).toBe(screen.getByTestId("machine-editor-pick"));
   expect(screen.getAllByTestId("machine-editor")).toHaveLength(1);
-  fireEvent.change(projectSelect, { target: { value: "p-till" } });
-  fireEvent.change(screen.getByTestId("machine-editor-pick"), { target: { value: "zed" } });
+  // A reconnect on a slow runner blanks the lists and replaces the card's selects, so the pick is made on the element that is
+  // there now, and again until the card holds it (the pick itself survives a refresh: see the panel test above).
+  await waitFor(() => {
+    fireEvent.change(screen.getByLabelText(m.editor.project), { target: { value: "p-till" } });
+    fireEvent.change(screen.getByTestId("machine-editor-pick"), { target: { value: "zed" } });
+    expect((screen.getByLabelText(m.editor.project) as HTMLSelectElement).value).toBe("p-till");
+    expect((screen.getByTestId("machine-editor-pick") as HTMLSelectElement).value).toBe("zed");
+  });
   fireEvent.click(screen.getByTestId("machine-editor-open"));
   await waitFor(() => expect(screen.getByTestId("machine-editor-opened").textContent).toBe(m.editor.opened("Zed", "Studio Mac")));
   expect(screen.getByRole("status").textContent).toBe(m.actionDone);
@@ -486,7 +492,7 @@ it("on MacTab shows the project picker on the machine overview and only the lane
 
   // Refusal surfaces through OperationNote and never says Opened.
   refuseProject = true;
-  fireEvent.change(projectSelect, { target: { value: "p-site" } });
+  fireEvent.change(screen.getByLabelText(m.editor.project), { target: { value: "p-site" } });
   fireEvent.click(screen.getByTestId("machine-editor-open"));
   await waitFor(() => expect(screen.getByRole("status").textContent).toBe(m.notes.no_project));
   expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
