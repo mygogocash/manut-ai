@@ -302,6 +302,30 @@ describe("Buddy on the allowance, streamed (item 304c)", () => {
     expect(r.seen.ends).toBe(0);
   });
 
+  it("stays stopped once a switch stopped it, though the workspace is switched back before the next piece (#883)", async () => {
+    const l = streamingLink();
+    const r = recorder();
+    let shown = "session-1:workspace-a";
+    const buddy = new HostedBuddy(() => l, () => shown);
+    buddy.send(turn(), r.out);
+    const call = await l.next();
+    call.onText("Hi");
+    shown = "session-1:workspace-b";
+    call.onText(" seen in b");
+    expect(call.signal.aborted).toBe(true);
+    shown = "session-1:workspace-a";
+    call.onText(" after coming back");
+    call.end({ kind: "done" });
+    await settle();
+    expect(r.seen.steps).toEqual(["Hi"]);
+    expect(r.seen.said).toEqual([]);
+    expect(r.seen.ends).toBe(0);
+    // The conversation is free for a new message: the stopped run no longer holds it.
+    buddy.send(turn("again"), recorder().out);
+    await settle();
+    expect(l.calls).toHaveLength(2);
+  });
+
   it("drops a late piece after a sign-out, and sends nothing while signed out", async () => {
     const l = streamingLink();
     const r = recorder();

@@ -8,7 +8,7 @@ import { setLang } from "../i18n";
 import { MADE_HELD_MAX, type MadeItem } from "../runtime/made";
 import { withoutTags } from "../withoutTags";
 import { ArtifactsView, type ArtifactsViewProps } from "./ArtifactsPage";
-import { MadeView, type MadeViewProps } from "./MadeList";
+import { MadeView, menuLines, type ChangeProps, type MadeViewProps } from "./MadeList";
 import type { MadeState } from "./made";
 
 const NOW = Date.UTC(2026, 11, 9, 5);
@@ -19,7 +19,7 @@ const MAKING: MadeItem = { id: "m1", kind: "page", title: "About page", who: "ki
 const ready = (over: Partial<Extract<MadeState, { kind: "ready" }>> = {}): MadeState =>
   ({ kind: "ready", shop: "ws-a", items: [POST, SHEET], next: null, missing: [], older: false, more: "idle", capped: false, ...over });
 
-function draw(over: Partial<MadeViewProps>): string {
+function draw(over: Partial<MadeViewProps> & { practice?: boolean }): string {
   const noop = () => {};
   return renderToString(
     <MadeView state={ready()} chip="all" open={null} nowMs={NOW} copied={false} note={null} canShare nameOf={(b) => b.toUpperCase()}
@@ -161,5 +161,62 @@ describe("the publish ask a Share… opens in Practice", () => {
     expect(html).toMatch(/disabled=""[^>]*data-testid="art-ask-yes"/);
     const connected = renderToString(<ArtifactsView {...p} state={{ kind: "ready", shop: "ws-a", publishing: "on" }} ask={{ ...p.ask!, practice: undefined } as ArtifactsViewProps["ask"]} />);
     expect(connected).not.toMatch(/disabled=""[^>]*data-testid="art-ask-yes"/);
+  });
+});
+
+describe("an open item's menu, rename form and removal ask (item 237q2)", () => {
+  const noop = () => {};
+  const KEPT: MadeItem = { ...SHEET, changeable: true };
+  const changes = (state: ChangeProps["state"] = { kind: "idle" }, note: ChangeProps["note"] = null): ChangeProps => ({
+    state, note, onRename: noop, onType: noop, onSave: noop, onCancel: noop, onDownload: noop, onDelete: noop, onConfirm: noop,
+  });
+
+  it("offers Rename and Delete… only for an item the person may change, and Download for one with something in it", () => {
+    expect(menuLines(KEPT)).toEqual(["rename", "download", "delete"]);
+    expect(menuLines(SHEET)).toEqual(["download"]);
+    expect(menuLines({ ...MAKING, changeable: true })).toEqual(["rename", "delete"]);
+    expect(menuLines(MAKING)).toEqual([]);
+    const html = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes() });
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain(`aria-label="More for Price list"`);
+    // Nothing to offer, no menu button.
+    expect(count(draw({ state: ready({ items: [MAKING] }), open: "m1", changes: changes() }), "made-menu-btn")).toBe(0);
+    // A row stays an option with no button inside it.
+    expect(html).not.toMatch(/role="option"[^>]*>(?:(?!<\/li>).)*<button/);
+  });
+
+  it("draws the rename form with its label, the person's words and why a name is refused", () => {
+    const html = draw({ state: ready({ items: [KEPT] }), open: "s1",
+      changes: changes({ kind: "renaming", shop: "ws-a", id: "s1", was: "Price list", draft: "", busy: false, error: "Give it a name." }) });
+    expect(html).toContain('<label for="made-rename-name">Name</label>');
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain('aria-describedby="made-rename-err"');
+    expect(words(html)).toContain("Give it a name.");
+    // The menu cannot be opened again while the form is open.
+    expect(html).toMatch(/class="btn ghost made-menu-btn"[^>]*disabled=""/);
+  });
+
+  it("names the item in the removal ask, says what Delete does, and says Practice deletes only the sample", () => {
+    const ask = (live: boolean) => changes({ kind: "deleting", shop: "ws-a", id: "s1", name: "Price list", live, busy: false, error: null });
+    const kept = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: ask(false) });
+    expect(kept).toContain('role="alertdialog"');
+    expect(words(kept)).toContain("Delete “Price list”?");
+    expect(words(kept)).toContain("This deletes it from Manut AI. It can't be undone.");
+    expect(count(kept, "made-ask-practice")).toBe(0);
+    const live = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: ask(true), practice: true });
+    expect(words(live)).toContain("This takes it off this list only. What went out stays where it went");
+    expect(words(live)).toContain("This is Practice, so only the sample is deleted.");
+    // The ask is about the open item only.
+    expect(count(draw({ state: ready({ items: [POST, KEPT] }), open: "p1", changes: ask(false) }), "made-ask")).toBe(0);
+  });
+
+  it("says a change's outcome in one polite region that is there before anything is said, under the list", () => {
+    const quiet = draw({ state: ready({ items: [KEPT] }), changes: changes() });
+    expect(quiet).toMatch(/aria-live="polite" data-testid="made-change-note"><\/p>/);
+    const ok = draw({ state: ready({ items: [KEPT] }), changes: changes({ kind: "idle" }, { kind: "ok", text: "Deleted." }) });
+    expect(ok).toMatch(/class="art-msg" aria-live="polite" data-testid="made-change-note">Deleted\./);
+    const err = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "idle" }, { kind: "err", text: "Nothing was saved. Try again." }) });
+    expect(err).toMatch(/class="art-msg err" aria-live="polite" data-testid="made-change-note">Nothing was saved/);
+    expect(count(err, "made-change-note")).toBe(1);
   });
 });

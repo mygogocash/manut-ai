@@ -174,3 +174,18 @@ describe("the filter chips", () => {
     expect(filterMade(items, "file")).toEqual([]);
   });
 });
+
+describe("a change made in the list (item 237q2)", () => {
+  it("renames and takes off an item only in the list of the workspace it was changed in", async () => {
+    const states: MadeState[] = [];
+    const l = new MadeLoader(async () => answer([item(1), item(2)]), (s) => states.push(s));
+    await l.reload();
+    l.renamed("ws-b", "i1", "Elsewhere");
+    l.removed("ws-b", "i2");
+    expect(l.state).toMatchObject({ items: [{ id: "i1", title: "Item 1" }, { id: "i2" }] });
+    l.renamed("ws-a", "i1", "Lunch");
+    l.removed("ws-a", "i2");
+    expect(l.state).toMatchObject({ kind: "ready", items: [{ id: "i1", title: "Lunch" }] });
+    expect((l.state as Extract<MadeState, { kind: "ready" }>).items).toHaveLength(1);
+  });
+});

@@ -49,6 +49,7 @@ pub const CHARS: [&str; 47] = [
 /// The virtual key codes of the keys that type a character, whose place a layout decides: `kVK_ANSI_A` (0x00) to
 /// `kVK_ANSI_Grave` (0x32), `kVK_ISO_Section` (0x0A) among them, without Return, Tab and Space. The keypad is left out:
 /// apps read its keys apart.
+#[cfg(any(target_os = "macos", test))]
 pub fn char_codes() -> impl Iterator<Item = u16> {
     (0x00..=0x32).filter(|c| ![0x24, 0x30, 0x31].contains(c))
 }
@@ -235,6 +236,7 @@ impl Chord {
 
     /// The modifier flags for `CGEventSetFlags`: `kCGEventFlagMaskShift` and the others are IOKit's `NX_SHIFTMASK`
     /// (0x00020000), `NX_CONTROLMASK` (0x00040000), `NX_ALTERNATEMASK` (0x00080000) and `NX_COMMANDMASK` (0x00100000).
+    #[cfg(any(target_os = "macos", test))]
     pub fn flags(&self) -> u64 {
         let mut f = 0;
         if self.shift {

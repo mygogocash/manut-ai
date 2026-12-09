@@ -28,6 +28,8 @@ pub(crate) struct FakePair {
     /// Run inside the keychain write, to stand for what happens while it waits.
     pub during_add: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub wall: Mutex<u64>,
+    /// The monotonic clock as the pairing reads it after a keychain write, when a test sets it.
+    pub clock: Mutex<Option<Instant>>,
 }
 
 fn host_key() -> HostKey {
@@ -46,6 +48,7 @@ impl FakePair {
             removed: Mutex::new(Vec::new()),
             during_add: Mutex::new(None),
             wall: Mutex::new(1_000_000),
+            clock: Mutex::new(None),
         })
     }
 
@@ -102,6 +105,9 @@ impl PairEnv for FakePair {
     fn wall_ms(&self) -> u64 {
         *self.wall.lock().unwrap()
     }
+    fn now(&self) -> Instant {
+        self.clock.lock().unwrap().unwrap_or_else(Instant::now)
+    }
 }
 
 /// A kept phone for a record, made up: what fills the Mac's seven places, or holds a passkey a newcomer tries to reuse.
@@ -122,10 +128,15 @@ pub(crate) struct FakeWire {
     pub frames: Mutex<Vec<Vec<u8>>>,
     pub closed: AtomicBool,
     pub closes: Mutex<Option<mpsc::Sender<()>>>,
+    /// Refuses every send, as a road does once its phone has gone.
+    pub refuse: AtomicBool,
 }
 
 impl PairWire for FakeWire {
     fn send(&self, frames: Vec<Vec<u8>>) -> bool {
+        if self.refuse.load(Ordering::SeqCst) {
+            return false;
+        }
         self.frames.lock().unwrap().extend(frames);
         true
     }
@@ -880,4 +891,47 @@ fn the_pairing_commands_answer_main_only() {
             None => assert!(call(&main, cmd, body).is_ok(), "{cmd} from main"),
         }
     }
+}
+
+#[test]
+fn the_pages_wait_after_the_keychain_write_starts_when_the_write_is_back() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    // The keychain takes sixteen seconds to write, longer than the page's whole wait.
+    let (env, back) = (run.env.clone(), run.at(5) + Duration::from_secs(16));
+    *run.env.during_add.lock().unwrap() = Some(Box::new(move || *env.clock.lock().unwrap() = Some(back)));
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    assert!(run.pairing.tick(run.started.pairing, back + Duration::from_secs(1)), "the clock leaves the page its wait");
+    run.pairing.finish(run.started.pairing, true, back + Duration::from_secs(1)).unwrap();
+    assert_eq!(run.phone_heard(), vec![json!({"t": "paired"})]);
+    assert!(run.env.removed.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_phone_whose_stream_ended_before_the_finish_is_not_reported_paired_and_is_forgotten() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    // The phone left while the page read the record back.
+    run.pairing.stream_closed(run.token);
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("refused"));
+    assert_eq!(*run.env.removed.lock().unwrap(), vec![kept.id]);
+    let events = told(&run.rx);
+    assert_eq!(events.last().unwrap()["phase"], "failed", "the page is never told it paired: {events:?}");
+    assert!(events.iter().all(|e| e["phase"] != "paired"));
+}
+
+#[test]
+fn a_road_that_refuses_the_outcome_leaves_the_phone_forgotten_and_the_page_told_it_failed() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    run.wire.refuse.store(true, Ordering::SeqCst);
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("refused"));
+    assert_eq!(*run.env.removed.lock().unwrap(), vec![kept.id]);
+    assert!(told(&run.rx).iter().all(|e| e["phase"] != "paired"));
+    assert_eq!(run.pairing.step(), None);
 }

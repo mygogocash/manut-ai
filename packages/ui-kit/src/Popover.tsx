@@ -3,7 +3,7 @@
 // gets which one, so a trigger can take focus back on Escape. It arrives with a short Rise and, once closed, fades out
 // where it stands (inert, showing what it showed last) before it leaves the page (controls.css `.ui-pop`, leave.ts).
 // The kit's Menu is this popover with `role="menu"`.
-import { useEffect, useRef, type AriaRole, type KeyboardEventHandler, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type AriaRole, type KeyboardEventHandler, type ReactNode } from "react";
 import { useLeaving } from "./leave";
 
 export interface PopoverProps {
@@ -23,11 +23,23 @@ export interface PopoverProps {
   /** Its id, for the trigger's aria-controls. */
   id?: string | undefined;
   testId?: string | undefined;
+  /** Keeps it inside the window (opt-in, so the other uses stay as they are): it opens on the side with room, flips when the
+   *  other side has more, caps its height to the room left and scrolls inside, and shifts sideways only as far as it must.
+   *  It is measured against its offset parent (the trigger's wrapper), again when the window or the popover's own size changes. */
+  fit?: boolean | undefined;
 }
 
-export function Popover({ open, onClose, children, align = "right", side = "bottom", width = 248, className, label, role = "dialog", onKeyDown, id, testId }: PopoverProps) {
+/** The air a fitted popover keeps from the window's edge, in CSS px. */
+export const FIT_MARGIN = 8;
+/** The gap `.ui-pop-top` and `.ui-pop-bottom` leave between the trigger and the popover (controls.css), in CSS px. */
+const FIT_GAP = 6;
+
+export function Popover({ open, onClose, children, align = "right", side: wantSide = "bottom", width = 248, className, label, role = "dialog", onKeyDown, id, testId, fit }: PopoverProps) {
   const ref = useRef<HTMLDivElement>(null);
   const { drawn, leaving } = useLeaving(open);
+  // the side a fitted popover opens on (the asked one unless the other has more room)
+  const [fitSide, setFitSide] = useState<"top" | "bottom">(wantSide);
+  const side = fit ? fitSide : wantSide;
   // what it showed while open, so a parent that draws nothing once closed does not empty a popover that is fading
   const shown = useRef(children);
   if (open) shown.current = children;
@@ -48,6 +60,50 @@ export function Popover({ open, onClose, children, align = "right", side = "bott
       document.removeEventListener("keydown", onKey);
     };
   }, [open, onClose]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!fit || !open || !drawn || !el) return;
+    const place = () => {
+      const anchor = (el.offsetParent ?? el.parentElement) as HTMLElement | null;
+      if (!anchor) return;
+      // measured as the popover would be unconstrained, so a window that has grown gives its height back
+      el.style.maxHeight = "";
+      el.style.overflowY = "";
+      el.style.left = "";
+      el.style.right = "";
+      const a = anchor.getBoundingClientRect();
+      const h = el.offsetHeight;
+      const w = el.offsetWidth;
+      const above = a.top - FIT_GAP - FIT_MARGIN;
+      const below = window.innerHeight - a.bottom - FIT_GAP - FIT_MARGIN;
+      const other = wantSide === "top" ? below : above;
+      const room = wantSide === "top" ? above : below;
+      const flip = h > room && other > room;
+      const chosen: "top" | "bottom" = flip ? (wantSide === "top" ? "bottom" : "top") : wantSide;
+      setFitSide((cur) => (cur === chosen ? cur : chosen));
+      const roomChosen = flip ? other : room;
+      if (h > roomChosen) {
+        el.style.maxHeight = `${Math.max(0, Math.floor(roomChosen))}px`;
+        el.style.overflowY = "auto";
+      }
+      // sideways: from the chip's own edge, moved only as far as the window needs
+      const x0 = align === "left" ? a.left : a.right - w;
+      const x = Math.max(FIT_MARGIN, Math.min(x0, window.innerWidth - FIT_MARGIN - w));
+      const shift = Math.round(x - x0);
+      if (shift !== 0) {
+        if (align === "left") el.style.left = `${shift}px`;
+        else el.style.right = `${-shift}px`;
+      }
+    };
+    place();
+    window.addEventListener("resize", place);
+    const ro = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    ro?.observe(el);
+    return () => {
+      window.removeEventListener("resize", place);
+      ro?.disconnect();
+    };
+  }, [fit, open, drawn, wantSide, align]);
   if (!drawn) return null;
   return (
     <div
@@ -56,7 +112,7 @@ export function Popover({ open, onClose, children, align = "right", side = "bott
       role={role}
       aria-label={label}
       className={`ui-pop ui-pop-${side} ui-pop-${align}${className ? ` ${className}` : ""}`}
-      style={{ width }}
+      style={fit ? { width, maxWidth: `calc(100vw - ${FIT_MARGIN * 2}px)` } : { width }}
       onKeyDown={onKeyDown}
       data-testid={testId}
       {...(leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}

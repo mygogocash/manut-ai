@@ -50,6 +50,7 @@ use zeroize::{Zeroize, Zeroizing};
 use crate::lock::LockOrRecover;
 
 /// The keychain service of every secret this list keeps.
+#[cfg(any(target_os = "macos", test))]
 pub const SERVICE: &str = "xyz.manut.desktop.mcp";
 /// The one secret of an address that signs in with a bearer token.
 pub const BEARER: &str = "bearer";

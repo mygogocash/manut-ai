@@ -331,8 +331,11 @@ Errors: 503 `alerts_unavailable` (AuthObject could not be read).
 
 - **Streaming for every caller.** `streamModel` (item 304c) streams a words-only call with the same hold before it
   and one settlement after (`docs/pilot-api.md`, "Buddy's hosted allowance, streamed"); only Buddy's allowance uses it.
-  Every other call waits for the whole answer, which is why one call may ask for at most 16,000 output tokens, and a
-  streamed call with a file is refused.
+  A streamed call is held to the same 16,000 output tokens a call may ask for (`MAX_OUTPUT_TOKENS`), and Buddy asks for
+  at most 1,024 (`apps/api/src/buddy-hosted.ts`). The gateway settles every stream once however it ends, except when the
+  settlement itself is lost (the meter cannot be reached at the end): the hold then stays until it expires and is
+  charged at its worst case, as a whole call's lost settlement is. Every other call waits for the whole answer, which
+  is why one call may ask for at most 16,000 output tokens, and a streamed call with a file is refused.
 - **Prompt caching, tool use and images.** The interface is plain text. Adding caching means pricing cache writes
   and reads properly instead of the conservative counts above.
 - **Refusal fallbacks.** Anthropic can re-run a refused request on another model, billed at that model's price.

@@ -711,6 +711,34 @@ describe("an operator's transfer timed against an owner's deletion", () => {
       body: { tenant: shop.tenant } })).status).toBe(200);
   });
 
+  it("a late claim for an older confirmation never takes a newer one's, so the unlink waits on the newer (#880)", async () => {
+    const { shop, owner } = await ownedShop("Baan Late");
+    const { peopleCall } = await import("../src/people");
+    const newer = crypto.randomUUID();
+    const older = crypto.randomUUID();
+    const claim = (confirmationId: string, requestedAt: number) =>
+      peopleCall(bindings, shop.tenant, "/people/claim-deletion", { accountId: owner.accountId, confirmationId, requestedAt });
+    const first = await claim(newer, 2_000);
+    expect(first.status).toBe(200);
+    await first.body?.cancel();
+    const late = await claim(older, 1_000);
+    expect(late.status).toBe(409);
+    expect(await late.json()).toEqual({ error: "claim_superseded" });
+    // The claim still names the newer confirmation: the unlink is refused naming it, not the older one.
+    const refused = await peopleCall(bindings, shop.tenant, "/people/unlink-owner",
+      { actor: { kind: "system" }, clears: crypto.randomUUID() });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "deletion_claimed", confirmationId: newer });
+    // A newer confirmation still replaces an older one's claim, and the same one claims again.
+    const newest = crypto.randomUUID();
+    const replaced = await claim(newest, 3_000);
+    expect(replaced.status).toBe(200);
+    await replaced.body?.cancel();
+    const again = await claim(newest, 3_000);
+    expect(again.status).toBe(200);
+    await again.body?.cancel();
+  });
+
   it("a claim that cannot be written stops the deletion, and is never taken for a refusal", async () => {
     const { shop, owner } = await ownedShop("Baan Race");
     const owned = [{ shop: shop.tenant, name: shop.name }];

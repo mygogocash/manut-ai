@@ -143,6 +143,10 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const artifactsResp = await tenantCall(env, tenant, `/artifacts/export?${query}`, { headers: { "x-artifacts": "1" } });
   if (!artifactsResp.ok) failed.push("artifacts");
   const artifacts = (artifactsResp.ok ? await artifactsResp.json() : {}) as { artifacts?: unknown[] };
+  // What the team made and the app keeps: every page and sheet with what it holds (made-store.ts, item 237q2).
+  const madeResp = await tenantCall(env, tenant, `/made/export?${query}`, { headers: { "x-made": "1" } });
+  if (!madeResp.ok) failed.push("made");
+  const made = (madeResp.ok ? await madeResp.json() : {}) as { made?: unknown[] };
   // Buddy's chat with the owner: every thread, newest first, with every message, oldest first (chat-store.ts).
   const chatResp = await tenantCall(env, tenant, `/chat/export?${query}`);
   if (!chatResp.ok) failed.push("chat");
@@ -197,6 +201,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     memory,
     people,
     artifacts: artifacts.artifacts ?? [],
+    made: made.made ?? [],
     chat: { threads: chat.threads ?? [], model: chat.model ?? null },
     chatLinks: chatLinks.links ?? [],
     updates: updates.posts ?? [],

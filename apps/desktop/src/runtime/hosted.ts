@@ -249,7 +249,8 @@ export class HostedBuddy implements BuddyMind {
     // Taken before anything is sent: a piece or an answer that comes after the workspace or the sign-in changed is not this
     // answer's any more.
     const scope = this.scope();
-    const mine = () => this.running.get(turn.key) === run && scope !== null && this.scope() === scope;
+    // A run once stopped stays stopped: an abort is never undone by the scope coming back (A, then B, then A again).
+    const mine = () => this.running.get(turn.key) === run && !run.stop.signal.aborted && scope !== null && this.scope() === scope;
     const finish = (fn: () => void) => {
       if (!mine()) {
         // A late answer, or one from a workspace or sign-in no longer shown: dropped, and its request stopped.
@@ -270,7 +271,9 @@ export class HostedBuddy implements BuddyMind {
       let said = "";
       const onText = (text: string) => {
         if (!mine()) {
-          // Stop, close, a switch or a sign-out came first: the piece is dropped and the request stopped.
+          // Stop, close, a switch or a sign-out came first: the piece is dropped, the run let go of and the request stopped,
+          // so a later piece or end finds it gone even once the scope is back to where it started.
+          if (this.running.get(turn.key) === run) this.running.delete(turn.key);
           run.stop.abort();
           return;
         }

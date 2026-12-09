@@ -147,8 +147,9 @@ export default function Settings({ page }: SlotProps["settings"]) {
   // shown keeps the rows that match. A page the search does not cover (a team member's, the shop's people) has no result to show.
   const query = useSettingsQuery();
   // The search does not read the language itself, but the words it searches are the language's, so a new language searches again.
+  // The workspace's rows are searched only while it is one the person owns, so a switch finds them again (or no more).
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const found = useMemo(() => searchSettings(query), [query, s.ui.lang]);
+  const found = useMemo(() => searchSettings(query), [query, s.ui.lang, s.shops.list, s.shops.current, s.shops.switching]);
   const covered = SEARCH_PAGES[current] ? current : null;
   // the rows drawn below read it (state.ts): set as the page is drawn, so a row knows its page the moment it draws
   scopeTo(covered);

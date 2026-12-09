@@ -104,6 +104,7 @@ pub struct StoredPasskey {
 
 impl StoredPasskey {
     /// A record's passkey, or `None` for one this build cannot read (which answers nothing).
+    #[cfg(any(target_os = "macos", test))]
     pub fn of_record(credential_id: &str, public_key: &str, sign_count: u32) -> Option<StoredPasskey> {
         let credential_id = from_b64url(credential_id)?.to_vec();
         let public_key = from_b64url(public_key)?.to_vec();

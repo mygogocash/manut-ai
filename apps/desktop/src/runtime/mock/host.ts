@@ -44,7 +44,7 @@ import type {
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
-import { pageOf, type MadeItem, type MadeStatus } from "../made";
+import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
 import { MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, type NewRoutineRefusal, type RoutineLastRun, type RoutineRow } from "../routines";
 import { proposeFromWords, type WordsRefusal } from "./routineWords";
@@ -353,11 +353,11 @@ export class MockHost {
   private timedOut = new Map<string, { key: string; words: string }>();
   /** Ask again's record, old request id to the new ask's id and the turn making it, written before the new ask is made, so a second
    *  Ask again for the same old ask gives the same new one and never prepares it twice. The record holds only while the new ask
-   *  exists (`madeAsks`) or its turn is still on its way to making it: a turn that ends first (a stop, a Pause) leaves an id no card
+   *  exists (`turnAsks`) or its turn is still on its way to making it: a turn that ends first (a stop, a Pause) leaves an id no card
    *  carries, which a later Ask again must not return (CodeRabbit on #846). */
   private askedAgain = new Map<string, { id: string; turn: Turn }>();
   /** The reply asks that have been made, by request id: what tells an Ask again record that its new ask really exists. */
-  private madeAsks = new Set<string>();
+  private turnAsks = new Set<string>();
 
   constructor(opts: MockHostOptions = {}) {
     this.now = opts.now ?? (() => Date.now() / 1000);
@@ -387,7 +387,7 @@ export class MockHost {
     this.replyAsks.clear();
     this.timedOut.clear();
     this.askedAgain.clear();
-    this.madeAsks.clear();
+    this.turnAsks.clear();
     this.removalAsks.clear();
     this.consumedRemovals.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
@@ -713,10 +713,62 @@ export class MockHost {
           : job.stage === "sent" || job.stage === "checked"
             ? (m.kind === "post" || m.kind === "page") && job.recipients.length > 0 ? "live" : "done"
             : "draft";
-        return { id: `${job.id}:${i}`, kind: m.kind, title: m.title, who: job.bot, at: job.at, status, body: m.body ? copy(m.body) : null,
-          chat: { bot: job.bot, job: job.id } };
+        const id = `${job.id}:${i}`;
+        return { id, kind: m.kind, title: this.madeNames.get(id) ?? m.title, who: job.bot, at: job.at, status,
+          body: m.body ? copy(m.body) : null, chat: { bot: job.bot, job: job.id }, changeable: true };
       });
-    });
+    }).filter((item) => !this.madeGone.has(item.id));
+  }
+
+  // Practice's Rename and Delete (item 237q2): the sample's own, kept in memory, never anywhere else. Delete goes through the same
+  // three steps as on Connected (an ask naming the exact item, the person's answer, then the delete), so the page shows the same
+  // ask; a yes deletes only the sample item from this list. A sample post that went out is only taken off the list too.
+  private readonly madeNames = new Map<string, string>();
+  private readonly madeGone = new Set<string>();
+  private readonly madeAsks = new Map<string, { item: string; name: string; state: "open" | "yes" | "no" | "spent" }>();
+
+  /** The sample item `id` of the workspace `shop`, which must be the sample workspace still shown. */
+  private madeItem(shop: unknown, id: unknown): MadeItem {
+    if (shop !== this.shop || this.shop !== OWN_SHOP) throw new OpError("shop_moved", t("team.shopMoved"));
+    const item = this.madeItems().find((one) => one.id === id);
+    if (!item) throw new OpError("not_found", t("made.err.gone"));
+    return item;
+  }
+
+  private madeRename(p: { shop: string; id: string; name: string; was: string }): { id: string; name: string } {
+    const item = this.madeItem(p.shop, p.id);
+    if (typeof p.name !== "string" || madeNameRefusal(p.name) !== null) throw new OpError("invalid_name", t("made.err.name"));
+    const name = p.name.trim();
+    if (item.title === name) return { id: item.id, name };
+    if (item.title !== p.was) throw new OpError("made_changed", t("made.err.changed"));
+    this.madeNames.set(item.id, name);
+    return { id: item.id, name };
+  }
+
+  private madeRemoval(p: { shop: string; id: string; name: string }): { id: string; revision: number } {
+    const item = this.madeItem(p.shop, p.id);
+    if (item.title !== p.name) throw new OpError("made_changed", t("made.err.changed"));
+    const id = `practice-removal-${this.madeAsks.size + 1}`;
+    this.madeAsks.set(id, { item: item.id, name: item.title, state: "open" });
+    return { id, revision: 1 };
+  }
+
+  private madeDecide(p: { approval: { id: string; revision: number }; approve: boolean }): Record<string, never> {
+    const ask = this.madeAsks.get(p.approval?.id);
+    if (!ask || p.approval.revision !== 1) throw new OpError("approval_not_found", t("art.err.notSettled"));
+    if (ask.state !== "open") throw new OpError("already_decided", t("art.err.notSettled"));
+    ask.state = p.approve ? "yes" : "no";
+    return {};
+  }
+
+  private madeRemove(p: { ask: string }): { id: string } {
+    const ask = this.madeAsks.get(p.ask);
+    if (!ask || ask.state !== "yes") throw new OpError("not_settled", t("art.err.notSettled"));
+    const item = this.madeItem(this.shop, ask.item);
+    if (item.title !== ask.name) throw new OpError("made_changed", t("made.err.changed"));
+    ask.state = "spent";
+    this.madeGone.add(item.id);
+    return { id: item.id };
   }
 
   private jobView(j: Job): Job {
@@ -1316,7 +1368,7 @@ export class MockHost {
           );
           if (!opened.next) return;
           this.replyAsks.set(request_id, opened.next);
-          this.madeAsks.add(request_id);
+          this.turnAsks.add(request_id);
           this.pending.set(request_id, { key, kind: "approval", ...(power ? { power } : {}) });
           // A thread's or a folder chat's ask is answered, not changed: the store refuses Change and Ask again on a routed chat
           // (createStore.ts), so the event does not offer them there (CodeRabbit on #846).
@@ -1607,7 +1659,7 @@ export class MockHost {
       this.refusePaused(splitKey(key)[0]);
       const id = this.needText(p.request_id, "request_id");
       const made = this.askedAgain.get(id);
-      if (made && (this.madeAsks.has(made.id) || this.turns[key] === made.turn)) return { request_id: made.id };
+      if (made && (this.turnAsks.has(made.id) || this.turns[key] === made.turn)) return { request_id: made.id };
       if (made) this.askedAgain.delete(id);
       const old = this.timedOut.get(id);
       if (!old || old.key !== key) throw new OpError("not_found", `no timed-out ask ${id}`);
@@ -1944,6 +1996,10 @@ export class MockHost {
       const all = this.shop === OWN_SHOP ? this.madeItems() : [];
       return { shop: this.shop, ...pageOf(all, typeof p?.after === "string" ? p.after : null), missing: [] };
     },
+    "made.rename": (p) => this.madeRename(p),
+    "made.removal": (p) => this.madeRemoval(p),
+    "made.removalDecision": (p) => this.madeDecide(p),
+    "made.remove": (p) => this.madeRemove(p),
     // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },

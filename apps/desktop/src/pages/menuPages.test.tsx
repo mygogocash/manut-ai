@@ -281,6 +281,9 @@ describe("the pages on the demo runtime", () => {
 
   it("History lists the team's real threads under Today, filters them by title, and opens one", async () => {
     vi.useFakeTimers();
+    // Local noon, whatever the host's zone: on the real clock a thread made in the last seconds before midnight was read
+    // five seconds later under Yesterday (the release run on 9 Dec 2026 started this test at 23:59:57 UTC).
+    vi.setSystemTime(new Date(2026, 11, 9, 12, 0, 0));
     const store = await demoStore();
     const id = await store.actions.startTaskThread("buddy", "Discount for a bulk order", "What can we offer for 20 candles?");
     await vi.advanceTimersByTimeAsync(5_000);

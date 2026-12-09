@@ -28,7 +28,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::remote_keys::{Doc, Level};
+#[cfg(any(target_os = "macos", test))]
+use crate::remote_keys::Doc;
+use crate::remote_keys::Level;
 use crate::remote_passkey::{Answer, Binding, Challenges, Issued, Rp, StoredPasskey};
 
 /// Work's grace: the first Work request of a channel, and the first after this long without one, asks for the passkey
@@ -112,6 +114,11 @@ fn table() -> &'static Table {
     TABLE.get_or_init(|| serde_json::from_str(TABLE_TEXT).unwrap_or(Table { requests: HashMap::new(), stays: Vec::new() }))
 }
 
+/// Whether `name` is one the table keeps on the machine (`STAYS_ON_MACHINE`), which no phone may ask.
+pub fn stays_on_mac(name: &str) -> bool {
+    table().stays.iter().any(|s| s == name)
+}
+
 /// Which form of a request the page read: `no` only for a `reply` that says No and carries no answer, `own` only for a
 /// `revoke` of the asking device or a `set_level` of its own level (the page's `ruleFor`).
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -165,6 +172,7 @@ pub fn covers(grant: Grant, rule: Rule) -> bool {
 }
 
 /// Whether `now` takes away anything `before` held: a lower level, or Terminal or Manage gone.
+#[cfg(any(target_os = "macos", test))]
 fn narrower(before: Grant, now: Grant) -> bool {
     rank(now.level) < rank(before.level) || (before.terminal && !now.terminal) || (before.manage && !now.manage)
 }
@@ -210,6 +218,7 @@ impl Gate {
     /// Learns every phone's grant and passkey from the record as it is kept now. A phone no longer kept, or no longer at
     /// Work, loses its channels' grace at once; one no longer kept, or narrowed, loses its open challenges and the answers
     /// it proved (item 206b): what it was asked under is no longer what it holds.
+    #[cfg(any(target_os = "macos", test))]
     pub fn learn(&mut self, doc: &Doc) {
         let grants: HashMap<String, Grant> =
             doc.devices.iter().map(|d| (d.id.clone(), Grant { level: d.level, terminal: d.terminal, manage: d.manage })).collect();
@@ -235,6 +244,7 @@ impl Gate {
     }
 
     /// Learns that nothing is kept: no phone may do anything.
+    #[cfg(any(target_os = "macos", test))]
     pub fn learn_none(&mut self) {
         self.grants = Some(HashMap::new());
         self.graces.clear();
@@ -436,12 +446,18 @@ pub fn gate() -> MutexGuard<'static, Option<Gate>> {
     GATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// The app's one gate as a lock, for what checks a passkey answer in the shell itself (item 206i, `remote_sim_acts.rs`).
+pub fn gate_lock() -> &'static Mutex<Option<Gate>> {
+    &GATE
+}
+
 fn with<T>(run: impl FnOnce(&mut Gate) -> T) -> T {
     let mut held = gate();
     run(held.get_or_insert_with(Gate::new))
 }
 
 /// Called by `remote_keys.rs` with the record each time it reads one or writes one.
+#[cfg(any(target_os = "macos", test))]
 pub fn learn(doc: Option<&Doc>) {
     with(|g| match doc {
         Some(doc) => g.learn(doc),
@@ -575,7 +591,7 @@ where
 }
 
 /// What a checked answer was bound to, its counter, the count of grants it was checked under, and its in-flight ticket.
-type Checked = (Binding, u32, u64, u64);
+pub(crate) type Checked = (Binding, u32, u64, u64);
 
 /// Removes an in-flight ticket if `finish_answer` exits early or panics while the counter store runs outside the lock.
 struct PendingGuard<'a> {
@@ -596,7 +612,7 @@ impl Drop for PendingGuard<'_> {
 
 /// The first half of `remote_passkey_verify`: the answer checked against the passkey the gate learned, under its lock,
 /// and recorded in `pending` so any invalidation before the counter store finishes cancels it.
-fn check_answer(lock: &Mutex<Option<Gate>>, device: &str, answer: &Answer) -> Result<Checked, &'static str> {
+pub(crate) fn check_answer(lock: &Mutex<Option<Gate>>, device: &str, answer: &Answer) -> Result<Checked, &'static str> {
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
     let gate = held.get_or_insert_with(Gate::new);
     let (binding, sign_count, epoch) = gate.verify(answer, device, Instant::now())?;
@@ -612,7 +628,7 @@ fn check_answer(lock: &Mutex<Option<Gate>>, device: &str, answer: &Answer) -> Re
 /// second is refused. It is called for every answer, a passkey that never counts (0 each time) included, so no answer
 /// is let through on a cached count alone. If the channel closed, the device was revoked or narrowed, or the server
 /// reset while the store ran, the ticket is gone and the answer is refused with no proof recorded.
-fn finish_answer(
+pub(crate) fn finish_answer(
     lock: &Mutex<Option<Gate>>,
     (binding, sign_count, epoch, ticket): Checked,
     store: impl FnOnce(u32) -> Result<(), String>,

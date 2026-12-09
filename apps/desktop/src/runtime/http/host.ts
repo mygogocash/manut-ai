@@ -103,8 +103,7 @@ import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, read
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
-import { CONNECTED_MISSING, madeOf } from "./made";
-import { pageOf } from "../made";
+import { madeHandlers, madePage } from "./made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 
 /** A read of the shop while open, every minute. */
@@ -2234,13 +2233,15 @@ export class HttpHost {
       // a job's view here lists no `next`, so the canvas offers none of these and says so, and Do it again with a note
       // (`jobs.redo`) stays the way to run a member's job again. An op sent anyway is refused in words, never pretended.
       "jobs.next": notYet,
-      // What the team made (item 237q): the drafts the read of the viewed workspace holds (made.ts), a page at a time.
+      // What the team made (items 237q, 237q2): the drafts the read of the viewed workspace holds and the pages and sheets the API
+      // keeps for it (made.ts), merged a page at a time; an item the API keeps is renamed and deleted through `madeHandlers`.
       "made.list": async (p) => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
-        const page = pageOf(madeOf(snapshot, this.now()), typeof p?.after === "string" ? p.after : null);
-        return { shop: snapshot.viewing ?? null, ...page, missing: [...CONNECTED_MISSING], ...(older ? { older } : {}) };
+        const page = await madePage(snapshot, this.now(), this.ownerLink(), typeof p?.after === "string" ? p.after : null);
+        return { shop: snapshot.viewing ?? null, ...page, ...(older ? { older } : {}) };
       },
+      ...madeHandlers(this.ownerLink()),
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);

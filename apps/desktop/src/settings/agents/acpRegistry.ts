@@ -35,6 +35,9 @@ export interface RegistryOffer {
   sha256: string;
   /** offered / yours: the variables the entry names (item 263c), each needing a value the person keeps before Add */
   env: RegistryEnvVar[];
+  /** yours only, for an entry that names variables: the person's own agent was added by hand, not from this entry, so it is never given the entry's values;
+   *  `env` is then empty and the row says to remove it and add it from the registry (acp_registry.rs `Offer::hand`). */
+  hand: boolean;
 }
 
 /** One variable a registry entry names (acp_registry.rs `EnvVar`): its name, and the registry's own value as a suggestion
@@ -140,7 +143,7 @@ export function stateText(o: RegistryOffer): string {
     case "there":
       return t("acpreg.there", { name: o.note });
     case "yours":
-      return t("acpreg.yours", { name: o.note });
+      return o.hand ? t("acpreg.yoursByHand", { name: o.note }) : t("acpreg.yours", { name: o.note });
     case "quarantine":
       return t("acpreg.quarantine", { why: o.note });
     case "platform":
@@ -176,11 +179,14 @@ export function pinnedText(pin: RegistryPin): string {
 
 /** The list beside the person's own agents (the mock host's part of acp_registry.rs `offer`): an entry that is not
  *  already among manut's agents and whose program one of theirs runs is theirs. */
-export function withMine(list: RegistryList, mine: { label: string; program: string }[]): RegistryList {
+export function withMine(list: RegistryList, mine: { label: string; program: string; registry?: string }[]): RegistryList {
   const agents = list.agents.map((o) => {
     if (o.state === "there" || !o.program) return o;
     const own = mine.find((c) => programBase(c.program) === programBase(o.program));
-    return own ? { ...o, state: "yours" as const, note: own.label } : o;
+    if (!own) return o;
+    // one added by hand gets no card for values it would never receive, as the shell's `offer` says
+    const hand = o.env.length > 0 && (own.registry ?? "") !== o.id;
+    return { ...o, state: "yours" as const, note: own.label, hand, env: hand ? [] : o.env };
   });
   return { ...list, agents };
 }

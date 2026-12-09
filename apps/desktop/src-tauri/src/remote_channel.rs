@@ -44,6 +44,7 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::lock::LockOrRecover;
+#[cfg(any(target_os = "macos", test))]
 use crate::remote_keys::Doc;
 
 const HELLO: u8 = 0x20;
@@ -399,6 +400,7 @@ pub struct Sessions {
     phones: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn k_bytes(hex: &str) -> Option<Zeroizing<[u8; 32]>> {
     let decoded = Zeroizing::new(data_encoding::HEXLOWER_PERMISSIVE.decode(hex.as_bytes()).ok()?);
     let mut out = Zeroizing::new([0u8; 32]);
@@ -412,6 +414,7 @@ fn k_bytes(hex: &str) -> Option<Zeroizing<[u8; 32]>> {
 impl Sessions {
     /// Learns what the keychain holds. A phone no longer kept, or kept with another K, loses every session it has: its
     /// channel was keyed with what it no longer holds.
+    #[cfg(any(target_os = "macos", test))]
     pub fn learn(&mut self, doc: &Doc) {
         let host = doc.host.as_ref().and_then(|h| crate::remote_keys::host_id(&h.x, &h.y)).and_then(|id| crate::remote_door::bytes32(&id));
         let secrets: HashMap<String, Zeroizing<[u8; 32]>> = doc.devices.iter().filter_map(|d| k_bytes(&d.k).map(|k| (d.id.clone(), k))).collect();
@@ -426,6 +429,7 @@ impl Sessions {
     }
 
     /// Learns that nothing is kept: every session ends.
+    #[cfg(any(target_os = "macos", test))]
     pub fn learn_none(&mut self) {
         self.host = None;
         self.secrets.clear();
@@ -462,6 +466,12 @@ impl Sessions {
     /// in the webhook-only mode and after a reset, until a new server says it is the whole one.
     pub fn serves_phones(&self) -> bool {
         self.phones
+    }
+
+    /// Whether `id` is a session the table still holds: a keychain read that could not be read clears the table, and a road
+    /// that reattaches a page checks each of its streams' sessions against it.
+    pub fn holds(&self, id: u64) -> bool {
+        self.sessions.contains_key(&id)
     }
 
     /// Whether `id` is a session a road the shell holds answers now.
@@ -628,6 +638,7 @@ fn with<T>(f: impl FnOnce(&mut Sessions) -> T) -> T {
 }
 
 /// Learns the keychain record, beside `remote_gate::learn`, each time the shell reads or writes it.
+#[cfg(any(target_os = "macos", test))]
 pub fn learn(doc: Option<&Doc>) {
     with(|s| match doc {
         Some(doc) => s.learn(doc),

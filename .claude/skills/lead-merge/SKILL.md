@@ -202,6 +202,11 @@ A red entry is re-run once and then held in `merge-held.txt`, as before. A confl
 `merge-msgs/` (with its Co-Authored-By lines), never merges into main and never forces. Restart the queue after a change
 to it; the tests are `scripts/merge-queue.test.mjs`.
 
+Every `gh` call the queue and the train make ends after `GH_CALL_SECONDS` (120 by default; 9 Dec 2026, after one read
+hung for 17 minutes and the queue stood still). A call that runs out counts as a failed call, so the entry is skipped or
+held as on any failed read and asked about again next pass. A `gh` stuck before this change can be ended by hand: find it
+under the queue's process (`pgrep -P <queue pid>`, then its children) and kill only the `gh` process.
+
 ## 2c. What the queue settles on its own (item 299e, 6 Dec 2026)
 
 - **A conflict in `docs/plan.md`**, alone or with `docs/backlog.md`, is settled by rows with `scripts/plan-merge.py

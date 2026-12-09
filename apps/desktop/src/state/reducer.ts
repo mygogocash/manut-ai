@@ -114,6 +114,7 @@ export type Action =
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
   | { type: "bots"; bots: Bot[] }
+  | { type: "bots.failed" }
   | { type: "select"; bot: string; behind?: boolean }
   | { type: "chat.opened"; bot: string; res: ChatOpenResult; now: number; since?: number }
   /** Automation answers that came in while manut was closed (or not attached): `count` more unread. */
@@ -1050,7 +1051,10 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
     case "error":
       return { ...state, lastError: a.message };
     case "bots":
-      return { ...state, bots: a.bots };
+      return { ...state, bots: a.bots, botsRead: "read" };
+    case "bots.failed":
+      // a list read before stays (stale, but a team); only a list never read becomes "failed"
+      return state.botsRead === "pending" ? { ...state, botsRead: "failed" } : state;
     case "select":
       // `behind`: the member is chosen behind the page shown, which stays (the app starting while the person already opened one)
       return a.behind
@@ -1070,7 +1074,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       );
       // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
       const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null, customizeNight: null };
-      return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+      return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
       return {

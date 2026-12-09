@@ -1,7 +1,10 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testOutbox } from "../src/email-sender";
-import { MAX_NAME } from "../src/people-store";
+import { sha256Hex } from "../src/auth";
+import { MAX_END_SIGN_INS } from "../src/auth-object";
+import { ENDED_SIGN_IN_KEEP_MS, endedSignInsWith, MAX_ENDED_SIGN_INS, MAX_NAME } from "../src/people-store";
+import { END_CHAINS_SCAN_ROWS } from "../src/session-index";
 import { MAILED_DELETION_TTL_MS, RENAME_PATH, WORKSPACE_DELETION_PATH } from "../src/workspace-settings";
 import {
   admin,
@@ -10,13 +13,17 @@ import {
   bindings,
   call,
   callWith,
+  failingWhere,
   joinHelper,
   linkedOwner,
   ownerSession,
+  refreshSignIn,
   setFlags,
   setupShop,
   signIn,
+  signInAgain,
   stubLine,
+  type Owner,
   type Shop,
 } from "./people-fixtures";
 
@@ -342,7 +349,7 @@ describe("the owner's own devices", () => {
     expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: self }))
       .toEqual({ status: 409, body: { error: "this_device" } });
     expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: phoneId }))
-      .toEqual({ status: 200, body: { signedOut: phoneId } });
+      .toEqual({ status: 200, body: { signedOut: phoneId, ended: [phoneId] } });
     // The phone's session no longer works; the tablet's and this one's do.
     expect((await asSession(phone, "GET", "/v1/people/security")).status).toBe(401);
     expect((await asSession(tablet, "GET", "/v1/people/security")).status).toBe(200);
@@ -391,6 +398,338 @@ describe("the owner's own devices", () => {
   });
 
   it("is the owner's alone: a helper is owner_only, and a body with anything else is refused", async () => {
+    await checkOwnerOnly();
+  });
+});
+
+/// Whether `person`'s account sign-in still works: its access token is checked by a route that reads the person alone.
+async function signInWorks(person: { headers: { authorization: string } }): Promise<boolean> {
+  const read = await asSession(person.headers, "GET", "/v1/shops");
+  return read.status === 200;
+}
+
+/// The owner on another device: a sign-in of its own for the same account, and the owner session it opens here.
+async function anotherDevice(owner: Owner, tenant: string, userAgent?: string) {
+  const person = await signInAgain(owner.person);
+  return { person, shop: await openOwnerDevice({ headers: person.headers }, tenant, userAgent) };
+}
+
+/// Takes the sign-in id off `person`'s records in AuthObject, as a sign-in minted before ids existed was kept.
+async function forgetChain(person: { accessToken: string; refreshToken: string; tenant: string }) {
+  const [accessHash, refreshHash] = await Promise.all([sha256Hex(person.accessToken), sha256Hex(person.refreshToken)]);
+  await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_instance, state) => {
+    for (const key of [`sat:${accessHash}`, `srt:${refreshHash}`, `tenant-session:${enc(person.tenant)}:${refreshHash}`]) {
+      const record = await state.storage.get<Record<string, unknown>>(key);
+      expect(record?.chain).toMatch(/^[0-9a-f]{64}$/);
+      const { chain: _gone, ...rest } = record!;
+      await state.storage.put(key, rest);
+    }
+  });
+}
+
+const deviceIdOf = async (owner: Owner, shopHeaders: { authorization: string }) =>
+  (await ownDevices(shopHeaders)).find((one) => one.current)!.id;
+
+describe("signing a device out ends its account sign-in too (item 237u2)", () => {
+  it("ends that device's owner session, account session and refresh token, and nothing of this device's", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const tablet = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPad)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: phoneId }))
+      .toEqual({ status: 200, body: { signedOut: phoneId, ended: [phoneId] } });
+    // The phone is out three ways: its owner session, its access token and its refresh token.
+    expect((await asSession(phone.shop, "GET", "/v1/people/security")).status).toBe(401);
+    expect(await signInWorks(phone.person)).toBe(false);
+    expect((await refreshSignIn(phone.person)).status).toBe(401);
+    // So it cannot open the workspace again.
+    expect((await asSession(phone.person.headers, "POST", "/v1/shops/session", { shop: shop.tenant })).status).toBe(401);
+    // This device and the tablet keep everything.
+    expect((await asSession(owner.headers, "GET", "/v1/people/security")).status).toBe(200);
+    expect(await signInWorks(owner.person)).toBe(true);
+    expect((await refreshSignIn(owner.person)).status).toBe(200);
+    expect((await asSession(tablet.shop, "GET", "/v1/people/security")).status).toBe(200);
+    expect(await signInWorks(tablet.person)).toBe(true);
+    expect((await refreshSignIn(tablet.person)).status).toBe(200);
+  });
+
+  it("signs every other device out of the account and keeps this one, and touches no other account", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const mac = await anotherDevice(owner, shop.tenant);
+    // Someone else, signed in on their own, and a helper here with a sign-in of their own.
+    const stranger = await signIn();
+    const helper = await joinHelper(shop);
+    expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out-others", {}))
+      .toEqual({ status: 200, body: { signedOut: 2 } });
+    for (const device of [phone, mac]) {
+      expect((await asSession(device.shop, "GET", "/v1/people/security")).status).toBe(401);
+      expect(await signInWorks(device.person)).toBe(false);
+      expect((await refreshSignIn(device.person)).status).toBe(401);
+    }
+    expect(await signInWorks(owner.person)).toBe(true);
+    expect((await asSession(owner.headers, "GET", "/v1/people/security")).status).toBe(200);
+    expect(await signInWorks(stranger)).toBe(true);
+    expect((await asSession(helper.headers, "GET", "/v1/people/me")).status).toBe(200);
+  });
+
+  it("ends an older session of this same device here alone, and never this device's sign-in", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    // This device opens the workspace again: a second owner session, with the same sign-in.
+    const again = await openOwnerDevice(owner.person, shop.tenant);
+    const againId = await deviceIdOf(owner, again);
+    expect((await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: againId })).status)
+      .toBe(200);
+    expect((await asSession(again, "GET", "/v1/people/security")).status).toBe(401);
+    expect(await signInWorks(owner.person)).toBe(true);
+    // Sign out everywhere else keeps it too.
+    await openOwnerDevice(owner.person, shop.tenant);
+    expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out-others", {}))
+      .toEqual({ status: 200, body: { signedOut: 1 } });
+    expect(await signInWorks(owner.person)).toBe(true);
+    // Its refresh token works too (a refresh spends the old access token, so it comes last).
+    expect((await refreshSignIn(owner.person)).status).toBe(200);
+  });
+
+  it("ends every session of that device here, all opened with its one sign-in", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const second = await openOwnerDevice({ headers: phone.person.headers }, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    const secondId = await deviceIdOf(owner, second);
+    const done = await asSession<{ signedOut: string; ended: string[] }>(owner.headers, "POST",
+      "/v1/people/devices/mine/sign-out", { deviceId: phoneId });
+    expect(done.status).toBe(200);
+    expect(done.body.ended.toSorted()).toEqual([phoneId, secondId].toSorted());
+    expect((await asSession(second, "GET", "/v1/people/security")).status).toBe(401);
+  });
+
+  it("a refresh that races the sign-out leaves the device with no live session", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    // The refresh is sent first and its answer read last: whichever commits first, the tokens it got do not work.
+    const refreshing = refreshSignIn(phone.person);
+    const signedOut = await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: phoneId });
+    const refreshed = await refreshing;
+    expect(signedOut.status).toBe(200);
+    if (refreshed.status === 200) {
+      expect(await signInWorks({ headers: { authorization: `Bearer ${refreshed.accessToken}` } })).toBe(false);
+      expect((await refreshSignIn({ refreshToken: refreshed.refreshToken!, deviceId: phone.person.deviceId })).status)
+        .toBe(401);
+    }
+    expect((await refreshSignIn(phone.person)).status).toBe(401);
+  });
+
+  it("a refresh that commits just before the sign-out ends its new tokens with it", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    // The refresh lands between the plan and the ending: the plan is read, then the phone refreshes, then the rest runs.
+    let refreshed: Awaited<ReturnType<typeof refreshSignIn>> | null = null;
+    const target = interceptAuth({ before: async (path) => {
+      if (path === "/end-sign-ins" && refreshed === null) refreshed = await refreshSignIn(phone.person);
+    } });
+    const done = await callWith(target, "/v1/people/devices/mine/sign-out", { method: "POST", headers: owner.headers,
+      body: { deviceId: phoneId } });
+    expect(done.status).toBe(200);
+    expect(refreshed!.status).toBe(200);
+    expect(await signInWorks({ headers: { authorization: `Bearer ${refreshed!.accessToken}` } })).toBe(false);
+    expect((await refreshSignIn({ refreshToken: refreshed!.refreshToken!, deviceId: phone.person.deviceId })).status)
+      .toBe(401);
+  });
+
+  it("a device that opens a session between the plan and the write is signed out of its account too", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    let late: Awaited<ReturnType<typeof anotherDevice>> | null = null;
+    const target = interceptAuth({ before: async (path) => {
+      if (path === "/end-sign-ins" && late === null) late = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPad)");
+    } });
+    expect(await callWith(target, "/v1/people/devices/mine/sign-out-others", { method: "POST", headers: owner.headers,
+      body: {} })).toEqual({ status: 200, body: { signedOut: 2 } });
+    expect((await asSession(late!.shop, "GET", "/v1/people/security")).status).toBe(401);
+    expect(await signInWorks(late!.person)).toBe(false);
+    expect((await refreshSignIn(late!.person)).status).toBe(401);
+    expect(await signInWorks(owner.person)).toBe(true);
+  });
+
+  it("a request that checked the sign-in just before it ended opens no session after", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    // The phone's open is let through its check of the sign-in, then held while the sign-out runs whole.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let checked!: () => void;
+    const wasChecked = new Promise<void>((resolve) => { checked = resolve; });
+    const target = interceptAuth({ after: async (path, request) => {
+      if (path !== "/verify") return;
+      const { token } = (await request.json()) as { token?: string };
+      if (token !== phone.person.accessToken) return;
+      checked();
+      await held;
+    } });
+    const opened = callWith(target, "/v1/shops/session", { method: "POST", headers: phone.person.headers,
+      body: { shop: shop.tenant } });
+    await wasChecked;
+    expect((await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: phoneId })).status)
+      .toBe(200);
+    release();
+    const late = await opened;
+    expect(late.status).not.toBe(200);
+    expect((await ownDevices(owner.headers)).map((one) => one.id)).toEqual([await deviceIdOf(owner, owner.headers)]);
+  });
+
+  it("refuses whole when the sign-in cannot be ended: the device stays signed in here and in its account", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    for (const throws of [false, true]) {
+      const target = failingWhere("AUTH", (request) => new URL(request.url).pathname === "/end-sign-ins", throws);
+      for (const [path, body] of [["/v1/people/devices/mine/sign-out", { deviceId: phoneId }],
+        ["/v1/people/devices/mine/sign-out-others", {}]] as const) {
+        expect(await callWith(target, path, { method: "POST", headers: owner.headers, body }))
+          .toEqual({ status: 503, body: { error: "sign_out_unavailable" } });
+      }
+    }
+    expect((await asSession(phone.shop, "GET", "/v1/people/security")).status).toBe(200);
+    expect(await signInWorks(phone.person)).toBe(true);
+    expect((await ownDevices(owner.headers)).map((one) => one.id)).toContain(phoneId);
+    expect((await auditEntries(shop.tenant)).filter((entry) => entry.action.startsWith("owner.device"))).toEqual([]);
+  });
+
+  it("says it could not confirm when the shop's write fails after the sign-in ended, and asking again finishes it", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    const target = failingWhere("TENANT", (request) => new URL(request.url).pathname === "/people/end-owner-device");
+    const lost = await callWith(target, "/v1/people/devices/mine/sign-out", { method: "POST", headers: owner.headers,
+      body: { deviceId: phoneId } });
+    expect(lost).toEqual({ status: 503, body: { error: "sign_out_unconfirmed" } });
+    expect(await signInWorks(phone.person)).toBe(false);
+    expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: phoneId }))
+      .toEqual({ status: 200, body: { signedOut: phoneId, ended: [phoneId] } });
+    expect((await asSession(phone.shop, "GET", "/v1/people/security")).status).toBe(401);
+  });
+
+  it("gives a sign-in from before ids one at its next refresh, and the sessions it opens then keep it", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const old = await signInAgain(owner.person);
+    await forgetChain(old);
+    const refreshed = await refreshSignIn(old);
+    expect(refreshed.status).toBe(200);
+    const phone = { ...old, accessToken: refreshed.accessToken!, refreshToken: refreshed.refreshToken!,
+      headers: { authorization: `Bearer ${refreshed.accessToken}` } };
+    const phoneShop = await openOwnerDevice({ headers: phone.headers }, shop.tenant, "Mozilla/5.0 (iPhone)");
+    expect((await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out",
+      { deviceId: await deviceIdOf(owner, phoneShop) })).status).toBe(200);
+    expect(await signInWorks(phone)).toBe(false);
+    expect((await refreshSignIn(phone)).status).toBe(401);
+  });
+
+  it("ends an owner session opened before sign-ins were kept on its own, and leaves that sign-in as it was", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const old = await signInAgain(owner.person);
+    await forgetChain(old);
+    const oldShop = await openOwnerDevice({ headers: old.headers }, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const oldId = await deviceIdOf(owner, oldShop);
+    expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: oldId }))
+      .toEqual({ status: 200, body: { signedOut: oldId, ended: [oldId] } });
+    expect((await asSession(oldShop, "GET", "/v1/people/security")).status).toBe(401);
+    // Nothing names that sign-in, so it is left: the decision's row says so, and the page's words promise no more.
+    expect(await signInWorks(old)).toBe(true);
+  });
+
+  it("keeps at most MAX_ENDED_SIGN_INS ended sign-ins, the oldest going first, and none past its day", () => {
+    const id = (n: number) => n.toString(16).padStart(64, "0");
+    const start = 1_000_000;
+    let kept = {};
+    for (let n = 0; n < MAX_ENDED_SIGN_INS; n++) kept = endedSignInsWith({ endedSignIns: kept }, [id(n)], start + n);
+    expect(Object.keys(kept)).toHaveLength(MAX_ENDED_SIGN_INS);
+    // One more drops the oldest.
+    const more = endedSignInsWith({ endedSignIns: kept }, [id(MAX_ENDED_SIGN_INS)], start + MAX_ENDED_SIGN_INS);
+    expect(Object.keys(more)).toHaveLength(MAX_ENDED_SIGN_INS);
+    expect(more).not.toHaveProperty(id(0));
+    expect(more).toHaveProperty(id(1));
+    expect(more[id(MAX_ENDED_SIGN_INS)]).toBe(start + MAX_ENDED_SIGN_INS + ENDED_SIGN_IN_KEEP_MS);
+    // A day on, the old ones are gone and only the new one stays.
+    expect(Object.keys(endedSignInsWith({ endedSignIns: more }, [id(999)], start + MAX_ENDED_SIGN_INS + ENDED_SIGN_IN_KEEP_MS)))
+      .toEqual([id(999)]);
+  });
+
+  it("refuses whole a tenant with more rows than END_CHAINS_SCAN_ROWS, and ends at exactly that many", async () => {
+    const tenant = `apple:rows-${crypto.randomUUID()}`;
+    const chain = "a".repeat(64);
+    const stub = bindings.AUTH.get(bindings.AUTH.idFromName("auth"));
+    const putRows = (from: number, to: number) => runInDurableObject(stub, async (_i, state) => {
+      for (let n = from; n < to; n += 128) {
+        const rows: Record<string, unknown> = {};
+        for (let k = n; k < Math.min(to, n + 128); k++) {
+          rows[`tenant-session:${enc(tenant)}:${k.toString(16).padStart(64, "0")}`] = { accessHash: "b".repeat(64), generation: 0,
+            ...(k === 0 ? { chain } : {}) };
+        }
+        await state.storage.put(rows);
+      }
+    });
+    const end = () => runInDurableObject(stub, async (instance) => {
+      const response = await instance.fetch(new Request("https://auth/end-sign-ins", { method: "POST",
+        headers: { "content-type": "application/json", "x-admin": "1" }, body: JSON.stringify({ tenant, chains: [chain] }) }));
+      return { status: response.status, body: await response.json() };
+    });
+    const count = () => runInDurableObject(stub, async (_i, state) =>
+      (await state.storage.list({ prefix: `tenant-session:${enc(tenant)}:` })).size);
+    await putRows(0, END_CHAINS_SCAN_ROWS + 1);
+    expect(await end()).toEqual({ status: 503, body: { error: "too_many_sessions" } });
+    expect(await count()).toBe(END_CHAINS_SCAN_ROWS + 1);
+    await runInDurableObject(stub, async (_i, state) => {
+      await state.storage.delete(`tenant-session:${enc(tenant)}:${END_CHAINS_SCAN_ROWS.toString(16).padStart(64, "0")}`);
+    });
+    expect(await end()).toEqual({ status: 200, body: { ended: 1 } });
+    expect(await count()).toBe(END_CHAINS_SCAN_ROWS - 1);
+  });
+
+  it("ends only sessions under the linked account's own tenant in AuthObject", async () => {
+    const stranger = await signIn();
+    const chain = await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_i, state) => {
+      const rows = await state.storage.list<{ chain?: string }>({ prefix: `tenant-session:${enc(stranger.tenant)}:` });
+      return [...rows.values()][0]!.chain!;
+    });
+    const asked = await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (instance) =>
+      (await instance.fetch(new Request("https://auth/end-sign-ins", { method: "POST",
+        headers: { "content-type": "application/json", "x-admin": "1" },
+        body: JSON.stringify({ tenant: "apple:someone-else", chains: [chain] }) }))).json());
+    expect(asked).toEqual({ ended: 0 });
+    expect(await signInWorks(stranger)).toBe(true);
+    // And never without the Worker's header, nor more than MAX_END_SIGN_INS at once.
+    const status = (headers: Record<string, string>, chains: string[]) =>
+      runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (instance) =>
+        (await instance.fetch(new Request("https://auth/end-sign-ins", { method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify({ tenant: stranger.tenant, chains }) }))).status);
+    expect(await status({}, [chain])).toBe(403);
+    expect(await status({ "x-admin": "1" }, Array.from({ length: MAX_END_SIGN_INS + 1 }, () => chain))).toBe(400);
+    expect(await status({ "x-admin": "1" }, Array.from({ length: MAX_END_SIGN_INS }, () => chain))).toBe(200);
+    expect(await signInWorks(stranger)).toBe(false);
+  });
+});
+
+/// The two routes are the owner's alone, checked in the handler: a helper is owner_only, the operator has no route, and a
+/// body with anything else is refused.
+async function checkOwnerOnly() {
+  {
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
     const helper = await joinHelper(shop);
@@ -406,5 +745,26 @@ describe("the owner's own devices", () => {
     expect((await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out-others", { all: true })).status)
       .toBe(400);
     expect(await ownerSession(owner.person, shop)).toBeTruthy();
-  });
-});
+  }
+}
+
+/// The Worker's bindings with AuthObject's requests passed through `hooks`: `before` runs before a request reaches the
+/// object and `after` once it has answered, each with the object's own path, so a test can put another request between.
+function interceptAuth(hooks: { before?: (path: string, request: Request) => Promise<void>;
+  after?: (path: string, request: Request) => Promise<void> }): typeof bindings {
+  const namespace = bindings.AUTH;
+  return { ...bindings, AUTH: {
+    idFromName: (id: string) => namespace.idFromName(id),
+    get: (id: DurableObjectId) => {
+      const stub = namespace.get(id);
+      return { fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = new Request(input, init);
+        const path = new URL(request.url).pathname;
+        await hooks.before?.(path, request.clone());
+        const response = await stub.fetch(request.clone());
+        await hooks.after?.(path, request);
+        return response;
+      } };
+    },
+  } as unknown as typeof bindings.AUTH };
+}

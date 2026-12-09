@@ -220,6 +220,39 @@ describe("the delete page", () => {
     expect(q("workspace-send-link")?.textContent).toBe(t("wsx.del.again"));
   });
 
+  it("moves focus from Send to Keep before an answer takes Send away, and keeps it on Send for Ask again (#880)", async () => {
+    draw("delete");
+    q("workspace-send-link")!.focus();
+    press(q("workspace-send-link"));
+    await act(async () => next("workspace.askDeletion").reject({ code: "unconfirmed", message: "" }));
+    expect(document.activeElement).toBe(q("workspace-send-link"));
+    press(q("workspace-send-link"));
+    await act(async () => next("workspace.askDeletion").resolve({ status: "sent", expiresAt: Date.UTC(2026, 11, 9, 4, 0) }));
+    expect(q("workspace-send-link")).toBeNull();
+    expect(document.activeElement).toBe(q("workspace-delete-keep"));
+  });
+
+  it("gives focus back to Delete workspace… when Keep returns to General (#880)", () => {
+    draw("delete");
+    q("workspace-delete-keep")!.focus();
+    press(q("workspace-delete-keep"));
+    expect(store.opened).toEqual(["general"]);
+    draw("rows");
+    expect(document.activeElement).toBe(q("workspace-delete-open"));
+    // drawn again later, with no Keep pressed, General takes no focus
+    act(() => root.render(h("div")));
+    draw("rows");
+    expect(document.activeElement).not.toBe(q("workspace-delete-open"));
+  });
+
+  it("never says nothing was saved when the copy's write failed: a chosen file may hold part of it (#880)", async () => {
+    saveAnswer = "failed";
+    draw("delete");
+    press(q("workspace-copy-save"));
+    await act(async () => next("workspace.export").resolve({ shop: A.id, text: "{}" }));
+    expect(q("workspace-copy-said")?.textContent).toBe("Couldn't save the copy. A file you chose may hold only part of it.");
+  });
+
   it("goes back to General at a workspace the person does not own", () => {
     at(HELPED);
     draw("delete");

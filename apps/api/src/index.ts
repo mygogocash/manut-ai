@@ -10,6 +10,7 @@ import {
 } from "./artifacts";
 import { chatLinksRoute, isPublicChatPath, PUBLIC_CHAT_HEADERS } from "./chat-links";
 import { feedRoute } from "./feed";
+import { madeRoute } from "./made";
 import { AuthObject } from "./auth-object";
 import { hasAppleTokenShape } from "./auth";
 import { codeRequestAddress, emailExchange, emailSignIn } from "./email-code";
@@ -1466,6 +1467,11 @@ export default {
     // session. Publishing is off until `artifactLinks` is on and ARTIFACT_ORIGIN is set.
     const artifacts = await artifactsRoute(request, url, env, () => featureFlags(env));
     if (artifacts) return artifacts;
+
+    // What the team made and the app keeps (made.ts, item 237q2): the list, for the owner and a helper who sees chats, and the
+    // owner's rename and removal, the removal through its approval.
+    const made = await madeRoute(request, url, env);
+    if (made) return made;
 
     // Chat links (chat-links.ts): the owner's list, the server-held ask whose yes makes a link (item 331f) and a stop, with the
     // shop's session, and the public read of a link, with none. Making one is off until `chatLinks` is on.
