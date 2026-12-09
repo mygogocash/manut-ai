@@ -331,6 +331,11 @@ impl Reply for HubReply {
     fn alive(&self) -> bool {
         self.hub.upgrade().is_some_and(|hub| hub.streams.lock_or_recover().session_of(self.stream) == Some(self.session))
     }
+
+    fn page_attached(&self) -> bool {
+        // A hub that is gone carries nothing either way; it says yes, so nothing is answered beside a page it cannot see.
+        self.hub.upgrade().is_none_or(|hub| hub.streams.lock_or_recover().page_attached())
+    }
 }
 
 /// Main's page, counted: one more each time it begins loading another (`page_loading`). A door command captures it when

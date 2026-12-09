@@ -10,6 +10,6 @@ export const member: Record<keyof typeof en, string> = {
   "member.jobsLoading": "作業を読み込んでいます…",
   "member.jobsNone": "{name}はまだ作業をしていません。",
   "member.jobsFailed": "{name}の作業を読み込めませんでした。作業がないという意味ではありません。",
-  "member.jobsOlder": "新しい作業だけを読み込んだため、{name}の古い作業が表示されていない場合があります。すべての作業は「最近の作業」にあります。",
+  "member.jobsOlder": "新しい作業だけを読み込んだため、{name}の古い作業が表示されていない場合があります。",
   "member.retry": "もう一度試す",
 };

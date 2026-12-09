@@ -30,7 +30,8 @@ export function pageFromAnswer(text: string, cut: boolean): MadeBody | null {
   const trimmed = text.trim();
   if (trimmed.length === 0) return null;
   const notice = encoder.encode(PAGE_CUT_NOTICE).length;
-  if (encoder.encode(trimmed).length <= MAX_PAGE_BYTES) {
+  // A page the model stopped short still takes the notice, so the notice is counted against the limit too (CodeRabbit on #929).
+  if (encoder.encode(trimmed).length + (cut ? notice : 0) <= MAX_PAGE_BYTES) {
     return { format: "markdown", text: cut ? `${trimmed}${PAGE_CUT_NOTICE}` : trimmed };
   }
   return { format: "markdown", text: `${cutToBytes(trimmed, MAX_PAGE_BYTES - notice).trimEnd()}${PAGE_CUT_NOTICE}` };

@@ -85,6 +85,10 @@ describe("the answer turned into what is kept, each limit plus one", () => {
     expect(cutToBytes("aก", 2)).toBe("a");
     // A page the model was stopped in says so too.
     expect(pageFromAnswer("# Hours", true)).toEqual({ format: "markdown", text: `# Hours${PAGE_CUT_NOTICE}` });
+    // The notice counts against the limit: a stopped page of exactly the limit is cut to leave room for it (CodeRabbit on #929).
+    const stopped = pageFromAnswer(exact, true) as { text: string };
+    expect(stopped.text.endsWith(PAGE_CUT_NOTICE)).toBe(true);
+    expect(new TextEncoder().encode(stopped.text).length).toBeLessThanOrEqual(MAX_PAGE_BYTES);
   });
 
   it("reads a price list with JSON's parser, in a code fence or not, and refuses every other shape", () => {
@@ -157,6 +161,9 @@ describe("Pim's page and Ton's price list, kept in Artifacts", () => {
     expect(await run(shop, "ton", { kind: "price_sheet", topic: "candles" }, answering("Lavender 290, jasmine 320").provider))
       .toMatchObject({ ok: true, outcome: "failed", reason: "not_a_sheet" });
     expect(await run(shop, "ton", { kind: "price_sheet", topic: "candles" }, answering('[["Item","Price"],["Lav', "max_tokens").provider))
+      .toMatchObject({ ok: true, outcome: "failed", reason: "sheet_too_large" });
+    // A stopped answer that still parses as rows may be missing rows, so it is refused too.
+    expect(await run(shop, "ton", { kind: "price_sheet", topic: "candles" }, answering('[["Item","Price"],["Soap","45"]]', "max_tokens").provider))
       .toMatchObject({ ok: true, outcome: "failed", reason: "sheet_too_large" });
     expect(await listed(owner)).toEqual([]);
   });

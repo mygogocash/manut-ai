@@ -76,6 +76,8 @@ describe("the list's states", () => {
     }
     expect(draw({ note: "Couldn't copy." })).toMatch(/data-testid="made-live">Couldn&#x27;t copy\.</);
     expect(draw({ state: ready({ items: [POST], more: "failed", next: "x" }) })).toMatch(/data-testid="made-live">[^<]+</);
+    // a failed next page is said even while an older note (a failed copy) is still set
+    expect(draw({ note: "Couldn't copy.", state: ready({ items: [POST], more: "failed", next: "x" }) })).not.toMatch(/data-testid="made-live">Couldn&#x27;t copy/);
     expect(draw({})).toMatch(/data-testid="made-live"><\/span>/);
   });
 

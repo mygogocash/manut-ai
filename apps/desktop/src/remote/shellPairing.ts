@@ -60,6 +60,10 @@ export class ShellPairing implements PairingRole {
   #view: PairingView = { phase: "idle" };
   /** Bumped by each start and cancel, so a start whose answer comes after a later cancel ends the pairing it made. */
   #turn = 0;
+  /** The last cancel sent to the shell, settled either way. Each command runs on a task of its own in the shell, so a
+   *  start sent before it settles can find the cancelled pairing still open and be refused `busy` with nothing shown
+   *  (CodeRabbit on #908): a start waits for it first. */
+  #cancelling: Promise<void> = Promise.resolve();
 
   constructor(deps: ShellPairingDeps) {
     this.#deps = deps;
@@ -88,6 +92,9 @@ export class ShellPairing implements PairingRole {
       const events: unknown = await this.#deps.channel((event) => this.#event(event));
       // Cancelled or started again while the channel was made: nothing was asked of the shell, so nothing is ended.
       if (turn !== this.#turn) return false;
+      await this.#cancelling;
+      // Checked again after that wait: a later cancel or start, or the switch going off, may have come during it.
+      if (turn !== this.#turn || this.#open || may()) return false;
       started = await this.#deps.invoke("remote_pairing_start", { tailnet: this.#deps.tailnet?.() ?? null, events });
     } catch (error) {
       if (turn === this.#turn && error === "full") this.#show({ phase: "failed", reason: "full" });
@@ -121,7 +128,11 @@ export class ShellPairing implements PairingRole {
   }
 
   #cancelAt(pairing: number): void {
-    void this.#deps.invoke("remote_pairing_cancel", { pairing }).catch(() => undefined);
+    const cancelling = Promise.resolve(this.#deps.invoke("remote_pairing_cancel", { pairing })).then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#cancelling = Promise.all([this.#cancelling, cancelling]).then(() => undefined);
   }
 
   /** The shell reads the pairing door's streams on every road: the page is never handed one. */

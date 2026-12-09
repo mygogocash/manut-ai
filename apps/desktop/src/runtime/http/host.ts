@@ -366,6 +366,9 @@ export class HttpHost {
   private nextSent = new Map<string, NextBody>();
   /** For each shop, the changes of its team sent and the newest answer shown, so a late answer never replaces a newer one (`showTeamAnswer`). */
   private teamWrites = new Map<string, { issued: number; applied: number }>();
+  /** The same tickets for one routine's changes, by workspace and routine: a team answer carries no routine state, so it must not
+   *  advance the mark a routine answer is checked against (CodeRabbit on #915). */
+  private routineWrites = new Map<string, { issued: number; applied: number }>();
   private linkFns = new Set<(l: LinkState) => void>();
   private eventFns = new Set<(ev: HostEvent) => void>();
   /** How the card of an ask the person answered here closes, in the API's words, kept until the ask leaves the shop's
@@ -1467,11 +1470,19 @@ export class HttpHost {
     this.showTeam(shop, (w) => ({ ...w, team: answered }));
   }
 
+  private routineTicket(shop: string, routineId: string): number {
+    const key = `${shop}\n${routineId}`;
+    const at = this.routineWrites.get(key) ?? { issued: 0, applied: 0 };
+    at.issued += 1;
+    this.routineWrites.set(key, at);
+    return at.issued;
+  }
+
   /** Shows the routine a change answered, unless the answer of a change sent after it is already shown: the API answers each with the
    *  routine as it stood when it made that change, so a Not now answered late must not put back a routine without the allowance or
    *  the pause a later change made (CodeRabbit on #860). The follow-up read of the change that is shown settles the rest. */
   private showRoutineAnswer(shop: string, ticket: number, routine: TeamRoutine): void {
-    const at = this.teamWrites.get(shop);
+    const at = this.routineWrites.get(`${shop}\n${routine.id}`);
     if (at && ticket < at.applied) return;
     if (at) at.applied = ticket;
     this.showTeam(shop, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
@@ -1557,7 +1568,7 @@ export class HttpHost {
   private async switchRoutine(named: unknown, routineId: unknown, on: boolean): Promise<RoutineRow> {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
-    const ticket = this.teamTicket(shop.id);
+    const ticket = this.routineTicket(shop.id, routineId);
     const json = (await this.change(shop, on ? "/v1/routines/resume" : "/v1/routines/pause", { routineId })) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
@@ -1574,7 +1585,7 @@ export class HttpHost {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
     const body = on ? { routineId, scope: "order_status_reply" } : { routineId };
-    const ticket = this.teamTicket(shop.id);
+    const ticket = this.routineTicket(shop.id, routineId);
     const json = (await this.change(shop, on ? ALLOW_ROUTINE_PATH : REVOKE_ROUTINE_PATH, body, allowanceWords)) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
@@ -1610,7 +1621,7 @@ export class HttpHost {
   private async declineOffer(named: unknown, routineId: unknown): Promise<RoutineRow> {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
-    const ticket = this.teamTicket(shop.id);
+    const ticket = this.routineTicket(shop.id, routineId);
     const json = (await this.change(shop, DECLINE_OFFER_PATH, { routineId })) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
