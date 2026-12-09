@@ -104,6 +104,30 @@ test("a 200-character title is cut with an ellipsis, whole in its tooltip, and t
   await expect(row(page, moved).getByTestId("row-more")).toBeInViewport();
 });
 
+// A working lane's tag says its step, which a status event can make long: the tag stops at a named width and is cut with an ellipsis, so
+// the title keeps its room and the row its height (CodeRabbit on #829). The step is written into the drawn tag, as the agent's words
+// would be, since the mock agent names short steps only.
+test("a long working step is cut inside its tag, and the title keeps its room, at 1024 wide", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  const { checked } = await threeLanes(page);
+  const tag = row(page, checked).getByTestId("lane-state");
+  await tag.evaluate((el) => {
+    el.lastChild!.textContent = `Reading ${"src/checkout/promptpay/".repeat(12)}qr.ts`;
+  });
+  const sizes = await row(page, checked).evaluate((el) => {
+    const width = (sel: string) => el.querySelector<HTMLElement>(sel)!.getBoundingClientRect().width;
+    const t = el.querySelector<HTMLElement>('[data-testid="lane-state"]')!;
+    return { tag: width('[data-testid="lane-state"]'), title: width('[data-testid="lane-title"]'), row: width('[data-testid="lane-row"]'),
+      height: el.querySelector<HTMLElement>('[data-testid="lane-row"]')!.getBoundingClientRect().height,
+      cut: getComputedStyle(t).textOverflow, overflow: getComputedStyle(t).overflow };
+  });
+  expect(sizes.tag).toBeLessThanOrEqual(200);
+  expect(sizes.title).toBeGreaterThan(80);
+  expect(sizes.height).toBeLessThanOrEqual(LANE_ROW_PX);
+  expect(sizes).toMatchObject({ cut: "ellipsis", overflow: "hidden" });
+  await expect(row(page, checked).getByTestId("row-more")).toBeInViewport();
+});
+
 test("Tab reaches each row and then its menu button; the next step of a lane that needs the person comes before its menu", async ({ page }) => {
   const { moved, needs, checked } = await threeLanes(page);
   // the list is newest first: the checked lane, the one that needs the person, then the moved one
@@ -171,6 +195,11 @@ test("Put up for review, from the menu, opens the draft under the row, and nothi
   await page.keyboard.press("Enter");
   await expect(row(page, checked).getByTestId("review-draft")).toBeVisible();
   expect((await calls(page)).some((c) => c.op === "review.settle")).toBe(false);
+  // Cancel from the keyboard takes the draft away, and focus goes back to the menu's button that opened it (CodeRabbit on #829).
+  await row(page, checked).getByTestId("review-cancel").focus();
+  await page.keyboard.press("Enter");
+  await expect(row(page, checked).getByTestId("review-draft")).toHaveCount(0);
+  await expect(row(page, checked).getByTestId("row-more")).toBeFocused();
 });
 
 test("Remove, from the menu, asks first with the folder's numbers and removes nothing until it is confirmed", async ({ page }) => {
@@ -180,6 +209,11 @@ test("Remove, from the menu, asks first with the folder's numbers and removes no
   await page.keyboard.press("Enter");
   await expect(row(page, checked).getByTestId("kept-confirm")).toBeVisible();
   expect((await calls(page)).some((c) => c.op === "lane.remove")).toBe(false);
+  // Its Cancel, from the keyboard, gives focus back to the menu's button too.
+  await row(page, checked).getByTestId("kept-confirm").getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(row(page, checked).getByTestId("kept-confirm")).toHaveCount(0);
+  await expect(row(page, checked).getByTestId("row-more")).toBeFocused();
 });
 
 test("the pane's views are in the menu, and one opens the lane on it", async ({ page }) => {

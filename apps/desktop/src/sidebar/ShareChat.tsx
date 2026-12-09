@@ -3,7 +3,7 @@
 // (threads/remove.css): focus stays inside, Tab goes round, Escape cancels, and nothing moves (docs/motion.md).
 import "../threads/remove.css";
 import "./shareDialog.css";
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { artifactSettings } from "../lib/artifactLinks";
@@ -111,6 +111,18 @@ export function ShareChatView({ state, onDetails, onCreate, onClose, onCopy }: S
     };
   }, []);
   const { ref, phase, target, details, error, url } = state;
+  // A step that takes away the focused button (Create link when the yes's answer was lost and the dialog ends in its error, or when
+  // the link is made and Copy and Done take its place) leaves focus on nothing. Before the new step is painted, focus goes to the
+  // step's own first control (Cancel, or Done), so a keyboard or screen reader user is never left outside the dialog (CodeRabbit
+  // on #847). The mount's own focus is the effect above's, so the first phase is left to it.
+  const shownPhase = useRef(phase);
+  useLayoutEffect(() => {
+    if (shownPhase.current === phase) return;
+    shownPhase.current = phase;
+    if (box.current && !box.current.contains(document.activeElement)) {
+      box.current.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
+  }, [phase]);
   if (!ref) return null;
   const busy = phase === "creating";
   const title = target?.title || ref.title || t("thread.untitled");
