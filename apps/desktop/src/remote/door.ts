@@ -6,10 +6,10 @@
 // a new phone hears about the Mac. Since item 206g (src-tauri/src/remote_door_link.rs) it also answers every paired phone's
 // session itself, as it does on the relay: the page is handed the session once it is open (`session`) and each whole
 // message (`message`), and hands back each whole message to send (`DoorShell.message`); it never holds a frame of a phone's
-// session, its K or the session's keys. A stream for a device the shell does not keep is the pairing door's, whose raw
-// frames still come (`frame`), since pairing makes a new phone's K in the page until row 206h. A reload of the page leaves
-// the door and its sessions running: the next page's `on` attaches to it and is handed the sessions still open and what
-// waited (`openInOrder`). Bytes cross the Tauri channel in standard base64.
+// session, its K or the session's keys. Since item 206h the pairing door's stream ends in the shell too
+// (src-tauri/src/remote_pairing.rs), so a shell sends no `open` or `frame`, and the page sends it no frame. A reload of the
+// page leaves the door and its sessions running: the next page's `on` attaches to it and is handed the sessions still open
+// and what waited (`openInOrder`). Bytes cross the Tauri channel in standard base64.
 //
 // `DoorShell` is the shell's side behind one interface, so the tests drive the link with a stand-in. A stand-in with no
 // `message` is the page-session path the web build's preview and the host's tests use: every stream comes as frames, and
@@ -39,7 +39,8 @@ export interface DoorShell<Served = { name: string; port: number }> {
   off(): Promise<void>;
   devices(list: { id: string; tokenHash: string }[]): Promise<boolean>;
   status(state: RelayPresence): Promise<boolean>;
-  send(stream: number, data: string): Promise<boolean>;
+  /** A raw frame for `stream`: only a stand-in for the page-session path has it, since no stream of the shell's takes one. */
+  send?(stream: number, data: string): Promise<boolean>;
   close(stream: number): Promise<boolean>;
   /** One whole message (standard base64) for the phone whose session `session` the shell holds open on `stream`, sealed in
    *  the shell. Rejects with the shell's word when it was not sent. A stand-in without it holds no session in a shell. */
@@ -135,8 +136,10 @@ export class DoorLink<Served = { name: string; port: number }> {
     const e = event as unknown;
     if (!this.#live || !isObject(e) || !isStream(e.stream)) return;
     const stream = e.stream;
-    if (e.t === "open" && typeof e.device === "string") this.#events.onOpen(stream, e.device);
-    else if (e.t === "frame" && typeof e.data === "string") {
+    // Raw streams come only on the page-session path, a stand-in with no shell sessions: a shell sends none since item 206h.
+    const raw = !this.#shell.message;
+    if (raw && e.t === "open" && typeof e.device === "string") this.#events.onOpen(stream, e.device);
+    else if (raw && e.t === "frame" && typeof e.data === "string") {
       const bytes = fromBase64(e.data);
       if (bytes) this.#events.onFrame(stream, bytes);
     } else if (e.t === "session" && typeof e.device === "string" && DEVICE_ID.test(e.device) && isSession(e.session)) {
@@ -186,7 +189,7 @@ export class DoorLink<Served = { name: string; port: number }> {
   }
 
   sendFrame(stream: number, payload: Uint8Array): boolean {
-    if (!this.#open) return false;
+    if (!this.#open || !this.#shell.send) return false;
     void this.#shell.send(stream, toBase64(payload)).catch(() => undefined);
     return true;
   }

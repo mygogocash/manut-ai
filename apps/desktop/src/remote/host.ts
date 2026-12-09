@@ -48,7 +48,7 @@ import { type Session, type Sessions, pageSessions } from "./coreChannel";
 import { type Level, OFFERED_LEVELS } from "./levels";
 import type { ShellRelayEvents } from "./shellRelay";
 import { type LinkState, type RelayProbe, type RelayRoad, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
-import { PairingDoor, type PairingView } from "./pairing";
+import { PairingDoor, type PairingRole, type PairingView } from "./pairing";
 import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
 import { LivePlan, liveCounts } from "./live";
@@ -231,7 +231,7 @@ export class RemoteMac {
   #tailscale: TailscaleRoad = { state: "off" };
   #local: LocalRoad = { state: "off" };
   #localTurn = 0;
-  #pairing: PairingDoor | null = null;
+  #pairing: PairingRole | null = null;
   #server: Server | null = null;
   #challenges: Challenges = new DecisionChallenges();
   /** Who answers each hello and keeps each session (item 206c, coreChannel.ts): the shell in the desktop app, made anew for
@@ -767,7 +767,21 @@ export class RemoteMac {
       },
       core: this.#deps.core,
     });
-    this.#pairing = new PairingDoor({
+    const tailnet = () => (this.#tailscale.state === "on" ? this.#tailscale.name : null);
+    const onView = (view: PairingView) => {
+      this.#pairingView = view;
+      this.#changed();
+    };
+    // In the desktop app the shell pairs a phone (item 206h, shellPairing.ts): it reads the pairing door's stream on every road
+    // and makes K, and the page is told only what it draws. Elsewhere the page pairs itself, as before.
+    this.#pairing = this.#deps.core?.pairing?.({
+      vault,
+      allowDevice: (id, hash) => link.allowDevice(id, hash),
+      revokeDevice: (id) => link.revokeDevice(id),
+      tailnet,
+      onView,
+      onPaired: () => this.#changed(),
+    }) ?? new PairingDoor({
       hostId: identity.hostId,
       appUrl: `${rp.origin}/app/`,
       rp,
@@ -779,11 +793,8 @@ export class RemoteMac {
       now: () => this.#deps.now(),
       timers: this.#timers,
       ...(this.#deps.random ? { random: this.#deps.random } : {}),
-      tailnet: () => (this.#tailscale.state === "on" ? this.#tailscale.name : null),
-      onView: (view) => {
-        this.#pairingView = view;
-        this.#changed();
-      },
+      tailnet,
+      onView,
       onPaired: () => this.#changed(),
     });
     link.setPresence("available", Math.floor(this.#deps.now() / 1000));

@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 8, ready to build 2, waiting on another item 6, waiting on the owner 23, later 23, parked 4.
+In flight 8, ready to build 2, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
 
 ## In flight (8)
 
@@ -32,11 +32,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 206g | What 206d (#868) left: the tailnet's and the local network's doors' streams ending in the shell; pairing's creation of K moving from the page into the shell; `sim_list` ... | Opus |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 
-## Waiting on another item (6)
+## Waiting on another item (7)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 206h | What 206g left: pairing's creation of K moving from the page into the shell, so the pairing door's stream no longer reaches the page raw on any road; `sim_list` and ... | 206g | Opus |
+| 206i | What 206h left: `sim_list` and `sim_power` decided in the shell behind the switch, each reading the switch at the moment of use and checking in its own handler that the ... | 206h | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |

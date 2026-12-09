@@ -191,7 +191,7 @@ fn equal(a: &[u8], b: &[u8]) -> bool {
 
 /// Steps 8 to 14 of section 7.2: the client data, read as UTF-8 (a leading byte-order mark dropped, as the page's decoder
 /// does) and as a JSON object, with the fields the page reads in the order it reads them.
-fn read_client_data(bytes: &[u8], challenge: &[u8; 32], rp: &Rp) -> Result<(), &'static str> {
+fn read_client_data(bytes: &[u8], kind_wanted: &str, challenge: &[u8; 32], rp: &Rp) -> Result<(), &'static str> {
     if bytes.len() > MAX_FIELD_BYTES {
         return Err("malformed");
     }
@@ -208,7 +208,7 @@ fn read_client_data(bytes: &[u8], challenge: &[u8; 32], rp: &Rp) -> Result<(), &
     if cross.is_some_and(|v| !v.is_boolean()) {
         return Err("malformed");
     }
-    if kind != "webauthn.get" {
+    if kind != kind_wanted {
         return Err("wrong_type");
     }
     if !equal(signed.as_bytes(), b64url(challenge).as_bytes()) {
@@ -298,7 +298,7 @@ pub fn verify_assertion(answer: &Assertion, challenge: &[u8; 32], rp: &Rp, passk
     if !equal(answer.credential_id, &passkey.credential_id) {
         return Err("wrong_credential");
     }
-    read_client_data(answer.client_data_json, challenge, rp)?;
+    read_client_data(answer.client_data_json, "webauthn.get", challenge, rp)?;
     let (flags, sign_count) = read_authenticator_data(answer.authenticator_data, rp)?;
     // Section 6.1: an answer never carries attested credential data, and without the extensions flag nothing follows the
     // 37 bytes.
@@ -319,6 +319,78 @@ pub fn verify_assertion(answer: &Assertion, challenge: &[u8; 32], rp: &Rp, passk
         return Err("counter");
     }
     Ok(sign_count)
+}
+
+/// The longest credential id the specification allows (WebAuthn Level 3, section 6.5.1).
+const MAX_CREDENTIAL_ID_BYTES: usize = 1023;
+/// The ES256 COSE key in CTAP2 canonical CBOR, as section 6.5.1.1 shows it: a map of five entries, kty 2 (EC2), alg -7
+/// (ES256), crv 1 (P-256), then x and y as 32-byte strings. The specification requires exactly this form, so the key is
+/// read by matching it rather than by a general CBOR parser (`COSE_PREFIX` in webauthn.ts).
+const COSE_PREFIX: [u8; 10] = [0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20];
+const COSE_Y: [u8; 3] = [0x22, 0x58, 0x20];
+const COSE_KEY_BYTES: usize = COSE_PREFIX.len() + 32 + COSE_Y.len() + 32;
+
+/// The passkey a phone makes at pairing, its bytes decoded (`PasskeyRegistration`).
+pub struct Registration<'a> {
+    pub credential_id: &'a [u8],
+    pub client_data_json: &'a [u8],
+    pub authenticator_data: &'a [u8],
+}
+
+/// Whether `point` is an uncompressed P-256 point on the curve. ring checks a peer's point when it agrees a key with it,
+/// and offers no other way to ask, so a throwaway key is agreed with it and the result thrown away (Web Crypto's
+/// `importKey` refuses the same points).
+fn on_curve(point: &[u8]) -> bool {
+    use ring::agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey as Peer, ECDH_P256};
+    if point.len() != 65 || point[0] != 0x04 {
+        return false;
+    }
+    let Ok(own) = EphemeralPrivateKey::generate(&ECDH_P256, &ring::rand::SystemRandom::new()) else { return false };
+    agree_ephemeral(own, &Peer::new(&ECDH_P256, point), |_| ()).is_ok()
+}
+
+/// Section 7.1, for the passkey the phone makes at pairing (`verifyPasskeyRegistration`, item 206h). The key is taken from
+/// the attested credential data itself, so nothing but the authenticator's own bytes says which key will answer later.
+/// The passkey to keep when it holds; otherwise the package's word for why not.
+pub fn verify_registration(registration: &Registration, challenge: &[u8; 32], rp: &Rp) -> Result<StoredPasskey, &'static str> {
+    read_client_data(registration.client_data_json, "webauthn.create", challenge, rp)?;
+    let data = registration.authenticator_data;
+    let (flags, sign_count) = read_authenticator_data(data, rp)?;
+    if flags & AT == 0 {
+        return Err("malformed");
+    }
+    let id_at = BASE_BYTES + 16 + 2;
+    if data.len() < id_at {
+        return Err("malformed");
+    }
+    let id_length = u16::from_be_bytes([data[BASE_BYTES + 16], data[BASE_BYTES + 17]]) as usize;
+    if !(1..=MAX_CREDENTIAL_ID_BYTES).contains(&id_length) || data.len() < id_at + id_length {
+        return Err("malformed");
+    }
+    let credential_id = &data[id_at..id_at + id_length];
+    if !equal(credential_id, registration.credential_id) {
+        return Err("wrong_credential");
+    }
+    let key_at = id_at + id_length;
+    if data.len() < key_at + COSE_KEY_BYTES {
+        return Err("unsupported_key");
+    }
+    let cose = &data[key_at..key_at + COSE_KEY_BYTES];
+    let y_at = COSE_PREFIX.len() + 32;
+    if !equal(&cose[..COSE_PREFIX.len()], &COSE_PREFIX) || !equal(&cose[y_at..y_at + COSE_Y.len()], &COSE_Y) {
+        return Err("unsupported_key");
+    }
+    if flags & ED == 0 && data.len() != key_at + COSE_KEY_BYTES {
+        return Err("malformed");
+    }
+    let mut public_key = Vec::with_capacity(65);
+    public_key.push(0x04);
+    public_key.extend_from_slice(&cose[COSE_PREFIX.len()..y_at]);
+    public_key.extend_from_slice(&cose[y_at + COSE_Y.len()..]);
+    if !on_curve(&public_key) {
+        return Err("unsupported_key");
+    }
+    Ok(StoredPasskey { credential_id: credential_id.to_vec(), public_key, sign_count })
 }
 
 /// A challenge as the page is handed it.
@@ -474,6 +546,8 @@ pub mod testing {
         pub sign_count: Option<u32>,
         pub authenticator_extra: Option<Vec<u8>>,
         pub credential_id: Option<Vec<u8>>,
+        /// The COSE key a registration carries, in place of the authenticator's own.
+        pub cose: Option<Vec<u8>>,
     }
 
     pub struct Signed {
@@ -521,6 +595,41 @@ pub mod testing {
         signed.extend_from_slice(&Sha256::digest(client.as_bytes()));
         let signature = a.key.sign(&SystemRandom::new(), &signed).unwrap().as_ref().to_vec();
         Signed { credential_id: shape.credential_id.clone().unwrap_or_else(|| a.passkey.credential_id.clone()), client_data_json: client.into_bytes(), authenticator_data: data, signature }
+    }
+
+    /// The authenticator's COSE key for its public half, as a platform authenticator lays it out.
+    pub fn cose_key(a: &Authenticator) -> Vec<u8> {
+        let point = &a.passkey.public_key;
+        let mut cose = vec![0xa5, 0x01, 0x02, 0x03, 0x26, 0x20, 0x01, 0x21, 0x58, 0x20];
+        cose.extend_from_slice(&point[1..33]);
+        cose.extend_from_slice(&[0x22, 0x58, 0x20]);
+        cose.extend_from_slice(&point[33..65]);
+        cose
+    }
+
+    /// The passkey's creation at pairing (`navigator.credentials.create()`), with any part changed on request: the client
+    /// data says `webauthn.create`, and the authenticator data carries the attested credential (aaguid, the id, the key).
+    pub fn registration(a: &Authenticator, challenge: &[u8; 32], shape: &Shape) -> Signed {
+        let client = match shape.client_text {
+            Some(text) => text.to_string(),
+            None => format!(
+                r#"{{"type":"{}","challenge":"{}","origin":"{}","crossOrigin":false{}}}"#,
+                shape.kind.unwrap_or("webauthn.create"),
+                b64url(&shape.challenge.unwrap_or(*challenge)),
+                shape.origin.unwrap_or(ORIGIN),
+                shape.client_extras.unwrap_or("")
+            ),
+        };
+        let id = &a.passkey.credential_id;
+        let mut data = Sha256::digest(shape.rp_id.unwrap_or(RP_ID).as_bytes()).to_vec();
+        data.push(shape.flags.unwrap_or(UP | UV | AT));
+        data.extend_from_slice(&shape.sign_count.unwrap_or(a.passkey.sign_count).to_be_bytes());
+        data.extend_from_slice(&[0u8; 16]);
+        data.extend_from_slice(&(id.len() as u16).to_be_bytes());
+        data.extend_from_slice(id);
+        data.extend_from_slice(&shape.cose.clone().unwrap_or_else(|| cose_key(a)));
+        data.extend_from_slice(shape.authenticator_extra.as_deref().unwrap_or(&[]));
+        Signed { credential_id: shape.credential_id.clone().unwrap_or_else(|| id.clone()), client_data_json: client.into_bytes(), authenticator_data: data, signature: Vec::new() }
     }
 }
 
@@ -894,6 +1003,60 @@ mod tests {
         let mut bom = assertion(&a, &challenge, &Shape::default());
         bom.client_data_json.splice(0..0, [0xef, 0xbb, 0xbf]);
         assert_eq!(check(&bom), Err("bad_signature"), "read, but the signature covers the bytes as sent");
+    }
+
+    /// Item 206h: the passkey's creation at pairing, checked in the shell as webauthn.ts's `verifyPasskeyRegistration` did
+    /// in the page, each refusal by its name.
+    #[test]
+    fn a_registration_is_kept_whole_and_each_broken_part_is_refused_by_name() {
+        let a = authenticator(0xc1, 0);
+        let challenge = [0x2a; 32];
+        let rp = rp();
+        let check = |signed: &Signed| {
+            verify_registration(
+                &Registration { credential_id: &signed.credential_id, client_data_json: &signed.client_data_json, authenticator_data: &signed.authenticator_data },
+                &challenge,
+                &rp,
+            )
+        };
+        assert_eq!(check(&registration(&a, &challenge, &Shape::default())), Ok(a.passkey.clone()));
+        let mut off_curve = cose_key(&a);
+        let last = off_curve.len() - 1;
+        off_curve[last] ^= 1;
+        let mut es384 = cose_key(&a);
+        es384[4] = 0x38;
+        let cases: Vec<(&str, Shape, &str)> = vec![
+            ("an answer's client data", Shape { kind: Some("webauthn.get"), ..Shape::default() }, "wrong_type"),
+            ("another challenge", Shape { challenge: Some([0; 32]), ..Shape::default() }, "wrong_challenge"),
+            ("the wrong origin", Shape { origin: Some("https://evil.example"), ..Shape::default() }, "wrong_origin"),
+            ("a topOrigin", Shape { client_extras: Some(r#","topOrigin":"https://manut.xyz""#), ..Shape::default() }, "cross_origin"),
+            ("the wrong relying-party id hash", Shape { rp_id: Some("dev.manut.xyz"), ..Shape::default() }, "wrong_rp"),
+            ("the user-verified flag unset", Shape { flags: Some(UP | AT), ..Shape::default() }, "no_verification"),
+            ("the user-present flag unset", Shape { flags: Some(UV | AT), ..Shape::default() }, "no_presence"),
+            ("no attested credential data", Shape { flags: Some(UP | UV), ..Shape::default() }, "malformed"),
+            ("another credential than the attested one", Shape { credential_id: Some(vec![0; 16]), ..Shape::default() }, "wrong_credential"),
+            ("a key that is not ES256", Shape { cose: Some(es384), ..Shape::default() }, "unsupported_key"),
+            ("a key cut short", Shape { cose: Some(cose_key(&a)[..40].to_vec()), ..Shape::default() }, "unsupported_key"),
+            ("a point off the curve", Shape { cose: Some(off_curve), ..Shape::default() }, "unsupported_key"),
+            ("bytes after the key with no extensions flag", Shape { authenticator_extra: Some(vec![0xa0]), ..Shape::default() }, "malformed"),
+            ("client data that is not JSON", Shape { client_text: Some("webauthn.create"), ..Shape::default() }, "malformed"),
+        ];
+        for (name, shape, refused) in cases {
+            assert_eq!(check(&registration(&a, &challenge, &shape)), Err(refused), "{name}");
+        }
+        // Extensions only with their flag.
+        let ext = registration(&a, &challenge, &Shape { flags: Some(UP | UV | AT | ED), authenticator_extra: Some(vec![0xa0]), ..Shape::default() });
+        assert!(check(&ext).is_ok());
+        // A credential id of no bytes, and one longer than the specification allows, are refused before any key is read.
+        let mut empty = registration(&a, &challenge, &Shape::default());
+        empty.authenticator_data[BASE_BYTES + 16..BASE_BYTES + 18].copy_from_slice(&0u16.to_be_bytes());
+        assert_eq!(check(&empty), Err("malformed"));
+        let mut long = registration(&a, &challenge, &Shape::default());
+        long.authenticator_data[BASE_BYTES + 16..BASE_BYTES + 18].copy_from_slice(&((MAX_CREDENTIAL_ID_BYTES + 1) as u16).to_be_bytes());
+        assert_eq!(check(&long), Err("malformed"));
+        let mut cut = registration(&a, &challenge, &Shape::default());
+        cut.authenticator_data.truncate(BASE_BYTES + 17);
+        assert_eq!(check(&cut), Err("malformed"));
     }
 
     #[test]
