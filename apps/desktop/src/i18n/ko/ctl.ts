@@ -44,5 +44,5 @@ export const ctl: Record<keyof typeof en, string> = {
   "ctl.skip.busy": "Bypass는 레인을 다시 시작해요. 턴이 끝날 때까지 기다리거나 멈춘 뒤에 켜 주세요.",
   "ctl.skip.kept": "백그라운드에서 계속 실행되는 레인에는 Bypass를 쓸 수 없어요.",
   "ctl.skip.fresh": "첫 메시지를 보낸 뒤 Bypass를 켜 주세요. 대화를 이어서 레인을 다시 시작해요.",
-  "ctl.skip.notStarted": "Bypass를 켜지 못했어요: {error} 다시 시도할 수 있어요.",
+  "ctl.skip.notStarted": "Bypass를 켜지 못했어요. 다시 시도할 수 있어요. 이유: {error}",
 };

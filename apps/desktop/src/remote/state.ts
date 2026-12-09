@@ -17,7 +17,7 @@ import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
 import { DOOR_KEPT, DoorKeptError, openInOrder, type DoorAttached, type DoorShell } from "./door";
 import { MachineViews } from "./views";
-import { previewViewHost, simulatorViewHost, viewHosts } from "./viewsShell";
+import { previewViewHost } from "./viewsShell";
 import { machineSimulators } from "./simulators";
 import { simulatorShell } from "../simulators/shell";
 import { MachineTerminals } from "./terminals";
@@ -280,9 +280,12 @@ export function remoteMac(deps?: RemoteMacDeps): RemoteMac {
       connect: pageSocket,
       probe: origin ? healthProbe(origin) : async () => "unknown",
       terminals,
-      // A preview's window (108g) and a phone simulator's screen (item 110) are both views; the simulators' own list and
-      // power are served beside them while the shell has the tools' commands.
-      ...(inTauri() ? { views: new MachineViews(viewHosts(previewViewHost(), simulatorViewHost()), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
+      // A preview's window (108g) is a view this page answers. A phone simulator's screen (item 110) is answered by the shell
+      // since item 206j (remote_sim_acts/views.rs), which claims every such request on every road, so this page is handed
+      // no simulator view host: an opening of one that reached it anyway opens nothing, since the preview host refuses any
+      // target but a port. The simulators' own list and power are served beside them while the shell has the tools'
+      // commands.
+      ...(inTauri() ? { views: new MachineViews(previewViewHost(), { set: (run, ms) => setTimeout(run, ms), clear: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>) }) } : {}),
       ...(inTauri() ? { simulators: machineSimulators() } : {}),
       ...(localMoves() ? { moves: localMoves()! } : {}),
       // A remote lane's files (items 278h and 278i): the same host commands the local Files pane reads and saves with, so a

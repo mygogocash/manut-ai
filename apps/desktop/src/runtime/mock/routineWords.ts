@@ -52,13 +52,15 @@ function timeOf(words: string): string | null {
 /** How often, as the package's trigger, or null when the words do not say. */
 function triggerOf(words: string): Trigger | null {
   const at = timeOf(words);
+  // A clock the words gave but that is no time ("at 27") is unclear, never quietly another time, for a night window too.
+  const gaveClock = /\bat\s+\d|\d:\d|\d\s*(am|pm)\b/.test(words);
+  if (at === null && gaveClock) return null;
   if (/\b(every night|overnight|each night|nightly)\b/.test(words)) {
     const range = /\bfrom\s+(\d{1,2})(?::(\d{2}))?\s+(?:to|until|till)\s+(\d{1,2})(?::(\d{2}))?/.exec(words);
     if (range) return { kind: "window", from: `${two(Number(range[1]))}:${range[2] ?? "00"}`, to: `${two(Number(range[3]))}:${range[4] ?? "00"}` };
-    return { kind: "window", from: "22:00", to: "08:00" };
+    // An explicit time is where the night starts; the default window is only for words that gave none.
+    return { kind: "window", from: gaveClock && at ? at : "22:00", to: "08:00" };
   }
-  // A clock the words gave but that is no time ("at 27") is unclear, never quietly another time.
-  if (at === null && /\bat\s+\d|\d:\d|\d\s*(am|pm)\b/.test(words)) return null;
   const time = at ?? "09:00";
   if (/\blast day of (the|each|every) month\b/.test(words)) return { kind: "monthly", day: "last", at: time };
   const monthDay = /\b(?:on the|the)\s+(\d{1,2})(?:st|nd|rd|th)\b/.exec(words);

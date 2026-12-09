@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { testOutbox } from "../src/email-sender";
 import { sha256Hex } from "../src/auth";
 import { MAX_END_SIGN_INS } from "../src/auth-object";
-import { ENDED_SIGN_IN_KEEP_MS, endedSignInsWith, MAX_ENDED_SIGN_INS, MAX_NAME } from "../src/people-store";
-import { END_CHAINS_SCAN_ROWS } from "../src/session-index";
+import { ENDED_SIGN_IN_KEEP_MS, endedSignInsWith, MAX_ENDED_SIGN_INS, MAX_NAME, MAX_SIGN_INS_SENT,
+  SIGN_OUT_CLAIM_MS } from "../src/people-store";
+import { END_CHAINS_LOOKAHEAD, END_CHAINS_SCAN_ROWS, endTenantChains } from "../src/session-index";
+import { tenantStub } from "../src/tenant-data";
 import { MAILED_DELETION_TTL_MS, RENAME_PATH, WORKSPACE_DELETION_PATH } from "../src/workspace-settings";
 import {
   admin,
@@ -768,3 +770,194 @@ function interceptAuth(hooks: { before?: (path: string, request: Request) => Pro
     },
   } as unknown as typeof bindings.AUTH };
 }
+
+/// A change straight to the shop's people record, as the Worker sends it (people-store.ts), for a limit the Worker never
+/// reaches by itself.
+async function peopleWrite(tenant: string, path: string, body: Record<string, unknown>) {
+  const response = await tenantStub(bindings, tenant).fetch(new Request(`https://tenant${path}`, { method: "POST",
+    headers: { "content-type": "application/json", "x-people": "1" }, body: JSON.stringify({ tenant, ...body }) }));
+  return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+}
+
+/// A device's own sign-out of the workspace, as the app's one sign-out sends it.
+async function endOwnSession(shopHeaders: { authorization: string }) {
+  expect((await asSession(shopHeaders, "POST", "/v1/shops/session/end", {})).status).toBe(200);
+}
+
+describe("CodeRabbit's findings on #921", () => {
+  it("two devices signing each other out: the first goes on, the second ends nobody's sign-in", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    const ownerId = await deviceIdOf(owner, owner.headers);
+    // The owner's sign-out of the phone has claimed and is about to end the phone's sign-in when the phone asks to sign
+    // the owner's device out.
+    let second: Awaited<ReturnType<typeof asSession>> | null = null;
+    const target = interceptAuth({ before: async (path) => {
+      if (path === "/end-sign-ins" && second === null) {
+        second = await asSession(phone.shop, "POST", "/v1/people/devices/mine/sign-out", { deviceId: ownerId });
+      }
+    } });
+    expect(await callWith(target, "/v1/people/devices/mine/sign-out", { method: "POST", headers: owner.headers,
+      body: { deviceId: phoneId } })).toEqual({ status: 200, body: { signedOut: phoneId, ended: [phoneId] } });
+    expect(second).toEqual({ status: 409, body: { error: "sign_out_busy" } });
+    // The owner's device keeps its sign-in and its session; the phone has neither.
+    expect(await signInWorks(owner.person)).toBe(true);
+    expect((await asSession(owner.headers, "GET", "/v1/people/security")).status).toBe(200);
+    expect(await signInWorks(phone.person)).toBe(false);
+    expect((await asSession(phone.shop, "GET", "/v1/people/security")).status).toBe(401);
+    // With the first done, its claim is gone: the owner signs out another device at once.
+    const tablet = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPad)");
+    expect((await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out-others", {})).body)
+      .toEqual({ signedOut: 1 });
+    expect(await signInWorks(tablet.person)).toBe(false);
+  });
+
+  it("a claim from a sign-out that failed half way stops blocking after SIGN_OUT_CLAIM_MS", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const ownerId = await deviceIdOf(owner, owner.headers);
+    const failing = failingWhere("AUTH", (request) => new URL(request.url).pathname === "/end-sign-ins");
+    expect(await callWith(failing, "/v1/people/devices/mine/sign-out-others", { method: "POST", headers: owner.headers,
+      body: {} })).toEqual({ status: 503, body: { error: "sign_out_unavailable" } });
+    expect(await asSession(phone.shop, "POST", "/v1/people/devices/mine/sign-out", { deviceId: ownerId }))
+      .toEqual({ status: 409, body: { error: "sign_out_busy" } });
+    // The owner asking again replaces their own claim, and finishes.
+    expect((await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out-others", {})).body)
+      .toEqual({ signedOut: 1 });
+    // A lapsed claim holds nothing: one taken a moment past its time no longer refuses.
+    const fresh = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPad)");
+    expect(await callWith(failing, "/v1/people/devices/mine/sign-out-others", { method: "POST", headers: owner.headers,
+      body: {} })).toEqual({ status: 503, body: { error: "sign_out_unavailable" } });
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + SIGN_OUT_CLAIM_MS + 1);
+    expect((await asSession(fresh.shop, "POST", "/v1/people/devices/mine/sign-out", { deviceId: ownerId })).status)
+      .not.toBe(409);
+  });
+
+  it("a device that closes after its sign-in ended still has its other sessions here ended", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const second = await openOwnerDevice({ headers: phone.person.headers }, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    const secondId = await deviceIdOf(owner, second);
+    // The phone signs itself out of the workspace just after its account sign-in ended, before the write.
+    let closed = false;
+    const target = interceptAuth({ after: async (path) => {
+      if (path === "/end-sign-ins" && !closed) {
+        closed = true;
+        await endOwnSession(phone.shop);
+      }
+    } });
+    expect(await callWith(target, "/v1/people/devices/mine/sign-out", { method: "POST", headers: owner.headers,
+      body: { deviceId: phoneId } })).toEqual({ status: 200, body: { signedOut: phoneId, ended: [phoneId, secondId] } });
+    expect((await asSession(second, "GET", "/v1/people/security")).status).toBe(401);
+    expect((await ownDevices(owner.headers)).map((one) => one.current)).toEqual([true]);
+    // A device that never was is still unknown_device, and nothing of the owner's is touched.
+    expect(await asSession(owner.headers, "POST", "/v1/people/devices/mine/sign-out", { deviceId: "os-never-was" }))
+      .toEqual({ status: 404, body: { error: "unknown_device" } });
+    expect(await signInWorks(owner.person)).toBe(true);
+  });
+
+  it("keeps the ended sign-ins when the last other device closed in between, so a late open is refused", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    // The phone's next open has passed its check of the sign-in and is held.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let checked!: () => void;
+    const wasChecked = new Promise<void>((resolve) => { checked = resolve; });
+    const holding = interceptAuth({ after: async (path, request) => {
+      if (path !== "/verify") return;
+      const { token } = (await request.json()) as { token?: string };
+      if (token !== phone.person.accessToken) return;
+      checked();
+      await held;
+    } });
+    const opened = callWith(holding, "/v1/shops/session", { method: "POST", headers: phone.person.headers,
+      body: { shop: shop.tenant } });
+    await wasChecked;
+    // Sign out everywhere else: the phone's own session closes just after its sign-in ended, so the write finds none.
+    let closed = false;
+    const closing = interceptAuth({ after: async (path) => {
+      if (path === "/end-sign-ins" && !closed) {
+        closed = true;
+        await endOwnSession(phone.shop);
+      }
+    } });
+    expect(await callWith(closing, "/v1/people/devices/mine/sign-out-others", { method: "POST", headers: owner.headers,
+      body: {} })).toEqual({ status: 200, body: { signedOut: 0 } });
+    release();
+    expect((await opened).status).not.toBe(200);
+    expect((await ownDevices(owner.headers)).map((one) => one.current)).toEqual([true]);
+    // Nothing was signed out by this write, so nothing is logged.
+    expect((await auditEntries(shop.tenant)).filter((entry) => entry.action === "owner.devices_signed_out")).toEqual([]);
+  });
+
+  it("says it could not confirm when the workspace's write throws after the sign-in ended", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const phone = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const phoneId = await deviceIdOf(owner, phone.shop);
+    for (const [path, route, body] of [["/v1/people/devices/mine/sign-out", "/people/end-owner-device", { deviceId: phoneId }],
+      ["/v1/people/devices/mine/sign-out-others", "/people/end-owner-others", {}]] as const) {
+      const target = failingWhere("TENANT", (request) => new URL(request.url).pathname === route, true);
+      expect(await callWith(target, path, { method: "POST", headers: owner.headers, body }))
+        .toEqual({ status: 503, body: { error: "sign_out_unconfirmed" } });
+    }
+    expect(await signInWorks(phone.person)).toBe(false);
+    // A throw before any sign-in ended is the workspace being unavailable, as on every route.
+    const planFails = failingWhere("TENANT", (request) => new URL(request.url).pathname === "/people/owner-sign-out-plan",
+      true);
+    expect(await callWith(planFails, "/v1/people/devices/mine/sign-out-others", { method: "POST", headers: owner.headers,
+      body: {} })).toEqual({ status: 503, body: { error: "people_unavailable" } });
+  });
+
+  it("takes every round's sign-ins in the write, up to MAX_SIGN_INS_SENT and not one more", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const tokenHash = await sha256Hex(owner.headers.authorization.slice("Bearer ".length));
+    const ids = (n: number) => Array.from({ length: n }, (_, k) => k.toString(16).padStart(64, "0"));
+    expect(MAX_SIGN_INS_SENT).toBeGreaterThan(MAX_END_SIGN_INS);
+    // Two rounds' worth, more than one round's cap: kept, and the sign-out finishes.
+    const plan = await peopleWrite(shop.tenant, "/people/owner-sign-out-plan", { tokenHash });
+    expect(plan.status).toBe(200);
+    expect(await peopleWrite(shop.tenant, "/people/end-owner-others",
+      { tokenHash, signIns: ids(MAX_END_SIGN_INS + 1), actor: { kind: "owner", id: owner.accountId } }))
+      .toEqual({ status: 200, body: { signedOut: 0 } });
+    expect((await peopleWrite(shop.tenant, "/people/end-owner-others",
+      { tokenHash, signIns: ids(MAX_SIGN_INS_SENT), actor: { kind: "owner", id: owner.accountId } })).status).toBe(200);
+    expect(await peopleWrite(shop.tenant, "/people/end-owner-others",
+      { tokenHash, signIns: ids(MAX_SIGN_INS_SENT + 1), actor: { kind: "owner", id: owner.accountId } }))
+      .toEqual({ status: 400, body: { error: "invalid_request" } });
+  });
+
+  it("reads at most END_CHAINS_SCAN_ROWS rows and one more to refuse a tenant past it", async () => {
+    const tenant = `apple:look-${crypto.randomUUID()}`;
+    const stub = bindings.AUTH.get(bindings.AUTH.idFromName("auth"));
+    const total = END_CHAINS_SCAN_ROWS + 128;
+    const read = await runInDurableObject(stub, async (_i, state) => {
+      for (let n = 0; n < total; n += 128) {
+        const rows: Record<string, unknown> = {};
+        for (let k = n; k < Math.min(total, n + 128); k++) {
+          rows[`tenant-session:${enc(tenant)}:${k.toString(16).padStart(64, "0")}`] = { accessHash: "b".repeat(64), generation: 0 };
+        }
+        await state.storage.put(rows);
+      }
+      let rowsRead = 0;
+      const counting = { ...state.storage, get: state.storage.get.bind(state.storage), put: state.storage.put.bind(state.storage),
+        delete: state.storage.delete.bind(state.storage),
+        list: async (options: DurableObjectListOptions) => {
+          const page = await state.storage.list(options);
+          rowsRead += page.size;
+          return page;
+        } } as unknown as Parameters<typeof endTenantChains>[0];
+      expect(await endTenantChains(counting, tenant, new Set(["a".repeat(64)]))).toBeNull();
+      return rowsRead;
+    });
+    expect(read).toBe(END_CHAINS_SCAN_ROWS + END_CHAINS_LOOKAHEAD);
+  });
+});

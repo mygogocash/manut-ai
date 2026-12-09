@@ -36,7 +36,8 @@
 //             Work and no passkey
 //   sim_power start or shut down one of them, with Work and the session's passkey; erasing one stays on the Mac
 //             (`sim_erase` is refused by name). A simulator's screen is a view: `view_open` with `simulator` for `port`.
-//             In the desktop app the shell answers both and neither reaches this server (item 206i, remote_sim_acts.rs)
+//             In the desktop app the shell answers both and neither reaches this server (item 206i, remote_sim_acts.rs),
+//             nor, since item 206j, a simulator's `view_open`, `view_input` or `view_close` (remote_sim_acts/views.rs)
 //   files_list a lane's files (item 278h, files.ts): the paths its own `git ls-files` lists, naming the chat and never a
 //             folder, with Work and no passkey
 //   file_read one of them, read only, masked and cut by the shell as on this Mac, with Work and the session's passkey

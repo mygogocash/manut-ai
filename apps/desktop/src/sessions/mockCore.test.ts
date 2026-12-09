@@ -1,0 +1,428 @@
+// The mock core (item 218c) against the rules the Rust core keeps (`journal.rs`, `agent_chat/adopt.rs`, `outbox.rs`, `turn_end.rs`).
+// Each test names the Rust rule it holds the mock to. Storage is two in-memory stores: `process` (a reload keeps it, a restart drops it)
+// and `disk` (both keep it), and a "page load" is a new `MockCore` over the same stores.
+import { describe, expect, it } from "vitest";
+import type { ChatEvent } from "./host";
+import {
+  CORE_DISK_KEY,
+  CORE_PROCESS_KEY,
+  MOCK_CHATS,
+  MOCK_CHAT_EVENTS,
+  MOCK_JOURNAL_ENTRIES,
+  MOCK_JOURNAL_PAGE,
+  MOCK_JOURNAL_SESSIONS,
+  MOCK_NOTICES,
+  MOCK_NOTICE_TEXT,
+  MOCK_PULL_COMMANDS,
+  MOCK_PULL_OUTPUT,
+  MOCK_SESSION_EFFECTS,
+  MockCore,
+  pullCandidate,
+  type KeyStore,
+} from "./mockCore";
+
+const memory = (): KeyStore & { map: Map<string, string> } => {
+  const map = new Map<string, string>();
+  return { map, getItem: (k) => map.get(k) ?? null, setItem: (k, v) => void map.set(k, v), removeItem: (k) => void map.delete(k) };
+};
+const world = () => {
+  const process = memory();
+  const disk = memory();
+  let t = 1_000;
+  const page = () => new MockCore(process, disk, () => ++t);
+  return { process, disk, page };
+};
+const end = (outcome = "done", extra: Record<string, unknown> = {}): ChatEvent => ({ ...extra, event: "turn.end", outcome });
+const say = (text: string): ChatEvent => ({ event: "message", id: "m1", text });
+
+describe("the journal", () => {
+  it("numbers each entry in its session across runs and in the process by cursor, and keeps no delta and no replay", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "delta", text: "par" });
+    a.record(id, { event: "message", id: "m1", text: "x", replay: true });
+    a.record(id, say("whole"));
+    const got = a.journalRead("s1").entries;
+    expect(got.map((e) => [e.seq, e.cursor, e.event.event])).toEqual([[1, 1, "turn.start"], [2, 2, "message"]]);
+    // a restart: the cursor starts over and the sequence goes on from the file
+    MockCore.restart(w.process);
+    const b = w.page();
+    const id2 = b.start("claude", "s1", () => undefined);
+    b.record(id2, { event: "turn.start" });
+    expect(b.journalRead("s1").entries.map((e) => [e.seq, e.cursor])).toEqual([[1, 1], [2, 2], [3, 1]]);
+  });
+
+  it("masks a secret in an entry and leaves ids alone", () => {
+    const w = world();
+    const c = w.page();
+    const id = c.start("claude", "s1", () => undefined);
+    c.record(id, { event: "message", id: "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", text: "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789 here" });
+    const e = c.journalRead("s1").entries[0]!.event;
+    expect(String(e.text)).not.toContain("abcdefghijklmnopqrstuvwxyz0123456789");
+    expect(e.id).toBe("sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789");
+  });
+
+  it("keeps the newest MOCK_JOURNAL_ENTRIES, and the sequence goes on past the cut", () => {
+    const w = world();
+    const c = w.page();
+    const id = c.start("claude", "s1", () => undefined);
+    for (let i = 0; i < MOCK_JOURNAL_ENTRIES + 1; i++) c.record(id, { event: "turn.start" });
+    const all = JSON.parse(w.disk.map.get(CORE_DISK_KEY)!).s1.entries as { seq: number }[];
+    expect(all).toHaveLength(MOCK_JOURNAL_ENTRIES);
+    expect(all[0]!.seq).toBe(2);
+    expect(all[all.length - 1]!.seq).toBe(MOCK_JOURNAL_ENTRIES + 1);
+  });
+
+  it("keeps a file for MOCK_JOURNAL_SESSIONS sessions and no event of one more, never dropping another's", () => {
+    const w = world();
+    const c = w.page();
+    for (let n = 1; n <= MOCK_JOURNAL_SESSIONS + 1; n++) {
+      const id = c.start("claude", `s${n}`, () => undefined);
+      c.record(id, { event: "turn.start" });
+      c.close(id);
+    }
+    expect(Object.keys(JSON.parse(w.disk.map.get(CORE_DISK_KEY)!))).toHaveLength(MOCK_JOURNAL_SESSIONS);
+    expect(c.journalRead(`s${MOCK_JOURNAL_SESSIONS + 1}`).entries).toEqual([]);
+    expect(c.journalRead("s1").entries).toHaveLength(1);
+  });
+
+  it("reads a long journal page by page, each page ending before the one it follows, and says when older ones exist", () => {
+    const w = world();
+    const c = w.page();
+    const id = c.start("claude", "s1", () => undefined);
+    for (let i = 0; i < MOCK_JOURNAL_PAGE + 1; i++) c.record(id, { event: "turn.start" });
+    const first = c.journalRead("s1");
+    expect(first.entries).toHaveLength(MOCK_JOURNAL_PAGE);
+    expect(first.entries[0]!.seq).toBe(2);
+    expect(first.more).toBe(true);
+    const next = c.journalRead("s1", first.entries[0]!.seq);
+    expect(next.entries.map((e) => e.seq)).toEqual([1]);
+    expect(next.more).toBe(false);
+  });
+
+  it("is an error and never an empty journal when its file cannot be read, and an event is not kept over it", () => {
+    const w = world();
+    const c = w.page();
+    const id = c.start("claude", "s1", () => undefined);
+    w.disk.setItem(CORE_DISK_KEY, "{not json");
+    expect(() => c.journalRead("s1")).toThrow();
+    c.record(id, { event: "turn.start" });
+    expect(w.disk.map.get(CORE_DISK_KEY)).toBe("{not json");
+  });
+
+  it("forgets the sessions not in keep, and reads a name that is no session's as empty", () => {
+    const w = world();
+    const c = w.page();
+    for (const s of ["s1", "s2"]) c.record(c.start("claude", s, () => undefined), { event: "turn.start" });
+    c.journalPrune(["s2"]);
+    expect(c.journalRead("s1").entries).toEqual([]);
+    expect(c.journalRead("s2").entries).toHaveLength(1);
+    expect(c.journalRead("../x").entries).toEqual([]);
+  });
+});
+
+describe("a chat's record and its adoption", () => {
+  it("replays the record between session.kept and session.live, every event marked a replay, once a page has loaded", () => {
+    const w = world();
+    const a = w.page();
+    const seen: ChatEvent[] = [];
+    const id = a.start("claude", "s1", (e) => seen.push(e));
+    a.record(id, { event: "turn.start" });
+    a.record(id, say("hello"));
+    expect(seen.map((e) => e.event)).toEqual(["turn.start", "message"]);
+    const b = w.page();
+    expect(b.list()).toEqual([{ id, session: "s1", agent: "claude", exited: false }]);
+    const replay = b.adopt(id, "s1", () => undefined);
+    expect(replay.map((e) => e.event)).toEqual(["session.kept", "turn.start", "message", "session.live"]);
+    expect(replay[0]).toMatchObject({ history_missing: false, adopted: true, local: true });
+    expect(replay.slice(1, 3).every((e) => e.replay === true && typeof e.daemon_event === "string")).toBe(true);
+  });
+
+  it("refuses an adoption while a page listens, and a session that is not the chat's", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    expect(() => a.adopt(id, "s1", () => undefined)).toThrow("already taken up");
+    const b = w.page();
+    expect(() => b.adopt(id, "s2", () => undefined)).toThrow("no such session");
+    b.adopt(id, "s1", () => undefined);
+    expect(() => b.adopt(id, "s1", () => undefined)).toThrow("already taken up");
+  });
+
+  it("sends nothing to a page that has been left, and the chat goes on live to the page that adopted it", () => {
+    const w = world();
+    const old: ChatEvent[] = [];
+    const a = w.page();
+    const id = a.start("claude", "s1", (e) => old.push(e));
+    const b = w.page();
+    const now: ChatEvent[] = [];
+    b.adopt(id, "s1", (e) => now.push(e));
+    b.record(id, { event: "turn.start" });
+    expect(old).toEqual([]);
+    expect(now.map((e) => e.event)).toEqual(["turn.start"]);
+  });
+
+  it("journals a replayed event no second time", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, say("once"));
+    const b = w.page();
+    for (const e of b.adopt(id, "s1", () => undefined)) b.record(id, e);
+    expect(b.journalRead("s1").entries.filter((e) => e.event.event === "message")).toHaveLength(1);
+  });
+
+  it("replays an ask only while it is open, and an exit after session.live", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "approval.request", request_id: "r1" });
+    a.record(id, { event: "approval.request", request_id: "r2" });
+    a.record(id, { event: "approval.resolved", request_id: "r1" });
+    a.exit(id, 2, "gone");
+    const replay = w.page().adopt(id, "s1", () => undefined);
+    expect(replay.filter((e) => e.event === "approval.request").map((e) => e.request_id)).toEqual(["r2"]);
+    expect(replay.map((e) => e.event).slice(-2)).toEqual(["session.live", "exit"]);
+    expect(replay[replay.length - 1]).toMatchObject({ code: 2, error: "gone" });
+    expect(w.page().list()[0]!.exited).toBe(true);
+  });
+
+  it("past MOCK_CHAT_EVENTS says its history is missing and replays only open asks and the ends whose work waits", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "approval.request", request_id: "r1" });
+    for (let i = 0; i < MOCK_CHAT_EVENTS; i++) a.record(id, { event: "turn.start" });
+    const replay = w.page().adopt(id, "s1", () => undefined);
+    expect(replay[0]).toMatchObject({ history_missing: true });
+    expect(replay.map((e) => e.event)).toEqual(["session.kept", "approval.request", "session.live"]);
+  });
+
+  it("starts no more than MOCK_CHATS, and a closed chat's record goes", () => {
+    const w = world();
+    const a = w.page();
+    for (let i = 1; i <= MOCK_CHATS; i++) a.start("claude", `s${i}`, () => undefined);
+    expect(() => a.start("claude", "s99", () => undefined)).toThrow(`${MOCK_CHATS} chats`);
+    a.close(1);
+    expect(a.list()).toHaveLength(MOCK_CHATS - 1);
+    a.closeAll(["s2"]);
+    expect(a.list().map((c) => c.session)).toEqual(["s2"]);
+  });
+
+  it("is gone with the process on a restart, and the journal stays", () => {
+    const w = world();
+    const a = w.page();
+    a.record(a.start("claude", "s1", () => undefined), say("kept"));
+    MockCore.restart(w.process);
+    const b = w.page();
+    expect(b.list()).toEqual([]);
+    expect(b.journalRead("s1").entries).toHaveLength(1);
+    expect(w.process.map.has(CORE_PROCESS_KEY)).toBe(true);
+  });
+});
+
+describe("a turn end's notice", () => {
+  it("numbers a message and a turn end, gives the notice once, and marks a replayed end whose notice waits", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    const m = a.record(id, say("the answer"));
+    const e = a.record(id, end());
+    expect(typeof m.chat_seq).toBe("number");
+    const seq = e.chat_seq as number;
+    const b = w.page();
+    const replay = b.adopt(id, "s1", () => undefined);
+    expect(replay.find((x) => x.event === "turn.end")).toMatchObject({ replay: true, notice: true });
+    expect(b.takeNotice(id, seq)).toEqual({ outcome: "done", text: "the answer" });
+    expect(b.takeNotice(id, seq)).toBeNull();
+    // a page after it is not offered the notice again
+    b.close(id);
+  });
+
+  it("a replayed end carries no notice mark once taken, and an end replayed twice gives the notice once", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const seq = a.record(id, end("done"), true).chat_seq as number;
+    const b = w.page();
+    expect(b.takeNotice(id, seq)).not.toBeNull();
+    const c = w.page();
+    const replay = c.adopt(id, "s1", () => undefined);
+    expect(replay.find((x) => x.event === "turn.end")!.notice).toBeUndefined();
+    expect(c.takeNotice(id, seq)).toBeNull();
+  });
+
+  it("keeps the newest MOCK_NOTICES and clips the text at MOCK_NOTICE_TEXT", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const seqs: number[] = [];
+    for (let i = 0; i < MOCK_NOTICES + 1; i++) seqs.push(a.record(id, end()).chat_seq as number);
+    expect(a.takeNotice(id, seqs[0]!)).toBeNull();
+    expect(a.takeNotice(id, seqs[1]!)).not.toBeNull();
+    a.record(id, say("x".repeat(MOCK_NOTICE_TEXT + 1)));
+    const s = a.record(id, end()).chat_seq as number;
+    expect(a.takeNotice(id, s)!.text).toHaveLength(MOCK_NOTICE_TEXT);
+  });
+
+  it("carries the error of a turn that failed", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const s = a.record(id, end("error", { error: "boom" })).chat_seq as number;
+    expect(a.takeNotice(id, s)).toEqual({ outcome: "error", error: "boom", text: "" });
+  });
+});
+
+describe("the outbox", () => {
+  const kinds = (xs: { kind: string }[]) => xs.map((x) => x.kind);
+
+  it("raises the finished mark, the title, the branch and a title run for an end that finished, named session:turn:kind", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const e = a.record(id, end("done"));
+    const turn = e.chat_seq as number;
+    expect(e.outbox).toEqual([`s1:${turn}:finished`, `s1:${turn}:agent_title`, `s1:${turn}:branch`, `s1:${turn}:title_run`]);
+    const taken = a.takeWork("s1");
+    expect(kinds(taken)).toEqual(["finished", "agent_title", "branch", "title_run"]);
+    expect(taken.every((x) => x.state === "taken" && x.class === "reads")).toBe(true);
+    expect(a.takeWork("s1")).toEqual([]);
+  });
+
+  it("raises no title run for an end that did not finish", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, end("interrupted"));
+    expect(kinds(a.takeWork("s1"))).toEqual(["finished", "agent_title", "branch"]);
+  });
+
+  it("forgets what is done, and only that", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const e = a.record(id, end("done"));
+    a.takeWork("s1");
+    a.doneWork([(e.outbox as string[])[0]!]);
+    // a page that went before finishing the rest leaves the rest to the next page; the one done is not handed over again
+    expect(w.page().takeWork("s1").map((x) => x.kind)).toEqual(["agent_title", "branch", "title_run"]);
+  });
+
+  it("hands what a page took and never finished to the next page, and the same page's lost take again only on `again`", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, end("done"));
+    expect(a.takeWork("s1")).toHaveLength(4);
+    expect(a.takeWork("s1")).toEqual([]);
+    expect(a.takeWork("s1", true)).toHaveLength(4);
+    const b = w.page();
+    expect(b.takeWork("s1")).toHaveLength(4);
+  });
+
+  it("holds the work of an end that happened while no page listened until a page takes it, once", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, end("done"), true);
+    const b = w.page();
+    expect(b.takeWork("s1")).toHaveLength(4);
+    b.doneWork(b.takeWork("s1", true).map((x) => x.id));
+    expect(w.page().takeWork("s1")).toEqual([]);
+  });
+
+  it("is gone with the process on a restart", () => {
+    const w = world();
+    const a = w.page();
+    a.record(a.start("claude", "s1", () => undefined), end("done"));
+    MockCore.restart(w.process);
+    expect(w.page().takeWork("s1")).toEqual([]);
+  });
+
+  it("holds MOCK_SESSION_EFFECTS for a session and drops the oldest past it", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    // 4 effects an end that finished: 17 ends make 68, 4 past the bound
+    for (let i = 0; i < MOCK_SESSION_EFFECTS / 4 + 1; i++) a.record(id, end("done"));
+    const got = a.takeWork("s1");
+    expect(got).toHaveLength(MOCK_SESSION_EFFECTS);
+    expect(got[0]!.kind).toBe("finished");
+    expect(got.map((x) => x.turn)).not.toContain(1);
+  });
+});
+
+describe("a pull request's link", () => {
+  const ran = (command: string, output = "https://github.com/o/r/pull/7\n"): ChatEvent => ({ event: "tool.end", command, output });
+
+  it("carries the commands that ran gh pr create or glab mr create, in a link effect, and no other command", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, ran("git status"));
+    a.record(id, ran("cd x && gh pr create --fill"));
+    a.record(id, { ...ran("glab mr create"), ok: false });
+    a.record(id, { ...ran("gh pr create"), declined: true });
+    const e = a.record(id, end("done"));
+    const link = a.takeWork("s1").find((x) => x.kind === "pull_link")!;
+    expect(e.outbox).toContain(link.id);
+    expect(link.payload).toEqual({ commands: [{ event: "tool.end", command: "cd x && gh pr create --fill", output: "https://github.com/o/r/pull/7\n" }] });
+  });
+
+  it("raises none for a turn with no such command, and starts a turn's commands over", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, ran("gh pr create"));
+    a.record(id, { event: "turn.start" });
+    a.record(id, end("done"));
+    expect(a.takeWork("s1").map((x) => x.kind)).not.toContain("pull_link");
+  });
+
+  it("carries at most MOCK_PULL_COMMANDS and the last MOCK_PULL_OUTPUT of each output", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    for (let i = 0; i < MOCK_PULL_COMMANDS + 1; i++) a.record(id, ran(`gh pr create --title ${i}`));
+    a.record(id, end("done"));
+    const commands = (a.takeWork("s1").find((x) => x.kind === "pull_link")!.payload as { commands: { command: string }[] }).commands;
+    expect(commands).toHaveLength(MOCK_PULL_COMMANDS);
+    expect(commands[MOCK_PULL_COMMANDS - 1]!.command).toContain(`--title ${MOCK_PULL_COMMANDS - 1}`);
+    const long = "a".repeat(MOCK_PULL_OUTPUT + 1);
+    expect(pullCandidate(ran("gh pr create", `${long}END`))!.output).toHaveLength(MOCK_PULL_OUTPUT);
+    expect(String(pullCandidate(ran("gh pr create", `${long}END`))!.output).endsWith("END")).toBe(true);
+  });
+});
+
+describe("the stand-in agent a page goes on with", () => {
+  it("numbers its answers on from the highest the record holds, and gives the conversation id it reported", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined, "/home/you/code/x");
+    a.record(id, { event: "session.info", agent_session: "conv-1" });
+    a.record(id, { event: "message", id: "m1", text: "a" });
+    a.record(id, { event: "message", id: "m7", text: "b" });
+    a.record(id, { event: "message", id: "other", text: "c" });
+    expect(a.lastMessage(id)).toBe(7);
+    expect(a.agentSession(id)).toBe("conv-1");
+    expect(a.where(id)).toEqual({ cwd: "/home/you/code/x", agent: "claude" });
+    expect(a.chatOf("s1")).toBe(id);
+    expect(a.chatOf("s2")).toBeUndefined();
+  });
+});
+
+describe("what the person sent", () => {
+  it("joins the journal and never a chat's record", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.userMessage(id, "hello there", "local-s1");
+    expect(a.journalRead("s1").entries.map((e) => e.event)).toEqual([{ event: "user.message", id: "local-s1", text: "hello there" }]);
+    expect(w.page().adopt(id, "s1", () => undefined).map((e) => e.event)).toEqual(["session.kept", "session.live"]);
+  });
+});

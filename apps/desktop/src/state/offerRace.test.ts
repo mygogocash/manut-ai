@@ -102,3 +102,35 @@ it("a press once the list is read opens the lead's chat at once", async () => {
   expect(f.store.getState().ui.view).toBe("chat");
   expect(f.store.getState().selectedBot).toBe("lead");
 });
+
+it("a failed first read, then a press whose retry succeeds, opens the lead: choosing the roster is not going elsewhere", async () => {
+  let call = 0;
+  const g = gate();
+  const f = fixture(() => {
+    call += 1;
+    return call === 1 ? Promise.reject(new Error("offline")) : g.p;
+  });
+  await f.store.actions.init();
+  expect(f.store.getState().botsRead).toBe("failed");
+  expect(f.store.getState().ui.roster).toBeNull();
+  f.store.actions.openManut();
+  g.open([bot("kami"), bot("lead", true)]);
+  await settle();
+  expect(f.store.getState().botsRead).toBe("read");
+  expect(f.store.getState().ui.view).toBe("chat");
+  expect(f.store.getState().selectedBot).toBe("lead");
+});
+
+it("a press from Customize that finds no lead at start opens Home", async () => {
+  const g = gate();
+  const f = fixture(() => g.p);
+  const started = f.store.actions.init();
+  await settle();
+  f.store.actions.openPage("customize");
+  f.store.actions.openManut();
+  g.open([]);
+  await started;
+  await settle();
+  expect(f.store.getState().botsRead).toBe("read");
+  expect(f.store.getState().ui.view).toBe("home");
+});

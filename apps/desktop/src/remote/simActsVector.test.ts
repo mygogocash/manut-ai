@@ -26,6 +26,24 @@ const IDS = [
   "",
 ];
 
+// Since item 206j the shell answers a simulator's view too, and binds a challenge for its opening, Take control, a tap or
+// typing to `answerOption(JSON.stringify([name, payload]))` as the phone builds it. A tap's place is two numbers, which the
+// shell writes as JavaScript does (`js_number` in remote_sim_acts/views.rs), so the numbers are here too.
+const VIEW = "sim-0123456789abcdef0123456789abcdef";
+const VIEWS: [string, Record<string, unknown>][] = [
+  ["view_open", { simulator: "android:Pixel_8_API_35" }],
+  ["view_open", { simulator: "ios:0A1B2C3D-0000-4000-8000-00000000ABCD" }],
+  ["view_close", { view: VIEW }],
+  ["view_input", { view: VIEW, action: { kind: "control", held: true } }],
+  ["view_input", { view: VIEW, action: { kind: "control", held: false } }],
+  ["view_input", { view: VIEW, action: { kind: "picture", frame: null, offset: 0 } }],
+  ["view_input", { view: VIEW, action: { kind: "picture", frame: "0f1e2d3c", offset: 65536 } }],
+  ["view_input", { view: VIEW, action: { kind: "text", text: "hello \"there\" \\ \u0001 \u2028 ก" } }],
+  ...[0, 0.5, 0.25, 0.1, 1 / 3, 0.000001, 0.0000001, 0.00000123, 0.123456789012345, 0.9999999999999999, 5e-324, 0.1 + 0.2]
+    .map((x): [string, Record<string, unknown>] => ["view_input", { view: VIEW, action: { kind: "click", x, y: 1 - x === 1 ? 0.5 : 1 - x } }]),
+];
+const NUMBERS = [0, 0.5, 0.1, 1 / 3, 0.00001, 0.000001, 0.0000001, 0.00000123, 1e-21, 0.123456789012345, 0.9999999999999999, 5e-324, 0.1 + 0.2, 1.5, 123456, 1e21, 1.5e22];
+
 async function vector(): Promise<string> {
   const options = [];
   // Built field by field in the order serve.ts builds a `sim_power`'s payload, which is the order the phone signs.
@@ -33,7 +51,12 @@ async function vector(): Promise<string> {
     options.push({ simulator, action, option: await answerOption(JSON.stringify(["sim_power", { simulator, action }])) });
   }
   const ids = IDS.map((id) => ({ id, ok: SIM_ID.test(id) }));
-  return `${JSON.stringify({ options, ids }, null, 2)}\n`;
+  const views = [];
+  for (const [name, payload] of VIEWS) {
+    views.push({ message: JSON.stringify({ t: name, id: 1, ...payload }), option: await answerOption(JSON.stringify([name, payload])) });
+  }
+  const numbers = NUMBERS.map((value) => ({ value, text: String(value) }));
+  return `${JSON.stringify({ options, ids, views, numbers }, null, 2)}\n`;
 }
 
 describe("the shell's copy of a simulator act's binding", () => {

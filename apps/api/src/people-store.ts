@@ -205,7 +205,14 @@ export type PeopleRecord = {
   /// owner session is never opened with one of them: a request whose sign-in was checked just before the sign-out ended it
   /// would otherwise open a new one just after. Absent means none.
   endedSignIns?: Record<string, number>;
+  /// The sign-outs of the owner's devices under way (CodeRabbit on #921), by the asking session's hash: the sessions each
+  /// will end (by hash) and when the claim lapses. A plan claims before the Worker ends any account sign-in, so two
+  /// devices signing each other out cannot both end the other's sign-in. Absent means none.
+  signOutClaims?: Record<string, SignOutClaim>;
 };
+
+/// One sign-out of the owner's devices under way: the sessions it will end, by hash, and when the claim lapses.
+type SignOutClaim = { ending: string[]; until: number };
 
 /// What the Worker reads: the rules' state, the names, how many sessions each helper has running now, the owner's linked
 /// account with how many of its sessions run now, the sign-ins to tell the owner of (`listedSignIns`), each helper's grants
@@ -521,7 +528,7 @@ function without<T>(map: Record<string, T> | undefined, helperId: string): Recor
 }
 
 /// The record with `key` set to `value`, or taken out of the record when `value` is undefined.
-function withField<K extends "grants" | "hours" | "endedSignIns">(record: PeopleRecord, key: K, value: PeopleRecord[K]):
+function withField<K extends "grants" | "hours" | "endedSignIns" | "signOutClaims">(record: PeopleRecord, key: K, value: PeopleRecord[K]):
   PeopleRecord {
   const next: PeopleRecord = { ...record };
   if (value === undefined) delete next[key];
@@ -926,13 +933,28 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   },
 
   /// `{ tokenHash, sessionId? }`: what signing the owner's devices out would end (item 237u2), read in the same checks as
-  /// the write that ends them, and changing nothing: `{ subject, signIns }`, the linked account's subject (the tenant its
+  /// the write that ends them, and ending nothing: `{ subject, signIns }`, the linked account's subject (the tenant its
   /// sign-ins are kept under in AuthObject) and the account sign-ins the Worker ends there first. With `sessionId` it is
   /// one device (`end-owner-device`), refused as that is; without, every other device (`end-owner-others`).
+  ///
+  /// The plan also claims what it will end (`signOutClaims`) before the Worker ends any account sign-in, in a quiet write
+  /// (CodeRabbit on #921). While another device's claim names the asking session, or the plan would end a session that
+  /// holds a claim of its own, it is 409 `sign_out_busy` and nothing is written: of two devices signing each other out, the
+  /// first to claim goes on, and the second ends nobody's sign-in. A claim goes when its sign-out writes, when its holder's
+  /// session stops working, or after `SIGN_OUT_CLAIM_MS`, so a sign-out that failed half way blocks the others no longer.
   "POST /people/owner-sign-out-plan": (record, body, nowMs) => {
     const plan = ownSignOutPlan(record, body, nowMs, body.sessionId !== undefined);
     if ("answer" in plan) return plan;
-    return { answer: { status: 200, body: { subject: plan.subject, signIns: plan.signIns } } };
+    const claims = liveClaims(record, nowMs, plan.asking);
+    const held = new Set(Object.keys(claims));
+    if (Object.values(claims).some((claim) => claim.ending.includes(plan.asking)) ||
+      plan.ending.some((hash) => held.has(hash))) return refused(409, "sign_out_busy");
+    return {
+      answer: { status: 200, body: { subject: plan.subject, signIns: plan.signIns } },
+      next: withField(record, "signOutClaims",
+        { ...claims, [plan.asking]: { ending: plan.ending, until: nowMs + SIGN_OUT_CLAIM_MS } }),
+      quiet: true,
+    };
   },
 
   /// `{ tokenHash, sessionId, signIns, actor }`: the owner signs one of their other devices out from the Security page
@@ -945,21 +967,35 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   /// from the plan (`owner-sign-out-plan`), and this write checks again that they cover what it ends now, or refuses 409
   /// `devices_changed` with nothing written. Every other session of this account here that was opened with that sign-in
   /// ends with it, since it is the same device; the answer's `ended` lists every session id that ended.
+  ///
+  /// When the device's own session stopped working after the Worker ended its sign-in (it signed out, or ran out), the
+  /// device is not `unknown_device` here but signed out, and its other sessions opened with the sign-ins sent still end,
+  /// with those sign-ins kept as ended (CodeRabbit on #921): a refusal would leave them working, with nothing that could
+  /// end them later. `ended` then lists the device's id too, as it is no longer signed in. With no sign-ins sent nothing
+  /// was ended in the account, so the device is `unknown_device` as before.
   "POST /people/end-owner-device": (record, body, nowMs) => {
     const plan = ownSignOutPlan(record, body, nowMs, true);
-    if ("answer" in plan) return plan;
-    return endOwnSessions(record, body, plan, nowMs, "owner.device_signed_out",
-      (ended) => ({ signedOut: plan.target, ended }));
+    if (!("answer" in plan)) {
+      return endOwnSessions(record, body, plan, nowMs, "owner.device_signed_out",
+        (ended) => ({ signedOut: plan.target, ended }));
+    }
+    const sent = sentSignIns(body);
+    if (plan.answer.status !== 404 || !sent || sent.length === 0) return plan;
+    const rest = ownSignOutPlan(record, body, nowMs, false);
+    if ("answer" in rest) return rest;
+    const target = body.sessionId as string;
+    return endOwnSessions(record, body, { ...rest, target, ending: [], signIns: [] }, nowMs, "owner.device_signed_out",
+      (ended) => ({ signedOut: target, ended: [target, ...ended] }));
   },
 
   /// `{ tokenHash, signIns, actor }`: Sign out everywhere else (item 237u): every other live session of the account the
   /// asking session belongs to ends, with each one's account sign-in, as `end-owner-device` ends one, in one write with one
-  /// audit entry, and the asking session stays, with its own sign-in. With no other session it answers `signedOut: 0` and
-  /// writes nothing.
+  /// audit entry, and the asking session stays, with its own sign-in. With no other session it answers `signedOut: 0`
+  /// and logs nothing; it still keeps as ended the sign-ins the Worker sent (the last other session closed after they
+  /// ended), so a request that checked one of them opens no session after (CodeRabbit on #921).
   "POST /people/end-owner-others": (record, body, nowMs) => {
     const plan = ownSignOutPlan(record, body, nowMs, false);
     if ("answer" in plan) return plan;
-    if (plan.ending.length === 0) return { answer: { status: 200, body: { signedOut: 0 } } };
     return endOwnSessions(record, body, plan, nowMs, "owner.devices_signed_out",
       (ended) => ({ signedOut: ended.length }));
   },
@@ -984,15 +1020,30 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   },
 };
 
-/// Account sign-ins one sign-out of the owner's devices names at most, as AuthObject takes them (`MAX_END_SIGN_INS`).
-const MAX_SIGN_INS_ENDED = 16;
+/// Rounds of plan, ending and write one sign-out of the owner's devices takes at most (people.ts, `ownSignOut`): a
+/// device that opens a session between the plan and the write sends the Worker round again.
+export const OWN_SIGN_OUT_ROUNDS = 3;
+
+/// Account sign-ins one round of a sign-out of the owner's devices ends at most, as AuthObject takes them
+/// (`MAX_END_SIGN_INS`).
+export const MAX_SIGN_INS_ENDED = 16;
+
+/// Account sign-ins the write of a sign-out of the owner's devices takes at most: every round's, since a sign-in ended in
+/// an earlier round is kept as ended even when its session has closed since (CodeRabbit on #921). A longer list is not
+/// one the Worker sent, and is 400 `invalid_request`.
+export const MAX_SIGN_INS_SENT = MAX_SIGN_INS_ENDED * OWN_SIGN_OUT_ROUNDS;
+
+/// How long a sign-out's claim on the sessions it will end holds (`signOutClaims`). It only has to outlast one Worker
+/// request's rounds; past it a sign-out that failed half way stops blocking another device's.
+export const SIGN_OUT_CLAIM_MS = 60_000;
 
 /// What signing the owner's devices out ends, by the asking session (`tokenHash`), checked as each of the three routes
 /// checks it: the sessions (`ending`, by hash), the account sign-ins they were opened with (`signIns`), the device named
-/// (`target`, with `one`) and the linked account. The asking device keeps its own sign-in: a session opened with it is an
-/// older session of this same device, which ends here alone and leaves the sign-in, so the device asking is never signed
-/// out of its account. A refusal is the `Done` to answer.
-type OwnPlan = { accountId: string; subject: string; target: string; ending: string[]; signIns: string[] };
+/// (`target`, with `one`) and the linked account. The asking device keeps its own sign-in (`mine`): a session opened with
+/// it is an older session of this same device, which ends here alone and leaves the sign-in, so the device asking is
+/// never signed out of its account. `asking` is the asking session's hash. A refusal is the `Done` to answer.
+type OwnPlan = { accountId: string; subject: string; target: string; asking: string; mine: string | undefined;
+  ending: string[]; signIns: string[] };
 
 function ownSignOutPlan(record: PeopleRecord, body: Record<string, unknown>, nowMs: number, one: boolean): OwnPlan | Done {
   if (one && !text(body.sessionId)) return refused(400, "invalid_request");
@@ -1001,8 +1052,7 @@ function ownSignOutPlan(record: PeopleRecord, body: Record<string, unknown>, now
   const checked = asking ? checkOwnerSession(record, asking.session, nowMs) : UNAUTHORIZED;
   if (!asking || !checked.ok || !record.ownerAccount) return refused(401, checked.ok ? "unauthorized" : checked.error);
   const mine = asking.session.signIn;
-  const others = Object.entries(sessions).filter(([hash, session]) => hash !== asking.hash &&
-    session.accountId === checked.accountId && ownerSessionLive(record, session, nowMs));
+  const others = otherLiveSessions(record, asking.hash, checked.accountId, nowMs);
   let ending = others;
   let target = "";
   if (one) {
@@ -1015,30 +1065,66 @@ function ownSignOutPlan(record: PeopleRecord, body: Record<string, unknown>, now
   }
   const signIns = [...new Set(ending.map(([, session]) => session.signIn)
     .filter((signIn): signIn is string => signIn !== undefined && signIn !== mine))];
-  return { accountId: checked.accountId, subject: record.ownerAccount.subject, target,
+  return { accountId: checked.accountId, subject: record.ownerAccount.subject, target, asking: asking.hash, mine,
     ending: ending.map(([hash]) => hash), signIns };
+}
+
+/// The live owner sessions of `accountId` other than the one `asking` names, by hash.
+function otherLiveSessions(record: PeopleRecord, asking: string, accountId: string, nowMs: number):
+  [string, OwnerSession][] {
+  return Object.entries(record.ownerSessions ?? {}).filter(([hash, session]) => hash !== asking &&
+    session.accountId === accountId && ownerSessionLive(record, session, nowMs));
+}
+
+/// The sign-out claims still holding at `nowMs`, but for `except`'s own: each within its time, of a session that still
+/// works. There is at most one for each live owner session, so they are bounded by `MAX_OWNER_SESSIONS` as those are.
+function liveClaims(record: PeopleRecord, nowMs: number, except: string): Record<string, SignOutClaim> {
+  const sessions = record.ownerSessions ?? {};
+  return Object.fromEntries(Object.entries(record.signOutClaims ?? {}).filter(([hash, claim]) => hash !== except &&
+    claim.until > nowMs && sessions[hash] !== undefined && ownerSessionLive(record, sessions[hash], nowMs)));
+}
+
+/// The sign-ins the Worker says it has ended (`body.signIns`), or null when that is not a list of at most
+/// `MAX_SIGN_INS_SENT` sign-in ids.
+function sentSignIns(body: Record<string, unknown>): string[] | null {
+  const sent = body.signIns;
+  return Array.isArray(sent) && sent.length <= MAX_SIGN_INS_SENT && sent.every((one) => signInOf(one) !== undefined)
+    ? sent as string[] : null;
 }
 
 /// Ends `plan`'s sessions in one write with one entry of `action`, once the Worker has ended their account sign-ins: the
 /// `signIns` it sent must hold every one the plan names now, or nothing is written and the answer is 409
-/// `devices_changed`, for the Worker to read the plan again (a device opened a session in between). The sign-ins it ended
-/// are kept as ended (`endedSignIns`), so a request that checked one of them just before opens no session after.
+/// `devices_changed`, for the Worker to read the plan again (a device opened a session in between). Every other live
+/// session of this account opened with a sign-in it sent ends too, though the plan did not name it (the device named
+/// closed in between), and the sign-ins it sent are kept as ended (`endedSignIns`), so a request that checked one of them
+/// just before opens no session after: even when no session is left to end, in a write with no entry. The asking
+/// device's own sign-in is never among them. The asking session's claim goes in the same write.
 function endOwnSessions(record: PeopleRecord, body: Record<string, unknown>, plan: OwnPlan, nowMs: number,
   action: "owner.device_signed_out" | "owner.devices_signed_out", answer: (ended: string[]) => unknown): Done {
-  const sent = body.signIns;
-  if (!Array.isArray(sent) || sent.length > MAX_SIGN_INS_ENDED || !sent.every((one) => signInOf(one) !== undefined)) {
-    return refused(400, "invalid_request");
-  }
-  const ended = new Set(sent as string[]);
+  const sent = sentSignIns(body);
+  if (!sent) return refused(400, "invalid_request");
+  const ended = new Set(sent.filter((signIn) => signIn !== plan.mine));
   if (!plan.signIns.every((signIn) => ended.has(signIn))) return refused(409, "devices_changed");
   const sessions = record.ownerSessions ?? {};
   const gone = new Set(plan.ending);
+  for (const [hash, session] of otherLiveSessions(record, plan.asking, plan.accountId, nowMs)) {
+    if (session.signIn !== undefined && ended.has(session.signIn)) gone.add(hash);
+  }
+  const claims = liveClaims(record, nowMs, plan.asking);
+  if (gone.size === 0 && ended.size === 0) {
+    const unclaimed = Object.keys(claims).length === Object.keys(record.signOutClaims ?? {}).length;
+    return { answer: { status: 200, body: answer([]) },
+      ...(unclaimed ? {} : { next: withField(record, "signOutClaims", claims), quiet: true as const }) };
+  }
   const ownerSessions = Object.fromEntries(Object.entries(sessions).filter(([hash]) => !gone.has(hash)));
-  const endedIds = plan.ending.flatMap((hash) => sessions[hash] ? [sessions[hash].sessionId] : []);
+  const endedIds = [...gone].flatMap((hash) => sessions[hash] ? [sessions[hash].sessionId] : []);
+  const next = withField(withField({ ...record, ownerSessions }, "endedSignIns",
+    ended.size > 0 ? endedSignInsWith(record, ended, nowMs) : record.endedSignIns),
+  "signOutClaims", Object.keys(claims).length > 0 ? claims : undefined);
+  if (gone.size === 0) return { answer: { status: 200, body: answer([]) }, next, quiet: true };
   return {
     answer: { status: 200, body: answer(endedIds) },
-    next: withField({ ...record, ownerSessions }, "endedSignIns",
-      ended.size > 0 ? endedSignInsWith(record, ended, nowMs) : record.endedSignIns),
+    next,
     audit: entry(body.actor, { kind: "owner", id: plan.accountId }, action, { ownerAccountId: plan.accountId }),
   };
 }
