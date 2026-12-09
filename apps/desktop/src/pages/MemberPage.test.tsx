@@ -98,6 +98,17 @@ describe("a member's jobs", () => {
     expect(read).toBeNull();
   });
 
+  it("reads nothing while a switch of workspace is unresolved, and drops an answer that lands during one", async () => {
+    let asked = 0;
+    const idle = await readMemberJobs({ shop: "s", member: "nam", ask: async () => (asked++, { jobs: [] }), shown: () => "s", latest: () => true, switching: () => true });
+    expect(idle).toBeNull();
+    expect(asked).toBe(0);
+    let switching = false;
+    const read = readMemberJobs({ shop: "s", member: "nam", ask: async () => ({ jobs: [job("a", "nam", 1)] }), shown: () => "s", latest: () => true, switching: () => switching });
+    switching = true;
+    expect(await read).toBeNull();
+  });
+
   it("returns a refusal as a refusal and not as an empty list", async () => {
     const read = await readMemberJobs({
       shop: "s",
