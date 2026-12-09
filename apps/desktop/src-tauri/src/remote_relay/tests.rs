@@ -453,9 +453,11 @@ fn a_session_outlives_the_page_reloading_and_the_next_page_is_handed_it_with_wha
     let attached = link.attach(next.sink(), env.sessions());
     assert_eq!(attached.state, "ready");
     assert_eq!(attached.sessions, vec![json!({"stream": 7, "device": DEVICE, "session": session})]);
-    assert_eq!(attached.queued.len(), 2);
-    assert_eq!(attached.queued[0]["message"], b64(b"while reloading"));
-    assert_eq!(attached.queued[1], json!({"t": "relay", "message": {"t": "delivery", "v": 1, "hook": "h_1"}}));
+    // The socket is still ready, so its `ready` comes first, then what waited.
+    assert_eq!(attached.queued.len(), 3);
+    assert_eq!(attached.queued[0], json!({"t": "ready", "hooks": ["h_1"]}));
+    assert_eq!(attached.queued[1]["message"], b64(b"while reloading"));
+    assert_eq!(attached.queued[2], json!({"t": "relay", "message": {"t": "delivery", "v": 1, "hook": "h_1"}}));
     // The pairing door's stream belonged to the page that went, so it ends; the phone's session does not.
     assert_eq!(drain(&mut link).0, vec![json!({"t": "close", "v": 1, "stream": 9})]);
     link.page_message(7, session, b"after", env.sessions()).unwrap();
@@ -467,7 +469,7 @@ fn a_session_outlives_the_page_reloading_and_the_next_page_is_handed_it_with_wha
         link.on_binary(&bin(7, &f), &env);
     }
     let third = Page::default();
-    assert_eq!(link.attach(third.sink(), env.sessions()).queued[0]["message"], b64(b"lost?"));
+    assert_eq!(link.attach(third.sink(), env.sessions()).queued[1]["message"], b64(b"lost?"), "after the socket's ready");
 }
 
 #[test]
@@ -487,7 +489,9 @@ fn the_reload_queue_holds_its_limit_and_one_past_ends_that_phones_stream() {
     assert_eq!(drain(&mut link).0, vec![json!({"t": "close", "v": 1, "stream": 7})]);
     let next = Page::default();
     let attached = link.attach(next.sink(), env.sessions());
-    assert_eq!(attached.queued.len(), PAGE_QUEUE_MAX);
+    // The socket's `ready` is handed beside the queue, not counted in it.
+    assert_eq!(attached.queued.len(), PAGE_QUEUE_MAX + 1);
+    assert_eq!(attached.queued[0]["t"], "ready");
     assert!(attached.sessions.is_empty());
     assert_eq!(env.sessions.lock().unwrap().len(), 0);
 }
@@ -745,4 +749,36 @@ fn over_a_real_socket_a_switched_off_relay_waits_long_and_another_copy_waits_lon
     env.on.store(false, Ordering::SeqCst);
     assert_eq!(dial_once(&Mutex::new(Link::new(Mode::Phones)), &env, &AtomicBool::new(false)), Ended::Stopped);
     assert_eq!(env.signed.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_ready_from_a_socket_that_dropped_while_no_page_was_attached_is_never_handed_to_the_next_page() {
+    let env = FakeEnv::new();
+    let mut link = Link::new(Mode::Phones);
+    // The page is reloading: the socket comes up and drops before the next one attaches.
+    assert!(link.on_ready(&ready_text(&[]), env.sessions()));
+    link.socket_down("closed", env.sessions());
+    link.set_state(LinkState::Waiting);
+    let page = Page::default();
+    let attached = link.attach(page.sink(), env.sessions());
+    assert_eq!(attached.state, "waiting");
+    assert!(attached.queued.iter().all(|e| e["t"] != "ready"), "a ready of a socket that is gone: {:?}", attached.queued);
+}
+
+#[test]
+fn a_page_that_reloads_after_the_ready_is_handed_the_sockets_webhook_addresses_again() {
+    let env = FakeEnv::new();
+    let (mut link, first) = up(&env, Mode::Phones);
+    // The first page took the live `ready` (in `up`); it reloads, and nothing arrives meanwhile.
+    link.detach();
+    first.gone.store(true, Ordering::SeqCst);
+    let second = Page::default();
+    let attached = link.attach(second.sink(), env.sessions());
+    assert_eq!(attached.state, "ready");
+    assert_eq!(attached.queued, vec![json!({"t": "ready", "hooks": ["h_1"]})]);
+    // A page that attaches again before the socket drops is handed it again too, and none once the socket is gone.
+    link.socket_down("closed", env.sessions());
+    link.dialling();
+    let third = Page::default();
+    assert!(link.attach(third.sink(), env.sessions()).queued.is_empty());
 }

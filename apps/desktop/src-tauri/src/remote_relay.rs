@@ -347,6 +347,11 @@ pub struct Link {
     /// The phones' streams and the page that reads them (`remote_streams.rs`, shared with the doors).
     streams: Streams,
     out: Outbox,
+    /// The `ready` the page is handed for the socket up now (its webhook addresses and those it could not read), kept while
+    /// that socket is ready and gone when it drops. A page that attaches is handed this, never a queued one: a queued
+    /// `ready` could belong to a socket that has since gone, and a page that reloaded after taking the live one would get
+    /// none.
+    ready: Option<Value>,
 }
 
 fn text_len(message: &Message) -> usize {
@@ -372,9 +377,10 @@ fn device_field(message: &Map<String, Value>) -> Option<String> {
     message.get("id").filter(|v| is_device(v)).and_then(Value::as_str).map(str::to_owned)
 }
 
-/// The queued events not of a session that a reloaded page is handed again: the relay's own messages and its `ready`.
+/// The queued events not of a session that a reloaded page is handed again: the relay's own messages. Its `ready` is not
+/// queued at all (`Link::ready`).
 fn relay_kept(event: &Value) -> bool {
-    matches!(event.get("t").and_then(Value::as_str), Some("relay" | "ready"))
+    matches!(event.get("t").and_then(Value::as_str), Some("relay"))
 }
 
 impl Link {
@@ -388,6 +394,7 @@ impl Link {
             presence: None,
             streams: Streams::new(),
             out: Outbox { messages: VecDeque::new(), bytes: 0, ready: false },
+            ready: None,
         }
     }
 
@@ -413,12 +420,14 @@ impl Link {
     /// A new socket is being dialled.
     fn dialling(&mut self) {
         self.out.ready = false;
+        self.ready = None;
         self.set_state(LinkState::Connecting);
     }
 
     /// The socket is gone: every stream on it ends, and the page hears of those it knew.
     fn socket_down(&mut self, reason: &str, sessions: &Mutex<Sessions>) {
         self.out.ready = false;
+        self.ready = None;
         self.out.clear();
         self.streams.road_down(reason, sessions);
     }
@@ -457,7 +466,9 @@ impl Link {
                 ready.insert(key.into(), value.clone());
             }
         }
-        self.streams.emit(Value::Object(ready), None);
+        let ready = Value::Object(ready);
+        self.ready = Some(ready.clone());
+        self.streams.tell_attached(&ready);
         true
     }
 
@@ -607,7 +618,11 @@ impl Link {
     /// A page attaches: the pairing door's streams end (the page that read them is gone), and it is handed the state, the
     /// phones' sessions still open, and what was queued for those sessions and from the relay.
     pub fn attach(&mut self, page: Sink, sessions: &Mutex<Sessions>) -> Attached {
-        let snapshot = self.streams.attach(page, &relay_kept, &mut self.out, sessions);
+        let mut snapshot = self.streams.attach(page, &relay_kept, &mut self.out, sessions);
+        // The socket's `ready` comes before anything the relay said after it, and only while that socket is still ready.
+        if let Some(ready) = self.ready.as_ref().filter(|_| self.state == LinkState::Ready) {
+            snapshot.queued.insert(0, ready.clone());
+        }
         Attached { state: self.state.word(), sessions: snapshot.sessions, queued: snapshot.queued }
     }
 
@@ -620,6 +635,7 @@ impl Link {
     fn stop(&mut self, sessions: &Mutex<Sessions>) {
         self.streams.stop(sessions);
         self.out.ready = false;
+        self.ready = None;
         self.state = LinkState::Stopped;
     }
 
