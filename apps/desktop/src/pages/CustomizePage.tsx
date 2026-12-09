@@ -1045,7 +1045,7 @@ export function CustomizePage() {
     if (presses.current.running(shop, row.id)) return;
     setRunning((now) => [...now, row.id]);
     setRunNote(null);
-    const outcome = await presses.current.press(shop, row.id, (press) => s.routineRun(shop, row.id, press));
+    const outcome = await presses.current.press(shop, row.id, (press, pressedAt) => s.routineRun(shop, row.id, press, pressedAt));
     if (outcome === "busy" || outcome === "dropped" || viewingRef.current !== at) return;
     setRunning((now) => now.filter((id) => id !== row.id));
     if (outcome.kind === "ran") {
