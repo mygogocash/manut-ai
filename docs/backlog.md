@@ -6,15 +6,16 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 5, ready to build 1, waiting on another item 6, waiting on the owner 24, later 28, parked 4.
+In flight 6, ready to build 1, waiting on another item 6, waiting on the owner 24, later 28, parked 4.
 
-## In flight (5)
+## In flight (6)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 206i | `feat/sim-acts-shell` | What 206h left: `sim_list` and `sim_power` decided in the shell behind the switch, each reading the switch at the moment of use and checking in its own handler that the ... | Opus |
+| 206k | `feat/pairing-pending-sweep` | What #919 left of pairing and the relay (`docs/decisions/crph-cr-phone-roads.md`): a pairing cut off between `keep` and `finish` (the app quits, or the keychain refuses ... | Opus |
 | 237q2 | `feat/artifacts-rest` | What 237q (#863) left: the pages and sheets a member made on Connected, which the API must keep first (it keeps none today, `docs/decisions/237q-artifacts-all.md`); and ... | Opus |
 | 237q3 | `feat/made-by-members` | The first member job that makes a page or a sheet (237q2 left it: no job on Connected makes one, `docs/decisions/237q2-artifacts-rest.md`): choose which member makes ... | Opus |
 | 237u2 | `feat/device-signout-ends-signin` | Signing out one of the owner's devices from Settings ends that device's account sign-in too (left by #909, CodeRabbit on #880): today `end-owner-device` and ... | Opus |

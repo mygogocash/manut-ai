@@ -371,6 +371,13 @@ impl Page {
         Some(Listed { id, session, agent: h.agent.clone(), exited: h.exit.is_some() })
     }
 
+    /// The SESSIONS id of a recorded chat, whether or not a page listens to it now (item 222): a phone's list is answered from
+    /// the core while main has no page, and a chat whose old page's channel was not let go is still the person's chat.
+    pub(crate) fn recorded_session(&self) -> Option<String> {
+        let h = self.held();
+        h.session.clone().filter(|_| h.recording)
+    }
+
     /// How many turn ends whose work the outbox still holds are recorded, for a test that waits until the recorder has the end
     /// of a turn that finished while no page listened.
     #[cfg(test)]
@@ -911,8 +918,12 @@ mod tests {
         let (_starting, out) = channel();
         let id = c.start_recorded_mine("claude", &project, "s41", &mine, CHAT_RECORD, out).unwrap();
         assert!(c.list().is_empty(), "a chat its page listens to is not offered to take up");
+        assert_eq!(c.phone_chats().len(), 1, "a phone's list still has it: a page's channel not let go does not hide the chat");
         c.detach_pages();
         assert_eq!(c.list(), [Listed { id, session: "s41".into(), agent: "claude".into(), exited: false }]);
+        // what a phone's list is told of it from the core while no page is attached (item 222)
+        let phone = c.phone_chats();
+        assert_eq!(phone.iter().map(|p| (p.session.as_str(), p.working, p.open_asks.len())).collect::<Vec<_>>(), [("s41", false, 0)]);
         let (first, out) = channel();
         c.adopt(id, "s41", out).unwrap();
         let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
@@ -928,6 +939,9 @@ mod tests {
         send("write note.txt", "local-1");
         assert!(wait_for(|| named(&first, "approval.request").len() == 1, 10));
         let rid = s(&named(&first, "approval.request")[0], "request_id");
+        let phone = c.phone_chats();
+        assert_eq!(phone[0].open_asks, vec![rid.clone()], "the ask the core holds open is the phone's to see");
+        assert!(phone[0].working, "the turn that asked runs");
         assert!(c.adopt(id, "s42", |_| {}).is_err(), "only the page's own session takes its chat up");
         assert!(c.adopt(id, "s41", |_| {}).is_err(), "the first page still listens: nothing takes the chat from it");
         let second = reload("s41");

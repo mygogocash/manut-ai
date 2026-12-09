@@ -600,12 +600,12 @@ fn the_socket_going_down_ends_every_session_and_the_page_hears_each_stream_close
 fn a_link_is_not_started_with_the_switch_off_or_no_origin_kept() {
     let env = Arc::new(FakeEnv::new());
     env.on.store(false, Ordering::SeqCst);
-    assert_eq!(start_with(Mode::Phones, Page::default().sink(), env.clone()).err(), Some(word::OFF));
+    assert_eq!(start_with(Mode::Phones, Vec::new(), Page::default().sink(), env.clone()).err(), Some(word::OFF));
     env.on.store(true, Ordering::SeqCst);
     *env.origin.lock().unwrap() = None;
-    assert_eq!(start_with(Mode::Phones, Page::default().sink(), env.clone()).err(), Some(word::INVALID));
+    assert_eq!(start_with(Mode::Phones, Vec::new(), Page::default().sink(), env.clone()).err(), Some(word::INVALID));
     *env.origin.lock().unwrap() = Some("https://evil.example".into());
-    assert_eq!(start_with(Mode::Phones, Page::default().sink(), env).err(), Some(word::INVALID));
+    assert_eq!(start_with(Mode::Phones, Vec::new(), Page::default().sink(), env).err(), Some(word::INVALID));
 }
 
 // --- Against a real socket -------------------------------------------------------------------------------------------
@@ -843,4 +843,67 @@ fn a_dial_tries_the_next_address_when_the_first_takes_no_connection() {
     assert_eq!(tcp.peer_addr().unwrap(), live.local_addr().unwrap());
     assert!(connect_any(&[gone], Duration::from_secs(5)).is_none());
     assert!(connect_any(&[], Duration::from_secs(5)).is_none());
+}
+
+// --- Item 206k: a fresh link wants the page's saved devices from its first `ready` ---------------------------------------
+
+fn start_device(id: &str) -> StartDevice {
+    StartDevice { id: id.into(), token_hash: HASH.into() }
+}
+
+/// A link made anew with the page's saved phones revokes none of them at its first `ready`, though the page's own
+/// `device` messages have not reached it yet; a phone the relay lists that the page no longer holds is still revoked.
+#[test]
+fn a_fresh_link_revokes_no_saved_phone_and_still_revokes_one_the_page_no_longer_holds() {
+    let env = FakeEnv::new();
+    let mut link = Link::new(Mode::Phones);
+    link.seed(vec![start_device(DEVICE)]);
+    link.attach(Page::default().sink(), env.sessions());
+    assert!(link.on_ready(&ready_text(&[DEVICE, STRANGER]), env.sessions()));
+    assert_eq!(
+        drain(&mut link).0,
+        vec![json!({"t": "device", "v": 1, "id": DEVICE, "tokenHash": HASH}), json!({"t": "revoke", "v": 1, "id": STRANGER})],
+        "the saved phone is said again, never revoked; the one the page no longer holds is revoked"
+    );
+
+    // Saved when the page started, removed (Unpair) before the relay's `ready`: revoked at it.
+    let mut link = Link::new(Mode::Phones);
+    link.seed(vec![start_device(DEVICE)]);
+    link.attach(Page::default().sink(), env.sessions());
+    assert_eq!(link.page_send(json!({"t": "revoke", "v": 1, "id": DEVICE})), Ok(false));
+    assert!(link.on_ready(&ready_text(&[DEVICE]), env.sessions()));
+    assert_eq!(drain(&mut link).0, vec![json!({"t": "revoke", "v": 1, "id": DEVICE})]);
+
+    // With no list (the webhook-only mode's), every listed device is revoked, as before.
+    let mut link = Link::new(Mode::Hooks);
+    link.seed(Vec::new());
+    link.attach(Page::default().sink(), env.sessions());
+    assert!(link.on_ready(&ready_text(&[DEVICE]), env.sessions()));
+    assert_eq!(drain(&mut link).0, vec![json!({"t": "revoke", "v": 1, "id": DEVICE})]);
+}
+
+/// The start's list is checked whole before anything starts: up to `START_DEVICES_MAX` and not one past it, each id and
+/// hash in the relay's form, unknown fields refused, and none at all in the webhook-only mode.
+#[test]
+fn a_starts_device_list_is_checked_whole_and_refused_one_past_its_limit() {
+    let ids: Vec<String> = (0..=START_DEVICES_MAX).map(|n| format!("{n:08X}-0000-4000-8000-000000000000")).collect();
+    let list = |n: usize| ids[..n].iter().map(|id| start_device(id)).collect::<Vec<_>>();
+    assert_eq!(checked_devices(Mode::Phones, &list(START_DEVICES_MAX)), Ok(()));
+    assert_eq!(checked_devices(Mode::Phones, &list(START_DEVICES_MAX + 1)), Err(word::INVALID));
+    assert_eq!(checked_devices(Mode::Phones, &[]), Ok(()));
+    assert_eq!(checked_devices(Mode::Hooks, &[]), Ok(()), "an explicitly empty list is the webhook-only mode's");
+    assert_eq!(checked_devices(Mode::Hooks, &list(1)), Err(word::INVALID), "the webhook-only mode lets no phone in");
+    for bad in [
+        StartDevice { id: DEVICE.to_lowercase(), token_hash: HASH.into() },
+        StartDevice { id: DEVICE.into(), token_hash: "short".into() },
+        StartDevice { id: DEVICE.into(), token_hash: format!("{}=", &HASH[..42]) },
+    ] {
+        assert_eq!(checked_devices(Mode::Phones, std::slice::from_ref(&bad)), Err(word::INVALID), "{bad:?}");
+    }
+    assert!(serde_json::from_value::<StartDevice>(json!({"id": DEVICE, "tokenHash": HASH, "k": "00"})).is_err());
+    assert_eq!(serde_json::from_value::<StartDevice>(json!({"id": DEVICE, "tokenHash": HASH})).unwrap(), start_device(DEVICE));
+    // A start that names a bad list is refused before any link is made.
+    let env = Arc::new(FakeEnv::new());
+    assert_eq!(start_with(Mode::Hooks, list(1), Page::default().sink(), env.clone()).err(), Some(word::INVALID));
+    assert_eq!(start_with(Mode::Phones, list(START_DEVICES_MAX + 1), Page::default().sink(), env).err(), Some(word::INVALID));
 }

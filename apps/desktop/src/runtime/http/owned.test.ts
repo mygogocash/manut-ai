@@ -698,6 +698,13 @@ describe("a routine's last run, Run it again, and the owner's words (item 237t)"
     expect(await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" })).toEqual(first);
   });
 
+  it("starts a run for each routine when two are pressed with the same press id", async () => {
+    const { req } = await opened({ routines: [routineJson(), routineJson({ id: "rt-0002-post", name: "Weekly post", member: "pim" })], schedules: [] });
+    const a = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "same" });
+    const b = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0002-post", press: "same" });
+    expect(b.run.job).not.toBe(a.run.job);
+  });
+
   it("says a refusal of Run it again in words, and refuses a routine the read does not list, or a helper's, with nothing sent", async () => {
     const { api, req } = await opened({ routines: [routineJson({ paused: true })], schedules: [] });
     expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p1" }))).toEqual({ code: "routine_paused", message: "Not started: the routine is off." });

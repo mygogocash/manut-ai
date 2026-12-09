@@ -20,7 +20,7 @@ export const shareChatEn = {
   messagesNewest: "Messages in the link: the newest {shown} of {count}",
   /** Whether amounts and people's names are in the link. Hiding reads the words, not a record, so a name written alone
    *  ("Alice will come") stays (`hideDetails` in apps/api/src/chat-link-store.ts): the sentence says so before the yes. */
-  detailsHidden: "Amounts, email addresses, phone numbers and account numbers are hidden. A name written on its own may still show.",
+  detailsHidden: "Amounts, email addresses, phone numbers and account numbers it recognises are hidden. Other details, such as a number written with spaces, or a name written on its own, may still show.",
   detailsShown: "Amounts and names are included.",
   /** Who can open the link and for how long, in days, a day, or hours. */
   lastsDays: "Anyone with the link can read it, but not reply. It works for {count} days.",

@@ -3,6 +3,7 @@
   "name": "manut-api-test",
   "main": "src/index.ts",
   "compatibility_date": "2026-09-16",
+  "compatibility_flags": ["enable_request_signal"],
   "access": { "dev": { "aud": "test-admin-audience" } },
   "vars": {
     "ADMIN_ACCESS_AUD": "test-admin-audience",
