@@ -195,9 +195,10 @@ describe("Pim's page and Ton's price list, kept in Artifacts", () => {
     expect(twice.value).toEqual({ item: once.value.item, again: true });
     const items = await listed(owner);
     expect(items.map((item) => item.name)).toEqual(["Hours again", "hours"]);
-    // Once the attempt has ended, its port keeps nothing more.
+    // Once the attempt has ended, its port keeps nothing more: a late keep answers the item the attempt kept, as a second
+    // delivery does (keep-stop-fence.test.ts has an attempt that ended before it kept anything).
     expect((await port.finish("done")).ok).toBe(true);
-    expect(await port.keepMade({ ...made, name: "Late" })).toMatchObject({ ok: false });
+    expect(await port.keepMade({ ...made, name: "Late" })).toEqual({ ok: true, value: { item: once.value.item, again: true } });
     expect(await listed(owner)).toHaveLength(2);
   });
 

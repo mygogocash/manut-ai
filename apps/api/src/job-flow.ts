@@ -35,7 +35,7 @@ import {
   type SubmitWrite,
 } from "./browser-writes";
 import type { GoogleEnv } from "./google";
-import { keepMade } from "./made";
+import { fenceKeep, keepMade, keptMade, type KeepFence } from "./made";
 import type { MadeBody, MadeKind, MadeView } from "./made-store";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
 import { readRoutines } from "./routine-setup";
@@ -155,7 +155,10 @@ export interface WorkerPort {
   /// Keeps a page or a sheet this attempt made in the workspace's Artifacts (made.ts `keepMade`, made-store.ts), privately:
   /// nothing is published, shared or sent, which stays the artifact links' publish ask. The member is the task object's
   /// record of the attempt and the item is keyed by this attempt's id, so a second call from the same attempt answers the
-  /// item the first kept (`again`), or `item: null` once the owner deleted it, and never keeps a second one.
+  /// item the first kept (`again`), or `item: null` once the owner deleted it, and never keeps a second one; it does so even
+  /// once the attempt has ended, since the store's read writes nothing. Refused `stopped_before_kept` with `ended` when the
+  /// owner's Stop came first (made-store.ts, "The fence against Stop"), and `made_unknown` when the store's answer was lost
+  /// and a read after it was lost too.
   keepMade(made: { kind: MadeKind; name: string; body: MadeBody }):
     Promise<PortAnswer<{ item: MadeView | null; again: boolean }>>;
   waitForOwner(): Promise<PortAnswer<{ outcome: "awaiting_owner" }>>;
@@ -563,16 +566,33 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       return { ok: true, value: (await response.json()) as DraftJSON };
     },
 
+    /// The heartbeat is not what keeps an ended attempt from keeping: the owner's Stop can end it after the heartbeat and
+    /// before the store writes. The store is (made-store.ts, "The fence against Stop"): Stop fences the attempt there before
+    /// it ends it, so either the keep landed first and stands, or it is refused `stopped_before_kept` with `ended`.
     async keepMade(made) {
       const refused = await gate();
       if (refused) return refused;
       // The heartbeat checks the attempt still holds its fence, and names the member from the task object's record.
       const live = await beat();
-      if (!live.ok) return live;
+      if (!live.ok) {
+        // A second delivery of a keep whose attempt has ended since (Stop after the first landed, or the answer was lost)
+        // answers what the first did, and never keeps anything: the store's read writes nothing.
+        if (!live.ended) return live;
+        const first = await keptMade(env, job.tenant, job.attemptId);
+        if (first.ok) return { ok: true, value: { item: first.item, again: first.again } };
+        return first.error === "stopped_before_kept" ? { ok: false, error: first.error, ended: true } : live;
+      }
       const kept = await keepMade(env, job.tenant, { member: live.value.executorId, taskId: job.taskId,
         attemptId: job.attemptId, ...made });
-      if (!kept.ok) return { ok: false, error: kept.error };
-      return { ok: true, value: { item: kept.item, again: kept.again } };
+      if (kept.ok) return { ok: true, value: { item: kept.item, again: kept.again } };
+      if (kept.error === "stopped_before_kept") return { ok: false, error: kept.error, ended: true };
+      if (kept.error !== "made_unknown") return { ok: false, error: kept.error };
+      // The answer was lost, so the keep may have landed: read before anything else, and say unknown if that is lost too.
+      const read = await keptMade(env, job.tenant, job.attemptId);
+      if (read.ok) return { ok: true, value: { item: read.item, again: read.again } };
+      if (read.error === "stopped_before_kept") return { ok: false, error: read.error, ended: true };
+      // `not_kept` here is not proof: the lost request may still be on its way to the store, so it stays unknown.
+      return { ok: false, error: "made_unknown" };
     },
 
     /// Stops the worker until the owner answers what it asked. The attempt ends as `awaiting_owner`, so neither its
@@ -859,14 +879,21 @@ export async function endSilentAttempts(env: JobFlowEnv, tenant: string, taskId:
 }
 
 /// Stops an attempt on behalf of `actor` (the owner, an operator, or the system), whatever its worker is doing.
+///
+/// It fences the attempt's keep in the workspace's store first (made.ts `fenceKeep`), then ends it, so a page or a sheet
+/// the worker was keeping either landed before the fence and stands (`keep: "kept"`), or never lands (`fenced`). The fence
+/// is bounded (`KEEP_FENCE_MS`, `KEEP_FENCE_TRIES`): a store that does not answer leaves it `unknown`, and the attempt is
+/// ended all the same, since a Stop must always stop. A fence whose end is then refused (the attempt had already ended)
+/// is harmless: that attempt keeps nothing more either way.
 export async function cancelAttempt(
   env: JobFlowEnv,
   tenant: string,
   taskId: string,
   attemptId: string,
   actor: AuditActor,
-): Promise<{ ok: true; attempt: AttemptJSON; superseded: string[] } | { ok: false; error: string }> {
+): Promise<{ ok: true; attempt: AttemptJSON; superseded: string[]; keep: KeepFence } | { ok: false; error: string }> {
+  const keep = await fenceKeep(env, tenant, attemptId);
   const ended = await endAndRecord(env, tenant, taskId, attemptId, { outcome: "cancelled" }, actor);
   if (!ended.ok) return { ok: false, error: await errorOf(ended.response, "unavailable") };
-  return { ok: true, attempt: ended.attempt, superseded: ended.superseded };
+  return { ok: true, attempt: ended.attempt, superseded: ended.superseded, keep };
 }

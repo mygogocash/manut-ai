@@ -362,7 +362,7 @@ describe("the job flow end to end", () => {
     const j = await job(s);
     const port = workerPort(flowEnv, j, { flags: on });
     expect(await cancelAttempt(flowEnv, s.tenant, s.taskId, j.attemptId, { kind: "operator", email: "ops@manut.test" }))
-      .toEqual({ ok: true, attempt: expect.objectContaining({ outcome: "cancelled" }), superseded: [] });
+      .toEqual({ ok: true, attempt: expect.objectContaining({ outcome: "cancelled" }), superseded: [], keep: "fenced" });
     expect(await port.heartbeat()).toEqual({ ok: false, error: "stale_attempt", ended: true });
     expect((await audit(s)).filter((entry) => entry.action === "attempt.ended")).toEqual([
       { actor: { kind: "operator", email: "ops@manut.test" }, action: "attempt.ended",
