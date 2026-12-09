@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../../i18n";
 import type { Bot } from "../../lib/protocol";
 import type { FolderRead } from "../../computer/folderRead";
+import { getStore } from "../../state/store";
 import { Composer } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -79,5 +80,28 @@ describe("a folder macOS refuses", () => {
     await draw(async () => null, "agent:s2");
     await act(async () => answer("folderRefused"));
     expect(page()).toBeNull();
+  });
+
+  const inShop = (current: string) => act(async () => getStore().dispatch({ type: "shops", list: [], current, left: [] }));
+
+  it("drops a read that answers after the person switched workspace, with the same member still open (CodeRabbit on #950)", async () => {
+    await inShop("shop-a");
+    let answer: (r: FolderRead) => void = () => undefined;
+    probe.mockReturnValue(new Promise<FolderRead>((r) => (answer = r)));
+    await draw(async () => "/Users/fon/Projects");
+    await choose();
+    await inShop("shop-b");
+    await act(async () => answer("read"));
+    expect(host.textContent).not.toContain("Projects");
+  });
+
+  it("takes a folder added before off the chips when it is refused now (CodeRabbit on #950)", async () => {
+    probe.mockResolvedValueOnce("read").mockResolvedValueOnce("folderRefused");
+    await draw(async () => "/Users/fon/Desktop");
+    await choose();
+    expect(host.textContent).toContain("Desktop");
+    await choose();
+    expect(page()).not.toBeNull();
+    expect(host.querySelector('[data-testid="folder-chips"]')).toBeNull();
   });
 });

@@ -6,7 +6,7 @@
 /// Two jobs make them on Connected (item 237q3, workers.ts): Pim's page and Ton's price list. Each worker reaches
 /// `POST /made/keep` through its port's `keepMade` (job-flow.ts) and `keepMade` (made.ts), once per attempt.
 ///
-/// Four kinds of key, each with the tenant in it as every other store here has:
+/// Five kinds of key, each with the tenant in it as every other store here has:
 ///
 /// - `made:${tenant}:${id}`, the record a list reads: its id, kind, format, name, member, task, attempt, size and times. The id is
 ///   a sortable id minted here (`made-…`).
@@ -14,6 +14,8 @@
 /// - `made-source:${tenant}:${attemptId}`, the id the attempt's keep made, so a second delivery of the same keep answers the
 ///   item it already made and never a second one (rule 3). Or, once the owner's Stop fenced the attempt before it kept anything,
 ///   `{ stoppedAt }` (`POST /made/fence`, below), so no keep of that attempt lands after Stop's end.
+/// - `made-fence:${tenant}:${stoppedAt padded to 15 digits}:${attemptId}`, the index of fences by time, one per fence, so the
+///   oldest are found and pruned without scanning every source key (below).
 /// - `made-removal:${tenant}:${approval}`, a removal ask (removal-approval.ts).
 ///
 /// Atomicity. A keep, a rename and a removal each run inside `transactionSync` with the synchronous KV API: the count against the
@@ -28,6 +30,11 @@
 /// answers its item (`kept`); a fence that is first leaves `{ stoppedAt }`, and every keep of the attempt after it is refused
 /// 409 `stopped_before_kept`, a second delivery included. `POST /made/kept` reads the source key and writes nothing: it is how a
 /// retry of a keep whose attempt has since ended learns what its first delivery did.
+///
+/// A fence is kept for `KEEP_FENCE_KEEP_MS`, then pruned (docs/decisions/crfence-keep-fence-prune.md). The next fence or keep of the
+/// workspace deletes up to `MAX_FENCE_PRUNE` fences older than that, oldest first, through the index above, in its own
+/// transaction. At most `MAX_FENCES` are held: a fence past it drops the oldest one, never refuses, since Stop must always stop.
+/// A kept item's source key is never touched.
 ///
 /// Only the Worker reaches these paths, with its `x-made` header, the same defence in depth as `x-artifacts`.
 
@@ -54,6 +61,16 @@ export const MADE_PAGE_BYTES = 1024 * 1024;
 /// The most rows and cells a sheet holds. The size above is the real bound; these keep a sheet one the app can show.
 export const MAX_SHEET_ROWS = 1000;
 export const MAX_SHEET_COLS = 50;
+/// How long a Stop's fence stands: 24 hours. What it guards against is one keep request already in flight at Stop, which lands or
+/// is refused within seconds, and an ended attempt's keep is refused by the heartbeat first (the attempt is no longer active)
+/// whether or not a fence stands. A day is far longer than any request or retry backoff, and short enough that fences do not pile up.
+export const KEEP_FENCE_KEEP_MS = 24 * 60 * 60 * 1000;
+/// The most fences one call prunes, so a write never does unbounded work. A backlog is cleared over the next calls.
+export const MAX_FENCE_PRUNE = 20;
+/// The most fences one workspace holds at once. Past it the oldest is dropped to make room (even within its retention), and the
+/// fence being written is always written: Stop never refuses. A dropped fence only matters to a keep of that long-stopped attempt,
+/// which the heartbeat refuses anyway.
+export const MAX_FENCES = 1000;
 
 /// What the Worker forwards: a body at its cap, escaped as JSON at worst six characters for one, and the rest.
 const MAX_BODY_BYTES = 6 * MAX_MADE_BYTES + 16 * 1024;
@@ -92,7 +109,12 @@ const keys = {
   body: (tenant: string, id: string) => `made-body:${enc(tenant)}:${id}`,
   sources: (tenant: string) => `made-source:${enc(tenant)}:`,
   source: (tenant: string, attemptId: string) => `made-source:${enc(tenant)}:${attemptId}`,
+  fences: (tenant: string) => `made-fence:${enc(tenant)}:`,
+  fence: (tenant: string, stoppedAt: number, attemptId: string) =>
+    `made-fence:${enc(tenant)}:${String(stoppedAt).padStart(FENCE_TIME_DIGITS, "0")}:${attemptId}`,
 };
+/// Wide enough for any millisecond time to year 33658, so the index sorts as time does.
+const FENCE_TIME_DIGITS = 15;
 
 /// A roster code, as a draft's `member` is (task-object.ts).
 const MEMBER = /^[a-z][a-z0-9_]{0,31}$/;
@@ -286,6 +308,7 @@ function keep(storage: DurableObjectStorage, tenant: string, body: Record<string
       return { status: 409, body: { error: "too_many", max: MAX_MADE } };
     }
     const nowMs = Date.now();
+    pruneFences(kv, tenant, nowMs);
     const record: StoredMade = { id: sortableId("made", nowMs, 0), kind, name: name.trim(), member, taskId, attemptId, bytes,
       createdAt: nowMs, updatedAt: nowMs };
     kv.put(keys.record(tenant, record.id), record);
@@ -313,13 +336,41 @@ function kept(kv: SyncKvStorage, tenant: string, attemptId: string): SyncAnswer 
 
 /// The owner's Stop, before it ends the attempt: `{ fenced: true }` when no keep of the attempt has landed, after which none
 /// will (a fence already there answers the same, so a Stop pressed again or retried after a lost answer changes nothing), or
-/// `{ fenced: false, madeId }` when its keep landed first, which stands. One small key per stopped attempt that kept nothing,
-/// wiped with the workspace.
+/// `{ fenced: false, madeId }` when its keep landed first, which stands. One small key (and its index entry) per stopped attempt
+/// that kept nothing, pruned after `KEEP_FENCE_KEEP_MS` and held at most `MAX_FENCES` at once.
 function fence(kv: SyncKvStorage, tenant: string, attemptId: string): SyncAnswer {
   const source = kv.get<Source>(keys.source(tenant, attemptId));
   if (typeof source === "string") return { status: 200, body: { fenced: false, madeId: source } };
-  if (source === undefined) kv.put(keys.source(tenant, attemptId), { stoppedAt: Date.now() } satisfies Source);
+  if (source !== undefined) return { status: 200, body: { fenced: true } };
+  const stoppedAt = Date.now();
+  pruneFences(kv, tenant, stoppedAt);
+  kv.put(keys.source(tenant, attemptId), { stoppedAt } satisfies Source);
+  kv.put(keys.fence(tenant, stoppedAt, attemptId), true);
+  // Over the cap the oldest goes, fence or not within its retention; the one just written is the newest, so it stays.
+  const held = [...kv.list({ prefix: keys.fences(tenant), limit: MAX_FENCES + 1 })].map(([key]) => key);
+  if (held.length > MAX_FENCES) dropFence(kv, tenant, held[0]!);
   return { status: 200, body: { fenced: true } };
+}
+
+/// Deletes a fence and its index entry, given the index key. The source key goes only while it still holds that very fence, so a
+/// kept item's source key, or a fence written again, is never touched.
+function dropFence(kv: SyncKvStorage, tenant: string, indexKey: string): void {
+  const rest = indexKey.slice(keys.fences(tenant).length);
+  const stoppedAt = Number(rest.slice(0, FENCE_TIME_DIGITS));
+  const attemptId = rest.slice(FENCE_TIME_DIGITS + 1);
+  const source = kv.get<Source>(keys.source(tenant, attemptId));
+  if (source !== undefined && typeof source !== "string" && source.stoppedAt === stoppedAt) kv.delete(keys.source(tenant, attemptId));
+  kv.delete(indexKey);
+}
+
+/// Prunes up to `MAX_FENCE_PRUNE` fences older than `KEEP_FENCE_KEEP_MS`, oldest first, inside the caller's transaction. The index
+/// is ordered by time, so it stops at the first fence still inside its retention.
+function pruneFences(kv: SyncKvStorage, tenant: string, now: number): void {
+  const prefix = keys.fences(tenant);
+  for (const [key] of [...kv.list({ prefix, limit: MAX_FENCE_PRUNE })]) {
+    if (Number(key.slice(prefix.length, prefix.length + FENCE_TIME_DIGITS)) > now - KEEP_FENCE_KEEP_MS) break;
+    dropFence(kv, tenant, key);
+  }
 }
 
 /// Renames an item to `name`, only while its name is still `was`, the name the person saw. A name the same as now changes
@@ -361,7 +412,7 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
 /// Part of the TenantObject's tenant wipe: every record, body, source and removal ask of the workspace.
 export async function wipeMadeTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed: string[] = [];
-  for (const prefix of [keys.records(tenant), `made-body:${enc(tenant)}:`, keys.sources(tenant), `made-removal:${enc(tenant)}:`]) {
+  for (const prefix of [keys.records(tenant), `made-body:${enc(tenant)}:`, keys.sources(tenant), `made-removal:${enc(tenant)}:`, keys.fences(tenant)]) {
     for await (const keyPage of keyPages(storage, prefix)) doomed.push(...keyPage);
   }
   // Durable Object storage takes at most 128 keys per delete call.

@@ -3861,7 +3861,9 @@ again.
 Both answer 409 `sign_out_busy` while another device of the owner's is signing this one out, or this sign-out would end a
 device that is itself signing others out at that moment: the plan claims what it will end before any account sign-in
 ends (`signOutClaims`), so of two devices signing each other out the first goes on and the second ends no one's sign-in.
-Nothing has changed; the page says it could not sign out and reads the list again. A claim goes when its sign-out
+When no sign-in has ended yet nothing has changed, and the page says it could not sign out and reads the list again; when a
+round has already ended a sign-in and a later round's plan finds a claim, it is 503 `sign_out_unconfirmed` instead (CodeRabbit
+on #956). A claim goes when its sign-out
 writes, when its device's session stops working, or after `SIGN_OUT_CLAIM_MS` (60 seconds), so a sign-out that failed
 half way blocks the others no longer than that. A throw before any sign-in ended is 503 `people_unavailable`, as on every
 route.
@@ -4475,7 +4477,10 @@ when the owner deleted it since, which stays deleted. It does so even once the a
 never keeps a second item; an ended attempt that kept nothing is refused as ended (`stale_attempt`, `lease_expired`). A keep whose
 answer was lost is read again at once, and is `made_unknown` only when that read is lost too. 409 `stopped_before_kept` (with
 `ended`) means the owner's Stop fenced the attempt first ("Stopping a job"); the attempt's source key then holds the fence, and
-`POST /made/fence` answers `{ fenced: true }` or, when the keep landed first, `{ fenced: false, madeId }`. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
+`POST /made/fence` answers `{ fenced: true }` or, when the keep landed first, `{ fenced: false, madeId }`. A fence is kept for 24 hours (`KEEP_FENCE_KEEP_MS`) and then pruned by the workspace's next fence or keep, at most 20 a call
+(`MAX_FENCE_PRUNE`), through an index by time; at most 1,000 are held at once (`MAX_FENCES`), the oldest dropped first and a Stop never
+refused. After the prune `POST /made/kept` answers 404 `not_kept` for that attempt, and the heartbeat still refuses its keep. A kept
+item's source key is never pruned. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
 (text not blank, no NUL or lone surrogate), or `sheet` with `body` exactly `{ format: "rows", rows }` (1 to 1,000 rows of 1 to 50
 string cells). Refusals: 400 `invalid_request` (`member` a roster code, `taskId` and `attemptId` ids, `name` by the rule below),
 400 `invalid_body`, 413 `{ error: "too_large", max: 131072 }` over 128 KiB of the body as JSON, and 409

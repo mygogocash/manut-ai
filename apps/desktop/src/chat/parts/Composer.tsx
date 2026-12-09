@@ -320,6 +320,17 @@ export function Composer({
     setCarried(bot.name, getCarried(bot.name).filter((c) => !took.has(c.id)));
   };
   const store = useStore();
+  // A switch of workspace keeps this box mounted for the same member (Chat.tsx keys it by name), so it ends a pick still waiting too, and
+  // the folders chosen in the last workspace do not go with the next message in this one.
+  const shopNow = store.shops.current;
+  const shopSeen = useRef(shopNow);
+  useEffect(() => {
+    if (shopSeen.current === shopNow) return;
+    shopSeen.current = shopNow;
+    pickGen.current += 1;
+    setRefused(null);
+    setFolders([]);
+  }, [shopNow]);
   // where an ArrowUp/ArrowDown walk through the prompts stands (promptHistory.ts), and the list it walks: read once, when
   // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
@@ -595,6 +606,8 @@ export function Composer({
         const read = await probeFolder(f);
         if (pick !== pickGen.current) return;
         if (read === "folderRefused") {
+          // A folder added before and refused now (access taken back) leaves the chips: the next message must not name it.
+          setFolders((cur) => (cur.includes(f) ? cur.filter((x) => x !== f) : cur));
           setRefused(f);
         } else {
           setRefused(null);

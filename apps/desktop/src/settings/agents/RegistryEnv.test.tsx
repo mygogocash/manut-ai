@@ -302,12 +302,38 @@ describe("a registry entry that names variables", () => {
     expect(input().value).toBe("made-up-value");
   });
 
+  it("a write from names no read confirmed reads again, and never promotes them to confirmed (CodeRabbit on #939)", async () => {
+    await render();
+    await answer(h.reads[0], [NAME]);
+    await click("acpreg-keys-auggie");
+    await click(`acpreg-env-remove-${NAME}`);
+    await act(async () => {
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await click("acpreg-keys-auggie");
+    await type("made-up-value");
+    await click(`acpreg-env-save-${NAME}`);
+    await answer(h.removes[0].p, undefined);
+    await fail(h.saves[0].p, "keychain");
+    await fail(h.reads[1], "keychain");
+    // the card still draws the last answered names, which the removal made stale; a save from it succeeds
+    expect(q("acpreg-env-unread-auggie")).not.toBeNull();
+    await click(`acpreg-env-save-${NAME}`);
+    await answer(h.saves[1].p, undefined);
+    // the row does not take those names as the keychain's: it reads again, and says the read failed until that answers
+    expect(h.reads).toHaveLength(3);
+    expect(q("acpreg-env-unread-auggie")).not.toBeNull();
+    expect(q("acpreg-add-auggie")).toBeNull();
+    await answer(h.reads[2], [NAME]);
+    expect(q("acpreg-env-unread-auggie")).toBeNull();
+  });
+
   it("an agent added by hand that runs the entry's program gets no Variables…, and says how to link it (#875)", async () => {
     await render({ ...auggie, state: "yours", note: "Auggie CLI", hand: true, env: [] });
     expect(h.reads).toHaveLength(0);
     expect(q("acpreg-keys-auggie")).toBeNull();
     expect(q("acpreg-why-auggie")?.textContent).toBe(
-      "Added by hand as Auggie CLI, so it gets no values kept here. To give it values, remove it from your agents and add it from this list.",
+      "You added Auggie CLI yourself, so it won't get values saved here. To share values with it, remove it from your agent list, then add it again here.",
     );
   });
 
