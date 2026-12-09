@@ -240,25 +240,38 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     void ended();
   }, [ended]);
 
+  /** The newest requests-list read of the hook, so an older answer that arrives after a newer read began publishes nothing:
+   *  two pass-ons on two cards each reread, and the older answer must never put back a card the newer one shows as passed on
+   *  (CodeRabbit on #878). */
+  const asksSeq = useRef(0);
   /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the
-   *  account or workspace changed changes nothing. */
-  const readAsks = useCallback(async (shop: string, mine: number, since: number = erasedNow(), quiet = false): Promise<void> => {
-    const still = () => live.current && mine === generation.current;
+   *  account or workspace changed changes nothing. True only when this read's listing was applied, so a caller that keeps a
+   *  notice until a reread confirms the listing can tell a reread that failed or was overtaken from one that did. */
+  const readAsks = useCallback(async (shop: string, mine: number, since: number = erasedNow(), quiet = false): Promise<boolean> => {
+    const seq = ++asksSeq.current;
+    const still = () => live.current && mine === generation.current && seq === asksSeq.current;
     // A quiet read (after a pass-on) keeps the requests on screen while it runs, so the card and what it says stay put.
     if (!quiet) setAsks({ state: "loading" });
     const result = await client.approvals(shop, "open");
-    if (!still()) return;
-    if (!result.ok) return quiet ? undefined : setAsks({ state: "failed", offline: result.refusal.kind === "offline" });
+    if (!still()) return false;
+    if (!result.ok) {
+      // A quiet read that fails leaves what is shown, unless an older read it overtook left "loading" there.
+      const failed = { state: "failed", offline: result.refusal.kind === "offline" } as const;
+      setAsks((was) => (!quiet || was.state === "loading" ? failed : was));
+      return false;
+    }
     const listing = readListing(result.value);
     if (!listing.ok) {
       // A 403 other than owner_only ends the session as it does for every other read, though the listing calls it
       // unavailable (CodeRabbit on #571).
       if (listing.why !== "unavailable" || endsSession(result.value)) over();
-      return quiet ? undefined : setAsks({ state: "failed", offline: false });
+      setAsks((was) => (!quiet || was.state === "loading" ? { state: "failed", offline: false } : was));
+      return false;
     }
     const waiting = listing.approvals.filter(isAsk);
     setAsks({ state: "ok", value: waiting });
     keep({ asks: waiting }, since);
+    return true;
   }, [client, keep, over, erasedNow]);
 
   /** The newest chat-list read of the hook, so a read that a newer one overtook (two Try agains, or one beside the load's)
@@ -387,7 +400,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setFeedPartial(false);
     }
     if (skipAsks) setAsks({ state: "none" });
-    else reads.push(readAsks(shop, mine, since));
+    else reads.push(readAsks(shop, mine, since).then(() => undefined));
     await Promise.all(reads);
   }, [client, workspace, owner, feedWords, keep, over, readAsks, readThreads, erasedNow, skipCompanion, skipAsks]);
 
@@ -465,9 +478,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
 
   /** One pass-on of one request, once: the form goes while it is on its way (the ref stops a second press the same tick), and
    *  the outcome stays on the card. A lost answer is `unclear`: the request is read again, never posted again by itself. */
-  const passInFlight = useRef(false);
+  // The token is the generation that took the lock: a switch to another workspace is not held up by the old one's pending
+  // pass-on, and each completion releases only its own token (CodeRabbit on #878).
+  const passInFlight = useRef<number | null>(null);
   const passOn = useCallback(async (approval: ShopApproval, note: string) => {
-    if (!workspace || passInFlight.current) return;
+    if (!workspace || passInFlight.current === generation.current) return;
     const shop = workspace.id;
     const key = askKey(shop, approval);
     const trimmed = note.trim();
@@ -479,7 +494,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       return;
     }
     const mine = generation.current;
-    passInFlight.current = true;
+    passInFlight.current = mine;
     setPassing(approval.record.request.id);
     let result: Awaited<ReturnType<typeof passOnInCloud>>;
     try {
@@ -487,7 +502,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     } catch {
       result = { outcome: "unclear", sessionEnded: false };
     } finally {
-      passInFlight.current = false;
+      if (passInFlight.current === mine) passInFlight.current = null;
     }
     // A late answer after sign-out, a workspace switch or unmount changes nothing here.
     if (!live.current || mine !== generation.current || shopNow.current !== shop) return;
@@ -497,9 +512,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // The server's record is the truth: after a pass-on, a repeat from another device, or an answer that never came, the
     // requests are read again so the card shows who it was passed on to and with what note, or comes back as it was.
     if (result.outcome === "done" || result.outcome === "already" || result.outcome === "unclear") {
-      await readAsks(shop, mine, erasedNow(), true);
+      const confirmed = await readAsks(shop, mine, erasedNow(), true);
       if (!live.current || mine !== generation.current || shopNow.current !== shop) return;
-      if (result.outcome === "unclear") {
+      // The notice that the outcome is unconfirmed goes only when a reread has shown the listing; a reread that failed or was
+      // overtaken leaves it, since the request may already be passed on.
+      if (result.outcome === "unclear" && confirmed) {
         setPasses((was) => {
           const kept = new Map(was);
           kept.delete(key);

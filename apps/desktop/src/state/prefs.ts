@@ -1,7 +1,7 @@
 // What this computer keeps for the view model (the look, the theme, the pinned bots and the roster), read
 // tolerantly, and the first state built from it. Split out of store.ts (item 125d), which re-exports what it
 // exported before.
-import { readLang } from "../i18n";
+import { DICT, lang as langInEffect, readLang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, firstRunEntry, ONBOARDED_KEY, parseFirstRunAsk, parseFirstRunResume, startFlow } from "../onboarding/flow";
 import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import type { Bot } from "../lib/protocol";
@@ -171,6 +171,14 @@ export function removeStored(key: string): void {
   }
 }
 
+/** The language the window is in, for the picker and `kitWords`: the saved one when its dictionary is in place, else the
+ *  one in effect (English after a failed load), so the picker never names a language the page is not showing. The saved
+ *  choice itself is left alone for the next start (item rfb1, CodeRabbit on #733). */
+function shownLang() {
+  const saved = readLang();
+  return DICT[saved] ? saved : langInEffect();
+}
+
 export function initialState(): AppState {
   const onboarded = readStored(ONBOARDED_KEY);
   const shop = parseShop(readStored(SHOP_KEY));
@@ -220,7 +228,7 @@ export function initialState(): AppState {
       automation: null,
       canvas: null,
       pluginsBot: null,
-      lang: readLang(),
+      lang: shownLang(),
       shop,
       firstRun: entry ? startFlow(entry, resume?.draft ?? shop) : null,
       hello: null,

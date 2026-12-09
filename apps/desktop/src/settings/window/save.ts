@@ -38,6 +38,13 @@ export function reasonOf(error: unknown): string | null {
   return one ? one : null;
 }
 
+/** A writer that answers `false` for "not done, nothing changed" (the language change when its dictionary cannot be read)
+ *  becomes a rejection, so the row shows "Couldn't save" and puts the old value back instead of "Saved". The empty message
+ *  gives the row's own wording for a failure. */
+export async function doneOrFail(write: Promise<boolean>): Promise<void> {
+  if (!(await write)) throw new Error("");
+}
+
 const isThenable = (v: unknown): v is PromiseLike<unknown> => typeof v === "object" && v !== null && typeof (v as { then?: unknown }).then === "function";
 
 /** What a handler returns when it made no change and saved nothing, because all it did was ask a question first (the Alpha channel's

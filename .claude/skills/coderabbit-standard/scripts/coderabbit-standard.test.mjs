@@ -390,6 +390,18 @@ describe("cr-prepush.py", () => {
     assert.equal(c.status, 0, "a thematic break is not a row: " + c.out);
   });
 
+  it("ends a fence under a list item when the item ends, and counts a nested item's indent once (CodeRabbit on #727)", () => {
+    const r = repo("tables-fence-end");
+    r.change({ "docs/a.md": "- item\n\n    ```\n    sample\n\n| a | b |\n| --- | --- |\n| bad |\n" });
+    let c = r.check();
+    assert.equal(c.status, 1, "the list ended, so did its unclosed fence, and the short row is found: " + c.out);
+    assert.match(c.out, /docs\/a\.md:8: 1 cells/);
+    r.change({ "docs/a.md": "- parent\n  - child\n\n    | a | b |\n    | --- | --- |\n    | bad |\n" });
+    c = r.check();
+    assert.equal(c.status, 1, "a nested item's content starts at column 4, not 6: " + c.out);
+    assert.match(c.out, /docs\/a\.md:6: 1 cells/);
+  });
+
   it("reads a changed file whose name has a space", () => {
     const r = repo("spaces");
     r.change({ "docs/my plan.md": "| a | b |\n| --- | --- |\n| one |\n" });
