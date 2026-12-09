@@ -3,6 +3,7 @@ use crate::remote_channel::tests::{test_doc, TestPhone};
 use crate::remote_pairing::tests::{page as pairing_page, registered, FakePair, PairPhone};
 use crate::remote_pairing::GrantLevel;
 use crate::remote_passkey::testing::{authenticator, Shape};
+use crate::remote_sim_acts::tests::{road_acts, road_listing};
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use std::net::TcpListener;
@@ -50,6 +51,7 @@ struct FakeEnv {
     sessions: Mutex<Sessions>,
     pair: Arc<FakePair>,
     pairing: Arc<Pairing>,
+    acts: Arc<Acts>,
 }
 
 impl FakeEnv {
@@ -68,6 +70,7 @@ impl FakeEnv {
             sessions: Mutex::new(sessions),
             pair: pair.clone(),
             pairing: Arc::new(Pairing::new(pair)),
+            acts: road_acts(DEVICE),
         }
     }
 }
@@ -95,6 +98,9 @@ impl Env for FakeEnv {
     }
     fn pairing(&self) -> Arc<Pairing> {
         self.pairing.clone()
+    }
+    fn acts(&self) -> Arc<Acts> {
+        self.acts.clone()
     }
 }
 
@@ -289,6 +295,39 @@ fn a_kept_phones_session_is_answered_in_the_shell_and_the_page_sees_only_whole_m
     assert_eq!(env.sessions.lock().unwrap().len(), 0);
     let (texts, _) = drain(&mut link);
     assert_eq!(texts, vec![json!({"t": "close", "v": 1, "stream": 7})]);
+}
+
+/// A phone's simulator requests over the relay are the shell's (item 206i): the page hears nothing of them, and the phone
+/// reads the shell's answer, sealed for its session and queued on the link's outbox once the act is done.
+#[test]
+fn a_phones_simulator_request_over_the_relay_is_answered_by_the_shell_and_never_reaches_the_page() {
+    let env = Arc::new(FakeEnv::new());
+    let link = Arc::new(Mutex::new(Link::new(Mode::Phones)));
+    link.lock().unwrap().set_pairing(Arc::downgrade(&link), env.clone());
+    let page = Page::default();
+    {
+        let mut l = link.lock().unwrap();
+        l.attach(page.sink(), env.sessions());
+        assert!(l.on_ready(&ready_text(&[]), env.sessions()));
+        drain(&mut l);
+    }
+    let (mut phone, _session) = handshake(&mut link.lock().unwrap(), &env, 7);
+    page.take();
+    for f in phone.seal(br#"{"t":"sim_list","id":1}"#) {
+        link.lock().unwrap().on_binary(&bin(7, &f), &*env);
+    }
+    // The answer comes from the act's own thread: waited for on the link's outbox, the signal it leaves.
+    let until = Instant::now() + Duration::from_secs(5);
+    let mut frames = Vec::new();
+    while frames.is_empty() {
+        assert!(Instant::now() < until, "the phone heard nothing");
+        frames = drain(&mut link.lock().unwrap()).1;
+        std::thread::yield_now();
+    }
+    let opened: Vec<Vec<u8>> = frames.iter().filter_map(|(s, f)| (*s == 7).then(|| phone.open(f).unwrap()).flatten()).collect();
+    let answer: Value = serde_json::from_slice(&opened[0]).unwrap();
+    assert_eq!(answer, json!({"t": "simulators", "id": 1, "simulators": road_listing()}));
+    assert!(page.take().is_empty(), "the page heard nothing of it");
 }
 
 #[test]
