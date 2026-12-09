@@ -390,6 +390,11 @@ export class MockHost {
     this.turnAsks.clear();
     this.removalAsks.clear();
     this.consumedRemovals.clear();
+    // What a person renamed or deleted in Connected is staged state too: a reset brings every item back as seeded, and an ask
+    // opened before it names nothing now.
+    this.madeNames.clear();
+    this.madeGone.clear();
+    this.madeAsks.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
     for (const h of this.late) clearTimeout(h);
     this.late.clear();

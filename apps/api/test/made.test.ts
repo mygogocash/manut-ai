@@ -263,6 +263,22 @@ describe("deleting through the removal ask", () => {
     expect(JSON.stringify(stored)).not.toContain("Menu");
   });
 
+  it("blanks the name in every ask opened for the item, abandoned ones too, keeping their decisions", async () => {
+    const { shop, owner } = await owned();
+    const item = await kept(shop, page());
+    const abandoned = (await send(owner, "/v1/made/removal", { id: item.id, name: "Menu" })).body.request as { id: string; revision: number };
+    await send(owner, "/v1/made/removal/decision", { approval: abandoned.id, seenRevision: abandoned.revision, approve: false });
+    await send(owner, "/v1/made/removal", { id: item.id, name: "Menu" });
+    expect((await removal(owner, { id: item.id, name: "Menu" })).removed!.status).toBe(200);
+    const stored = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      [...(await state.storage.list({ prefix: "made-removal:" })).values()]);
+    expect(stored).toHaveLength(3);
+    expect(JSON.stringify(stored)).not.toContain("Menu");
+    // The abandoned ask's no is still recorded: a repeat hears it, with its decision.
+    expect(await send(owner, "/v1/made/removal/decision", { approval: abandoned.id, seenRevision: abandoned.revision, approve: true }))
+      .toMatchObject({ status: 409, body: { error: "already_decided", decision: { optionId: "keep" } } });
+  });
+
   it("refuses without a yes, after a no, for another item, and once the name changed after the ask", async () => {
     const { shop, owner } = await owned();
     const item = await kept(shop, page());

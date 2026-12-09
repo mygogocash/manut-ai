@@ -56,6 +56,11 @@ function removalApproval<K extends keyof RemovalDetails>(kind: {
       const { result, next } = decideTransition(stored.record, {
         requestId: id, optionId: approve ? "remove" : "keep", seenRevision, decidedBy: owner, role: "owner",
       }, { running: {}, now });
+      // A repeat of a yes whose answer was lost hears the decision that stands, so the caller can check it was its own yes and
+      // not another device's no before it goes on.
+      if (!result.ok && result.refused === "already_decided") {
+        return { status: 409, body: { error: "already_decided", decision: result.decision } };
+      }
       if (!result.ok) return refused(result.refused === "expired" ? "approval_expired" : result.refused,
         result.refused === "expired" ? 410 : 409);
       if (next) kv.put(storageKey, { ...stored, record: next });
