@@ -1640,9 +1640,22 @@ is `completed` or `failed` and `output` is the read's text or the failure's code
 plane only while the attempt runs (active, its lease and deadline not passed, its task not settled), and they never
 extend its lease. The worker sees the outcome only once it has landed. The `toolStarted` is the one that landed as the
 step was handed out, sent again: a reader keeps one row per call id, so a second start changes nothing, and one that
-never landed is made whole. A step whose report is taken back, or that is never reported, gets no end in the events
-(nothing may land then: consent was withdrawn, or the attempt ended); the step's own state, which the worker reads,
-says how it ended.
+never landed is made whole.
+
+Every row that landed ends once, whoever gets there first (item 275b). Only a report that landed ends it `completed`,
+or `failed` with the outpost's code. Otherwise the control plane ends it as
+`{ type: "toolUpdated", id: stepId, update: { status: "failed", output: code, cutOff: true } }`, which readers of
+`packages/agent-events` show as a call whose outcome is unknown (older readers show a failure), with `code` saying why:
+
+| `code` | When |
+| --- | --- |
+| the refusal's code (`consent_required`, `feature_disabled`, `attempt_ended`, `task_unavailable`) | The report was taken back. A step the outpost reported `failed` ends `failed` with the outpost's own code and no `cutOff`, as that much is known |
+| `attempt_ended` | The attempt ended (`done`, `failed`, swept, or waiting for the owner) while the row ran, at once; or its lease or deadline lapsed unseen, or its task settled, found at the step's expiry |
+| `cancelled` | The control plane cancelled the attempt while the row ran |
+| `step_expired` | The step's time ran out with no report landed, while the attempt still runs: the outpost went quiet |
+
+These ends land whether or not the attempt still runs, carry only the code, and never extend the lease. A report that
+comes after its row has ended is refused, 409 `step_closed`, and taken back, so the step's state and its row agree.
 
 A read whose text holds the password of any of the shop's sign-ins is taken as `failed` with `text_withheld`, and the
 text is kept nowhere: the answer is `{ step: { stepId, state: "failed" } }`.
@@ -1659,10 +1672,11 @@ text is kept nowhere: the answer is `{ step: { stepId, state: "failed" } }`.
 | 409 | `step_expired` | Its time is over |
 | 403 | `feature_disabled` with `feature: "officeCloud"`, or `consent_required` | The kill switch is off, or the owner withdrew consent |
 | 409 | `attempt_ended` | The attempt ended, its lease or deadline lapsed, or its task settled |
+| 409 | `step_closed` | The step's row had already ended (its step's time ran out while the report was on its way) |
 | 503 | `task_unavailable` | The attempt's events could not be written |
 
 From `feature_disabled` down the table, the vault had taken the report; the outcome is then taken back, the step reads
-`refused` with that code, and what it read is dropped. A step reported once cannot be reported again. Every answer
+`refused` with that code, what it read is dropped, and its row ends as above. A step reported once cannot be reported again. Every answer
 after the vault checked the outpost's credential is written to the audit log (`browser_step.reported`); a 401 and a
 malformed report are not.
 

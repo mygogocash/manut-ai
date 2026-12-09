@@ -827,10 +827,14 @@ describe("reporting a write step", () => {
     const step = await queued(nam, submit(mac.id, requestId));
     expect(await mac.take()).toHaveLength(1);
     expect((await nam.finish("done")).ok).toBe(true);
-    // The write was made; the attempt that asked for it ended meanwhile, so the step reads refused and nothing lands.
+    // The write was made; the attempt that asked for it ended meanwhile, so the step reads refused and its outcome does
+    // not land. Its row ended as the attempt did, unconfirmed, never done: the events never held the report.
     await refusal(await mac.report(step.stepId, { outcome: "done" }), 409, "attempt_ended");
     expect((await stored(s, requestId)).action.state).toBe("confirmed");
-    expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type)).toEqual(["toolStarted"]);
+    const events = await landed(s, nam.job.attemptId);
+    expect(events.map((event) => (event as { type: string }).type)).toEqual(["toolStarted", "toolUpdated"]);
+    expect(events[1]).toEqual({ type: "toolUpdated", id: step.stepId,
+      update: { status: "failed", output: "attempt_ended", cutOff: true } });
   });
 });
 
