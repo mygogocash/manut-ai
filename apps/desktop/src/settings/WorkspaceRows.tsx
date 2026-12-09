@@ -73,10 +73,13 @@ let backToOpener = false;
 /** The group: the name as a field that saves on Enter or Save, and the row that opens the delete page. */
 export function WorkspaceNameView(p: WorkspaceNameProps) {
   const opener = useRef<HTMLButtonElement | null>(null);
+  const nameField = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     if (!backToOpener) return;
     backToOpener = false;
-    opener.current?.focus();
+    // With Settings search active the Delete row can be hidden (it does not match), so there is no opener to return to: the
+    // name field, the group's first enabled control that is drawn, takes the focus instead of letting it drop to the page.
+    (opener.current ?? nameField.current)?.focus();
   }, []);
   const note = lengthNote(p.text);
   const busy = p.phase === "saving";
@@ -99,6 +102,7 @@ export function WorkspaceNameView(p: WorkspaceNameProps) {
             <input
               type="text"
               className="dev-in"
+              ref={nameField}
               value={p.text}
               onChange={(e) => p.onType(e.target.value)}
               aria-label={t("wsx.nameLabel")}
