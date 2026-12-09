@@ -12,6 +12,7 @@ import { dragRef } from "../chat/box/threadContext";
 import { elapsed, hhmm } from "../app/time";
 import { t } from "../i18n";
 import { getHost } from "../sessions/host";
+import { modeHint, modeLabel } from "../sessions/controls";
 import { titlesFor, useTitleModel } from "../lib/titleModel";
 import { AgentMark } from "../sessions/AgentMark";
 import { effortTitle } from "../chat/box/effort";
@@ -140,6 +141,12 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
           <span className={`grow l1${row.notLooked ? " unread" : ""}`} title={row.title} data-testid="lane-title">
             {row.title}
           </span>
+          {/* Bypass or Full access in force (item 355b): the header's mark, with its words and its tooltip; information only */}
+          {row.skipMode && (
+            <span className="ss-head-skip lane-skip" data-testid="lane-skip-mark" data-mode={row.skipMode} title={modeHint(row.skipMode, row.agentId)}>
+              {modeLabel(row.skipMode, row.agentId)}
+            </span>
+          )}
           {row.branch && <BranchName branch={row.branch} testId="lane-branch" />}
           {parts.diff && (
             <span className="lane-diff mono" data-testid="lane-diff" title={t("lane.row.diff", parts.diff)} aria-label={t("lane.row.diff", parts.diff)}>
