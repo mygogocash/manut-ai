@@ -205,16 +205,25 @@ describe("ShellRelayLink", () => {
     const first = road(shell).link;
     first.start();
     await settle();
+    // The first start is answered, so the stop's turn comes and it is held there, in the shell.
+    shell.attach({ state: "connecting", sessions: [], queued: [] });
+    await settle();
     first.stop();
+    await settle();
+    expect(shell.said.map(([cmd]) => cmd)).toEqual(["remote_relay_start", "remote_relay_stop"]);
     const second = road(shell).link;
     second.allowDevice(DEVICE, HASH);
     second.start();
     // Removed while the earlier stop held the turn: the start that follows names none.
     second.revokeDevice(DEVICE);
+    await settle();
+    expect(shell.said.filter(([cmd]) => cmd === "remote_relay_start")).toHaveLength(1);
     releaseStop();
     await settle();
     await settle();
-    expect(shell.said.filter(([cmd]) => cmd === "remote_relay_start").at(-1)?.[1]?.devices).toEqual([]);
+    const starts = shell.said.filter(([cmd]) => cmd === "remote_relay_start");
+    expect(starts).toHaveLength(2);
+    expect(starts[1]?.[1]?.devices).toEqual([]);
   });
 
   it("stays down and says so when the shell refuses to start", async () => {

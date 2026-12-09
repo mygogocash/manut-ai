@@ -316,3 +316,34 @@ fn with_no_reads_a_read_waits_for_the_page_as_before() {
     assert_eq!(streams.queued(), 2);
     assert!(heard.recv_timeout(std::time::Duration::from_millis(300)).is_err());
 }
+
+/// A page whose sink went stale (main began loading another while the door could not reach this hub, so `detach_page`
+/// skipped it) is still held until a send to it fails. The first chat read after that is the core's, answered at once, and
+/// never waits in the reload queue for another page.
+#[test]
+fn the_first_read_after_the_pages_sink_went_stale_is_the_cores() {
+    let table = sessions();
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let (reply, heard) = crate::remote_reads::tests::road_reply();
+    streams.set_acts(ActsHook {
+        acts: crate::remote_sim_acts::tests::road_acts(DEVICE),
+        reads: Some(crate::remote_reads::tests::road_reads(DEVICE)),
+        reply: Box::new(move |_, _| reply.clone()),
+    });
+    let (mut phone, _) = open(&mut streams, &mut road, &table, 7);
+    let stale = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fence = stale.clone();
+    let sink: Sink = Box::new(move |_| !fence.load(std::sync::atomic::Ordering::SeqCst));
+    streams.attach(sink, &|_| false, &mut road, &table);
+    stale.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(streams.page_attached(), "nothing told the streams yet");
+    let before = streams.queued();
+    for f in phone.seal(br#"{"t":"list","id":1}"#) {
+        streams.on_frame(7, &f, &|| true, &mut road, &table);
+    }
+    let answer = heard.recv_timeout(std::time::Duration::from_secs(5)).expect("the core answered the first read");
+    assert_eq!(answer["t"], "chats");
+    assert_eq!(streams.queued(), before, "nothing waits for another page");
+    assert!(!streams.page_attached());
+}

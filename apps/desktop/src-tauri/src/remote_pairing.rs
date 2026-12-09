@@ -303,7 +303,9 @@ impl PairEnv for ShellEnv {
     }
 
     fn remove(&self, id: &str) {
-        // A removal the keychain refuses leaves a pending phone pending, which the next sweep clears; never paired.
+        // A removal the keychain refuses leaves a pending phone pending, which the next sweep clears. A phone the finish
+        // had already moved among the paired phones stays paired then, since the sweeps read only the pending item: it
+        // shows in the paired list, where Unpair removes it (docs/remote-access.md, "Pending until the last word").
         let _ = crate::remote_keys::remove_device(id);
     }
 
