@@ -66,6 +66,7 @@ export const FRAME_WORD_KEYS = [
   "phone.pinned",
   "phone.seeAll",
   "phone.chats",
+  "phone.chatsPartial",
   "phone.pinChat",
   "phone.unpinChat",
   "phone.chatActions",

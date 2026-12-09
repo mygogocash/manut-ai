@@ -7,12 +7,11 @@ import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import type { Bot } from "../lib/protocol";
 import { isThemeId } from "../theme/themes";
 import { parsePick, type FacePick } from "@manut/faces";
+import { blankState, DEFAULT_LOOK } from "./blank";
 import { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, type Theme, type Palette, type BubbleStyle, type ChatWidth, type FontChoice, FONT_CHOICES, type Look, type AppState } from "./types";
 
-/** The Chat board's look (item 85f): an answer on the page with only the person's message in a bubble ("open"), at
- *  the board's sizes ("medium": a 17px answer, a 15px message), in the brand's colours and the board's 696px column, with
- *  the team's faces moving (item 322) unless the person or the system's reduced motion stills them. */
-export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "system" };
+// The default look moved to `blank.ts` (item 221b), which builds the first state without reading storage; it is exported here as before.
+export { DEFAULT_LOOK };
 /** Saved looks carry this from item 85f on. A look saved before it held the old defaults (soft bubbles, small text)
  *  whenever the person changed anything else, since the whole look is saved at once: those two values meant "as the
  *  app draws it" and read as today's defaults. A choice made since is kept as it is. */
@@ -187,55 +186,15 @@ export function initialState(): AppState {
   const resume = onboarded === "1" ? null : parseFirstRunResume(readStored(FIRST_RUN_RESUME_KEY), shop);
   const entry = firstRunEntry(onboarded, resume);
   const firstRunAsk = parseFirstRunAsk(readStored(FIRST_RUN_ASK_KEY), shop, onboarded);
-  return {
-    conn: "closed",
-    hello: null,
-    lastError: null,
-    bots: [],
-    botsRead: "pending",
-    selectedBot: null,
-    chats: {},
-    unread: {},
-    elsewhere: {},
-    peeks: {},
-    routines: {},
-    automations: null,
-    models: {},
-    agentBox: {},
-    replyTo: {},
-    threads: {},
-    threadsLoading: false,
-    shops: { list: [], current: null, left: [], dismissed: [], loaded: false, switching: null },
-    ui: {
-      panelOpen: false,
-      panelTab: "details",
-      runId: null,
-      panelMax: false,
-      draft: null,
-      theme: readTheme(),
-      look: readLook(),
-      view: "chat",
-      back: "chat",
-      findSeq: 0,
-      findQuery: "",
-      settingsPage: "general",
-      pinned: readList("manut.pinned"),
-      faces: readFaces(),
-      roster: readRoster(),
-      focusAsk: null,
-      session: null,
-      thread: null,
-      automation: null,
-      canvas: null,
-      pluginsBot: null,
-      lang: shownLang(),
-      shop,
-      firstRun: entry ? startFlow(entry, resume?.draft ?? shop) : null,
-      hello: null,
-      addMemberDraft: null,
-      customizeTab: null,
-      customizeNight: null,
-      firstRunAsk,
-    },
-  };
+  return blankState({
+    theme: readTheme(),
+    look: readLook(),
+    pinned: readList("manut.pinned"),
+    faces: readFaces(),
+    roster: readRoster(),
+    lang: shownLang(),
+    shop,
+    firstRun: entry ? startFlow(entry, resume?.draft ?? shop) : null,
+    firstRunAsk,
+  });
 }

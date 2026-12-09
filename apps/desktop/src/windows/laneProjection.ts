@@ -2,14 +2,13 @@ import { computerWords } from "../chat/cards/computerCard";
 import { plainAsk } from "../chat/cards/plain";
 import { ALLOW_LABEL, ANSWER_BUTTONS, buttonId, type CardButton } from "../chat/cards/respond";
 import { computerAsk } from "../computer/computer";
-import { finishedLine } from "../chat/activity/turnLine";
 import { t } from "../i18n";
 import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
-import { answerSoFar } from "../state/activity";
 import { askOpen } from "../state/selectors";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
 import { byteLength, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { clip, MARK, wellFormed, wordRow } from "./laneWords";
 import { OWN_WORDS, questionAnswer, questionParts, type AskParts } from "./questionParts";
 
 export { OWN_WORDS, questionAnswer, questionParts, type AskParts };
@@ -25,39 +24,11 @@ export interface LanePresentation {
 
 // The snapshot's framing (its keys, braces and the offset's digits) is a few hundred bytes. The rows get what the cap leaves.
 const FRAMING = 512;
-const MARK = "…";
-const SURROGATE = /[\uD800-\uDFFF]/;
-
-/** The protocol refuses a lone surrogate, since a Rust string cannot hold one, and an agent's text can carry one. One refused
- *  row would stop the whole view, so each becomes the replacement mark. */
-function wellFormed(text: string): string {
-  if (!SURROGATE.test(text)) return text;
-  let out = "";
-  for (const ch of text) {
-    const point = ch.codePointAt(0)!;
-    out += point >= 0xd800 && point <= 0xdfff ? "�" : ch;
-  }
-  return out;
-}
 
 /** Whether main's draft holds words its copy in a view hides: a key, which the view shows as the mask. The copy is for reading, never for
  *  writing back (item 163o): where this is true, words that still carry the mask must never replace the draft, or the key would be
  *  replaced by its mask, and a send of them would send the mask. */
 export const draftHidden = (draft: string): boolean => maskSecrets(draft) !== draft;
-
-/** `text` cut to `max` UTF-8 bytes on a whole character, with a mark where it was cut. */
-function clip(text: string, max: number): string {
-  if (byteLength(text) <= max) return text;
-  let out = "";
-  let bytes = byteLength(MARK);
-  for (const ch of text) {
-    const next = byteLength(ch);
-    if (bytes + next > max) break;
-    out += ch;
-    bytes += next;
-  }
-  return out + MARK;
-}
 
 // The words of an ask are the ones its card shows (chat/cards/Cards.slot.tsx), from the same functions: the title, the command with its
 // keys masked as `showCommand` does (a browser write's sentence is read whole, as the API wrote it, and a computer use ask is drawn
@@ -195,35 +166,30 @@ function questionRow(item: ClarifyItem, shop: string | null, ctx: Ctx): Row | nu
 
 function build(item: ChatItem, shop: string | null, ctx: Ctx): Built {
   let words: string;
-  let ask = false;
   switch (item.kind) {
-    case "user": case "assistant": case "system": words = item.text; break;
-    // what the chat itself shows of an answer still being written (its whole lines after the latest tool call), never the raw turn
-    // and, once the turn has ended, its one line first ("Worked for 2m 41s · 6 steps"), as the lane's owner-view line says it (item 251q):
-    // the window has no steps to open, so the line is all it can say of the work. It rides in the text row, since the wire has no other kind
-    case "activity": words = [finishedLine(item.turn), answerSoFar(item.turn)].filter(Boolean).join("\n"); break;
+    // a message, a note or a turn's words: the same row the second window builds from its own fold (`laneWords.ts`, item 221b)
+    case "user": case "assistant": case "system": case "activity": {
+      const view = wordRow(item);
+      return view && { view, size: byteLength(JSON.stringify(view)) + 1 };
+    }
     case "approval":
       // another shop's ask is no part of this view
       if (item.shop && item.shop.id !== shop) return null;
       words = approvalWords(item);
-      ask = true;
       break;
-    case "clarify": words = clarifyWords(item); ask = true; break;
+    case "clarify": words = clarifyWords(item); break;
     default: return null;
   }
   // an id the protocol cannot carry (empty, over its cap) is a row nothing could address
   if (!item.id || byteLength(item.id) > LIMITS.idBytes) return null;
-  // a message, a note or an answer in progress is masked; an ask is shown as its card shows it (above)
-  const text = ask ? wellFormed(words) : maskSecrets(wellFormed(words));
+  // an ask is shown as its card shows it (above), never masked a second time
+  const text = wellFormed(words);
   if (!text) return null;
-  // An ask is read whole before it is answered: one over the cap is refused, never cut to fit. Any other row is cut, since its
-  // full text stays in main and one long answer must not stop the lane from showing at all.
-  if (ask && byteLength(text) > LIMITS.textBytes) return "ask_too_large";
-  if (item.kind === "approval" || item.kind === "clarify") {
-    const card = item.kind === "approval" ? askRow(item, shop, ctx) : questionRow(item, shop, ctx);
-    if (card) return card;
-  }
-  const view: ViewItem = { kind: "text", itemId: item.id, text: ask ? text : clip(text, LIMITS.textBytes) };
+  // An ask is read whole before it is answered: one over the cap is refused, never cut to fit.
+  if (byteLength(text) > LIMITS.textBytes) return "ask_too_large";
+  const card = item.kind === "approval" ? askRow(item, shop, ctx) : questionRow(item, shop, ctx);
+  if (card) return card;
+  const view: ViewItem = { kind: "text", itemId: item.id, text };
   // its bytes in the snapshot, with the comma that follows it, counted once for as long as the row is kept
   return { view, size: byteLength(JSON.stringify(view)) + 1 };
 }

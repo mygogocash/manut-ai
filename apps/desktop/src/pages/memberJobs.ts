@@ -33,8 +33,9 @@ export async function readMemberJobs(o: {
   if (!o.latest() || o.shown() !== o.shop || o.switching?.()) return null;
   if (r.kind !== "ready") return r;
   const value = lastJobs(r.value.jobs, o.member);
-  // The connected runtime's first read is only its newest jobs across every member (`older: "more"`). When this member has fewer than
-  // a page of them in it, the rest of its work may be further back, so the page says "only the newest was read" and not "none yet"
-  // (CodeRabbit on #849, rule 7: say only what is known). With a full page the newest ones are certainly these.
-  return { kind: "ready", value, ...(r.value.older === "more" && value.length < MEMBER_JOBS_SHOWN ? { more: true } : {}) };
+  // The connected runtime's first read is only its newest jobs across every member (`older: "more"`). When this member has any
+  // of them in it, the rest of its work may be further back, so the page says "only the newest was read" and not "none yet"
+  // (CodeRabbit on #849, rule 7: say only what is known).
+  // Even a full page of this member's jobs does not prove these are its newest: the read is ordered by creation, the page by movement.
+  return { kind: "ready", value, ...(r.value.older === "more" ? { more: true } : {}) };
 }

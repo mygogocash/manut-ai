@@ -26,6 +26,7 @@ interface Opts {
   modal?: boolean;
   page?: Page | null;
   go?: Mock<(page: Page, again?: boolean) => void>;
+  partial?: boolean;
 }
 
 function draw(o: Opts = {}) {
@@ -38,6 +39,7 @@ function draw(o: Opts = {}) {
         m={m}
         words={f}
         chats={o.chats ?? []}
+        partial={o.partial ?? false}
         page={o.page ?? null}
         now={NOW}
         canStart={o.canStart ?? false}
@@ -56,6 +58,19 @@ function draw(o: Opts = {}) {
 const three = () => [chat("mac", row("a", "working", 5)), chat("mac", row("b", "needs_you", 10)), chat("mac", row("c", "done", 20))];
 const items = () => screen.getAllByTestId("phone-chat-item");
 const chatRow = (id: string) => document.querySelector<HTMLElement>(`[data-chat="${id}"]`)!;
+
+describe("a list a Mac says is partial (item 222b)", () => {
+  it("says the rest of the Mac's chats come back when its window opens, and says nothing of a whole list", () => {
+    draw({ chats: three(), partial: true });
+    expect(screen.getByTestId("phone-chats-partial").textContent).toBe(f["phone.chatsPartial"]);
+    expect(items()).toHaveLength(3);
+  });
+
+  it("says nothing when the list is whole", () => {
+    draw({ chats: three() });
+    expect(screen.queryByTestId("phone-chats-partial")).toBeNull();
+  });
+});
 
 describe("the first group of rows", () => {
   it("is Home, Manut, Needs you with its count, and More, in that order, before any chat", () => {

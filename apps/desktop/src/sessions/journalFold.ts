@@ -2,7 +2,11 @@
 // chat shows. The fold is the store's own reducer run on a chat of its own, so a message reads exactly as it read live (an answer
 // that was only the app's blocks leaves no bubble, a rewind takes its messages back), and nothing of it reaches the live store:
 // the caller puts the result above the chat as older messages, which runs no dial, watcher, title or notification.
-import { initialState, reduce, type Action, type AppState } from "../state/store";
+// The reducer and the blank first state, not `state/store`, which builds main's store: the second window folds its lane's journal
+// with this module too (item 221b), and `windows/secondary.test.ts` keeps everything it reaches free of an owner.
+import { blankState } from "../state/blank";
+import { reduce, type Action } from "../state/reducer";
+import type { AppState, Chat, ChatItem } from "../state/types";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Entry } from "./journalProtocol.gen";
 
@@ -70,8 +74,18 @@ function earlierRunsRenamed(entries: readonly Entry[]): Map<Entry, string> {
 
 /** The messages `entries` (one session's, oldest first) come to, each with the time it was kept. */
 export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
+  return (foldChat(entries)?.messages ?? []).filter((m) => m.text).map((m) => ({ id: m.id, role: m.role, text: m.text, ts: m.ts }));
+}
+
+/** The rows of the chat `entries` (one session's, oldest first) come to, as the store's own chat holds them: what the second window
+ *  draws of its lane from the core (item 221b). An ask is not among them; the fold keeps no card. */
+export function foldJournalItems(entries: readonly Entry[]): ChatItem[] {
+  return foldChat(entries)?.items ?? [];
+}
+
+function foldChat(entries: readonly Entry[]): Chat | undefined {
   const renamed = earlierRunsRenamed(entries);
-  let s: AppState = reduce(initialState(), {
+  let s: AppState = reduce(blankState(), {
     type: "chat.opened",
     bot: KEY,
     res: { session_id: KEY, messages: [], running: false, model: "", provider: "", reasoning: "" },
@@ -90,7 +104,7 @@ export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
     }
     s = reduce(s, { type: "event", ev: { ...ev, ...(renamed.has(e) ? { id: renamed.get(e) } : {}), bot: KEY } as unknown as BridgeEvent, now: e.at } as Action);
   }
-  return (s.chats[KEY]?.messages ?? []).filter((m) => m.text).map((m) => ({ id: m.id, role: m.role, text: m.text, ts: m.ts }));
+  return s.chats[KEY];
 }
 
 /** The ids a restored chat shows that its journal can hold, without their `r-`: every restore's prefix goes, however many restarts

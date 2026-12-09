@@ -157,6 +157,20 @@ describe("opening the tab", () => {
     await settle();
     expect(paired(remote.view)).toMatchObject({ link: "live", chats: [{ chat: "buddy", state: "needs_you" }, { chat: "kit", state: "done" }] });
     expect(links[0]!.sent).toEqual([{ t: "status" }, { t: "list" }]);
+    expect(paired(remote.view).partial).toBe(false);
+  });
+
+  it("keeps whether the Mac said its list is partial, as a Mac whose window is closed answers from its core (item 222b)", async () => {
+    let partial = true;
+    const { remote, clock } = await setup({ answer: (message) => (message.t === "list" ? { t: "chats", chats: [], partial } : macAnswers()(message)) });
+    await remote.start();
+    await settle();
+    expect(paired(remote.view)).toMatchObject({ chats: [], partial: true });
+    // The window opens again: the page's whole list says nothing of it, and the list is whole again.
+    partial = false;
+    clock.advance(LIST_MS);
+    await settle();
+    expect(paired(remote.view).partial).toBe(false);
   });
 });
 

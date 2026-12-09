@@ -79,6 +79,8 @@ describe("the plain sentence a phone is sent", () => {
   it("keeps a command step's descriptive title under the sentence, since the phone has no Details, and omits a generic one (CodeRabbit on #858)", () => {
     // the title names a file the command does not
     expect(sent(ask({ title: "Delete old.ts", command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })).plain).toEqual({ says: "run", files: ["Delete old.ts"] });
+    // a title that only begins with the generic words still carries the file the agent named (CodeRabbit on #915)
+    expect(sent(ask({ title: "Run this command to delete old.ts", command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })).plain).toEqual({ says: "run", files: ["Run this command to delete old.ts"] });
     expect(sent(ask({ title: "Run this command?", command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })).plain).toEqual({ says: "run" });
     // masked as every title is
     expect(JSON.stringify(sent(ask({ title: `Delete ${TOKEN}.ts`, command: "./cleanup", tool: tool({ kind: "command", line: "./cleanup" }) })))).not.toContain(TOKEN);

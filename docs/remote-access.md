@@ -980,14 +980,41 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   instead of waiting in the reload queue past the phone's deadline. With a page attached the page answers them, as before.
   - The list is the chats the core records (Claude Code and Codex chats this process runs with a SESSIONS id), named
     `agent:<id>` as the page names them, titled from the core's session list, `needs_you` while the core holds an ask of
-    theirs open, `working` while a turn of theirs runs, else `done`. Other chats come back with the page.
+    theirs open, `working` while a turn of theirs runs, else `done`. Other chats come back with the page, so the list
+    says `partial: true`; the phone's drawer then says the rest come back when the window opens, and never says that
+    nothing needs the person (item 222b, `listsPartial` and `allClear` in `packages/mobile-ui`).
   - `open` and `catchup` answer the whole chat, folded from the core's journal (already masked there): the person's
     sends, the agent's answers, rewinds and dropped sends taken back, and the asks the core holds open, every text masked
     again with hidden characters as visible marks. An answer of a turn whose blocks the app reads itself (helpers, reach,
-    share) is left out, and no step is said. The cursor names the core's journal run (`core:<run>`), so a catch-up from
-    either answerer's cursor at the other is the whole chat: nothing is lost or doubled.
-  - Nothing is answerable from this view: no approval offers anything, and a phone's `allow`, `reply` and `stop` still
-    wait for the page, whose passkey check and `core_answer` settle them (row 222b moves them).
+    share) is left out, and no step is said. Since item 222b the cursor names the chat's projection in this run
+    (`core:<run>:<n>`), so a catch-up from either answerer's cursor at the other is the whole chat: nothing is lost or
+    doubled.
+  - Each open ask is at revision its core record's generation (the `ask_gen` stamped on its event); an ask whose newest
+    journal event is of another generation is not shown. An approval offers Allow once and No as the page's
+    `approvalView` does: only those its `choices` hold, and only No for a command cut at the limit or one the journal
+    masked a key in (`keyed`, sent with no command and no folder).
+- **The phone's acts in the core** (item 222b, `src-tauri/src/remote_chat_acts.rs`, `remote_live.rs`,
+  `docs/decisions/222b-phone-acts-core.md`). While no page is attached, a phone's `allow`, `reply` and `stop` are
+  answered in the shell too, as `serve.ts` answers them.
+  - Allow once and an answer to a question take the two passkey steps: a challenge the shell's gate issues, bound to the
+    phone, `askBinding` of the chat and the ask, the generation the phone was shown and the choice (`once`, or
+    `answerOption` of the exact words); then the signed answer, checked by the gate against the phone's keychain record and
+    its counter stored (`check_answer`, `finish_answer`). No and Stop take none. A refused act spends the challenge its
+    answer names.
+  - The shell remembers which asks it showed each phone at which generation (at most 1,024, the oldest forgotten), and
+    takes a press only for an ask the core still holds open at that generation. The press then reaches the agent only
+    through `ChatSessions::answer` (`core_answer`), carrying the generation and a command id made from the press, so
+    approval-core's rules decide it once. Stop is `ChatSessions::input` with an interrupt, the page's own path.
+  - The switch, the phone's pairing and level, its session, whether a page attached, and the ask's generation are read
+    when the request is taken and again after the passkey's check, right before the act. A page that attached meanwhile
+    answers from then on: the shell refuses the act `changed` (a Stop `not_taken`). A page or the Mac that decides first
+    leaves the shell's late press refused `ask_closed`.
+  - While no page is attached, the chat each channel last opened or caught up on is pushed its changes as `event`s
+    numbered under its projection, read from the journal every second when the chat's newest seq, title, turn or asks
+    moved. An ask that left is sent closed with nothing offered. A channel is let go when its stream closes, the switch
+    goes off, its phone is removed or narrowed past reading, or a page attaches to its road. Limits: 64 channels (the
+    oldest let go), 64 changes a chat a tick and none past 1 MiB (one not sent leaves a gap, and the phone takes the
+    whole chat). Only the chat in front is pushed; the other rows move when the phone next reads its list.
   - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
     when the request is taken and again after the journal read, right before the answer (`not_offered`,
     `unknown_device`; a closed session is sent nothing). An unknown chat is `no_chat`, and a journal that could not be
