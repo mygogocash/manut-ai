@@ -1278,9 +1278,26 @@ impl Windows {
     pub fn allows(&self, label: &str, command: &str) -> bool {
         label == crate::MAIN
             || (self.lock().is_ok_and(|r| r.is_secondary(label))
-                && BRIDGE_COMMANDS.contains(&command))
+                && (BRIDGE_COMMANDS.contains(&command) || CORE_READ_COMMANDS.contains(&command)))
+    }
+    /// The lane the registered secondary `label` shows, as its SESSIONS id, with the display generation it shows it under (item 221b).
+    /// None for any other caller, a window still coming up, and a terminal's or a pane's window. A subscription made under one answer
+    /// ends when the answer changes, so a window given the same lane again after a give-back starts a new one.
+    pub fn shown_lane(&self, label: &str) -> Option<(String, u64)> {
+        let r = self.lock().ok()?;
+        if !r.is_secondary(label) {
+            return None;
+        }
+        let reg = &r.secondary.as_ref()?.registration;
+        match &reg.target {
+            Some(Target::Lane { lane_id }) => Some((lane_id.clone(), reg.display_generation)),
+            _ => None,
+        }
     }
 }
+/// What a second window may read of the session core (item 221b): the journal's greeting and a subscription to the one session it
+/// shows, which `core_subscribe` narrows by `Windows::shown_lane`. Nothing here writes, answers or acts.
+pub const CORE_READ_COMMANDS: &[&str] = &["core_hello", "core_subscribe"];
 // Adding any application command elsewhere never adds secondary authority.
 pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_bootstrap",
@@ -1638,6 +1655,30 @@ mod tests {
             lane_id: "lane-a".into(),
         }
     }
+    #[test]
+    fn the_lane_a_window_shows_is_told_only_to_the_registered_secondary_and_changes_with_its_display() {
+        let w = Windows::default();
+        assert_eq!(w.shown_lane(SECONDARY), None, "no window yet");
+        let first = w.0.lock().unwrap().register_secondary(Target::Lane { lane_id: "s7".into() }).unwrap().display_generation;
+        assert_eq!(w.shown_lane(SECONDARY), Some(("s7".into(), first)));
+        // main is told nothing here (it reads every session by its own rule), nor is any other label
+        assert_eq!(w.shown_lane(crate::MAIN), None);
+        assert_eq!(w.shown_lane("outpost"), None);
+        assert!(w.allows(SECONDARY, "core_subscribe") && w.allows(SECONDARY, "core_hello"));
+        assert!(!w.allows(SECONDARY, "core_answer") && !w.allows(SECONDARY, "journal_read") && !w.allows(SECONDARY, "core_outbox_take"));
+        w.0.lock().unwrap().revoke_secondary();
+        assert_eq!(w.shown_lane(SECONDARY), None, "given back");
+        assert!(!w.allows(SECONDARY, "core_subscribe"));
+        // the same lane again is another display, so a subscription bound to the first ends
+        let again = w.0.lock().unwrap().register_secondary(Target::Lane { lane_id: "s7".into() }).unwrap().display_generation;
+        assert_ne!(again, first);
+        assert_eq!(w.shown_lane(SECONDARY), Some(("s7".into(), again)));
+        w.0.lock().unwrap().revoke_secondary();
+        // a terminal's window shows no lane
+        w.0.lock().unwrap().register_secondary(Target::SessionTerminal { session_id: "s7".into() }).unwrap();
+        assert_eq!(w.shown_lane(SECONDARY), None);
+    }
+
     fn registry() -> (Registry, Identity) {
         let mut r = Registry::default();
         r.register_secondary(target()).unwrap();
