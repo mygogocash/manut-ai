@@ -164,14 +164,64 @@ describe("a chat's record and its adoption", () => {
     expect(now.map((e) => e.event)).toEqual(["turn.start"]);
   });
 
-  it("journals a replayed event no second time", () => {
+  it("a replayed event changes nothing: not the journal, the chat's numbering, the outbox or the notices (CodeRabbit on #947)", () => {
     const w = world();
     const a = w.page();
     const id = a.start("claude", "s1", () => undefined);
     a.record(id, say("once"));
+    a.record(id, end("done"));
     const b = w.page();
-    for (const e of b.adopt(id, "s1", () => undefined)) b.record(id, e);
-    expect(b.journalRead("s1").entries.filter((e) => e.event.event === "message")).toHaveLength(1);
+    const marked = b.adopt(id, "s1", () => undefined).filter((e) => e.replay === true);
+    expect(marked.length).toBeGreaterThan(1);
+    const journal = JSON.stringify(b.journalRead("s1"));
+    const work = JSON.stringify(b.takeWork("s1", true));
+    const stored = w.process.map.get(CORE_PROCESS_KEY);
+    for (const e of marked) b.record(id, e, true);
+    for (const e of marked) b.record(id, e);
+    expect(JSON.stringify(b.journalRead("s1"))).toBe(journal);
+    expect(JSON.stringify(b.takeWork("s1", true))).toBe(work);
+    expect(w.process.map.get(CORE_PROCESS_KEY)).toBe(stored);
+    // the next live event is numbered as if no replay had come
+    expect(b.record(id, say("next")).chat_seq).toBe(3);
+  });
+
+  it("keeps the exit of a chat in the journal, as the Rust core writes one (CodeRabbit on #947)", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.exit(id, null, "");
+    expect(a.journalRead("s1").entries.map((e) => e.event.event)).toEqual(["turn.start", "exit"]);
+  });
+
+  it("replays one version of an ask that was updated while open (CodeRabbit on #947)", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "approval.request", request_id: "r1", v: 1 });
+    a.record(id, { event: "approval.request", request_id: "r1", v: 2 });
+    const asks = w.page().adopt(id, "s1", () => undefined).filter((e) => e.event === "approval.request");
+    expect(asks.map((e) => e.v)).toEqual([2]);
+  });
+
+  it("does not give a notice or finish work when the write that records it fails, so a reload can still do both (CodeRabbit on #947)", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const e = a.record(id, end("done"));
+    const seq = e.chat_seq as number;
+    const b = w.page();
+    const ids = (b.takeWork("s1") ?? []).map((x) => x.id);
+    expect(ids.length).toBeGreaterThan(0);
+    const real = w.process.setItem;
+    w.process.setItem = () => {
+      throw new Error("quota");
+    };
+    expect(() => b.takeNotice(id, seq)).toThrow();
+    expect(() => b.doneWork(ids)).toThrow();
+    w.process.setItem = real;
+    expect(b.takeNotice(id, seq)).not.toBeNull();
+    expect(b.takeWork("s1", true).map((x) => x.id)).toEqual(ids);
   });
 
   it("replays an ask only while it is open, and an exit after session.live", () => {

@@ -513,7 +513,7 @@ they are in. The decisions are in `docs/decisions/218b-leftovers.md`.
 when a spec sets `__manutMockCore`, answers what the page reads from the core with the Rust core's own rules: `chatList` and
 `chatAdopt` (the chat's record replayed between `session.kept` and `session.live`, every event marked a replay, an exit after
 `session.live`, refused while a page listens), the journal with its sequence and cursor (`journalRead`, `journalPrune`; the person's
-message and every event but a `delta` or a replay), the outbox (`outboxTake` with `again`, `outboxDone`; the finished mark, the title,
+message and every event but a `delta` or a replay, except an event of a 33rd distinct session, the oldest entries past 200 a session, and an event whose storage write failed, which are not kept), the outbox (`outboxTake` with `again`, `outboxDone`; the finished mark, the title,
 the branch, a title run for an answer that finished, and a `pull_link` carrying the turn's `gh pr create` or `glab mr create`
 commands) and the notice of a turn end, given once (`chatNotice`, `takeNotice` in `sessions.ts`). The core's process state lives in the
 tab's storage, so a reload keeps it and `__manutMockCoreRestart` plus a reload drops it as an app restart does; the journal lives in
