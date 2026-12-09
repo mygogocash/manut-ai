@@ -23,6 +23,14 @@ describe("Practice's reading of a routine from the owner's words (item 237t)", (
     expect(read("Every night at 21:00 reply to order questions")).toMatchObject({ ok: true, proposal: {
       trigger: { kind: "window", from: "21:00", to: "08:00" } } });
     expect(read("Every night at 27 reply to order questions")).toEqual({ ok: false, reason: "unclear_when" });
+    // A ratio in the task is no clock, and a time after "until" is the night's end, not its start (CodeRabbit on #939).
+    expect(read("Every night reply to 1:1 messages")).toMatchObject({ ok: true, proposal: {
+      trigger: { kind: "window", from: "22:00", to: "08:00" } } });
+    expect(read("Every night until 6am reply to orders")).toMatchObject({ ok: true, proposal: {
+      trigger: { kind: "window", from: "22:00", to: "06:00" } } });
+    expect(read("Every night at 21:00 until 6am reply to orders")).toMatchObject({ ok: true, proposal: {
+      trigger: { kind: "window", from: "21:00", to: "06:00" } } });
+    expect(read("Every night until 27 reply to orders")).toEqual({ ok: false, reason: "unclear_when" });
     expect(read("Every Monday and Thursday at 12am answer reviews")).toMatchObject({ ok: true, proposal: {
       trigger: { kind: "weekly", weekdays: [1, 4], at: "00:00" } } });
   });

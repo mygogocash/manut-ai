@@ -3789,7 +3789,9 @@ again.
 Both answer 409 `sign_out_busy` while another device of the owner's is signing this one out, or this sign-out would end a
 device that is itself signing others out at that moment: the plan claims what it will end before any account sign-in
 ends (`signOutClaims`), so of two devices signing each other out the first goes on and the second ends no one's sign-in.
-Nothing has changed; the page says it could not sign out and reads the list again. A claim goes when its sign-out
+When no sign-in has ended yet nothing has changed, and the page says it could not sign out and reads the list again; when a
+round has already ended a sign-in and a later round's plan finds a claim, it is 503 `sign_out_unconfirmed` instead (CodeRabbit
+on #956). A claim goes when its sign-out
 writes, when its device's session stops working, or after `SIGN_OUT_CLAIM_MS` (60 seconds), so a sign-out that failed
 half way blocks the others no longer than that. A throw before any sign-in ended is 503 `people_unavailable`, as on every
 route.

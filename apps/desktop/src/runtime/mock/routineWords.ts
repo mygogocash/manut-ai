@@ -49,15 +49,30 @@ function timeOf(words: string): string | null {
   return null;
 }
 
+/** Whether the words give a clock, as `timeOf` reads one: "at 9", "9:30" (two digits of minutes, so a ratio such as "1:1
+ *  messages" is not one, CodeRabbit on #939) or "9pm". */
+function gaveAClock(words: string): boolean {
+  return /\bat\s+\d|(?<!\d)\d{1,2}:\d{2}(?!\d)|\d\s*(am|pm)\b/.test(words);
+}
+
 /** How often, as the package's trigger, or null when the words do not say. */
 function triggerOf(words: string): Trigger | null {
   const at = timeOf(words);
   // A clock the words gave but that is no time ("at 27") is unclear, never quietly another time, for a night window too.
-  const gaveClock = /\bat\s+\d|\d:\d|\d\s*(am|pm)\b/.test(words);
+  const gaveClock = gaveAClock(words);
   if (at === null && gaveClock) return null;
   if (/\b(every night|overnight|each night|nightly)\b/.test(words)) {
     const range = /\bfrom\s+(\d{1,2})(?::(\d{2}))?\s+(?:to|until|till)\s+(\d{1,2})(?::(\d{2}))?/.exec(words);
     if (range) return { kind: "window", from: `${two(Number(range[1]))}:${range[2] ?? "00"}`, to: `${two(Number(range[3]))}:${range[4] ?? "00"}` };
+    // A time after "until" or "till" is where the night ends, never where it starts ("every night until 6am"): the start is
+    // the clock before it, or the default 22:00 when there is none (CodeRabbit on #939).
+    const end = /\b(?:until|till)\s+(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)(?!\d)/.exec(words);
+    if (end) {
+      const to = timeOf(`at ${end[1]}`);
+      if (!to) return null;
+      const before = words.replace(end[0], " ");
+      return { kind: "window", from: gaveAClock(before) ? timeOf(before) ?? "22:00" : "22:00", to };
+    }
     // An explicit time is where the night starts; the default window is only for words that gave none.
     return { kind: "window", from: gaveClock && at ? at : "22:00", to: "08:00" };
   }
