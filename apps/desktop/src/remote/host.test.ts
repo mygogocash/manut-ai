@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { settle } from "./testkit/clock";
 import { PLAIN } from "./testkit/chats";
 import { macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
-import type { DoorShell } from "./door";
+import type { DoorEvent, DoorShell } from "./door";
+import type { CoreGate } from "./coreGate";
 import { HOOK_ANSWER_MS, SETTLE_RETRY_MAX_MS, SETTLE_RETRY_MS } from "./host";
 import { HOOK_ASK, memoryHookSettleStore, newHookAsk, type HookDelivery, type HookDesk } from "../workflows/hooks";
 
@@ -430,6 +431,62 @@ describe("the Tailscale road (item 78f-2b)", () => {
     await turnOn(h3);
     expect(await h3.remote.turnTailscaleOn()).toBe(false);
     expect(h3.remote.snapshot().tailscale).toMatchObject({ state: "failed" });
+  });
+});
+
+describe("a door's session the shell holds (item 206g)", () => {
+  /** A door whose shell answers sessions itself: `on` hands back a session a reload left open, as `openInOrder` does before
+   *  the answer resolves, and every whole message the host sends is recorded. */
+  function sessionDoor(session: () => { stream: number; device: string; session: number } | null) {
+    const sent: { stream: number; session: number; message: Record<string, unknown> }[] = [];
+    const closed: number[] = [];
+    let emit: (e: DoorEvent) => void = () => {};
+    const shell: DoorShell = {
+      on: async (_hostId, _origin, onEvent) => {
+        emit = onEvent;
+        const open = session();
+        if (open) onEvent({ t: "session", ...open });
+        return { name: "mac.tail1234.ts.net", port: 47100 };
+      },
+      off: async () => {},
+      devices: async () => true,
+      status: async () => true,
+      send: async () => true,
+      close: async (stream) => { closed.push(stream); return true; },
+      message: async (stream, session, data) => {
+        sent.push({ stream, session, message: JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))) });
+      },
+    };
+    return { shell, sent, closed, emit: (e: DoorEvent) => emit(e) };
+  }
+
+  it("serves a phone's session a reload left open on the door, with no new handshake, down that same road", async () => {
+    let device = "";
+    const d = sessionDoor(() => ({ stream: 31, device, session: 5 }));
+    const h = macHarness({ door: d.shell });
+    await turnOn(h);
+    await pairPhone(h);
+    device = h.remote.snapshot().phones[0]!.id;
+    expect(await h.remote.turnTailscaleOn()).toBe(true);
+    // The road message goes to the phone at once, sealed in the shell for exactly that session, and again once the road is on.
+    await waitFor(() => d.sent.length >= 2);
+    expect(d.sent.map((m) => [m.stream, m.session, m.message.t])).toEqual([[31, 5, "road"], [31, 5, "road"]]);
+    expect(d.sent[1]!.message).toEqual({ t: "road", name: "mac.tail1234.ts.net", port: 47100 });
+    // A whole message from the phone is answered on the same session.
+    d.emit({ t: "message", stream: 31, message: btoa(JSON.stringify({ t: "status", id: 7 })) });
+    await waitFor(() => d.sent.some((m) => m.message.id === 7));
+    expect(d.sent.find((m) => m.message.id === 7)).toMatchObject({ stream: 31, session: 5 });
+    expect(d.closed).toEqual([]);
+  });
+
+  it("ends a session the shell hands it for a device the page does not keep", async () => {
+    const d = sessionDoor(() => ({ stream: 32, device: "0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D", session: 6 }));
+    const h = macHarness({ door: d.shell });
+    await turnOn(h);
+    expect(await h.remote.turnTailscaleOn()).toBe(true);
+    await settle();
+    expect(d.closed).toEqual([32]);
+    expect(d.sent).toEqual([]);
   });
 });
 
@@ -1042,5 +1099,41 @@ describe("webhook addresses (item 109)", () => {
       expect(said(h)).toHaveLength(14);
       expect(said(h).slice(-2)).toEqual([{ t: "confirm", v: 1, id: A, ask: askA }, { t: "revert", v: 1, id: B, ask: askB }]);
     });
+  });
+});
+
+describe("pairing in the shell (item 206h)", () => {
+  it("asks the core's pairing, never the page's, and ends it with the switch", async () => {
+    const calls: string[] = [];
+    const core: CoreGate = {
+      admit: async () => ({ refused: "not_taken" }),
+      grace: async () => false,
+      renew: async () => false,
+      end: () => {},
+      reset: () => {},
+      pairing: (deps) => ({
+        view: { phase: "idle" },
+        doorId: null,
+        async start() {
+          calls.push("start");
+          deps.onView({ phase: "showing", link: "https://dev.manut.xyz/app/#pair=made-up", expiresAt: 1 });
+          return true;
+        },
+        cancel: () => calls.push("cancel"),
+        takeStream: () => false,
+        ownsStream: () => false,
+        streamClosed: () => {},
+        onFrame: () => {},
+        typeCode: async (typed) => { calls.push(`code ${typed}`); return true; },
+      }),
+    };
+    const h = macHarness({ core });
+    await turnOn(h);
+    expect(await h.remote.startPairing()).toBe(true);
+    expect(h.remote.snapshot().pairing).toEqual({ phase: "showing", link: "https://dev.manut.xyz/app/#pair=made-up", expiresAt: 1 });
+    expect(await h.remote.typeCode("1234")).toBe(true);
+    h.remote.turnOff();
+    expect(calls).toEqual(["start", "code 1234", "cancel"]);
+    expect(h.remote.snapshot().pairing).toEqual({ phase: "idle" });
   });
 });

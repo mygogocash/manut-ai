@@ -10,7 +10,7 @@ import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
-import type { NewRoutine, RoutineRow } from "../runtime/routines";
+import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
-import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
+import { LANG_KEY, switchLang, t as tr, type Lang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
@@ -240,6 +240,10 @@ export interface Actions {
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  /** the owner's words read as a routine to confirm; nothing is kept (item 237t) */
+  routinePropose(shop: string | null, words: string): Promise<{ proposal: RoutineProposal }>;
+  /** Run it again: one run per press (item 237t) */
+  routineRun(shop: string | null, routine: string, press: string): Promise<{ run: RoutineLastRun }>;
   /** The owner's Not now on the night replies offered for a routine (item 237p): grants nothing. */
   routineDeclineOffer(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
@@ -288,7 +292,9 @@ export interface Actions {
   pluginsUpdate(bot: string, name: string): Promise<OpMap["plugins.update"]["result"]>;
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
-  setLanguage(lang: Lang): void;
+  /** Loads the language's dictionary, then switches and saves the choice. A dictionary that cannot be read keeps the
+   *  current language and saves nothing; a newer pick that lands first wins. Resolves true when it switched. */
+  setLanguage(lang: Lang): Promise<boolean>;
   /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
@@ -1683,6 +1689,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
+    routinePropose: (shop, words) => bridge.request("routine.propose", { shop, words }),
+    routineRun: (shop, routine, press) => bridge.request("routine.run", { shop, routine, press }),
     routineDeclineOffer: (shop, routine) => bridge.request("routine.declineOffer", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     madeList: (after) => bridge.request("made.list", after ? { after } : {}),
@@ -1759,14 +1767,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async pluginsRemove(bot, name) {
       await bridge.request("plugins.remove", { bot, name });
     },
-    setLanguage(lang) {
+    async setLanguage(lang) {
+      if (!(await switchLang(lang))) return false;
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);
       } catch {
         /* no storage */
       }
-      setLang(lang);
       dispatch({ type: "ui.lang", lang });
+      return true;
     },
     firstRunDo(e) {
       const cur = state.ui.firstRun;

@@ -107,11 +107,25 @@ test("files stack under the caption in the bubble column: same left edge, 6px be
 
   // the caption bubble and its files: tile left == bubble left (±1px), tile top below the bubble
   const msg = tl.getByTestId("bubble-bot").filter({ hasText: "Here they are." });
-  const bub = await rect(msg.locator(".b"));
-  const first = await rect(msg.getByTestId("media").locator(":scope > *").first());
-  expect(Math.abs(first.left - bub.left)).toBeLessThanOrEqual(1);
-  expect(first.top).toBeGreaterThan(bub.bottom);
-  expect(Math.round(first.top - bub.bottom)).toBe(6);
+  // The two boxes are read in one evaluate, so no layout change (the chat scrolling to its end, a tile taking its shape) can fall
+  // between them, and polled, so the check waits for the chat to settle and does not fail on the frame before.
+  const caption = msg.locator(".b");
+  const firstTile = msg.getByTestId("media").locator(":scope > *").first();
+  const sample = async () => {
+    const [b, t] = [await caption.elementHandle(), await firstTile.elementHandle()];
+    try {
+      return await page.evaluate(([bEl, tEl]) => {
+        const bb = (bEl as Element).getBoundingClientRect();
+        const tt = (tEl as Element).getBoundingClientRect();
+        return { bubLeft: bb.left, bubBottom: bb.bottom, left: tt.left, top: tt.top };
+      }, [b!, t!] as const);
+    } finally {
+      await Promise.all([b?.dispose(), t?.dispose()]);
+    }
+  };
+  await expect.poll(async () => { const s = await sample(); return [Math.abs(s.left - s.bubLeft) <= 1, Math.round(s.top - s.bubBottom)]; }).toEqual([true, 6]);
+  const bub = await rect(caption);
+  const first = await rect(firstTile);
   // every file in the message starts on that same edge, and the caption is one line (not squeezed beside a tile)
   for (const el of await msg.getByTestId("media").locator(":scope > *").all()) expect(Math.abs((await rect(el)).left - bub.left)).toBeLessThanOrEqual(1);
   expect(await msg.locator(".b").evaluate((e) => e.getClientRects().length)).toBe(1);

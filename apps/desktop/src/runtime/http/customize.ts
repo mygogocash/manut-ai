@@ -6,8 +6,8 @@
 // so its row says `null` for both and the page shows nothing about them.
 import { describeTrigger, type ActionKind, type Trigger } from "@manut/routine-rules";
 import { t } from "../../i18n";
-import type { RoutineRow } from "../routines";
-import type { ShopSchedule, ShopSnapshot, TeamRoutine } from "./shop";
+import type { RoutineLastRun, RoutineRow } from "../routines";
+import type { ShopSchedule, ShopSnapshot, TeamRoutine, TeamRun } from "./shop";
 
 /** The kinds of work `@manut/routine-rules` knows, as its `ActionKind` names them. */
 const ACTION_KINDS: readonly ActionKind[] = ["brief", "draft", "reply", "send", "pay", "delete"];
@@ -48,8 +48,16 @@ export function teamRoutineRow(r: TeamRoutine): RoutineRow {
     nightReplies: r.allowance && { from: r.allowance.from, to: r.allowance.to, timeZone: r.allowance.timeZone, since: r.allowance.grantedAt / 1000 },
     nightRepliesAllowable: r.allowable,
     nightWindow: r.allowable ? windowOf(r.trigger) : null,
+    lastRun: r.lastRun === undefined ? "unknown" : lastRunRow(r.lastRun),
     allowanceOffer: r.allowanceOffer,
   };
+}
+
+/** A run as the protocol says one, in seconds, from the API's in ms; null and "unknown" kept as they are, since they mean different
+ *  things on the page (never ran, and could not be read). */
+export function lastRunRow(run: TeamRun | null | "unknown"): RoutineLastRun | null | "unknown" {
+  if (run === null || run === "unknown") return run;
+  return { status: run.status, at: run.instant / 1000, reason: run.reason, job: run.taskId };
 }
 
 /** The two times of a window trigger as the API sent it, or null for any other shape: the page then offers no switch whose words it
