@@ -50,7 +50,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { activeAllowance, ADD_ID, ROUTINE_ID } from "./routine-store";
+import { activeAllowance, ADD_ID, PRESS_ID, ROUTINE_ID } from "./routine-store";
 import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
@@ -136,7 +136,7 @@ const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; opt
 const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
   "POST /v1/routines/resume", "POST /v1/routines/removal", "POST /v1/routines/removal/decision", "POST /v1/routines/remove",
   "POST /v1/team/pause", "POST /v1/team/resume", "POST /v1/questions/answer", "POST /v1/team/name", "POST /v1/team/face",
-  "GET /v1/team/face", "POST /v1/routines/allowance",
+  "GET /v1/team/face", "POST /v1/routines/allowance", "POST /v1/routines/run",
   "POST /v1/routines/allowance/revoke", "POST /v1/routines/allowance/decline", ...Object.keys(MEMBER_ROUTES)]);
 
 /// The owner's three removal steps and the exact fields each takes (item 238b, docs/connected-writes.md, 2). The shop and
@@ -231,6 +231,15 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (route === "POST /v1/routines/allowance" || route === "POST /v1/routines/allowance/revoke" ||
       route === "POST /v1/routines/allowance/decline") {
     return allowanceChange(route, env, tenant, body, actor);
+  }
+  // Run it again (item 237t) is the owner's alone, from the owner's own session, as the allowance is: exactly
+  // `{ routineId, press }`, the press being the idempotency key of one owner's press. The operator's routes never reach it.
+  if (route === "POST /v1/routines/run") {
+    if (!hasExactly(body, ["routineId", "press"]) || typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId) ||
+        typeof body.press !== "string" || !PRESS_ID.test(body.press)) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    return runRoutineNow(env, tenant, { routineId: body.routineId, press: body.press }, actor);
   }
   return change(route, env, tenant, body, actor);
 }
@@ -646,10 +655,42 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
   const flags = options.flags ?? (() => runFlags(env));
   const gate = late ? null : await gateOf(env, tenant, flags);
   const claimed = await claim(env, tenant, { routineId, instant, late, gate, nowMs: Date.now() });
-  if (!claimed) return { status: "unavailable" };
+  if (!claimed || "refused" in claimed) return { status: "unavailable" };
   if (claimed.outcome === "gone") return { status: "gone" };
   if (claimed.outcome !== "claimed") return outcomeOf(claimed.run);
+  return runClaimed(env, tenant, claimed, instant, { kind: "system" }, flags, options, true);
+}
+
+/// The owner's Run it again (item 237t): the routine's run now, started by the owner's press. It is a run like a clock's,
+/// claimed by the same transaction, with three differences: the press is its idempotency key (the same press twice is one
+/// run), a run that would not start (paused, the team paused, a switch off) is refused with its reason and nothing written,
+/// and it never uses a standing allowance, so every reply, send, post, payment or delete it drafts waits for the owner's
+/// answer through approval-core as any job's does. Answers the run as it ended, or why it did not start.
+export async function runRoutineNow(env: RoutineEnv, tenant: string, input: { routineId: string; press: string },
+  startedBy: AuditActor, options: RunOptions = {}): Promise<Response> {
+  const flags = options.flags ?? (() => runFlags(env));
+  const gate = await gateOf(env, tenant, flags);
+  const instant = Date.now();
+  const claimed = await claim(env, tenant, { routineId: input.routineId, instant, late: false, gate, nowMs: instant,
+    press: input.press });
+  if (!claimed) return json({ error: "routines_unavailable" }, 503);
+  if ("refused" in claimed) return json({ error: claimed.refused }, claimed.status);
+  if (claimed.outcome === "gone") return json({ error: "not_found" }, 404);
+  if (claimed.outcome !== "claimed") return json({ run: claimed.run });
+  const ended = await runClaimed(env, tenant, claimed, Date.parse(claimed.run.instant), startedBy, flags, options, false);
+  const run: RoutineRun = { ...claimed.run, ...("reason" in ended && ended.reason ? { reason: ended.reason } : {}),
+    ...("taskId" in ended && ended.taskId ? { taskId: ended.taskId } : {}),
+    status: "status" in ended && ended.status !== "gone" && ended.status !== "unavailable" ? ended.status : "running" };
+  return json({ run });
+}
+
+/// A claimed run, from its job to how it ended. `allowance` is whether a night reply may go under the owner's standing
+/// allowance: a clock's run may, the owner's Run it again never does.
+async function runClaimed(env: RoutineEnv, tenant: string, claimed: Extract<ClaimAnswer, { outcome: "claimed" }>,
+  instant: number, startedBy: AuditActor, flags: () => Promise<RunFlags>, options: RunOptions, allowance: boolean):
+  Promise<OccurrenceOutcome> {
   const { routine, since } = claimed;
+  const routineId = routine.id;
   const end = (ended: { status: "done" | "failed" | "skipped"; reason?: string; taskId?: string }) =>
     finish(env, tenant, routineId, instant, ended);
   // The run is claimed now, so it never runs again: whatever happens from here is written down as how it ended, a
@@ -658,7 +699,7 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
     const job = await jobFor(env, tenant, routine, since);
     if ("skip" in job) return end({ status: "skipped", reason: job.skip });
     if ("fail" in job) return end({ status: "failed", reason: job.fail });
-    const run = await runWorker(env, { tenant, member: routine.member, job: job.job, startedBy: { kind: "system" }, quiet: true }, {
+    const run = await runWorker(env, { tenant, member: routine.member, job: job.job, startedBy, quiet: true }, {
       flags: async () => {
         const current = await flags();
         return { officeCloud: current.officeCloud, officeExternalWrites: current.officeExternalWrites };
@@ -668,7 +709,7 @@ export async function runRoutineOccurrence(env: RoutineEnv, occurrence: RoutineO
     if (!run.ok) return end({ status: "failed", reason: codeOf(run.error) });
     // A night reply under the owner's standing allowance (item 237j): only once Nam has drafted it, and only on a routine
     // whose allowance holds. Whatever happens there, the run did its part, so it ends as it would have.
-    if (run.outcome === "done" && job.job.kind === "reply" && activeAllowance(routine)) {
+    if (allowance && run.outcome === "done" && job.job.kind === "reply" && activeAllowance(routine)) {
       await replyUnderAllowance(env, tenant, routine.id, job.job.messageId, run.draft, flags).catch(() => undefined);
     }
     // A run that asked the owner did its part, as one that drafted did. No routine asks yet: an append of Ton's books is
@@ -692,8 +733,16 @@ async function gateOf(env: RoutineEnv, tenant: string, flags: () => Promise<RunF
   return refused.error === "consent_required" ? "consent_required" : "cloud_off";
 }
 
-async function claim(env: RoutineEnv, tenant: string, body: Record<string, unknown>): Promise<ClaimAnswer | null> {
+/// The store's answer to a claim: the claim, a refusal of the owner's press (`running`, a hold's reason, `not_found`), or
+/// null when the shop's object could not be reached or answered something else.
+async function claim(env: RoutineEnv, tenant: string, body: Record<string, unknown>):
+  Promise<ClaimAnswer | { refused: string; status: 404 | 409 } | null> {
   const response = await routineWrite(env, tenant, "/routines/claim", body);
+  if (response && (response.status === 404 || response.status === 409)) {
+    const refusal = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    return typeof refusal?.error === "string" && CODE.test(refusal.error)
+      ? { refused: refusal.error, status: response.status } : null;
+  }
   if (!response?.ok) {
     await response?.body?.cancel();
     return null;

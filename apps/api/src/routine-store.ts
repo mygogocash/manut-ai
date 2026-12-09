@@ -62,6 +62,8 @@ export const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;
 export const ADD_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 /// A template's id or a question's: lower-case letters and digits, as the shop-templates package and this file make them.
 const SHORT_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+/// The id of one owner's press on Run it again (item 237t), the same shape as `ADD_ID`, so a press sent twice is one run.
+export const PRESS_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 /// A run's reason: a code, never words.
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM: AuditActor = { kind: "system" };
@@ -154,6 +156,9 @@ export type RoutineRun = {
   taskId?: string;
   /// When the run was last written.
   at: string;
+  /// The owner's press that started it (Run it again, item 237t), so the same press sent twice answers this run and
+  /// starts no second one. A clock's run has none.
+  press?: string;
 };
 
 /// What the claim answers the clock: the routine is gone (the clock can drop it), the instant was already claimed, the
@@ -769,15 +774,27 @@ const WRITES: Readonly<Record<string, Write>> = {
 
   /// `{ routineId, instant, late, gate, nowMs }`: a clock's claim on the run meant for `instant`. `gate` is the code
   /// of the switch or consent that refused the run, or null. See the module note for what each answer means.
+  ///
+  /// With `press` (the owner's Run it again, item 237t, never a clock's), the claim is the owner's: the same press sent
+  /// again answers the run it started (`recorded`), a routine whose last run is still `running` is refused `running`, and
+  /// a run that would not start is refused with its reason and nothing written, so a refused press changes nothing.
   "POST /routines/claim": (kv, tenant, body) => {
-    const { routineId, instant, late, gate, nowMs } = body;
+    const { routineId, instant, late, gate, nowMs, press } = body;
     if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(instant) || typeof late !== "boolean" ||
-        !(gate === null || (typeof gate === "string" && CODE.test(gate))) || !isTime(nowMs)) {
+        !(gate === null || (typeof gate === "string" && CODE.test(gate))) || !isTime(nowMs) ||
+        !(press === undefined || (typeof press === "string" && PRESS_ID.test(press) && !late))) {
       return refuse(400, "invalid_request");
     }
     const state = readState(kv, tenant);
     const routine = state.routines.find((candidate) => candidate.id === routineId);
-    if (!routine) return ok({ outcome: "gone" } satisfies ClaimAnswer);
+    if (!routine) return press === undefined ? ok({ outcome: "gone" } satisfies ClaimAnswer) : refuse(404, "not_found");
+    if (press !== undefined) {
+      // The routine's kept runs, newest first: at most RUNS_KEPT, so this read is bounded.
+      const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run);
+      const same = runs.find((run) => run.press === press);
+      if (same) return ok({ outcome: "recorded", run: same } satisfies ClaimAnswer);
+      if (runs[0]?.status === "running") return refuse(409, "running");
+    }
     const key = keys.run(tenant, routineId, instant);
     const existing = kv.get<RoutineRun>(key);
     if (existing) return ok({ outcome: "recorded", run: existing } satisfies ClaimAnswer);
@@ -786,10 +803,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     // come in time, and did the switches and the owner allow it.
     const held = routine.paused ? "routine_paused" : heldFor(state.team, routine.member) ??
       (teamWaits(kv, tenant) ? NOT_COUNTED_IN : null);
+    if (press !== undefined && (held || gate)) return refuse(409, (held ?? gate) as string);
     const status: RunStatus = held ? "skipped" : late ? "missed" : gate ? "skipped" : "running";
     const reason = held ?? (late ? null : gate);
     const run: RoutineRun = { routineId, instant: iso(instant), status, ...(reason ? { reason } : {}),
-      member: routine.member, at: iso(nowMs) };
+      member: routine.member, at: iso(nowMs), ...(press !== undefined ? { press } : {}) };
     // The last finished run before this one, read before this one is written.
     const previous = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })]
       .map(([, earlier]) => earlier).find((earlier) => earlier.status === "done" && Date.parse(earlier.instant) < instant);

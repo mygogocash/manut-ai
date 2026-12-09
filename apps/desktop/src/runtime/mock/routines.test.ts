@@ -122,7 +122,7 @@ describe("a routine the owner adds", () => {
   it("is built with the package and comes back as the row the list shows, last, switched on, its name trimmed", async () => {
     const { make, rows } = await open();
     const made = await make("  Remind me about parcels  ", "draft", { kind: "daily", at: "15:00" });
-    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, allowanceOffer: false });
+    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, allowanceOffer: false });
     expect(await rows()).toHaveLength(6);
     expect((await rows()).at(-1)?.id).toBe(made.id);
     expect(new Set((await rows()).map((r) => r.id)).size).toBe(6);
