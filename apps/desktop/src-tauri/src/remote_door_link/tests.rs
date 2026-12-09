@@ -33,6 +33,8 @@ struct FakeEnv {
     pair: Arc<FakePair>,
     pairing: Arc<Pairing>,
     acts: Arc<Acts>,
+    /// Run once, the next time the switch is read: what a test does at that very moment.
+    at_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl FakeEnv {
@@ -42,13 +44,18 @@ impl FakeEnv {
         sessions.begin(true);
         let pair = FakePair::new();
         let pairing = Arc::new(Pairing::new(pair.clone()));
-        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing, acts: road_acts(DEVICE) })
+        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing, acts: road_acts(DEVICE), at_read: Mutex::new(None) })
     }
 }
 
 impl Env for FakeEnv {
     fn switch_on(&self) -> bool {
-        self.on.load(Ordering::SeqCst)
+        let on = self.on.load(Ordering::SeqCst);
+        let at_read = self.at_read.lock().unwrap().take();
+        if let Some(at_read) = at_read {
+            at_read();
+        }
+        on
     }
     fn sessions(&self) -> &Mutex<Sessions> {
         &self.sessions
@@ -492,4 +499,133 @@ fn the_door_commands_answer_main_only() {
         // From main the handler runs: with no door, each says nothing was there.
         assert!(call(&main, cmd, body).is_ok(), "{cmd} from main");
     }
+}
+
+/// A door's stand-in that records what the hub hands it: it can refuse every frame, as a door does once its phone has left,
+/// or hold the next frame until the test lets it go, as a door's send can be overtaken by another thread's.
+#[derive(Default)]
+struct FakeOut {
+    refuse: AtomicBool,
+    sent: Mutex<Vec<(u32, Vec<u8>)>>,
+    closed: Mutex<Vec<u32>>,
+    /// Told when the next frame arrives, which then waits for the second.
+    hold: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl DoorOut for FakeOut {
+    fn send(&self, stream: u32, payload: Vec<u8>) -> bool {
+        let hold = self.hold.lock().unwrap().take();
+        if let Some((held, release)) = hold {
+            held.send(()).unwrap();
+            release.recv_timeout(WAIT).expect("the test never let the frame go");
+        }
+        if self.refuse.load(Ordering::SeqCst) {
+            return false;
+        }
+        self.sent.lock().unwrap().push((stream, payload));
+        true
+    }
+
+    fn close(&self, stream: u32) -> bool {
+        self.closed.lock().unwrap().push(stream);
+        true
+    }
+}
+
+/// The stream number the stand-in's phone is on.
+const STREAM: u32 = 7;
+
+/// A hub over the stand-in, with a page attached.
+fn stand_in(env: &Arc<FakeEnv>) -> (Arc<Hub>, Arc<FakeOut>, Page) {
+    let hub = Hub::new(env.clone());
+    let out = Arc::new(FakeOut::default());
+    hub.set_out(out.clone());
+    let page = Page::new();
+    hub.attach(page.sink());
+    (hub, out, page)
+}
+
+/// A kept phone's handshake through the hub's own events: the phone and the session's id.
+fn stand_in_handshake(hub: &Arc<Hub>, out: &FakeOut, page: &Page) -> (TestPhone, u64) {
+    hub.open(STREAM, DEVICE);
+    let mut phone = TestPhone::new(DEVICE, 1);
+    hub.frame(STREAM, &phone.hello());
+    let welcome = out.sent.lock().unwrap().pop().expect("the shell answered the hello").1;
+    hub.frame(STREAM, &phone.finish(&welcome).unwrap());
+    let session = page.next();
+    assert_eq!(session["t"], "session");
+    (phone, session["session"].as_u64().unwrap())
+}
+
+#[test]
+fn a_message_the_door_refuses_is_refused_to_the_page_and_its_session_ends() {
+    let env = FakeEnv::new();
+    let (hub, out, page) = stand_in(&env);
+    let (_phone, session) = stand_in_handshake(&hub, &out, &page);
+    // The phone left after the hub found its session and before the door took the frames.
+    out.refuse.store(true, Ordering::SeqCst);
+    assert_eq!(hub.page_message(STREAM, session, b"lost"), Err("closed"), "the door took nothing, so the page is not told it did");
+    assert!(!env.sessions.lock().unwrap().is_shells(session), "the session ends, since its record counter was spent");
+    assert_eq!(*out.closed.lock().unwrap(), vec![STREAM]);
+    assert!(page.quiet(), "the page was handed the refusal itself, and hears no second close");
+    assert_eq!(hub.page_message(STREAM, session, b"again"), Err("closed"));
+}
+
+#[test]
+fn two_messages_on_one_session_reach_the_door_in_the_order_they_were_sealed() {
+    let env = FakeEnv::new();
+    let (hub, out, page) = stand_in(&env);
+    let (mut phone, session) = stand_in_handshake(&hub, &out, &page);
+    let (held_tx, held_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    *out.hold.lock().unwrap() = Some((held_tx, release_rx));
+    // An old page's last reply is sealed, and its send is held on its way to the door.
+    let first = {
+        let hub = hub.clone();
+        std::thread::spawn(move || hub.page_message(STREAM, session, b"first"))
+    };
+    held_rx.recv_timeout(WAIT).expect("the first message reached the door");
+    // The next page's first reply comes meanwhile. It must wait for the first: it is given a short while to pass it.
+    let (done_tx, done_rx) = mpsc::channel();
+    let second = {
+        let hub = hub.clone();
+        std::thread::spawn(move || {
+            let sent = hub.page_message(STREAM, session, b"second");
+            let _ = done_tx.send(());
+            sent
+        })
+    };
+    let passed = done_rx.recv_timeout(Duration::from_millis(300)).is_ok();
+    release_tx.send(()).unwrap();
+    assert_eq!(first.join().unwrap(), Ok(()));
+    assert_eq!(second.join().unwrap(), Ok(()));
+    assert!(!passed, "the second message reached the door while the first was still on its way");
+    // The phone opens the records in the order the door sends them, and reads both.
+    let sent: Vec<Vec<u8>> = out.sent.lock().unwrap().iter().map(|(_, f)| f.clone()).collect();
+    let opened: Vec<Vec<u8>> = sent.iter().map(|f| phone.open(f).expect("each record opens in order").unwrap()).collect();
+    assert_eq!(opened, vec![b"first".to_vec(), b"second".to_vec()]);
+}
+
+#[test]
+fn a_switch_off_that_falls_between_the_admission_and_the_insert_still_ends_the_stream() {
+    let env = FakeEnv::new();
+    let (hub, out, _page) = stand_in(&env);
+    // The switch goes off, and its sweep runs, at the moment the opening stream reads the switch as on.
+    let (swept_tx, swept_rx) = mpsc::channel();
+    let sweep = {
+        let (env, hub) = (env.clone(), hub.clone());
+        move || {
+            let switch_off = std::thread::spawn(move || {
+                env.on.store(false, Ordering::SeqCst);
+                hub.end_all();
+                let _ = swept_tx.send(());
+            });
+            // The sweep may not run before the stream is in the table: it is given a short while.
+            let _ = swept_rx.recv_timeout(Duration::from_millis(300));
+            drop(switch_off);
+        }
+    };
+    *env.at_read.lock().unwrap() = Some(Box::new(sweep));
+    hub.open(STREAM, DEVICE);
+    wait_until(|| !hub.streams.lock().unwrap().has_streams() && out.closed.lock().unwrap().contains(&STREAM));
 }

@@ -220,6 +220,17 @@ impl Streams {
         }
     }
 
+    /// The road refused a frame it was handed for `stream` once the lock was let go (a door hands its frames on after it):
+    /// part of a message or a handshake's answer may have gone, so the stream ends on the Mac's side and the road closes it.
+    /// The page hears of it when `tell` and it knew the stream; a caller handed the refusal itself says no.
+    pub fn refused_by_road(&mut self, stream: u32, tell: bool, road: &mut dyn Road, sessions: &Mutex<Sessions>) {
+        if tell {
+            self.end_and_tell(stream, "closed", road, sessions);
+        } else {
+            self.end_stream(stream, road, sessions);
+        }
+    }
+
     /// The road is gone: every stream on it ends, and the page hears of those it knew.
     pub fn road_down(&mut self, reason: &str, sessions: &Mutex<Sessions>) {
         let streams: Vec<u32> = self.streams.keys().copied().collect();
