@@ -88,6 +88,7 @@ mod remote_gate;
 mod remote_passkey;
 mod remote_pairing;
 mod remote_sim_acts;
+mod remote_reads;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -3245,6 +3246,8 @@ pub fn run() {
             // the page's work raised in the outbox
             let outbox = Arc::new(session_core::outbox::Outbox::default());
             chats.set_turn_end(Arc::new(session_core::turn_end::TurnEnd::new(outbox.clone(), Some(Box::new(turn_files::end_now)))));
+            // a paired phone's list, open and catch-up are answered from the core while no page is attached (item 222)
+            remote_reads::install(chats.clone(), journal.clone(), table.clone());
             app.manage(Shell {
                 logins: accounts::Logins::new(),
                 sessions: Sessions::for_app(user_home().unwrap_or_default()),

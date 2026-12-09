@@ -42,6 +42,17 @@ struct ChatLive {
     cwd: PathBuf,
 }
 
+/// One chat as a paired phone's list is told of it from the core (item 222, [`ChatSessions::phone_chats`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhoneChat {
+    /// Its SESSIONS id.
+    pub session: String,
+    /// A turn of it runs now.
+    pub working: bool,
+    /// The request ids of its asks the core holds open.
+    pub open_asks: Vec<String>,
+}
+
 /// Every running chat session of this app. [`ChatSessions::close_all`] runs on exit.
 #[derive(Default)]
 pub struct ChatSessions {
@@ -590,6 +601,25 @@ impl ChatSessions {
     pub fn list(&self) -> Vec<super::adopt::Listed> {
         let mut v: Vec<_> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.listed(*id)).collect();
         v.sort_by_key(|l| l.id);
+        v
+    }
+
+    /// The chats a paired phone is shown while no page is attached (item 222, `remote_reads.rs`): one per SESSIONS id, the
+    /// newest chat started for it, with whether a turn of it runs now and the asks the core holds open for it. Unlike
+    /// [`ChatSessions::list`], a chat a page still listens to is among them.
+    pub fn phone_chats(&self) -> Vec<PhoneChat> {
+        let mut recorded: Vec<(u32, String)> = self.pages.lock().unwrap().iter().filter_map(|(id, p)| p.recorded_session().map(|s| (*id, s))).collect();
+        // Ids only grow, so in id order the last chat of a session is its newest.
+        recorded.sort_by_key(|(id, _)| *id);
+        let mut newest: HashMap<String, u32> = HashMap::new();
+        for (id, session) in recorded {
+            newest.insert(session, id);
+        }
+        let mut v: Vec<PhoneChat> = newest
+            .into_iter()
+            .map(|(session, id)| PhoneChat { session, working: self.turns.is_busy(id), open_asks: self.asks.open_ids(id) })
+            .collect();
+        v.sort_by(|a, b| a.session.cmp(&b.session));
         v
     }
 
