@@ -32,6 +32,7 @@ use tauri::State;
 
 /// A picture's longer side at most, in pixels: sharp in the band at twice its size, and a phone screen near half a
 /// megabyte, about fifteen of the relay's 32 KiB parts.
+#[cfg(any(target_os = "macos", test))]
 pub const MAX_SIDE: u32 = 1280;
 /// 108g's caps for any picture that leaves the machine (`preview_view.rs`, `remote/views.ts`).
 const MAX_BYTES: usize = 4 * 1024 * 1024;
