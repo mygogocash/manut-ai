@@ -36,6 +36,8 @@ function defaults(): Record<string, () => Response> {
         passedOn: [], removed: [] }, names: { "helper-1": "Mint" } }),
     "TENANT GET /artifacts/export": () =>
       Response.json({ artifacts: [{ id: "art-1", title: "Menu", kind: "html", bytes: 12, createdAt: 1, text: "<h1>Menu</h1>" }] }),
+    "TENANT GET /made/export": () => Response.json({ made: [{ id: "made-1", kind: "page", name: "Menu",
+      body: { format: "html", text: "<h1>Menu</h1>" } }] }),
     "TENANT GET /chat/export": () => Response.json({ threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1",
       from: "owner", text: "How did sales go?" }] }] }),
     "TENANT GET /chat-links/export": () => Response.json({ links: [{ id: "chl-1", thread: "cht-1", title: "Sales",
@@ -226,6 +228,7 @@ describe("tenant export fan-out", () => {
       people?: { state?: { helpers?: unknown[] }; names?: unknown };
       routines?: { routines?: unknown[]; runs?: unknown[] };
       artifacts?: unknown[];
+      made?: unknown[];
       chat?: unknown;
       chatLinks?: unknown[];
       updates?: unknown[];
@@ -256,6 +259,8 @@ describe("tenant export fan-out", () => {
     expect(body.routines?.runs).toEqual([{ routineId: "rt-1", status: "done" }]);
     // The shop's artifact links: each page with its text, never the link itself.
     expect(body.artifacts).toEqual([{ id: "art-1", title: "Menu", kind: "html", bytes: 12, createdAt: 1, text: "<h1>Menu</h1>" }]);
+    // What the team made and the app keeps: each page and sheet with what it holds (item 237q2).
+    expect(body.made).toEqual([{ id: "made-1", kind: "page", name: "Menu", body: { format: "html", text: "<h1>Menu</h1>" } }]);
     // Buddy's chat with the owner: every thread with every message.
     expect(body.chat).toEqual({ model: null, threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1", from: "owner",
       text: "How did sales go?" }] }] });
@@ -288,6 +293,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /memory/export", "memory"],
     ["TENANT GET /people/export", "people"],
     ["TENANT GET /artifacts/export", "artifacts"],
+    ["TENANT GET /made/export", "made"],
     ["TENANT GET /chat/export", "chat"],
     ["TENANT GET /chat-links/export", "chatLinks"],
     ["TENANT GET /updates/export", "updates"],

@@ -18,8 +18,9 @@ export const shareChatEn = {
   messagesAll: "Messages in the link: {count}",
   /** How many messages the link carries: only the newest, since the chat holds more than a link copies. */
   messagesNewest: "Messages in the link: the newest {shown} of {count}",
-  /** Whether amounts and people's names are in the link. */
-  detailsHidden: "Amounts and names are hidden.",
+  /** Whether amounts and people's names are in the link. Hiding reads the words, not a record, so a name written alone
+   *  ("Alice will come") stays (`hideDetails` in apps/api/src/chat-link-store.ts): the sentence says so before the yes. */
+  detailsHidden: "Amounts, email addresses, phone numbers and account numbers are hidden. A name written on its own may still show.",
   detailsShown: "Amounts and names are included.",
   /** Who can open the link and for how long, in days, a day, or hours. */
   lastsDays: "Anyone with the link can read it, but not reply. It works for {count} days.",
@@ -59,6 +60,8 @@ export const shareChatEn = {
   notFound: "No new link shows for this chat. You can answer again.",
   /** Offline before anything was sent. */
   offline: "You're offline. Connect, then try again.",
+  /** The chat's open links could not be read before a yes, so nothing was sent: a lost answer could not be checked. */
+  noBaseline: "Couldn't check this chat's open links, so nothing was sent. Try again.",
   /** Anything else that went wrong before a decision was sent. */
   failed: "That didn't work. Try again.",
   /** Known refusals in plain words. */

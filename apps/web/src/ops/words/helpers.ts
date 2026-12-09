@@ -1,44 +1,6 @@
 import { formatMoney } from "@manut/format";
-import { ApiError, type ApprovalState } from "../../api";
+import { ApiError } from "../../api";
 import { dayOffset, formatClock, formatDate } from "../../format";
-
-/// The console's status words. Operators read them; the owner never does.
-export function stateTag(state: ApprovalState, ownerName: string): { label: string; className: string } {
-  switch (state) {
-    case "proposed":
-      return { label: `Waiting for ${ownerName}`, className: "tag warn" };
-    case "approved":
-      return { label: "Approved", className: "tag run" };
-    case "dispatching":
-      return { label: "Sending", className: "tag run" };
-    case "confirmed":
-      return { label: "Sent", className: "tag ok" };
-    case "rejected":
-      return { label: "Declined", className: "tag" };
-    case "expired":
-      return { label: "Expired", className: "tag" };
-    case "failed":
-      return { label: "Failed", className: "tag err" };
-    case "unknown":
-      return { label: "Not sure it was sent", className: "tag warn" };
-  }
-}
-
-/// What the operator should do next, for the states that need anything.
-export function stateAdvice(state: ApprovalState, ownerName: string): string | null {
-  switch (state) {
-    case "proposed":
-      return `Send the approval link to ${ownerName} on LINE.`;
-    case "failed":
-      return "LINE did not take it, so nothing was sent. Propose it again for a new link.";
-    case "unknown":
-      return "Check the chat in LINE before sending anything again.";
-    case "expired":
-      return "Nobody answered in 24 hours. Propose it again if the customer still needs an answer.";
-    default:
-      return null;
-  }
-}
 
 /// Whether the API refused the operator key or the Access sign-in: a 401, the admin gate's own 403 (`forbidden`), a 403 that is
 /// not the API's JSON (Cloudflare Access answering before the Worker, read as `http_403`), or no key at all. Any other 403 is the

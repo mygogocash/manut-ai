@@ -23,12 +23,11 @@ export async function localKey(doorToken: Uint8Array): Promise<string> {
   return toBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256", doorToken.slice())));
 }
 
-/** The one port a local door listens on (src-tauri/src/local_door.rs). */
-export const LOCAL_PORT = 47101;
 /** The relay starts this long after the faster roads, as 78f-2c's phone starts it after the tailnet. */
 export const RELAY_HEAD_START_MS = 1_500;
 
-/** The native boundary checks these again before it connects. Zone numbers belong only to IPv6 link-local addresses. */
+/** The native boundary checks these again before it connects. The only port is 47101, the one a local door listens on (`PORT` in
+ *  src-tauri/src/local_door.rs), written into both patterns below. Zone numbers belong only to IPv6 link-local addresses. */
 export function privateEndpoint(value: string): boolean {
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3}):47101$/.exec(value);
   if (v4) {

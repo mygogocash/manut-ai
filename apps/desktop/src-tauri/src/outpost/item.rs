@@ -8,9 +8,11 @@
 //! the outpost is the shop's machine, not the person's session, and it runs again only when someone signs in to that
 //! same shop on this Mac.
 
+#[cfg(any(target_os = "macos", test))]
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
+#[cfg(any(target_os = "macos", test))]
 pub const ACCOUNT: &str = "outpost";
 
 pub struct Item {
@@ -23,6 +25,7 @@ pub struct Item {
     pub stopped: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct WireOut<'a> {
@@ -35,6 +38,7 @@ struct WireOut<'a> {
     stopped: bool,
 }
 
+#[cfg(any(target_os = "macos", test))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct WireIn {
@@ -64,6 +68,7 @@ pub fn is_origin(value: &str) -> bool {
     rest.is_some_and(|rest| !rest.is_empty() && !rest.contains('/')) && crate::api_link::checked_url(&format!("{value}/v1/")).is_ok()
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn is_text(value: &str, max: usize) -> bool {
     !value.trim().is_empty() && value.chars().count() <= max && !value.chars().any(char::is_control)
 }
@@ -73,6 +78,7 @@ impl Item {
         self.origin == origin && self.tenant == tenant
     }
 
+    #[cfg(any(target_os = "macos", test))]
     /// The item as the keychain keeps it, written straight into a buffer sized for it and wiped when dropped.
     pub fn encode(&self) -> Zeroizing<String> {
         let wire = WireOut { v: 1, origin: &self.origin, tenant: &self.tenant, outpost_id: &self.outpost_id, name: &self.name,
@@ -85,6 +91,7 @@ impl Item {
         Zeroizing::new(String::from_utf8(std::mem::take(&mut *out)).unwrap_or_default())
     }
 
+    #[cfg(any(target_os = "macos", test))]
     /// The keychain's value as an item, or None when it is not one this version wrote.
     pub fn decode(raw: &str) -> Option<Item> {
         let mut wire: WireIn = serde_json::from_str(raw).ok()?;

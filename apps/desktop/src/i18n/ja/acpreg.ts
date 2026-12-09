@@ -10,6 +10,7 @@ export const acpreg: Record<keyof typeof en, string> = {
   "acpreg.addOf": "{name} を追加…",
   "acpreg.there": "プロバイダーに {name} としてあります",
   "acpreg.yours": "{name} として追加済み",
+  "acpreg.yoursByHand": "{name} として手動で追加済みのため、ここに保存した値は渡されません。値を渡すには、エージェントから削除し、この一覧から追加し直してください。",
   "acpreg.quarantine": "レジストリ自身のチェックで保留中: {why}",
   "acpreg.platform": "このコンピューターでは使えません",
   "acpreg.env": "{names} の設定が必要ですが、Manut AI はエージェントにこれを設定しません",

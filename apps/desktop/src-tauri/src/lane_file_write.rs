@@ -414,7 +414,7 @@ mod disk {
                 // Only a kernel or volume that cannot exchange falls back. Any other failure (the file removed or
                 // renamed by a local writer, an interrupted call) must not turn into an unconditional rename that
                 // would discard that writer's change.
-                Err(libc::ENOSYS | libc::EINVAL | libc::ENOTSUP | libc::EOPNOTSUPP) => {
+                Err(errno) if cannot_exchange(errno) => {
                     return self.replace().map(|_| None);
                 }
                 Err(_) => return Err("unwritten".into()),
@@ -505,6 +505,12 @@ mod disk {
                 &self.parent.leaf,
             )
         }
+    }
+    /// Whether an exchange failed only because the kernel or volume cannot do it. These are compared one by one and not
+    /// written as one pattern because `ENOTSUP` and `EOPNOTSUPP` are the same number on Linux and two on macOS: a
+    /// pattern of both is a lint on Linux, and dropping one would lose a real case on macOS.
+    fn cannot_exchange(errno: i32) -> bool {
+        errno == libc::ENOSYS || errno == libc::EINVAL || errno == libc::ENOTSUP || errno == libc::EOPNOTSUPP
     }
     impl Drop for Temp<'_> {
         fn drop(&mut self) {

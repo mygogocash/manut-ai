@@ -63,15 +63,32 @@ export type SignedIn = { tenant: string; accessToken: string; refreshToken: stri
 
 /// Someone signing in with Apple through the real exchange. `email` is the address Apple verified for them; without it
 /// the session has none, as for a token that carries no verified email.
-export async function signIn(email?: string): Promise<SignedIn> {
+export async function signIn(email?: string, claims: Record<string, unknown> = {}): Promise<SignedIn> {
   const deviceId = `device-${crypto.randomUUID()}`;
-  const identityToken = await appleIdentity(email === undefined ? {} : { email, email_verified: true });
+  const identityToken = await appleIdentity({ ...(email === undefined ? {} : { email, email_verified: true }), ...claims });
   const response = await sourceWorker.fetch("https://api.manut.test/v1/auth/exchange", { method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ provider: "apple", identityToken, nonce: NONCE, deviceId }) });
   expect(response.status).toBe(200);
   const body = (await response.json()) as { tenant: string; accessToken: string; refreshToken: string };
   return { ...body, deviceId, headers: { authorization: `Bearer ${body.accessToken}` } };
+}
+
+/// The same Apple account as `person` signing in on another device: a sign-in of its own (its own tokens and refresh chain)
+/// under the same tenant.
+export async function signInAgain(person: SignedIn): Promise<SignedIn> {
+  if (!person.tenant.startsWith("apple:")) throw new Error("fixture: signInAgain takes an Apple sign-in");
+  return signIn(undefined, { sub: person.tenant.slice("apple:".length) });
+}
+
+/// A refresh of `person`'s sign-in through the real route: the status, and the new tokens when it gave them.
+export async function refreshSignIn(person: Pick<SignedIn, "refreshToken" | "deviceId">):
+  Promise<{ status: number; accessToken?: string; refreshToken?: string }> {
+  const response = await sourceWorker.fetch("https://api.manut.test/v1/auth/refresh", { method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ refreshToken: person.refreshToken, deviceId: person.deviceId }) });
+  const body = (await response.json()) as { accessToken?: string; refreshToken?: string };
+  return { status: response.status, ...body };
 }
 
 /// Someone signing in with a code sent by email through the real routes (email-code.ts), reading the code from the test

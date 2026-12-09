@@ -19,7 +19,6 @@
 import { folderKey } from "../../state/chatRoutes";
 import type { Action } from "../../state/reducer";
 import type { AppState } from "../../state/types";
-import { changes } from "../../lib/changes";
 import { MASK, maskSecrets } from "../../lib/secrets";
 import { wasSent } from "../parts/promptHistory";
 
@@ -73,7 +72,6 @@ export function parsePromptLog(raw: string | null): Logged[] {
 }
 
 let log: Logged[] = parsePromptLog(storage()?.getItem(HISTORY_KEY) ?? null);
-const listeners = changes();
 
 function put(next: Logged[]): void {
   // the one place the list grows: the cap holds whatever called
@@ -85,14 +83,10 @@ function put(next: Logged[]): void {
   } catch {
     /* no storage, or it is full: the list lasts for this run */
   }
-  listeners.emitSnapshot();
 }
 
 /** The kept prompts, oldest first. */
 export const promptLog = (): readonly Logged[] => log;
-
-/** Run `fn` whenever the list changes (a prompt sent here, or in another window of the app). */
-export const onPromptLog = (fn: () => void): (() => void) => listeners.subscribe(fn);
 
 /** Keep one sent prompt: the entry made, or null, keeping nothing, when it holds nothing worth recalling or is the same as
  *  the one before. */
@@ -214,7 +208,6 @@ export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): voi
 /** Read the saved list again (another window of the app saved it). */
 function readPromptLog(): void {
   log = parsePromptLog(storage()?.getItem(HISTORY_KEY) ?? null);
-  listeners.emitSnapshot();
 }
 
 /** Tests: read the saved list again, and forget which rows were learned. */

@@ -231,6 +231,9 @@ export class RemoteMac {
   #tailscale: TailscaleRoad = { state: "off" };
   #local: LocalRoad = { state: "off" };
   #localTurn = 0;
+  /** Bumped by each Tailscale start and off, so a start that an off and a newer start overtook settles nothing: it shares
+   *  `#generation` and `roads` with the newer one, and its failure would otherwise take the newer door away. */
+  #tailscaleTurn = 0;
   #pairing: PairingRole | null = null;
   #server: Server | null = null;
   #challenges: Challenges = new DecisionChallenges();
@@ -871,6 +874,7 @@ export class RemoteMac {
     }
     if (roads.has("door")) return true;
     const generation = this.#generation;
+    const turn = ++this.#tailscaleTurn;
     this.#tailscale = { state: "starting" };
     this.#changed();
     const door = new DoorLink({ shell: this.#deps.door, hostId, origin, events: roads.eventsFor("door") });
@@ -880,11 +884,11 @@ export class RemoteMac {
     try {
       const served = await door.open();
       // Turned off, or the switch went, while it opened: whatever did so took the road away, which stopped the door.
-      if (generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
+      if (turn !== this.#tailscaleTurn || generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
       this.#tailscale = { state: "on", name: served.name, port: served.port };
       this.#announceRoad();
     } catch (e) {
-      if (generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
+      if (turn !== this.#tailscaleTurn || generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
       roads.removeRoad("door");
       this.#tailscale = { state: "failed", why: e instanceof Error ? e.message : String(e) };
     }
@@ -912,6 +916,7 @@ export class RemoteMac {
   /** The Tailscale road switched off: every stream that came by it closes, Tailscale stops serving the door, and the
    *  relay's road goes on as it was. */
   turnTailscaleOff(): void {
+    this.#tailscaleTurn += 1;
     this.#link?.removeRoad("door");
     if (this.#tailscale.state !== "off") {
       // a door that failed to start may still have been left half made: off is asked of the shell either way

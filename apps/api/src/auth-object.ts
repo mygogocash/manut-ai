@@ -14,7 +14,9 @@ import { modelAlertsRoute } from "./model-alerts";
 import { forgetOwnerLinkCode, ownerLineAuthRoute } from "./owner-line-store";
 import { timingSafeEqual } from "./timing-safe";
 import { pilotDeletionRoute, pilotRegistryKey, pilotRegistryRoute } from "./pilot-store";
-import { sessionIndexKey, sweepSessions, wipeGeneration, wipeTenantSessions, type SessionIndexRow } from "./session-index";
+import {
+  endTenantChains, sessionIndexKey, sweepSessions, wipeGeneration, wipeTenantSessions, type SessionIndexRow,
+} from "./session-index";
 import { shopsAuthRoute, wipeShopsTenant } from "./shops-store";
 import { testWorker } from "./test-origin";
 
@@ -41,6 +43,11 @@ type SessionRec = {
   /// or the address a sign-in code went to (email-code.ts). An email invite checks it (docs/people.md); nothing else
   /// reads it, and it never names the tenant.
   email?: string | undefined;
+  /// The chain's own id: random, minted with the chain's first session and carried on by every refresh, so it names one
+  /// device's sign-in for as long as that lasts. An owner session keeps it (people-store.ts, `OwnerSession.signIn`), so
+  /// signing that device out from Settings ends this sign-in too (`/end-sign-ins`, item 237u2). It is never a credential
+  /// and never leaves the API. Absent on a session minted before it existed, until its chain's next refresh.
+  chain?: string | undefined;
 };
 
 /// One row of the per-tenant membership index: which companies this tenant
@@ -78,6 +85,8 @@ type RefreshRec = {
   wipeGeneration?: number | undefined;
   /// The chain's verified email (`SessionRec.email`), so a refresh hands it to the next session.
   email?: string | undefined;
+  /// The chain's id (`SessionRec.chain`), so a refresh hands it to the next session.
+  chain?: string | undefined;
 };
 
 const ACCESS_TTL_SECONDS = 3600;
@@ -87,6 +96,11 @@ const REFRESH_TTL_SECONDS = 30 * 24 * 3600;
 /// stolen refresh token that keeps rotating ahead of detection.
 const REFRESH_ABSOLUTE_TTL_SECONDS = 90 * 24 * 3600;
 const MAX_BODY_BYTES = 256 * 1024;
+/// Chains one `/end-sign-ins` names at most: Sign out everywhere else names one for each other owner session, of which
+/// an account keeps at most `MAX_OWNER_SESSIONS` (10) in a shop (people-store.ts). More is refused whole.
+export const MAX_END_SIGN_INS = 16;
+/// A chain id as `randomToken` writes it.
+const CHAIN_ID = /^[0-9a-f]{64}$/;
 
 function randomToken(): string {
   const bytes = new Uint8Array(32);
@@ -104,7 +118,7 @@ async function mintSession(tenant: string, deviceId: string, email: string | und
   const access = randomToken();
   const refresh = randomToken();
   const csrf = randomToken();
-  const kept = email ? { email } : {};
+  const kept = { ...(email ? { email } : {}), chain: randomToken() };
   const [accessHash, refreshHash, csrfHash] = await Promise.all([
     sha256Hex(access),
     sha256Hex(refresh),
@@ -123,7 +137,8 @@ function sessionWrites(minted: Minted, generation: number): Record<string, Sessi
   return {
     [`sat:${minted.grant.accessHash}`]: { ...minted.session, wipeGeneration: generation },
     [`srt:${minted.session.refreshHash}`]: { ...minted.grant, wipeGeneration: generation },
-    [sessionIndexKey(minted.session.tenant, minted.session.refreshHash)]: { accessHash: minted.grant.accessHash, generation },
+    [sessionIndexKey(minted.session.tenant, minted.session.refreshHash)]: { accessHash: minted.grant.accessHash, generation,
+      ...(minted.session.chain ? { chain: minted.session.chain } : {}) },
   };
 }
 
@@ -178,6 +193,9 @@ export class AuthObject extends DurableObject {
     }
     if (request.method === "POST" && url.pathname === "/verify") {
       return this.verify(request);
+    }
+    if (request.method === "POST" && url.pathname === "/end-sign-ins") {
+      return this.endSignIns(request);
     }
     if (request.method === "POST" && url.pathname === "/tenant-wipe") {
       return this.tenantWipe(request);
@@ -502,12 +520,15 @@ export class AuthObject extends DurableObject {
       if (now - born > REFRESH_ABSOLUTE_TTL_SECONDS) {
         return noStoreJson({ error: "session_expired" }, 401);
       }
-      const email = grant.email ? { email: grant.email } : {};
+      // The chain keeps its id through every refresh. A grant minted before ids existed gets one now, so the owner
+      // sessions this device opens from here on can name its sign-in (item 237u2).
+      const kept = { ...(grant.email ? { email: grant.email } : {}),
+        chain: typeof grant.chain === "string" && CHAIN_ID.test(grant.chain) ? grant.chain : randomToken() };
       const session: SessionRec = { tenant: grant.tenant, deviceId: grant.deviceId,
-        exp: now + ACCESS_TTL_SECONDS, refreshHash, csrfHash, wipeGeneration: generation, ...email };
+        exp: now + ACCESS_TTL_SECONDS, refreshHash, csrfHash, wipeGeneration: generation, ...kept };
       const next: RefreshRec = { accessHash, tenant: grant.tenant, deviceId: grant.deviceId,
-        exp: now + REFRESH_TTL_SECONDS, born, wipeGeneration: generation, ...email };
-      const row: SessionIndexRow = { accessHash, generation };
+        exp: now + REFRESH_TTL_SECONDS, born, wipeGeneration: generation, ...kept };
+      const row: SessionIndexRow = { accessHash, generation, chain: kept.chain };
       await storage.put({ [`sat:${accessHash}`]: session, [`srt:${refreshHash}`]: next,
         [sessionIndexKey(grant.tenant, refreshHash)]: row });
       await alarmBy(storage, session.exp);
@@ -550,10 +571,31 @@ export class AuthObject extends DurableObject {
         await storage.delete(`sat:${accessHash}`);
         return Response.json({ ok: false });
       }
-      // The verified email rides along only for the routes that check who is signed in (people.ts); every other
-      // route reads the tenant alone.
-      return Response.json({ ok: true, tenant: session.tenant, ...(session.email ? { email: session.email } : {}) });
+      // The verified email and the chain's id ride along only for the routes that check who is signed in (people.ts);
+      // every other route reads the tenant alone.
+      return Response.json({ ok: true, tenant: session.tenant, ...(session.email ? { email: session.email } : {}),
+        ...(session.chain ? { chain: session.chain } : {}) });
     });
+  }
+
+  /// `{ tenant, chains }` from the Worker alone (`x-admin`): ends each named sign-in of `tenant`, its access token and its
+  /// refresh token both, in one transaction (session-index.ts, `endTenantChains`), for an owner signing one of their devices
+  /// out from Settings (people.ts, item 237u2). Answers `{ ended }`, how many it found to end; a chain already gone counts
+  /// nothing, so asking again is safe. 1 to `MAX_END_SIGN_INS` well-formed ids, or 400 and nothing ended; a tenant with
+  /// more sessions than one call reads is 503 `too_many_sessions` and nothing ended.
+  private async endSignIns(request: Request): Promise<Response> {
+    if (request.headers.get("x-admin") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<{ tenant?: unknown; chains?: unknown }>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { tenant, chains } = parsed.value ?? {};
+    if (typeof tenant !== "string" || !tenant || !Array.isArray(chains) || chains.length === 0 ||
+      chains.length > MAX_END_SIGN_INS || !chains.every((one) => typeof one === "string" && CHAIN_ID.test(one))) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const ended = await this.ctx.storage.transaction((storage) =>
+      endTenantChains(storage, tenant, new Set(chains as string[])));
+    if (ended === null) return Response.json({ error: "too_many_sessions" }, { status: 503 });
+    return Response.json({ ended });
   }
 
   private async forget(accessHash: string, refreshHash: string | null, tenant: string): Promise<void> {
