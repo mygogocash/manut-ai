@@ -324,6 +324,8 @@ struct State {
     tape: Vec<u8>,
     history: Vec<u8>,
     stderr: String,
+    /// Set while the rest of a stderr line that was cut away is still arriving ([`super::subagents::push_tail`]).
+    stderr_discarding: bool,
     exited: bool,
     /// Its connection to the helper ended under it, and the lanes' reconnect (item 267) has not taken it up again yet. Only such a
     /// lane is reattached: one the helper let go of alone (its queue full) stays as it is until the person's Stop or Resume.
@@ -367,6 +369,7 @@ impl State {
                 tape: vec![],
                 history: vec![],
                 stderr: String::new(),
+                stderr_discarding: false,
                 exited: false,
                 lost: false,
                 id: String::new(),
@@ -708,8 +711,8 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
                     }
                 }
                 Stream::Stderr => {
-                    state.stderr.push_str(&String::from_utf8_lossy(&data));
-                    super::subagents::cut_tail(&mut state.stderr, STDERR_HISTORY);
+                    let st = &mut *state;
+                    super::subagents::push_tail(&mut st.stderr, &mut st.stderr_discarding, &String::from_utf8_lossy(&data), STDERR_HISTORY);
                 }
                 _ => {}
             }

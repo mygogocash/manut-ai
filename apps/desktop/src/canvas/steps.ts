@@ -45,6 +45,8 @@ export const SLOW_MS = 30_000;
 export const FOLD_OVER = 12;
 /** The most upcoming planned steps shown after the live trace, bounding a hostile or noisy runtime list. */
 export const PLANNED_STEPS_MAX = 32;
+/** The longest a planned step's text is drawn, in UTF-16 units (what a text box counts); longer ends in an ellipsis (item 325c). */
+export const PLANNED_STEP_CHARS_MAX = 200;
 
 /** The stages a job is still going in: it works, waits for the owner, or is held by Pause everyone. */
 const GOING: ReadonlySet<JobStage> = new Set<JobStage>(["proposed", "approved", "working", "paused"]);
@@ -67,14 +69,16 @@ export function canvasSteps(job: Pick<Job, "stage" | "trace" | "plannedSteps">):
     return { words: s.found, state, time: stepTime(s.ms), cost: s.costSatang === null ? null : satangText(s.costSatang), slow: state === "current" && s.ms >= SLOW_MS };
   });
   if (job.stage === "proposed") steps.push({ words: t("canvas.askStep"), state: "waiting", time: null, cost: null, slow: false });
-  // Upcoming steps supplied by the runtime are drawn hollow while the job is still going, and struck through when stopped
-  // half-way; finished jobs omit them because every step that mattered has already settled.
-  if (job.plannedSteps?.length && (!jobEnded(job.stage) || job.stage === "cancelled")) {
-    const plannedState: StepState = job.stage === "cancelled" ? "stopped" : "planned";
+  // Upcoming steps supplied by the runtime are drawn hollow while the job is still going. Any job that has ended, a stopped one
+  // too, draws none: they never outlive the job's end, and a stopped job did not take them (item 325c).
+  if (job.plannedSteps?.length && !jobEnded(job.stage)) {
+    const plannedState: StepState = "planned";
     let added = 0;
     for (const raw of job.plannedSteps) {
-      const words = raw.trim();
-      if (!words) continue;
+      const trimmed = typeof raw === "string" ? raw.trim() : "";
+      if (!trimmed) continue;
+      // A step's text is cut at the limit with a mark, so a runtime that sends a paragraph cannot fill the canvas.
+      const words = trimmed.length > PLANNED_STEP_CHARS_MAX ? `${trimmed.slice(0, PLANNED_STEP_CHARS_MAX - 1).trimEnd()}…` : trimmed;
       steps.push({ words, state: plannedState, time: null, cost: null, slow: false });
       added += 1;
       if (added >= PLANNED_STEPS_MAX) break;

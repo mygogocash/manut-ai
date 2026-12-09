@@ -73,7 +73,7 @@ describe("ShellRelayLink", () => {
     link.setPresence("available", 5.7);
     link.start();
     await settle();
-    expect(shell.said).toEqual([["remote_relay_start", { mode: "phones", events: "the channel" }]]);
+    expect(shell.said).toEqual([["remote_relay_start", { mode: "phones", devices: [{ id: DEVICE, tokenHash: HASH }], events: "the channel" }]]);
     // An event that comes before the start's answer waits for it, and is handled after it.
     shell.emit({ t: "state", state: "ready" });
     expect(events.log).toEqual([["state", "connecting"]]);
@@ -175,6 +175,46 @@ describe("ShellRelayLink", () => {
     await settle();
     await settle();
     expect(order).toEqual(["stop", "start hooks"]);
+  });
+
+  it("names every device it holds at the start, an empty list in the webhook-only mode, and revokes one removed before the answer", async () => {
+    // Item 206k: a link the shell makes anew wants the saved phones from its first `ready`.
+    const shell = fakeShell();
+    const { link } = road(shell);
+    link.allowDevice(DEVICE, HASH);
+    link.allowDevice(STRANGER, HASH);
+    link.start();
+    await settle();
+    expect(shell.said[0]?.[1]?.devices).toEqual([{ id: DEVICE, tokenHash: HASH }, { id: STRANGER, tokenHash: HASH }]);
+    // Unpaired while the shell had not answered: nothing reached the shell then, so the revoke goes once it has.
+    link.revokeDevice(STRANGER);
+    expect(shell.sent()).toEqual([]);
+    shell.attach({ state: "connecting", sessions: [], queued: [] });
+    await settle();
+    expect(shell.sent()).toEqual([{ t: "revoke", v: 1, id: STRANGER }, { t: "device", v: 1, id: DEVICE, tokenHash: HASH }]);
+
+    const hooks = fakeShell();
+    road(hooks, "hooks").link.start();
+    await settle();
+    expect(hooks.said[0]).toEqual(["remote_relay_start", { mode: "hooks", devices: [], events: "the channel" }]);
+  });
+
+  it("names the devices held when its turn comes, not when it was asked to start", async () => {
+    let releaseStop: () => void = () => undefined;
+    const shell = fakeShell({ remote_relay_stop: () => new Promise<void>((resolve) => { releaseStop = resolve; }) });
+    const first = road(shell).link;
+    first.start();
+    await settle();
+    first.stop();
+    const second = road(shell).link;
+    second.allowDevice(DEVICE, HASH);
+    second.start();
+    // Removed while the earlier stop held the turn: the start that follows names none.
+    second.revokeDevice(DEVICE);
+    releaseStop();
+    await settle();
+    await settle();
+    expect(shell.said.filter(([cmd]) => cmd === "remote_relay_start").at(-1)?.[1]?.devices).toEqual([]);
   });
 
   it("stays down and says so when the shell refuses to start", async () => {
