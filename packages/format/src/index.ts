@@ -73,6 +73,11 @@ export interface VatSplit {
   vat: number;
 }
 
+/// The largest total `splitVat` takes, in satang: it works in hundredths of a satang and doubles them to round half up, so
+/// two hundred times the total must stay a safe integer. A reader that hands an amount to `splitVat` checks it against this
+/// first, so an amount out of range is refused where it is read and never throws while a page is drawn.
+export const MAX_SPLIT_SATANG = Math.floor(Number.MAX_SAFE_INTEGER / 200);
+
 /// Splits a VAT-inclusive total. `beforeVat` is the total over 1.07, rounded
 /// half up in integers, and `vat` is what is left, so the two always add up
 /// to the total exactly.
@@ -80,8 +85,8 @@ export function splitVat(totalSatang: number): VatSplit {
   assertAmount(totalSatang, "total");
   if (totalSatang <= 0) throw new RangeError("total must be more than zero");
   const divisor = 100 + VAT_PERCENT;
+  if (totalSatang > MAX_SPLIT_SATANG) throw new RangeError("total is too large");
   const scaled = totalSatang * 100;
-  if (!Number.isSafeInteger(scaled * 2)) throw new RangeError("total is too large");
   // Rounding half up: floor((2 * scaled + divisor) / (2 * divisor)).
   const beforeVat = Math.floor((2 * scaled + divisor) / (2 * divisor));
   return { beforeVat, vat: totalSatang - beforeVat };

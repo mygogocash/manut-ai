@@ -86,9 +86,16 @@ unhinted() { awk '/^hint: /{skip=1; next} skip && /^[[:space:]]/{next} {skip=0; 
 # call now ends after GH_CALL_SECONDS with timeout's status 124, which the callers already take as a failed call: a read
 # that fails is "no answer" (a held or skipped entry, tried again next pass), never "nothing there".
 GH_CALL_SECONDS=${GH_CALL_SECONDS:-120}
-case "$GH_CALL_SECONDS" in ''|*[!0-9]*|0) echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1 ;; esac
-# `timeout` runs the gh first on PATH, never this function, so the tests' stand-in gh is the one timed.
+case "$GH_CALL_SECONDS" in ''|*[!0-9]*) echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1 ;; esac
+# 00 is zero too, and `timeout 0` means no limit: the value is read as a decimal number, so every spelling of zero is refused.
+[ "$((10#$GH_CALL_SECONDS))" -ge 1 ] || { echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1; }
+GH_CALL_SECONDS=$((10#$GH_CALL_SECONDS))
+export GH_CALL_SECONDS
+# `timeout` runs the gh first on PATH, never this function, so the tests' stand-in gh is the one timed. The function is
+# exported, so the bash processes the queue starts (cr-state.sh through cr_clear, finish-item.sh) run their gh calls
+# under the same limit and a stall in one of them cannot stop the queue.
 gh() { timeout "$GH_CALL_SECONDS" gh "$@"; }
+export -f gh
 hold() { locked drop "$1"; printf '%s\t%s\n' "$1" "$2" >> "$held"; log "HELD #$(cut -d: -f2 <<<"$1"): $2"; }
 
 # The newest CI run (push or workflow_dispatch, as ci-wait.sh counts them) of <branch> at <sha>: "<state> <id> <attempt>",

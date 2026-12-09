@@ -3,9 +3,8 @@
 /// artifact links, so tenant export reads them and tenant deletion wipes them. Nothing here is public: an item is read only
 /// through the workspace's own session, and sharing one is the artifact links' publish ask, as before.
 ///
-/// Nothing on Connected makes a page or a sheet yet (the four worker jobs are a reply, a post, the daily summary and a books
-/// append to the owner's own Google sheet, none of them a page or a sheet the app keeps). So this is the record ready for the
-/// first producer: `POST /made/keep`, which a job's worker reaches through `keepMade` (made.ts), once per attempt.
+/// Two jobs make them on Connected (item 237q3, workers.ts): Pim's page and Ton's price list. Each worker reaches
+/// `POST /made/keep` through its port's `keepMade` (job-flow.ts) and `keepMade` (made.ts), once per attempt.
 ///
 /// Four kinds of key, each with the tenant in it as every other store here has:
 ///
@@ -312,6 +311,9 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   if (!record) return { status: 404, body: { error: "not_found" } };
   if (permission.detail.name !== record.name) return { status: 409, body: { error: "made_changed" } };
   kv.put(madeRemoval.key(tenant, approval), madeRemoval.consumed(permission.stored, now));
+  // The owner may have opened more than one ask for this item: each holds the name, and only the consumed one was blanked.
+  // The others keep their decisions and replay markers and lose the words, so the deleted name does not outlive the item.
+  madeRemoval.forgetWords(kv, tenant, id);
   kv.delete(keys.record(tenant, id));
   kv.delete(keys.body(tenant, id));
   auditPutSync(kv, tenant, actor ? { actor, action: "made.removed", subject: { madeId: id }, outcome: "ok" } : null, "made.removed");

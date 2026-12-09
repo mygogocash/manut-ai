@@ -281,3 +281,27 @@ test("Something was wrong's quick picks fill its words, which stay the owner's t
   await expect(page.getByTestId("job-wrong-send")).toBeEnabled();
   await shot(page, "job-wrong-picks");
 });
+
+test("a working job draws its later steps hollow, each turns solid as the job reaches it, and none remain once it ends (item 325c)", async ({ page }) => {
+  await openJob(page, "Captions for the portfolio page");
+  const steps = page.getByTestId("canvas-step");
+  const planned = page.locator('[data-testid="canvas-step"][data-state="planned"]');
+  // the one running step, then three hollow steps Practice says it will take next
+  await expect(steps).toHaveCount(4);
+  await expect(planned).toHaveCount(3);
+  await expect(planned.first()).toContainText("Pick the best caption for each photo");
+  await shot(page, "job-planned");
+
+  // Practice takes the first one after a few seconds: it turns solid (current) and the earlier step is done
+  await expect(planned).toHaveCount(2, { timeout: 15_000 });
+  await expect(steps).toHaveCount(4);
+  await expect(steps.nth(1)).toContainText("Pick the best caption for each photo");
+  await expect(steps.nth(1)).toHaveAttribute("data-state", "current");
+  await expect(steps.nth(0)).toHaveAttribute("data-state", "done");
+
+  // stopping it ends the job, and an ended job draws no later steps
+  await page.getByTestId("job-stop").click();
+  await expect(page.getByTestId("canvas-tag")).toHaveText("Stopped");
+  await expect(planned).toHaveCount(0);
+  await expect(steps).toHaveCount(2);
+});

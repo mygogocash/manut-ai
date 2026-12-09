@@ -221,6 +221,14 @@ function fitMenu(
   return { side: "top", max: Math.max(0, anchor.top - gap - start), air: MENU_AIR };
 }
 
+/** The bottom of the nearest box around `el` that clips what overflows it, or the window's bottom when nothing does. */
+function clipBottom(el: HTMLElement): number {
+  for (let at = el.parentElement; at && at !== document.body; at = at.parentElement) {
+    if (getComputedStyle(at).overflowY !== "visible") return Math.min(at.getBoundingClientRect().bottom, innerHeight);
+  }
+  return innerHeight;
+}
+
 /** Measure the open menu `box` (its list scrolls in `.ss-scroll`) against the sidebar, and again on resize and
  *  whenever `shape` changes (the folded agents opened or closed). */
 function useMenuFit(box: RefObject<HTMLDivElement | null>, ready: boolean, shape = "") {
@@ -239,7 +247,11 @@ function useMenuFit(box: RefObject<HTMLDivElement | null>, ready: boolean, shape
       // on the Code page the menu has no sidebar around it: the page's own header (header.top) is what it must not slide under.
       // A Lanes band with its New lane link (item 68) lowers the + button, so an upward menu began to reach it
       const top = Math.max(side?.querySelector(".side-top")?.getBoundingClientRect().bottom ?? 0, document.querySelector("header.top")?.getBoundingClientRect().bottom ?? 0);
-      const foot = side?.querySelector(".side-foot")?.getBoundingClientRect().top ?? innerHeight;
+      // In the sidebar the menu stops above its foot rows. Elsewhere (the Code page's tab strip) it stops at the bottom of the nearest
+      // box that clips it: the page's body hides what overflows it, and the terminal panel under the page can take most of the
+      // window's height, so the window's own bottom would leave the menu's last rows cut off with no way to scroll to them
+      // (CodeRabbit on #830).
+      const foot = side ? (side.querySelector(".side-foot")?.getBoundingClientRect().top ?? innerHeight) : clipBottom(anchor);
       // the menu's own header, padding and border around the list, and the list's full height
       const chrome = pop.offsetHeight - list.clientHeight;
       const natural = chrome + list.scrollHeight;

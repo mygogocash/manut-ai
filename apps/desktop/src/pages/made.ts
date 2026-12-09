@@ -26,6 +26,8 @@ export type MadeState =
       more: "idle" | "reading" | "failed";
       /** the page holds `MADE_HELD_MAX` items and asks for no more */
       capped: boolean;
+      /** the collection the first page was cut from (`stamp`, runtime/made.ts); a later page from another one restarts the list */
+      stamp?: string;
     };
 
 export const errText = (e: unknown, fallback: Key): string => {
@@ -55,7 +57,7 @@ export class MadeLoader {
     try {
       const r = await this.read(null);
       if (gen !== this.gen) return;
-      this.set({ kind: "ready", shop: r.shop, missing: [...r.missing], older: r.older === "more", more: "idle", ...held([], r) });
+      this.set({ kind: "ready", shop: r.shop, missing: [...r.missing], older: r.older === "more", more: "idle", ...(r.stamp !== undefined ? { stamp: r.stamp } : {}), ...held([], r) });
     } catch (e) {
       if (gen !== this.gen) return;
       this.set({ kind: "failed", message: errText(e, "made.err.read") });
@@ -78,6 +80,12 @@ export class MadeLoader {
         this.set({ ...now, more: "idle" });
         return;
       }
+      // A page cut from another collection than the first (an item gained a newer draft, was added or went) may have moved an item before
+      // the cursor, which this page would then skip for good: the list starts again from the newest instead of going on from a stale one.
+      if (r.stamp !== undefined && now.stamp !== undefined && r.stamp !== now.stamp) {
+        void this.reload();
+        return;
+      }
       this.set({ ...now, more: "idle", older: r.older === "more", ...held(now.items, r) });
     } catch {
       const now = this.state;
@@ -98,7 +106,11 @@ export class MadeLoader {
   removed(shop: string, id: string): void {
     const s = this.state;
     if (s.kind !== "ready" || s.shop !== shop) return;
-    this.set({ ...s, items: s.items.filter((i) => i.id !== id) });
+    const items = s.items.filter((i) => i.id !== id);
+    this.set({ ...s, items });
+    // The deleted item was the last one loaded and older ones are still to read: an empty list with a next page has no button
+    // to reach it, so the list is read again from the newest, which is what the next page's items now are.
+    if (items.length === 0 && s.next !== null) void this.reload();
   }
 
   /** Drops every read on its way: the page went away, or the workspace it was for is no longer shown. */

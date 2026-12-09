@@ -99,7 +99,7 @@ pr_retarget() {
 # again, up to <tries> reads in all (1 by default), ITEM_PR_POLL seconds apart (3 by default), before it is refused.
 pr_require() {
   local branch=$1 commit=$2 tries=${3:-1} list n base sha
-  pr_number="" pr_draft="" pr_url=""
+  pr_number="" pr_draft="" pr_url="" pr_head=""
   while :; do
     list=$(pr_open_for "$branch") || { echo "could not read the pull requests of $branch from GitHub"; return 1; }
     n=$(printf '%s' "$list" | awk 'NF { c++ } END { print c + 0 }')
@@ -124,6 +124,7 @@ pr_require() {
       echo "#$pr_number ($pr_url) goes into $base, not $pr_base: change its base on GitHub (Edit, beside its title), or close it and open one with open-pr.sh"
       return 1
     fi
+    pr_head=$sha
     [ "$sha" = "$commit" ] && return 0
     tries=$((tries - 1))
     if [ "$tries" -le 0 ]; then

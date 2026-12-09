@@ -163,6 +163,8 @@ test.describe("See the team", () => {
     await page.getByTestId("team-friren").focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
+    // the tile that held the focus is gone: Back takes it, so the keyboard is not left on the page body (CodeRabbit on #849)
+    await expect(page.getByTestId("member-back")).toBeFocused();
     await page.getByTestId("member-message").click();
     await chatOpen(page, "friren");
   });
@@ -1318,6 +1320,17 @@ test.describe("A member's own page and Add a member from the command menu (item 
     await page.getByTestId("member-back").click();
     await expect(page.getByTestId("team-row-pim")).toBeVisible();
     await expect(page.getByTestId("team-pim")).toBeFocused();
+  });
+
+  test("Command menu, Pause everyone from a member's page goes back to the grid, where the question is (CodeRabbit on #849)", async ({ page }) => {
+    await withPim(page);
+    await page.getByTestId("team-pim").click();
+    await expect(page.getByTestId("member-page")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByTestId("palette-input").fill("pause");
+    await page.getByTestId("palette-row").filter({ hasText: "Pause everyone" }).first().click();
+    await expect(page.getByTestId("member-page")).toHaveCount(0);
+    await expect(page.getByTestId("pause-dialog")).toBeVisible();
   });
 
   test("Message opens the member's chat", async ({ page }) => {

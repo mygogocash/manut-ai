@@ -59,6 +59,50 @@ function home(machines: Machines, over: { userName?: string; now?: number; settl
   return { go };
 }
 
+describe("focus when a part of Home goes (CodeRabbit on #889)", () => {
+  const tree = (machines: Machines) => (
+    <MobileHostProvider host={{ YourMac: () => null }}>
+      <PhoneHome s={s} words={f} machines={machines} chats={chatsOf(machines)} multi={false} settled now={NOW} go={vi.fn()} brief={null} />
+    </MobileHostProvider>
+  );
+
+  it("moves focus from the deck to its heading when an update leaves one card, so it does not fall to the page", () => {
+    const two = machinesOf(view({ chats: [row("w", "working", 2), row("x", "working", 3)] }));
+    const one = machinesOf(view({ chats: [row("w", "working", 2)] }));
+    const { rerender } = render(tree(two));
+    screen.getByTestId("home-deck").focus();
+    expect(document.activeElement).toBe(screen.getByTestId("home-deck"));
+    rerender(tree(one));
+    expect(screen.getByTestId("home-deck").hasAttribute("tabindex")).toBe(false);
+    expect(document.activeElement).toBe(document.getElementById("hs-deck-title"));
+  });
+
+  it("leaves focus alone when it was elsewhere as the deck shrank", () => {
+    const two = machinesOf(view({ chats: [row("w", "working", 2), row("x", "working", 3)] }));
+    const one = machinesOf(view({ chats: [row("w", "working", 2)] }));
+    const { rerender } = render(tree(two));
+    const other = document.createElement("button");
+    document.body.append(other);
+    other.focus();
+    rerender(tree(one));
+    expect(document.activeElement).toBe(other);
+    other.remove();
+  });
+
+  it("moves focus from the Ask anything pill to the reason line when starting stops being possible", () => {
+    const { rerender } = render(<HomeComposer words={f} state="start" onStart={() => undefined} />);
+    screen.getByTestId("home-composer").focus();
+    rerender(<HomeComposer words={f} state="reason" onStart={() => undefined} />);
+    expect(document.activeElement).toBe(screen.getByTestId("home-composer-reason"));
+  });
+
+  it("leaves focus alone when the pill did not hold it", () => {
+    const { rerender } = render(<HomeComposer words={f} state="start" onStart={() => undefined} />);
+    rerender(<HomeComposer words={f} state="reason" onStart={() => undefined} />);
+    expect(document.activeElement).toBe(document.body);
+  });
+});
+
 describe("the greeting", () => {
   it("says good morning, afternoon or evening for the hour, with a line asking what to work on", () => {
     home(machinesOf(view()), { now: Date.parse("2026-12-05T03:00:00Z") });

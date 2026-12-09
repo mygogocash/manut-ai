@@ -52,6 +52,33 @@ describe("the list's states", () => {
     expect(count(draw({ state: ready({ items: [], next: "x" }) }), "made-empty")).toBe(0);
   });
 
+  it("says older work is not read, not that nothing was made, when the newest work holds none of it (CodeRabbit on #863)", () => {
+    const html = draw({ state: ready({ items: [], older: true }) });
+    expect(count(html, "made-older")).toBe(1);
+    expect(count(html, "made-empty")).toBe(0);
+    expect(words(html)).toContain("Only recent work is listed.");
+    expect(words(html)).not.toContain("Nothing made yet");
+    // with the whole history read, it is nothing
+    expect(count(draw({ state: ready({ items: [] }) }), "made-empty")).toBe(1);
+  });
+
+  it("says what happens on the list through one polite region, and no message of its own is an alert", () => {
+    for (const over of [
+      { note: "Couldn't copy." },
+      { copied: true, state: ready({ items: [POST], }), open: "p1" },
+      { state: ready({ more: "failed", next: "x" }) },
+      { state: { kind: "failed", message: "No connection" } as MadeState },
+    ] as Partial<MadeViewProps>[]) {
+      const html = draw(over);
+      expect(count(html, "made-live")).toBe(1);
+      expect(html).toMatch(/role="status" aria-live="polite" data-testid="made-live"/);
+      expect(html).not.toContain('role="alert"');
+    }
+    expect(draw({ note: "Couldn't copy." })).toMatch(/data-testid="made-live">Couldn&#x27;t copy\.</);
+    expect(draw({ state: ready({ items: [POST], more: "failed", next: "x" }) })).toMatch(/data-testid="made-live">[^<]+</);
+    expect(draw({})).toMatch(/data-testid="made-live"><\/span>/);
+  });
+
   it("lists each item with its kind, who made it, and its tag, newest first, a ring for one being made", () => {
     const html = draw({ state: ready({ items: [MAKING, POST, SHEET] }) });
     expect(count(html, "made-item")).toBe(3);
@@ -191,5 +218,28 @@ describe("an open item's menu, rename form and removal ask (item 237q2)", () => 
     const err = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "idle" }, { kind: "err", text: "Nothing was saved. Try again." }) });
     expect(err).toMatch(/class="art-msg err" aria-live="polite" data-testid="made-change-note">Nothing was saved/);
     expect(count(err, "made-change-note")).toBe(1);
+  });
+
+  it("keeps that region mounted, and says the note, when the last item was deleted and the list is empty (CodeRabbit on #900)", () => {
+    const html = draw({ state: ready({ items: [] }), changes: changes({ kind: "idle" }, { kind: "ok", text: "Deleted." }) });
+    expect(html).toMatch(/aria-live="polite" data-testid="made-change-note">Deleted\./);
+    expect(count(html, "made-change-note")).toBe(1);
+    // And while older items are still to read, with no Show more yet drawn for the empty page.
+    expect(count(draw({ state: ready({ items: [], next: "x" }), changes: changes() }), "made-change-note")).toBe(1);
+  });
+
+  it("keeps an unconfirmed delete's ask, with its error and Keep, on screen when the list no longer holds the item", () => {
+    const lost = changes({ kind: "deleting", shop: "ws-a", id: "gone", name: "Price list", live: false, busy: false, error: "We could not confirm it was deleted." });
+    const html = draw({ state: ready({ items: [POST] }), changes: lost });
+    expect(count(html, "made-orphan")).toBe(1);
+    expect(count(html, "made-ask-no")).toBe(1);
+    expect(words(html)).toContain("We could not confirm it was deleted.");
+    // With the item still listed the ask is in its canvas, never twice.
+    const there = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "deleting", shop: "ws-a", id: "s1", name: "Price list", live: false, busy: false, error: null }) });
+    expect(count(there, "made-ask")).toBe(1);
+    expect(count(there, "made-orphan")).toBe(0);
+    // An emptied list shows it too, and a list being read again shows it when that read ends, not before.
+    expect(count(draw({ state: ready({ items: [] }), changes: lost }), "made-orphan")).toBe(1);
+    expect(count(draw({ state: { kind: "reading" }, changes: lost }), "made-orphan")).toBe(0);
   });
 });

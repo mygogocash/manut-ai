@@ -190,8 +190,11 @@ const KIND_OF_REQUEST: Readonly<Record<string, ActivityKind>> = {
   public_post: "post",
   command: "code",
 };
-/** What a member's draft is, as the log's kind: a reply is a message, a post a post, the sales summary money. */
-const KIND_OF_JOB: Readonly<Record<string, ActivityKind>> = { reply: "msg", post: "post", daily_summary: "money" };
+/** What a member's draft is, as the log's kind: a reply is a message, a post and a page (item 237q3) a post, the sales summary
+ *  and a price list money. */
+const KIND_OF_JOB: Readonly<Record<string, ActivityKind>> = {
+  reply: "msg", post: "post", daily_summary: "money", page: "post", price_sheet: "money",
+};
 
 const LINE = "line.message.push";
 

@@ -62,6 +62,30 @@ describe("the next page", () => {
     expect(l.state).toMatchObject({ more: "idle", next: null });
   });
 
+  it("starts again from the newest when the next page was cut from another collection, so a changed item is not skipped for good (CodeRabbit on #863)", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const first = l.reload();
+    d.calls[0].resolve({ ...answer([item(1), item(2)], "i2"), stamp: "3-aaa" });
+    await first;
+    const more = l.more();
+    // an unread item gained a newer draft meanwhile: the page it answers is of a collection with another stamp
+    d.calls[1].resolve({ ...answer([item(3)]), stamp: "3-bbb" });
+    await more;
+    expect(d.calls).toHaveLength(3);
+    expect(d.calls[2].after).toBeNull();
+    expect(l.state).toMatchObject({ kind: "reading" });
+    d.calls[2].resolve({ ...answer([item(9), item(1)], "i1"), stamp: "3-bbb" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i9", "i1"]);
+    // the same stamp goes on as before
+    const next = l.more();
+    d.calls[3].resolve({ ...answer([item(2)]), stamp: "3-bbb" });
+    await next;
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i9", "i1", "i2"]);
+  });
+
   it("holds at most MADE_HELD_MAX items, then asks for no more and says so", async () => {
     const pages = Math.ceil((MADE_HELD_MAX + 1) / MADE_PAGE);
     const all = Array.from({ length: pages * MADE_PAGE }, (_, i) => item(i));
@@ -163,5 +187,29 @@ describe("a change made in the list (item 237q2)", () => {
     l.removed("ws-a", "i2");
     expect(l.state).toMatchObject({ kind: "ready", items: [{ id: "i1", title: "Lunch" }] });
     expect((l.state as Extract<MadeState, { kind: "ready" }>).items).toHaveLength(1);
+  });
+
+  it("reads the list again when a deletion empties the loaded page while older items are still to read", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const first = l.reload();
+    d.calls[0].resolve(answer([item(1)], "i1"));
+    await first;
+    l.removed("ws-a", "i1");
+    expect(d.calls).toHaveLength(2);
+    expect(d.calls[1].after).toBeNull();
+    d.calls[1].resolve(answer([item(2)]));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(l.state).toMatchObject({ kind: "ready", items: [{ id: "i2" }], next: null });
+  });
+
+  it("does not read again when the emptied list has nothing older", async () => {
+    const calls: unknown[] = [];
+    const l = new MadeLoader(async (after) => { calls.push(after); return answer([item(1)]); }, () => {});
+    await l.reload();
+    l.removed("ws-a", "i1");
+    expect(calls).toHaveLength(1);
+    expect(l.state).toMatchObject({ kind: "ready", items: [], next: null });
   });
 });

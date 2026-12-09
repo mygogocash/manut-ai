@@ -103,12 +103,18 @@ page is open, and none (the Mac-wide value) anywhere else, where the terminal pa
 Every edge between regions is a `role="separator"` with `aria-valuenow`, `aria-valuemin` and `aria-valuemax`: a drag moves it, the
 arrow keys move it 16px while it has the focus (64px with Shift), Enter or a double click gives it its default back, and every
 move is held between its minimum and maximum. The pane's edge (`code/PaneEdge.tsx`) and the panel's (`terminal/Panel.tsx`)
-had all of this but the per-project size and, on the panel, the minimum and maximum it announces.
+had all of this but the per-project size and, on the panel, the minimum and maximum it announces. The panel's edge lacked Enter as well until 9 Dec
+(CodeRabbit on #830). On the Code page the panel's edge takes no drag, key or double click (`aria-disabled`) until the lanes'
+projects have been read once in the window, since the project it would write the height under can change when they arrive.
 
 ## Terminals, Tasks and Phone simulators
 
 They were bands stacked below the lanes. Now Terminals, Phone simulators and Plans are tabs of the Code page's tab strip, a
-`role="tablist"` whose arrow keys (and Home and End) move between the tabs and pick, and only the picked tab's body is drawn.
+`role="tablist"` whose arrow keys (and Home and End) move between the tabs and pick, and only the picked tab's body is shown.
+Every other tab's body is drawn only while it is picked, except the Lanes tab's: it stays mounted behind the others, hidden (out
+of sight, the tab order and the reader's tree), because Kit's panel in it owns the project's automatic jobs (Pull on focus, the
+clean-up of merged folders) and the review drafts under its rows, which must go on and must not be lost while another tab is in
+front (`keep` in `DevTabs.tsx`).
 Tasks is a button at the strip's end:
 
 - **Lanes**: Kit's panel (the first visit's cards while they last).

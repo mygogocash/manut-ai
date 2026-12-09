@@ -213,6 +213,16 @@ describe("Run it again", () => {
     expect((await rt.request("jobs.list", {})).jobs.length).toBe(jobsBefore + 1);
   });
 
+  it("in Practice: the same press id on another routine starts its own run", async () => {
+    const rt = await demo();
+    const { shop } = await rt.request("routine.list", {});
+    const one = (await rt.request("routine.create", { shop, name: "Morning summary", action: "brief", trigger: { kind: "daily", at: "08:00" } })).routine;
+    const two = (await rt.request("routine.create", { shop, name: "Evening summary", action: "brief", trigger: { kind: "daily", at: "18:00" } })).routine;
+    const a = await rt.request("routine.run", { shop, routine: one.id, press: "shared" });
+    const b = await rt.request("routine.run", { shop, routine: two.id, press: "shared" });
+    expect(b.run.job).not.toBe(a.run.job);
+  });
+
   it("in Practice: a brief only drafts, and asks nothing", async () => {
     const rt = await demo();
     const { shop } = await rt.request("routine.list", {});

@@ -69,7 +69,13 @@ export function plainAsk(item: ApprovalItem): PlainAsk {
  *  ask's own title, so the phone draws that title as it always has. */
 export function phonePlain(item: ApprovalItem): PlainWords | null {
   const { paths: _paths, ...tool } = item.tool ?? {};
-  return plainWords(item.tool ? { ...item, tool: tool as NonNullable<ApprovalItem["tool"]> } : item);
+  const words = plainWords(item.tool ? { ...item, tool: tool as NonNullable<ApprovalItem["tool"]> } : item);
+  // On the Mac a descriptive title ("Delete old.ts") a command step carries stays under Details. The phone has no Details: its sentence
+  // would replace the title and the file the agent named would vanish from the card, the row and the sheet, so the title stays under
+  // the sentence as a name, unless it is only the shell's generic "Run this command?" (CodeRabbit on #858).
+  const title = item.title.trim();
+  if (words && item.tool?.kind === "command" && words.says.says === "run" && words.files.length === 0 && title && !RUN.test(title) && !TOOL.test(title)) return { ...words, files: [title] };
+  return words;
 }
 
 export function plainWords(item: ApprovalItem): PlainWords | null {

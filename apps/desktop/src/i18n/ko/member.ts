@@ -10,5 +10,6 @@ export const member: Record<keyof typeof en, string> = {
   "member.jobsLoading": "작업을 불러오는 중…",
   "member.jobsNone": "{name}은(는) 아직 작업을 한 적이 없습니다.",
   "member.jobsFailed": "{name}의 작업을 불러오지 못했습니다. 작업이 없다는 뜻은 아닙니다.",
+  "member.jobsOlder": "최근 작업만 불러왔기 때문에 {name}의 오래된 작업이 빠져 있을 수 있습니다. 모든 작업은 '최근 작업'에 있습니다.",
   "member.retry": "다시 시도",
 };

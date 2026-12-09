@@ -7,7 +7,7 @@
 // instead. The answer goes through the shared client's decision route, which settles it through approval-core.
 import { whenText } from "@manut/format";
 import { Button, Pulse, Skeleton, Tag } from "@manut/ui-kit";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Composer } from "../chat/Composer";
 import "./cloud.css";
 import { MemberFace } from "../frame/Face";
@@ -131,6 +131,28 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, ow
 }) {
   const request = approval.record.request;
   const [note, setNote] = useState("");
+  // Focus: when the pass-on form held it at the press and the form is then replaced by its status line (or the card goes), focus
+  // moves to the status line (or the card's container) instead of falling to the page (CodeRabbit on #878; coderabbit-ui).
+  const card = useRef<HTMLElement>(null);
+  const passedLine = useRef<HTMLParagraphElement>(null);
+  const formHadFocus = useRef(false);
+  const passedShown = Boolean(approval.passedOn) || pass === "done" || pass === "already";
+  useLayoutEffect(() => {
+    if (!passedShown || !formHadFocus.current) return;
+    formHadFocus.current = false;
+    passedLine.current?.focus();
+  }, [passedShown]);
+  useLayoutEffect(() => {
+    const host = card.current;
+    return () => {
+      // The card leaves while the form held focus (a reread removed the ask): hand focus to its container, which is made
+      // focusable for the purpose, before the card is taken out.
+      if (!formHadFocus.current || !host?.parentElement) return;
+      const parent = host.parentElement;
+      if (!parent.hasAttribute("tabindex")) parent.setAttribute("tabindex", "-1");
+      parent.focus({ preventScroll: true });
+    };
+  }, []);
   // What the buttons would authorize is always on the card: the sentence when there is one, else the operation and where it
   // goes, as `/app/`'s card says it. A request with neither shows only its tag, and may not be answered blind.
   const detail = detailOf(request);
@@ -138,7 +160,7 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, ow
   const choices = choicesOf(approval);
   const may = mayAnswerHere(role, approval);
   return (
-    <article className="box pf-ask" aria-label={w.waiting} data-ask={request.id} data-testid="cloud-ask">
+    <article ref={card} className="box pf-ask" aria-label={w.waiting} data-ask={request.id} data-testid="cloud-ask">
       <Tag tone="wait">{w.waiting}</Tag>
       {text && <p className="pf-ask-text">{text}</p>}
       {/* The sentence alone does not say what Approve does or to whom: two replies with the same words to two people must not
@@ -175,8 +197,8 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, ow
       ) : (
         <p className="hint">{(choices.length === 0 || !text) && role === "owner" ? w.update : w.waitsForOwner}</p>
       )}
-      {approval.passedOn || pass === "done" || pass === "already" ? (
-        <p className="hint" role="status" data-testid="cloud-ask-passed">
+      {passedShown ? (
+        <p ref={passedLine} tabIndex={-1} className="hint" role="status" data-testid="cloud-ask-passed">
           {approval.passedOn && pass !== "done" ? w.passedOnBefore(approval.passedOn.name, approval.passedOn.note) : w.passedOn(owner)}
         </p>
       ) : passOn && passableHere(role, approval) && !outcome ? (
@@ -185,6 +207,7 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, ow
           data-testid="cloud-ask-pass-on"
           onSubmit={(e) => {
             e.preventDefault();
+            formHadFocus.current = e.currentTarget.contains(document.activeElement);
             if (!passing) passOn(note);
           }}
         >

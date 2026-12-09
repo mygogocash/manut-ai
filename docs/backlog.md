@@ -6,39 +6,41 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 1, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
+In flight 5, ready to build 2, waiting on another item 6, waiting on the owner 24, later 28, parked 4.
 
-## In flight (3)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 206i | `feat/sim-acts-shell` | What 206h left: `sim_list` and `sim_power` decided in the shell behind the switch, each reading the switch at the moment of use and checking in its own handler that the ... | Opus |
+| 206k | `feat/pairing-pending-sweep` | What #919 left of pairing and the relay (`docs/decisions/crph-cr-phone-roads.md`): a pairing cut off between `keep` and `finish` (the app quits, or the keychain refuses ... | Opus |
 | 237q2 | `feat/artifacts-rest` | What 237q (#863) left: the pages and sheets a member made on Connected, which the API must keep first (it keeps none today, `docs/decisions/237q-artifacts-all.md`); and ... | Opus |
+| 237q3 | `feat/made-by-members` | The first member job that makes a page or a sheet (237q2 left it: no job on Connected makes one, `docs/decisions/237q2-artifacts-rest.md`): choose which member makes ... | Opus |
 | 237u2 | `feat/device-signout-ends-signin` | Signing out one of the owner's devices from Settings ends that device's account sign-in too (left by #909, CodeRabbit on #880): today `end-owner-device` and ... | Opus |
 
-## Ready to build (1)
+## Ready to build (2)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
+| 355b | The bypass mark on a lane's row (355, `docs/decisions/355-lane-auto-bypass.md`, 8 Dec): 353 has merged, so draw the mark where Auto, Bypass or Full access is on in ... | Sonnet |
 
-## Waiting on another item (7)
+## Waiting on another item (6)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 206j | What 206i left: a simulator's screen from the phone (opening its view, a tap, closing it) decided in the shell behind the switch, as `sim_list` and `sim_power` are since ... | 206i | Opus |
-| 237q3 | The first member job that makes a page or a sheet (237q2 left it: no job on Connected makes one, `docs/decisions/237q2-artifacts-rest.md`): choose which member makes ... | 237q2 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
 
-## Waiting on the owner (23)
+## Waiting on the owner (24)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -52,6 +54,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
 | 237z | The To review boards no row builds (237d; `docs/decisions/237d-canvas-rest.md`, its first decision): Away, Welcome back, Privacy, Pim's posts calendar, a live page's ... | the owner |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `co.gogocash.gogocode` (team `N66J8AA6TA`, shipping as the ... | the owner |
+| 258c | Whether a scratch folder may be deleted from the disk (`docs/decisions/258-start-sessions.md`, 5 Dec; 258b did not decide it): today Remove from list never touches ... | the owner |
 | 260c | The Codex usage meter on Settings › Accounts (row 260's last piece, `docs/decisions/260b-agent-signin-rest.md`): read Codex's limits in the shell once their shape is ... | 184 to see the shape |
 | 283 | The real checks of Manut AI on more than one machine (items 108a to 108n, all switched off): an hour of the app hidden with the relay steady ... | the owner |
 | 284 | Computer use on a real Mac: the owner's hands-on steps 1 to 18 (`docs/computer-use.md:355-408`), the suggested keys, and which agents get it beyond Claude Code chats ... | the owner |
@@ -66,7 +69,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (23)
+## Later (28)
 
 | Item | What |
 | --- | --- |
@@ -78,11 +81,14 @@ Everything each depends on is done, and nothing waits on the owner.
 | 205e | Showing keys on purpose, only if the owner wants it: an approval that shows one terminal's keys for a time. Size S |
 | 210 | Containers and Linux on the Mac with Colima (the owner, 2 Dec, on OrbStack, which needs a paid licence for a business: "skip it maybe if u need to use docker let's use ... |
 | 218 | The session list in the core (item 207): the records `sessions.ts` keeps (agent, folder, account, mode, model, conversation id, lane, status, the kept flag) held and ... |
+| 218c | What 218b left (`docs/decisions/218b-leftovers.md`): a mock core in `host.mock.ts` with its browser spec (a reload and a restart drawn from the journal), and the ... |
 | 219 | A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the ... |
+| 221b | What 221 left (`docs/decisions/221-window-core.md`, its 4 Dec first-slice row): the second window subscribing to the core for the sessions it shows and folding the ... |
 | 222 | The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers ... |
 | 234c | Checking 234b's holes on a Mac that has the tools: podman, nerdctl, OpenTofu, git-annex, OpenCode 2.3.0 and `help.format=html` were not installed where 234b was built ... |
 | 237g | Customize's third tab, Budget and plan (the canvas's Brain.dc.html and Connections.dc.html top bar; `src/pages/CustomizePage.tsx:530-531`): the shop's plan and its AI ... |
 | 237h | The People board's LINE and sending pieces (`docs/people.md:283-289`): an invite sent for the owner by LINE or email (today the owner sends the link), an invite made for ... |
+| 237o2 | Connected jobs: Try this step again, Skip and Start it again for a job on the Connected runtime (237o, `docs/decisions/237o-job-next-steps.md`): `jobs.next` answers ... |
 | 237ya | The Thai canvas boards (237d, "Canvas fixes", item 25): MainTH and ApprovalsTH redrawn as 237c's Main and Approvals, with item 1 of "Canvas fixes" (item 323's side menu) ... |
 | 239b | "Nothing expires while the team is paused" as the canvas draws it (#384): a request keeps its own expiry today. Holding expiry changes `packages/approval-core`'s rule ... |
 | 244 | Android from the same Tauri code (the owner, 3 Dec: iPhone first; 4 Dec: not a priority yet): Tauri 2's Android target with the same pages and channel, and an ongoing ... |
@@ -91,8 +97,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 289 | The outpost's supervised trial on a real site (`officeExternalWrites`; `docs/browser-control.md`, "Next slices" 1). The owner, 6 Dec: not now, after the pilot ... |
 | 294 | (the owner, 4 Dec 2026: Windows and Android are not a priority yet, so this waits until the owner asks for Windows) A Windows machine, or a Windows runner in CI, for the ... |
 | 324c | Show the folder-permission page (`computer/FolderPermission.tsx`, built in 324b) where a refused folder read is reported: no code path reports one yet, so the work is to ... |
+| 325c | Later steps drawn hollow in the canvas (325b, `docs/decisions/325b-canvas-rest.md`): the renderer shows `Job.plannedSteps` but no runtime reports a job's upcoming steps ... |
 | 326c | The fourth text size, Largest at 125% (#547): decision 326 chose three sizes and made the fourth its own item. Size S |
 | 334 | The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). |
+| 339c | Remove on a chat in More (339b, `docs/decisions/339b-drawer-chat-remove.md`): 339b shipped removal in the mobile drawer only, because More has no chat list. Draw the ... |
 
 ## Parked by the owner (4)
 
@@ -137,4 +145,4 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
 | 300d | ids (`shop_baanmali`, `pilot:baan-mali`), git-host test URLs, the API's and packages' tests, the Rust fixtures (`docs/decisions/300d-samples-leftovers.md`) |
 | 311b | opening a found chat does not scroll to the message that matched (311c) |
-| 331f | the phone's share sheet, which stays in 331d; its row-menu entry is 331g |
+| 331f | the phone's share sheet, which stays in 331d; its row-menu entry is 331k |

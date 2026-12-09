@@ -120,7 +120,7 @@ interface Wait {
   /** Asked by the coding agent Buddy answers through: the agent's own request id, which the answer goes back to. */
   agent?: string;
   /** The member's power the ask is for, and the workspace it was asked in (item 237m): setting that power to Never withdraws it. */
-  power?: { bot: string; id: string; shop: string };
+  power?: { bot: string; id: string; shop: string; /** how many times the power had been set to Never when the ask was made */ gen: number };
 }
 
 /** The power of each member's staged ask (`/approve`, item 237m), as @manut/member-grants names it, so `decide` reads the member's
@@ -172,6 +172,8 @@ const CHOICES: readonly ApprovalChoice[] = ["once", "session", "always", "deny"]
 /** How long the scripted reply's ask waits before it times out: a send's lifetime on the canvas (flows/approvals.md, "When an ask
  *  ends without you": sends 24h). A Change does not lengthen it. */
 export const REPLY_ASK_LIFETIME_MS = 24 * 3600 * 1000;
+/** How long Practice's working job takes over each of its planned steps, before `pace` scales it (item 325c). */
+export const PLANNED_STEP_MS = 6000;
 /** The words a reply ask holds now, from its record's detail. */
 const replyWords = (record: ApprovalRecord): string => {
   const words = (record.request.detail as { words?: unknown } | undefined)?.words;
@@ -298,6 +300,8 @@ export class MockHost {
   private folders = new Map<string, Folder>();
   private threadHistory = new Map<string, Msg[]>();
   private late = new Set<Timer>();
+  /** Moves on at every reset, so a planned-step timer from an earlier staged start knows it is late (item 325c). */
+  private planGen = 0;
   private seq = 0;
   /** Mission Control: the staged jobs and activity log (times counted from the start), and Pause everyone. `stopped`
    *  is the jobs that were running when it began, which stay "paused" until Resume everyone. */
@@ -351,9 +355,13 @@ export class MockHost {
   private replyAsks = new Map<string, ApprovalRecord>();
   /** The reply asks that timed out, by request id: their chat and the words they had last, for Ask again. */
   private timedOut = new Map<string, { key: string; words: string }>();
-  /** Ask again's record, old request id to the new ask's id, written before the new ask is made, so a second Ask again for the same
-   *  old ask gives the same new one and never prepares it twice. */
-  private askedAgain = new Map<string, string>();
+  /** Ask again's record, old request id to the new ask's id and the turn making it, written before the new ask is made, so a second
+   *  Ask again for the same old ask gives the same new one and never prepares it twice. The record holds only while the new ask
+   *  exists (`turnAsks`) or its turn is still on its way to making it: a turn that ends first (a stop, a Pause) leaves an id no card
+   *  carries, which a later Ask again must not return (CodeRabbit on #846). */
+  private askedAgain = new Map<string, { id: string; turn: Turn }>();
+  /** The reply asks that have been made, by request id: what tells an Ask again record that its new ask really exists. */
+  private turnAsks = new Set<string>();
 
   constructor(opts: MockHostOptions = {}) {
     this.now = opts.now ?? (() => Date.now() / 1000);
@@ -383,8 +391,14 @@ export class MockHost {
     this.replyAsks.clear();
     this.timedOut.clear();
     this.askedAgain.clear();
+    this.turnAsks.clear();
     this.removalAsks.clear();
     this.consumedRemovals.clear();
+    // What a person renamed or deleted in Connected is staged state too: a reset brings every item back as seeded, and an ask
+    // opened before it names nothing now.
+    this.madeNames.clear();
+    this.madeGone.clear();
+    this.madeAsks.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
     for (const h of this.late) clearTimeout(h);
     this.late.clear();
@@ -427,8 +441,11 @@ export class MockHost {
         tookSeconds: j.tookSeconds,
         trace: j.trace.map((t) => ({ ...t })),
         ...(j.draft ? { draft: j.draft } : {}),
+        ...(j.planned?.length ? { plannedSteps: [...j.planned] } : {}),
       };
     });
+    this.planGen += 1;
+    for (const j of this.jobs) if (j.plannedSteps?.length) this.armPlanned(j.id, this.planGen);
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
     this.memory = MEMORY_SEED.reduce((state, s) => {
       const at = Math.round((boot - s.ago) * 1000);
@@ -659,6 +676,37 @@ export class MockHost {
     return (!!this.paused || this.pausedAlone.has(bot)) && !!this.bots[bot] && !this.bots[bot].is_default;
   }
 
+  /** Schedules the next planned step of job `id`, for the staged start `gen`. A start that has since been reset (every timer is
+   *  cleared then, and `gen` has moved) does nothing, so a late timer never writes into the new start's jobs. */
+  private armPlanned(id: string, gen: number): void {
+    const h = setTimeout(() => {
+      this.late.delete(h);
+      if (gen !== this.planGen) return;
+      const job = this.jobs.find((j) => j.id === id);
+      // A job that ended or was stopped has no later steps (they never outlive it), and one held by a pause keeps its plan and
+      // waits for the hold to end.
+      if (!job?.plannedSteps?.length) return;
+      if (job.stage !== "working") {
+        if (job.stage === "paused" || this.heldSince(job) !== null) this.armPlanned(id, gen);
+        else delete job.plannedSteps;
+        return;
+      }
+      if (this.heldSince(job) !== null) {
+        this.armPlanned(id, gen);
+        return;
+      }
+      const [next, ...rest] = job.plannedSteps;
+      const running = job.trace.at(-1);
+      if (running?.result === "running") running.result = "pass";
+      job.trace.push({ tool: "practice.step", found: next, ms: 0, costSatang: null, tokens: null, result: "running" });
+      if (rest.length) {
+        job.plannedSteps = rest;
+        this.armPlanned(id, gen);
+      } else delete job.plannedSteps;
+    }, PLANNED_STEP_MS * this.pace);
+    this.late.add(h);
+  }
+
   /** When a job was held, if it was: by Pause everyone, or by its member's own pause. */
   private heldSince(j: Job): number | null {
     if (this.paused?.stopped.includes(j.id)) return this.paused.since;
@@ -696,8 +744,9 @@ export class MockHost {
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. A job
    *  that ended badly lists what Practice can do next for it (item 237o). */
   /** Everything the sample jobs made (item 237q), each with its job's stage and time now: still working with nothing to show is
-   *  `making`; a post or page that went out is `live`; one that went only to the owner or was checked is `done`; anything else
-   *  waits for the owner, `draft`. The chat is the job's member's, with the job beside it. */
+   *  `making`; a post or page that went out is `live`; one that went only to the owner, was checked, or was kept by a job that
+   *  drafted only (Ton's price list, item 237q3, as Connected tags what a job kept) is `done`; anything else waits for the owner,
+   *  `draft`. The chat is the job's member's, with the job beside it. */
   private madeItems(): MadeItem[] {
     const seeds = new Map(JOB_SEED.map((s) => [s.id, s.made ?? []] as const));
     return this.jobs.flatMap((raw) => {
@@ -705,7 +754,7 @@ export class MockHost {
       return (seeds.get(job.id) ?? []).map((m, i): MadeItem => {
         const status: MadeStatus = !m.body
           ? "making"
-          : job.stage === "sent" || job.stage === "checked"
+          : job.stage === "sent" || job.stage === "checked" || job.stage === "drafted"
             ? (m.kind === "post" || m.kind === "page") && job.recipients.length > 0 ? "live" : "done"
             : "draft";
         const id = `${job.id}:${i}`;
@@ -767,6 +816,11 @@ export class MockHost {
   }
 
   private jobView(j: Job): Job {
+    // Planned steps never outlive the job's end: one that has ended is read without them, whatever the store still holds.
+    if (j.plannedSteps && !(["proposed", "approved", "working", "paused"] as JobStage[]).includes(j.stage)) {
+      const { plannedSteps: _gone, ...ended } = j;
+      j = ended;
+    }
     const since = this.heldSince(j);
     if (since === null) {
       // Practice has the road for every job that ended badly, so such a job lists what is left, even when that is nothing.
@@ -830,6 +884,7 @@ export class MockHost {
         tookSeconds: null,
         trace: [],
       };
+      delete run.plannedSteps;
       this.jobs.push(run);
       shown = run.id;
       if (tool) this.askForJob(run, tool, "restart", at);
@@ -1019,10 +1074,12 @@ export class MockHost {
   private runRoutine(id: unknown, press: unknown): { run: RoutineLastRun } {
     const key = this.needText(id, "routine");
     const pressed = this.needText(press, "press");
-    const done = this.runPresses.get(pressed);
-    if (done) return { run: { ...done } };
     const stored = this.routines.find((r) => r.routine.id === key);
     if (!stored) throw new OpError("not_found", "No such routine.");
+    // A press is remembered with its routine, as the API looks it up: the same id sent for another routine is its own press.
+    const memory = `${key}\u0000${pressed}`;
+    const done = this.runPresses.get(memory);
+    if (done) return { run: { ...done } };
     if (!stored.enabled) throw new OpError("routine_paused", t("routines.run.refused", { why: t("routines.run.why.routine_paused") }));
     const { routine } = stored;
     const bot = RUN_MEMBER[routine.action];
@@ -1048,7 +1105,7 @@ export class MockHost {
     else this.moveJob(job, "drafted", at);
     const run: RoutineLastRun = { status: "done", at, reason: null, job: job.id };
     stored.lastRun = run;
-    this.runPresses.set(pressed, run);
+    this.runPresses.set(memory, run);
     if (this.runPresses.size > RUN_PRESSES_MAX) this.runPresses.delete(this.runPresses.keys().next().value!);
     return { run: { ...run } };
   }
@@ -1342,7 +1399,8 @@ export class MockHost {
   private scriptApproval(key: string, shop: string = this.shop, words: string = APPROVAL_SEED.words, request_id: string = this.nextId("approval")): void {
     const turn = this.turns[key];
     const bot = splitKey(key)[0];
-    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop } : undefined;
+    // `gen` is read when the ask is made, in the callback below, so a Never set while it was on its way counts
+    const power = Object.hasOwn(STAGED_ASK_POWER, bot) ? { bot, id: STAGED_ASK_POWER[bot]!, shop, gen: 0 } : undefined;
     this.schedule(key, [
       [100, () => this.ev(key, "status", { text: APPROVAL_SEED.status })],
       [
@@ -1354,6 +1412,7 @@ export class MockHost {
             this.say(key, this.neverLine(power.id));
             return this.endTurn(key, "done");
           }
+          if (power) power.gen = this.powers.revocations(power.shop, power.bot, power.id);
           const opened = openTransition(
             undefined,
             { id: request_id, kind: "message", options: CHOICES.map((c) => ({ id: c, label: c, effect: c === "deny" ? ("decline" as const) : ("approve" as const) })), turnId: turn.id, expiresAt: this.nowMs() + REPLY_ASK_LIFETIME_MS, detail: { words } },
@@ -1361,8 +1420,12 @@ export class MockHost {
           );
           if (!opened.next) return;
           this.replyAsks.set(request_id, opened.next);
+          this.turnAsks.add(request_id);
           this.pending.set(request_id, { key, kind: "approval", ...(power ? { power } : {}) });
-          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], words, revision: 1, ask_again: true });
+          // A thread's or a folder chat's ask is answered, not changed: the store refuses Change and Ask again on a routed chat
+          // (createStore.ts), so the event does not offer them there (CodeRabbit on #846).
+          const changeable = splitKey(key)[1] === undefined;
+          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, revision: 1, ask_again: true } : {}) });
           turn.timers.push(setTimeout(() => this.timeOutReply(key, turn, request_id), REPLY_ASK_LIFETIME_MS));
         },
       ],
@@ -1373,6 +1436,13 @@ export class MockHost {
   private neverNow(p: NonNullable<Wait["power"]>): boolean {
     const d = decide(p.bot, p.id, PRACTICE_SIGN_IN, this.nowMs(), undefined, this.powers.read(p.shop, p.bot));
     return d.answer === "refused" && d.reason === "never";
+  }
+
+  /** Whether a waiting ask has been withdrawn: its power is Never now, or was set to Never after the ask was made, in any window. The
+   *  count has moved then, and setting the power back to Asks first brings new asks, never this one (CodeRabbit on #852; mission.ts says
+   *  a waiting ask cannot be approved after a Never). */
+  private withdrawnNow(p: NonNullable<Wait["power"]>): boolean {
+    return this.neverNow(p) || this.powers.revocations(p.shop, p.bot, p.id) !== p.gen;
   }
 
   /** What a member says when a power it was about to ask for is set to Never. */
@@ -1594,7 +1664,7 @@ export class MockHost {
       if (!wait || wait.key !== key || wait.kind !== "approval") throw new OpError("not_found", `no pending approval ${id}`);
       // Checked again as it is answered (item 237m): a Never set while the ask waited, here or in another window, means a yes does
       // nothing. A no is taken as usual.
-      if (wait.power && p.choice !== "deny" && this.neverNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
+      if (wait.power && p.choice !== "deny" && this.withdrawnNow(wait.power)) throw new OpError("never", this.withdrawNever(id, wait));
       const record = this.replyAsks.get(id);
       if (record) {
         // The reply's ask is decided by approval-core at the revision the answer names. An answer that names none was given to the
@@ -1641,13 +1711,14 @@ export class MockHost {
       this.refusePaused(splitKey(key)[0]);
       const id = this.needText(p.request_id, "request_id");
       const made = this.askedAgain.get(id);
-      if (made) return { request_id: made };
+      if (made && (this.turnAsks.has(made.id) || this.turns[key] === made.turn)) return { request_id: made.id };
+      if (made) this.askedAgain.delete(id);
       const old = this.timedOut.get(id);
       if (!old || old.key !== key) throw new OpError("not_found", `no timed-out ask ${id}`);
       if (this.turns[key]) throw new OpError("busy", `${splitKey(key)[0]} is busy`);
       const request_id = this.nextId("approval");
-      this.askedAgain.set(id, request_id);
       this.beginTurn(key, APPROVAL_SEED.title);
+      this.askedAgain.set(id, { id: request_id, turn: this.turns[key] });
       this.scriptApproval(key, this.shop, old.words, request_id);
       return { request_id };
     },
@@ -2008,6 +2079,7 @@ export class MockHost {
       if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
       const at = this.now();
       job.stage = "cancelled";
+      delete job.plannedSteps;
       job.at = at;
       job.steps.push({ stage: "cancelled", at });
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
