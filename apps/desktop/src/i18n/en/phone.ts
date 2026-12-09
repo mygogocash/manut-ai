@@ -127,6 +127,7 @@ export const phone = {
   "phone.pinned": "Pinned",
   "phone.seeAll": "See all",
   "phone.chats": "Chats",
+  "phone.chatsPartial": "Manut AI's window is closed on this Mac, so only some of its chats show here. The rest come back when you open the window.",
   "phone.pinChat": "Pin",
   "phone.unpinChat": "Unpin",
   "phone.chatActions": "Actions for {title}",

@@ -295,6 +295,10 @@ export type MacView =
       /// link is up; an answer to a request sent before the app left view or came back does not count, and is dropped. A page
       /// that says nothing needs the person must go by this, not by `chats`.
       readonly listed: boolean;
+      /// The Mac's newest list holds only some of its chats (item 222b): it answered from its core while its window was closed or
+      /// reloading, and the chats the core does not record (a kept lane, another agent) come back with the window. A page must
+      /// then say so, and never that nothing needs the person, since one of those may. Absent or false: the list is whole.
+      readonly partial?: boolean;
       readonly open: OpenChat | null;
       /// The chat on screen is no longer on the machine (`no_chat`): its kept copy was dropped and the person is back at the
       /// list, which says so until the next chat is opened.
@@ -913,7 +917,8 @@ export class MacRemote {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
       // A chat nothing of is held yet is drawn from its row, so it follows the list. Out of view nothing keeps the list
       // current, so an answer that comes then is the new list but not yet a confirmed one: the read on coming back is.
-      this.#paired((v) => { const next = { ...v, chats, listed: this.#visible }; return { ...next, open: this.#frontOf(next) }; });
+      const partial = answer.partial === true;
+      this.#paired((v) => { const next = { ...v, chats, listed: this.#visible, partial }; return { ...next, open: this.#frontOf(next) }; });
       this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {

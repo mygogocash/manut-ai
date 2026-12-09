@@ -90,6 +90,8 @@ mod remote_passkey;
 mod remote_pairing;
 mod remote_sim_acts;
 mod remote_reads;
+mod remote_chat_acts;
+mod remote_live;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
