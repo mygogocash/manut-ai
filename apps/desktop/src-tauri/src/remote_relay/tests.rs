@@ -126,10 +126,6 @@ impl Page {
     fn take(&self) -> Vec<Value> {
         std::mem::take(&mut self.events.lock().unwrap())
     }
-
-    fn kinds(&self) -> Vec<String> {
-        self.events.lock().unwrap().iter().map(|e| e["t"].as_str().unwrap().to_owned()).collect()
-    }
 }
 
 fn ready_text(devices: &[&str]) -> String {
@@ -657,9 +653,14 @@ fn over_a_real_socket_the_hello_is_signed_and_a_phone_is_answered_in_the_shell()
         let mut phone = TestPhone::new(DEVICE, 1);
         ws.send(Message::Text(open_text(11, DEVICE).into())).unwrap();
         ws.send(Message::Binary(bin(11, &phone.hello()).into())).unwrap();
+        // The Mac's welcome, within the test's wait: a socket that fails or closes first ends this relay, and the test
+        // hears of it as no answer, rather than leave this thread reading a dead socket.
+        let deadline = Instant::now() + Duration::from_secs(20);
         let welcome = loop {
-            if let Ok(Message::Binary(b)) = ws.read() {
-                break b[4..].to_vec();
+            match ws.read() {
+                Ok(Message::Binary(b)) => break b[4..].to_vec(),
+                Ok(_) if Instant::now() < deadline => {}
+                _ => return,
             }
         };
         ws.send(Message::Binary(bin(11, &phone.finish(&welcome).unwrap()).into())).unwrap();
@@ -682,17 +683,23 @@ fn over_a_real_socket_the_hello_is_signed_and_a_phone_is_answered_in_the_shell()
     *env.origin.lock().unwrap() = Some(origin);
     let link = Arc::new(Mutex::new(Link::new(Mode::Phones)));
     let page = Page::default();
-    link.lock().unwrap().attach(page.sink(), env.sessions());
+    // The page signals the phone's message as it is handed it, so the test waits on that signal.
+    let (heard_tx, heard_rx) = mpsc::channel::<()>();
+    let sink = page.sink();
+    let heard_tx = Mutex::new(heard_tx);
+    link.lock().unwrap().attach(Box::new(move |event| {
+        let taken = sink(event);
+        if event["t"] == "message" {
+            let _ = heard_tx.lock().unwrap().send(());
+        }
+        taken
+    }), env.sessions());
     let stop = Arc::new(AtomicBool::new(false));
     let (l, e, s) = (link.clone(), env.clone(), stop.clone());
     let socket = std::thread::spawn(move || dial_once(&l, &*e, &s));
     assert!(hello.recv_timeout(Duration::from_secs(20)).unwrap().1, "the relay took a hello signed by the relay key");
     // Wait for the phone's message to reach the page, then answer it.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !page.kinds().contains(&"message".to_owned()) {
-        assert!(Instant::now() < deadline, "the page was handed the phone's message");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    heard_rx.recv_timeout(Duration::from_secs(20)).expect("the page was handed the phone's message");
     let events = page.take();
     assert!(!events.iter().any(|e| e["t"] == "frame" || e["t"] == "open"), "the page saw no frame of the session");
     let message = events.iter().find(|e| e["t"] == "message").unwrap();

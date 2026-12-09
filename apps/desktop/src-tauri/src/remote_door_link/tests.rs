@@ -177,11 +177,14 @@ fn binary(ws: &mut Client) -> Vec<u8> {
     }
 }
 
-/// Whether the phone's socket was closed by the Mac within the wait.
+/// Whether the phone's socket was closed by the Mac within the wait: a close frame or the connection ending. A read that
+/// only timed out (the socket is still up, and silent) is not a close, so a test of a close cannot pass on silence.
 fn closed(ws: &mut Client) -> bool {
     loop {
         match ws.read() {
-            Ok(Message::Close(_)) | Err(_) => return true,
+            Ok(Message::Close(_)) => return true,
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return false,
+            Err(_) => return true,
             Ok(Message::Binary(_)) => return false,
             Ok(_) => {}
         }
