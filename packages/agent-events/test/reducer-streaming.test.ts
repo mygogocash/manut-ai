@@ -3,10 +3,12 @@ import {
   type ProviderEvent,
   type ResearchSourceRecord,
   TOOL_OUTPUT_LIMIT,
+  type ToolCall,
   decodeProviderEvent,
   decodeThreadDocument,
   emptyTimeline,
   encodeThreadDocument,
+  isOutcomeUnknown,
   reduceTimeline,
   researchSourceRecord,
   utf8Length,
@@ -264,6 +266,30 @@ describe("out-of-order deltas", () => {
     // A later start cannot take a finished call back to running.
     thread.rehearse({ type: "toolStarted", id: "t", call: command("npm test") });
     expect(thread.call("t")?.status).toBe("completed");
+  });
+
+  it("an update that ends a call cut off shows its outcome as unknown, and a start announced again keeps it ended", () => {
+    const thread = started();
+    thread.rehearse({ type: "toolStarted", id: "t", call: command("Open the orders page") });
+    // Over the wire and through the decoder, as the task's log reaches a reader.
+    thread.rehearse(decodeProviderEvent(overTheWire({ type: "toolUpdated", id: "t", update: { status: "failed", output: "step_expired", cutOff: true } })) as ProviderEvent);
+    expect(thread.call("t")).toMatchObject({ status: "failed", cutOff: true, output: "step_expired" });
+    expect(isOutcomeUnknown(thread.call("t") as ToolCall)).toBe(true);
+    thread.rehearse({ type: "toolStarted", id: "t", call: command("Open the orders page") });
+    expect(thread.call("t")).toMatchObject({ status: "failed", cutOff: true });
+    expect(thread.rowIDs().filter((id) => id === "t")).toHaveLength(1);
+  });
+
+  it("the cut-off mark counts only with a failure: a completed update with it is completed", () => {
+    const thread = started();
+    thread.rehearse({ type: "toolStarted", id: "t", call: command("ls") });
+    thread.rehearse({ type: "toolUpdated", id: "t", update: { status: "completed", cutOff: true } });
+    expect(thread.call("t")?.status).toBe("completed");
+    expect(thread.call("t")?.cutOff).toBeUndefined();
+    const failed = started();
+    failed.rehearse({ type: "toolStarted", id: "t", call: command("ls") });
+    failed.rehearse({ type: "toolUpdated", id: "t", update: { status: "failed" } });
+    expect(failed.call("t")?.cutOff).toBeUndefined();
   });
 
   it("deltas that arrive between turns land on no turn, and nothing throws", () => {
