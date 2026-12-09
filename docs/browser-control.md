@@ -619,13 +619,14 @@ The outpost, the rest (9 Dec 2026; item 275b; `docs/decisions/275b-outpost-rest.
   ends each row once, whoever gets there first: the report that landed (`completed`, or `failed` with the outpost's
   code); a report taken back (`closeRow`: the refusal's code, or the outpost's own failure when it reported one); the
   attempt's end (`attempt_ended`, or `cancelled`), in the same transaction; or, at the close time, the object's alarm
-  (`step_expired` while the attempt runs, `attempt_ended` once it does not). Every end but a landed report's says
-  `failed` with `cutOff: true`, which readers show as unconfirmed, never done: the outpost may have done the step and
+  (`step_expired` while the attempt runs, `attempt_ended` once it does not). Every end but a landed report's, and but a taken-back report the outpost itself
+  reported `failed` (whose code is known), says `failed` with `cutOff: true`, which readers show as unconfirmed, never done: the outpost may have done the step and
   died before it said so. A second end for a row is refused whole (409 `row_ended`), so a report that comes after its
   row's close is taken back as `step_closed` and the step's state and its row agree; a close after a report finds the
   row ended and adds nothing. Nothing here extends a lease or holds a step back. A task keeps at most 100 row records
-  (`MAX_OUTPOST_ROWS`; ended ones go ten minutes after their close time); a batch that would open one more is refused,
-  and the step is handed out all the same. Tests: `browser-steps.test.ts` ("every step's row ends", "an outpost's rows
+  (`MAX_OUTPOST_ROWS`; ended ones go ten minutes after their close time); a batch that would open one more running row
+  is refused, and the step is handed out all the same. Its report then lands the row whole, already ended, which counts
+  against `MAX_OUTPOST_ENDED_HEADROOM` more; past that too it is refused (`too_many_rows`). Tests: `browser-steps.test.ts` ("every step's row ends", "an outpost's rows
   in the task object": both orders of a report and a close, the alarm, the lease, a cancel, the limit plus one) and
   `reducer-streaming.test.ts` in `packages/agent-events` (a cut-off end shows the outcome unknown, and a start again
   keeps it ended).

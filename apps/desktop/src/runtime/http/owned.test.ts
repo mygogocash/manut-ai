@@ -704,14 +704,14 @@ describe("a routine's last run, Run it again, and the owner's words (item 237t)"
     ]);
   });
 
-  it("runs a routine through POST /v1/routines/run with exactly { routineId, press }, and the same press is the same run", async () => {
+  it("runs a routine through POST /v1/routines/run with exactly { routineId, press, pressedAt }, and the same press is the same run", async () => {
     const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
     const before = writes(api).length;
-    const first = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" });
-    expect(writes(api).slice(before)).toEqual([["POST", "/v1/routines/run", OWNER_A, { routineId: "rt-0001-brief", press: "press-1" }]]);
+    const first = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1", pressedAt: NOW });
+    expect(writes(api).slice(before)).toEqual([["POST", "/v1/routines/run", OWNER_A, { routineId: "rt-0001-brief", press: "press-1", pressedAt: NOW }]]);
     expect(first.run).toEqual({ status: "done", at: NOW / 1000, reason: null, job: "task-run-1" });
     expect((await req("routine.list", {})).routines[0].lastRun).toEqual(first.run);
-    expect(await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" })).toEqual(first);
+    expect(await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1", pressedAt: NOW })).toEqual(first);
   });
 
   it("keeps a newer latest run when a press answers an older run", async () => {
@@ -720,29 +720,48 @@ describe("a routine's last run, Run it again, and the owner's words (item 237t)"
     const newerAt = new Date(NOW + 600_000).toISOString();
     const newer = { ...ran, status: "done", reason: undefined, instant: newerAt, at: newerAt, taskId: "task-newer" };
     const { req } = await opened({ routines: [routineJson({ lastRun: newer })], schedules: [] });
-    const answered = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" });
+    const answered = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1", pressedAt: NOW });
     expect(answered.run.job).toBe("task-run-1");
     expect((await req("routine.list", {})).routines[0].lastRun).toMatchObject({ job: "task-newer" });
   });
 
   it("starts a run for each routine when two are pressed with the same press id", async () => {
     const { req } = await opened({ routines: [routineJson(), routineJson({ id: "rt-0002-post", name: "Weekly post", member: "pim" })], schedules: [] });
-    const a = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "same" });
-    const b = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0002-post", press: "same" });
+    const a = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "same", pressedAt: NOW });
+    const b = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0002-post", press: "same", pressedAt: NOW });
     expect(b.run.job).not.toBe(a.run.job);
   });
 
   it("says a refusal of Run it again in words, and refuses a routine the read does not list, or a helper's, with nothing sent", async () => {
     const { api, req } = await opened({ routines: [routineJson({ paused: true })], schedules: [] });
-    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p1" }))).toEqual({ code: "routine_paused", message: "Not started: the routine is off." });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p1", pressedAt: NOW }))).toEqual({ code: "routine_paused", message: "Not started: the routine is off." });
     api.on("POST", "/v1/routines/run", { status: 409, json: { error: "running" } });
-    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p2" }))).toEqual({ code: "running", message: t("routines.run.running") });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p2", pressedAt: NOW }))).toEqual({ code: "running", message: t("routines.run.running") });
     const before = writes(api).length;
-    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-9999-none", press: "p3" }))).toMatchObject({ code: "not_found" });
-    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "not a press" }))).toMatchObject({ code: "bad_request" });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-9999-none", press: "p3", pressedAt: NOW }))).toMatchObject({ code: "not_found" });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "not a press", pressedAt: NOW }))).toMatchObject({ code: "bad_request" });
     await req("shops.switch", { shop: SHOP_B.id });
-    expect(await refusal(req("routine.run", { shop: SHOP_B.id, routine: "rt-0001-brief", press: "p4" }))).toMatchObject({ code: "owner_only" });
+    expect(await refusal(req("routine.run", { shop: SHOP_B.id, routine: "rt-0001-brief", press: "p4", pressedAt: NOW }))).toMatchObject({ code: "owner_only" });
     expect(writes(api).slice(before)).toEqual([]);
+  });
+
+  it("says each refusal of a press in words, and sends a press with no time nowhere (crpress)", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    const before = writes(api).length;
+    for (const pressedAt of [undefined, 0, -1, 1.5, "1"]) {
+      expect([pressedAt, await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p0", pressedAt } as never))])
+        .toEqual([pressedAt, expect.objectContaining({ code: "bad_request" })]);
+    }
+    expect(writes(api).slice(before)).toEqual([]);
+    const words: [string, string][] = [["already_pressed", t("routines.run.alreadyPressed")], ["press_expired", t("routines.run.expired")],
+      ["press_clock", t("routines.run.clock")]];
+    for (const [error, message] of words) {
+      api.on("POST", "/v1/routines/run", { status: 409, json: { error } });
+      expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: `p-${error}`, pressedAt: NOW }))).toEqual({ code: error, message });
+    }
+    api.on("POST", "/v1/routines/run", { status: 429, json: { error: "too_many_presses" } });
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p-many", pressedAt: NOW })))
+      .toMatchObject({ message: t("routines.run.tooMany") });
   });
 
   it("answers the owner's words with the honest needs-a-model line, never a card, and sends nothing", async () => {
@@ -813,7 +832,7 @@ describe("reading an owned shop's work", () => {
     const before = writes(api).length;
     expect(await refusal(req("team.pause", {}))).toEqual({ code: "offline", message: t("rt.offline") });
     // and so does Run it again: a press from a saved read would start a run the owner never saw the live state of
-    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-offline" })))
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-offline", pressedAt: NOW })))
       .toEqual({ code: "offline", message: t("rt.offline") });
     expect(writes(api).slice(before)).toEqual([]);
   });

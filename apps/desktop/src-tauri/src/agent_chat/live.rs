@@ -105,6 +105,9 @@ pub struct ChatSessions {
     /// Which of those chats are mid-turn, and the keep-awake edges that follow (item 216b, `session_core/turns.rs`): seen as the
     /// asks are, before any page, so the Mac stays awake through a turn whether or not a page is open.
     pub(super) turns: Arc<crate::session_core::turns::Turns>,
+    /// What a lane's own window sent through the core, by its command id (item 221d, [`ChatSessions::lane_send`]): recorded before the
+    /// message goes, so the same id never sends twice.
+    lane_commands: Mutex<crate::session_core::lane_commands::LaneCommands>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -652,6 +655,60 @@ impl ChatSessions {
         }
         let mine = crate::session_core::agent_asks::Answer { by: crate::session_core::agent_asks::LOCAL_OWNER.into(), ..a.clone() };
         self.answer(id, &mine)
+    }
+
+    /// A message from a lane's own window (item 221d, `core_lane_send`) to SESSIONS row `session`'s running chat, through the one
+    /// path main's messages take, [`ChatSessions::input`], which journals it under `command_id` once the chat took it. The id is
+    /// recorded before anything is sent ([`crate::session_core::lane_commands`]): the same id again is answered with the first
+    /// call's receipt and sends nothing. While a turn runs it is refused `busy`, since only main's page holds a message for the turn's
+    /// end; and `shows` is read right before the send (rule 4), so a window given back meanwhile sends nothing (`not_shown`). The
+    /// message is the words alone: no picture, mode, model or effort can come this way, so a mode that skips every ask (item 355) is
+    /// still taken only from main.
+    pub fn lane_send(&self, session: &str, command_id: &str, text: &str, shows: &dyn Fn() -> bool) -> crate::session_core::lane_commands::LaneReceipt {
+        use crate::session_core::lane_commands::{Begun, LaneCommands, LaneReceipt};
+        if LaneCommands::invalid(command_id, text) {
+            return LaneReceipt::refused("invalid");
+        }
+        if let Begun::Seen(r) = self.lane_commands.lock().unwrap().begin(session, command_id) {
+            return r;
+        }
+        let receipt = self.lane_send_now(session, command_id, text, shows);
+        self.lane_commands.lock().unwrap().finish(session, command_id, receipt.clone());
+        receipt
+    }
+
+    fn lane_send_now(&self, session: &str, command_id: &str, text: &str, shows: &dyn Fn() -> bool) -> crate::session_core::lane_commands::LaneReceipt {
+        use crate::session_core::lane_commands::LaneReceipt;
+        let Some(id) = self.lane_chat(session) else { return LaneReceipt::refused("gone") };
+        if self.turns.is_busy(id) {
+            return LaneReceipt::refused("busy");
+        }
+        if !shows() {
+            return LaneReceipt::refused("not_shown");
+        }
+        match self.input(id, Input::Send { text: text.to_string(), images: vec![], id: command_id.to_string() }) {
+            Ok(()) => LaneReceipt::Sent,
+            // the chat refused it before its agent read it (a write that failed is one the agent never got): nothing was sent
+            Err(_) => LaneReceipt::refused("not_taken"),
+        }
+    }
+
+    /// Stop the turn SESSIONS row `session`'s running chat is in, from a lane's own window (item 221d, `core_lane_stop`), through the
+    /// path main's Stop takes, [`ChatSessions::input`] with `Interrupt`. With no turn running it does nothing and says so
+    /// (`not_running`), so a second press, or one after the turn ended by itself, stops nothing; `shows` is read right before (rule 4).
+    pub fn lane_stop(&self, session: &str, shows: &dyn Fn() -> bool) -> crate::session_core::lane_commands::LaneReceipt {
+        use crate::session_core::lane_commands::LaneReceipt;
+        let Some(id) = self.lane_chat(session) else { return LaneReceipt::refused("gone") };
+        if !self.turns.is_busy(id) {
+            return LaneReceipt::refused("not_running");
+        }
+        if !shows() {
+            return LaneReceipt::refused("not_shown");
+        }
+        match self.input(id, Input::Interrupt) {
+            Ok(()) => LaneReceipt::Stopped,
+            Err(_) => LaneReceipt::refused("not_taken"),
+        }
     }
 
     /// A page that loaded takes up chat `id`, which was started for its SESSIONS id `session`: `out` becomes its channel, after the
@@ -1557,7 +1614,14 @@ impl ChatSessions {
             Some(answer) => Input::Clarify { request_id: a.request_id.clone(), answer: answer.clone() },
             None => Input::Approve { request_id: a.request_id.clone(), choice: a.option.clone() },
         };
-        let (receipt, replayed) = self.asks.answer_once(id, a, || self.deliver_input(id, input));
+        // The decision joins the chat's journal (item 221d) once it is made and before the answer goes, so a lane's own window
+        // reading the core while main's page is away draws the card settled, whoever decided (main, a phone, the window itself).
+        // Only the ask and the option are kept: who decided and a question's own words are not, since the window needs neither to
+        // know the ask is over.
+        let (receipt, replayed) = self.asks.answer_once(id, a, |generation| {
+            self.journal_decided(id, &a.request_id, generation, &a.option);
+            self.deliver_input(id, input)
+        });
         // Only the press that failed announces it: a retry gets the saved receipt and nothing more, since an adapter that reused
         // the request id would otherwise have its new ask withdrawn by the old one's event.
         if let (Receipt::Undelivered { .. }, false) = (&receipt, replayed) {
@@ -1567,6 +1631,15 @@ impl ChatSessions {
             deliver(&sink, vec![ev("prompt.expired", undelivered_expiry(&a.request_id, a.ask_gen))]);
         }
         Ok(receipt)
+    }
+
+    /// Journal that the core decided chat `id`'s ask `request_id` of generation `ask_gen` with `option` (item 221d). Nothing for a chat
+    /// with no journal. Through the chat's journal gate, so it is kept in order with the agent's events and never after a close.
+    fn journal_decided(&self, id: u32, request_id: &str, ask_gen: u64, option: &str) {
+        let page = self.journaled.lock().unwrap().get(&id).map(|(_, page)| page.clone());
+        if let Some(page) = page {
+            page.journal_gate().record(json!({"event": "ask.decided", "request_id": request_id, "ask_gen": ask_gen, "option": option}));
+        }
     }
 
     /// What `input` hands the chat's adapter and writes to its agent, an answer the core decided included.

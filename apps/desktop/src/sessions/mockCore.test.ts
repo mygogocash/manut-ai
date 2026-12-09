@@ -495,3 +495,16 @@ describe("what the person sent", () => {
     expect(w.page().adopt(id, "s1", () => undefined).map((e) => e.event)).toEqual(["session.kept", "session.live"]);
   });
 });
+
+describe("an ask decided (item 221d)", () => {
+  it("joins the journal once, naming the ask's generation, and an ask with no record adds nothing", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const asked = a.record(id, { event: "approval.request", request_id: "r1" });
+    a.decided(id, "r1", "deny");
+    a.decided(id, "r9", "deny");
+    const lines = a.journalRead("s1").entries.map((e) => e.event).filter((e) => e.event === "ask.decided");
+    expect(lines).toEqual([{ event: "ask.decided", request_id: "r1", ask_gen: asked.ask_gen, option: "deny" }]);
+  });
+});

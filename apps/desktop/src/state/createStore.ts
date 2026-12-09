@@ -248,7 +248,7 @@ export interface Actions {
   /** the owner's words read as a routine to confirm; nothing is kept (item 237t) */
   routinePropose(shop: string | null, words: string): Promise<{ proposal: RoutineProposal }>;
   /** Run it again: one run per press (item 237t) */
-  routineRun(shop: string | null, routine: string, press: string): Promise<{ run: RoutineLastRun }>;
+  routineRun(shop: string | null, routine: string, press: string, pressedAt: number): Promise<{ run: RoutineLastRun }>;
   /** The owner's Not now on the night replies offered for a routine (item 237p): grants nothing. */
   routineDeclineOffer(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
@@ -1746,7 +1746,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     routinePropose: (shop, words) => bridge.request("routine.propose", { shop, words }),
-    routineRun: (shop, routine, press) => bridge.request("routine.run", { shop, routine, press }),
+    routineRun: (shop, routine, press, pressedAt) => bridge.request("routine.run", { shop, routine, press, pressedAt }),
     routineDeclineOffer: (shop, routine) => bridge.request("routine.declineOffer", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     madeList: (after) => bridge.request("made.list", after ? { after } : {}),

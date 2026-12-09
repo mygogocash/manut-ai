@@ -56,6 +56,8 @@ pub(crate) struct FakeCore {
     pub newest: Mutex<HashMap<String, u64>>,
     /// Run inside each journal read, so a test can change the world while a read is under way.
     pub on_read: Mutex<Option<OnRead>>,
+    /// Run once, after the next read of the chats' list, so a test can change the world between a tick's rows and its sends.
+    pub on_chats: Mutex<Option<OnRead>>,
     /// Each journal read waits here when armed, and says it began.
     pub hold: Mutex<Option<(mpsc::Sender<()>, Arc<Mutex<mpsc::Receiver<()>>>)>>,
     /// The core's real asks: a chat with an id is answered through them, under approval-core's rules.
@@ -83,12 +85,18 @@ impl Core for FakeCore {
     }
     fn chats(&self) -> Vec<CoreChat> {
         // A chat with an id holds the asks the real core holds open for it.
-        self.chats.lock().unwrap().iter().cloned().map(|mut c| {
+        let chats = self.chats.lock().unwrap().iter().cloned().map(|mut c| {
             if c.id != 0 {
                 c.open_asks = self.asks.open_asks(c.id);
             }
             c
-        }).collect()
+        }).collect();
+        // Taken before it runs, so a hook that reads the chats again does not wait on itself.
+        let hook = self.on_chats.lock().unwrap().take();
+        if let Some(f) = hook {
+            f();
+        }
+        chats
     }
     fn newest_at(&self, session: &str) -> Option<u64> {
         self.newest.lock().unwrap().get(session).copied()
@@ -115,7 +123,7 @@ impl Core for FakeCore {
     }
     fn answer(&self, chat: u32, answer: &crate::session_core::agent_asks::Answer) -> Result<crate::session_core::agent_asks::Receipt, String> {
         self.answer_hold.pass();
-        let (receipt, _) = self.asks.answer_once(chat, answer, || {
+        let (receipt, _) = self.asks.answer_once(chat, answer, |_| {
             self.delivered.lock().unwrap().push((answer.request_id.clone(), answer.option.clone()));
             Ok(())
         });
@@ -275,8 +283,10 @@ fn a_session() -> Vec<Entry> {
         entry(12, 4_000, json!({"event": "user.message", "id": "u4", "text": "Oops"})),
         entry(13, 4_100, json!({"event": "rewound", "id": "u4"})),
         entry(14, 5_000, json!({"event": "user.message", "id": "u5", "text": "Ask the helpers"})),
-        entry(15, 5_100, json!({"event": "turn.start", "helpers": true})),
-        entry(16, 5_200, json!({"event": "message", "id": "m9", "text": "```helper\nsecret plan\n```"})),
+        // As the core journals it: the page adds the turn's `helpers` mark after (sessions.ts `leads.before`), so only the
+        // block in the answer tells.
+        entry(15, 5_100, json!({"event": "turn.start"})),
+        entry(16, 5_200, json!({"event": "message", "id": "m9", "text": "Starting two.\n```manut-helpers\n{\"helpers\": []}\n```"})),
         entry(17, 5_300, json!({"event": "turn.end"})),
         entry(18, 6_000, json!({"event": "user.message", "id": "u6", "text": "Later"})),
         entry(19, 6_010, json!({"event": "message.queued", "id": "u6"})),
@@ -534,4 +544,36 @@ pub(crate) fn road_reads(device_id: &str) -> Arc<Reads> {
 pub(crate) fn road_reply() -> (Arc<dyn Reply>, mpsc::Receiver<Value>) {
     let (r, rx) = reply();
     (r, rx)
+}
+
+/// Every block of the app's own is told by its fence, whatever its turn's marks: each word, a backtick or a tilde fence, a
+/// longer fence, an inline block, the JSON on the opening line, and a later update of a hidden answer. An answer that only
+/// says a word, or shows ordinary code, stays.
+#[test]
+fn an_answer_opening_a_block_of_the_apps_own_is_left_out_without_its_turns_mark() {
+    for word in super::APP_BLOCK_WORDS {
+        for said in [format!("```{word}\n{{}}\n```"), format!("~~~{word}\n{{}}\n~~~"), format!("Here.\n  ````{word} {{\"a\": 1}}\n````"), format!("```{word} {{}}```"), format!("> ```{word}\n> {{}}")] {
+            assert!(super::holds_app_block(&said), "{said}");
+        }
+    }
+    for said in ["The helpers are done.", "```rust\nfn helpers() {}\n```", "``helpers``", "```helpersx\n```", "```manut-sharer\n```"] {
+        assert!(!super::holds_app_block(said), "{said}");
+    }
+    let (core, reads) = setup();
+    chat(
+        &core,
+        "s1",
+        "Build",
+        vec![
+            entry(1, 1_000, json!({"event": "user.message", "id": "u1", "text": "Share it"})),
+            entry(2, 1_100, json!({"event": "turn.start"})),
+            entry(3, 1_200, json!({"event": "message", "id": "m1", "text": "Sharing.\n```manut-share\n{}"})),
+            entry(4, 1_300, json!({"event": "message", "id": "m1", "text": "Sharing."})),
+            entry(5, 1_400, json!({"event": "message", "id": "m2", "text": "Done."})),
+            entry(6, 1_500, json!({"event": "turn.end"})),
+        ],
+    );
+    let answer = ask(&reads, json!({"t": "open", "id": 1, "chat": "agent:s1"}));
+    let said: Vec<&str> = answer["view"]["messages"].as_array().unwrap().iter().map(|m| m["text"].as_str().unwrap()).collect();
+    assert_eq!(said, vec!["Share it", "Done."]);
 }

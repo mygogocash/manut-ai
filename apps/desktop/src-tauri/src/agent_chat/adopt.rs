@@ -109,6 +109,11 @@ impl JournalGate {
         }
     }
 
+    /// Journal an event of the core's own about the chat (item 221d: an ask it decided), in order with the agent's.
+    pub(crate) fn record(&self, event: Value) {
+        self.keep(event);
+    }
+
     /// An input is about to be sent. Waits while another input of the chat is being sent, which holds nothing the waiter needs,
     /// so two inputs from two surfaces journal in the order they were sent.
     pub(crate) fn hold(self: &Arc<Self>) -> Holding {
@@ -1696,5 +1701,76 @@ mod tests {
         sink(ChatOut::Event(again));
         sink(line("second"));
         assert_eq!(j.read("s8", None, READ_MAX).unwrap().entries.len(), 2);
+    }
+
+    /// Item 221d: a lane's own window sends and stops through the one input path. A send is bound to the lane the window still shows,
+    /// refused while a turn runs, and sends once for one command id however often it is sent; a Stop with no turn running stops
+    /// nothing and says so; and an ask the core decided, from any surface, leaves one `ask.decided` line in the journal naming that
+    /// exact ask, before what the agent said after the answer.
+    #[cfg(unix)]
+    #[test]
+    fn a_lane_windows_send_and_stop_go_once_through_the_input_path_and_a_decision_is_journalled() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::session_core::agent_asks::{Answer, Receipt};
+        use crate::session_core::journal::READ_MAX;
+        use crate::session_core::lane_commands::LaneReceipt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let base = std::env::temp_dir().join(format!("manut-lane-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s23");
+        let note = || std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default();
+        let count = |what: &str| note().lines().filter(|l| l.contains(what)).count();
+        let shown = AtomicBool::new(true);
+        let shows = || shown.load(Ordering::SeqCst);
+        let refused = |code: &str| LaneReceipt::refused(code);
+        let kinds = || j.read("s23", None, READ_MAX).unwrap().entries.into_iter().map(|e| e.event).collect::<Vec<Value>>();
+
+        assert_eq!(c.lane_stop("s23", &shows), refused("not_running"), "no turn, nothing to stop");
+        assert_eq!(c.lane_send("s23", "", "hello", &shows), refused("invalid"));
+        assert_eq!(c.lane_send("s23", "w-0", " \n", &shows), refused("invalid"));
+        assert_eq!(c.lane_send("s24", "w-0", "hello", &shows), refused("gone"), "no chat of another row");
+        shown.store(false, Ordering::SeqCst);
+        assert_eq!(c.lane_send("s23", "w-1", "write note.txt", &shows), refused("not_shown"));
+        assert_eq!(c.lane_send("s23", "w-1", "write note.txt", &shows), refused("not_shown"), "the same id, the same receipt");
+        shown.store(true, Ordering::SeqCst);
+        assert_eq!(count("took message"), 0, "nothing refused reached the agent");
+
+        // the window's message, sent twice under one id: one message reaches the agent and the journal
+        assert_eq!(c.lane_send("s23", "w-2", "write note.txt", &shows), LaneReceipt::Sent);
+        assert_eq!(c.lane_send("s23", "w-2", "write note.txt", &shows), LaneReceipt::Sent);
+        assert!(wait_for(|| count("sent standin-ask-") == 1, 10));
+        assert_eq!(count("took message"), 1);
+        assert_eq!(kinds().iter().filter(|e| s(e, "event") == "user.message" && s(e, "id") == "w-2").count(), 1);
+
+        // a turn runs: a new message is refused, not held, and Stop stops it once
+        assert_eq!(c.lane_send("s23", "w-3", "and another", &shows), refused("busy"));
+        shown.store(false, Ordering::SeqCst);
+        assert_eq!(c.lane_stop("s23", &shows), refused("not_shown"));
+        shown.store(true, Ordering::SeqCst);
+        assert_eq!(c.lane_stop("s23", &shows), LaneReceipt::Stopped);
+        assert!(wait_for(|| count("stopped while waiting") == 1, 10));
+        assert!(wait_for(|| !c.turns.is_busy(id), 10));
+        assert_eq!(c.lane_stop("s23", &shows), refused("not_running"), "a turn already stopped is not stopped again");
+        assert_eq!(count("took message"), 1, "the busy send never reached the agent");
+
+        // a second turn, and its ask decided on main's card: the journal says so once, for that ask's generation
+        assert_eq!(c.lane_send("s23", "w-4", "write note.txt", &shows), LaneReceipt::Sent);
+        assert!(wait_for(|| count("sent standin-ask-") == 2, 10));
+        let ask = kinds().into_iter().filter(|e| s(e, "event") == "approval.request").next_back().unwrap();
+        let (rid, generation) = (s(&ask, "request_id"), ask["ask_gen"].as_u64().unwrap());
+        let press = Answer { command_id: "card-1".into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen: Some(generation), by: "phone:dev-7".into() };
+        assert_eq!(c.answer(id, &press).unwrap(), Receipt::Accepted);
+        assert_eq!(c.answer(id, &press).unwrap(), Receipt::Accepted, "the same press again decides nothing more");
+        assert!(wait_for(|| kinds().iter().filter(|e| s(e, "event") == "turn.end").count() == 2, 10));
+        let all = kinds();
+        let decided: Vec<&Value> = all.iter().filter(|e| s(e, "event") == "ask.decided").collect();
+        assert_eq!(decided.len(), 1, "{all:?}");
+        assert_eq!(*decided[0], json!({"event": "ask.decided", "request_id": rid, "ask_gen": generation, "option": "once"}), "no one's name and no words");
+        let at = |pred: &dyn Fn(&Value) -> bool| all.iter().rposition(pred).unwrap();
+        assert!(at(&|e| s(e, "event") == "ask.decided") < at(&|e| s(e, "event") == "turn.end"), "decided before the turn the answer let go on ended");
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

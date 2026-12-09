@@ -1298,8 +1298,10 @@ impl Windows {
 /// What a second window may ask of the session core. Item 221b: the journal's greeting and a subscription to the one session it shows,
 /// which `core_subscribe` narrows by `Windows::shown_lane`. Item 221c: the older pages of that session's journal (`journal_read`, refused
 /// for any other session) and an answer to one of its asks (`core_lane_answer`), which checks the lane and its display before and
-/// right before the answer, and goes through the core's one answer path. Nothing else of the core: no other write, send or act.
-pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer"];
+/// right before the answer, and goes through the core's one answer path. Item 221d: a message to that lane and a Stop of its turn
+/// (`core_lane_send`, `core_lane_stop`), each checked as the answer is and going through the one input path main's take. Nothing else of the
+/// core: no other write, send or act, and no mode, model or picture.
+pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"];
 // Adding any application command elsewhere never adds secondary authority.
 pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_bootstrap",
@@ -1668,6 +1670,7 @@ mod tests {
         assert_eq!(w.shown_lane("outpost"), None);
         assert!(w.allows(SECONDARY, "core_subscribe") && w.allows(SECONDARY, "core_hello"));
         assert!(w.allows(SECONDARY, "journal_read") && w.allows(SECONDARY, "core_lane_answer"));
+        assert!(w.allows(SECONDARY, "core_lane_send") && w.allows(SECONDARY, "core_lane_stop"));
         // main's answer path, which names any chat, and every other of the core's commands stay main's
         for other in ["core_answer", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune"] {
             assert!(!w.allows(SECONDARY, other), "{other}");

@@ -59,7 +59,7 @@ import { usableFacts } from "./memory";
 import { operatorIdentity } from "./pilot";
 import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
-import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
+import { effectiveActionState, type ActionProposalJSON, type AttemptJSON, type DraftJSON, type TaskDocJSON, type TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
@@ -828,11 +828,12 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
   const last = claimOrder(exported.events ?? [], exported.attempts ?? []).ordered.at(-1);
   if (!last) return null;
   const { fence: _fence, ...newest } = last;
-  return { entry, job, day, newest, actions: (exported.actions ?? []).map((action) => action.state) };
+  return { entry, job, day, newest, actions: (exported.actions ?? []).map((action) => effectiveActionState(action, nowMs)) };
 }
 
 /// A task's attempts in the order they were claimed, with each claim's place and time. The task keeps them by random id, and
-/// its log noted each claim; an attempt whose claim the log no longer holds goes last, by its deadline.
+/// its log noted each claim; an attempt whose claim the log no longer holds goes first, by its deadline: the log drops its oldest entries first, so a
+/// claim it lacks is older than any it keeps.
 function claimOrder(events: readonly TaskEventJSON[], attempts: readonly AttemptJSON[]):
   { claims: Map<string, { seq: number; at: string }>; ordered: AttemptJSON[] } {
   const claims = new Map<string, { seq: number; at: string }>();
@@ -840,7 +841,7 @@ function claimOrder(events: readonly TaskEventJSON[], attempts: readonly Attempt
     const claimed = /^attempt:claim:(.+)$/.exec(event.via ?? "")?.[1];
     if (claimed) claims.set(claimed, { seq: event.seq, at: event.at });
   }
-  const claimedAt = (attempt: AttemptJSON) => claims.get(attempt.id)?.seq ?? Number.MAX_SAFE_INTEGER;
+  const claimedAt = (attempt: AttemptJSON) => claims.get(attempt.id)?.seq ?? -1;
   return { claims, ordered: [...attempts].sort((a, b) => claimedAt(a) - claimedAt(b) || a.deadline - b.deadline) };
 }
 

@@ -192,7 +192,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
-    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false, older: "none" as const, asks: new Set<string>(), answers: { answering: [], notes: {} } }), subscribe: () => () => {}, answer: async () => "unavailable" as const, stop: vi.fn() };
+    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false, older: "none" as const, asks: new Set<string>(), answers: { answering: [], notes: {} } }), subscribe: () => () => {}, answer: async () => "unavailable" as const, send: async () => "unavailable" as const, stopTurn: async () => "unavailable" as const, stop: vi.fn() };
     const stop = mountSecondary(
       root as unknown as HTMLElement,
       {
@@ -473,6 +473,8 @@ describe("what a window's entry can reach", () => {
       "windows/terminalWords.ts",
       "windows/types.ts",
       "windows/viewClient.ts",
+      // since item 221d the words typed in the window that main has not taken, kept in local storage and nothing else
+      "windows/windowDraft.ts",
     ]);
     expect(packages).toEqual([
       "@manut/mask-secrets",

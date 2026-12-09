@@ -212,8 +212,15 @@ fold's, then main's asks the fold does not hold. Since item 221c the fold holds 
 `core_lane_answer` names the session, the display the window was shown it under and the ask's generation, the shell checks the first
 two against its registry before and right before the answer, requires the third, records the person at this Mac as who decided, and
 goes through `ChatSessions::answer`, the one answer path main's `core_answer` takes. An ask decided elsewhere first is refused there
-and the card says "Answered elsewhere"; a press while one is going is no second press. Every other card still goes through main and
-waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
+and the card says "Answered elsewhere"; a press while one is going is no second press. Since item 221d an ask the core decided from any
+surface (main's card, a phone) reads settled in the window once the core's `ask.decided` line comes, which `ChatSessions::answer` journals
+before the answer goes; and while main is not answering, the window's Send and Stop go through the core too (`core_lane_send`,
+`core_lane_stop`, checked as the answer is, and going through `ChatSessions::input`, the path main's `chat_input` takes). A send carries a
+command id the core records before it sends, so the same id sends once; it is refused while a turn runs (only main's page holds a message
+for the turn's end), and a lost answer is said as "could not confirm" and never sent again by itself. A Stop with no turn running does
+nothing and says so. The words main has not taken are kept in local storage under the scope and the lane (`windows/windowDraft.ts`, at
+most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes
+through main and waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
 messages show only in main, or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
 `windows/owner.ts` (`bindOwnerLane`, which the display of 163g, `windows/display.ts`, calls with the registration that 163f's

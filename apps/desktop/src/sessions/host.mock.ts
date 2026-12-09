@@ -1197,6 +1197,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const journal = () => {
       if ((input.kind === "send" || input.kind === "steer") && input.id) this.core?.userMessage(id, input.text, input.id);
     };
+    // an answer is decided in the core, which journals the decision before the agent hears it, and keeps it decided even when the
+    // delivery then fails (item 221d)
+    if (input.kind === "approve") this.core?.decided(id, input.request_id, input.choice);
+    if (input.kind === "clarify") this.core?.decided(id, input.request_id, "answer");
     c.input(input, journal);
   }
   async chatClose(id: number) {

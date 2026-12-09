@@ -188,6 +188,17 @@ impl Streams {
         true
     }
 
+    /// Hands `event` to an attached page, and nothing else: false when none is attached or it cannot be reached, which lets
+    /// go of it as `emit` does. Nothing is queued.
+    fn offer_page(&mut self, event: &Value) -> bool {
+        let Some(page) = &self.page else { return false };
+        if page(event) {
+            return true;
+        }
+        self.page = None;
+        false
+    }
+
     /// Tells an attached page `event` and nothing else: a page that attaches later is handed what is true then instead.
     pub fn tell_attached(&mut self, event: &Value) {
         if let Some(page) = &self.page {
@@ -379,18 +390,24 @@ impl Streams {
                         if let Some(hook) = &self.acts {
                             // A chat request while no page is attached (a read, or since item 222b an Allow, a reply or a
                             // Stop) is the core's to answer (item 222), rather than wait in the reload queue past the
-                            // phone's deadline. With a page attached the page answers it, as before.
-                            if self.page.is_none() {
-                                if let Some(reads) = hook.reads.as_ref().filter(|r| r.ready()) {
-                                    if let Some(request) = crate::remote_reads::claim(&message) {
-                                        let reply = (hook.reply)(stream, id);
-                                        if let Some(answer) = reads.take(&proved, id, &request, reply) {
-                                            let _ = self.reply_message(stream, id, &answer, road, sessions);
-                                        }
-                                        return;
-                                    }
+                            // phone's deadline. With a page attached the page answers it, as before. A page whose sink
+                            // went stale while the door could not reach this hub (a reload during `ROAD.door`'s lock, which
+                            // `detach_page` skips) is still held here until a send to it fails: the request is offered to
+                            // it first, and one it cannot take goes to the core here rather than to the reload queue.
+                            let chat = hook.reads.as_ref().filter(|r| r.ready()).cloned().zip(crate::remote_reads::claim(&message));
+                            if let Some((reads, request)) = chat {
+                                let event = json!({"t": "message", "stream": stream, "message": b64(&message)});
+                                if !self.stopped && self.offer_page(&event) {
+                                    return;
                                 }
+                                let Some(hook) = &self.acts else { return };
+                                let reply = (hook.reply)(stream, id);
+                                if let Some(answer) = reads.take(&proved, id, &request, reply) {
+                                    let _ = self.reply_message(stream, id, &answer, road, sessions);
+                                }
+                                return;
                             }
+                            let Some(hook) = &self.acts else { return };
                             if let Some(request) = crate::remote_sim_acts::claim(&message) {
                                 let reply = (hook.reply)(stream, id);
                                 if let Some(answer) = hook.acts.take(&proved, stream, id, &request, reply) {
