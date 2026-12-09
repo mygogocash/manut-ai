@@ -279,6 +279,9 @@ struct View {
     /// The session the view was opened on, so the sweep can see it close.
     reply: Arc<dyn Reply>,
     held: bool,
+    /// Counts every change of `held`, so an input reserved under one hold neither reaches the device nor lets go of the
+    /// hold once the phone let go and took control again meanwhile: that is another hold, the phone's newer turn.
+    hold_turn: u64,
     /// When a picture was last asked, or the view opened: the lease runs from it.
     lease: Instant,
     /// When a picture was last read, for `PICTURE_EVERY`.
@@ -422,6 +425,7 @@ impl Acts {
                     let changed = v.held != *held;
                     v.held = *held;
                     if changed {
+                        v.hold_turn += 1;
                         state.holds_version += 1;
                     }
                     changed
@@ -489,6 +493,7 @@ impl Acts {
                 simulator: simulator.to_owned(),
                 reply: reply.clone(),
                 held: false,
+                hold_turn: 0,
                 lease: Instant::now(),
                 read_at: None,
                 reading: 0,
@@ -544,7 +549,7 @@ impl Acts {
 
     #[allow(clippy::too_many_arguments)]
     fn input(&self, key: &Key, id: u64, view: &str, input: &Input, tools: &dyn Tools, reply: &dyn Reply, epoch: u64) -> Result<Value, &'static str> {
-        let simulator = {
+        let (simulator, turn) = {
             let mut state = self.views.state.lock_or_recover();
             let v = state.views.get_mut(view).filter(|v| v.key == *key).ok_or("not_taken")?;
             // Input with no hold is dropped, and said to be: `done` would say a tap landed that nothing saw.
@@ -555,9 +560,20 @@ impl Acts {
                 return Err("busy");
             }
             v.inputs += 1;
-            v.simulator.clone()
+            (v.simulator.clone(), v.hold_turn)
         };
-        let done = tools.input(&simulator, input);
+        // Read again once the device was looked up (an Android's serial can take `adb` a while), right before the tap or the
+        // typing is sent: the switch, the gate and the session, and the very hold this input was reserved under. A view
+        // closed, or a hold let go (and perhaps taken again) meanwhile, sends nothing.
+        let still = || -> Result<(), String> {
+            self.may(key, VIEW_INPUT, reply).map_err(String::from)?;
+            let state = self.views.state.lock_or_recover();
+            match state.views.get(view) {
+                Some(v) if v.key == *key && v.held && v.hold_turn == turn => Ok(()),
+                _ => Err("not_taken".into()),
+            }
+        };
+        let done = tools.input(&simulator, input, &still);
         self.may_view(key, VIEW_INPUT, reply)?;
         let released = {
             let mut state = self.views.state.lock_or_recover();
@@ -569,11 +585,13 @@ impl Acts {
                 Err(word) if INPUT_WORDS.contains(&word.as_str()) => {
                     return Err(INPUT_WORDS.iter().find(|w| **w == word.as_str()).copied().unwrap_or("not_taken"));
                 }
-                // Any other failure lets go of the hold, as `not_taken` tells the phone none stands.
+                // Any other failure lets go of the hold, as `not_taken` tells the phone none stands, but only the hold this
+                // input was reserved under: one the phone took again meanwhile is its newer turn, and stands.
                 Err(_) => {
-                    let changed = v.held;
-                    v.held = false;
+                    let changed = v.held && v.hold_turn == turn;
                     if changed {
+                        v.held = false;
+                        v.hold_turn += 1;
                         state.holds_version += 1;
                     }
                     changed

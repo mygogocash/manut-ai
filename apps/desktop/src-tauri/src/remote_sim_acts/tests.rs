@@ -105,13 +105,16 @@ impl Tools for FakeTools {
         self.picture.lock().unwrap().clone().unwrap_or_else(|| Ok((png(1), 4, 8)))
     }
 
-    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String> {
+    fn input(&self, id: &str, input: &crate::simulators::Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         let what = match input {
             crate::simulators::Input::Click { x, y } => format!("tap {x} {y}"),
             crate::simulators::Input::Text { text } => format!("type {text}"),
         };
-        self.asked.lock().unwrap().push(format!("{what} {id}"));
+        // As the simulators module does: the device looked up first (held here), then the hold read again just before the
+        // tap or the typing is sent, which is when it counts as asked.
         self.input_hold.pass();
+        still()?;
+        self.asked.lock().unwrap().push(format!("{what} {id}"));
         match self.input_word.lock().unwrap().clone() {
             Some(word) => Err(word),
             None => Ok(()),

@@ -100,8 +100,9 @@ pub trait Tools: Send + Sync {
     fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String>;
     /// The device's screen now: a PNG's bytes, its width and its height (item 206j).
     fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String>;
-    /// A tap or typing on the device (item 206j).
-    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String>;
+    /// A tap or typing on the device (item 206j). `still` is called once the device has been looked up and any wait is over,
+    /// right before the tap or the typing is sent, and its refusal sends nothing.
+    fn input(&self, id: &str, input: &crate::simulators::Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String>;
 }
 
 impl Tools for crate::simulators::Simulators {
@@ -127,8 +128,8 @@ impl Tools for crate::simulators::Simulators {
         Ok((bytes, picture.width, picture.height))
     }
 
-    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String> {
-        crate::simulators::Simulators::input(self, id, input)
+    fn input(&self, id: &str, input: &crate::simulators::Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
+        crate::simulators::Simulators::input_if(self, id, input, still)
     }
 }
 

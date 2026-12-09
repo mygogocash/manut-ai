@@ -515,6 +515,43 @@ fn a_second_tap_while_one_is_under_way_is_busy_and_the_hold_stands() {
     assert_eq!(s.tools.asked().iter().filter(|a| a.starts_with("tap")).count(), 1);
 }
 
+/// A hold let go while the device is looked up (an Android's serial can take `adb` a while) is read again right before the
+/// tap is sent: nothing reaches the device, and the phone is told `not_taken`.
+#[test]
+fn a_hold_let_go_while_the_device_is_looked_up_sends_nothing() {
+    let s = ready(7);
+    let view = open(&s, PIXEL);
+    assert_eq!(ask(&s, control(&view, true))["t"], "done");
+    let (release, began) = s.tools.input_hold.arm();
+    let pending = held(&s, 7, tap(&view, 0.1, 0.1));
+    began.recv_timeout(WAIT).unwrap();
+    assert_eq!(ask(&s, control(&view, false))["t"], "done");
+    release.send(()).unwrap();
+    assert_eq!(reason(&pending.recv_timeout(WAIT).unwrap()), "not_taken");
+    assert!(!s.tools.asked().iter().any(|a| a.starts_with("tap")), "{:?}", s.tools.asked());
+}
+
+/// A phone that lets go and takes control again while a tap is under way holds a newer turn: the old tap is not sent, and
+/// its failure leaves the new hold standing, so the next tap is taken.
+#[test]
+fn an_old_inputs_failure_never_lets_go_of_a_hold_taken_again_meanwhile() {
+    let s = ready(7);
+    let view = open(&s, PIXEL);
+    assert_eq!(ask(&s, control(&view, true))["t"], "done");
+    let (release, began) = s.tools.input_hold.arm();
+    let pending = held(&s, 7, tap(&view, 0.1, 0.1));
+    began.recv_timeout(WAIT).unwrap();
+    assert_eq!(ask(&s, control(&view, false))["t"], "done");
+    assert_eq!(ask(&s, control(&view, true))["t"], "done");
+    *s.tools.input_word.lock().unwrap() = Some("not_delivered".into());
+    release.send(()).unwrap();
+    assert_eq!(reason(&pending.recv_timeout(WAIT).unwrap()), "not_taken");
+    assert_eq!(s.acts.holds().simulators, vec![PIXEL.to_string()], "the newer hold stands");
+    assert!(!s.tools.asked().iter().any(|a| a.starts_with("tap")), "the old tap was never sent");
+    *s.tools.input_word.lock().unwrap() = None;
+    assert_eq!(ask(&s, tap(&view, 0.2, 0.2))["t"], "done");
+}
+
 // --- How a view ends, and a frame in flight dropped ---------------------------------------------------------------------
 
 #[test]
