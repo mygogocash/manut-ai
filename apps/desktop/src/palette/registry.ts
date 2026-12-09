@@ -209,7 +209,7 @@ export const ACTIONS: ActionDef[] = [
   {
     // the Code page's open project, opened in the person's editor: the same call as a lane's menu (code/editor.ts)
     id: "open-editor-project",
-    elsewhere: "openFolderInEditor(getHost(), root",
+    elsewhere: "projectEditorPlace(root, getHost()",
     offer: (c) => (c.editor && c.places.editorProject ? [{ id: "do:open-editor:project", label: t("editor.openProject", { name: c.editor.label }), icon: "code", mark: { id: c.editor.id, title: c.editor.label }, run: () => c.places.editorProject!.open() }] : []),
   },
   {
