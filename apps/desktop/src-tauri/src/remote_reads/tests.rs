@@ -424,6 +424,7 @@ fn only_the_three_reads_are_claimed() {
         assert_eq!(claim(&serde_json::to_vec(&message).unwrap()).is_some(), claimed, "{message}");
     }
     assert!(claim(b"list").is_none(), "not an object");
+    assert!(claim(br#"{"t":"\u006cist","id":1}"#).is_some(), "an escaped spelling decodes to the same name");
 }
 
 /// Reads for the stream table's tests (`remote_streams/tests.rs`): `device` kept at Watch, and one recorded chat, `agent:s1`.

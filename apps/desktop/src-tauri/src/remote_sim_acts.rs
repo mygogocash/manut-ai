@@ -204,13 +204,19 @@ struct State {
 pub struct Acts {
     env: Arc<dyn Env>,
     state: Mutex<State>,
+    /// A test's signal that a listing joined the one already on its way, so it waits for that and never guesses from the
+    /// worker having started (CodeRabbit on #926).
+    #[cfg(test)]
+    joined: Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 /// Reads the name of a message a road opened, and whether it is a simulator request this module answers: an object whose
 /// `t` is a string beginning `sim_`. Anything else goes to the page as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
-    // Cheap first: a message that does not name `sim_` anywhere is never parsed here.
-    if !message.windows(4).any(|w| w == b"sim_") {
+    // Cheap first: a message that names `sim_` nowhere is never parsed here. A backslash can spell the name another way
+    // (`\u0073im_list` is `sim_list` once decoded, as `Server.receive` reads it), so such a message is parsed too, and an
+    // escaped name cannot reach the page and skip the shell's request budget (CodeRabbit on #926).
+    if !message.contains(&b'\\') && !message.windows(4).any(|w| w == b"sim_") {
         return None;
     }
     let value: Value = serde_json::from_slice(message).ok()?;
@@ -350,7 +356,12 @@ impl Drop for Slot<'_> {
 
 impl Acts {
     pub fn new(env: Arc<dyn Env>) -> Arc<Acts> {
-        Arc::new(Acts { env, state: Mutex::new(State::default()) })
+        Arc::new(Acts {
+            env,
+            state: Mutex::new(State::default()),
+            #[cfg(test)]
+            joined: Mutex::new(None),
+        })
     }
 
     /// Takes one simulator request that arrived on `stream`, in the session `session` of `device`. Called by the stream
@@ -509,7 +520,13 @@ impl Acts {
             let mut state = self.state.lock_or_recover();
             let channel = state.channels.entry(key.clone()).or_default();
             match &channel.listing {
-                Some(shared) => (shared.clone(), false),
+                Some(shared) => {
+                    #[cfg(test)]
+                    if let Some(joined) = self.joined.lock_or_recover().as_ref() {
+                        let _ = joined.send(());
+                    }
+                    (shared.clone(), false)
+                }
                 None => {
                     let shared = Arc::new(Listing { answer: Mutex::new(None), ready: Condvar::new(), acted: Mutex::new(HashSet::new()) });
                     channel.listing = Some(shared.clone());

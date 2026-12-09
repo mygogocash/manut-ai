@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { settle } from "./testkit/clock";
 import { PLAIN } from "./testkit/chats";
 import { macHarness, pairPhone, turnOn, waitFor } from "./testkit/harness";
-import type { DoorEvent, DoorShell } from "./door";
+import { DoorKeptError, type DoorEvent, type DoorShell } from "./door";
 import type { CoreGate } from "./coreGate";
 import { HOOK_ANSWER_MS, SETTLE_RETRY_MAX_MS, SETTLE_RETRY_MS } from "./host";
 import { HOOK_ASK, memoryHookSettleStore, newHookAsk, type HookDelivery, type HookDesk } from "../workflows/hooks";
@@ -358,12 +358,23 @@ describe("what crosses the relay", () => {
 });
 
 describe("the Tailscale road (item 78f-2b)", () => {
-  function door(fail?: string) {
+  it("leaves the running door alone when Tailscale refuses to serve it again (CodeRabbit on #926)", async () => {
+    const refused = door("something else serves that port", true);
+    const h = macHarness({ door: refused.shell });
+    await turnOn(h);
+    expect(await h.remote.turnTailscaleOn()).toBe(false);
+    await settle();
+    expect(h.remote.snapshot().tailscale).toEqual({ state: "failed", why: "something else serves that port" });
+    // The shell's door and its phones' sessions stay: no off was asked of it.
+    expect(refused.calls).not.toContain("off");
+  });
+
+  function door(fail?: string, kept = false) {
     const calls: string[] = [];
     const shell: DoorShell = {
       async on(hostId, origin) {
         calls.push(`on ${hostId === "" ? "-" : "host"} ${origin}`);
-        if (fail) throw new Error(fail);
+        if (fail) throw kept ? new DoorKeptError(fail) : new Error(fail);
         return { name: "mac.tail1234.ts.net", port: 47100 };
       },
       async off() {
@@ -463,6 +474,8 @@ describe("the Tailscale road (item 78f-2b)", () => {
     await settle();
     expect(d.calls.at(-1)).toBe("off");
     expect(h2.remote.snapshot().tailscale).toEqual({ state: "off" });
+    // A door that did not start is stopped with the road, so no half-made one is left listening.
+    expect(failing.calls).toContain("off");
     // with no door at all (a browser), it says so
     const h3 = macHarness();
     await turnOn(h3);

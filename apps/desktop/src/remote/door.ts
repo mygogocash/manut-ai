@@ -32,6 +32,13 @@ export interface DoorAttached {
   queued?: unknown;
 }
 
+/** The start of the shell's answer when Tailscale refused to serve a door a reload left running (`DOOR_KEPT` in
+ *  `remote_door_link.rs`). That door and its sessions are still running, so the host must not stop them. */
+export const DOOR_KEPT = "door_kept: ";
+
+/** A refused reuse of the running door: the door stays, and only this page's attempt is over. */
+export class DoorKeptError extends Error {}
+
 /** The shell's door commands (`tailscale_door_on` and the rest). */
 export interface DoorShell<Served = { name: string; port: number }> {
   /** Starts the door and has Tailscale serve it; the Mac's tailnet name and the door's port. Rejects with why it did not. */
@@ -113,6 +120,8 @@ export class DoorLink<Served = { name: string; port: number }> {
   /** From the start of `open` until `stop`: the events of a door being opened or attached to are read, those after its stop
    *  are not. */
   #live = false;
+  /** Set when the shell's door was left running on purpose, so `stop` does not turn it off. */
+  #kept = false;
 
   constructor(p: { shell: DoorShell<Served>; hostId: string; origin: string; events: DoorRoadEvents }) {
     this.#shell = p.shell;
@@ -165,12 +174,17 @@ export class DoorLink<Served = { name: string; port: number }> {
 
   start(): void {}
 
+  /** Lets go of a door the shell keeps running (a refused reuse): the next `stop` ends this link only. */
+  keep(): void {
+    this.#kept = true;
+  }
+
   /** Tailscale stops serving the door, and the door closes every phone. */
   stop(): void {
     this.#open = false;
     this.#live = false;
     this.#sessions.clear();
-    void this.#shell.off().catch(() => undefined);
+    if (!this.#kept) void this.#shell.off().catch(() => undefined);
   }
 
   allowDevice(id: string, tokenHash: string): void {

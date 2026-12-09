@@ -49,7 +49,7 @@ import { type Level, OFFERED_LEVELS } from "./levels";
 import type { ShellRelayEvents } from "./shellRelay";
 import { type LinkState, type RelayProbe, type RelayRoad, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
 import { PairingDoor, type PairingRole, type PairingView } from "./pairing";
-import { DoorLink, type DoorShell } from "./door";
+import { DoorKeptError, DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
 import { LivePlan, liveCounts } from "./live";
 import { Projector, askBinding } from "./project";
@@ -889,6 +889,8 @@ export class RemoteMac {
       this.#announceRoad();
     } catch (e) {
       if (turn !== this.#tailscaleTurn || generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
+      // A refused reuse leaves the door and its phones' sessions running; only a door this turn started is stopped.
+      if (e instanceof DoorKeptError) door.keep();
       roads.removeRoad("door");
       this.#tailscale = { state: "failed", why: e instanceof Error ? e.message : String(e) };
     }

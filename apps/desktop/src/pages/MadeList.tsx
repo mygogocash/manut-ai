@@ -148,6 +148,11 @@ function RenameForm({ s, c }: { s: Extract<ChangeState, { kind: "renaming" }>; c
   const form = useRef<HTMLFormElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useFocusAfterBusy(s.busy, field);
+  // A name refused here, before any request, never goes busy, so the focus the submit moved to the form would stay there and typing
+  // would edit nothing: the field takes it back when an error appears with no request running (CodeRabbit on #943).
+  useEffect(() => {
+    if (s.error && !s.busy) field.current?.focus();
+  }, [s.error, s.busy]);
   return (
     <form ref={form} tabIndex={-1} className="made-rename" data-testid="made-rename" noValidate
       onSubmit={(e) => {
@@ -385,9 +390,22 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   // A rename or delete whose item the list no longer holds (it was deleted or renamed elsewhere, or its delete went through and the answer
   // was lost, and the list was read again) keeps its form or ask on screen, so an unconfirmed outcome and its Keep stay reachable.
   const c = p.changes;
-  const orphan = s.kind === "ready" && c && c.state.kind !== "idle" && !s.items.some((i) => i.id === (c.state as { id: string }).id) ? c.state : null;
+  // While the list is read again or the read failed, no row holds the item either, so the form or ask stays then too: its draft and its
+  // Keep must not vanish until a read succeeds (CodeRabbit on #943).
+  const orphan = c && c.state.kind !== "idle" && !(s.kind === "ready" && s.items.some((i) => i.id === (c.state as { id: string }).id)) ? c.state : null;
+  // When the orphan form or ask closes, the element that had focus goes with it and the canvas, which restores focus for a form that
+  // has a row, is not there: focus goes to the section, which stays (CodeRabbit on #943, "Focus goes somewhere on every close").
+  const section = useRef<HTMLElement>(null);
+  const hadOrphan = useRef(false);
+  useEffect(() => {
+    if (hadOrphan.current && !orphan) {
+      const at = document.activeElement;
+      if (!at || at === document.body) section.current?.focus();
+    }
+    hadOrphan.current = orphan !== null;
+  }, [orphan]);
   return (
-    <section className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind} tabIndex={-1}>
+    <section ref={section} className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind} tabIndex={-1}>
       <div className="band" id="made-h">{t("made.title")}</div>
       <span className="vh" role="status" aria-live="polite" data-testid="made-live">{said ?? ""}</span>
       {/* One polite region for every change's outcome, there before any is said, so each is read once. It sits above the list and

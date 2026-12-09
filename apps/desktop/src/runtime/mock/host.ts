@@ -769,6 +769,7 @@ export class MockHost {
   // ask; a yes deletes only the sample item from this list. A sample post that went out is only taken off the list too.
   private readonly madeNames = new Map<string, string>();
   private readonly madeGone = new Set<string>();
+  private madeAskSeq = 0;
   private readonly madeAsks = new Map<string, { item: string; name: string; state: "open" | "yes" | "no" | "spent" }>();
 
   /** The sample item `id` of the workspace `shop`, which must be the sample workspace still shown. */
@@ -792,7 +793,9 @@ export class MockHost {
   private madeRemoval(p: { shop: string; id: string; name: string }): { id: string; revision: number } {
     const item = this.madeItem(p.shop, p.id);
     if (item.title !== p.name) throw new OpError("made_changed", t("made.err.changed"));
-    const id = `practice-removal-${this.madeAsks.size + 1}`;
+    // A counter a reset leaves alone: an id counted from the ask map would start again at 1, and an approval an earlier ask
+    // was given would then settle a new one for another item (CodeRabbit on #943).
+    const id = `practice-removal-${++this.madeAskSeq}`;
     this.madeAsks.set(id, { item: item.id, name: item.title, state: "open" });
     return { id, revision: 1 };
   }

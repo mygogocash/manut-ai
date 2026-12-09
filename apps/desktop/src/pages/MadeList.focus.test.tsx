@@ -1,0 +1,61 @@
+// @vitest-environment jsdom
+// Where the keyboard goes in the list of what the team made when a rename form or a removal ask has no row to sit in (CodeRabbit on
+// #943): an ask closed by Keep leaves focus on the section and not on the page body, and a name refused before any request gives the
+// field its focus back, so typing after the error edits it.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { setLang } from "../i18n";
+import type { MadeItem } from "../runtime/made";
+import { MadeView, type ChangeProps, type MadeViewProps } from "./MadeList";
+import type { ChangeState } from "./madeChanges";
+import type { MadeState } from "./made";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const NOW = Date.UTC(2026, 11, 9, 5);
+const POST: MadeItem = { id: "p1", kind: "post", title: "Spring teaser", who: "pim", at: NOW / 1000 - 60, status: "draft", body: { format: "text", text: "Spring is here." }, chat: { bot: "pim", job: "j1" } };
+const ready: MadeState = { kind: "ready", shop: "ws-a", items: [POST], next: null, missing: [], older: false, more: "idle", capped: false };
+const noop = () => {};
+
+let host: HTMLDivElement;
+let root: Root;
+const draw = (state: ChangeState) => {
+  const changes: ChangeProps = { state, note: null, onRename: noop, onType: noop, onSave: noop, onCancel: noop, onDownload: noop, onDelete: noop, onConfirm: noop };
+  const props: MadeViewProps = { state: ready, chip: "all", open: null, nowMs: NOW, copied: false, note: null, canShare: true, nameOf: (b) => b,
+    onChip: noop, onOpen: noop, onRetry: noop, onMore: noop, onChat: noop, onCopy: noop, onShare: noop, onAsk: noop, changes };
+  return act(async () => root.render(<MadeView {...props} />));
+};
+const byId = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+
+beforeEach(() => {
+  setLang("en");
+  host = document.createElement("div");
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+});
+
+describe("focus in the list when a change has no row", () => {
+  it("leaves focus on the section, not the page body, when the orphan ask is closed with Keep", async () => {
+    await draw({ kind: "deleting", shop: "ws-a", id: "gone", name: "Price list", live: false, busy: false, error: "We could not confirm it was deleted." });
+    byId("made-ask-no")!.focus();
+    expect(document.activeElement).toBe(byId("made-ask-no"));
+    await draw({ kind: "idle" });
+    expect(byId("made-orphan")).toBeNull();
+    expect(document.activeElement).toBe(byId("made"));
+  });
+
+  it("gives the field its focus back when a name is refused before any request, so typing edits it", async () => {
+    const orphan = { kind: "renaming" as const, shop: "ws-a", id: "gone", was: "Price list", draft: "", busy: false };
+    await draw({ ...orphan, error: null });
+    // Enter moves focus to the form before Save, as the form does on submit.
+    byId("made-rename")!.focus();
+    expect(document.activeElement).toBe(byId("made-rename"));
+    await draw({ ...orphan, error: "Give it a name." });
+    expect(document.activeElement).toBe(byId("made-rename-name"));
+  });
+});
