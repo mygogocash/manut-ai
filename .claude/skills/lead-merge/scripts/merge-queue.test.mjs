@@ -199,8 +199,22 @@ describe("the merge queue's CI step (item 299b)", () => {
     assert.equal(ciOf(1, false).state, "green 21 1");
   });
 
+  it("keeps a positive GH_CALL_SECONDS with a leading zero, and hands the limit to the scripts the queue starts", () => {
+    const w = world("child-limit");
+    mkdirSync(join(w.dir, "hang"), { recursive: true });
+    writeFileSync(join(w.dir, "hang", "gh"), "#!/bin/bash\nsleep 30\n");
+    chmodSync(join(w.dir, "hang", "gh"), 0o755);
+    const started = Date.now();
+    const out = spawnSync("bash", ["-c", `. "$0"; bash -c 'gh api x; echo "status=$?"'`, queue], {
+      env: { ...w.env, GH_CALL_SECONDS: "01", PATH: `${join(w.dir, "hang")}:${process.env.PATH}` }, encoding: "utf8", timeout: 20_000,
+    });
+    assert.equal(out.status, 0, out.stderr);
+    assert.match(out.stdout, /status=124/);
+    assert.ok(Date.now() - started < 10_000);
+  });
+
   it("refuses a GH_CALL_SECONDS that is not a whole number of at least 1", () => {
-    for (const bad of ["0", "1.5", "soon", "-3"]) {
+    for (const bad of ["0", "00", "000", "1.5", "soon", "-3"]) {
       const out = spawnSync("bash", ["-c", `. "$0"`, queue], { env: { ...world(`bad-limit-${bad}`).env, GH_CALL_SECONDS: bad }, encoding: "utf8" });
       assert.notEqual(out.status, 0, `GH_CALL_SECONDS=${JSON.stringify(bad)} was taken`);
       assert.match(out.stdout, /GH_CALL_SECONDS must be a whole number/);
