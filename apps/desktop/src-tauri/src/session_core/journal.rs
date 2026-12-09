@@ -254,6 +254,24 @@ impl Journal {
         self.dir.as_ref().map(|d| d.join(format!("{session}.jsonl")))
     }
 
+    /// This run of the app (`Hello::started`).
+    pub fn started(&self) -> &str {
+        &self.started
+    }
+
+    /// When session `session`'s newest entry was kept (milliseconds since 1970), for a phone's list (item 222): the newest entry
+    /// memory holds, else when its file last changed, else none. Cheap, since a list asks it of every chat: no file is read.
+    pub fn newest_at(&self, session: &str) -> Option<u64> {
+        if !valid_session(session) {
+            return None;
+        }
+        if let Some(at) = self.state().logs.get(session).and_then(|l| l.mem.back()).map(|(e, _)| e.at) {
+            return Some(at);
+        }
+        let changed = fs::metadata(self.file(session)?).and_then(|m| m.modified()).ok()?;
+        changed.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
+    }
+
     /// The greeting for window `webview`'s page, with the token it subscribes with.
     pub fn hello(&self, webview: &str) -> Hello {
         let st = self.state();
@@ -798,6 +816,26 @@ mod tests {
 
     fn texts(entries: &[Entry]) -> Vec<String> {
         entries.iter().map(|e| e.event["text"].as_str().unwrap_or_default().to_string()).collect()
+    }
+
+    /// Item 222: a phone's list dates each chat by its newest entry, from memory, or after a restart from the file, never by
+    /// reading it; a session with nothing, or a name that is no SESSIONS id, has no date.
+    #[test]
+    fn the_newest_entrys_time_is_from_memory_or_else_the_files_last_change() {
+        let dir = temp("newest-at");
+        let j = Journal::open(dir.join("journal"));
+        assert_eq!(j.newest_at("s1"), None);
+        j.append("s1", msg("a")).unwrap();
+        let kept = j.append("s1", msg("b")).unwrap();
+        assert_eq!(j.newest_at("s1"), Some(kept.at));
+        assert_eq!(j.newest_at("s2"), None);
+        assert_eq!(j.newest_at("../s1"), None);
+        assert!(!j.started().is_empty());
+        // The app starts again: memory holds nothing of s1, and its file's last change dates it.
+        let again = Journal::open(dir.join("journal"));
+        let at = again.newest_at("s1").expect("dated by the file");
+        assert!(at + 60_000 >= kept.at && at <= kept.at + 60_000, "{at} is about {}", kept.at);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

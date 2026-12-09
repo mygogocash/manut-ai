@@ -216,6 +216,10 @@ pub trait Env: Send + Sync + 'static {
     fn acts(&self) -> Arc<Acts> {
         crate::remote_sim_acts::ACTS.clone()
     }
+    /// Where a phone's reads go while no page is attached (item 222): the app's core, or none for a test's road.
+    fn reads(&self) -> Option<Arc<crate::remote_reads::Reads>> {
+        Some(crate::remote_reads::READS.clone())
+    }
 }
 
 struct ShellEnv;
@@ -662,6 +666,7 @@ impl Link {
         });
         self.streams.set_acts(ActsHook {
             acts: env.acts(),
+            reads: env.reads(),
             reply: Box::new(move |stream, session| Arc::new(RelayReply { link: me.clone(), stream, session, env: env.clone() })),
         });
     }

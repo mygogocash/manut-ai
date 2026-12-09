@@ -221,4 +221,27 @@ describe("an open item's menu, rename form and removal ask (item 237q2)", () => 
     expect(err).toMatch(/class="art-msg err" aria-live="polite" data-testid="made-change-note">Nothing was saved/);
     expect(count(err, "made-change-note")).toBe(1);
   });
+
+  it("keeps that region mounted, and says the note, when the last item was deleted and the list is empty (CodeRabbit on #900)", () => {
+    const html = draw({ state: ready({ items: [] }), changes: changes({ kind: "idle" }, { kind: "ok", text: "Deleted." }) });
+    expect(html).toMatch(/aria-live="polite" data-testid="made-change-note">Deleted\./);
+    expect(count(html, "made-change-note")).toBe(1);
+    // And while older items are still to read, with no Show more yet drawn for the empty page.
+    expect(count(draw({ state: ready({ items: [], next: "x" }), changes: changes() }), "made-change-note")).toBe(1);
+  });
+
+  it("keeps an unconfirmed delete's ask, with its error and Keep, on screen when the list no longer holds the item", () => {
+    const lost = changes({ kind: "deleting", shop: "ws-a", id: "gone", name: "Price list", live: false, busy: false, error: "We could not confirm it was deleted." });
+    const html = draw({ state: ready({ items: [POST] }), changes: lost });
+    expect(count(html, "made-orphan")).toBe(1);
+    expect(count(html, "made-ask-no")).toBe(1);
+    expect(words(html)).toContain("We could not confirm it was deleted.");
+    // With the item still listed the ask is in its canvas, never twice.
+    const there = draw({ state: ready({ items: [KEPT] }), open: "s1", changes: changes({ kind: "deleting", shop: "ws-a", id: "s1", name: "Price list", live: false, busy: false, error: null }) });
+    expect(count(there, "made-ask")).toBe(1);
+    expect(count(there, "made-orphan")).toBe(0);
+    // An emptied list shows it too, and a list being read again shows it when that read ends, not before.
+    expect(count(draw({ state: ready({ items: [] }), changes: lost }), "made-orphan")).toBe(1);
+    expect(count(draw({ state: { kind: "reading" }, changes: lost }), "made-orphan")).toBe(0);
+  });
 });
