@@ -286,7 +286,7 @@ describe("CodeRabbit's findings on merged #883", () => {
     const provider = {
       id: "slow",
       missing: null,
-      aborted: false,
+      aborted: false as boolean,
       async complete(): Promise<ChatResult> {
         throw new Error("unused");
       },
@@ -296,7 +296,7 @@ describe("CodeRabbit's findings on merged #883", () => {
         provider.aborted = true;
         throw new DOMException("aborted", "AbortError");
       },
-    } satisfies ModelProvider;
+    } satisfies ModelProvider & { aborted: boolean };
     const pending = post(headers, body(), provider, {}, hosted(), gone.signal);
     await asked;
     expect((await usage(shop.tenant)).holds).toHaveLength(1);

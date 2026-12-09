@@ -117,8 +117,13 @@ export function OwnDevicesView({ p }: { p: OwnDevicesProps }) {
         </h2>
       </div>
       <p className="hint">{t("wsx.dev.hint")}</p>
-      {/* One polite region for what the last press came to, so each change is said once. */}
+      {/* One polite region for what the last press came to and why the list could not be read, so each change is said once. */}
       <div aria-live="polite">
+        {state.kind === "unavailable" && (
+          <p className="msg err" data-testid="own-unavailable-text">
+            {loadText(state.code)}
+          </p>
+        )}
         {ui.error && (
           <p className="msg err" data-testid="own-error">
             {ui.error}
@@ -133,7 +138,6 @@ export function OwnDevicesView({ p }: { p: OwnDevicesProps }) {
       {state.kind === "loading" && <Loading label={t("wsx.dev.loading")} testId="own-loading" strip={false} />}
       {state.kind === "unavailable" && (
         <div data-testid="own-unavailable" data-code={state.code}>
-          <p className="msg err">{loadText(state.code)}</p>
           {!LOAD_FINAL[state.code] && (
             <button type="button" className="btn" onClick={p.onRetry} data-testid="own-retry">
               {t("wsx.dev.retry")}

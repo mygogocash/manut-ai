@@ -136,7 +136,7 @@ export type OwnerDevice = { sessionId: string; device: DeviceKind | null; opened
 
 /// The linked account's own deletion of the shop, while it runs: the account, by its link's id, and the owner confirmation
 /// (pilot-store.ts) it decides.
-type DeletionClaim = { accountId: string; confirmationId: string };
+type DeletionClaim = { accountId: string; confirmationId: string; requestedAt?: number };
 
 /// One sign-in a helper made: the id of the session it opened, whose it is, and when, by the object's own clock.
 type HelperSignIn = { sessionId: string; helperId: string; at: number };
@@ -807,13 +807,27 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
   /// again, for that confirmation or the shop's next one, replaces its claim. No entry: the Worker logs the deletion's
   /// request and decision, and the claim says nothing about the shop's people.
   ///
+  /// `requestedAt` is when the claimed confirmation's deletion was asked for (milliseconds). A claim for an older
+  /// confirmation than the one claimed now is refused 409 `claim_superseded` and nothing is written: a deletion whose
+  /// owner check was read before a newer confirmation opened, claimed and was approved, must not take that newer one's
+  /// claim, or the operator's unlink would wait on the old one and unlink the owner while the new one wipes. A claim
+  /// without it (written before it existed) is compared by nothing and replaced as before.
+  ///
   /// Why it is here: the confirmation is decided in AuthObject and the wipe spans several objects, so no transaction holds
   /// the owner check and the decision together. The claim makes the operator's unlink wait on that confirmation instead:
   /// either the owner's yes lands first and the unlink is refused, or the unlink withdraws it first and the yes is refused.
   "POST /people/claim-deletion": (record, body) => {
     if (!text(body.accountId) || !text(body.confirmationId)) return refused(400, "invalid_request");
     if (record.ownerAccount?.id !== body.accountId) return refused(409, "not_owner_now");
-    const deletionClaim: DeletionClaim = { accountId: body.accountId, confirmationId: body.confirmationId };
+    const asked = body.requestedAt;
+    if (asked !== undefined && !(typeof asked === "number" && Number.isSafeInteger(asked) && asked >= 0)) {
+      return refused(400, "invalid_request");
+    }
+    const held = record.deletionClaim;
+    if (held && held.confirmationId !== body.confirmationId && held.requestedAt !== undefined && asked !== undefined &&
+      held.requestedAt > asked) return refused(409, "claim_superseded");
+    const deletionClaim: DeletionClaim = { accountId: body.accountId, confirmationId: body.confirmationId,
+      ...(asked === undefined ? {} : { requestedAt: asked }) };
     return { answer: { status: 200, body: { claimed: deletionClaim } }, next: { ...record, deletionClaim } };
   },
 

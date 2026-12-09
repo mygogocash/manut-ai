@@ -806,7 +806,9 @@ async function ownerBoundTo(env: PilotEnv, claim: DeletionClaim): Promise<string
   const owner = await linkedOwnerOf(env, claim.tenant);
   if (owner === undefined) return json({ error: "unavailable" }, 503);
   if (owner?.id !== askedBy) return json({ error: "link_invalid" }, 404);
-  const claimed = await claimDeletion(env, claim.tenant, askedBy, claim.confirmationId);
+  // Claimed with when its deletion was asked for, so this claim, read before a newer confirmation opened, can never take
+  // that newer one's (people-store.ts, `claim-deletion`).
+  const claimed = await claimDeletion(env, claim.tenant, askedBy, claim.confirmationId, stored.deletion?.requestedAt);
   if (claimed === null) return json({ error: "unavailable" }, 503);
   if (claimed !== "claimed") return json({ error: "link_invalid" }, 404);
   return askedBy;
@@ -1158,8 +1160,8 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   if (opened.outcome === "approved") return claimedWipe(env, tenant, accountId, confirmationId, opened.deletion);
   // Claimed before anything goes to the shop's log or is decided, so a claim refused in this moment leaves only the
   // confirmation just opened, which decides nothing and waits as one the operator asked would.
-  const claimed = await claimDeletion(env, tenant, accountId, confirmationId);
-  if (claimed !== "claimed") return claimRefused(env, tenant, claimed);
+  const claimed = await claimDeletion(env, tenant, accountId, confirmationId, opened.deletion.requestedAt);
+  if (claimed !== "claimed") return claimRefused(env, tenant, claimed === "superseded" ? null : claimed);
   const actor: AuditActor = { kind: "owner", id: accountId };
   if (opened.outcome === "opened") {
     await appendAudit(env, tenant, { actor, action: "deletion.requested", subject: { confirmationId }, outcome: "ok" });
@@ -1243,16 +1245,18 @@ async function finishGoneShop(env: PilotEnv, tenant: string, stored: StoredDelet
 /// Claims the shop's deletion for `accountId` and the confirmation it decides, in the shop's own object (people-store.ts,
 /// `claim-deletion`): `claimed`, `not_owner_now` when the account is not the one linked at that moment, or null when the
 /// object could not answer. Every answer is read to the end, so the shop's object is never left holding one open.
-async function claimDeletion(env: PilotEnv, tenant: string, accountId: string, confirmationId: string):
-  Promise<"claimed" | "not_owner_now" | null> {
+async function claimDeletion(env: PilotEnv, tenant: string, accountId: string, confirmationId: string,
+  requestedAt: string | undefined): Promise<"claimed" | "not_owner_now" | "superseded" | null> {
+  const asked = requestedAt === undefined ? Number.NaN : Date.parse(requestedAt);
   const response = await tenantCall(env, tenant, "/people/claim-deletion", {
     method: "POST",
     headers: { "content-type": "application/json", "x-people": "1" },
-    body: JSON.stringify({ tenant, accountId, confirmationId }),
+    body: JSON.stringify({ tenant, accountId, confirmationId, ...(Number.isFinite(asked) ? { requestedAt: asked } : {}) }),
   }).catch(() => null);
   if (!response) return null;
   const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
   if (response.ok) return "claimed";
+  if (response.status === 409 && body?.error === "claim_superseded") return "superseded";
   return response.status === 409 && body?.error === "not_owner_now" ? "not_owner_now" : null;
 }
 
@@ -1273,8 +1277,8 @@ async function claimRefused(env: PilotEnv, tenant: string, claimed: "not_owner_n
 /// wiped: the yes may have come from the owner's link, which claims nothing.
 async function claimedWipe(env: PilotEnv, tenant: string, accountId: string, confirmationId: string,
   record: PilotDeletionRecord): Promise<OwnerShopDeletion> {
-  const claimed = await claimDeletion(env, tenant, accountId, confirmationId);
-  if (claimed !== "claimed") return claimRefused(env, tenant, claimed);
+  const claimed = await claimDeletion(env, tenant, accountId, confirmationId, record.requestedAt);
+  if (claimed !== "claimed") return claimRefused(env, tenant, claimed === "superseded" ? null : claimed);
   return wiped(env, record);
 }
 
