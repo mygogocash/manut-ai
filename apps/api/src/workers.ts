@@ -419,8 +419,9 @@ async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind:
     body = page;
   } else {
     const sheet = sheetFromAnswer(answer.text);
-    // An answer the model was stopped in the middle of is no JSON, and is too long rather than the wrong shape.
-    if (!sheet.ok) return steps.fail(cut ? "sheet_too_large" : sheet.reason);
+    // An answer the model was stopped in the middle of is no JSON, and is too long rather than the wrong shape. One that still parses
+    // is refused too: rows may be missing after the stop, and a price list missing rows would be wrong, not short (CodeRabbit on #929).
+    if (cut || !sheet.ok) return steps.fail(cut ? "sheet_too_large" : (sheet as { reason: string }).reason);
     body = sheet.body;
   }
   const kept = await port.keepMade({ kind: job.kind === "page" ? "page" : "sheet", name, body });

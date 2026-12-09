@@ -128,15 +128,16 @@ describe("a member's jobs", () => {
     expect(await read).toBeNull();
   });
 
-  it("keeps the runtime's first-page marker: fewer than a page of this member's jobs in a partial read may be missing older ones", async () => {
+  it("keeps the runtime's first-page marker: a partial read may be missing older jobs, a full page of this member's included", async () => {
     const ask = (older: "more" | "end") => async () => ({ jobs: [job("k", "kit", 5)], older });
     const base = { shop: "s", member: "nam", shown: () => "s", latest: () => true };
     expect(await readMemberJobs({ ...base, ask: ask("more") })).toEqual({ kind: "ready", value: [], more: true });
     expect(await readMemberJobs({ ...base, ask: ask("end") })).toEqual({ kind: "ready", value: [] });
     const full = Array.from({ length: MEMBER_JOBS_SHOWN }, (_, i) => job(`n${i}`, "nam", i));
     const r = await readMemberJobs({ ...base, ask: async () => ({ jobs: full, older: "more" as const }) });
-    expect(r).toMatchObject({ kind: "ready" });
-    expect(r && "more" in r).toBe(false);
+    // Five matching jobs in a partial read do not prove they are the newest five (the API pages by creation, the page sorts by
+    // movement), so the notice stays (CodeRabbit on #915).
+    expect(r).toMatchObject({ kind: "ready", more: true });
   });
 
   it("returns a refusal as a refusal and not as an empty list", async () => {

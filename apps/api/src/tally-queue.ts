@@ -43,17 +43,27 @@ export type Sent = "done" | "retry";
 /// Sends the waiting reports oldest first with `send`, removing each after it was delivered, and stops at the first that was not, so the
 /// order holds. A 4xx other than a timeout or a rate limit is refused for good and removed; anything else is tried again later.
 export async function drainTallies(kv: TallyKv, send: (report: TallyReport) => Promise<Sent>): Promise<void> {
-  for (const [key, report] of [...kv.list<TallyReport>({ prefix: PREFIX })]) {
-    let sent: Sent;
-    try {
-      sent = await send(report);
-    } catch {
-      sent = "retry";
+  // One drain at a time per storage: two drains over the same snapshot would send every report twice, and the receiver remembers only
+  // OFFER_SEEN_LIMIT ids, so a long queue sent twice could count its oldest reports again (CodeRabbit on #915). A drain that finds one
+  // running leaves; the reports stay queued and the next decision's drain sends them.
+  if (draining.has(kv)) return;
+  draining.add(kv);
+  try {
+    for (const [key, report] of [...kv.list<TallyReport>({ prefix: PREFIX })]) {
+      let sent: Sent;
+      try {
+        sent = await send(report);
+      } catch {
+        sent = "retry";
+      }
+      if (sent === "retry") return;
+      kv.delete(key);
     }
-    if (sent === "retry") return;
-    kv.delete(key);
+  } finally {
+    draining.delete(kv);
   }
 }
+const draining = new WeakSet<TallyKv>();
 
 /// Reads an HTTP status as `drainTallies` needs it.
 export function sentOf(status: number): Sent {
