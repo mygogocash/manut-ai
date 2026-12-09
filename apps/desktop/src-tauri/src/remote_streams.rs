@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 use crate::lock::LockOrRecover;
 use crate::remote_channel::{word, Sessions};
 use crate::remote_pairing::{PairWire, Pairing};
+use crate::remote_sim_acts::{Acts, Reply};
 
 /// What waits for a page that is reloading: at most this many events, and this many bytes of them. An event that does not
 /// fit is dropped; if it was a phone's message its stream ends, so the phone redials rather than wait for an answer that
@@ -84,6 +85,8 @@ struct Queued {
     /// The stream and session a phone's message belongs to, so the attaching page is handed it only if that session is
     /// still the stream's.
     session: Option<(u32, u64)>,
+    /// What it counts against `PAGE_QUEUE_BYTES`, given back when it leaves the queue.
+    bytes: usize,
 }
 
 /// What the attaching page is handed: the phones' sessions still open, and what was queued.
@@ -102,6 +105,16 @@ pub struct Streams {
     /// The pairing a stream for an unknown device may belong to, and how the pairing reaches this road outside a frame.
     /// With none (a road made before its owner set it), every such stream is closed.
     pairing: Option<PairingHook>,
+    /// Where a phone's simulator requests go (item 206i), and how their answers reach this road. With none (a road made
+    /// before its owner set it, and the tests of the table alone), they reach the page as every other message does.
+    acts: Option<ActsHook>,
+}
+
+/// What a road hands its streams so a phone's simulator requests are answered in the shell (item 206i): the acts, and a
+/// maker of the reply bound to stream `stream` and session `session` on this road.
+pub struct ActsHook {
+    pub acts: Arc<Acts>,
+    pub reply: Box<dyn Fn(u32, u64) -> Arc<dyn Reply> + Send>,
 }
 
 /// What a road hands its streams so a pairing's stream can be bound (item 206h): the pairing, and a maker of the wire that
@@ -123,7 +136,12 @@ impl Default for Streams {
 
 impl Streams {
     pub fn new() -> Self {
-        Streams { streams: HashMap::new(), page: None, queue: VecDeque::new(), queue_bytes: 0, stopped: false, pairing: None }
+        Streams { streams: HashMap::new(), page: None, queue: VecDeque::new(), queue_bytes: 0, stopped: false, pairing: None, acts: None }
+    }
+
+    /// Lets this road answer its phones' simulator requests in the shell.
+    pub fn set_acts(&mut self, hook: ActsHook) {
+        self.acts = Some(hook);
     }
 
     /// Lets this road carry the pairing's door.
@@ -156,7 +174,7 @@ impl Streams {
             return false;
         }
         self.queue_bytes += bytes;
-        self.queue.push_back(Queued { event, session });
+        self.queue.push_back(Queued { event, session, bytes });
         true
     }
 
@@ -169,12 +187,28 @@ impl Streams {
         }
     }
 
+    /// Drops what waits for a page of the session `id` on `stream`, which has ended, and gives its bytes back to the queue:
+    /// it can never be handed to a page (`attach` hands only a session still open), and kept it would refuse another
+    /// phone's message room it has.
+    fn forget_queued(&mut self, stream: u32, id: u64) {
+        let mut freed = 0;
+        self.queue.retain(|q| {
+            let keep = q.session != Some((stream, id));
+            if !keep {
+                freed += q.bytes;
+            }
+            keep
+        });
+        self.queue_bytes -= freed;
+    }
+
     /// Ends one stream on the Mac's side: its session ends, and the road closes it. The page is not told; the caller says
     /// whether it must be.
     fn end_stream(&mut self, stream: u32, road: &mut dyn Road, sessions: &Mutex<Sessions>) -> Option<Stream> {
         let gone = self.streams.remove(&stream)?;
         if let Some(id) = gone.session() {
             sessions.lock_or_recover().close(id);
+            self.forget_queued(stream, id);
         }
         self.pairing_gone(&gone);
         road.close(stream);
@@ -196,11 +230,23 @@ impl Streams {
         if let Some(gone) = self.streams.remove(&stream) {
             if let Some(id) = gone.session() {
                 sessions.lock_or_recover().close(id);
+                self.forget_queued(stream, id);
             }
             self.pairing_gone(&gone);
             if gone.page_knows() {
                 self.emit(json!({"t": "close", "stream": stream, "reason": reason}), None);
             }
+        }
+    }
+
+    /// The road refused a frame it was handed for `stream` once the lock was let go (a door hands its frames on after it):
+    /// part of a message or a handshake's answer may have gone, so the stream ends on the Mac's side and the road closes it.
+    /// The page hears of it when `tell` and it knew the stream; a caller handed the refusal itself says no.
+    pub fn refused_by_road(&mut self, stream: u32, tell: bool, road: &mut dyn Road, sessions: &Mutex<Sessions>) {
+        if tell {
+            self.end_and_tell(stream, "closed", road, sessions);
+        } else {
+            self.end_stream(stream, road, sessions);
         }
     }
 
@@ -309,10 +355,23 @@ impl Streams {
             }
             Stream::Open { id, device } => {
                 let opened = sessions.lock_or_recover().open(id, payload);
+                let proved = device.clone();
                 self.streams.insert(stream, Stream::Open { id, device });
                 match opened {
                     Ok(Some(message)) => {
                         let message = zeroize::Zeroizing::new(message);
+                        // A simulator request is the shell's to answer (item 206i), and the page never sees it. What the acts
+                        // answer at once is sent here; anything else they answer later through the reply, which takes this
+                        // lock again, so they never send from inside it.
+                        if let Some(hook) = &self.acts {
+                            if let Some(request) = crate::remote_sim_acts::claim(&message) {
+                                let reply = (hook.reply)(stream, id);
+                                if let Some(answer) = hook.acts.take(&proved, stream, id, &request, reply) {
+                                    let _ = self.page_message(stream, id, &answer, road, sessions);
+                                }
+                                return;
+                            }
+                        }
                         if !self.emit(json!({"t": "message", "stream": stream, "message": b64(&message)}), Some((stream, id))) {
                             self.end_stream(stream, road, sessions);
                         }
@@ -373,7 +432,19 @@ impl Streams {
     /// says which queued events not of a session are handed again (the relay's own messages); what the snapshot already says
     /// (the streams open and closed) is not. A pairing's stream is the shell's and goes on; the pairing itself ended when
     /// the page that showed its code went (`remote_pairing::end_now`).
-    pub fn attach(&mut self, page: Sink, keep: &dyn Fn(&Value) -> bool, _road: &mut dyn Road, _sessions: &Mutex<Sessions>) -> Snapshot {
+    pub fn attach(&mut self, page: Sink, keep: &dyn Fn(&Value) -> bool, road: &mut dyn Road, sessions: &Mutex<Sessions>) -> Snapshot {
+        // A session the table no longer holds (a keychain read that failed clears it) is not handed to the page as open:
+        // its first reply would be refused. Its stream ends here instead, and the phone redials.
+        let dead: Vec<u32> = {
+            let table = sessions.lock_or_recover();
+            self.streams.iter().filter_map(|(k, s)| match s {
+                Stream::Open { id, .. } if !table.holds(*id) => Some(*k),
+                _ => None,
+            }).collect()
+        };
+        for stream in dead {
+            self.end_stream(stream, road, sessions);
+        }
         let mut open: Vec<(u32, String, u64)> =
             self.streams.iter().filter_map(|(k, s)| if let Stream::Open { device, id } = s { Some((*k, device.clone(), *id)) } else { None }).collect();
         open.sort();
@@ -438,8 +509,7 @@ impl Streams {
         !self.streams.is_empty()
     }
 
-    /// The session open on `stream`, for the tests.
-    #[cfg(test)]
+    /// The session open on `stream`: what a simulator act's reply checks before it answers.
     pub fn session_of(&self, stream: u32) -> Option<u64> {
         match self.streams.get(&stream) {
             Some(Stream::Open { id, .. }) => Some(*id),

@@ -464,6 +464,12 @@ impl Sessions {
         self.phones
     }
 
+    /// Whether `id` is a session the table still holds: a keychain read that could not be read clears the table, and a road
+    /// that reattaches a page checks each of its streams' sessions against it.
+    pub fn holds(&self, id: u64) -> bool {
+        self.sessions.contains_key(&id)
+    }
+
     /// Whether `id` is a session a road the shell holds answers now.
     #[cfg(test)]
     pub fn is_shells(&self, id: u64) -> bool {
