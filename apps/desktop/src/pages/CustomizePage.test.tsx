@@ -1107,7 +1107,7 @@ describe("night replies on a routine's card", () => {
 });
 
 describe("Memory's doubts (item 237w), as the StatesSafety board draws them", () => {
-  it("shows two facts that disagree together under Which is right?, each with This one, and neither with the team's facts", async () => {
+  it("shows two facts that disagree together under Which is right?, each with Keep this one, and neither with the team's facts", async () => {
     const html = await drawDemo();
     const known = words(between(html, "memory-known", "memory-doubts"));
     expect(known).not.toContain("Open until");
@@ -1119,8 +1119,8 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
     expect(count(doubts, 'data-testid="fact-disputed"')).toBe(2);
     expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
     // Each side is named in its button, and offers nothing that would settle it another way.
-    expect(doubts).toContain('aria-label="This one is right: Open until 6 pm on weekdays"');
-    expect(doubts).toContain('aria-label="This one is right: Open until 8 pm on weekdays"');
+    expect(doubts).toContain('aria-label="Keep this one: Open until 6 pm on weekdays"');
+    expect(doubts).toContain('aria-label="Keep this one: Open until 8 pm on weekdays"');
     for (const other of ["fact-confirm", "fact-correct", "fact-forget", "fact-still-true"]) expect(doubts).not.toContain(`data-testid="${other}"`);
   });
 

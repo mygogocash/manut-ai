@@ -241,8 +241,8 @@ test.describe("in Practice", () => {
     await expect(page.getByTestId("memory-known")).not.toContainText("Open until");
     await page.screenshot({ path: test.info().outputPath("doubts-before.png"), fullPage: true });
 
-    // Keyboard only: Tab reaches "This one" on the 8 pm side, and Enter picks it.
-    const pick8 = page.getByRole("button", { name: "This one is right: Open until 8 pm on weekdays" });
+    // Keyboard only: Tab reaches "Keep this one" on the 8 pm side, and Enter picks it.
+    const pick8 = page.getByRole("button", { name: "Keep this one: Open until 8 pm on weekdays" });
     await pick8.focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("memory-doubts")).toHaveCount(0);

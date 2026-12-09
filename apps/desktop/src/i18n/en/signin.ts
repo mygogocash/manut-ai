@@ -8,5 +8,5 @@ export const signin = {
   // Settings › General's Sign in group (src/settings/SignInPanel.tsx)
   "signin.group": "Sign in",
   "signin.on": "On now",
-  "signin.noApi": "Signing in isn't set up on this computer yet. To work on your real account, choose Connected in Settings › Developer.",
+  "signin.noApi": "Signing in isn't set up on this computer yet. To work on your real account, open Settings, go to the Developer page and choose Connected.",
 };

@@ -79,7 +79,7 @@ export const files: Record<keyof typeof en, string> = {
   "files.tabPreview": "{name}(预览,再打开一次即可保留)",
   "files.closeAsk": "关闭 {name} 之前要保存更改吗?",
   "files.closeSave": "保存并关闭",
-  "files.closeSaveFailed": "{name} 无法保存,所以仍保持打开。",
+  "files.closeSaveFailed": "无法保存 {name}。它仍保持打开，你的更改还在。请再试着保存一次。",
   "files.treeShow": "文件",
   "files.treeBack": "返回文件",
   "files.noFileOpen": "没有打开的文件。请从列表中选一个。",
