@@ -687,6 +687,16 @@ describe("night replies, as the page asks them and as the runtime answers", () =
     expect(act(ROUTINES_START, { type: "nightAsk", routine: "night-replies" }, { type: "reset" })).toEqual(ROUTINES_START);
   });
 
+  it("a late handoff offer opens the confirm on a quiet page but never discards a draft, a Remove question or another confirm", () => {
+    expect(act(ROUTINES_START, { type: "nightOffer", routine: "night-replies" })).toMatchObject({ night: "night-replies" });
+    const drafting = act(ROUTINES_START, { type: "open" }, { type: "set", patch: { name: "Weekly stock" } });
+    expect(act(drafting, { type: "nightOffer", routine: "night-replies" })).toEqual(drafting);
+    const removing = act(ROUTINES_START, { type: "remove", routine: "r1" });
+    expect(act(removing, { type: "nightOffer", routine: "night-replies" })).toEqual(removing);
+    const asked = act(ROUTINES_START, { type: "nightAsk", routine: "other" });
+    expect(act(asked, { type: "nightOffer", routine: "night-replies" })).toEqual(asked);
+  });
+
   it("holds still while a request is on its way, and a refusal keeps the confirm open with its words", () => {
     const going = act(ROUTINES_START, { type: "nightAsk", routine: "night-replies" }, { type: "begin", what: "night", routine: "night-replies" });
     expect(going).toMatchObject({ switching: "night-replies", night: "night-replies" });

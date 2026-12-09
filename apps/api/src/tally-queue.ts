@@ -49,15 +49,22 @@ export async function drainTallies(kv: TallyKv, send: (report: TallyReport) => P
   if (draining.has(kv)) return;
   draining.add(kv);
   try {
-    for (const [key, report] of [...kv.list<TallyReport>({ prefix: PREFIX })]) {
-      let sent: Sent;
-      try {
-        sent = await send(report);
-      } catch {
-        sent = "retry";
+    // A report queued while this drain awaits a send is not in the snapshot taken before it, and a second drain leaves at once, so the
+    // queue is read again after each pass until it is empty: that report is sent now and not left for the next decision (CodeRabbit
+    // on #953). Every pass deletes what it sent, so the loop ends when the queue is empty or a send is not delivered.
+    for (;;) {
+      const waiting = [...kv.list<TallyReport>({ prefix: PREFIX })];
+      if (waiting.length === 0) return;
+      for (const [key, report] of waiting) {
+        let sent: Sent;
+        try {
+          sent = await send(report);
+        } catch {
+          sent = "retry";
+        }
+        if (sent === "retry") return;
+        kv.delete(key);
       }
-      if (sent === "retry") return;
-      kv.delete(key);
     }
   } finally {
     draining.delete(kv);
