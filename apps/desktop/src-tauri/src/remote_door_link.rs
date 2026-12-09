@@ -20,6 +20,7 @@
 //! gathered first (`Pending`) and handed to the door after the lock is let go, and a stream the door closed asks nothing of
 //! the door. Nothing here is logged, and no error names a key, a token, a frame or a message.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use serde_json::Value;
@@ -43,6 +44,10 @@ pub trait Env: Send + Sync + 'static {
     /// Where a phone's simulator requests are answered (item 206i): the app's acts, or a test's.
     fn acts(&self) -> Arc<Acts> {
         crate::remote_sim_acts::ACTS.clone()
+    }
+    /// Main's page as counted now (`page_now`): the app's count, or a test's.
+    fn page(&self) -> u64 {
+        page_now()
     }
 }
 
@@ -207,8 +212,18 @@ impl Hub {
 
     /// A page attaches: the pairing door's streams end, and it is handed the phones' sessions still open on this door and
     /// the messages queued for them. Nothing else queued is handed again: the opens and closes are what the snapshot says.
+    #[cfg(test)]
     pub fn attach(&self, page: Sink) -> Snapshot {
         self.with(|s, out, sessions| s.attach(page, &|_| false, out, sessions))
+    }
+
+    /// `attach` for the page counted `page` (`page_now`), checked inside the streams' lock: None, and nothing drained or
+    /// replaced, once main has begun loading another page since. A door command the old page sent before it went can
+    /// finish after the reload (Tailscale is asked first, for seconds at most), and what it took would go to a page that is
+    /// gone instead of the one that replaced it.
+    pub fn attach_from(&self, page: u64, sink: Sink) -> Option<Snapshot> {
+        let env = self.env.clone();
+        self.with(|s, out, sessions| (env.page() == page).then(|| s.attach(sink, &|_| false, out, sessions)))
     }
 
     /// The page is going: what arrives now waits for the next.
@@ -313,9 +328,30 @@ impl Reply for HubReply {
     }
 }
 
-/// The page's channel as a sink: false once it cannot be reached.
-pub fn page_sink(events: tauri::ipc::Channel<Value>) -> Sink {
-    Box::new(move |event| events.send(event.clone()).is_ok())
+/// Main's page, counted: one more each time it begins loading another (`page_loading`). A door command captures it when
+/// it starts, and what it attaches is the page's only while the count is still that.
+static PAGE: AtomicU64 = AtomicU64::new(0);
+
+/// The page that is main's now.
+pub fn page_now() -> u64 {
+    PAGE.load(Ordering::SeqCst)
+}
+
+/// Main's page began loading another: every page counted before it is gone, whatever its door commands still hold.
+pub fn page_loading() {
+    PAGE.fetch_add(1, Ordering::SeqCst);
+}
+
+/// `send` as the sink of the page counted `page` on `count`: false, so the streams let go of it and queue for the next
+/// page, from the moment main begins loading another. The doors' own `detach_page` cannot always reach a hub (it does not
+/// wait on a road change), so the sink does not rely on it.
+pub fn fenced(count: &'static AtomicU64, page: u64, send: impl Fn(&Value) -> bool + Send + 'static) -> Sink {
+    Box::new(move |event| count.load(Ordering::SeqCst) == page && send(event))
+}
+
+/// The channel of the page counted `page` as a sink: false once it cannot be reached, or once it is not main's page.
+pub fn page_sink(events: tauri::ipc::Channel<Value>, page: u64) -> Sink {
+    fenced(&PAGE, page, move |event| events.send(event.clone()).is_ok())
 }
 
 /// What a page that opened or attached to a door is handed with the door's own answer.

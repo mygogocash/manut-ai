@@ -3373,7 +3373,9 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 remote_relay::detach_page();
                 // Item 206h: the page that showed the code is going, so the pairing ends with it.
                 remote_pairing::end_now();
-                // Item 206g: so do the doors' streams, the tailnet's and the local network's.
+                // Item 206g: so do the doors' streams, the tailnet's and the local network's. The page is counted first, so a
+                // door command the old page sent that is still waiting on Tailscale or a road change attaches nothing.
+                remote_door_link::page_loading();
                 remote_door::detach_page();
                 local_door::detach_page();
             }

@@ -1128,13 +1128,14 @@ impl Road {
 
     /// Attaches `page` to the running door when it serves `host_id` from `origin`: the door a reload of the page left. None
     /// with no such door, or while quitting.
-    fn attach(&self, host_id: &str, origin: &str, page: crate::remote_streams::Sink) -> Option<crate::remote_streams::Snapshot> {
+    /// `page` is the page the command came from (`remote_door_link::page_now`): a page that has gone since attaches nothing.
+    fn attach(&self, host_id: &str, origin: &str, page: u64, sink: crate::remote_streams::Sink) -> Option<crate::remote_streams::Snapshot> {
         let slot = self.door.lock_or_recover();
         if self.exiting.load(Ordering::SeqCst) {
             return None;
         }
         let door = slot.as_ref().filter(|d| d.serves(host_id, origin))?;
-        Some(door.hub()?.attach(page))
+        door.hub()?.attach_from(page, sink)
     }
 
     fn off_with(&self, off: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
@@ -1236,6 +1237,8 @@ pub fn end_sessions() {
 /// every phone on it goes on.
 #[tauri::command]
 pub async fn tailscale_door_on(webview: tauri::Webview, host_id: String, origin: String, on_event: tauri::ipc::Channel<Value>) -> Result<DoorOn, String> {
+    // The page this came from, counted before anything waits: a reload while Tailscale is asked makes it another's.
+    let page = crate::remote_door_link::page_now();
     door_allowed(&webview)?;
     tauri::async_runtime::spawn_blocking(move || {
         let crate::tailscale::Tailscale::Ready { name } = crate::tailscale::read() else {
@@ -1246,12 +1249,13 @@ pub async fn tailscale_door_on(webview: tauri::Webview, host_id: String, origin:
             return Err(crate::remote_channel::word::OFF.into());
         }
         let port = crate::tailscale_serve::DOOR_PORT;
-        if let Some(attached) = ROAD.attach(&host_id, &origin, crate::remote_door_link::page_sink(on_event.clone())) {
+        if let Some(attached) = ROAD.attach(&host_id, &origin, page, crate::remote_door_link::page_sink(on_event.clone(), page)) {
             return Ok(DoorOn { name, port, attached: attached.into() });
         }
         let exe = crate::tailscale_serve::cli();
         let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
-        let attached = hub.attach(crate::remote_door_link::page_sink(on_event));
+        // A page that has gone since makes no door either: the page that replaced it asks for its own.
+        let attached = hub.attach_from(page, crate::remote_door_link::page_sink(on_event, page)).ok_or(crate::remote_channel::word::CLOSED)?;
         ROAD.on_with(exe.as_deref(), port, crate::tailscale::LIMIT, || {
             Ok(Door::start(SocketAddr::from(([127, 0, 0, 1], port)), &host_id, &origin, hub.clone())?.with_hub(hub.clone()))
         })?;
@@ -1327,15 +1331,16 @@ mod tests {
     fn a_page_that_reloaded_attaches_to_the_running_door_only_for_its_host_and_origin() {
         let road = Road::default();
         let sink = || -> crate::remote_streams::Sink { Box::new(|_| true) };
-        assert!(road.attach(HOST, ORIGIN, sink()).is_none(), "no door yet");
+        let page = crate::remote_door_link::page_now();
+        assert!(road.attach(HOST, ORIGIN, page, sink()).is_none(), "no door yet");
         let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
         *road.door.lock().unwrap() = Some(Door::start(SocketAddr::from(([127, 0, 0, 1], 0)), HOST, ORIGIN, hub.clone()).unwrap().with_hub(hub));
-        assert!(road.attach(HOST, "https://manut.xyz", sink()).is_none(), "another origin");
-        assert!(road.attach(&"B".repeat(43), ORIGIN, sink()).is_none(), "another host");
-        assert!(road.attach(HOST, ORIGIN, sink()).is_some());
-        assert!(road.attach(HOST, &format!("{ORIGIN}/"), sink()).is_some(), "the origin in its one spelling");
+        assert!(road.attach(HOST, "https://manut.xyz", page, sink()).is_none(), "another origin");
+        assert!(road.attach(&"B".repeat(43), ORIGIN, page, sink()).is_none(), "another host");
+        assert!(road.attach(HOST, ORIGIN, page, sink()).is_some());
+        assert!(road.attach(HOST, &format!("{ORIGIN}/"), page, sink()).is_some(), "the origin in its one spelling");
         road.exiting.store(true, Ordering::SeqCst);
-        assert!(road.attach(HOST, ORIGIN, sink()).is_none(), "not while quitting");
+        assert!(road.attach(HOST, ORIGIN, page, sink()).is_none(), "not while quitting");
     }
 
     fn door(heard: &Arc<Heard>, wait: Duration) -> Door {

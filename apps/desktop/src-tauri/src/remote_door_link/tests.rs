@@ -12,7 +12,7 @@ use crate::remote_sim_acts::tests::{road_acts, road_listing};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::net::{SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 use tungstenite::client::IntoClientRequest;
@@ -33,6 +33,8 @@ struct FakeEnv {
     pair: Arc<FakePair>,
     pairing: Arc<Pairing>,
     acts: Arc<Acts>,
+    /// Main's page as this test counts it, standing in for the app's (`page_now`), which other tests share.
+    page: AtomicU64,
     /// Run once, the next time the switch is read: what a test does at that very moment.
     at_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -44,7 +46,7 @@ impl FakeEnv {
         sessions.begin(true);
         let pair = FakePair::new();
         let pairing = Arc::new(Pairing::new(pair.clone()));
-        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing, acts: road_acts(DEVICE), at_read: Mutex::new(None) })
+        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing, acts: road_acts(DEVICE), page: AtomicU64::new(0), at_read: Mutex::new(None) })
     }
 }
 
@@ -65,6 +67,9 @@ impl Env for FakeEnv {
     }
     fn acts(&self) -> Arc<Acts> {
         self.acts.clone()
+    }
+    fn page(&self) -> u64 {
+        self.page.load(Ordering::SeqCst)
     }
 }
 
@@ -628,4 +633,46 @@ fn a_switch_off_that_falls_between_the_admission_and_the_insert_still_ends_the_s
     *env.at_read.lock().unwrap() = Some(Box::new(sweep));
     hub.open(STREAM, DEVICE);
     wait_until(|| !hub.streams.lock().unwrap().has_streams() && out.closed.lock().unwrap().contains(&STREAM));
+}
+
+#[test]
+fn a_door_command_from_a_page_that_has_gone_takes_nothing_and_the_next_page_gets_it() {
+    let env = FakeEnv::new();
+    let (hub, out, first) = stand_in(&env);
+    let (mut phone, session) = stand_in_handshake(&hub, &out, &first);
+    // The old page asks for the door, and main begins loading another while Tailscale is asked; a phone's message waits.
+    let old = env.page.load(Ordering::SeqCst);
+    hub.detach();
+    env.page.fetch_add(1, Ordering::SeqCst);
+    for f in phone.seal(b"meanwhile") {
+        hub.frame(STREAM, &f);
+    }
+    assert_eq!(hub.queued(), 1);
+    // The old command finishes now: it is handed nothing, and drains nothing.
+    let gone = Page::new();
+    assert!(hub.attach_from(old, gone.sink()).is_none());
+    assert_eq!(hub.queued(), 1, "what waited is still there for the page that replaced it");
+    assert!(gone.quiet());
+    // The new page's own command is handed the session and the message.
+    let next = Page::new();
+    let attached = hub.attach_from(env.page.load(Ordering::SeqCst), next.sink()).expect("the page that is main's now");
+    assert_eq!(attached.sessions, vec![json!({"stream": STREAM, "device": DEVICE, "session": session})]);
+    assert_eq!(unb64(&attached.queued[0]["message"]), b"meanwhile");
+}
+
+#[test]
+fn a_page_sink_lets_go_once_main_loads_another_page() {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let env = FakeEnv::new();
+    let (hub, out, _first) = stand_in(&env);
+    let page = Page::new();
+    hub.attach(fenced(&COUNT, 0, { let sink = page.sink(); move |event| sink(event) }));
+    let (mut phone, _session) = stand_in_handshake(&hub, &out, &page);
+    // Main begins loading another page, and the doors' `detach_page` could not reach the hub: the sink lets go itself.
+    COUNT.fetch_add(1, Ordering::SeqCst);
+    for f in phone.seal(b"after the reload") {
+        hub.frame(STREAM, &f);
+    }
+    assert!(page.quiet(), "nothing reaches the page that went");
+    assert_eq!(hub.queued(), 1, "it waits for the next page");
 }

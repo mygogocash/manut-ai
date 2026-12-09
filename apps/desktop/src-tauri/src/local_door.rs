@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::lock::LockOrRecover;
 use crate::remote_door::{DeviceEntry, Door, Hellos, HostState};
-use crate::remote_door_link::{page_sink, Attached, Hub, ShellEnv};
+use crate::remote_door_link::{page_now, page_sink, Attached, Hub, ShellEnv};
 use crate::remote_streams::{Sink, Snapshot};
 
 /// The one port the door listens on, on every address: `47100` is the tailnet door's, and this is the next number.
@@ -179,13 +179,14 @@ impl Switch {
 
     /// Attaches `page` to the running door when it serves `host_id` and the page named the consent it shows: the door a
     /// reload of the page left, whose phones go on. Its addresses and what the page is handed; None with no such door.
-    fn attach(&self, consent: u32, host_id: &str, page: Sink) -> Option<(Vec<String>, Snapshot)> {
+    /// `page` is the page the command came from (`remote_door_link::page_now`): a page that has gone since attaches nothing.
+    fn attach(&self, consent: u32, host_id: &str, page: u64, sink: Sink) -> Option<(Vec<String>, Snapshot)> {
         if consent != CONSENT_VERSION {
             return None;
         }
         let slot = self.door.lock_or_recover();
         let (door, addresses) = slot.as_ref().filter(|(d, _)| d.serves(host_id, ""))?;
-        Some((addresses.clone(), door.hub()?.attach(page)))
+        Some((addresses.clone(), door.hub()?.attach_from(page, sink)?))
     }
 
     /// Turns it off: every socket the door holds closes, and the port is free again.
@@ -240,16 +241,19 @@ pub fn end_sessions() {
 /// consent.
 #[tauri::command]
 pub async fn local_door_on(webview: tauri::Webview, host_id: String, consent: u32, on_event: tauri::ipc::Channel<Value>) -> Result<LocalOn, String> {
+    // The page this came from, counted before anything waits: a reload meanwhile makes it another's.
+    let page = page_now();
     crate::remote_relay::main_only(&webview)?;
     if !crate::remote_keys::gate().is_on() {
         return Err(crate::remote_channel::word::OFF.into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some((addresses, attached)) = ROAD.attach(consent, &host_id, page_sink(on_event.clone())) {
+        if let Some((addresses, attached)) = ROAD.attach(consent, &host_id, page, page_sink(on_event.clone(), page)) {
             return Ok(LocalOn { addresses, attached: attached.into() });
         }
         let hub = Hub::new(Arc::new(ShellEnv));
-        let attached = hub.attach(page_sink(on_event));
+        // A page that has gone since makes no door either: the page that replaced it asks for its own.
+        let attached = hub.attach_from(page, page_sink(on_event, page)).ok_or(crate::remote_channel::word::CLOSED)?;
         let addresses = ROAD.on(consent, |hellos| {
             let addresses = bind_set(&assigned());
             let door = Door::start_local(&addresses, &host_id, hub.clone(), hellos)?.with_hub(hub.clone());
@@ -312,13 +316,13 @@ mod tests {
         let door = Door::stand_in_for(hub.clone(), Duration::from_secs(5), Duration::from_secs(60), Hellos::default()).with_hub(hub.clone());
         switch.on(CONSENT_VERSION, |_| Ok((door, vec!["192.168.1.20:47101".into()]))).unwrap();
         let sink = || -> Sink { Box::new(|_| true) };
-        assert!(switch.attach(CONSENT_VERSION + 1, &"A".repeat(43), sink()).is_none(), "another consent");
-        assert!(switch.attach(CONSENT_VERSION, &"B".repeat(43), sink()).is_none(), "another host");
-        let (addresses, attached) = switch.attach(CONSENT_VERSION, &"A".repeat(43), sink()).expect("the same host");
+        assert!(switch.attach(CONSENT_VERSION + 1, &"A".repeat(43), page_now(), sink()).is_none(), "another consent");
+        assert!(switch.attach(CONSENT_VERSION, &"B".repeat(43), page_now(), sink()).is_none(), "another host");
+        let (addresses, attached) = switch.attach(CONSENT_VERSION, &"A".repeat(43), page_now(), sink()).expect("the same host");
         assert_eq!(addresses, vec!["192.168.1.20:47101".to_string()]);
         assert!(attached.sessions.is_empty());
         switch.off();
-        assert!(switch.attach(CONSENT_VERSION, &"A".repeat(43), sink()).is_none(), "a door turned off is gone");
+        assert!(switch.attach(CONSENT_VERSION, &"A".repeat(43), page_now(), sink()).is_none(), "a door turned off is gone");
     }
     use std::net::TcpStream;
     use std::sync::atomic::{AtomicUsize, Ordering};
