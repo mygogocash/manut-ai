@@ -79,5 +79,9 @@ if { git diff --cached --name-only; git diff --name-only "$mb" HEAD; } | grep -q
   ( cd apps/desktop/src-tauri && CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target cargo check --locked --tests ) > "$logs/merge-disjoint-cargo.log" 2>&1 \
     || { git merge --abort; echo "the merged tree fails cargo check ($logs/merge-disjoint-cargo.log): nothing merged"; exit 1; }
 fi
-gh pr ready "$pr" --repo "$repo" > /dev/null 2>&1
+# The pull request is marked ready before the commit, and a failure (the queue's gh limit ends a stalled call with 124) stops
+# the merge here: the commit would otherwise be pushed to alpha and the entry dropped with its pull request still a draft
+# (CodeRabbit on #934). The merge is aborted, as every other refusal above is, so the worktree ends clean.
+gh pr ready "$pr" --repo "$repo" > /dev/null 2>&1 \
+  || { git merge --abort; echo "could not mark #$pr ready on GitHub: nothing merged"; exit 1; }
 git commit -q -F "$msg" && echo "merged $branch (#$pr, ${head:0:8}) into alpha at $(git rev-parse --short=12 HEAD); alpha had moved since ${mb:0:8} only in files it does not touch, the plan and the backlog aside"
