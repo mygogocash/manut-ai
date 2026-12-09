@@ -17,6 +17,12 @@ export const PRACTICE_POWERS_KEY = "manut.practice.powers.v1";
  *  characters, so a longer one is not this code's, and it is read as unreadable: every power then stands as Asks first. */
 export const MAX_POWERS_RECORD = 16_384;
 
+/** Where the record keeps how many times each power was set to Never, beside the choices and in the same write, so a revocation and the
+ *  choice that made it land together or not at all. An ask remembers the count it was made under, and a count that has moved since is
+ *  a Never set after it, which no later Asks first brings back (CodeRabbit on #852). Not a workspace id: none is spelled this way. */
+const REVOKED = "$revoked";
+const revokedKey = (shop: string, member: string, power: string) => `${shop}\u0000${member}\u0000${power}`;
+
 type Store = Pick<Storage, "getItem" | "setItem">;
 /** Workspace, then member, then that member's record, as kept. */
 type Kept = Record<string, Record<string, unknown>>;
@@ -29,12 +35,23 @@ export class PowersNotSaved extends Error {}
 export class PracticePowers {
   /** The choices of workspaces that do not outlive the run, by workspace. */
   private readonly forRun = new Map<string, Record<string, unknown>>();
+  /** The same count for the workspaces that do not outlive the run. */
+  private readonly revokedForRun = new Map<string, number>();
 
   constructor(private readonly store: Store | undefined = defaultStore()) {}
 
   /** Back to no choices for the run's workspaces. What the person's own workspace keeps stays, as the app's restart keeps it. */
   reset(): void {
     this.forRun.clear();
+    this.revokedForRun.clear();
+  }
+
+  /** How many times `power` of `member` in `shop` has been set to Never, as the record stands now. An unreadable record says 0, so an
+   *  ask made under a higher count reads as revoked: it fails closed. */
+  revocations(shop: string, member: string, power: string): number {
+    if (shop !== OWN_SHOP) return this.revokedForRun.get(revokedKey(shop, member, power)) ?? 0;
+    const n = this.readKept()?.[REVOKED]?.[revokedKey(shop, member, power)];
+    return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : 0;
   }
 
   /** The member's record in `shop` as it stands now, for `decide`. Anything that cannot be read is `undefined`, which `decide`
@@ -50,13 +67,16 @@ export class PracticePowers {
   choose(shop: string, member: string, power: string, answer: PowerChoice): { ok: true; choices: MemberChoices } | { ok: false; reason: ChoiceRefusal } {
     const next = withChoice(this.read(shop, member), member, power, answer);
     if (!next.ok) return next;
+    const key = revokedKey(shop, member, power);
+    const count = this.revocations(shop, member, power) + (answer === "never" ? 1 : 0);
     if (shop !== OWN_SHOP) {
       this.forRun.set(shop, { ...this.forRun.get(shop), [member]: next.choices });
+      if (answer === "never") this.revokedForRun.set(key, count);
       return next;
     }
     // An unreadable record starts again from nothing set to Never, as `read` reads it, and is replaced whole.
     const kept = this.readKept() ?? {};
-    const out: Kept = { ...kept, [shop]: { ...kept[shop], [member]: next.choices } };
+    const out: Kept = { ...kept, [shop]: { ...kept[shop], [member]: next.choices }, ...(answer === "never" ? { [REVOKED]: { ...kept[REVOKED], [key]: count } } : {}) };
     try {
       if (!this.store) throw new Error("no store");
       const text = JSON.stringify(out);

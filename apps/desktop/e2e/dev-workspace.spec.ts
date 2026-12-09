@@ -100,7 +100,8 @@ for (const [w, h] of [[1440, 900], [1024, 720]] as const) {
     // each other tab is reached from the strip, and the terminals' list is one of them
     await page.getByTestId("dev-tab-terminals").click();
     await expect(page.getByTestId("side-sessions")).toBeVisible();
-    await expect(page.getByTestId("lanes-band")).toHaveCount(0);
+    // the Lanes tab's body stays mounted behind it, out of sight, for the jobs and drafts it holds (DevTabs.tsx `keep`)
+    await expect(page.getByTestId("lanes-band")).toBeHidden();
     await laidOut(page, ["sidebar", "dev-tab-terminals", "dev-ws-body", "termpanel"]);
     // an open lane: the chat, the pane beside it on Files and the terminals under both
     await openSession(page, ids[0]);
@@ -133,7 +134,7 @@ test("the newest chat line stays in view when the bottom panel opens", async ({ 
   await expect(tl.getByText("Line 6:").last()).toBeInViewport();
 });
 
-test("each edge moves by a drag and by its arrow keys, within its limits, and a double click gives its default back", async ({ page }) => {
+test("each edge moves by a drag and by its arrow keys, within its limits, and a double click or Enter gives its default back", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const id = await startIn(page, "Add a PromptPay QR to the checkout.");
   await openSession(page, id);
@@ -187,6 +188,12 @@ test("each edge moves by a drag and by its arrow keys, within its limits, and a 
   await expect.poll(() => height(page, "termpanel")).toBe(900 - 160);
   await top.dblclick();
   await expect.poll(() => height(page, "termpanel")).toBe(260);
+  // Enter gives the default back too, as on the pane's edge (CodeRabbit on #830)
+  await top.focus();
+  await page.keyboard.press("ArrowUp");
+  await expect.poll(() => height(page, "termpanel")).toBe(260 + 16);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => height(page, "termpanel")).toBe(260);
 });
 
 test("each project's sizes and tab come back after a reload, and another project keeps its own", async ({ page }) => {
@@ -232,6 +239,15 @@ test("each project's sizes and tab come back after a reload, and another project
   await openSession(page, two);
   await expect.poll(() => width(page, "lane-pane")).toBe(start + 32);
   await expect.poll(() => height(page, "termpanel")).toBe(260 + 32);
+  // The edge stays as the lane's pane is replaced, and says the width of the pane on screen, not the one before it, the keyboard's steps
+  // included (CodeRabbit on #830).
+  await expect.poll(() => now(paneEdge(page))).toBe(start + 32);
+  await openSession(page, one);
+  await expect.poll(() => width(page, "lane-pane")).toBe(start + 64);
+  await expect.poll(() => now(paneEdge(page))).toBe(start + 64);
+  await paneEdge(page).focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect.poll(() => now(paneEdge(page))).toBe(start + 80);
 });
 
 test("the terminal key shows and hides the bottom panel on the Code page, and the tabs answer the arrow keys", async ({ page }) => {
@@ -285,6 +301,41 @@ test("New session's + is at the tab strip's end on every tab: New lane on the La
   await page.getByTestId("dev-tab-terminals").click();
   await page.getByTestId("session-new").click();
   await expect(page.getByTestId("session-menu")).toHaveCount(1);
+});
+
+// With the terminal panel at its tallest the page's body, which hides what overflows it, is shorter than New session's menu: the menu
+// opened from the tab strip then stands over the panel, inside the window, and every row of it can be reached (CodeRabbit on #830).
+test("New session's menu is whole and every row of it reachable when the terminal panel is at its tallest", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await startIn(page, "Add a PromptPay QR to the checkout.");
+  await openCode(page);
+  await page.keyboard.press("Control+Backquote");
+  await expect(panel(page)).toBeVisible();
+  const t = (await panelEdge(page).boundingBox())!;
+  await page.mouse.move(t.x + 40, t.y + t.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(t.x + 40, -500, { steps: 6 });
+  await page.mouse.up();
+  await expect.poll(() => height(page, "termpanel")).toBe(720 - 160);
+  await page.getByTestId("session-new").click();
+  const menu = page.getByTestId("session-menu");
+  await expect(menu).toBeVisible();
+  const m = (await menu.boundingBox())!;
+  expect(m.y + m.height).toBeLessThanOrEqual(720);
+  // each row is drawn on top, where a press lands on it, the last one after a scroll inside the menu if it needs one
+  const rows = menu.getByRole("menuitem");
+  for (const row of [rows.first(), rows.last()]) {
+    await row.scrollIntoViewIfNeeded();
+    const hit = await row.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    });
+    expect(hit).toBe(true);
+  }
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  // closed, the page's body hides what overflows it again and the window does not scroll
+  expect(await page.evaluate(() => getComputedStyle(document.querySelector(".mpage-body")!).overflowY)).toBe("hidden");
 });
 
 test("Simple view looks as it did: the reading column, Kit's panel in the owner's form, no tabs and no terminals' list", async ({ page }) => {

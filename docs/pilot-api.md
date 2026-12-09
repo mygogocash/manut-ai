@@ -1066,8 +1066,12 @@ Under the admin gate, as an exact `ADMIN_METHODS` entry. The body is `{ tenant, 
   - `{ kind: "books_sheet", month }`: a month (`YYYY-MM`) of the shop's books appended to the owner's Google Sheet, asked
     first ("Google Sheets for Ton's books", below). The owner starts the same job from their session
     (`POST /v1/google/books`).
+  - `{ kind: "page", topic }`: a page about the topic, 1 to 500 characters once trimmed, which Pim writes in Markdown and keeps
+    privately in the workspace's Artifacts ("What the team made", below; item 237q3).
+  - `{ kind: "price_sheet", topic }`: a price list of what the topic names, 1 to 500 characters once trimmed, which Ton writes as
+    a sheet from the topic and the facts the owner confirmed, and keeps privately in Artifacts the same way.
 
-A reply is Nam's job, a post Pim's, and a summary and an append Ton's. A job asked of another member is passed to the member whose job
+A reply is Nam's job, a post and a page Pim's, and a summary, an append and a price list Ton's. A job asked of another member is passed to the member whose job
 it is, and the answer says who did it.
 
 While the shop's team is paused (Pause everyone), nothing new starts: 409 `team_paused`. A member the shop's template
@@ -1090,10 +1094,10 @@ type WorkerRun = {
 type Draft = {
   attemptId: string;                   // the attempt that wrote it: one draft per attempt
   member: string;                      // "nam", "pim" or "ton"
-  job: string;                         // "reply", "post", "daily_summary" or "books_sheet"
+  job: string;                         // "reply", "post", "daily_summary", "books_sheet", "page" or "price_sheet"
   text: string;                        // the words, for the owner to read
-  about?: { messageId?: string; date?: string; month?: string };  // the message a reply answers; the day a summary
-                                       // or the month an append covers
+  about?: { messageId?: string; date?: string; month?: string; madeId?: string };  // the message a reply answers; the
+                                       // day a summary or the month an append covers; the item a page or a price list kept
   send?: { answer: "draft_only" | "ask"; kind: "reply" | "command" };  // what sending would take (below)
   at: string;
 };
@@ -1118,7 +1122,8 @@ job's task behind with no attempt on it, which holds nothing.
 A job that started answers 200, also when it failed, because its task and the audit log record it. `reason` is then
 `not_connected` (the LINE connection the customer wrote to is gone), `budget` (the shop's model cap is spent),
 `not_configured` (no model key yet), `provider_error`, `memory_unavailable`, `payments_unavailable`,
-`vault_unavailable`, `empty_draft`, an append's own codes ("Google Sheets for Ton's books", below), or a code of the job
+`vault_unavailable`, `empty_draft`, a page's or a price list's own codes (`not_a_sheet`, `sheet_too_large`, and the keep's
+`too_many`, `too_large` and `made_unavailable`, "What the team made", below), an append's own codes ("Google Sheets for Ton's books", below), or a code of the job
 flow's own.
 
 **Rules**
@@ -3036,7 +3041,7 @@ routine is allowable, its member's work is a reply, none holds, no Not now or Tu
 counted asks in a row were approved unchanged. An ask counts when a person's decision on a reply carrying the runner's claim
 settles in the task object, which reports it to the shop object's `POST /routines/offer/tally` (`x-routines`), counted once by its
 request id: approved at revision 1 adds one, approved after a change or declined starts the count again, and the allowance's own
-settle counts nothing. Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
+settle counts nothing. The report is queued in the task object's storage in the decision's own transaction and removed only after the shop's object answers 2xx (or refuses it for good with a 4xx other than 408 and 429); a report that did not get through is sent again, oldest first, by the next decision, at most 200 waiting (the oldest dropped). Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
 `allowance.declined` in the audit log, naming the routine (and the allowance, for the first two).
 
 A run of such a routine, once Nam has drafted the reply and only past the connection's practice mode with both switches on: the
@@ -3996,7 +4001,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
 | `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
-| `GET /v1/web/receipt` | exactly `?token=` | `GET /v1/receipt?id=` with the workspace's own session (item 331j, a receipt's read; `docs/decisions/331j-receipt-live.md`). The token is `<workspace>.<payment>`: the workspace id's 32 hex digits without dashes, a dot and the payment's 26-character id (`sub-` + 9 + `-` + 3 + `-` + 8), 59 characters, and any other shape is refused before any lookup. Only the workspace's owner reads a receipt (no route of the app shows a helper the workspace's money, so a helper is refused whatever they may see; the role is read from the session in the handler, never the request). Answer 200 `{ receipt: { reference, item: "subscription", amountSatang, currency: "thb", paidAt, business } }` and nothing more: no slip reference or note, PaymentIntent, checkout, customer email or card. `amountSatang` is a whole number (a stored amount that is not one is not a receipt). Only a recorded payment is read, and a payment is recorded only once Stripe confirms it (or the operator saw the money), so one still pending, which has no record, is a 404 like an unknown id. Everything that is not a receipt for this person is one 404 `{ error: "receipt_not_found" }`: a malformed token, signed out (the cookies are still cleared), no session for that workspace, a helper, a removed session, another workspace's payment, an unknown or unconfirmed one. An outage or a limit keeps its own answer (503 `web_unavailable`, 429). Every answer is `no-store` |
+| `GET /v1/web/receipt` | exactly `?token=` | `GET /v1/receipt?id=` with the workspace's own session (item 331j, a receipt's read; `docs/decisions/331j-receipt-live.md`). The token is `<workspace>.<payment>`: the workspace id's 32 hex digits without dashes, a dot and the payment's 26-character id (`sub-` + 9 + `-` + 3 + `-` + 8), 59 characters, and any other shape is refused before any lookup. Only the workspace's owner reads a receipt (no route of the app shows a helper the workspace's money, so a helper is refused whatever they may see; the role is read from the session in the handler, never the request). Answer 200 `{ receipt: { reference, item: "subscription", amountSatang, currency: "thb", paidAt, business } }` and nothing more (`business` is the workspace that paid, the name the receipt is billed to; the payee is always Manut AI): no slip reference or note, PaymentIntent, checkout, customer email or card. `amountSatang` is a whole number (a stored amount that is not one is not a receipt). Only a recorded payment is read, and a payment is recorded only once Stripe confirms it (or the operator saw the money), so one still pending, which has no record, is a 404 like an unknown id. Everything that is not a receipt for this person is one 404 `{ error: "receipt_not_found" }`: a malformed token, signed out (the cookies are still cleared), no session for that workspace, a helper, a removed session, another workspace's payment, an unknown or unconfirmed one. An outage or a limit keeps its own answer (503 `web_unavailable`, 429). Every answer is `no-store` |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 4,390,912 bytes + shop field since item 238j3; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
@@ -4366,10 +4371,17 @@ A page (HTML or Markdown) or a sheet (rows of cells) a member of the AI team mad
 read only with the workspace's own session, and sharing one is the artifact links' publish ask above. The desktop lists these
 beside the drafts it reads from the tasks (`docs/runtime-adapter.md`, "What the team made").
 
-**Who makes them.** Nothing on Connected makes a page or a sheet yet: the four worker jobs are a reply, a post, the daily summary
-and a books append to the owner's own Google sheet, none of them a page or a sheet the app keeps. The record is ready for the
-first job that does: it calls `keepMade(env, tenant, { member, taskId, attemptId, kind, name, body })` (`made.ts`), which keeps
-the item once per attempt. A second call for the same attempt answers the item the first kept (`again: true`), or `item: null`
+**Who makes them** (item 237q3; `docs/decisions/237q3-made-by-members.md`). Pim's `page` job writes a page and Ton's
+`price_sheet` job a price list ("Workers", above), one job kind each. The worker keeps what it made through its port's
+`keepMade` (`job-flow.ts`), which names the member from the task object's record of the attempt and the attempt's own id, and
+calls `keepMade(env, tenant, { member, taskId, attemptId, kind, name, body })` (`made.ts`), which keeps the item once per attempt.
+The item's name is the job's topic on one line, at most 120 characters (cut with an ellipsis). A page is the model's Markdown, at
+most 64 KiB of UTF-8 (`MAX_PAGE_BYTES`, `made-jobs.ts`): a longer page, or one the model was stopped in, is cut at a character
+and ends with a line saying it was cut. A price list is the model's answer read by JSON's parser as rows of text cells, the first
+the column names, inside one code fence or none; anything else fails the job `not_a_sheet`, and more than 1,000 rows, 50 columns,
+1,000 characters in a cell (`MAX_SHEET_CELL_CHARS`) or an answer the model was stopped in fails it `sheet_too_large`, keeping
+nothing. A kept item leaves a short draft on the job's task naming it, `about: { madeId }`. A job done again (`POST /v1/jobs/redo`)
+is a new attempt, so it keeps a new item. A second call for the same attempt answers the item the first kept (`again: true`), or `item: null`
 when the owner deleted it since, which stays deleted. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
 (text not blank, no NUL or lone surrogate), or `sheet` with `body` exactly `{ format: "rows", rows }` (1 to 1,000 rows of 1 to 50
 string cells). Refusals: 400 `invalid_request` (`member` a roster code, `taskId` and `attemptId` ids, `name` by the rule below),

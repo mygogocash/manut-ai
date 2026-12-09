@@ -11,7 +11,7 @@
 // The screen draws what it is handed and decides nothing about an ask. The composer pill is a separate piece
 // (`HomeComposer`) because the shell docks it above the tab bar, outside the page's scroll.
 import { Tag } from "@manut/ui-kit";
-import { useState, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MESSAGE_MAX } from "../../chat/Composer";
 import { CloseIcon, NewChatIcon } from "../../frame/icons";
 import { fill, type FrameWords } from "../../strings/frame";
@@ -95,6 +95,14 @@ function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] })
 export function HomeScreen(props: HomeScreenProps) {
   const { words, greeting, name, needs, deck } = props;
   const hello = name ? fill(words["phone.greetNamed"], { greeting, name }) : greeting;
+  // The deck is a tab stop only from two cards. When an update leaves one while the list holds focus, a browser would drop focus
+  // to the page; it goes to the deck's heading, the list's own name, instead (CodeRabbit on #889).
+  const deckList = useRef<HTMLUListElement>(null);
+  const deckTitle = useRef<HTMLHeadingElement>(null);
+  const stop = deck.length > 1;
+  useLayoutEffect(() => {
+    if (!stop && deckList.current && document.activeElement === deckList.current) deckTitle.current?.focus({ preventScroll: true });
+  }, [stop]);
   return (
     <div className="pf-scroll">
       <div className="pf-page hs-page" data-testid="home">
@@ -125,13 +133,13 @@ export function HomeScreen(props: HomeScreenProps) {
         )}
         {deck.length > 0 ? (
           <section aria-labelledby="hs-deck-title" className="hs-deck-box">
-            <h3 id="hs-deck-title" className="pf-day hs-deck-title">
+            <h3 id="hs-deck-title" ref={deckTitle} tabIndex={-1} className="pf-day hs-deck-title">
               {words["phone.deck"]}
             </h3>
             {/* Scrolls sideways by touch and, being focusable, by the arrow keys. Each card snaps into place. A lone card fills the
                 column and never overflows (`.hs-slide:only-child`), so there is nothing to scroll and no stop of its own: the
                 card's own controls are the stops. From two cards the list is a named stop (its heading names it) for the arrows. */}
-            <ul className="hs-deck" tabIndex={deck.length > 1 ? 0 : undefined} aria-labelledby="hs-deck-title" data-testid="home-deck">
+            <ul ref={deckList} className="hs-deck" tabIndex={deck.length > 1 ? 0 : undefined} aria-labelledby="hs-deck-title" data-testid="home-deck">
               {deck.map((card) => (
                 <li key={card.id} className="hs-slide">
                   <Card card={card} open={props.open} />
@@ -159,15 +167,31 @@ export function HomeScreen(props: HomeScreenProps) {
 export function HomeComposer({ words, state, onStart, mic = false }: { words: ComposerWords; state: ComposerState; onStart: (message?: string) => void; mic?: boolean }) {
   const [said, setSaid] = useState("");
   const voice = useMic({ enabled: mic && state === "start", text: said, setText: setSaid, asking: false, max: MESSAGE_MAX });
+  // The pill is replaced by the reason line when starting stops being possible (the connection dropped). If the pill held focus
+  // when it went, the line takes it, so a keyboard person is not sent back to the top of the page (CodeRabbit on #889). The ref
+  // callback sees the pill leave while it is still the active element, which is the one moment that can be known.
+  const pillNode = useRef<HTMLButtonElement | null>(null);
+  const lostFocus = useRef(false);
+  const holdPill = useCallback((el: HTMLButtonElement | null) => {
+    if (el === null && pillNode.current && document.activeElement === pillNode.current) lostFocus.current = true;
+    pillNode.current = el;
+  }, []);
+  const reasonLine = useRef<HTMLParagraphElement>(null);
+  useLayoutEffect(() => {
+    if (state !== "reason" || !lostFocus.current) return;
+    lostFocus.current = false;
+    reasonLine.current?.focus({ preventScroll: true });
+  }, [state]);
   if (state === "reason") {
     return (
-      <p className="hs-reason" data-testid="home-composer-reason">
+      <p ref={reasonLine} tabIndex={-1} className="hs-reason" data-testid="home-composer-reason">
         {words["phone.cannotStart"]}
       </p>
     );
   }
   const pill = (
     <button
+      ref={holdPill}
       type="button"
       className="pf-pill hs-ask"
       data-testid="home-composer"
