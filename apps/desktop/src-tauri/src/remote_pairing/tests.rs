@@ -136,7 +136,9 @@ impl PairEnv for FakePair {
         if self.refuse_sweep.load(Ordering::SeqCst) {
             return Err("keychain".into());
         }
-        self.pending.lock().unwrap().devices.retain(|d| spare == Some(d.id.as_str()));
+        // The keychain's own rule (`remote_keys::swept`): a pending item it would read as damaged is cleared whole.
+        let mut pending = self.pending.lock().unwrap();
+        *pending = crate::remote_keys::swept(pending.clone(), spare);
         Ok(())
     }
     fn remove(&self, id: &str) {
@@ -1100,11 +1102,25 @@ fn a_sweep_spares_the_open_pairings_own_phone() {
     let mut run = Run::new();
     let (id, _k) = run.to_registered(&a, GrantLevel::default());
     run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
-    run.env.pending.lock().unwrap().devices.push(kept_phone(2, &[2; 16]));
     run.pairing.sweep_stale().unwrap();
     assert_eq!(run.env.pending().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![id.clone()]);
     run.pairing.finish(run.started.pairing, true, run.at(6)).unwrap();
     assert_eq!(run.env.kept().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![id]);
+}
+
+/// A pending item holding more than `MAX_PENDING` phones is damaged, and the sweep clears it whole, the open pairing's own
+/// phone too, as the keychain's sweep does: that pairing then cannot finish, and pairs nothing.
+#[test]
+fn a_sweep_clears_a_damaged_pending_item_whole() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    run.env.pending.lock().unwrap().devices.push(kept_phone(2, &[2; 16]));
+    run.pairing.sweep_stale().unwrap();
+    assert!(run.env.pending().is_empty(), "a damaged item is cleared whole");
+    assert!(run.pairing.finish(run.started.pairing, true, run.at(6)).is_err());
+    assert!(run.env.kept().is_empty(), "never paired");
 }
 
 /// A move among the paired phones that the keychain refuses tells the phone nothing but a refusal, and pairs nothing.

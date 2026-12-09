@@ -907,7 +907,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     own phone (without K), so the page can register its door. At `remote_pairing_finish` the shell moves the phone among
     the paired phones (the pending item is written first without it, then the paired document with it), reads the switch,
     the pairing and the record again once the write is back, and only then tells the phone `paired`; a move the keychain
-    refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`. A quit between the two
+    refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`, except when the move had already written the
+    phone among the paired phones and the keychain then refuses its removal too: that phone stays paired (the pending
+    item's sweeps never reach the paired document) and shows in the paired list, where Unpair removes it. A quit between the two
     words leaves the phone pending, never paired, and the app's start sweeps what is pending (sparing an open pairing's
     own); so does each new pairing, which is refused (`invalid`) when its sweep cannot read or write the pending item.
     A sweep that fails leaves the phone pending, and the next start or pairing tries again. Unpair
