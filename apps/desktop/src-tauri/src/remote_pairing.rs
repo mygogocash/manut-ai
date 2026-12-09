@@ -490,6 +490,8 @@ impl Pairing {
     /// Makes a new code, for the page to show. Refused while the switch is off or the server serves no phone (`off`),
     /// while another pairing is open (`busy`), without a kept origin or relay key (`invalid`), and when the Mac keeps
     /// seven phones already (`full`). `tailnet` is the Mac's name on the person's tailnet while that road is on.
+    /// The app always starts through `start_for`, naming the page; this is the tests' shorthand.
+    #[cfg(test)]
     pub fn start(&self, tailnet: Option<&str>, page: Sink, now: Instant) -> Result<Started, &'static str> {
         self.start_for(tailnet, page, now, &|| true)
     }
