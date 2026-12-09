@@ -307,7 +307,7 @@ describe("a registry entry that names variables", () => {
     expect(h.reads).toHaveLength(0);
     expect(q("acpreg-keys-auggie")).toBeNull();
     expect(q("acpreg-why-auggie")?.textContent).toBe(
-      "Added by hand as Auggie CLI, so it gets no values kept here. To give it values, remove it from your agents and add it from this list.",
+      "You added Auggie CLI yourself, so it won't get values saved here. To share values with it, remove it from your agent list, then add it again here.",
     );
   });
 

@@ -10,7 +10,7 @@ export const acpreg: Record<keyof typeof en, string> = {
   "acpreg.addOf": "添加 {name}…",
   "acpreg.there": "已在提供方中，名为 {name}",
   "acpreg.yours": "已添加为 {name}",
-  "acpreg.yoursByHand": "已手动添加为 {name}，因此不会收到这里保存的值。要让它收到这些值，请先从你的智能体中移除，再从此列表添加。",
+  "acpreg.yoursByHand": "你手动添加了 {name}，所以它收不到这里保存的值。要让它收到这些值，请先从智能体列表中移除，再从这里重新添加。",
   "acpreg.quarantine": "已被注册表自身的检查搁置：{why}",
   "acpreg.platform": "不适用于这台电脑",
   "acpreg.env": "需要设置 {names}，Manut AI 从不为智能体设置它",
