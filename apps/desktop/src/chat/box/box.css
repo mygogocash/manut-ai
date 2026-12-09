@@ -90,10 +90,10 @@
 .bx-pop.ui-pop-top {
   bottom: calc(100% + 6px);
 }
-/* The older picker's menu opens upward from the composer, which grows with a long draft (its field takes up to 40% of the
+/* The older picker's menu (the box's own, fitted menu has `.ef-pop` and sizes itself) opens upward from the composer, which grows with a long draft (its field takes up to 40% of the
    window), so it is bounded to the room that leaves above it and scrolls inside: its search field, the first thing in it, then
    never falls above the window's top edge (CodeRabbit on #939). */
-.mp-pop.bx-pop {
+.mp-pop.bx-pop:not(.ef-pop) {
   max-height: max(240px, calc(60vh - 160px));
   overflow-y: auto;
 }
