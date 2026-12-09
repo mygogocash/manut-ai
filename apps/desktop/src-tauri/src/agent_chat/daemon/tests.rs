@@ -273,6 +273,22 @@ fn a_turn_finished_while_detached_hands_back_live_and_resume_is_only_for_proven_
     assert!(!events.iter().any(|e| s(e, "event") == "approval.request"));
 }
 
+/// A stderr line still being dropped when the replay ends goes on being dropped: the flag travels with the buffer
+/// (CodeRabbit on #934), so the line's next read does not become the second half of a value.
+#[test]
+fn replay_keeps_a_stderr_line_that_is_still_being_discarded() {
+    let seed = seed("claude");
+    let (mut state, _) = State::new(seed.clone(), true).unwrap();
+    state.id = "lane-s153-0123456789abcdef".into();
+    state.tape = tape(&seed, &[]);
+    state.history = Vec::new();
+    state.stderr_discarding = true;
+    state.replay(true).unwrap();
+    assert!(state.stderr_discarding);
+    crate::agent_chat::subagents::push_tail(&mut state.stderr, &mut state.stderr_discarding, "second half of a cut line", 4000);
+    assert!(state.stderr.is_empty());
+}
+
 #[test]
 fn missing_or_misaligned_tape_and_account_changes_refuse_replay() {
     let seed = seed("claude");

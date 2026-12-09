@@ -916,6 +916,28 @@ describe("CodeRabbit's findings on #921", () => {
       body: {} })).toEqual({ status: 503, body: { error: "people_unavailable" } });
   });
 
+  it("a busy plan on a retry, after a sign-in ended, is unconfirmed and not 'nothing changed' (CodeRabbit on #956)", async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPhone)");
+    const tablet = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (iPad)");
+    const tabletId = await deviceIdOf(owner, tablet.shop);
+    // While round 1's sign-ins end, a third device opens a session and claims its own sign-out of the tablet. Round 1's
+    // write refuses `devices_changed` (that session was not in its plan), and round 2's plan finds the claim: busy.
+    let claimed = false;
+    const target = interceptAuth({ after: async (path) => {
+      if (path !== "/end-sign-ins" || claimed) return;
+      claimed = true;
+      const third = await anotherDevice(owner, shop.tenant, "Mozilla/5.0 (Android)");
+      const tokenHash = await sha256Hex(third.shop.authorization.slice("Bearer ".length));
+      expect((await peopleWrite(shop.tenant, "/people/owner-sign-out-plan", { tokenHash, sessionId: tabletId })).status)
+        .toBe(200);
+    } });
+    expect(await callWith(target, "/v1/people/devices/mine/sign-out-others", { method: "POST", headers: owner.headers,
+      body: {} })).toEqual({ status: 503, body: { error: "sign_out_unconfirmed" } });
+    // With nothing ended yet, the same refusal stays 409 sign_out_busy (the test above, "stops blocking").
+  });
+
   it("takes every round's sign-ins in the write, up to MAX_SIGN_INS_SENT and not one more", async () => {
     const shop = await setupShop();
     const owner = await linkedOwner(shop);

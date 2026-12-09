@@ -76,8 +76,11 @@ export function useEnvKept(entry: string, on: boolean): { read: EnvRead; retry: 
     pending.current += 1;
     return ++latest.current;
   }, []);
-  const settle = useCallback((token: number, kept: string[] | null) => {
+  const settle = useCallback((token: number, kept: string[] | null, unsure = false) => {
     pending.current = Math.max(0, pending.current - 1);
+    // a write made from names no read had confirmed (the card still showing the last answer over a failed read) cannot say what
+    // the keychain holds now, so the row reads again and never promotes those names to confirmed (CodeRabbit on #939)
+    if (unsure) stale.current = true;
     // an older write answering, or the latest answering while an older one is still out, leaves the row unsure of the keychain
     if (token !== latest.current || pending.current > 0) stale.current = true;
     if (pending.current > 0) return;
@@ -100,10 +103,10 @@ export function useEnvKept(entry: string, on: boolean): { read: EnvRead; retry: 
 
 /** A row's writes: `begin` before a save or removal is sent, `settle` with its token once it answers, with the names kept
  *  after it when it was done, or null when it failed. */
-export type EnvWrites = { begin: () => number; settle: (token: number, kept: string[] | null) => void };
+export type EnvWrites = { begin: () => number; settle: (token: number, kept: string[] | null, unsure?: boolean) => void };
 
 /** The card: each variable `o` names, kept or not, with its field. `kept` is the row's last answered read. */
-export function EnvCard({ o, kept, writes, onClose }: { o: RegistryOffer; kept: string[]; writes: EnvWrites; onClose: () => void }) {
+export function EnvCard({ o, kept, confirmed = true, writes, onClose }: { o: RegistryOffer; kept: string[]; confirmed?: boolean; writes: EnvWrites; onClose: () => void }) {
   const titleId = useId();
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -112,6 +115,8 @@ export function EnvCard({ o, kept, writes, onClose }: { o: RegistryOffer; kept: 
   const live = useRef(true);
   const keptRef = useRef(kept);
   keptRef.current = kept;
+  const confirmedRef = useRef(confirmed);
+  confirmedRef.current = confirmed;
   const first = useRef<HTMLInputElement | null>(null);
   const fields = useRef(new Map<string, HTMLInputElement>());
   // Save and Remove are disabled while a write is on its way, and a removal takes its Remove away: a focused button hands
@@ -143,7 +148,7 @@ export function EnvCard({ o, kept, writes, onClose }: { o: RegistryOffer; kept: 
     try {
       await host.acpEnvSave(o.id, name, value);
       // the row learns the name is kept even when the card closed in the meantime: the keychain has it now
-      writes.settle(token, [...new Set([...keptRef.current, name])]);
+      writes.settle(token, [...new Set([...keptRef.current, name])], !confirmedRef.current);
       if (!live.current) return;
       // kept: the field is emptied, and the page holds the name alone, unless the person typed something newer meanwhile
       setDrafts((d) => (d[name] === value ? { ...d, [name]: "" } : d));
@@ -166,7 +171,7 @@ export function EnvCard({ o, kept, writes, onClose }: { o: RegistryOffer; kept: 
     setErrors((e) => ({ ...e, [name]: "" }));
     try {
       await host.acpEnvRemove(o.id, name);
-      writes.settle(token, keptRef.current.filter((n) => n !== name));
+      writes.settle(token, keptRef.current.filter((n) => n !== name), !confirmedRef.current);
     } catch (e) {
       writes.settle(token, null);
       if (!live.current) return;
