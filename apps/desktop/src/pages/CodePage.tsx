@@ -160,7 +160,7 @@ export function CodePage() {
             </>
           }
           tabs={[
-            ...(SESSIONS_ENTRY ? [{ id: "lanes" as const, label: t("lane.title"), body: lanes }] : []),
+            ...(SESSIONS_ENTRY ? [{ id: "lanes" as const, label: t("lane.title"), body: lanes, keep: true }] : []),
             ...(SESSIONS_ENTRY
               ? [
                   {

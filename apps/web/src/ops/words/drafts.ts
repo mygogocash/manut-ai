@@ -45,6 +45,8 @@ const JOB_KINDS: Readonly<Record<string, string>> = {
   post: "Post",
   daily_summary: "Sales summary",
   books_sheet: "Books to Google Sheets",
+  page: "Page",
+  price_sheet: "Price list",
 };
 
 export function jobKindText(kind: string): string {

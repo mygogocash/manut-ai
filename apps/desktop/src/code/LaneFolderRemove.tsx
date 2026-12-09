@@ -6,7 +6,7 @@
 // It is offered only while the agent is not at work: a folder taken from under a running turn, or one that is waiting on the
 // person's answer, would break the turn, so those rows say nothing here. The session itself is not closed: its chat stays listed,
 // and says the folder is gone.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { getHost } from "../sessions/host";
 import { useSessions } from "../sessions/sessions";
@@ -33,8 +33,17 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
   const [error, setError] = useState<string | null>(null);
   const host = getHost();
   const offered = !!host.laneStatus && !!host.laneRemove && folderRemovable(status);
+  // The row's own status, read at the moment of each step: a lane that starts working, or comes to wait on the person, while the
+  // question is open takes the question away, and a press that was already on its way does nothing (CodeRabbit on #829). The
+  // shell checks the folder's numbers but not the agent, so this hook is the one place that keeps a working lane's folder.
+  const offeredNow = useRef(offered);
+  offeredNow.current = offered;
+  useEffect(() => {
+    if (!offered) setShown(null);
+  }, [offered]);
 
   const press = async () => {
+    if (!offeredNow.current) return;
     if (shown) {
       setShown(null);
       return;
@@ -42,6 +51,7 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
     setError(null);
     try {
       const lane = await host.laneStatus!(worktree);
+      if (!offeredNow.current) return;
       // a folder that is gone already has nothing to ask about
       setShown({ lane, open: { worktree, changed: lane.exists ? (lane.changed ?? 0) : 0, ahead: lane.ahead, branch: false, busy: false, why: null } });
     } catch (e) {
@@ -50,7 +60,7 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
   };
 
   const confirm = async () => {
-    if (!shown || shown.open.busy) return;
+    if (!shown || shown.open.busy || !offeredNow.current) return;
     const open = shown.open;
     setShown({ ...shown, open: { ...open, busy: true, why: null } });
     try {
@@ -81,7 +91,7 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
           {t("lane.folder.unread", { error })}
         </p>
       )}
-      {shown && (
+      {shown && offered && (
         <RemovePanel
           k={shown.lane}
           open={shown.open}
@@ -93,7 +103,7 @@ export function useFolderRemove(worktree: string, status: LaneStatus) {
       )}
     </>
   );
-  return { offered, gone, expanded: !!shown, press: () => void press(), panel };
+  return { offered, gone, expanded: !!shown && offered, press: () => void press(), panel };
 }
 
 export function LaneFolderRemove({ worktree, status }: { worktree: string; status: LaneStatus }) {

@@ -32,8 +32,9 @@ describe("what the sample team made", () => {
     expect(post).toMatchObject({ title: "Spring launch teaser post", who: "pim", status: "draft", chat: { bot: "pim", job: "teaser-post" } });
     // a job still working shows its page as being made, with nothing to copy or share yet
     expect(r.items.find((i) => i.id === "teaser-draft:0")).toMatchObject({ kind: "page", status: "making", body: null });
-    // the summary went only to the owner: done, not live
-    expect(r.items.find((i) => i.kind === "sheet")).toMatchObject({ status: "done", who: "ton" });
+    // Ton's price list, kept privately as Connected's price_sheet job keeps one (item 237q3): done, with its job's chat
+    expect(r.items.find((i) => i.kind === "sheet")).toMatchObject({ title: "Design packages", status: "done", who: "ton",
+      chat: { bot: "ton", job: "price-list" } });
   });
 
   it("lists nothing of the sample team's in a workspace the person only helps at, and lists it again back home", async () => {
@@ -52,7 +53,7 @@ describe("what the sample team made", () => {
     if (sheet?.body?.format === "rows") sheet.body.rows[0][0] = "changed";
     const again = await rt.request("made.list", {});
     const kept = again.items.find((i) => i.kind === "sheet");
-    expect(kept?.body?.format === "rows" && kept.body.rows[0][0]).toBe("Invoice");
+    expect(kept?.body?.format === "rows" && kept.body.rows[0][0]).toBe("Package");
   });
 });
 
