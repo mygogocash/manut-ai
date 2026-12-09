@@ -65,6 +65,22 @@ describe("the dictionary of the language a window starts in", () => {
   });
 });
 
+describe("the language the store shows", () => {
+  it("is the one in effect, English, when the saved language could not be read, and the saved choice stays", async () => {
+    const i18n = await boot("ja", { ja: () => Promise.reject(new Error("chunk gone")) });
+    await i18n.ready;
+    const { initialState } = await import("../state/prefs");
+    expect(initialState().ui.lang).toBe("en");
+  });
+
+  it("is the saved language once its dictionary is in place", async () => {
+    const i18n = await boot("ja", {});
+    await i18n.ready;
+    const { initialState } = await import("../state/prefs");
+    expect(initialState().ui.lang).toBe("ja");
+  });
+});
+
 describe("a change of language", () => {
   it("loads the dictionary first, then switches", async () => {
     const ko = deferred();
