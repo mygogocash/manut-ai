@@ -174,8 +174,8 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("box-approval-opt")).toHaveText([
       /^AskAsks you before it changes, sends or runs anything/,
       /^PlanSays what it would do, and changes nothing until you say yes/,
-      /^AutoDoes what it judges safe without asking; asks you for the rest/,
-      /^BypassAsks nothing: commands, files, the internet and your MCP servers' tools all run/,
+      /^AutoDoes what it thinks is safe without asking. Asks you about the rest/,
+      /^BypassAsks nothing: commands, files, the internet and connected services all run/,
     ]);
     await expect(menu).not.toContainText(/Accept edits|skip-permissions|danger|dontAsk/i);
     await page.getByTestId("box-approval-opt").filter({ hasText: "Plan" }).click();

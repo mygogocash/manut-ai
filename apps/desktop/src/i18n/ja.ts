@@ -85,6 +85,7 @@ import { local } from "./ja/local";
 import { look } from "./ja/look";
 import { machine } from "./ja/machine";
 import { machines } from "./ja/machines";
+import { made } from "./ja/made";
 import { make } from "./ja/make";
 import { mark } from "./ja/mark";
 import { mcp } from "./ja/mcp";
@@ -96,6 +97,7 @@ import { menu } from "./ja/menu";
 import { mode } from "./ja/mode";
 import { move } from "./ja/move";
 import { mfeed } from "./ja/mfeed";
+import { alwoffer } from "./ja/alwoffer";
 import { mp } from "./ja/mp";
 import { nav } from "./ja/nav";
 import { nc } from "./ja/nc";
@@ -201,6 +203,7 @@ import { wfform } from "./ja/wfform";
 import { wfstep } from "./ja/wfstep";
 import { win } from "./ja/win";
 import { worktrees } from "./ja/worktrees";
+import { wsx } from "./ja/wsx";
 import { zone } from "./ja/zone";
 
 export const ja: Record<Key, string> = {
@@ -289,6 +292,7 @@ export const ja: Record<Key, string> = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
@@ -300,6 +304,7 @@ export const ja: Record<Key, string> = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,
@@ -405,5 +410,6 @@ export const ja: Record<Key, string> = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

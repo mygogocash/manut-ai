@@ -79,7 +79,7 @@ export const files: Record<keyof typeof en, string> = {
   "files.tabPreview": "{name}(プレビュー、2 回開くと保持されます)",
   "files.closeAsk": "{name} を閉じる前に変更を保存しますか?",
   "files.closeSave": "保存して閉じる",
-  "files.closeSaveFailed": "{name} を保存できなかったため、開いたままです。",
+  "files.closeSaveFailed": "{name} を保存できませんでした。変更したまま開いています。もう一度保存してください。",
   "files.treeShow": "ファイル",
   "files.treeBack": "ファイルに戻る",
   "files.noFileOpen": "開いているファイルはありません。一覧から選んでください。",

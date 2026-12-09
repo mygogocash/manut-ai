@@ -978,15 +978,7 @@ fn is_windows_absolute(p: &str) -> bool {
     (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || p.starts_with(r"\\")
 }
 
-/// Where a terminal-panel shell starts: `wanted` when it is an absolute path to an existing folder, else `home`.
-pub fn shell_cwd(wanted: Option<&str>, home: &Path) -> PathBuf {
-    match wanted.map(Path::new) {
-        Some(p) if p.is_absolute() && p.is_dir() => p.to_path_buf(),
-        _ => home.to_path_buf(),
-    }
-}
-
-/// The folder [`shell_cwd`] falls back to for the bottom panel's shell when no folder was asked for or it is gone: the app's own
+/// Where the bottom panel's shell starts when no folder was asked for or it is gone: the app's own
 /// scratch folder (`mcp_servers::scratch_folder`, asked only when it is needed), and only when that cannot be made, `home`. A
 /// shell that started in the home folder would be one an agent can be started in, and the home folder holds every program of the
 /// app's own MCP list back once an agent works there (item 298d); the scratch folder holds none back.
@@ -1479,7 +1471,7 @@ impl Sessions {
     }
 
     /// Start the terminal panel's shell ([`shell_argv`]: the person's login shell, never a program the page names)
-    /// in `cwd` when that is an existing folder, else in `home` ([`shell_cwd`]). Nothing is typed into it, and it
+    /// in `cwd` when that is an existing folder, else in `home`. Nothing is typed into it, and it
     /// gets no account variable. The session is an ordinary PTY session: write, ack, resize and close as any other.
     /// Returns the session id and the folder it started in (the tab names it).
     /// `shell`: an id from [`shells_available`] (none: the default); one that is not on the list starts the default
@@ -4194,20 +4186,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn shell_cwd_is_the_folder_when_it_exists_else_home() {
-        let home = std::env::temp_dir().join(format!("manut-shell-home-{}", std::process::id()));
-        let dir = home.join("project");
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = home.join("a-file");
-        std::fs::write(&file, b"x").unwrap();
-        assert_eq!(shell_cwd(Some(dir.to_str().unwrap()), &home), dir);
-        for bad in [None, Some(""), Some("relative/dir"), Some(file.to_str().unwrap()), Some("/manut-no-such-dir-x9/deeper")] {
-            assert_eq!(shell_cwd(bad, &home), home, "{bad:?}");
-        }
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
     /// Item 298d: the panel's shell with no folder (or a gone one) falls back to the app's scratch folder and never to home unless the
     /// scratch folder cannot be made; with a folder that is there the scratch folder is not even asked for.
     #[test]
@@ -4222,12 +4200,11 @@ mod tests {
         for bad in [None, Some(""), Some("relative/dir"), Some(file.to_str().unwrap()), Some("/manut-no-such-dir-x9/deeper")] {
             let at = shell_fallback(bad, made, &home);
             assert_eq!(at, scratch, "{bad:?}");
-            assert_eq!(shell_cwd(bad, &at), scratch, "{bad:?}");
             assert_eq!(shell_fallback(bad, || None, &home), home, "{bad:?}: home only when the scratch folder cannot be made");
             assert_eq!(shell_fallback(bad, || Some("relative".into()), &home), home, "{bad:?}: a relative answer is not a folder");
         }
         let asked = || -> Option<String> { panic!("the scratch folder is asked for only when it is needed") };
-        assert_eq!(shell_cwd(Some(dir.to_str().unwrap()), &shell_fallback(Some(dir.to_str().unwrap()), asked, &home)), dir);
+        assert_eq!(shell_fallback(Some(dir.to_str().unwrap()), asked, &home), home);
         let _ = std::fs::remove_dir_all(&home);
     }
 

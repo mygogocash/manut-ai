@@ -43,12 +43,15 @@ import {
   routineCallsFor,
   routineDo,
   routinesReduce,
+  refusalText,
+  withRoutine,
   type RoutineDo,
   type RoutinesAction,
   type RoutinesUi,
 } from "./routines";
 import { RoutineFormView } from "./RoutineFormView";
 export { RoutineFormView };
+import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
 import { Icon } from "../ui/icons";
 
 /** A fact's words with each run of Thai set in its own language, as the canvas does for "ค่ะ", so it is drawn in a Thai face.
@@ -340,6 +343,143 @@ export interface RoutinesPaneProps {
   onNight: (row: RoutineRow, on: boolean) => void;
   /** Try again, after a read that failed in a way the app did not word for people */
   onRetry?: () => void;
+  /** the words box and its card (item 237t); left out, the page draws neither */
+  words?: WordsPaneProps;
+  /** Run it again on a row (item 237t): the ids whose press is on its way, the press, and the last word about one */
+  run?: {
+    running: readonly string[];
+    onRun: (row: RoutineRow) => void;
+    /** See the run: opens the run's job */
+    onSee: (job: string) => void;
+    note: { routine: string; text: string; bad: boolean } | null;
+  };
+  /** the zone the last runs are said in; left out, this computer's own (tests pin one) */
+  viewerZone?: string;
+}
+
+/** The words box and the card Manut answers with (item 237t). */
+export interface WordsPaneProps {
+  ui: WordsUi;
+  dispatch: (a: WordsAction) => void;
+  /** Enter, or Read it */
+  onRead: () => void;
+  /** the card's Add this routine */
+  onAdd: () => void;
+  /** the words box, so focus can come back to it when the card closes */
+  inputRef?: React.RefObject<HTMLInputElement | null>;
+}
+
+/** The words box: the owner says a routine in a sentence, and Manut answers with the routine as a card to confirm. The card is
+ *  only a proposal: Add this routine keeps it, and Cancel or Escape closes it with the list exactly as it was. A routine whose work
+ *  replies, sends, pays or deletes says it asks each time it runs, since confirming it saves the routine and never a yes for its
+ *  sends. */
+function WordsBox({ w, nowMs }: { w: WordsPaneProps; nowMs: number }) {
+  const { ui } = w;
+  const busy = ui.reading || ui.adding;
+  const card = ui.proposal;
+  const cancel = () => w.dispatch({ type: "cancel" });
+  return (
+    <div data-testid="routines-words">
+      <p className="hint">{t("routines.words")}</p>
+      <form
+        className="box remember"
+        onSubmit={(e) => {
+          e.preventDefault();
+          w.onRead();
+        }}
+        onKeyDown={formKeys()}
+        data-testid="routine-words-form"
+      >
+        <label className="vh" htmlFor="routine-words">
+          {t("routines.words.label")}
+        </label>
+        <input
+          id="routine-words"
+          ref={w.inputRef}
+          className="askin"
+          type="text"
+          value={ui.text}
+          disabled={busy}
+          placeholder={t("routines.words.label")}
+          onChange={(e) => w.dispatch({ type: "type", text: e.target.value })}
+          data-testid="routine-words-input"
+        />
+        <button type="submit" className="btn dark" disabled={busy || !ui.text.trim()} data-testid="routine-words-read">
+          {ui.reading ? t("routines.words.reading") : t("routines.words.read")}
+        </button>
+      </form>
+      {ui.problem && (
+        <p className="msg err" role="alert" data-testid="routine-words-problem">
+          {ui.problem}
+        </p>
+      )}
+      <p className="vh" role="status" data-testid="routine-words-status">
+        {ui.added ? t("routines.card.added", { name: ui.added }) : ""}
+      </p>
+      {card && (
+        <div className="box" role="group" aria-label={t("routines.card.title")} data-testid="routine-card" onKeyDown={formKeys(cancel)}>
+          <p className="strong">{t("routines.card.title")}</p>
+          <dl className="small">
+            <dt>{t("routines.card.when")}</dt>
+            <dd data-testid="routine-card-when">{whenLine(card, nowMs)}</dd>
+            <dt>{t("routines.card.what")}</dt>
+            <dd data-testid="routine-card-what">{card.name}</dd>
+          </dl>
+          <p className="small" data-testid="routine-card-asks">
+            {card.asksFirst ? t("routines.card.asks") : t("routines.card.drafts")}
+          </p>
+          <div className="chips">
+            <button type="button" className="btn dark" disabled={ui.adding} onClick={w.onAdd} data-testid="routine-card-add">
+              {t("routines.card.add")}
+            </button>
+            <button type="button" className="btn" autoFocus disabled={ui.adding} onClick={cancel} data-testid="routine-card-cancel">
+              {t("routines.card.cancel")}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A routine's last run and its Run it again (item 237t): Ran, Failed or Skipped with why, Missed, Running, Not run yet, or that it
+ *  could not be read; See the run when the run started a job; and Run it again (Run now before any run) on a team routine that is
+ *  on. */
+function LastRun({ row, p, busy }: { row: RoutineRow; p: RoutinesPaneProps; busy: boolean }) {
+  const line = lastRunLine(row.lastRun, p.viewerZone);
+  const run = p.run;
+  const note = run?.note?.routine === row.id ? run.note : null;
+  const pressing = !!run?.running.includes(row.id);
+  if (!line && !run) return null;
+  return (
+    <>
+      {line && (
+        <div className={line.bad ? "small last bad" : "mut small last"} data-testid="routine-last">
+          {line.text}
+          {line.job && run && (
+            <>
+              {" "}
+              <button type="button" className="lk" onClick={() => run.onSee(line.job!)} data-testid="routine-see-run">
+                {t("routines.last.see")}
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {run && row.removable && row.enabled && (
+        <div className="chips">
+          <button type="button" className="lk" disabled={busy || pressing} onClick={() => run.onRun(row)} aria-label={`${row.lastRun && typeof row.lastRun === "object" ? t("routines.run.again") : t("routines.run.now")}: ${row.name}`} data-testid="routine-run">
+            {row.lastRun && typeof row.lastRun === "object" ? t("routines.run.again") : t("routines.run.now")}
+          </button>
+        </div>
+      )}
+      {note && (
+        <p className={note.bad ? "msg err" : "mut small"} role={note.bad ? "alert" : "status"} data-testid="routine-run-note">
+          {note.text}
+        </p>
+      )}
+    </>
+  );
 }
 
 /** The owner's "night replies" switch on a reply routine that runs across midnight: while it is off the card only says it asks first;
@@ -413,6 +553,7 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
         <div className="mut small">{whenLine(row, p.nowMs)}</div>
         <div className="strong">{nameLine(row)}</div>
         {!row.enabled ? <div className="mut small">{t("routines.paused")}</div> : next && <div className="mut small">{next}</div>}
+        <LastRun row={row} p={p} busy={busy} />
         {row.nightRepliesAllowable && <NightReplies row={row} p={p} busy={busy} />}
       </div>
       {row.removable && (
@@ -482,12 +623,7 @@ function RoutinesPane({ p, automations, plugins }: { p: RoutinesPaneProps } & Cu
       {rows.map((r) => (
         <RoutineLine key={r.id} row={r} p={p} />
       ))}
-      {state.kind === "ready" && (
-        <div data-testid="routines-words">
-          <p className="hint">{t("routines.words")}</p>
-          <p className="hint">{t("routines.wordsNotYet")}</p>
-        </div>
-      )}
+      {state.kind === "ready" && p.words && <WordsBox w={p.words} nowMs={p.nowMs} />}
       {(automations || plugins) && (
         <ul className="rows entries">
           {automations && (
@@ -630,6 +766,14 @@ export function CustomizePage() {
   const [rows, setRows] = useState<Load<Listed<RoutineRow>>>(LOADING);
   const [memoryUi, memoryDispatch] = useReducer(memoryReduce, MEMORY_START);
   const [routinesUi, routinesDispatch] = useReducer(routinesReduce, ROUTINES_START);
+  // Item 237t: the words box and its card, and Run it again. Each request takes a turn, and a workspace switch drops every turn on
+  // its way, so an answer for the last workspace never lands on this one (rules 1 and 5).
+  const [wordsUi, wordsDispatch] = useReducer(wordsReduce, WORDS_START);
+  const wordsTurns = useRef(new Turns());
+  const wordsInput = useRef<HTMLInputElement | null>(null);
+  const presses = useRef(new RunPresses(() => crypto.randomUUID()));
+  const [running, setRunning] = useState<readonly string[]>([]);
+  const [runNote, setRunNote] = useState<{ routine: string; text: string; bad: boolean } | null>(null);
   /** The runtime's word on what the team knows, and on its routines, as the page keeps them: the list with the shop it was read for. */
   const readFacts = () =>
     load(async () => {
@@ -646,14 +790,25 @@ export function CustomizePage() {
   // while the other shows (the connected runtime has no memory to show a person who is in no shop, but lists their schedules).
   useEffect(() => {
     let live = true;
+    // The two guards are made once and never replaced, so the cleanup acts on the same ones the reads below were started under.
+    const turns = wordsTurns.current;
+    const runs = presses.current;
     setFacts(LOADING);
     setRows(LOADING);
     memoryDispatch({ type: "reset" });
     routinesDispatch({ type: "reset" });
+    wordsDispatch({ type: "reset" });
+    wordsTurns.current.drop();
+    presses.current.reset();
+    setRunning([]);
+    setRunNote(null);
     void readFacts().then((r) => live && setFacts(r));
     void readRows().then((r) => live && setRows(r));
     return () => {
       live = false;
+      // Unmounting, or the switcher moving on, drops every words read, add and Run it again still on its way (rule 1).
+      turns.drop();
+      runs.reset();
     };
     // `readFacts` and `readRows` only ask the store, which is the same whenever they are called.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -832,6 +987,96 @@ export function CustomizePage() {
     }
   };
 
+  /** Reads the owner's words as a routine (item 237t): a card to confirm, or why not in the runtime's words (on Connected, that it
+   *  needs a model). Nothing is kept. */
+  const readWords = async () => {
+    if (rows.kind !== "ready" || wordsUi.reading || wordsUi.adding) return;
+    const problem = wordsProblem(wordsUi.text);
+    if (problem) return wordsDispatch({ type: "refused", message: problem });
+    const { shop } = rows.value;
+    const text = wordsUi.text;
+    wordsDispatch({ type: "read" });
+    const latest = wordsTurns.current.take();
+    const answer = await answerOf(() => s.routinePropose(shop, text));
+    if (!latest()) return;
+    wordsDispatch(answer.ok ? { type: "proposed", proposal: answer.value.proposal } : { type: "refused", message: refusalText(answer.code, answer.message) || t("rt.change.refused") });
+  };
+
+  /** The card's Add this routine: the same `routine.create` the form sends, with no `asksFirst`, so the package decides that a routine
+   *  that replies, sends, pays or deletes asks first. Only now is anything kept. */
+  const addProposal = async () => {
+    const proposal = wordsUi.proposal;
+    if (rows.kind !== "ready" || !proposal || wordsUi.adding || wordsUi.reading) return;
+    const { shop } = rows.value;
+    const at = viewingRef.current;
+    changes.current += 1;
+    wordsDispatch({ type: "add" });
+    const latest = wordsTurns.current.take();
+    const answer = await answerOf(() => s.routineCreate(shop, { name: proposal.name, action: proposal.action, trigger: proposal.trigger }));
+    if (!latest() || viewingRef.current !== at) return;
+    if (answer.ok) {
+      const made = answer.value.routine;
+      setRows((now) => (now.kind === "ready" && now.value.shop === shop ? { kind: "ready", value: { shop, items: withRoutine(now.value.items, made) } } : now));
+      wordsDispatch({ type: "added", name: made.name });
+      wordsInput.current?.focus();
+      return;
+    }
+    wordsDispatch({ type: "addFailed", message: refusalText(answer.code, answer.message) || t("rt.change.refused") });
+    // An answer that was lost may have added it: the list is read again to see, and nothing is said to be added.
+    if (answer.code === "unavailable") void rereadRows(at);
+  };
+
+  const wordsAct = (a: WordsAction) => {
+    wordsDispatch(a);
+    // The card closes on Cancel or Escape, and the focus goes back to the words it came from.
+    if (a.type === "cancel" && !wordsUi.adding) wordsInput.current?.focus();
+  };
+
+  /** Run it again (item 237t): one run per press, and one press on its way per routine. Its run's sends ask the owner as any run's
+   *  do. A lost answer keeps its press, so pressing again is the same run, and the list is read again to see. */
+  const runRoutine = async (row: RoutineRow) => {
+    if (rows.kind !== "ready") return;
+    const { shop } = rows.value;
+    const at = viewingRef.current;
+    if (presses.current.running(shop, row.id)) return;
+    setRunning((now) => [...now, row.id]);
+    setRunNote(null);
+    const outcome = await presses.current.press(shop, row.id, (press) => s.routineRun(shop, row.id, press));
+    if (outcome === "busy" || outcome === "dropped" || viewingRef.current !== at) return;
+    setRunning((now) => now.filter((id) => id !== row.id));
+    if (outcome.kind === "ran") {
+      changes.current += 1;
+      setRows((now) => (now.kind === "ready" && now.value.shop === shop
+        ? { kind: "ready", value: { shop, items: now.value.items.map((r) => (r.id === row.id ? { ...r, lastRun: outcome.run } : r)) } }
+        : now));
+      setRunNote({ routine: row.id, ...ranNote(outcome.run, row.name) });
+      return;
+    }
+    setRunNote({ routine: row.id, text: outcome.message, bad: true });
+    if (outcome.kind === "lost") void rereadRows(at);
+    if (outcome.kind === "refused" && outcome.code === "not_found") {
+      setRows((now) => (now.kind === "ready" && now.value.shop === shop ? { kind: "ready", value: { shop, items: now.value.items.filter((r) => r.id !== row.id) } } : now));
+    }
+  };
+
+  // The Manut page's allowance offer (item 237p) opened this page for one routine's night replies: once the routines are read, the
+  // night-replies confirm opens for that routine, as the owner's own press on its switch would open it, and only if the list is the
+  // same workspace's and the routine can still take it. The hint is used once. Nothing is granted here: the confirm's Turn on does.
+  const night = s.ui.customizeNight;
+  useEffect(() => {
+    if (!night) return;
+    if (tab !== "memory") setTab("memory");
+    if (rows.kind === "loading") return;
+    s.clearCustomizeNight();
+    if (rows.kind !== "ready" || rows.value.shop !== night.shop) return;
+    const row = rows.value.items.find((one) => one.id === night.routine);
+    if (row && row.nightRepliesAllowable && row.nightReplies === null && row.nightWindow !== null) {
+      routineQuestion({ type: "nightAsk", routine: row.id });
+    }
+    // `routineQuestion` and `s` are the page's own and the store's; the hint and the list are what this waits on.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [night, rows]);
+
   const memory: MemoryPaneProps = {
     state: itemsOf(facts),
     ui: memoryUi,
@@ -871,6 +1116,8 @@ export function CustomizePage() {
       if (on && routinesUi.night !== row.id) return;
       void routine({ what: "night", row, on });
     },
+    words: { ui: wordsUi, dispatch: wordsAct, onRead: () => void readWords(), onAdd: () => void addProposal(), inputRef: wordsInput },
+    run: { running, onRun: (row) => void runRoutine(row), onSee: (job) => s.openJob(job), note: runNote },
     onRetry: () => {
       const at = viewingRef.current;
       setRows(LOADING);

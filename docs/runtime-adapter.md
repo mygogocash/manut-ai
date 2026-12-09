@@ -191,6 +191,8 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `team.pauseMember`, `team.resumeMember` | for a shop the person owns (the redesign's "Pause or remove one member", 5 Dec 2026): Pause everyone's hold for one member on the team, never Buddy, through `POST /v1/team/member/pause` or `/resume` with exactly `{ member }` and the shop's own owner session. The member's routines skip (`member_paused`), nothing new starts for it and a job of its already running stops at its next safe point, as under Pause everyone; its requests stay in Needs you, answerable. `team.state` says who is paused alone as `pausedMembers` (seconds), and `bots.list` flags each one `paused`, kept offline in the sealed read. Practice does the same for its sample team, stopping the member's turns at once as its Pause everyone does, but leaving its asks answerable |
 | `team.powers`, `team.setPower` | item 237m: one member's write powers set to Never, or back to Asks first (`answer: "ask"`), owner only, for the shop shown (optional `shop`, refused `shop_moved`), answered as `{ member, never }`. Connected answers `unknown_op` until the API keeps a choice for each member and its workers pass it to `decide`, and the member's page then shows no choice. Practice keeps it for Nam, Pim and Ton by workspace and member (the person's own workspace in `localStorage`, `manut.practice.powers.v1`, so it outlives a restart; a workspace made in Practice for the run only), refuses a helper `not_owner`, a read power or Allowed `not_offered`/`bad_request`, and a write the computer will not keep `unavailable` with nothing changed. `decide` reads the record as the member's staged ask (`/approve`) is made: a Never makes no ask and the member says why. Setting Never withdraws that power's asks still waiting (`prompt.expired`, `cancelled`), and a yes that arrives after a Never set in another window is refused `never` and withdraws the ask; a no is taken as usual |
 | `routine.create`, `routine.remove`, `routine.pause`, `routine.resume`, `team.pause`, `team.resume`, and `automations.pause` and `.resume` of a team routine | for a shop the person owns, through apps/api's routines routes with that shop's session (A shop the person owns, and Customize › Memory and routines, below). Every `routine.*` change names the shop its list was read for |
+| `routine.run` | Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press }` and the shop's own owner session, for a routine the read lists. The press id is the idempotency key, so a press sent again after a lost answer is the same run; the run it answers becomes the routine's `lastRun` in the kept read. Refusals in words: `running`, and a hold by its reason ("Not started: the routine is off."). Practice makes a job of the routine's member, whose ask, for work that asks first, waits in Needs you |
+| `routine.propose` | the owner's words as a routine to confirm (item 237t). Connected has no model to read them until row 304b, so it answers `needs_model` with the honest "Not yet: this needs a model, and none is connected." and sends nothing; Practice reads a few English shapes itself (`src/runtime/mock/routineWords.ts`) and says what it could not read |
 | `memory.list` | what the team knows, `GET /v1/memory`, for the shop the switcher shows, read live when the page asks and kept nowhere (Customize › Memory and routines, below) |
 | `memory.remember`, `memory.confirm`, `memory.correct` | the owner's say over a fact, to `POST /v1/memory/remember`, `/confirm` or `/correct`, with the shop its list was read for |
 | `memory.removal`, `memory.removalDecision`, `memory.forget` | open an exact server request, settle the owner's press once, then consume its yes with Forget |
@@ -945,7 +947,9 @@ the routines, beside pause and resume; the routes are `docs/pilot-api.md`, "Memo
 `src/runtime/routines.ts`: `memory.list`, `memory.remember`, `memory.confirm`, `memory.correct`, `memory.removal`,
 `memory.removalDecision`, `memory.forget`, `routine.list`,
 `routine.create`, `routine.pause`, `routine.resume` and `routine.remove` (new: the page, the store and Practice had no way to
-remove a routine).
+remove a routine), and since item 237t `routine.propose` and `routine.run` (`docs/decisions/237t-routine-words.md`). Each routine
+row carries `lastRun` from the API's `RoutineView.lastRun`: a run, `null` for never ran, or `"unknown"` when the read has none it can
+read, which the page says as two different lines; a shop schedule has none and no line.
 
 - **Which session.** `memory.list` and `routine.list` read the shop the switcher shows, with that shop's own owner session, and say
   which shop they read (`shop`; null for a person in no shops). Each change names the shop its list was read for and goes with that
@@ -1206,6 +1210,18 @@ change (`src/runtime/artifactAsks.ts`).
   browser), Copy link and Remove; a link the API sent without an https address, or with a field this build cannot read, makes
   the list unreadable rather than shown in part. Nothing is kept: the links live in the page's state only, never the store, the
   kept read of the shop, an event or a log.
+
+## What the team made
+
+Item 237q (the design is at the top of `docs/decisions/237q-artifacts-all.md`). Above the links, the Artifacts page lists every
+post, page, sheet and file the team made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`), `MADE_PAGE`
+(50) at a time newest first, with a cursor; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
+Neither runtime keeps a new store for it: Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the
+sample workspace), and the connected runtime reads the drafts its read of the workspace already holds (`runtime/http/made.ts`: a
+post draft is a post, the daily summary a file; a reply's draft is not listed), and names pages and sheets as `missing`, which
+the page says. Share… on an item opens the publish ask above with the item's own text (a sheet as a Markdown table, an HTML page
+as HTML); in Practice that ask is shown with its Yes off. Copy copies what the item shows (a sheet as tab-separated rows). A read
+for a workspace no longer shown is dropped, and a failed read is said, never shown as an empty list.
 
 ## Skills shared by a link
 

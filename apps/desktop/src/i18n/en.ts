@@ -86,6 +86,7 @@ import { local } from "./en/local";
 import { look } from "./en/look";
 import { machine } from "./en/machine";
 import { machines } from "./en/machines";
+import { made } from "./en/made";
 import { make } from "./en/make";
 import { mark } from "./en/mark";
 import { mcp } from "./en/mcp";
@@ -97,6 +98,7 @@ import { menu } from "./en/menu";
 import { mode } from "./en/mode";
 import { move } from "./en/move";
 import { mfeed } from "./en/mfeed";
+import { alwoffer } from "./en/alwoffer";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
@@ -202,6 +204,7 @@ import { wfform } from "./en/wfform";
 import { wfstep } from "./en/wfstep";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
+import { wsx } from "./en/wsx";
 import { zone } from "./en/zone";
 
 export const en = {
@@ -290,6 +293,7 @@ export const en = {
   ...look,
   ...machine,
   ...machines,
+  ...made,
   ...make,
   ...mark,
   ...mcp,
@@ -301,6 +305,7 @@ export const en = {
   ...mode,
   ...move,
   ...mfeed,
+  ...alwoffer,
   ...mp,
   ...nav,
   ...nc,
@@ -406,5 +411,6 @@ export const en = {
   ...wfstep,
   ...win,
   ...worktrees,
+  ...wsx,
   ...zone,
 };

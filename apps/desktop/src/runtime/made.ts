@@ -1,0 +1,97 @@
+// What the team made (item 237q; the canvas's Artifacts board, docs/design/redesign/flows/more.md "Artifacts"): every post, page,
+// sheet and file a member wrote, newest first, each traceable to the job and the chat it came from. The design is at the top of
+// docs/decisions/237q-artifacts-all.md. In short, nothing here is a new store: each runtime lists what it already keeps of its
+// jobs. Practice reads its sample jobs (runtime/mock/seed.ts, `made` on a job); the connected runtime reads the drafts its read
+// of the shop already holds (runtime/http/made.ts, the same tasks the activity log lists). A kind a runtime keeps nowhere is
+// named in `missing`, so the page says so rather than show an empty filter as if the team had made none.
+//
+// Listing changes nothing. Sharing an item is the publish ask's (artifactAsks.ts): `sharePlanOf` turns an item into the exact
+// page the ask shows, and nothing is published until that ask is settled with a yes. Copy copies what the item shows.
+
+import { MAX_TITLE, utf8Bytes, type PageKind, type SharePlan } from "./artifacts";
+
+/** What the team makes, in the order the filter chips show them. */
+export const MADE_KINDS = ["post", "page", "sheet", "file"] as const;
+export type MadeKind = (typeof MADE_KINDS)[number];
+
+/** Where an item stands: still being made, written and waiting for the owner (nothing went out), finished and kept in the app,
+ *  or out in public. */
+export type MadeStatus = "making" | "draft" | "done" | "live";
+
+/** What an item holds, as the person reads it: words (plain, Markdown or HTML), or a sheet's rows, its first row the header. */
+export type MadeBody = { format: "text" | "markdown" | "html"; text: string } | { format: "rows"; rows: string[][] };
+
+export interface MadeItem {
+  /** stable across reads, so a cursor and an opened item survive a reload */
+  id: string;
+  kind: MadeKind;
+  title: string;
+  /** the member who made it, by bot name */
+  who: string;
+  /** when it last changed, in seconds */
+  at: number;
+  status: MadeStatus;
+  /** what it holds, or null while it is still being made or where the runtime keeps no copy of it */
+  body: MadeBody | null;
+  /** the chat it came from: the member whose chat to open, and the job its canvas shows; null where there is none */
+  chat: { bot: string; job: string | null } | null;
+}
+
+/** The most items one read answers: the board's "50 at a time" (flows/more.md, Edge cases). */
+export const MADE_PAGE = 50;
+/** The most items the page holds at once. Past it the page stops asking for more and says the list shows the newest only. */
+export const MADE_HELD_MAX = 1000;
+
+export interface MadeOps {
+  /** The viewed workspace's items, newest first, `MADE_PAGE` at a time: those after the item `after` names (null or absent for
+   *  the newest), and the id to ask after for the next page, or null at the end. `shop` is the workspace they were read for.
+   *  `missing` names the kinds this runtime keeps nowhere yet. `older` is `more` when the workspace has older work the runtime has
+   *  not read yet (Show older, `jobs.older`), as `jobs.list` says it. */
+  "made.list": {
+    params: { after?: string | null };
+    result: { shop: string | null; items: MadeItem[]; next: string | null; missing: MadeKind[]; older?: "more" | "end" };
+  };
+}
+
+/** Newest first, then by id, so two items made in the same second keep one order on every read. */
+export const madeOrder = (a: MadeItem, b: MadeItem): number => b.at - a.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+
+/** One page of `all`: the `MADE_PAGE` items after the one `after` names, and the id to ask after next, or null at the end. An
+ *  `after` that names no item (it went away since) starts again from the newest rather than skip the whole list. */
+export function pageOf(all: readonly MadeItem[], after: string | null | undefined): { items: MadeItem[]; next: string | null } {
+  const sorted = [...all].sort(madeOrder);
+  const from = after ? sorted.findIndex((i) => i.id === after) + 1 : 0;
+  const items = sorted.slice(from, from + MADE_PAGE);
+  const last = items[items.length - 1];
+  return { items, next: last && from + MADE_PAGE < sorted.length ? last.id : null };
+}
+
+/** What Copy puts on the clipboard: exactly the words the item shows, and a sheet's rows as tab-separated lines, which paste into
+ *  any spreadsheet as cells. Null for an item with nothing shown yet. */
+export function copyText(item: Pick<MadeItem, "body">): string | null {
+  const b = item.body;
+  if (!b) return null;
+  if (b.format === "rows") return b.rows.map((r) => r.map((c) => c.replace(/[\t\r\n]+/g, " ")).join("\t")).join("\n");
+  return b.text;
+}
+
+/** A sheet's rows as a Markdown table, a cell's pipe and line breaks escaped so a cell stays one cell. */
+export function markdownTable(rows: readonly (readonly string[])[]): string {
+  if (rows.length === 0) return "";
+  const width = Math.max(...rows.map((r) => r.length));
+  const cell = (c: string | undefined) => (c ?? "").replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+  const line = (r: readonly string[]) => `| ${Array.from({ length: width }, (_, i) => cell(r[i])).join(" | ")} |`;
+  const [head, ...rest] = rows;
+  return [line(head), `|${" --- |".repeat(width)}`, ...rest.map(line)].join("\n");
+}
+
+/** The page the publish ask shows for `item`, for the workspace `shop`, or null for an item with nothing to publish yet. A post,
+ *  a file and a sheet go out as Markdown, a page as what it is. The ask then shows exactly this, and checks it is one the API takes. */
+export function sharePlanOf(item: Pick<MadeItem, "body" | "title">, shop: string): SharePlan | null {
+  const b = item.body;
+  if (!b) return null;
+  const kind: PageKind = b.format === "html" ? "html" : "markdown";
+  const text = b.format === "rows" ? markdownTable(b.rows) : b.text;
+  const title = item.title.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE).trim();
+  return { shop, title, kind, text, bytes: utf8Bytes(text) };
+}

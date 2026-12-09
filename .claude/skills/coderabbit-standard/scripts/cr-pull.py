@@ -3,12 +3,14 @@
 what CodeRabbit flags here and the rules in .claude/rules/ can follow it (the owner, 6 Dec 2026: learn how CodeRabbit
 reviews so the code is written to its standard).
 
-Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since TIME]
+Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since TIME] [--before TIME]
 
 --merged reads merged pull requests only, whose rounds are final, and --since stops at the first one created before a
 UTC time (YYYY-MM-DDTHH:MM[:SS]Z) or the start of a day (YYYY-MM-DD): together they measure what was written after a
 change to the rules (`--merged --since <the time it merged>`). A day alone would let in pull requests opened earlier
-that day, before the change (CodeRabbit on #603).
+that day, before the change (CodeRabbit on #603). --before leaves out the pull requests created at or after a time, so a
+baseline covers only the period before the rules (`--merged --before <the time they merged>`). It does not freeze the
+baseline: a pull request created before that time is counted once it merges (CodeRabbit on #727).
 
 Each line is one finding: {"kind": "thread", ...} for an inline thread whose first comment is CodeRabbit's (with the
 replies that are not CodeRabbit's), or {"kind": "review", ...} for the body of one of CodeRabbit's reviews, which holds
@@ -18,6 +20,7 @@ paged to the end, so a long one is read whole. The file is written only when eve
 failed read leaves the previous one as it was and exits nonzero."""
 import argparse
 import json
+import re
 from datetime import datetime
 import subprocess
 import sys
@@ -44,7 +47,12 @@ MORE_THREAD = """query($id:ID!,$after:String!){node(id:$id){... on PullRequestRe
 def cutoff(text):
     """--since in the form GitHub writes createdAt (YYYY-MM-DDTHH:MM:SSZ), so the two compare as strings: a day is its
     first second, and a time without seconds is its minute's first."""
-    for form in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ", "%Y-%m-%d"):
+    # strptime takes "2026-1-6" and "10:3Z", so the shape is checked in full first and strptime only checks the calendar
+    # (CodeRabbit on #603).
+    for shape, form in ((r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", "%Y-%m-%dT%H:%M:%SZ"),
+                        (r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z", "%Y-%m-%dT%H:%MZ"), (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d")):
+        if not re.fullmatch(shape, text):
+            continue
         try:
             return datetime.strptime(text, form).strftime("%Y-%m-%dT%H:%M:%SZ")
         except ValueError:
@@ -55,7 +63,9 @@ def cutoff(text):
 def gql(query, **fields):
     args = ["gh", "api", "graphql", "-f", f"query={query}"]
     for k, v in fields.items():
-        args += ["-F", f"{k}={v}"]
+        # -F turns an integer-looking value into a JSON number, which a String! variable refuses (a base branch named
+        # "2026"), so only the pull request's number, the one Int!, is sent typed (CodeRabbit on #603).
+        args += ["-F" if k == "pr" else "-f", f"{k}={v}"]
     return json.loads(subprocess.check_output(args))["data"]
 
 
@@ -111,17 +121,24 @@ def main():
     ap.add_argument("--max", type=int, default=400)
     ap.add_argument("--merged", action="store_true")
     ap.add_argument("--since", type=cutoff, help="a UTC time or a day: stop at the first pull request created before it")
+    ap.add_argument("--before", type=cutoff, help="a UTC time or a day: skip pull requests created at or after it")
     a = ap.parse_args()
     owner, name = a.repo.split("/", 1)
     query = QUERY.replace("@STATES@", ",states:[MERGED]" if a.merged else "")
     seen, cursor, lines, cursors, done = 0, None, [], set(), False
     while seen < a.max and not done:
         d = gql(query, owner=owner, name=name, base=a.base, **({"cursor": cursor} if cursor else {}))["repository"]["pullRequests"]
-        for pr in d["nodes"][: a.max - seen]:
+        # The whole page is read, because a newer pull request that --before skips can sit ahead of an eligible one;
+        # the limit counts accepted pull requests only (CodeRabbit on #727).
+        for pr in d["nodes"]:
+            if seen >= a.max:
+                break
             # Newest first, so the first one created before --since ends the read.
             if a.since and pr.get("createdAt", "") < a.since:
                 done = True
                 break
+            if a.before and pr.get("createdAt", "") >= a.before:
+                continue
             seen += 1
             lines += [json.dumps(row) + "\n" for row in rows(pr, owner, name)]
         if done or not d["pageInfo"]["hasNextPage"]:

@@ -184,6 +184,7 @@ export function initialState(): AppState {
     hello: null,
     lastError: null,
     bots: [],
+    botsRead: "pending",
     selectedBot: null,
     chats: {},
     unread: {},
@@ -225,6 +226,7 @@ export function initialState(): AppState {
       hello: null,
       addMemberDraft: null,
       customizeTab: null,
+      customizeNight: null,
       firstRunAsk,
     },
   };

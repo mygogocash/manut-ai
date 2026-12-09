@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { dictionariesAsOneModule } from "./src/i18n/oneModule";
@@ -49,6 +50,8 @@ export default defineConfig(({ command }) => {
       // again as any typed address is checked, and an empty or unreadable one is no address, so the build behaves as before.
       __MANUT_API_ORIGIN__: JSON.stringify((process.env.MANUT_API_ORIGIN ?? "").trim()),
     },
+    // The unit tests read every dictionary at once; the app loads only the active one (src/i18n/dictionaries.ts).
+    resolve: process.env.VITEST ? { alias: [{ find: /^\.\/dictionaries$/, replacement: fileURLToPath(new URL("./src/i18n/dictionaries.eager.ts", import.meta.url)) }] } : undefined,
     test: { environment: "node", setupFiles: ["src/testSetup.ts"], include: ["src/**/*.test.ts", "src/**/*.test.tsx"] },
   } as never;
 });

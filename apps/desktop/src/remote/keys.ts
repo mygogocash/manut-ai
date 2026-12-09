@@ -14,8 +14,8 @@
 // - Each phone's K is in the shell's answer only while the shell's own switch is on (`remote_switch`, which the page
 //   turns on only after the consent and off with the switch). The page imports it at once as a key script cannot read
 //   back (`extractable: false`), as it does the shop cache's key (`runtime/http/seal.ts`).
-// - A phone is added only while the shell has a pairing open (`remote_pairing`, at most five minutes, opened only while
-//   the switch is on), and each pairing adds one phone.
+// - A phone is added only by the shell's own pairing (item 206h, `remote_pairing.rs`), at most one a pairing, only while
+//   the switch is on; the page cannot add one, and is handed the new phone without K (`adopt`).
 // Nothing here is ever made while "Reach this Mac from your phone" is off: `RemoteVault.open(keyring, false)` reads
 // only, and then reads no K.
 //
@@ -433,6 +433,14 @@ export class RemoteVault {
     } finally {
       params.k.fill(0);
     }
+  }
+
+  /** Holds a phone the shell's own pairing kept (item 206h), read back from the keychain item as the page is given it: no
+   *  K, which stays in the shell. Rejects when the item has no such phone, or no record of it this build reads. */
+  async adopt(id: string): Promise<void> {
+    const record = (await this.#keyring.read())?.devices.find((d) => d.id === id);
+    if (!record || !isPageDeviceRecord(record) || !grantOf(record)) throw new Error("not_found");
+    await this.#hold(record);
   }
 
   /** Told, at once and before the keychain is written, whenever a phone is forgotten, so whoever holds its sessions ends

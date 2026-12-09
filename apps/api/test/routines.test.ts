@@ -722,3 +722,85 @@ describe("the routine timer's instants", () => {
     expect(latestRoutineInstant(routineOf({ kind: "stockBelow", threshold: 5 }), slot, 0)).toBeNull();
   });
 });
+
+describe("the owner's Run it again (item 237t)", () => {
+  it("runs the routine now for its owner, once per press, and its run is the list's last run", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
+    const id = created.body.routine.id;
+    expect(created.body.routine.lastRun).toBeNull();
+
+    const ran = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-1" });
+    expect(ran.status, JSON.stringify(ran.body)).toBe(200);
+    expect(ran.body.run).toMatchObject({ routineId: id, status: "done", member: "ton", press: "press-1" });
+    const taskId = ran.body.run.taskId!;
+    expect((await taskExport(tenant, taskId)).drafts).toHaveLength(1);
+
+    // The same press again, as a retry after a lost answer, answers the same run and starts no second job.
+    const again = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-1" });
+    expect(again).toEqual({ status: 200, body: { run: expect.objectContaining({ taskId, press: "press-1" }) } });
+    // A retry that reaches the store seconds later, at another instant, is still the same press: it finds the run the
+    // press started, and claims no second one.
+    const later = await tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId: id, instant: Date.now() + 5_000, late: false, gate: null, nowMs: Date.now(),
+        press: "press-1" }) });
+    expect(await later.json()).toMatchObject({ outcome: "recorded", run: { taskId, press: "press-1" } });
+    expect(await runsOf(tenant, id)).toHaveLength(1);
+    expect(await taskIds(tenant)).toEqual([taskId]);
+    const listed = await asSession<RoutinesView>(owner, "GET", "/v1/routines");
+    expect(listed.body.routines[0]!.lastRun).toMatchObject({ status: "done", taskId });
+  });
+
+  it("refuses a second press while the routine's run is still running, and writes nothing", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    // A run a clock claimed and has not finished, as a job in progress leaves it.
+    const claimed = await tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId: id, instant: Date.now() - MINUTE, late: false, gate: null, nowMs: Date.now() }) });
+    expect(((await claimed.json()) as ClaimOutcome).outcome).toBe("claimed");
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-2" }))
+      .toEqual({ status: 409, body: { error: "running" } });
+    expect(await runsOf(tenant, id)).toHaveLength(1);
+  });
+
+  it("refuses a paused routine with its reason and writes no run", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    await asSession(owner, "POST", "/v1/routines/pause", { routineId: id });
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-3" }))
+      .toEqual({ status: 409, body: { error: "routine_paused" } });
+    expect(await runsOf(tenant, id)).toEqual([]);
+    expect(await taskIds(tenant)).toEqual([]);
+  });
+
+  it("takes exactly a routine and a press, and refuses a helper, another shop and a routine that is gone", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    for (const body of [{ routineId: id }, { press: "p" }, { routineId: id, press: "" }, { routineId: id, press: "a b" },
+      { routineId: id, press: "x".repeat(65) }, { routineId: id, press: "p", member: "nam" }, { routineId: "nope", press: "p" }]) {
+      expect([body, await asSession(owner, "POST", "/v1/routines/run", body)])
+        .toEqual([body, { status: 400, body: { error: "invalid_request" } }]);
+    }
+    // The press id's limit is 64 characters, and 64 is taken.
+    expect((await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "x".repeat(64) })).status).toBe(200);
+    const helper = await joinHelper(s);
+    expect(await asSession(helper.headers, "POST", "/v1/routines/run", { routineId: id, press: "helper-press" }))
+      .toEqual({ status: 403, body: { error: "owner_only" } });
+    const other = await tenantSession((await shop()).tenant);
+    expect(await asSession(other, "POST", "/v1/routines/run", { routineId: id, press: "other-press" }))
+      .toEqual({ status: 404, body: { error: "not_found" } });
+    expect((await runsOf(s.tenant, id)).map((run) => run.press)).toEqual(["x".repeat(64)]);
+  });
+});
+
+type ClaimOutcome = { outcome: string };

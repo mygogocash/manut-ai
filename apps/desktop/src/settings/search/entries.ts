@@ -11,6 +11,7 @@
 // Only rows that a page draws as it opens belong here. A row that comes with a state (a switch turned on, a sign-in made, a file
 // read) would be counted and not shown, so it is left out; `coverage.test.tsx` holds this file to what the pages draw.
 import type { Key } from "../../i18n";
+import { getStore } from "../../state/store";
 import { ACTION_WORDS, actionHint, FIXED_WHY, fixedKeys, GROUP_OF, GROUP_WORDS, listedKeyActions } from "../../app/keyList";
 import { isMacHere } from "../../app/keys";
 import { isAppStore } from "../../appStore";
@@ -40,6 +41,12 @@ export interface SearchPage {
 }
 
 /** Rows under one heading, each `[title, hint]`. */
+/** Whether the switcher shows a workspace the person owns, as `WorkspaceRows` draws its group only then. */
+const ownsShown = (): boolean => {
+  const { shops } = getStore().getState();
+  return shops.switching === null && shops.list.some((r) => r.id === shops.current && r.role === "owner");
+};
+
 const under = (group: Key | undefined, ...rows: ReadonlyArray<readonly [Key, Key?]>): Entry[] => rows.map(([title, hint]) => ({ group, title, hint }));
 
 const mac = () => isMacHere();
@@ -64,6 +71,8 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
       { as: "onb.set.hint", hint: "onb.set.hint", group: "onb.set.title" },
       // Practice and Connected in an owner's words (item 231); the sign-in below them comes with a state, so it has no line
       ...under("signin.group", ["dev.practice", "signin.practice"], ["dev.connected", "signin.connected"]),
+      // the workspace the person owns (item 237u): shown only there, and only once no switch is on its way
+      ...under("wsx.group", ["wsx.name"], ["wsx.delete", "wsx.deleteHint"]).map((e) => ({ ...e, when: ownsShown })),
       ...under("acct.group", ["acct.delete"]),
       // bringing over from ChatGPT (item 311)
       ...under("gpt.group", ["gpt.importRow", "gpt.importHint"], ["gpt.memRow", "gpt.memHint"]),

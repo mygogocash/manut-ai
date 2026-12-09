@@ -34,6 +34,7 @@ import { isValidLinePushProposal, LINE_PUSH_OPERATION, lineReplyText } from "./c
 import { isPrunableAction, isPrunableAttempt } from "./retention";
 import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
+import { tallyOutcome, type TallyOutcome } from "@manut/member-grants";
 
 type TaskCriterionJSON = {
   id: string;
@@ -1070,7 +1071,9 @@ export class TaskObject extends DurableObject {
       const requestId = requestItem[1];
       if (!requestId) return Response.json({ error: "invalid_request" }, { status: 400 });
       if (request.method === "GET" && !requestItem[2]) return this.readRequest(request, requestId);
-      if (request.method === "POST" && requestItem[2] === "/decision") return this.decideRequest(request, requestId);
+      if (request.method === "POST" && requestItem[2] === "/decision") {
+        return this.reportTallies(await this.decideRequest(request, requestId));
+      }
       if (request.method === "POST" && requestItem[2] === "/allowance") return this.settleByAllowance(request, requestId);
     }
     return new Response("Method Not Allowed", { status: 405 });
@@ -1530,6 +1533,12 @@ export class TaskObject extends DurableObject {
     kv.put(`request:${action.id}`, next);
     kv.put(`action:${action.id}`, decided);
     this.appendEventsSync(kv, doc, [{ kind: "updated", via: `action:decision:${action.id}` }]);
+    // A person's decision on a routine's claimed reply counts towards offering the owner that routine's allowance (item
+    // 237p). It is reported once the transaction has written it (`reportTallies`); the allowance's own settle counts nothing.
+    const outcome = action.claim ? tallyOutcome(next) : null;
+    if (outcome && action.claim) {
+      this.tallies.push({ tenant: action.tenant, routineId: action.claim.routineId, requestId: action.id, outcome });
+    }
     return { asked: true, result, record: next, action: decided };
   }
 
@@ -1652,6 +1661,30 @@ export class TaskObject extends DurableObject {
     if (settled.settled) return Response.json({ settled: true, action: after });
     return Response.json("reason" in settled ? { settled: false, reason: settled.reason }
       : { settled: false, refused: settled.result.refused });
+  }
+
+  /// Settled decisions on claimed replies waiting to be counted in the shop's object, filled by `settleSync` inside a
+  /// transaction and drained by `reportTallies` after it.
+  private tallies: { tenant: string; routineId: string; requestId: string; outcome: TallyOutcome }[] = [];
+
+  /// Reports each person's decision a route just settled on a routine's claimed reply to the routine's offer tally (item
+  /// 237p, routine-store.ts `POST /routines/offer/tally`), then answers the route's own response unchanged. The tally
+  /// counts each request id once, so a report sent twice changes nothing; a report that fails is one ask not counted, which
+  /// can only make the offer later, never grant anything.
+  private async reportTallies(answer: Response | Promise<Response>): Promise<Response> {
+    const response = await answer;
+    const pending = this.tallies.splice(0);
+    for (const t of pending) {
+      try {
+        const sent = await tenantCall(this.tenantEnv, t.tenant, "/routines/offer/tally", { method: "POST",
+          headers: { "content-type": "application/json", "x-routines": "1" },
+          body: JSON.stringify({ tenant: t.tenant, routineId: t.routineId, requestId: t.requestId, outcome: t.outcome }) });
+        await sent.body?.cancel();
+      } catch {
+        // Not counted: see above.
+      }
+    }
+    return response;
   }
 
   /// The allowance that holds on `routineId` at this instant, read from the routine's own record in the shop's object
@@ -2401,7 +2434,7 @@ export class TaskObject extends DurableObject {
     // the client body: a self-attested "by" would let any device approve as
     // anyone. The operator path (empty header) keeps the supplied value.
     const approver = request.headers.get("x-tenant") || body.by;
-    if (reply) return this.decideReplyByAction(request, id, body.approve, approver);
+    if (reply) return this.reportTallies(this.decideReplyByAction(request, id, body.approve, approver));
     const decided: ActionProposalJSON = body.approve
       ? { ...action, state: "approved", approval: { by: approver, at: new Date().toISOString() } }
       : { ...action, state: "rejected" };

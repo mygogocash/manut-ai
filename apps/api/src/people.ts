@@ -39,7 +39,7 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity } from "./pilot";
-import { keptIdentity, keptName, type DeviceKind, type OwnerSessionCheck, type PeopleView, type SessionCheck,
+import { keptIdentity, keptName, type DeviceKind, type OwnerDevice, type OwnerSessionCheck, type PeopleView, type SessionCheck,
   type UsualHours } from "./people-store";
 export { OWNER_SESSION };
 import type { PilotShopRecord } from "./pilot-store";
@@ -379,10 +379,24 @@ function helperExtras(view: PeopleView, helperId: string): { hours: UsualHours |
 /// `GET /v1/people/security` for the owner's session (item 237k): every helper with each device they are signed in on now,
 /// last seen first: the session's id (no credential: a session is its token, which only its device holds), the kind of
 /// device, when it signed in and when it was last seen. Never a token, a hash, an email or an account.
-function securityList(_env: PeopleEnv, _shop: PilotShopRecord, view: PeopleView) {
-  return { helpers: view.state.helpers.map((helper) => ({ id: helper.id, name: view.names[helper.id] ?? "",
+///
+/// Item 237u adds `owner`: the owner's own devices of this workspace, for an owner session, each its session's id, kind and
+/// times, with `current: true` on the session that asked, this device first. The workspace's own lifted session has no owner
+/// devices, and gets `owner: null`. A read of those devices that fails fails the whole answer (503), so the page never shows
+/// "only this device" for a read that did not happen.
+async function securityList(env: PeopleEnv, shop: PilotShopRecord, view: PeopleView, authority?: OwnerAuthority) {
+  const helpers = view.state.helpers.map((helper) => ({ id: helper.id, name: view.names[helper.id] ?? "",
     devices: view.helperDevices.filter((one) => one.helperId === helper.id).map((one) => ({ id: one.sessionId,
-      kind: one.device, signedInAt: iso(one.openedAt), lastSeenAt: iso(one.seenAt) })) })) };
+      kind: one.device, signedInAt: iso(one.openedAt), lastSeenAt: iso(one.seenAt) })) }));
+  if (!authority?.ownerSessionHash) return { helpers, owner: null };
+  const response = await peopleCall(env, shop.tenant, "/people/owner-devices", { tokenHash: authority.ownerSessionHash });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(`owner_devices_${response.status}`);
+  }
+  const { devices } = (await response.json()) as { devices: OwnerDevice[] };
+  return { helpers, owner: { devices: devices.map((one) => ({ id: one.sessionId, kind: one.device,
+    signedInAt: iso(one.openedAt), lastSeenAt: iso(one.seenAt), current: one.current })) } };
 }
 
 /// `GET /v1/people/devices` for the owner's session: each sign-in a helper made lately, newest first, so the owner's app
@@ -516,6 +530,24 @@ const CHANGES: Readonly<Record<string, Change>> = {
     const done = (await response.json()) as { helperId: string; signedOut: string };
     return json({ helperId: done.helperId, signedOut: done.signedOut });
   } },
+  // The owner signs one of their own other devices out of this workspace from the Security page (item 237u): `{ deviceId }`,
+  // the device as `GET /v1/people/security` named it under `owner`. Only an owner session has devices of its own, so the
+  // workspace's own lifted session is 403 `owner_session_only`. The asking session is the one the store checks again in the
+  // same write, so a session ended in the meantime ends nothing.
+  "devices/mine/sign-out": { keys: ["deviceId"], ownerOnly: true, exact: (body) => typeof body.deviceId === "string",
+    write: async (env, shop, body, actor, authority) => {
+      if (!authority?.ownerSessionHash) return json({ error: "owner_session_only" }, 403);
+      const response = await peopleCall(env, shop.tenant, "/people/end-owner-device", {
+        tokenHash: authority.ownerSessionHash, sessionId: body.deviceId, actor });
+      return answeredOrSignedOut(response);
+    } },
+  // Sign out everywhere else (item 237u): `{}`. Every other live owner session of the account ends; this one stays.
+  "devices/mine/sign-out-others": { keys: [], ownerOnly: true, write: async (env, shop, _body, actor, authority) => {
+    if (!authority?.ownerSessionHash) return json({ error: "owner_session_only" }, 403);
+    const response = await peopleCall(env, shop.tenant, "/people/end-owner-others", {
+      tokenHash: authority.ownerSessionHash, actor });
+    return answeredOrSignedOut(response);
+  } },
   // `{ helperId, access, on }`, one switch at a time (`access` is `sales` or `chats`): what one helper may see beyond the
   // requests that wait. The other switch is never sent, so the API keeps what it holds. Each grant and each revoke is its
   // own entry in the shop's audit log (people-store.ts). It changes nothing a helper may
@@ -549,6 +581,14 @@ async function answered(response: Response): Promise<Response> {
   return json(await response.json(), response.status);
 }
 
+/// `answered`, and also a 401 from the store: the asking session stopped working between the Worker's check and the write
+/// (signed out on that device, or the account unlinked), which is answered as every session route answers it.
+async function answeredOrSignedOut(response: Response): Promise<Response> {
+  if (response.status !== 401) return answered(response);
+  const body = (await response.json().catch(() => null)) as { error?: unknown } | null;
+  return json({ error: body?.error === "unlinked" ? "unlinked" : "unauthorized" }, 401);
+}
+
 async function operatorRoute(request: Request, url: URL, env: PeopleEnv, ctx: ExecutionContext): Promise<Response> {
   const route = `${request.method} ${url.pathname}`;
   try {
@@ -579,7 +619,7 @@ async function operatorRoute(request: Request, url: URL, env: PeopleEnv, ctx: Ex
 
 /// What an owner's session reads of the shop's people: the whole list (`peopleList`), or only the sign-ins helpers made
 /// (`deviceList`). Both are read from the one view of the shop's record, behind the same checks.
-type Read = (env: PeopleEnv, shop: PilotShopRecord, view: PeopleView) => unknown;
+type Read = (env: PeopleEnv, shop: PilotShopRecord, view: PeopleView, authority?: OwnerAuthority) => unknown;
 
 /// `GET /v1/people` and `POST /v1/people/<change>` (`change` null for a read): the owner managing the shop's helpers
 /// from their own session (docs/several-shops.md, slice 4). The shop and the role come from the session alone
@@ -597,12 +637,16 @@ async function ownerRoute(request: Request, url: URL, env: PeopleEnv, change: Ch
   if (request.method !== (change ? "POST" : "GET")) return json({ error: "method_not_allowed" }, 405);
   if (queryNamesSession(url)) return json({ error: "invalid_request" }, 400);
   try {
+    const authority: OwnerAuthority = {
+      owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+    };
     if (!change) {
       const shop = await readShop(env, caller.shop);
       // People exist for pilot shops: a person's own sign-in acts for their own tenant, which has none.
       if (!shop) return json({ error: "not_found" }, 404);
       const view = await readPeople(env, shop.tenant);
-      return view ? json(await read(env, shop, view)) : json({ error: "people_unavailable" }, 503);
+      return view ? json(await read(env, shop, view, authority)) : json({ error: "people_unavailable" }, 503);
     }
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
@@ -612,10 +656,6 @@ async function ownerRoute(request: Request, url: URL, env: PeopleEnv, change: Ch
     }
     const shop = await readShop(env, caller.shop);
     if (!shop) return json({ error: "not_found" }, 404);
-    const authority: OwnerAuthority = {
-      owner: caller.accountId ?? OWNER_SESSION,
-      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
-    };
     return await change.write(env, shop, body, ownerActor(caller), authority);
   } catch {
     return json({ error: "people_unavailable" }, 503);
@@ -790,11 +830,13 @@ export async function openHelperSession(env: PeopleEnv, person: SignedInPerson, 
 /// write left out, unless `options.index` is false: a shop its owner is still making goes into their index only in the
 /// write that lists it (self-serve.ts), so the console's list and theirs never disagree about it.
 export async function openOwnerSession(env: PeopleEnv, person: SignedInPerson, shop: string,
-  options: { index?: boolean } = {}):
+  options: { index?: boolean; device?: DeviceKind } = {}):
   Promise<{ account: { id: string }; session: DeviceSession } | "not_the_owner" | null> {
   const session = await newSession(shop, "mos1");
+  // The device's kind, for the owner's own devices on the Security page (item 237u): a label, as a helper session's is.
   const response = await peopleCall(env, shop, "/people/open-owner-session", { subject: person.tenant,
-    sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt });
+    sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt,
+    ...(options.device ? { device: options.device } : {}) });
   if (!response.ok) {
     await response.body?.cancel();
     return response.status === 403 ? "not_the_owner" : null;

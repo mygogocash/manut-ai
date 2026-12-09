@@ -1425,6 +1425,24 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       return { status: 200, json: { routine } };
     }),
   );
+  // Run it again (apps/api, item 237t): exactly `{ routineId, press }`, the same press answering the run it started, a paused routine
+  // refused with its reason, and the run as it ended, put on the routine as its last run.
+  const pressed = new Map<string, Record<string, unknown>>();
+  api.on("POST", "/v1/routines/run", (req) =>
+    owned(req, (_shop, w) => {
+      const body = req.body;
+      if (!exactly(body, ["routineId", "press"]) || typeof body.routineId !== "string" || typeof body.press !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      const done = pressed.get(body.press);
+      if (done) return { status: 200, json: { run: done } };
+      if (routine.paused) return { status: 409, json: { error: "routine_paused" } };
+      const run = { routineId: routine.id, instant: iso(now()), status: "done", member: routine.member, taskId: `task-run-${pressed.size + 1}`, at: iso(now()), press: body.press };
+      pressed.set(body.press, run);
+      routine.lastRun = run;
+      return { status: 200, json: { run } };
+    }),
+  );
   api.on("POST", "/v1/routines/allowance/revoke", (req) =>
     owned(req, (_shop, w) => {
       const body = req.body;
@@ -1432,6 +1450,17 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       const routine = w.routines.find((r) => r.id === body.routineId);
       if (!routine) return { status: 404, json: { error: "not_found" } };
       routine.allowance = null;
+      return { status: 200, json: { routine } };
+    }),
+  );
+  // The owner's Not now on the offered allowance (item 237p): exactly `{ routineId }`, and the routine no longer offers it.
+  api.on("POST", "/v1/routines/allowance/decline", (req) =>
+    owned(req, (_shop, w) => {
+      const body = req.body;
+      if (!exactly(body, ["routineId"]) || typeof body.routineId !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      routine.allowanceOffer = false;
       return { status: 200, json: { routine } };
     }),
   );

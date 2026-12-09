@@ -122,7 +122,7 @@ describe("a routine the owner adds", () => {
   it("is built with the package and comes back as the row the list shows, last, switched on, its name trimmed", async () => {
     const { make, rows } = await open();
     const made = await make("  Remind me about parcels  ", "draft", { kind: "daily", at: "15:00" });
-    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null });
+    expect(made).toEqual({ id: made.id, name: "Remind me about parcels", when: "Every day at 15:00", action: "draft", asksFirst: false, enabled: true, next: bkk(22, 15), timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, allowanceOffer: false });
     expect(await rows()).toHaveLength(6);
     expect((await rows()).at(-1)?.id).toBe(made.id);
     expect(new Set((await rows()).map((r) => r.id)).size).toBe(6);
@@ -462,10 +462,27 @@ describe("the owner's night replies, in Practice", () => {
     expect(await refusal(rt.request("routine.stopNightReplies", { shop: OWN_SHOP, routine: "no-such" }))).toMatchObject({ code: "not_found" });
   });
 
+  it("offers night replies for the staged night routine only (item 237p); Not now rests it and grants nothing, and turning it on spends it", async () => {
+    const { rt, rows } = await open();
+    expect((await rows()).filter((r) => r.allowanceOffer).map((r) => r.id)).toEqual(["night-replies"]);
+    const said = (await rt.request("routine.declineOffer", { shop: OWN_SHOP, routine: "night-replies" })).routine;
+    expect(said).toMatchObject({ allowanceOffer: false, nightReplies: null });
+    expect((await rows()).some((r) => r.allowanceOffer)).toBe(false);
+    expect(await refusal(rt.request("routine.declineOffer", { shop: OWN_SHOP, routine: "no-such" }))).toMatchObject({ code: "not_found" });
+  });
+
+  it("stops offering once the owner turns night replies on, and while they are on", async () => {
+    const { rt } = await open();
+    const on = (await rt.request("routine.allowNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine;
+    expect(on.allowanceOffer).toBe(false);
+    const off = (await rt.request("routine.stopNightReplies", { shop: OWN_SHOP, routine: "night-replies" })).routine;
+    expect(off.allowanceOffer).toBe(false);
+  });
+
   it("refuses a shop the person only helps at, and one that is not theirs, changing nothing", async () => {
     const { rt, rows } = await open();
     const before = await rows();
-    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies"] as const) {
+    for (const op of ["routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer"] as const) {
       expect(await refusal(rt.request(op, { shop: HELPED_SHOP, routine: "night-replies" })), op).toMatchObject({ code: "owner_only" });
       expect(await refusal(rt.request(op, { shop: null, routine: "night-replies" })), op).toMatchObject({ code: "not_found" });
     }

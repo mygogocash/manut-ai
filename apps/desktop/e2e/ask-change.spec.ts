@@ -81,6 +81,34 @@ test("Change edits the words, Save and send sends the edited words once, and the
   await expect(page.getByText(`Sent the reply "${FIRST}"`)).toHaveCount(0);
 });
 
+test("an answer key pressed from the editor's buttons answers nothing", async ({ page }) => {
+  await open(page);
+  await mock("mock.ask", { bot: "kami", kind: "reply" });
+  const card = page.getByTestId("timeline").getByTestId("card-approval");
+  await card.getByTestId("card-change").click();
+  await card.getByTestId("card-change-words").fill(EDITED);
+  await card.getByTestId("card-change-save").focus();
+  // 2 is Approve on the card's own buttons, which are hidden while the editor is open
+  await page.keyboard.press("2");
+  await page.keyboard.press("1");
+  expect(await calls("approval.respond")).toHaveLength(0);
+  expect(await calls("approval.revise")).toHaveLength(0);
+  await expect(card.getByTestId("card-change-words")).toHaveValue(EDITED);
+});
+
+test("an ask that times out while its words are being edited keeps the edit and sends nothing", async ({ page }) => {
+  await open(page);
+  const { request_id } = await mock("mock.ask", { bot: "kami", kind: "reply", timeout_ms: "held" });
+  const tl = page.getByTestId("timeline");
+  await tl.getByTestId("card-change").click();
+  await tl.getByTestId("card-change-words").fill(EDITED);
+  expect((await mock("mock.expire", { request_id })).expired).toBe(true);
+  await expect(tl.getByTestId("card-line").filter({ hasText: "Timed out" })).toBeVisible();
+  await expect(tl.getByTestId("card-change-words")).toHaveValue(EDITED);
+  await expect(tl.getByTestId("card-change-save")).toBeDisabled();
+  expect(await calls("approval.revise")).toHaveLength(0);
+});
+
 test("a Change refused because the ask changed meanwhile keeps the words in the box and says so", async ({ page }) => {
   await open(page);
   const { request_id } = await mock("mock.ask", { bot: "kami", kind: "reply" });

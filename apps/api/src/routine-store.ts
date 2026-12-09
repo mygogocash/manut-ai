@@ -30,6 +30,7 @@
 /// `x-memory` and `x-pilot`.
 
 import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/approval-core";
+import { addToTally, declineTally, spendTally, tallyOf, type OfferTally } from "@manut/member-grants";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
@@ -61,6 +62,8 @@ export const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;
 export const ADD_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 /// A template's id or a question's: lower-case letters and digits, as the shop-templates package and this file make them.
 const SHORT_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+/// The id of one owner's press on Run it again (item 237t), the same shape as `ADD_ID`, so a press sent twice is one run.
+export const PRESS_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 /// A run's reason: a code, never words.
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const SYSTEM: AuditActor = { kind: "system" };
@@ -85,6 +88,9 @@ export type StoredRoutine = {
   /// turns it on again, so the routine's own record says when it stopped; the audit log keeps every change. It goes with
   /// the routine when the routine is removed.
   allowance?: StandingAllowance;
+  /// What counts towards offering the owner that allowance (item 237p, `@manut/member-grants`' offer.ts): the asks approved
+  /// unchanged in a row, every ask already counted, and the owner's last Not now. Absent until a first ask is counted.
+  offer?: OfferTally;
 };
 
 /// The allowance on a routine that still holds: one the owner granted and has not taken back. Null otherwise.
@@ -150,6 +156,9 @@ export type RoutineRun = {
   taskId?: string;
   /// When the run was last written.
   at: string;
+  /// The owner's press that started it (Run it again, item 237t), so the same press sent twice answers this run and
+  /// starts no second one. A clock's run has none.
+  press?: string;
 };
 
 /// What the claim answers the clock: the routine is gone (the clock can drop it), the instant was already claimed, the
@@ -499,7 +508,9 @@ const WRITES: Readonly<Record<string, Write>> = {
       return granted.refused === "not_permitted" ? refuse(403, "owner_only")
         : granted.refused === "invalid" ? refuse(400, "invalid_request") : refuse(409, granted.refused);
     }
-    const after: StoredRoutine = { ...before, allowance: granted.allowance };
+    // The offer's count is spent: once granted, there is nothing to offer, and a later Turn off rests it (offer.ts).
+    const after: StoredRoutine = { ...before, allowance: granted.allowance,
+      ...(before.offer ? { offer: spendTally(tallyOf(before.offer)) } : {}) };
     state.routines[index] = after;
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "allowance.granted",
@@ -524,6 +535,43 @@ const WRITES: Readonly<Record<string, Write>> = {
     audit(kv, tenant, actor, { action: "allowance.revoked", subject: { routineId, allowanceId: allowance.id },
       outcome: "ok" });
     return changed(kv, tenant, state, after);
+  },
+
+  /// `{ routineId, nowMs }`: the owner's Not now on the allowance offer (item 237p). The count starts again and the offer
+  /// rests from `nowMs` (offer.ts, OFFER_REST_MS). It grants and revokes nothing; a second press moves the rest's start on.
+  "POST /routines/allowance/decline": (kv, tenant, body, actor) => {
+    const { routineId, nowMs } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(nowMs)) return refuse(400, "invalid_request");
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return refuse(404, "not_found");
+    const after: StoredRoutine = { ...before, offer: declineTally(tallyOf(before.offer), nowMs) };
+    state.routines[index] = after;
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: "allowance.declined", subject: { routineId }, outcome: "ok" });
+    return changed(kv, tenant, state, after);
+  },
+
+  /// `{ routineId, requestId, outcome }`, from the task object once a person's decision on one of the routine's claimed
+  /// replies has settled (item 237p): the ask counts towards the offer once, by its request id (offer.ts, `addToTally`), so a
+  /// settle reported again changes nothing. A routine that is gone has nothing to count, which is not an error.
+  "POST /routines/offer/tally": (kv, tenant, body) => {
+    const { routineId, requestId, outcome } = body;
+    if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || typeof requestId !== "string" ||
+        !ADD_ID.test(requestId) || (outcome !== "unchanged" && outcome !== "changed" && outcome !== "declined")) {
+      return refuse(400, "invalid_request");
+    }
+    const state = readState(kv, tenant);
+    const index = state.routines.findIndex((routine) => routine.id === routineId);
+    const before = state.routines[index];
+    if (!before) return ok({ counted: false });
+    const tally = tallyOf(before.offer);
+    const next = addToTally(tally, requestId, outcome);
+    if (next === tally) return ok({ counted: false });
+    state.routines[index] = { ...before, offer: next };
+    kv.put(keys.state(tenant), state);
+    return ok({ counted: true });
   },
 
   /// `{ routineId }`, the operator's relay only (the route above sends every other actor to `removal`): the routine and
@@ -726,15 +774,27 @@ const WRITES: Readonly<Record<string, Write>> = {
 
   /// `{ routineId, instant, late, gate, nowMs }`: a clock's claim on the run meant for `instant`. `gate` is the code
   /// of the switch or consent that refused the run, or null. See the module note for what each answer means.
+  ///
+  /// With `press` (the owner's Run it again, item 237t, never a clock's), the claim is the owner's: the same press sent
+  /// again answers the run it started (`recorded`), a routine whose last run is still `running` is refused `running`, and
+  /// a run that would not start is refused with its reason and nothing written, so a refused press changes nothing.
   "POST /routines/claim": (kv, tenant, body) => {
-    const { routineId, instant, late, gate, nowMs } = body;
+    const { routineId, instant, late, gate, nowMs, press } = body;
     if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId) || !isTime(instant) || typeof late !== "boolean" ||
-        !(gate === null || (typeof gate === "string" && CODE.test(gate))) || !isTime(nowMs)) {
+        !(gate === null || (typeof gate === "string" && CODE.test(gate))) || !isTime(nowMs) ||
+        !(press === undefined || (typeof press === "string" && PRESS_ID.test(press) && !late))) {
       return refuse(400, "invalid_request");
     }
     const state = readState(kv, tenant);
     const routine = state.routines.find((candidate) => candidate.id === routineId);
-    if (!routine) return ok({ outcome: "gone" } satisfies ClaimAnswer);
+    if (!routine) return press === undefined ? ok({ outcome: "gone" } satisfies ClaimAnswer) : refuse(404, "not_found");
+    if (press !== undefined) {
+      // The routine's kept runs, newest first: at most RUNS_KEPT, so this read is bounded.
+      const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run);
+      const same = runs.find((run) => run.press === press);
+      if (same) return ok({ outcome: "recorded", run: same } satisfies ClaimAnswer);
+      if (runs[0]?.status === "running") return refuse(409, "running");
+    }
     const key = keys.run(tenant, routineId, instant);
     const existing = kv.get<RoutineRun>(key);
     if (existing) return ok({ outcome: "recorded", run: existing } satisfies ClaimAnswer);
@@ -743,10 +803,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     // come in time, and did the switches and the owner allow it.
     const held = routine.paused ? "routine_paused" : heldFor(state.team, routine.member) ??
       (teamWaits(kv, tenant) ? NOT_COUNTED_IN : null);
+    if (press !== undefined && (held || gate)) return refuse(409, (held ?? gate) as string);
     const status: RunStatus = held ? "skipped" : late ? "missed" : gate ? "skipped" : "running";
     const reason = held ?? (late ? null : gate);
     const run: RoutineRun = { routineId, instant: iso(instant), status, ...(reason ? { reason } : {}),
-      member: routine.member, at: iso(nowMs) };
+      member: routine.member, at: iso(nowMs), ...(press !== undefined ? { press } : {}) };
     // The last finished run before this one, read before this one is written.
     const previous = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })]
       .map(([, earlier]) => earlier).find((earlier) => earlier.status === "done" && Date.parse(earlier.instant) < instant);

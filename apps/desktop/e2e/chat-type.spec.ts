@@ -126,14 +126,15 @@ test("an answer reads as the board: the serif at 17px on the page, its code, lis
   await expect(page.locator(".cw").getByTestId("model-pill")).toBeVisible();
 });
 
-test("the model in the box opens its menu above the box and still changes the model", async ({ page }) => {
+test("the model in the box opens its menu above its chip and still changes the model", async ({ page }) => {
   await start(page, "light", 1280);
   const pill = page.locator(".cw").getByTestId("model-pill");
   await pill.click();
   const pop = page.getByTestId("model-pop");
   await expect(pop).toBeVisible();
-  const [popBox, boxBox] = await Promise.all([pop.boundingBox(), page.locator(".composer").boundingBox()]);
-  expect(popBox!.y + popBox!.height).toBeLessThanOrEqual(boxBox!.y + 1);
+  // upward from its own chip (9 Dec 2026, docs/decisions/box-menus.md); it once stood above the whole box, at the box's right edge
+  const [popBox, chipBox] = await Promise.all([pop.boundingBox(), pill.boundingBox()]);
+  expect(popBox!.y + popBox!.height).toBeLessThanOrEqual(chipBox!.y + 1);
   await page.keyboard.press("Escape");
   await expect(pop).toBeHidden();
   await expect(pill).toBeFocused();

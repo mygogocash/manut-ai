@@ -50,6 +50,17 @@ export const cloudReadsEn = {
     const what = operation === "line.message.push" ? "Sends this LINE message" : `Does ${operation}`;
     return recipient ? `${what} to ${recipient}` : what;
   },
+  /** A helper hands a request they may not decide to the workspace's owner, with a note (the web's `companion.passOn*`). */
+  passOnNote: (owner: string): string => `A note for ${owner}`,
+  passOn: (owner: string): string => `Pass on to ${owner}`,
+  passingOn: "Passing on",
+  passedOn: (owner: string): string => `Passed on to ${owner}. It waits for them.`,
+  /** The request was already passed on, here or on another device; the card then shows who and the note. */
+  passedOnBefore: (name: string, note: string): string => `${name} passed this on: “${note}”`,
+  passOnBadNote: "Write a note of up to 500 characters.",
+  passOnFailed: "It could not be passed on just now. Try again in a moment.",
+  /** The answer never arrived: the request is read again, and the card says what it found. */
+  passOnUnclear: "We couldn't confirm this was passed on. Checking the request again.",
   signedOutChat: "You're signed out of your workspace, so this chat can't be shown.",
   notAllowed: "You can't answer this one.",
   update: "Update Manut AI to answer this request.",

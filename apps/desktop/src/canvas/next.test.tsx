@@ -139,7 +139,7 @@ describe("the job canvas, mounted, with its offers", () => {
     expect(q("job-next-retry")!.getAttribute("aria-busy")).toBe("true");
     answer({ job: failed.id, already: false });
     await settle();
-    expect(q("job-next-status")!.textContent).toBe("Trying that step again. If it sends anything, it asks you first in Needs you.");
+    expect(q("job-next-status")!.textContent).toBe("Trying that step again. If it sends anything, it asks you first, and the question appears in Needs you.");
     expect(document.activeElement).toBe(q("job-next-status"));
   });
 
@@ -153,18 +153,18 @@ describe("the job canvas, mounted, with its offers", () => {
       .mockResolvedValue({ job: failed.id, already: false });
     act(() => q("job-next-retry")!.click());
     await settle();
-    expect(q("job-next-error")!.textContent).toContain("we could not confirm whether it started");
+    expect(q("job-next-error")!.textContent).toContain("We couldn't confirm whether this started");
     act(() => q("job-next-retry")!.click());
     await settle();
     expect(next.mock.calls[1][2]).toBe(next.mock.calls[0][2]);
-    expect(q("job-next-error")!.textContent).toBe("That did not start: This job changed since you opened it.");
+    expect(q("job-next-error")!.textContent).toBe("We couldn't start this (This job changed since you opened it.). The job is unchanged. Check it, then try again.");
     act(() => q("job-next-retry")!.click());
     await settle();
     expect(next.mock.calls[2][2]).not.toBe(next.mock.calls[1][2]);
     expect(q("job-next-error")).toBeNull();
   });
 
-  it("offers Open the new run once Start it again made one", async () => {
+  it("offers See the new run once Start it again made one", async () => {
     const stopped: Job = { ...(await demoJob("weekend-replies")), stage: "cancelled", next: ["restart"] };
     // the canvas reads the store's actions as it mounts, so the spy is in place first
     const open = vi.spyOn(getStore().actions, "openJob").mockImplementation(() => {});

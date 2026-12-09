@@ -96,6 +96,8 @@ type AuditContext = { ownerName: string; names: AuditNames };
 /// What each action did, said after who did it.
 const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditContext) => string>> = {
   "shop.created": () => "created the workspace",
+  // The owner renamed it from Settings (item 237u). The log keeps neither name.
+  "shop.renamed": () => "renamed the workspace",
   "line.connected": (entry) =>
     entry.subject.previousConnectionId ? "connected a new LINE account in place of the old one" : "connected the workspace's LINE account",
   "reply.proposed": () => "proposed a reply",
@@ -187,6 +189,9 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "helper.hours_cleared": () => "cleared their usual hours",
   "helper.device_signed_out": (entry, { names }) =>
     `signed ${nameOf(names, entry.subject.helperId) ?? "a helper"} out on one device`,
+  // The owner's own devices on the Security page (item 237u).
+  "owner.device_signed_out": () => "signed out of the workspace on one of their other devices",
+  "owner.devices_signed_out": () => "signed out of the workspace on every other device",
   // Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): where Manut AI's cards and morning brief go. The log
   // never holds the code or who the owner is on LINE, so the words name only the shop's owner. The API writes the code and
   // the unlink as an operator's and the link as the owner's; the words read right for anyone.
@@ -302,6 +307,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "allowance.granted": () => "let a routine's night replies about order status go out without asking",
   "allowance.revoked": () => "turned off a routine's night replies without asking",
   "reply.allowed": () => "approved a night reply about an order's status under the owner's allowance",
+  // The owner's Not now on a routine's offered allowance (item 237p): nothing was granted or turned off.
+  "allowance.declined": () => "said not now to letting a routine's night replies go out without asking",
 };
 
 /// " in November 2026" for an entry about a month of the model meter, or nothing for one that names none.

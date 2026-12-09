@@ -567,6 +567,10 @@ export interface Ui {
   addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
   /** One-shot Customize tab hint when opening Customize directly to Connections (e.g. from a tile's Connect button). */
   customizeTab: "connections" | null;
+  /** One-shot hint from the Manut page's allowance offer (item 237p): open Customize with this routine's night-replies confirm open,
+   *  for the workspace the offer was read for. It grants nothing; the confirm's own Turn on does. Cleared once read, and on a
+   *  workspace switch. */
+  customizeNight: { shop: string | null; routine: string } | null;
   /** Whether Manut still owes its one-time in-chat follow-up for chip questions skipped during the first run (item 329b). */
   firstRunAsk: FirstRunAskState;
 }
@@ -602,6 +606,9 @@ export interface AppState {
   hello: HelloResult | null;
   lastError: string | null;
   bots: Bot[];
+  /** Whether `bots.list` has been read for the shop shown: "pending" until its first answer, "failed" when that answer never came. An empty
+   *  `bots` means "no team" only once this is "read" (a press on Manut waits on it, docs/decisions/offer-race.md). */
+  botsRead: "pending" | "read" | "failed";
   selectedBot: string | null;
   chats: Record<string, Chat>;
   unread: Record<string, number>;

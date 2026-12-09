@@ -8,7 +8,10 @@
 /// - one reservation (a "hold") per call in flight (`model-hold:`);
 /// - one metering record per call (`model-call:`): when, which model, token
 ///   counts, cost and outcome. Metadata only: no prompt or answer text is ever
-///   sent here, let alone stored.
+///   sent here, let alone stored;
+/// - for a call whose caller named its request (`requestKey`, item 304c), the
+///   call that request became (`model-req:`), so a second delivery of the same
+///   request is refused before anything is held.
 ///
 /// Every call settles once: settled with the provider's count, released after a
 /// provider failure, or, if nothing settles it before its hold expires, charged
@@ -58,6 +61,9 @@ export const HOLD_TTL_MS = 15 * 60 * 1000;
 /// past its expiry that nothing has closed yet), which is more exact than the
 /// worst case an abandonment charges.
 export const SWEEP_MARGIN_MS = 60 * 1000;
+/// How far back a second delivery of a named request is looked for across a month's turn. A caller sends a request once,
+/// and again only within seconds (after a 401 its session reopened), so a day is far more than needed.
+export const REQUEST_REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 /// The largest count or amount accepted from the Worker: far above any real
 /// call, and low enough that every sum stays a safe integer.
 const MAX_AMOUNT = 1_000_000_000_000;
@@ -142,6 +148,11 @@ function bounded(value: unknown, max = 256): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
+/// A caller's name for one request (item 304c): 16 to 64 letters, digits, `-` or `_`, as the desktop makes them.
+function isRequestKey(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
+}
+
 function isAmount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_AMOUNT;
 }
@@ -162,6 +173,8 @@ const keys = {
   calls: (tenant: string) => `model-call:${enc(tenant)}:`,
   callsIn: (tenant: string, month: string) => `model-call:${enc(tenant)}:${month}:`,
   call: (tenant: string, month: string, callId: string) => `model-call:${enc(tenant)}:${month}:${enc(callId)}`,
+  requests: (tenant: string) => `model-req:${enc(tenant)}:`,
+  request: (tenant: string, month: string, key: string) => `model-req:${enc(tenant)}:${month}:${enc(key)}`,
 };
 
 function emptyTotals(month: string): MonthTotals {
@@ -379,16 +392,26 @@ export async function modelTenantRoute(storage: DurableObjectStorage, request: R
 /// read (self-serve-cap.ts); absent is off, as a Worker from before item 305c
 /// sends.
 function reserve(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Response {
-  const { model, worstMillisatang, defaultCapSatang, nowMs } = body;
+  const { model, worstMillisatang, defaultCapSatang, nowMs, requestKey } = body;
   // Absent is off, as a Worker from before item 305c sends; anything present must be a free cap, null included.
   const freeCapSatang = "freeCapSatang" in body ? body.freeCapSatang : SELF_SERVE_FREE_CAP_OFF;
   if (!bounded(model, 128) || !isAmount(worstMillisatang) || worstMillisatang === 0 || !isTime(nowMs) ||
       typeof defaultCapSatang !== "number" || !Number.isSafeInteger(defaultCapSatang) || defaultCapSatang < 0 ||
-      defaultCapSatang > MAX_CAP_SATANG || !isFreeCap(freeCapSatang)) {
+      defaultCapSatang > MAX_CAP_SATANG || !isFreeCap(freeCapSatang) ||
+      (requestKey !== undefined && !isRequestKey(requestKey))) {
     return json({ error: "invalid_request" }, 400);
   }
   const answer = storage.transactionSync(() => {
     const kv = storage.kv;
+    // A request already held or settled in this month is a second delivery: refused, with nothing held, counted or sent. The
+    // claim is written below in this same transaction as the hold, so two deliveries racing are checked one after the other.
+    // The claim lives in its month, wiped with the tenant; the month a day before is read too, so a second delivery just past
+    // a month's turn still finds the first.
+    const claim = typeof requestKey === "string" ? keys.request(tenant, bangkokMonth(nowMs), requestKey) : null;
+    const earlier = typeof requestKey === "string" ? keys.request(tenant, bangkokMonth(nowMs - REQUEST_REPLAY_WINDOW_MS), requestKey) : null;
+    if ((claim !== null && kv.get(claim) !== undefined) || (earlier !== null && kv.get(earlier) !== undefined)) {
+      return { status: 409, body: { error: "already_sent" } };
+    }
     // A shop its owner made spends nothing until an operator counts it in (shop-waits.ts), unless the owner has set a
     // free cap (item 305c), which it then spends within: with it off, refused before anything is held, and not counted
     // as a refusal at the cap. The record is read here, in the transaction that holds, so a count-in or a free cap
@@ -424,6 +447,7 @@ function reserve(storage: DurableObjectStorage, tenant: string, body: Record<str
     const callId = sortableId("call", nowMs, 0);
     const hold: Hold = { callId, month, model, worstMillisatang, at: nowMs, expiresAt: nowMs + HOLD_TTL_MS };
     kv.put(keys.hold(tenant, callId), hold);
+    if (claim !== null) kv.put(claim, { callId });
     return {
       status: 200,
       body: { callId, month, capSatang, spentMillisatang: totals.spentMillisatang, heldMillisatang: heldMillisatang + worstMillisatang },
@@ -567,7 +591,7 @@ function exportModel(kv: SyncKvStorage, tenant: string) {
 /// its notice for the cross-shop record.
 export async function wipeModelTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed: string[] = [keys.cap(tenant), capNoticeKey(tenant)];
-  for (const prefix of [keys.months(tenant), keys.holds(tenant), keys.calls(tenant)]) {
+  for (const prefix of [keys.months(tenant), keys.holds(tenant), keys.calls(tenant), keys.requests(tenant)]) {
     doomed.push(...(await storage.list({ prefix })).keys());
   }
   for (let i = 0; i < doomed.length; i += STORAGE_BATCH) {
