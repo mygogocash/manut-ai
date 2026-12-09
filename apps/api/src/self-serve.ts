@@ -152,7 +152,7 @@ async function makeOwnShop(request: Request, env: SelfServeEnv, first: boolean):
     const actor: AuditActor = { kind: "owner", id: accountId };
     const made = await writeNewShop(env, tenant, { name, ownerName, template }, actor, { accountId, subject: person.tenant,
       sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt,
-      device: deviceKindOf(request) });
+      device: deviceKindOf(request), ...(person.signIn ? { signIn: person.signIn } : {}) });
     if (!made) return await unavailable();
     let owner = { account: { id: accountId }, session: sessionOf(session) };
     if (made === "existing") {

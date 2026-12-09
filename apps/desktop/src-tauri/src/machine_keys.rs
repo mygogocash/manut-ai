@@ -20,8 +20,11 @@
 //!
 //! macOS only for now: elsewhere the commands answer `unavailable`, and the page keeps nothing.
 
+#[cfg(any(target_os = "macos", test))]
 use crate::machine_passkey::{self, Ceremony, Presence};
-use crate::remote_keys::{b64url, from_b64url, is_b64url, is_device_id, is_hex64, valid_host, HostKey};
+#[cfg(any(target_os = "macos", test))]
+use crate::remote_keys::{b64url, from_b64url, is_b64url, is_device_id, is_hex64, valid_host};
+use crate::remote_keys::HostKey;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -32,14 +35,18 @@ use zeroize::{Zeroize, Zeroizing};
 pub const ACCOUNT: &str = "machines";
 
 /// The most machines one desktop pairs with.
+#[cfg(any(target_os = "macos", test))]
 pub const MAX_MACHINES: usize = 32;
 /// How many spent door ids are kept: a code lasts two minutes on its machine, so a few are plenty (as the page's vault).
+#[cfg(any(target_os = "macos", test))]
 pub const MAX_SPENT: usize = 32;
 /// A credential id is at most 1023 bytes (WebAuthn Level 3, section 6.5.1): 1364 base64url characters.
+#[cfg(any(target_os = "macos", test))]
 const MAX_CREDENTIAL_CHARS: usize = 1364;
 /// How long a pairing window stays open: the code's two minutes, then two for the passkey, and one to spare.
 pub const PAIRING_WINDOW: Duration = Duration::from_secs(5 * 60);
 /// What a sheet says when the page gave no words: after "Manut AI is trying to".
+#[cfg(any(target_os = "macos", test))]
 const DEFAULT_REASON: &str = "use the key you made for a machine";
 
 /// A machine's tailnet door: its name (`mini.tail1234.ts.net`) and the door's one fixed port.
@@ -101,6 +108,7 @@ impl Default for Doc {
     }
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn valid_machine(m: &Machine) -> bool {
     is_b64url(&m.host, 43, 43)
         && is_device_id(&m.device)
@@ -114,11 +122,13 @@ pub fn valid_machine(m: &Machine) -> bool {
         && m.road.as_ref().is_none_or(valid_road)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn valid_door(door: &str) -> bool {
     !door.is_empty() && door.len() <= 64 && door.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// The whole document, checked: version 1, at most 32 valid machines, no host or credential twice, valid spent doors.
+#[cfg(any(target_os = "macos", test))]
 pub fn valid_doc(doc: &Doc) -> bool {
     doc.v == 1
         && doc.machines.len() <= MAX_MACHINES
@@ -130,11 +140,13 @@ pub fn valid_doc(doc: &Doc) -> bool {
 
 /// The document an item holds, or `None` for an item that is missing or that this build cannot read: a damaged item is
 /// never half read, and the next change replaces it.
+#[cfg(any(target_os = "macos", test))]
 pub fn parse(text: &str) -> Option<Doc> {
     serde_json::from_str::<Doc>(text).ok().filter(valid_doc)
 }
 
 /// The document as the item keeps it, in a buffer wiped when dropped.
+#[cfg(any(target_os = "macos", test))]
 pub fn write_text(doc: &Doc) -> Result<Zeroizing<String>, &'static str> {
     if !valid_doc(doc) {
         return Err("invalid");
@@ -179,6 +191,7 @@ pub fn page_text(doc: &Doc) -> Result<Zeroizing<String>, &'static str> {
 }
 
 /// Adds a machine. Refused for a malformed record, a host or a passkey already held, and past the most machines.
+#[cfg(any(target_os = "macos", test))]
 pub fn with_machine(mut doc: Doc, machine: Machine) -> Result<Doc, &'static str> {
     if !valid_machine(&machine) {
         return Err("invalid");
@@ -214,6 +227,7 @@ pub fn with_road(mut doc: Doc, host: &str, road: Option<Road>) -> Result<Doc, &'
 }
 
 /// Marks a code's door as started, and says whether it was new. An old one stays where it was.
+#[cfg(any(target_os = "macos", test))]
 pub fn with_spent(mut doc: Doc, door: &str) -> Result<(Doc, bool), &'static str> {
     if !valid_door(door) {
         return Err("invalid");
@@ -228,6 +242,7 @@ pub fn with_spent(mut doc: Doc, door: &str) -> Result<(Doc, bool), &'static str>
 }
 
 /// A key the shell made in a pairing window, kept in memory until the page adds the machine it is for.
+#[cfg(any(target_os = "macos", test))]
 struct Pending {
     key: HostKey,
     credential: String,
@@ -241,16 +256,21 @@ struct Pending {
 #[derive(Default)]
 pub struct Pairing {
     until: Option<Instant>,
+    #[cfg(any(target_os = "macos", test))]
     pending: Option<Pending>,
 }
 
 impl Pairing {
     /// Opens the window for `PAIRING_WINDOW`, or closes it and lets go of any key made in it.
     pub fn set(&mut self, open: bool, now: Instant) {
-        self.pending = None;
+        #[cfg(any(target_os = "macos", test))]
+        {
+            self.pending = None;
+        }
         self.until = open.then_some(now + PAIRING_WINDOW);
     }
 
+    #[cfg(any(target_os = "macos", test))]
     pub fn require_open(&self, now: Instant) -> Result<(), &'static str> {
         match self.until {
             Some(until) if now < until => Ok(()),
@@ -258,11 +278,13 @@ impl Pairing {
         }
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn hold(&mut self, pending: Pending) {
         self.pending = Some(pending);
     }
 
     /// Spends the window for one machine: its key, if the page names the credential and relying party it was made for.
+    #[cfg(any(target_os = "macos", test))]
     fn take(&mut self, now: Instant, credential: &str, rp_id: &str) -> Result<Pending, &'static str> {
         let open = self.require_open(now);
         let until = self.until.take();
@@ -274,7 +296,11 @@ impl Pairing {
     }
 }
 
-static PAIRING: Mutex<Pairing> = Mutex::new(Pairing { until: None, pending: None });
+static PAIRING: Mutex<Pairing> = Mutex::new(Pairing {
+    until: None,
+    #[cfg(any(target_os = "macos", test))]
+    pending: None,
+});
 
 /// The app's one pairing window.
 pub fn pairing() -> MutexGuard<'static, Pairing> {
@@ -283,6 +309,7 @@ pub fn pairing() -> MutexGuard<'static, Pairing> {
 
 /// What the page asks to make a passkey: the relying party as the machine names it, the machine's 32-byte challenge, and
 /// the words the sheet shows.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MakeRequest {
@@ -291,6 +318,11 @@ pub struct MakeRequest {
     pub challenge: String,
     pub reason: String,
 }
+// Elsewhere these commands answer `unavailable` and read nothing of a request, so a request keeps no fields (a field
+// no code reads is a warning), and any request is read as the empty one and answered `unavailable`.
+#[cfg(not(any(target_os = "macos", test)))]
+#[derive(Deserialize)]
+pub struct MakeRequest {}
 
 /// A creation as `navigator.credentials.create()` would return it, each part as base64url.
 #[derive(Serialize, PartialEq, Debug)]
@@ -304,6 +336,7 @@ pub struct Registration {
 
 /// What the page asks to sign: the credential of one machine, its relying party, the 32-byte decision challenge, and the
 /// words the sheet shows.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SignRequest {
@@ -312,6 +345,9 @@ pub struct SignRequest {
     pub challenge: String,
     pub reason: String,
 }
+#[cfg(not(any(target_os = "macos", test)))]
+#[derive(Deserialize)]
+pub struct SignRequest {}
 
 /// An answer as `navigator.credentials.get()` would return it, each part as base64url.
 #[derive(Serialize, PartialEq, Debug)]
@@ -326,6 +362,7 @@ pub struct Assertion {
 
 /// A machine as the page hands it to be kept, once the machine said it is paired. The passkey's key and the origin are
 /// not in it: they are the ones the shell made and kept in the pairing window.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct MachineIn {
@@ -339,11 +376,16 @@ pub struct MachineIn {
     #[serde(default)]
     pub road: Option<Road>,
 }
+#[cfg(not(any(target_os = "macos", test)))]
+#[derive(Deserialize)]
+pub struct MachineIn {}
 
+#[cfg(any(target_os = "macos", test))]
 fn challenge_of(text: &str) -> Result<Zeroizing<Vec<u8>>, &'static str> {
     from_b64url(text).filter(|c| c.len() == 32).ok_or("invalid")
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn reason_of(text: &str) -> String {
     let reason = machine_passkey::clean_reason(text);
     if reason.is_empty() { DEFAULT_REASON.to_string() } else { reason }
@@ -353,6 +395,7 @@ fn reason_of(text: &str) -> String {
 /// unlock, only inside an open pairing window, for a relying party and origin that agree. The key waits in memory for
 /// `add_machine`; nothing is kept in the keychain until the machine said it is paired. `new_key` is the system's
 /// generator (a stand-in in a test).
+#[cfg(any(target_os = "macos", test))]
 pub fn make_registration(
     window: &Mutex<Pairing>,
     presence: &dyn Presence,
@@ -385,6 +428,7 @@ pub fn make_registration(
 
 /// The record to keep for a machine the page says is paired: the page's fields and the key the shell made, spending the
 /// pairing window. Refused with no window, no key made in it, or a credential or relying party other than that key's.
+#[cfg(any(target_os = "macos", test))]
 pub fn machine_from(window: &Mutex<Pairing>, now: Instant, given: MachineIn) -> Result<Machine, &'static str> {
     let pending = window.lock().unwrap_or_else(|e| e.into_inner()).take(now, &given.credential, &given.rp_id)?;
     let machine = Machine {
@@ -404,12 +448,14 @@ pub fn machine_from(window: &Mutex<Pairing>, now: Instant, given: MachineIn) -> 
 
 /// What one machine's key may sign, found by the credential the page names: the machine's own record, never anything the
 /// page sends beyond that.
+#[cfg(any(target_os = "macos", test))]
 struct Signer {
     key: HostKey,
     rp_id: String,
     origin: String,
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn signer_for(doc: &Doc, request: &SignRequest) -> Result<Signer, &'static str> {
     let machine = doc.machines.iter().find(|m| m.credential == request.credential).ok_or("not_found")?;
     if machine.rp_id != request.rp_id {
@@ -421,6 +467,7 @@ fn signer_for(doc: &Doc, request: &SignRequest) -> Result<Signer, &'static str> 
 /// Signs one challenge as `navigator.credentials.get()` would, after the person's own unlock. `sign_der` is Security's
 /// signing with the key (a stand-in in a test). The doc is read before the sheet opens, and nothing is held open while
 /// it does, so a person who leaves the sheet waiting blocks nothing else.
+#[cfg(any(target_os = "macos", test))]
 pub fn sign_assertion(
     doc: &Doc,
     presence: &dyn Presence,

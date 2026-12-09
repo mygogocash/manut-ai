@@ -126,8 +126,11 @@ export type OwnerAccount = { id: string; subject: string; linkedAt: number };
 /// One owner shop session: the linked account it belongs to, when it runs out, and when unlinking ended it. `device`,
 /// `openedAt` and `seenAt` are for the owner's own devices on the Security page (item 237u), as a helper session's are, and
 /// absent on sessions opened before it.
+/// `signIn` is the id of the device's account sign-in the session was opened with (auth-object.ts, `SessionRec.chain`), so
+/// signing this device out from Settings ends that sign-in too (item 237u2). Absent on a session opened with a sign-in
+/// minted before ids existed, or before this was kept: signing such a session out ends it alone, as before.
 type OwnerSession = { sessionId: string; accountId: string; expiresAt: number; endedAt?: number; device?: DeviceKind;
-  openedAt?: number; seenAt?: number };
+  openedAt?: number; seenAt?: number; signIn?: string };
 
 /// One of the owner's own devices as the Security page lists it (item 237u): the session's id (no credential), its kind,
 /// when it was opened and last seen, and whether it is the session that asked.
@@ -149,6 +152,38 @@ const MAX_SIGN_INS = 50;
 /// The most owner sessions the linked account has open at once, one for each device, as a helper's are capped
 /// (`rules.MAX_HELPER_SESSIONS`): opening one more ends the oldest, so the owner's own sign-ins never grow the record either.
 export const MAX_OWNER_SESSIONS = rules.MAX_HELPER_SESSIONS;
+/// How long an ended sign-in is kept (`PeopleRecord.endedSignIns`). It only has to outlast a request that checked the
+/// sign-in just before it ended and opens a session just after, which a Worker request's own time limit bounds well
+/// within a day; its access token is gone by then, so nothing can check it again.
+export const ENDED_SIGN_IN_KEEP_MS = 24 * 3600 * 1000;
+/// The most ended sign-ins kept at once; past it the oldest goes first. A shop's owner ends at most `MAX_OWNER_SESSIONS`
+/// at a time, so this holds several sign-outs in a row within the day.
+export const MAX_ENDED_SIGN_INS = 64;
+/// A sign-in id as AuthObject writes it: 32 random bytes in hex, the same shape as a hash.
+const SIGN_IN_ID = SHA256_HEX;
+
+/// A sign-in id the Worker named, or none: anything else is not kept.
+const signInOf = (value: unknown): string | undefined =>
+  typeof value === "string" && SIGN_IN_ID.test(value) ? value : undefined;
+
+/// Whether the owner signed `signIn` out from Settings within the last `ENDED_SIGN_IN_KEEP_MS`.
+function signInEnded(record: PeopleRecord, signIn: string, nowMs: number): boolean {
+  const until = record.endedSignIns?.[signIn];
+  return until !== undefined && until > nowMs;
+}
+
+/// The ended sign-ins to keep with `ended` added at `nowMs`: the ones still within their time, newest last, at most
+/// `MAX_ENDED_SIGN_INS` (the oldest go first).
+export function endedSignInsWith(record: Pick<PeopleRecord, "endedSignIns">, ended: Iterable<string>, nowMs: number):
+  Record<string, number> {
+  const until = nowMs + ENDED_SIGN_IN_KEEP_MS;
+  const kept = new Map(Object.entries(record.endedSignIns ?? {}).filter(([, at]) => at > nowMs));
+  for (const one of ended) {
+    kept.delete(one);
+    kept.set(one, until);
+  }
+  return Object.fromEntries([...kept].sort(([, a], [, b]) => a - b).slice(-MAX_ENDED_SIGN_INS));
+}
 
 export type PeopleRecord = {
   state: PeopleState;
@@ -166,6 +201,10 @@ export type PeopleRecord = {
   grants?: Record<string, HelperGrant[]>;
   /// By helper id. Absent means none written.
   hours?: Record<string, UsualHours>;
+  /// The account sign-ins the owner signed out from Settings (item 237u2), by id, each with when it stops being kept. An
+  /// owner session is never opened with one of them: a request whose sign-in was checked just before the sign-out ended it
+  /// would otherwise open a new one just after. Absent means none.
+  endedSignIns?: Record<string, number>;
 };
 
 /// What the Worker reads: the rules' state, the names, how many sessions each helper has running now, the owner's linked
@@ -482,7 +521,8 @@ function without<T>(map: Record<string, T> | undefined, helperId: string): Recor
 }
 
 /// The record with `key` set to `value`, or taken out of the record when `value` is undefined.
-function withField<K extends "grants" | "hours">(record: PeopleRecord, key: K, value: PeopleRecord[K]): PeopleRecord {
+function withField<K extends "grants" | "hours" | "endedSignIns">(record: PeopleRecord, key: K, value: PeopleRecord[K]):
+  PeopleRecord {
   const next: PeopleRecord = { ...record };
   if (value === undefined) delete next[key];
   else next[key] = value;
@@ -841,8 +881,12 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     const fields = sessionFields(body);
     if (!fields) return refused(400, "invalid_request");
     const device = deviceOf(body.device);
+    const signIn = signInOf(body.signIn);
+    // A sign-in the owner signed out from Settings opens nothing, as a person who is not the owner opens nothing: the
+    // request checked it just before it ended (item 237u2).
+    if (signIn && signInEnded(record, signIn, nowMs)) return refused(403, "not_the_owner");
     const session: OwnerSession = { sessionId: fields.sessionId, accountId: account.id, expiresAt: fields.expiresAt,
-      ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs };
+      ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs, ...(signIn ? { signIn } : {}) };
     const live = Object.entries(record.ownerSessions ?? {}).filter(([, one]) => ownerSessionLive(record, one, nowMs))
       .sort(([, a], [, b]) => a.expiresAt - b.expiresAt);
     const ending = new Set(live.slice(0, Math.max(0, live.length + 1 - MAX_OWNER_SESSIONS)).map(([hash]) => hash));
@@ -881,49 +925,43 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     return { answer: { status: 200, body: { devices: ownerDevicesFor(record, held.hash, nowMs) } } };
   },
 
-  /// `{ tokenHash, sessionId, actor }`: the owner signs one of their other devices out from the Security page (item 237u).
-  /// It ends that one session as the device's own sign-out does (`end-owner-session`), in one write with its audit entry,
-  /// and no other. Only a live session of the account the asking session belongs to can be named: another account's (one
-  /// unlinked since included), a helper's, one that ended or one that never was are each `unknown_device`, the same answer,
-  /// and nothing is written. The session asking is `this_device`: this device signs out through the app's one sign-out.
-  "POST /people/end-owner-device": (record, body, nowMs) => {
-    if (!text(body.sessionId)) return refused(400, "invalid_request");
-    const sessions = record.ownerSessions ?? {};
-    const asking = heldSession(sessions, body.tokenHash);
-    const checked = asking ? checkOwnerSession(record, asking.session, nowMs) : UNAUTHORIZED;
-    if (!asking || !checked.ok) return refused(401, checked.ok ? "unauthorized" : checked.error);
-    if (asking.session.sessionId === body.sessionId) return refused(409, "this_device");
-    const held = Object.entries(sessions).find(([, session]) => session.sessionId === body.sessionId &&
-      session.accountId === checked.accountId && ownerSessionLive(record, session, nowMs));
-    if (!held) return refused(404, "unknown_device");
-    const { [held[0]]: _signedOut, ...ownerSessions } = sessions;
-    return {
-      answer: { status: 200, body: { signedOut: held[1].sessionId } },
-      next: { ...record, ownerSessions },
-      audit: entry(body.actor, { kind: "owner", id: checked.accountId }, "owner.device_signed_out",
-        { ownerAccountId: checked.accountId }),
-    };
+  /// `{ tokenHash, sessionId? }`: what signing the owner's devices out would end (item 237u2), read in the same checks as
+  /// the write that ends them, and changing nothing: `{ subject, signIns }`, the linked account's subject (the tenant its
+  /// sign-ins are kept under in AuthObject) and the account sign-ins the Worker ends there first. With `sessionId` it is
+  /// one device (`end-owner-device`), refused as that is; without, every other device (`end-owner-others`).
+  "POST /people/owner-sign-out-plan": (record, body, nowMs) => {
+    const plan = ownSignOutPlan(record, body, nowMs, body.sessionId !== undefined);
+    if ("answer" in plan) return plan;
+    return { answer: { status: 200, body: { subject: plan.subject, signIns: plan.signIns } } };
   },
 
-  /// `{ tokenHash, actor }`: Sign out everywhere else (item 237u): every other live session of the account the asking
-  /// session belongs to ends, in one write with one audit entry, and the asking session stays. With no other session it
-  /// answers `signedOut: 0` and writes nothing.
+  /// `{ tokenHash, sessionId, signIns, actor }`: the owner signs one of their other devices out from the Security page
+  /// (item 237u). It ends that session as the device's own sign-out does (`end-owner-session`), in one write with its audit
+  /// entry. Only a live session of the account the asking session belongs to can be named: another account's (one
+  /// unlinked since included), a helper's, one that ended or one that never was are each `unknown_device`, the same answer,
+  /// and nothing is written. The session asking is `this_device`: this device signs out through the app's one sign-out.
+  ///
+  /// The device's account sign-in ends too (item 237u2): `signIns` are the ones the Worker has already ended in AuthObject
+  /// from the plan (`owner-sign-out-plan`), and this write checks again that they cover what it ends now, or refuses 409
+  /// `devices_changed` with nothing written. Every other session of this account here that was opened with that sign-in
+  /// ends with it, since it is the same device; the answer's `ended` lists every session id that ended.
+  "POST /people/end-owner-device": (record, body, nowMs) => {
+    const plan = ownSignOutPlan(record, body, nowMs, true);
+    if ("answer" in plan) return plan;
+    return endOwnSessions(record, body, plan, nowMs, "owner.device_signed_out",
+      (ended) => ({ signedOut: plan.target, ended }));
+  },
+
+  /// `{ tokenHash, signIns, actor }`: Sign out everywhere else (item 237u): every other live session of the account the
+  /// asking session belongs to ends, with each one's account sign-in, as `end-owner-device` ends one, in one write with one
+  /// audit entry, and the asking session stays, with its own sign-in. With no other session it answers `signedOut: 0` and
+  /// writes nothing.
   "POST /people/end-owner-others": (record, body, nowMs) => {
-    const sessions = record.ownerSessions ?? {};
-    const asking = heldSession(sessions, body.tokenHash);
-    const checked = asking ? checkOwnerSession(record, asking.session, nowMs) : UNAUTHORIZED;
-    if (!asking || !checked.ok) return refused(401, checked.ok ? "unauthorized" : checked.error);
-    const ending = Object.entries(sessions).filter(([hash, session]) => hash !== asking.hash &&
-      session.accountId === checked.accountId && ownerSessionLive(record, session, nowMs)).map(([hash]) => hash);
-    if (ending.length === 0) return { answer: { status: 200, body: { signedOut: 0 } } };
-    const gone = new Set(ending);
-    const ownerSessions = Object.fromEntries(Object.entries(sessions).filter(([hash]) => !gone.has(hash)));
-    return {
-      answer: { status: 200, body: { signedOut: ending.length } },
-      next: { ...record, ownerSessions },
-      audit: entry(body.actor, { kind: "owner", id: checked.accountId }, "owner.devices_signed_out",
-        { ownerAccountId: checked.accountId }),
-    };
+    const plan = ownSignOutPlan(record, body, nowMs, false);
+    if ("answer" in plan) return plan;
+    if (plan.ending.length === 0) return { answer: { status: 200, body: { signedOut: 0 } } };
+    return endOwnSessions(record, body, plan, nowMs, "owner.devices_signed_out",
+      (ended) => ({ signedOut: ended.length }));
   },
 
   /// `{ tokenHash }`: a device signs the owner's account out of this shop: that one session ends, and no other, in one
@@ -945,6 +983,65 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     };
   },
 };
+
+/// Account sign-ins one sign-out of the owner's devices names at most, as AuthObject takes them (`MAX_END_SIGN_INS`).
+const MAX_SIGN_INS_ENDED = 16;
+
+/// What signing the owner's devices out ends, by the asking session (`tokenHash`), checked as each of the three routes
+/// checks it: the sessions (`ending`, by hash), the account sign-ins they were opened with (`signIns`), the device named
+/// (`target`, with `one`) and the linked account. The asking device keeps its own sign-in: a session opened with it is an
+/// older session of this same device, which ends here alone and leaves the sign-in, so the device asking is never signed
+/// out of its account. A refusal is the `Done` to answer.
+type OwnPlan = { accountId: string; subject: string; target: string; ending: string[]; signIns: string[] };
+
+function ownSignOutPlan(record: PeopleRecord, body: Record<string, unknown>, nowMs: number, one: boolean): OwnPlan | Done {
+  if (one && !text(body.sessionId)) return refused(400, "invalid_request");
+  const sessions = record.ownerSessions ?? {};
+  const asking = heldSession(sessions, body.tokenHash);
+  const checked = asking ? checkOwnerSession(record, asking.session, nowMs) : UNAUTHORIZED;
+  if (!asking || !checked.ok || !record.ownerAccount) return refused(401, checked.ok ? "unauthorized" : checked.error);
+  const mine = asking.session.signIn;
+  const others = Object.entries(sessions).filter(([hash, session]) => hash !== asking.hash &&
+    session.accountId === checked.accountId && ownerSessionLive(record, session, nowMs));
+  let ending = others;
+  let target = "";
+  if (one) {
+    if (asking.session.sessionId === body.sessionId) return refused(409, "this_device");
+    const held = others.find(([, session]) => session.sessionId === body.sessionId);
+    if (!held) return refused(404, "unknown_device");
+    target = held[1].sessionId;
+    const signIn = held[1].signIn;
+    ending = signIn && signIn !== mine ? others.filter(([, session]) => session.signIn === signIn) : [held];
+  }
+  const signIns = [...new Set(ending.map(([, session]) => session.signIn)
+    .filter((signIn): signIn is string => signIn !== undefined && signIn !== mine))];
+  return { accountId: checked.accountId, subject: record.ownerAccount.subject, target,
+    ending: ending.map(([hash]) => hash), signIns };
+}
+
+/// Ends `plan`'s sessions in one write with one entry of `action`, once the Worker has ended their account sign-ins: the
+/// `signIns` it sent must hold every one the plan names now, or nothing is written and the answer is 409
+/// `devices_changed`, for the Worker to read the plan again (a device opened a session in between). The sign-ins it ended
+/// are kept as ended (`endedSignIns`), so a request that checked one of them just before opens no session after.
+function endOwnSessions(record: PeopleRecord, body: Record<string, unknown>, plan: OwnPlan, nowMs: number,
+  action: "owner.device_signed_out" | "owner.devices_signed_out", answer: (ended: string[]) => unknown): Done {
+  const sent = body.signIns;
+  if (!Array.isArray(sent) || sent.length > MAX_SIGN_INS_ENDED || !sent.every((one) => signInOf(one) !== undefined)) {
+    return refused(400, "invalid_request");
+  }
+  const ended = new Set(sent as string[]);
+  if (!plan.signIns.every((signIn) => ended.has(signIn))) return refused(409, "devices_changed");
+  const sessions = record.ownerSessions ?? {};
+  const gone = new Set(plan.ending);
+  const ownerSessions = Object.fromEntries(Object.entries(sessions).filter(([hash]) => !gone.has(hash)));
+  const endedIds = plan.ending.flatMap((hash) => sessions[hash] ? [sessions[hash].sessionId] : []);
+  return {
+    answer: { status: 200, body: answer(endedIds) },
+    next: withField({ ...record, ownerSessions }, "endedSignIns",
+      ended.size > 0 ? endedSignInsWith(record, ended, nowMs) : record.endedSignIns),
+    audit: entry(body.actor, { kind: "owner", id: plan.accountId }, action, { ownerAccountId: plan.accountId }),
+  };
+}
 
 /// A helper's removal (`rules.removeHelper`), the owner's or their own leaving: every session of theirs ends in the same
 /// write, their pending invites and their cover go, and their decisions are refused from now on.
@@ -971,8 +1068,9 @@ function removal(record: PeopleRecord, body: Record<string, unknown>, nowMs: num
 /// The people record of a shop its owner made themselves (docs/several-shops.md, "A shop its owner makes"), and the key it
 /// goes under, for pilot-store.ts to put in the same write as the shop itself: the shop starts with its owner's account
 /// linked and that device's first owner session open, and with no helpers. `owner` is what the Worker sends, `{ accountId,
-/// subject, sessionId, tokenHash, expiresAt }`; null when it is not that, so a shop is never made half owned. The record is
-/// the one `link-owner` and `open-owner-session` would leave on a new shop, so every later change reads it as one of theirs.
+/// subject, sessionId, tokenHash, expiresAt, device?, signIn? }`; null when it is not that, so a shop is never made half
+/// owned. The record is the one `link-owner` and `open-owner-session` would leave on a new shop, so every later change
+/// reads it as one of theirs.
 export function ownerMadeRecord(tenant: string, owner: unknown, nowMs: number):
   { key: string; record: PeopleRecord; accountId: string } | null {
   if (!isRecord(owner) || !isValidTenant(tenant) || !text(owner.accountId) || !isValidTenant(owner.subject)) return null;
@@ -980,8 +1078,9 @@ export function ownerMadeRecord(tenant: string, owner: unknown, nowMs: number):
   if (!fields) return null;
   const ownerAccount: OwnerAccount = { id: owner.accountId, subject: owner.subject, linkedAt: nowMs };
   const device = deviceOf(owner.device);
+  const signIn = signInOf(owner.signIn);
   const session: OwnerSession = { sessionId: fields.sessionId, accountId: ownerAccount.id, expiresAt: fields.expiresAt,
-    ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs };
+    ...(device ? { device } : {}), openedAt: nowMs, seenAt: nowMs, ...(signIn ? { signIn } : {}) };
   return {
     key: key(tenant),
     record: { state: rules.emptyPeople(tenant, OWNER_ID), names: {}, sessions: {}, ownerAccount,

@@ -476,11 +476,17 @@ pub struct Opened { view: String, width: u32, height: u32 }
 
 impl Views {
     pub fn new(app: AppHandle) -> Self {
-        let mut views = Self::default();
         #[cfg(target_os = "macos")]
-        { views.snapshot = Box::new(NativeSnapshot { app }); }
+        let views = {
+            let mut views = Self::default();
+            views.snapshot = Box::new(NativeSnapshot { app });
+            views
+        };
         #[cfg(not(target_os = "macos"))]
-        { let _ = app; }
+        let views = {
+            let _ = app;
+            Self::default()
+        };
         views
     }
 
