@@ -244,11 +244,18 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
    *  two pass-ons on two cards each reread, and the older answer must never put back a card the newer one shows as passed on
    *  (CodeRabbit on #878). */
   const asksSeq = useRef(0);
+  /** Pass-ons are numbered as they start, and the number of each one whose answer was lost is kept by its request. A listing that
+   *  applies answers for every pass-on that started before its read began, whichever read had that pass-on in mind: so the notice
+   *  "checking again" of an earlier request goes when a later read shows the listing, and stays when the read failed or the pass-on
+   *  is newer than the read (CodeRabbit on #922). */
+  const passOps = useRef(0);
+  const unclearAt = useRef(new Map<string, number>());
   /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the
    *  account or workspace changed changes nothing. True only when this read's listing was applied, so a caller that keeps a
    *  notice until a reread confirms the listing can tell a reread that failed or was overtaken from one that did. */
   const readAsks = useCallback(async (shop: string, mine: number, since: number = erasedNow(), quiet = false): Promise<boolean> => {
     const seq = ++asksSeq.current;
+    const startedAfter = passOps.current;
     const still = () => live.current && mine === generation.current && seq === asksSeq.current;
     // A quiet read (after a pass-on) keeps the requests on screen while it runs, so the card and what it says stay put.
     if (!quiet) setAsks({ state: "loading" });
@@ -271,6 +278,16 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     const waiting = listing.approvals.filter(isAsk);
     setAsks({ state: "ok", value: waiting });
     keep({ asks: waiting }, since);
+    // This listing is current, so every lost pass-on that began before it was asked is answered by it.
+    const answered = [...unclearAt.current].filter(([, at]) => at <= startedAfter).map(([key]) => key);
+    if (answered.length > 0) {
+      for (const key of answered) unclearAt.current.delete(key);
+      setPasses((was) => {
+        const kept = new Map(was);
+        for (const key of answered) if (kept.get(key) === "unclear") kept.delete(key);
+        return kept.size === was.size ? was : kept;
+      });
+    }
     return true;
   }, [client, keep, over, erasedNow]);
 
@@ -337,6 +354,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // A pass-on on its way is dropped when it answers (its generation is old), so its busy mark and receipts go now.
     setPassing(null);
     setPasses((was) => (was.size === 0 ? was : new Map()));
+    unclearAt.current.clear();
     setOutcomes((was) => {
       const kept = new Map([...was].filter(([, outcome]) => outcome.kind !== "unclear"));
       return kept.size === was.size ? was : kept;
@@ -494,6 +512,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       return;
     }
     const mine = generation.current;
+    const op = ++passOps.current;
     passInFlight.current = mine;
     setPassing(approval.record.request.id);
     let result: Awaited<ReturnType<typeof passOnInCloud>>;
@@ -509,6 +528,8 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     setPassing(null);
     if (result.sessionEnded) over();
     setPasses((was) => new Map(was).set(key, result.outcome));
+    if (result.outcome === "unclear") unclearAt.current.set(key, op);
+    else unclearAt.current.delete(key);
     // The server's record is the truth: after a pass-on, a repeat from another device, or an answer that never came, the
     // requests are read again so the card shows who it was passed on to and with what note, or comes back as it was.
     if (result.outcome === "done" || result.outcome === "already" || result.outcome === "unclear") {

@@ -145,9 +145,11 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, ow
   useLayoutEffect(() => {
     const host = card.current;
     return () => {
-      // The card leaves while the form held focus (a reread removed the ask): hand focus to its container, which is made
-      // focusable for the purpose, before the card is taken out.
-      if (!formHadFocus.current || !host?.parentElement) return;
+      // The card leaves while the form held focus (a reread removed the ask), or while focus is anywhere inside the card now, the
+      // status line a pass-on had just moved it to included: hand focus to its container, which is made focusable for the purpose,
+      // before the card is taken out. Focus that is somewhere else is left there.
+      const inside = !!host && host.contains(document.activeElement);
+      if (!(formHadFocus.current || inside) || !host?.parentElement) return;
       const parent = host.parentElement;
       if (!parent.hasAttribute("tabindex")) parent.setAttribute("tabindex", "-1");
       parent.focus({ preventScroll: true });
@@ -205,6 +207,16 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh, ow
         <form
           style={{ display: "flex", flexDirection: "column", gap: 8 }}
           data-testid="cloud-ask-pass-on"
+          // The form owns focus from the moment it takes it until the person moves it to something outside the form. A blur with no
+          // new target (the control was removed, or the window lost focus) leaves the claim as it was, so the handoff to the status
+          // line still happens; a blur to another control ends it, and a late answer then moves nothing (CodeRabbit on #922).
+          onFocus={() => {
+            formHadFocus.current = true;
+          }}
+          onBlur={(e) => {
+            const to = e.relatedTarget;
+            if (to instanceof Node && !e.currentTarget.contains(to)) formHadFocus.current = false;
+          }}
           onSubmit={(e) => {
             e.preventDefault();
             formHadFocus.current = e.currentTarget.contains(document.activeElement);
