@@ -12,6 +12,10 @@ export interface DevTab {
   readonly id: CodeTab;
   readonly label: string;
   readonly body: ReactNode;
+  /** The body stays mounted, hidden, while another tab is shown. For a tab whose body holds work that must go on, or must not be lost,
+   *  whichever tab is in front: the Lanes tab owns the project's automatic jobs (Pull when the window is focused, the clean-up of
+   *  merged folders) and the review drafts opened under its rows (CodeRabbit on #830). Every other tab is drawn only while shown. */
+  readonly keep?: boolean;
 }
 
 /** The tab shown of `tabs`: the kept one while it is offered, else the first (a tab whose tools left this Mac falls back). */
@@ -47,7 +51,6 @@ export function DevTabs({ workspace, tabs, end, top, col }: { workspace: string;
     pick(tabs[to].id);
     strip.current?.querySelector<HTMLButtonElement>(`[data-tab="${tabs[to].id}"]`)?.focus();
   };
-  const shown = tabs.find((x) => x.id === on);
   return (
     <div className="dev-ws" data-testid="dev-workspace">
       <div className="dev-ws-strip">
@@ -76,7 +79,18 @@ export function DevTabs({ workspace, tabs, end, top, col }: { workspace: string;
       <div className="dev-ws-body" id="dev-ws-body" role="tabpanel" aria-labelledby={`dev-tab-${on}`} ref={body} data-testid="dev-ws-body" data-tab={on}>
         <div className="col dev-ws-col" ref={col} data-view="developer">
           {top}
-          {shown?.body}
+          {tabs.map((x) =>
+            x.id === on ? (
+              <div key={x.id} className="dev-ws-tabbody" data-tab-body={x.id}>
+                {x.body}
+              </div>
+            ) : x.keep ? (
+              // kept, out of sight and out of the tab order and the reader's tree: `hidden` is display none
+              <div key={x.id} className="dev-ws-tabbody" data-tab-body={x.id} hidden>
+                {x.body}
+              </div>
+            ) : null,
+          )}
         </div>
       </div>
     </div>

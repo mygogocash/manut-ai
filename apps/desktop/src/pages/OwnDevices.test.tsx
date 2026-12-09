@@ -130,6 +130,36 @@ describe("the owner's own devices", () => {
     expect(q("own-sign-out")?.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("takes off every session of the device that ended with it, and keeps this one and the rest (item 237u2)", async () => {
+    draw(A);
+    await answer("workspace.devices", list(A, "phone", "phone-older", "laptop"));
+    press(all("own-sign-out").find((b) => b.dataset.device === "phone")!);
+    press(q("own-yes"));
+    // The API names `here` too, as a stray id would be: this device is never taken off the list.
+    await answer("workspace.signOutDevice", { device: "phone", ended: ["phone", "phone-older", "here"] });
+    expect(ids()).toEqual(["here", "laptop"]);
+    expect(pending.filter((p) => p.op === "workspace.devices")).toHaveLength(0);
+  });
+
+  it("says the device could not be signed out when its account sign-in could not be ended, and keeps the list as it was", async () => {
+    draw(A);
+    await answer("workspace.devices", list(A, "phone"));
+    press(q("own-sign-out"));
+    press(q("own-yes"));
+    await refuse("workspace.signOutDevice", "sign_out_unavailable");
+    expect(ids()).toEqual(["here", "phone"]);
+    expect(q("own-error")?.textContent).toBe(t("wsx.dev.notSignedOut"));
+    expect(q("own-notice")).toBeNull();
+    expect(pending.filter((p) => p.op === "workspace.devices")).toHaveLength(0);
+    expect(q("own-sign-out")?.getAttribute("aria-disabled")).toBeNull();
+    // Sign out everywhere else is refused the same way.
+    press(q("own-everywhere"));
+    press(q("own-yes"));
+    await refuse("workspace.signOutOthers", "sign_out_unavailable");
+    expect(ids()).toEqual(["here", "phone"]);
+    expect(q("own-error")?.textContent).toBe(t("wsx.dev.notSignedOut"));
+  });
+
   it("says it could not confirm a lost answer and reads the list again", async () => {
     draw(A);
     await answer("workspace.devices", list(A, "phone"));
@@ -194,7 +224,16 @@ describe("the owner's own devices", () => {
   it("says a sign-in with no owner session has no devices, with no retry", async () => {
     draw(A);
     await refuse("workspace.devices", "owner_session_only");
-    expect(q("own-unavailable")?.textContent).toContain(t("wsx.dev.noOwn"));
+    expect(q("own-unavailable-text")?.textContent).toBe(t("wsx.dev.noOwn"));
     expect(q("own-retry")).toBeNull();
+  });
+
+  it("says why the list could not be read in the one polite region, once (#880)", async () => {
+    draw(A);
+    await refuse("workspace.devices", "owner_session_only");
+    const said = q("own-unavailable-text");
+    expect(said?.closest("[aria-live='polite']")).not.toBeNull();
+    expect(document.querySelectorAll("[aria-live]")).toHaveLength(1);
+    expect(document.body.textContent?.split(t("wsx.dev.noOwn")).length).toBe(2);
   });
 });

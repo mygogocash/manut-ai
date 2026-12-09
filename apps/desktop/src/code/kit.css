@@ -466,7 +466,26 @@
   max-width: 160px;
   min-width: 0;
 }
-.kitp .lane-rowed .lane-line .k-tag,
+/* The state's tag can say a working lane's whole step, which a status event can make long. It gives way before the title does and
+   stops at a named width, cut with an ellipsis (its whole text is its tooltip), so the title and the small parts keep their room and
+   the row its height (CodeRabbit on #829). */
+.kitp .lane-rowed .lane-line .k-tag {
+  --lane-tag-max: 200px;
+  display: block;
+  flex: 0 1 auto;
+  max-width: var(--lane-tag-max);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 24px;
+}
+/* as a block the tag's dot is inline, and keeps the gap the kit's flex tag gives it */
+.kitp .lane-rowed .lane-line .k-tag > i {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: middle;
+}
 .kitp .lane-rowed .lane-diff,
 .kitp .lane-rowed .lane-checks,
 .kitp .lane-rowed .lane-moved,

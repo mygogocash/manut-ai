@@ -336,6 +336,9 @@ struct State {
     /// An ACP lane's MCP servers as the app read them at its start or at its reopening (item 268b, [`State::hand_servers`]), held
     /// here in memory only: the seed and the tape never keep a server, whose command, variables and headers may hold a key.
     servers: Option<crate::acp_mcp::Approved>,
+    /// The values the lane's agent was started with (its account's, and those kept for its registry entry, item 263c), in
+    /// memory only and wiped on drop: its exit reason is masked with them ([`super::subagents::without_values`]).
+    kept: zeroize::Zeroizing<Vec<String>>,
 }
 
 /// The person's home and the account a Claude Code lane's folder names, for its usage record; none for Codex.
@@ -370,6 +373,7 @@ impl State {
                 event_seq: 0,
                 usage,
                 servers: None,
+                kept: zeroize::Zeroizing::new(Vec::new()),
             },
             first,
         ))
@@ -705,13 +709,7 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
                 }
                 Stream::Stderr => {
                     state.stderr.push_str(&String::from_utf8_lossy(&data));
-                    if state.stderr.len() > STDERR_HISTORY {
-                        let mut cut = state.stderr.len() - STDERR_HISTORY;
-                        while !state.stderr.is_char_boundary(cut) {
-                            cut += 1;
-                        }
-                        state.stderr.drain(..cut);
-                    }
+                    super::subagents::cut_tail(&mut state.stderr, STDERR_HISTORY);
                 }
                 _ => {}
             }
@@ -749,7 +747,7 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
         }
         LaneOut::Exit(code) => {
             state.exited = true;
-            let err = state.adapter.explain(&exit_why(code, &state.stderr));
+            let err = state.adapter.explain(&exit_why(code, &super::subagents::without_values(&state.stderr, &state.kept)));
             if state.adapter.in_turn() && !state.history_missing {
                 emit(sink, vec![exit_turn_end(code, &err)]);
             }
@@ -950,12 +948,13 @@ impl ChatSessions {
         if record.label != old.record.label || record.folder != old.record.folder {
             return false;
         }
-        let (seed, servers) = {
+        let (seed, servers, kept) = {
             let old = old.state.lock().unwrap();
-            (old.expected.clone(), old.servers.clone())
+            (old.expected.clone(), old.servers.clone(), old.kept.clone())
         };
         // The fresh adapter's own start (Claude Code's `initialize`) is never sent: the agent had it at its real start (rule S3).
         let Ok((mut state, _)) = State::new(seed, true) else { return false };
+        state.kept = kept;
         // An ACP lane taken up again after its connection ended keeps the servers this app read at its start or reopening (item
         // 268b): the app never closed, so nothing was reopened, and the person's approvals are the ones read then.
         if let Some(servers) = servers {
@@ -1062,6 +1061,19 @@ impl ChatSessions {
             Err(e) => return Some(Err(e)),
         };
         let mut state = state;
+        // A lane reopened after the app restarted masks its exit reason with what its start was given, read again now: the
+        // account's variables, and the values kept for a custom agent's registry entry. A keychain that cannot be read leaves
+        // those out of the masking rather than refusing the reopening, which is the one exception to that masking.
+        let mut kept: Vec<String> = account_env.iter().map(|(_, v)| v.clone()).collect();
+        #[cfg(not(test))]
+        if keepable(agent) == Some(Kind::Custom) {
+            if let Some(c) = crate::custom_agents::lookup(agent).filter(|c| !c.registry.is_empty()) {
+                if let Ok(values) = crate::acp_env::for_start(&c) {
+                    kept.extend(values.iter().map(|(_, v)| v.clone()));
+                }
+            }
+        }
+        state.kept = zeroize::Zeroizing::new(kept);
         // A running ACP lane reopened has its MCP servers asked again (item 268b, the owner's choice of 6 Dec 2026): the person's
         // approvals and the app's own list are read now, as a new start reads them, never seeded by name, so a server whose
         // approval was taken back while the app was away is not handed to a conversation the agent opens from here on. An ended
@@ -1137,6 +1149,7 @@ impl ChatSessions {
         let reconstruction = serde_json::to_vec(&seed).map_err(|e| e.to_string())?;
         let (state, first) = State::new(seed.clone(), false)?;
         let mut state = state;
+        state.kept = zeroize::Zeroizing::new(env.iter().map(|(_, v)| v.clone()).collect());
         // An ACP lane's servers, read by its start, reach the agent's first `session/new` from memory (item 268b): the seed the
         // adapter is made from holds only their names.
         if let Some(servers) = servers {

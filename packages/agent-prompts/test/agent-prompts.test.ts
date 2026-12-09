@@ -13,6 +13,8 @@ import {
   FACTS_OPEN,
   OWNER_NOTE_CLOSE,
   OWNER_NOTE_OPEN,
+  PAGE_FORMAT,
+  PRICE_SHEET_FORMAT,
   FILE_CLOSE,
   FILE_HEAD,
   FILE_OPEN,
@@ -131,6 +133,28 @@ describe("Pim's and Ton's requests", () => {
     expect(request.system).toMatch(/never move money/i);
     expect(request.messages[0]?.content).toContain("Orders: 14");
     expect(request.messages[0]?.content).toContain("Sales: ฿6,320");
+  });
+
+  // Item 237q3: the first jobs that make something Artifacts keeps.
+  it("asks Pim for a page in Markdown about the topic, and never for HTML", () => {
+    const { request } = built(nam({ job: { member: "pim", page: "our opening hours and how to book" } }));
+    expect(request.system).toContain("Your one job: write a page about the owner's work.");
+    expect(request.system).toContain(PAGE_FORMAT);
+    expect(request.system).not.toContain(PRICE_SHEET_FORMAT);
+    expect(request.messages).toEqual([{ role: "user", content: "Write a page about: our opening hours and how to book" }]);
+  });
+
+  it("asks Ton for a price list as JSON rows, with no guessed price, and says Ton never moves money", () => {
+    const { request } = built(nam({ job: { member: "ton", priceList: "the candles we sell" } }));
+    expect(request.system).toContain("Your one job: write the owner a price list as a sheet.");
+    expect(request.system).toContain(PRICE_SHEET_FORMAT);
+    expect(request.system).toMatch(/never move money/i);
+    expect(request.messages).toEqual([{ role: "user", content: "Make a price list: the candles we sell" }]);
+  });
+
+  it("refuses a blank page topic or price-list request", () => {
+    expect(buildRequest(nam({ job: { member: "pim", page: "  " } }))).toEqual({ ok: false, reason: "invalid_input" });
+    expect(buildRequest(nam({ job: { member: "ton", priceList: "" } }))).toEqual({ ok: false, reason: "invalid_input" });
   });
 });
 

@@ -35,6 +35,8 @@ import {
   type SubmitWrite,
 } from "./browser-writes";
 import type { GoogleEnv } from "./google";
+import { keepMade } from "./made";
+import type { MadeBody, MadeKind, MadeView } from "./made-store";
 import { callModel, type ModelGatewayEnv } from "./model-gateway";
 import { readRoutines } from "./routine-setup";
 import { pauseHold } from "./routine-store";
@@ -150,6 +152,12 @@ export interface WorkerPort {
   ask(action: ProposedAction): Promise<PortAnswer<AskAnswer>>;
   outcome(requestId: string): Promise<PortAnswer<RequestOutcome>>;
   draft(draft: NewDraft): Promise<PortAnswer<DraftJSON>>;
+  /// Keeps a page or a sheet this attempt made in the workspace's Artifacts (made.ts `keepMade`, made-store.ts), privately:
+  /// nothing is published, shared or sent, which stays the artifact links' publish ask. The member is the task object's
+  /// record of the attempt and the item is keyed by this attempt's id, so a second call from the same attempt answers the
+  /// item the first kept (`again`), or `item: null` once the owner deleted it, and never keeps a second one.
+  keepMade(made: { kind: MadeKind; name: string; body: MadeBody }):
+    Promise<PortAnswer<{ item: MadeView | null; again: boolean }>>;
   waitForOwner(): Promise<PortAnswer<{ outcome: "awaiting_owner" }>>;
   finish(outcome: "done" | "failed", reason?: string): Promise<PortAnswer<{ outcome: "done" | "failed" }>>;
   /// Browser control (docs/browser-control.md): a one-time grant for the outpost named to type one of the shop's site
@@ -549,6 +557,18 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
         body: { fence: job.fence, draft } });
       if (!response.ok) return portRefusal(response);
       return { ok: true, value: (await response.json()) as DraftJSON };
+    },
+
+    async keepMade(made) {
+      const refused = await gate();
+      if (refused) return refused;
+      // The heartbeat checks the attempt still holds its fence, and names the member from the task object's record.
+      const live = await beat();
+      if (!live.ok) return live;
+      const kept = await keepMade(env, job.tenant, { member: live.value.executorId, taskId: job.taskId,
+        attemptId: job.attemptId, ...made });
+      if (!kept.ok) return { ok: false, error: kept.error };
+      return { ok: true, value: { item: kept.item, again: kept.again } };
     },
 
     /// Stops the worker until the owner answers what it asked. The attempt ends as `awaiting_owner`, so neither its

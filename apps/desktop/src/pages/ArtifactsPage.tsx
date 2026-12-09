@@ -1,4 +1,6 @@
 import { RemovalIntent } from "../runtime/removalIntent";
+import { MadeChanges, type ChangeNote, type ChangeState } from "./madeChanges";
+import { saveText } from "./saveFile";
 // Artifacts (item 83): the shop's pages shared by a link anyone with it can open. "Share a file as a link" takes an HTML or Markdown
 // file from this Mac; the person's links are listed newest first, each with Open, Copy link and Remove.
 //
@@ -32,7 +34,8 @@ import { memberName } from "../runtime/http/view";
 import { copyText, sharePlanOf, type MadeItem } from "../runtime/made";
 import { shareRefusal } from "../runtime/artifacts";
 import { MadeLoader, type MadeChip, type MadeState } from "./made";
-import { MadeView } from "./MadeList";
+import { focusIfLost } from "../lib/focusLost";
+import { madeFocusFallback, MadeView } from "./MadeList";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
@@ -394,11 +397,33 @@ export function ArtifactsPage() {
   const [madeNote, setMadeNote] = useState<string | null>(null);
   const loader = useRef<MadeLoader | null>(null);
   loader.current ??= new MadeLoader((after) => getStore().actions.madeList(after), setMade);
+  // An item's Rename, Download and Delete (item 237q2): each change is the controller's, dropped on a workspace switch or unmount.
+  const [change, setChange] = useState<{ state: ChangeState; note: ChangeNote }>({ state: { kind: "idle" }, note: null });
+  const changes = useRef<MadeChanges | null>(null);
+  changes.current ??= new MadeChanges({
+    rename: (p) => getStore().actions.madeRename(p),
+    removal: (p) => getStore().actions.madeRemoval(p),
+    decide: (approval, approve) => getStore().actions.madeRemovalDecision(approval, approve),
+    remove: (ask) => getStore().actions.madeRemove(ask),
+    save: (name, ext, text) => saveText(name, ext, text),
+    renamed: (shop, id, name) => loader.current?.renamed(shop, id, name),
+    removed: (shop, id) => {
+      loader.current?.removed(shop, id);
+      // The canvas goes with the deleted item, so focus goes to the list's row that takes focus, never lost to the page.
+      setOpenItem((open) => (open === id ? null : open));
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="made-item"][tabindex="0"]')?.focus());
+    },
+    reload: () => void loader.current?.reload(),
+    onChange: (state, note) => setChange({ state, note }),
+  });
   // The workspace a Share… began for, read again after its ask is opened; and where focus goes back when its ask closes.
   const viewingRef = useRef(viewing);
   viewingRef.current = viewing;
   const shareOpener = useRef<HTMLElement | null>(null);
   const madeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The newest Copy: its feedback is applied only while it is still the one, and a new selection, a filter, a reload or leaving the page
+  // makes it stale, so "Copied" is never shown on an item the clipboard does not hold (CodeRabbit on #863).
+  const copyGen = useRef(0);
 
   useEffect(() => {
     const l = loader.current;
@@ -407,8 +432,15 @@ export function ArtifactsPage() {
     setOpenItem(null);
     setMadeNote(null);
     setMadeCopied(false);
+    copyGen.current += 1;
     void l.reload();
-    return () => l.drop();
+    const c = changes.current;
+    return () => {
+      copyGen.current += 1;
+      l.drop();
+      // A rename or a removal ask of the workspace shown before is dropped with it, the ask settled no.
+      c?.reset();
+    };
     // Read again for another workspace, and when the sign-in or the switch changes, so nothing read before a sign-out stays shown.
   }, [viewing, blocked]);
 
@@ -418,6 +450,9 @@ export function ArtifactsPage() {
     const el = shareOpener.current;
     shareOpener.current = null;
     if (el.isConnected) el.focus();
+    // The opener went with the canvas it was on (closed while the ask was open), and a closed ask removed the control that held the focus:
+    // a row of the list, else the chosen filter chip, takes it unless the person already moved on (CodeRabbit on #863).
+    else focusIfLost(madeFocusFallback());
   }, [ask]);
 
   const load = useCallback(async () => {
@@ -561,8 +596,9 @@ export function ArtifactsPage() {
     if (text === null) return;
     setMadeNote(null);
     const at = viewingRef.current;
+    const mine = ++copyGen.current;
     const done = (ok: boolean) => {
-      if (viewingRef.current !== at) return;
+      if (viewingRef.current !== at || copyGen.current !== mine) return;
       if (!ok) return setMadeNote(t("made.copyFailed"));
       setMadeCopied(true);
       if (madeTimer.current) clearTimeout(madeTimer.current);
@@ -723,8 +759,15 @@ export function ArtifactsPage() {
             note={madeNote}
             canShare={ask === null && !busy && !picking}
             nameOf={(bot) => bots.find((b) => b.name === bot)?.display_name || memberName(bot)}
-            onChip={(c) => setChip(c)}
+            onChip={(c) => {
+              copyGen.current += 1;
+              setChip(c);
+            }}
             onOpen={(id) => {
+              copyGen.current += 1;
+              // Opening another item closes a rename form or a removal ask of the one before, which changes nothing.
+              const open = changes.current?.state;
+              if (open && open.kind !== "idle" && open.id !== id) void changes.current?.cancel();
               setOpenItem(id);
               setMadeCopied(false);
               setMadeNote(null);
@@ -737,13 +780,31 @@ export function ArtifactsPage() {
               const store = getStore();
               const at = store.getState().shops.current;
               // The job opens beside the chat only if the workspace it belongs to is still the one shown once the chat loaded.
-              void store.actions.selectBot(c.bot).then(() => {
-                if (c.job && store.getState().shops.current === at) store.actions.openJob(c.job);
+              const chat = store.actions.selectBot(c.bot);
+              // selectBot changes the view before it awaits its reads. What the canvas and the chat show right after that is this press's
+              // own view; if the person opened another job or chat while the reads waited, this one no longer applies and opens nothing
+              // over it (CodeRabbit on #863).
+              const own = store.getState();
+              void chat.then(() => {
+                const now = store.getState();
+                if (c.job && now.shops.current === at && now.selectedBot === own.selectedBot && now.ui.canvas === own.ui.canvas) store.actions.openJob(c.job);
               });
             }}
             onCopy={copyMade}
             onShare={(item) => void shareMade(item)}
             onAsk={() => void getStore().actions.selectBot("buddy")}
+            practice={kind !== "http" || origin === null}
+            changes={{
+              state: change.state,
+              note: change.note,
+              onRename: (item) => changes.current?.startRename(made.kind === "ready" ? made.shop : null, item),
+              onType: (text) => changes.current?.type(text),
+              onSave: () => void changes.current?.saveRename(),
+              onCancel: () => void changes.current?.cancel(),
+              onDownload: (item) => void changes.current?.download(item),
+              onDelete: (item) => changes.current?.startDelete(made.kind === "ready" ? made.shop : null, item),
+              onConfirm: () => void changes.current?.confirm(),
+            }}
           />
         }
       />

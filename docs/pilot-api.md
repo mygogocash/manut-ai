@@ -379,12 +379,13 @@ type SubscriptionPayment = {
 // the LINE display names cached for the shop's customers, `{ lineUserId, displayName }[]`. `audit: { entries, missed }`
 // is the shop's audit log, oldest first ("Audit log", below). `memory: { facts, forgottenCount }` is what the team knows
 // about the shop ("Memory", below). `signIns` and `outposts` are the vault's site sign-ins and the outposts, as the
-// operator lists them, never a password or a credential ("Vault sign-ins and outposts", below). `deletedAt` is there once
+// operator lists them, never a password or a credential ("Vault sign-ins and outposts", below). `made` is the pages and
+// sheets the team made, each with what it holds ("What the team made", below). `deletedAt` is there once
 // the shop was deleted.
 // Saved whole.
 // If any part cannot be read, the answer is 500 `{ "error": "export_incomplete", "failed": [...] }` naming
 // the parts ("index", a task id, "connections", "signIns", "outposts", "consent", "attention", "pilot", "model",
-// "audit", "memory", "schedules", "tombstone"),
+// "audit", "memory", "made", "schedules", "tombstone"),
 // never a 200 that quietly leaves them out. A deleted shop with nothing left answers 404 `tenant_deleted`.
 // Every export answer, whole or not, carries `cache-control: no-store`: it holds customers' words.
 type ShopExport = { tenant: string; exportedAt: string; deletedAt?: string; [part: string]: unknown };
@@ -1065,8 +1066,12 @@ Under the admin gate, as an exact `ADMIN_METHODS` entry. The body is `{ tenant, 
   - `{ kind: "books_sheet", month }`: a month (`YYYY-MM`) of the shop's books appended to the owner's Google Sheet, asked
     first ("Google Sheets for Ton's books", below). The owner starts the same job from their session
     (`POST /v1/google/books`).
+  - `{ kind: "page", topic }`: a page about the topic, 1 to 500 characters once trimmed, which Pim writes in Markdown and keeps
+    privately in the workspace's Artifacts ("What the team made", below; item 237q3).
+  - `{ kind: "price_sheet", topic }`: a price list of what the topic names, 1 to 500 characters once trimmed, which Ton writes as
+    a sheet from the topic and the facts the owner confirmed, and keeps privately in Artifacts the same way.
 
-A reply is Nam's job, a post Pim's, and a summary and an append Ton's. A job asked of another member is passed to the member whose job
+A reply is Nam's job, a post and a page Pim's, and a summary, an append and a price list Ton's. A job asked of another member is passed to the member whose job
 it is, and the answer says who did it.
 
 While the shop's team is paused (Pause everyone), nothing new starts: 409 `team_paused`. A member the shop's template
@@ -1089,10 +1094,10 @@ type WorkerRun = {
 type Draft = {
   attemptId: string;                   // the attempt that wrote it: one draft per attempt
   member: string;                      // "nam", "pim" or "ton"
-  job: string;                         // "reply", "post", "daily_summary" or "books_sheet"
+  job: string;                         // "reply", "post", "daily_summary", "books_sheet", "page" or "price_sheet"
   text: string;                        // the words, for the owner to read
-  about?: { messageId?: string; date?: string; month?: string };  // the message a reply answers; the day a summary
-                                       // or the month an append covers
+  about?: { messageId?: string; date?: string; month?: string; madeId?: string };  // the message a reply answers; the
+                                       // day a summary or the month an append covers; the item a page or a price list kept
   send?: { answer: "draft_only" | "ask"; kind: "reply" | "command" };  // what sending would take (below)
   at: string;
 };
@@ -1117,7 +1122,8 @@ job's task behind with no attempt on it, which holds nothing.
 A job that started answers 200, also when it failed, because its task and the audit log record it. `reason` is then
 `not_connected` (the LINE connection the customer wrote to is gone), `budget` (the shop's model cap is spent),
 `not_configured` (no model key yet), `provider_error`, `memory_unavailable`, `payments_unavailable`,
-`vault_unavailable`, `empty_draft`, an append's own codes ("Google Sheets for Ton's books", below), or a code of the job
+`vault_unavailable`, `empty_draft`, a page's or a price list's own codes (`not_a_sheet`, `sheet_too_large`, and the keep's
+`too_many`, `too_large` and `made_unavailable`, "What the team made", below), an append's own codes ("Google Sheets for Ton's books", below), or a code of the job
 flow's own.
 
 **Rules**
@@ -2594,6 +2600,11 @@ Every sign-in's session, Apple's and email's alike, lives in the one global auth
   with them, moved on by each refresh, and gone when the chain is signed out, ends at a check, is wiped or is swept. A
   tenant's wipe (a shop's or account's deletion) lists only its own rows and ends every chain older than the
   wipe, with both of its records; a sign-in just after the wipe stays. It reads no one else's session.
+- **Each chain has an id** (item 237u2): random, minted with its first session and kept by every refresh, on both records
+  and on its row. An owner session keeps the id of the sign-in it was opened with, so signing that device out from
+  Settings ends the chain (`/end-sign-ins`, from the Worker alone: it lists only the named tenant's rows, at most
+  `END_CHAINS_SCAN_ROWS`, 2048, and ends at most `MAX_END_SIGN_INS`, 16, chains a call; "The owner's own devices"). A
+  chain minted before ids existed gets one at its next refresh. The id is never a credential and never leaves the API.
 - **Ended sessions are swept.** The auth object's alarm, which already deletes used Apple tokens and old email code
   records, also sweeps sessions: each run reads at most 256 session records from where the last run stopped and deletes
   the access records past their hour, and the grants past their 30 days or their chain's 90 together with their access
@@ -3030,7 +3041,7 @@ routine is allowable, its member's work is a reply, none holds, no Not now or Tu
 counted asks in a row were approved unchanged. An ask counts when a person's decision on a reply carrying the runner's claim
 settles in the task object, which reports it to the shop object's `POST /routines/offer/tally` (`x-routines`), counted once by its
 request id: approved at revision 1 adds one, approved after a change or declined starts the count again, and the allowance's own
-settle counts nothing. Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
+settle counts nothing. The report is queued in the task object's storage in the decision's own transaction and removed only after the shop's object answers 2xx (or refuses it for good with a 4xx other than 408 and 429); a report that did not get through is sent again, oldest first, by the next decision, at most 200 waiting (the oldest dropped). Turning the allowance on empties the count. Each change is `allowance.granted`, `allowance.revoked` or
 `allowance.declined` in the audit log, naming the routine (and the allowance, for the first two).
 
 A run of such a routine, once Nam has drafted the reply and only past the connection's practice mode with both switches on: the
@@ -3766,8 +3777,31 @@ last seen. `GET /v1/people/security` lists them under `owner` (above).
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/people/devices/mine/sign-out` | `{ deviceId }` | `{ signedOut }`; 409 `this_device` for the asking session; 404 `unknown_device` for a session that is not this account's or no longer signed in |
+| `POST /v1/people/devices/mine/sign-out` | `{ deviceId }` | `{ signedOut, ended }`: `ended` lists every session id that ended, the device's other sessions here that share its account sign-in included; 409 `this_device` for the asking session; 404 `unknown_device` for a session that is not this account's or no longer signed in |
 | `POST /v1/people/devices/mine/sign-out-others` | `{}` | `{ signedOut: number }`: every other session of the owner ends, and the asking one stays |
+
+Both answer 503 `sign_out_unavailable` when the account sign-in could not be ended: nothing was written in the workspace,
+every session in it is as it was, and the sign-in may or may not have ended (asking again ends it, or finds it gone). They
+answer 503 `sign_out_unconfirmed` when a sign-in was ended and the workspace's write then failed or kept meeting a device
+that opened a session at that moment (`OWN_SIGN_OUT_ROUNDS`, 3): what the workspace holds is not known, so read the list
+again.
+
+- **What a sign-out ends** (item 237u2, docs/decisions/237u2-device-signout.md). Each owner session keeps the id of the
+  account sign-in it was opened with (the lifted auth's grant chain, which keeps one id through every refresh). Signing a
+  device out ends its owner session here, every other session of it here opened with the same sign-in, and that sign-in in
+  the lifted auth: its access token and its refresh token, so a refresh with it is 401 `invalid_grant` and the device must
+  sign in again. Sign out everywhere else does the same for each other device. The exceptions:
+  - A session opened with the asking device's own sign-in (an older session of this device) ends here alone; this
+    device's sign-in is never ended.
+  - A session opened before sign-ins were kept, or with a sign-in minted before they had ids, names no sign-in, so it ends
+    here alone, as before. A sign-in gets its id at its next refresh, within the hour its access token lasts.
+  - The device's sessions of other workspaces are not ended here; with its sign-in over, it can open none again.
+- **Order.** The Worker reads what would end, ends those sign-ins in AuthObject (only under the linked account's own
+  tenant), then ends the sessions in one write that checks the asking session, the device and the sign-ins again. A refresh
+  racing the sign-out either commits first, and its new tokens are ended, or after, and finds its grant gone. A request
+  that checked the sign-in just before it ended opens no owner session after it: the workspace keeps ended sign-ins for a
+  day (`ENDED_SIGN_IN_KEEP_MS`, at most `MAX_ENDED_SIGN_INS`, 64, the oldest dropped first) and answers such an open as one
+  from someone who is not the owner.
 
 - **Who.** An owner session only. The workspace's own lifted session is 403 `owner_session_only`, a helper's 403
   `owner_only`, and the operator has no route for either.
@@ -3967,7 +4001,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
 | `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
-| `GET /v1/web/receipt` | exactly `?token=` | `GET /v1/receipt?id=` with the workspace's own session (item 331j, a receipt's read; `docs/decisions/331j-receipt-live.md`). The token is `<workspace>.<payment>`: the workspace id's 32 hex digits without dashes, a dot and the payment's 26-character id (`sub-` + 9 + `-` + 3 + `-` + 8), 59 characters, and any other shape is refused before any lookup. Only the workspace's owner reads a receipt (no route of the app shows a helper the workspace's money, so a helper is refused whatever they may see; the role is read from the session in the handler, never the request). Answer 200 `{ receipt: { reference, item: "subscription", amountSatang, currency: "thb", paidAt, business } }` and nothing more: no slip reference or note, PaymentIntent, checkout, customer email or card. `amountSatang` is a whole number (a stored amount that is not one is not a receipt). Only a recorded payment is read, and a payment is recorded only once Stripe confirms it (or the operator saw the money), so one still pending, which has no record, is a 404 like an unknown id. Everything that is not a receipt for this person is one 404 `{ error: "receipt_not_found" }`: a malformed token, signed out (the cookies are still cleared), no session for that workspace, a helper, a removed session, another workspace's payment, an unknown or unconfirmed one. An outage or a limit keeps its own answer (503 `web_unavailable`, 429). Every answer is `no-store` |
+| `GET /v1/web/receipt` | exactly `?token=` | `GET /v1/receipt?id=` with the workspace's own session (item 331j, a receipt's read; `docs/decisions/331j-receipt-live.md`). The token is `<workspace>.<payment>`: the workspace id's 32 hex digits without dashes, a dot and the payment's 26-character id (`sub-` + 9 + `-` + 3 + `-` + 8), 59 characters, and any other shape is refused before any lookup. Only the workspace's owner reads a receipt (no route of the app shows a helper the workspace's money, so a helper is refused whatever they may see; the role is read from the session in the handler, never the request). Answer 200 `{ receipt: { reference, item: "subscription", amountSatang, currency: "thb", paidAt, business } }` and nothing more (`business` is the workspace that paid, the name the receipt is billed to; the payee is always Manut AI): no slip reference or note, PaymentIntent, checkout, customer email or card. `amountSatang` is a whole number (a stored amount that is not one is not a receipt). Only a recorded payment is read, and a payment is recorded only once Stripe confirms it (or the operator saw the money), so one still pending, which has no record, is a 404 like an unknown id. Everything that is not a receipt for this person is one 404 `{ error: "receipt_not_found" }`: a malformed token, signed out (the cookies are still cleared), no session for that workspace, a helper, a removed session, another workspace's payment, an unknown or unconfirmed one. An outage or a limit keeps its own answer (503 `web_unavailable`, 429). Every answer is `no-store` |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 4,390,912 bytes + shop field since item 238j3; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
@@ -4329,6 +4363,60 @@ The tenant wipe removes every record, text and way in, so no link of a deleted s
 
 **Not built yet.** Rendering Markdown on the server; a way for someone who is not the owner to report a link (the owner must
 decide how a link is taken down on a complaint); and a way to see how often a link was opened.
+
+## What the team made
+
+A page (HTML or Markdown) or a sheet (rows of cells) a member of the AI team made in a job, kept for the workspace (item 237q2;
+`apps/api/src/made.ts`, `made-store.ts`; the calls are in `docs/decisions/237q2-artifacts-rest.md`). Nothing is public: an item is
+read only with the workspace's own session, and sharing one is the artifact links' publish ask above. The desktop lists these
+beside the drafts it reads from the tasks (`docs/runtime-adapter.md`, "What the team made").
+
+**Who makes them** (item 237q3; `docs/decisions/237q3-made-by-members.md`). Pim's `page` job writes a page and Ton's
+`price_sheet` job a price list ("Workers", above), one job kind each. The worker keeps what it made through its port's
+`keepMade` (`job-flow.ts`), which names the member from the task object's record of the attempt and the attempt's own id, and
+calls `keepMade(env, tenant, { member, taskId, attemptId, kind, name, body })` (`made.ts`), which keeps the item once per attempt.
+The item's name is the job's topic on one line, at most 120 characters (cut with an ellipsis). A page is the model's Markdown, at
+most 64 KiB of UTF-8 (`MAX_PAGE_BYTES`, `made-jobs.ts`): a longer page, or one the model was stopped in, is cut at a character
+and ends with a line saying it was cut. A price list is the model's answer read by JSON's parser as rows of text cells, the first
+the column names, inside one code fence or none; anything else fails the job `not_a_sheet`, and more than 1,000 rows, 50 columns,
+1,000 characters in a cell (`MAX_SHEET_CELL_CHARS`) or an answer the model was stopped in fails it `sheet_too_large`, keeping
+nothing. A kept item leaves a short draft on the job's task naming it, `about: { madeId }`. A job done again (`POST /v1/jobs/redo`)
+is a new attempt, so it keeps a new item. A second call for the same attempt answers the item the first kept (`again: true`), or `item: null`
+when the owner deleted it since, which stays deleted. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
+(text not blank, no NUL or lone surrogate), or `sheet` with `body` exactly `{ format: "rows", rows }` (1 to 1,000 rows of 1 to 50
+string cells). Refusals: 400 `invalid_request` (`member` a roster code, `taskId` and `attemptId` ids, `name` by the rule below),
+400 `invalid_body`, 413 `{ error: "too_large", max: 131072 }` over 128 KiB of the body as JSON, and 409
+`{ error: "too_many", max: 100 }` once the workspace keeps 100 items (nothing older is dropped to make room). Each keep writes
+`made.kept`, by the worker's attempt, naming the item and the task by id.
+
+**A name** is 1 to 120 characters once trimmed with no control or line-separator character, the artifact links' title rule,
+so any item can be shared under its own name. A keep and a rename take the same rule.
+
+**The routes.** Each takes the workspace's session (`callerOf`). The order is who is asking (401 or 503), the role (403), the
+method (405), the query and the body (400), and only then the workspace's record.
+
+- `GET /v1/made` and `GET /v1/made?at=<ms>&id=<id>` answer `{ items, next }` with `cache-control: no-store`: newest first (by
+  `createdAt`, then by id), at most 50 items and at most 1 MiB of bodies a page (a page stops before the item that would pass it,
+  and always holds one), each `{ id, kind, name, member, taskId, bytes, createdAt, updatedAt, body }`, times in Unix
+  milliseconds. `next` is `{ at, id }` of the last item to read after, or null at the end. The cursor is both `at` and `id` or
+  neither; its `id` may be any id of `[A-Za-z0-9._:-]`, up to 200, since the desktop pages the drafts and these with one cursor
+  and a draft's id is only compared. Any other query answers 400 `invalid_request`. The owner reads it, and a helper once the
+  owner lets them see chats (`callerSees(caller, "chats")`, as `GET /v1/tasks`); any other helper is answered 403 `owner_only`.
+- `POST /v1/made/rename` with exactly `{ id, name, was }`: the owner's alone (a helper 403 `owner_only`). `name` by the rule above
+  (400 `invalid_name`); `was` is the name the owner saw, and a rename of an item named something else now answers 409
+  `made_changed`, so a late rename cannot undo a newer one. The same name again changes nothing and answers as done. Answers
+  `{ id, name, updatedAt }` and writes `made.renamed`. A missing item answers 404 `not_found`.
+- `POST /v1/made/removal` with exactly `{ id, name }` opens a ten-minute approval-core `command`, answering `{ request }`, its
+  `detail` `{ action: "made.remove", tenant, shopName, madeId, name }`, bound to the requesting owner (`shopName` masked, empty for
+  a person's own sign-in). The name must be the item's now, else 409 `made_changed`. Options are `remove` (approve) and `keep`
+  (decline). `POST /v1/made/removal/decision` with exactly `{ approval, seenRevision, approve }` settles the owner's press once.
+  `POST /v1/made/remove` with exactly `{ id, approval }` consumes the settled, unexpired, unconsumed owner yes naming this item
+  and workspace, with the record, its body and the audit entry `made.removed` in one transaction, and answers `{ id }`. A yes
+  for an item renamed since answers 409 `made_changed`; the approval refusals are the same as an artifact link's. The consumed
+  marker keeps no name. All three are the owner's alone.
+
+**Export and deletion.** The tenant export carries `made`, each item with its body and the attempt that made it. The tenant wipe
+removes every record, body, the attempts' keys and the removal asks.
 
 ## Skill links
 

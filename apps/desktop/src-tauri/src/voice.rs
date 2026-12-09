@@ -35,8 +35,11 @@ pub const LANGS: [&str; 2] = ["th-TH", "en-US"];
 #[serde(rename_all = "camelCase")]
 pub enum Access {
     /// Never asked: the first use shows macOS's own prompt.
+    #[cfg(any(target_os = "macos", test))]
     NotAsked,
+    #[cfg(any(target_os = "macos", test))]
     Allowed,
+    #[cfg(any(target_os = "macos", test))]
     Denied,
     /// Not the person's to give (a profile, parental controls).
     Restricted,
@@ -44,6 +47,7 @@ pub enum Access {
 
 impl Access {
     /// `SFSpeechRecognizerAuthorizationStatus`: 0 not determined, 1 denied, 2 restricted, 3 authorized.
+    #[cfg(any(target_os = "macos", test))]
     pub fn from_speech(raw: isize) -> Access {
         match raw {
             3 => Access::Allowed,
@@ -54,6 +58,7 @@ impl Access {
     }
 
     /// `AVAuthorizationStatus`: 0 not determined, 1 restricted, 2 denied, 3 authorized. Not the same order as speech's.
+    #[cfg(any(target_os = "macos", test))]
     pub fn from_mic(raw: isize) -> Access {
         match raw {
             3 => Access::Allowed,
@@ -84,8 +89,10 @@ pub struct Status {
 #[serde(rename_all = "camelCase")]
 pub enum Route {
     /// On this Mac: `requiresOnDeviceRecognition` set, honored because the recognizer supports it.
+    #[cfg(any(target_os = "macos", test))]
     OnDevice,
     /// On Apple's servers, which the person said yes to.
+    #[cfg(any(target_os = "macos", test))]
     Apple,
 }
 
@@ -99,6 +106,7 @@ pub struct Started {
 
 /// The words heard so far in one recognition (the recognizer revises them as it goes, so each replaces the last), and
 /// whether they are the last.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Heard {
@@ -109,6 +117,7 @@ pub struct Heard {
 }
 
 /// The recognition ended: by the person, by the recognizer (its own end, an error, a minute's limit) or by a cancel.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Ended {
@@ -124,7 +133,9 @@ pub struct Ended {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Said {
+    #[cfg(any(target_os = "macos", test))]
     Heard(Heard),
+    #[cfg(any(target_os = "macos", test))]
     Ended(Ended),
 }
 
@@ -134,6 +145,7 @@ pub fn lang_ok(lang: &str) -> bool {
 }
 
 /// The same locale whatever its separator: the framework lists `th-TH` where an `NSLocale` may say `th_TH`.
+#[cfg(any(target_os = "macos", test))]
 pub fn same_locale(a: &str, b: &str) -> bool {
     a.replace('_', "-").eq_ignore_ascii_case(&b.replace('_', "-"))
 }
@@ -141,6 +153,7 @@ pub fn same_locale(a: &str, b: &str) -> bool {
 /// Whether a recognition may start, and where, once both permissions were asked for: the refusal is a code the page
 /// puts into words. The order is the person's: a language this Mac cannot do at all first, then their own no to macOS,
 /// then a language that needs Apple's servers without their yes, then a recognizer that cannot work right now.
+#[cfg(any(target_os = "macos", test))]
 pub fn may_listen(s: &Status, apple: bool) -> Result<Route, &'static str> {
     if !lang_ok(&s.lang) || !s.supported {
         return Err("unsupported");

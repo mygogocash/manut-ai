@@ -132,6 +132,8 @@ impl Adapter for Tap {
         self.inner.pending_requests()
     }
 
+    #[cfg(any(target_os = "macos", test))]
+
     fn safe_idle(&self) -> bool {
         self.inner.safe_idle()
     }

@@ -182,6 +182,7 @@ pub trait Desk: Send + Sync {
     fn focus(&self, pid: i32) -> Option<Focus>;
     /// The app that has the keyboard on this Mac now (the system-wide `AXFocusedApplication`), by its process, or None
     /// when that cannot be told. A snapshot (`snap.rs`) reads the window of this app.
+    #[cfg(any(target_os = "macos", test))]
     fn front(&self) -> Option<i32>;
     fn press(&self, handle: &Handle) -> Result<(), String>;
     fn set_value(&self, handle: &Handle, text: &str) -> Result<(), String>;

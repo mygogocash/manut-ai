@@ -26,6 +26,7 @@ import { useFolderRemove } from "./LaneFolderRemove";
 import { letKitMerge } from "./MainMoved";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
 import { useMoved } from "./useMoved";
+import { useRowFocusBack } from "./rowFocusBack";
 import type { Moved } from "./moved";
 
 /** The height of a lane's row in the list, in CSS pixels: a long title is cut with an ellipsis inside it and never makes it taller
@@ -133,7 +134,8 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
               ◆
             </span>
           )}
-          <LaneTag tone={lm.tone} testId="lane-state" title={row.line ? t(row.line.key, row.line.vars) : undefined}>
+          {/* a working lane's step can be long, and the row cuts its tag (kit.css), so the whole step is the tag's tooltip */}
+          <LaneTag tone={lm.tone} testId="lane-state" title={row.status === "working" && !row.testing && row.step ? row.step : row.line ? t(row.line.key, row.line.vars) : undefined}>
             {state}
           </LaneTag>
           <span className={`grow l1${row.notLooked ? " unread" : ""}`} title={row.title} data-testid="lane-title">
@@ -210,6 +212,16 @@ interface ToolsProps extends Omit<LaneRowViewProps, "lead" | "panels"> {
   moved: Moved | null;
 }
 
+/** Let Kit merge in a row's menu, for a lane main moved under: the same press as the open lane's main-moved box. */
+function MergeMainEntry({ root, moved, rowId, done }: { root: string; moved: Moved | null; rowId: string; done: () => void }) {
+  return (
+    <button type="button" role="menuitem" className="row-mi" data-testid="lane-merge-main" onClick={() => { done(); if (moved) letKitMerge(root, moved, rowId); }}>
+      <MenuIcon name="circle-arrows" />
+      {t("kit.moved.merge")}
+    </button>
+  );
+}
+
 /** The row of a lane with a folder and a branch of its own: the review's steps and Remove's panel are held here, so the menu's entries
  *  and the panels they open under the row read one state. A helper lane has neither, as its card had neither (item 102i). */
 function LaneRowWithTools({ root, moved, ...p }: ToolsProps) {
@@ -218,6 +230,10 @@ function LaneRowWithTools({ root, moved, ...p }: ToolsProps) {
   const flow: ReviewFlow = useReviewFlow(worktree, row.title, row.pull ?? null, root);
   const words = useTitleModel();
   const remove = useFolderRemove(worktree, row.status);
+  // The review's draft, its ask or its method step, and Remove's question, are forms the menu opened under the row. When one closes
+  // (Cancel, done, failed) its focused button goes with it, so focus goes back to the menu's "more" button, the form's opener
+  // (rowFocusBack.ts, CodeRabbit on #829).
+  useRowFocusBack(flow.get().at !== "closed" || remove.expanded, row.id);
   const pull = row.pull ?? null;
   const offer = flow.can && !pull;
   const mergeable = flow.can && !!pull && pull.state === "open" && flow.canMerge;
@@ -227,12 +243,7 @@ function LaneRowWithTools({ root, moved, ...p }: ToolsProps) {
       {entries.map((e) => {
         switch (e) {
           case "merge-main":
-            return (
-              <button key={e} type="button" role="menuitem" className="row-mi" data-testid="lane-merge-main" onClick={() => { done(); if (moved) letKitMerge(root, moved, row.id); }}>
-                <MenuIcon name="circle-arrows" />
-                {t("kit.moved.merge")}
-              </button>
-            );
+            return <MergeMainEntry key={e} root={root} moved={moved} rowId={row.id} done={done} />;
           case "review-start":
             return (
               <button key={e} type="button" role="menuitem" className="row-mi" data-testid="lane-review-start" onClick={() => { done(); void flow.start(); }}>
@@ -267,6 +278,15 @@ function LaneRowWithTools({ root, moved, ...p }: ToolsProps) {
   return <LaneRowView {...p} movedBase={moved?.base} lead={lead} panels={panels} />;
 }
 
+/** The menu's lead for a row with no review or Remove of its own (LaneRowOne's second row): Let Kit merge alone, while main moved
+ *  under the lane. A lane whose folder is on another branch now (`kind: "moved"`) is one: main can still have moved under its own
+ *  branch, and its card offered Let Kit merge for that (CodeRabbit on #829). A helper lane never merges its lead's branch in (item
+ *  102i), and a row with no `root` (a test's list) reads nothing, so neither has the entry. */
+export function mergeOnlyLead(row: Pick<LaneRow, "id" | "helper">, root: string | undefined, moved: Moved | null): LaneRowViewProps["lead"] {
+  if (row.helper || !root || !moved) return undefined;
+  return (done) => <MergeMainEntry root={root} moved={moved} rowId={row.id} done={done} />;
+}
+
 /** A lane's row on the Code page: it reads whether main moved under the lane's branch (in the lane's own folder, as the card's note did)
  *  and, for a lane that can be put up for review, holds the review's steps. With no `root` (a test's list) it reads and offers neither. */
 export function LaneRowOne({ root, below, ...p }: Omit<LaneRowViewProps, "below" | "movedBase" | "lead" | "panels"> & { root?: string; below?: LanesProps["below"] }) {
@@ -279,5 +299,5 @@ export function LaneRowOne({ root, below, ...p }: Omit<LaneRowViewProps, "below"
   const under = below?.(row, false);
   const own = !row.helper && row.branch?.kind === "own" && !!row.worktree && !!root;
   if (own) return <LaneRowWithTools {...p} root={root!} moved={moved} below={under} />;
-  return <LaneRowView {...p} movedBase={moved?.base} below={under} />;
+  return <LaneRowView {...p} movedBase={moved?.base} lead={mergeOnlyLead(row, root, moved)} below={under} />;
 }

@@ -1,3 +1,4 @@
+import { MAX_SPLIT_SATANG } from "@manut/format";
 import type { PilotApi } from "../api";
 import type { ReceiptOutcome, ReceiptView } from "./demo";
 
@@ -24,7 +25,11 @@ function receiptOf(body: unknown): ReceiptView | null {
   if (read === null || typeof read !== "object") return null;
   const r = read as Record<string, unknown>;
   if (r.item !== "subscription" || r.currency !== "thb" || !text(r.business) || !text(r.reference) || !text(r.paidAt)) return null;
-  if (typeof r.amountSatang !== "number" || !Number.isSafeInteger(r.amountSatang) || r.amountSatang < 0) return null;
+  // A paid card splits its total for the VAT line (`splitVat`), which takes only a whole total from 1 satang to
+  // MAX_SPLIT_SATANG and throws otherwise. An amount outside that range is refused here, as a read that failed, so it never
+  // reaches the drawing and takes the page down with it (CodeRabbit on #867).
+  if (typeof r.amountSatang !== "number" || !Number.isSafeInteger(r.amountSatang)) return null;
+  if (r.amountSatang < 1 || r.amountSatang > MAX_SPLIT_SATANG) return null;
   if (Number.isNaN(Date.parse(r.paidAt))) return null;
   return {
     status: "paid",

@@ -19,7 +19,7 @@ const h = vi.hoisted(() => {
   return {
     st,
     listeners: new Set<() => void>(),
-    routineList: undefined as unknown as () => Promise<unknown>,
+    routineList: undefined as unknown as (opts?: { fresh?: boolean }) => Promise<unknown>,
     routineDeclineOffer: undefined as unknown as (shop: string | null, routine: string) => Promise<unknown>,
     openPage: vi.fn(),
     grants: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock("../state/store", () => ({
     updatesList: async () => ({ shop: h.st.shops.current, posts: [], next: null }),
     updatesSummary: async () => ({ shop: h.st.shops.current, summary: null }),
     updatesSetSummary: async () => undefined,
-    routineList: () => h.routineList(),
+    routineList: (opts?: { fresh?: boolean }) => h.routineList(opts),
     routineDeclineOffer: (shop: string | null, routine: string) => h.routineDeclineOffer(shop, routine),
     // Any grant from this page would be a second way round the confirm: none may ever be called.
     routineAllowNightReplies: h.grants,
@@ -101,9 +101,12 @@ describe("the allowance offer card", () => {
     await open();
     let reads = 0;
     const base = h.routineList;
-    h.routineList = () => ((reads += 1), base());
+    const asked: unknown[] = [];
+    h.routineList = (opts) => ((reads += 1), asked.push(opts), base());
     await click(q("upd-offer-allow"));
     expect(reads).toBe(1);
+    // a read made now, never a kept one (CodeRabbit on #860)
+    expect(asked).toEqual([{ fresh: true }]);
     expect(h.openPage).toHaveBeenCalledWith("customize", { night: { shop: "ws-a", routine: "night-replies" } });
     expect(h.grants).not.toHaveBeenCalled();
   });
@@ -114,7 +117,7 @@ describe("the allowance offer card", () => {
     await click(q("upd-offer-allow"));
     expect(h.openPage).not.toHaveBeenCalled();
     expect(cards()).toEqual([]);
-    expect(q("upd-offer-note")?.textContent).toBe("That offer has closed. Nothing was turned on.");
+    expect(q("upd-offer-note")?.textContent).toBe("That offer has closed. This did not turn anything on.");
   });
 
   it("Allow opens nothing when the read fails, and the card stays with a way to try again", async () => {
@@ -122,7 +125,7 @@ describe("the allowance offer card", () => {
     h.routineList = () => Promise.reject(new Error("down"));
     await click(q("upd-offer-allow"));
     expect(h.openPage).not.toHaveBeenCalled();
-    expect(q("upd-offer-failed")?.textContent).toBe("Couldn't check this offer. Nothing was turned on. Try again.");
+    expect(q("upd-offer-failed")?.textContent).toBe("Couldn't check this offer. This did not turn anything on. Try again.");
     expect((q("upd-offer-allow") as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -151,6 +154,29 @@ describe("the allowance offer card", () => {
     expect(cards()).toEqual([]);
     expect(document.activeElement).toBe(q("updates"));
     expect(h.grants).not.toHaveBeenCalled();
+  });
+
+  it("with two cards, Not now on one moves the focus to the other's Allow, which is enabled by then (CodeRabbit on #860)", async () => {
+    h.routineList = list("ws-a", [row({ id: "night-a", name: "First" }), row({ id: "night-b", name: "Second" })]);
+    await open();
+    expect(cards()).toEqual(["night-a", "night-b"]);
+    const held = later<{ routine: RoutineRow }>();
+    h.routineDeclineOffer = () => held.promise;
+    const first = host.querySelector<HTMLElement>('[data-routine="night-a"] [data-testid="upd-offer-notnow"]')!;
+    first.focus();
+    await click(first);
+    await act(async () => held.resolve({ routine: row({ id: "night-a", allowanceOffer: false }) }));
+    expect(cards()).toEqual(["night-b"]);
+    expect(document.activeElement).toBe(host.querySelector('[data-routine="night-b"] [data-testid="upd-offer-allow"]'));
+  });
+
+  it("when Allow finds the offer closed, the focus is not left on the removed card", async () => {
+    await open();
+    h.routineList = list("ws-a", [row({ allowanceOffer: false })]);
+    q("upd-offer-allow")?.focus();
+    await click(q("upd-offer-allow"));
+    expect(cards()).toEqual([]);
+    expect(document.activeElement).toBe(q("updates"));
   });
 
   it("keeps the card with an error when Not now could not be confirmed, and drops it if a read then shows it landed", async () => {

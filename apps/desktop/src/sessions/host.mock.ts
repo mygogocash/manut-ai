@@ -47,6 +47,7 @@ export interface MockCall {
     | "chat.close"
     | "file.save"
     | "saveCsv"
+    | "saveText"
     | "saveJson"
     | "file.remove"
     | "file.prune"
@@ -1871,6 +1872,16 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
    *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
   async saveCsv(name: string, text: string) {
     this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
+  }
+  /** As the shell (csv_save.rs `save_text_with`): a kind it does not write is refused before the dialog, then as `saveCsv`, the
+   *  same `__manutSaveCsv` answering for the dialog. The name, kind and text are kept in the call log for a spec to read. */
+  async saveText(name: string, ext: string, text: string) {
+    this.log({ op: "saveText", name: `${name}.${ext}`, data: text });
+    if (!["txt", "md", "html", "tsv"].includes(ext)) throw new Error("bad_kind");
     const answer = this.g.__manutSaveCsv;
     if (answer === "cancelled") return "cancelled" as const;
     if (answer && answer !== "saved") throw new Error(answer);

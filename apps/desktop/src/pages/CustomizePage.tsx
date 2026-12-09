@@ -49,6 +49,7 @@ import {
   type RoutinesAction,
   type RoutinesUi,
 } from "./routines";
+import { isOffered } from "./offers";
 import { RoutineFormView } from "./RoutineFormView";
 export { RoutineFormView };
 import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
@@ -1070,7 +1071,10 @@ export function CustomizePage() {
     s.clearCustomizeNight();
     if (rows.kind !== "ready" || rows.value.shop !== night.shop) return;
     const row = rows.value.items.find((one) => one.id === night.routine);
-    if (row && row.nightRepliesAllowable && row.nightReplies === null && row.nightWindow !== null) {
+    // Still offered, not only still grantable: another owner's Not now between the Updates check and this read leaves the routine
+    // grantable with no offer, and the documented handoff opens only while the routine is offered (docs/decisions/237p-allowance-offer.md,
+    // CodeRabbit on #860). The owner's own switch on the routine's card is unchanged.
+    if (row && isOffered(row)) {
       routineQuestion({ type: "nightAsk", routine: row.id });
     }
     // `routineQuestion` and `s` are the page's own and the store's; the hint and the list are what this waits on.

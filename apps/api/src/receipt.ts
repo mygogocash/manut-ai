@@ -25,7 +25,8 @@ const WORKSPACE_ID = /^pilot:([0-9a-f]{8})-([0-9a-f]{4})-([0-9a-f]{4})-([0-9a-f]
 export const RECEIPT_REFUSED = { error: "receipt_not_found" } as const;
 
 /// What a receipt shows and nothing else: the payment's own reference, what was paid for (a word the page says in the
-/// reader's language), whole satang, the currency, when it was confirmed, and the business's name.
+/// reader's language), whole satang, the currency, when it was confirmed, and the business's name. `business` is the
+/// workspace that paid, the one the receipt is billed to; the payee of a subscription is always Manut AI.
 export type ReceiptRead = {
   reference: string;
   item: "subscription";

@@ -345,6 +345,11 @@ pub struct Offer {
     /// each must have a value the person kept before Add, and only these are ever filled at a start. Listed for an entry
     /// that is offered or already the person's own, so the card can replace or remove what is kept.
     pub env: Vec<EnvVar>,
+    /// `yours` only, for an entry that names variables: the person's own agent runs this entry's program but was added by
+    /// hand, not from this entry, so no value kept for the entry is ever filled at its start (`acp_env::for_start` reads
+    /// `registry`). Its `env` is then empty, so the card that would keep values it never receives is not shown, and the row
+    /// says how to link it. An entry with no variables has nothing to link, and is never `hand`.
+    pub hand: bool,
 }
 
 /// One variable a registry entry names.
@@ -400,11 +405,16 @@ fn pick<'a>(e: &'a Entry, pin: &Pin, target: &str, os: Os) -> Result<(Via, &'a L
 /// What entry `id` of `registry` names for this computer, for the agent `c` added from it: the variables' names, when
 /// `c` still runs the entry's program with exactly its arguments. `None` when the entry is gone, has no way to run here,
 /// or `c` runs something else: then no value is filled (`acp_env::declared_for` refuses the start).
+///
+/// The program must be the entry's own bare name, spelt exactly, never a path that merely ends in it: a bare name is found
+/// only in the folders the built-in agents are found in (`custom_agents::find`), while `/tmp/auggie` would run whatever
+/// file a record names. The registry carries no hash of an installed program (npx and uvx are launchers that fetch the
+/// package, and a binary's SHA-256 is of its archive), so the folders are the trust, as they are for every built-in.
 pub fn declared_in(registry: &str, pin: &Pin, target: &str, os: Os, id: &str, c: &CustomAgent) -> Option<Vec<String>> {
     let (entries, _) = read(registry);
     let e = entries.iter().find(|e| e.id == id)?;
     let (_, l, program, _) = pick(e, pin, target, os).ok()?;
-    let same = custom_agents::program_base(&c.program) == custom_agents::program_base(&program) && c.args == l.args;
+    let same = c.program == program && custom_agents::bare_ok(&c.program) && c.args == l.args;
     same.then(|| l.env.iter().map(|(n, _)| n.clone()).collect())
 }
 
@@ -498,6 +508,7 @@ pub fn offer(e: &Entry, pin: &Pin, target: &str, os: Os, rows: &[Row], mine: &[C
         archive: String::new(),
         sha256: String::new(),
         env: Vec::new(),
+        hand: false,
     };
     let picked = pick(e, pin, target, os);
     let progs = programs(e, pin);
@@ -510,8 +521,16 @@ pub fn offer(e: &Entry, pin: &Pin, target: &str, os: Os, rows: &[Row], mine: &[C
     if let Some(c) = mine.iter().find(|c| progs.contains(&custom_agents::program_base(&c.program))) {
         o.state = State::Yours;
         o.note = c.label.clone();
-        // the card stays reachable for the person's own one, to replace or remove what is kept for the entry
+        // the card stays reachable for the person's own one added from this entry, to replace or remove what is kept for
+        // it; one added by hand is never given those values, so it gets no card, only the way to link it
         if let Ok((_, l, _, _)) = &picked {
+            if l.env.is_empty() {
+                return o;
+            }
+            if c.registry != e.id {
+                o.hand = true;
+                return o;
+            }
             o.env = l.env.iter().map(EnvVar::of).collect();
         }
         return o;
@@ -1023,6 +1042,33 @@ mod tests {
         assert_eq!(names_in(REGISTRY, &pin, MAC, Os::Unix, "auggie"), Some(vec!["AUGMENT_DISABLE_AUTO_UPDATE".to_string()]));
         assert_eq!(names_in(REGISTRY, &pin, MAC, Os::Unix, "no-such-entry"), None);
         std::fs::remove_dir_all(home).unwrap();
+    }
+
+    /// CodeRabbit's findings on merged #875: a record that keeps the registry's id and arguments but names a path ending
+    /// in the entry's program gets no kept value, and an agent the person added by hand that runs the entry's program
+    /// gets no card for values it would never receive.
+    #[test]
+    fn kept_values_go_only_to_the_entrys_own_program_name() {
+        let (_, pin) = pinned();
+        let l = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[]);
+        let auggie = state_of(&l, "auggie");
+        let linked = CustomAgent { id: "auggie".into(), label: "Auggie".into(), program: auggie.program.clone(), args: auggie.args.clone(), install: String::new(), registry: "auggie".into() };
+        let declared = |c: &CustomAgent| declared_in(REGISTRY, &pin, MAC, Os::Unix, &c.registry, c);
+        assert_eq!(declared(&linked), Some(vec!["AUGMENT_DISABLE_AUTO_UPDATE".to_string()]));
+        for program in ["/tmp/auggie", "/opt/homebrew/bin/auggie", "./auggie", " auggie"] {
+            assert_eq!(declared(&CustomAgent { program: program.into(), ..linked.clone() }), None, "{program}");
+        }
+        let hand = CustomAgent { registry: String::new(), ..linked.clone() };
+        let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[hand]);
+        let o = state_of(&row, "auggie");
+        assert_eq!((o.state, o.hand, o.env.len()), (State::Yours, true, 0));
+        let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[linked]);
+        let o = state_of(&row, "auggie");
+        assert_eq!((o.state, o.hand, o.env.len()), (State::Yours, false, 1));
+        // an entry that names no variables is the person's own however it was added: nothing to link
+        let goose = CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new(), registry: String::new() };
+        let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[goose]);
+        assert_eq!((state_of(&row, "goose").state, state_of(&row, "goose").hand), (State::Yours, false));
     }
 
     /// This module writes nothing and asks the network for nothing: the only writer of a person's agents stays

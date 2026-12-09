@@ -61,6 +61,25 @@ describe("the member's page", () => {
     expect(words(html)).toContain("Nam has not done a job yet.");
   });
 
+  it("says the newest work only was read, not that there are none, when older work may be missing", () => {
+    const html = draw(props({ kind: "ready", value: [] }, { more: true }));
+    expect(has(html, "member-jobs-older")).toBe(true);
+    expect(has(html, "member-jobs-none")).toBe(false);
+    expect(words(html)).toContain("Only the newest work was read, so older jobs by Nam may be missing.");
+  });
+
+  it("keeps one polite status region through loading, failure and an empty list, with Try again outside it", () => {
+    for (const jobs of [LOADING, { kind: "unavailable", code: "internal", message: "x" }, { kind: "ready", value: [] }] as Load<JobRow[]>[]) {
+      const html = draw(props(jobs));
+      expect(html.match(/data-testid="member-jobs-status"/g)).toHaveLength(1);
+      expect(html).toMatch(/role="status" aria-live="polite" data-testid="member-jobs-status"/);
+      expect(html).not.toContain('role="alert"');
+    }
+    const failed = draw(props({ kind: "unavailable", code: "internal", message: "x" }));
+    const region = failed.slice(failed.indexOf('data-testid="member-jobs-status"'));
+    expect(region.slice(0, region.indexOf("</div>"))).not.toContain("member-jobs-retry");
+  });
+
   it("says it is reading while the jobs load", () => {
     const html = draw(props(LOADING));
     expect(has(html, "member-jobs-loading")).toBe(true);
@@ -107,6 +126,17 @@ describe("a member's jobs", () => {
     const read = readMemberJobs({ shop: "s", member: "nam", ask: async () => ({ jobs: [job("a", "nam", 1)] }), shown: () => "s", latest: () => true, switching: () => switching });
     switching = true;
     expect(await read).toBeNull();
+  });
+
+  it("keeps the runtime's first-page marker: fewer than a page of this member's jobs in a partial read may be missing older ones", async () => {
+    const ask = (older: "more" | "end") => async () => ({ jobs: [job("k", "kit", 5)], older });
+    const base = { shop: "s", member: "nam", shown: () => "s", latest: () => true };
+    expect(await readMemberJobs({ ...base, ask: ask("more") })).toEqual({ kind: "ready", value: [], more: true });
+    expect(await readMemberJobs({ ...base, ask: ask("end") })).toEqual({ kind: "ready", value: [] });
+    const full = Array.from({ length: MEMBER_JOBS_SHOWN }, (_, i) => job(`n${i}`, "nam", i));
+    const r = await readMemberJobs({ ...base, ask: async () => ({ jobs: full, older: "more" as const }) });
+    expect(r).toMatchObject({ kind: "ready" });
+    expect(r && "more" in r).toBe(false);
   });
 
   it("returns a refusal as a refusal and not as an empty list", async () => {

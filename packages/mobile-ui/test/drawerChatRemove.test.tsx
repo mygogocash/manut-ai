@@ -1108,7 +1108,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     // Pressing Escape through the real close handler unmounts the sheet and restores focus to the opener.
     fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
 
     // Re-open, exercise Tab + Shift+Tab + native Enter activation on focused Confirm, complete 3-step removal, and restore focus.
     fireEvent.click(opener);
@@ -1128,7 +1128,7 @@ describe("RemoveChatSheet (motionless approval sheet)", () => {
     await waitFor(() => expect(removedSpy).toHaveBeenCalledWith("cht-1"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     expect(list).toHaveLength(0);
-    expect(document.activeElement).toBe(opener);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
 
   it("traps Tab focus inside the sheet, returns focus to fallback when opener is gone, recovers on prop reopen, ignores unknown refusal keys, and ignores late workspace responses", async () => {
@@ -1377,7 +1377,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await screen.findByTestId("phone-remove-confirm");
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-1");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-1"));
 
     // Remove cht-1 while on Manut -> focus moves to the next remaining sidebar chat row (cht-2).
     fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
@@ -1385,7 +1385,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     expect(within(side).getAllByTestId("phone-cloud-chat")).toHaveLength(1);
-    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2"));
 
     // Open cht-2, then remove it while viewing it -> navigates back to Manut and focuses the page title.
     const remaining = within(side).getByTestId("phone-cloud-chat");
@@ -1401,7 +1401,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     });
     expect(await screen.findByTestId("companion-thread")).toBeTruthy();
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
-    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("phone-title")));
   });
 
   it("returns focus to the menu button on a phone modal drawer after cancelling removal", async () => {
@@ -1418,7 +1418,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     await screen.findByTestId("phone-remove-confirm");
     fireEvent.keyDown(screen.getByTestId("phone-remove-sheet"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
-    expect(document.activeElement).toBe(screen.getByTestId("phone-menu"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("phone-menu")));
   });
 
   it("keeps focus inside an open phone drawer when Try again settles the last doubt, since the menu button is behind it", async () => {
@@ -2047,7 +2047,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     });
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     await waitFor(() => expect(side.hasAttribute("inert")).toBe(false));
-    expect(document.activeElement?.getAttribute("data-testid")).toBe("phone-row-home");
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-testid")).toBe("phone-row-home"));
     expect(side.contains(document.activeElement)).toBe(true);
   });
 
@@ -2575,14 +2575,14 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     const row1 = (await within(side).findByText("Restock jasmine rice")).closest("button")!;
-    expect(document.activeElement).toBe(row1);
+    await waitFor(() => expect(document.activeElement).toBe(row1));
 
     await act(async () => {
       heldCheck.resolve({ status: 404, body: { error: "thread_not_found" } });
     });
     const survivingRow = (await within(side).findByText("Confirm Friday shift")).closest("button")!;
     await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
-    expect(document.activeElement).toBe(survivingRow);
+    await waitFor(() => expect(document.activeElement).toBe(survivingRow));
   });
 
   it("leaves focus untouched when a gone row unmounts while focus is already on a surviving non-fallback control", async () => {
@@ -2625,7 +2625,7 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
       heldCheck.resolve({ status: 404, body: { error: "thread_not_found" } });
     });
     await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
-    expect(document.activeElement).toBe(survivingRow);
+    await waitFor(() => expect(document.activeElement).toBe(survivingRow));
   });
 
   it("persists unresolved removals before Step 3 dispatch, recovers as unknown across restarts, and retains records until local cleanup finishes", async () => {

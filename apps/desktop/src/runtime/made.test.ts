@@ -2,7 +2,7 @@
 // publish ask would show for an item.
 import { describe, expect, it } from "vitest";
 import { MAX_TITLE, shareRefusal } from "./artifacts";
-import { copyText, MADE_PAGE, markdownTable, pageOf, sharePlanOf, type MadeItem } from "./made";
+import { copyText, downloadOf, MADE_PAGE, madeNameRefusal, markdownTable, pageOf, sharePlanOf, type MadeItem } from "./made";
 
 const item = (n: number, over: Partial<MadeItem> = {}): MadeItem => ({
   id: `i${String(n).padStart(4, "0")}`, kind: "post", title: `Item ${n}`, who: "pim", at: 10_000 - n, status: "draft",
@@ -10,6 +10,17 @@ const item = (n: number, over: Partial<MadeItem> = {}): MadeItem => ({
 });
 
 describe("a page of what the team made", () => {
+  it("names the collection a page was cut from, and a changed draft, an added item or a removed one gives another name (CodeRabbit on #863)", () => {
+    const a = item(1);
+    const b = item(2);
+    const base = pageOf([a, b], null).stamp;
+    expect(pageOf([b, a], null).stamp).toBe(base);
+    expect(pageOf([a, b], "i1").stamp).toBe(base);
+    expect(pageOf([{ ...a, at: a.at + 1 }, b], null).stamp).not.toBe(base);
+    expect(pageOf([a, b, item(3)], null).stamp).not.toBe(base);
+    expect(pageOf([a], null).stamp).not.toBe(base);
+  });
+
   it("answers MADE_PAGE items newest first and where to read next, and the rest after that, ending with null", () => {
     const all = Array.from({ length: MADE_PAGE + 1 }, (_, i) => item(i)).reverse();
     const first = pageOf(all, null);
@@ -58,5 +69,29 @@ describe("the page Share… asks to publish", () => {
     const plan = sharePlanOf(item(5, { title: "x".repeat(MAX_TITLE + 1) }), "ws-a");
     expect(plan?.title).toHaveLength(MAX_TITLE);
     expect(plan && shareRefusal(plan)).toBeNull();
+  });
+});
+
+describe("an item's name and its download (item 237q2)", () => {
+  it("takes a name by the API's one rule: 1 to MAX_TITLE characters once trimmed, on one line", () => {
+    expect(madeNameRefusal("Menu")).toBeNull();
+    expect(madeNameRefusal("  Menu  ")).toBeNull();
+    expect(madeNameRefusal("a".repeat(MAX_TITLE))).toBeNull();
+    expect(madeNameRefusal("a".repeat(MAX_TITLE + 1))).toBe("too_long");
+    expect(madeNameRefusal("")).toBe("empty");
+    expect(madeNameRefusal("   ")).toBe("empty");
+    expect(madeNameRefusal("two\nlines")).toBe("control");
+    expect(madeNameRefusal("tab\there")).toBe("control");
+    expect(madeNameRefusal(`a${String.fromCharCode(0x2028)}b`)).toBe("control");
+  });
+
+  it("downloads exactly what Copy gives, of the kind it holds, under a name that is never a path", () => {
+    const sheet = item(1, { kind: "sheet", title: "../Prices: June?", body: { format: "rows", rows: [["a", "b\tc"]] } });
+    expect(downloadOf(sheet)).toEqual({ name: ".. Prices June", ext: "tsv", text: copyText(sheet) });
+    expect(downloadOf(item(2, { body: { format: "html", text: "<p>x</p>" } }))).toMatchObject({ ext: "html", text: "<p>x</p>" });
+    expect(downloadOf(item(3, { body: { format: "markdown", text: "# x" } }))).toMatchObject({ ext: "md" });
+    expect(downloadOf(item(4))).toMatchObject({ ext: "txt", text: "words 4", name: "Item 4" });
+    expect(downloadOf(item(5, { title: "///" }))?.name).toBe("manut");
+    expect(downloadOf(item(6, { body: null }))).toBeNull();
   });
 });

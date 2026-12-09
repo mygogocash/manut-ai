@@ -461,6 +461,7 @@ impl Adapter for Pi {
 
     /// Idle when a close loses nothing: no run, no dialog, no message waiting, no background command or subagent, and no
     /// failed run whose retry it may still start.
+    #[cfg(any(target_os = "macos", test))]
     fn safe_idle(&self) -> bool {
         !self.turn && !self.streaming && !self.held && self.pending.is_empty() && self.waiting.is_empty() && self.background == 0 && self.subs.open().is_empty()
     }

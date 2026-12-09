@@ -28,7 +28,9 @@ use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::remote_keys::{Doc, Level};
+#[cfg(any(target_os = "macos", test))]
+use crate::remote_keys::Doc;
+use crate::remote_keys::Level;
 use crate::remote_passkey::{Answer, Binding, Challenges, Issued, Rp, StoredPasskey};
 
 /// Work's grace: the first Work request of a channel, and the first after this long without one, asks for the passkey
@@ -170,6 +172,7 @@ pub fn covers(grant: Grant, rule: Rule) -> bool {
 }
 
 /// Whether `now` takes away anything `before` held: a lower level, or Terminal or Manage gone.
+#[cfg(any(target_os = "macos", test))]
 fn narrower(before: Grant, now: Grant) -> bool {
     rank(now.level) < rank(before.level) || (before.terminal && !now.terminal) || (before.manage && !now.manage)
 }
@@ -215,6 +218,7 @@ impl Gate {
     /// Learns every phone's grant and passkey from the record as it is kept now. A phone no longer kept, or no longer at
     /// Work, loses its channels' grace at once; one no longer kept, or narrowed, loses its open challenges and the answers
     /// it proved (item 206b): what it was asked under is no longer what it holds.
+    #[cfg(any(target_os = "macos", test))]
     pub fn learn(&mut self, doc: &Doc) {
         let grants: HashMap<String, Grant> =
             doc.devices.iter().map(|d| (d.id.clone(), Grant { level: d.level, terminal: d.terminal, manage: d.manage })).collect();
@@ -240,6 +244,7 @@ impl Gate {
     }
 
     /// Learns that nothing is kept: no phone may do anything.
+    #[cfg(any(target_os = "macos", test))]
     pub fn learn_none(&mut self) {
         self.grants = Some(HashMap::new());
         self.graces.clear();
@@ -452,6 +457,7 @@ fn with<T>(run: impl FnOnce(&mut Gate) -> T) -> T {
 }
 
 /// Called by `remote_keys.rs` with the record each time it reads one or writes one.
+#[cfg(any(target_os = "macos", test))]
 pub fn learn(doc: Option<&Doc>) {
     with(|g| match doc {
         Some(doc) => g.learn(doc),

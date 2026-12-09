@@ -5,11 +5,18 @@
 // Nothing here publishes: Share… hands the item to the page, which opens the publish ask (src/runtime/artifactAsks.ts) showing
 // exactly what would be published. Copy copies what the canvas shows. An HTML page is shown as its code, never drawn, so
 // nothing a member wrote runs in the app.
-import { useRef, type KeyboardEvent } from "react";
+//
+// The open item's menu (item 237q2; the board's row menu) holds Rename, Download and Delete…. It sits on the open item, not on
+// the row: a row is an option of a listbox, which holds no button of its own. Rename and Delete… are offered only for an item the
+// person may change (`changeable`); Delete… shows the removal ask in the canvas (madeChanges.ts does the work).
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import { MADE_HELD_MAX, MADE_KINDS, type MadeItem } from "../runtime/made";
+import { Icon } from "../ui/icons";
+import { MenuIcon } from "../ui/MenuIcon";
 import { filterMade, type MadeChip, type MadeState } from "./made";
+import type { ChangeNote, ChangeState } from "./madeChanges";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
 /** How many rows keep the list's shape while it is read (the board's "Five skeleton rows"). */
@@ -39,6 +46,146 @@ export interface MadeViewProps {
   onCopy: (item: MadeItem) => void;
   onShare: (item: MadeItem) => void;
   onAsk: () => void;
+  /** the open item's Rename, Download and Delete (item 237q2); absent draws no menu */
+  changes?: ChangeProps;
+}
+
+export interface ChangeProps {
+  state: ChangeState;
+  note: ChangeNote;
+  onRename: (item: MadeItem) => void;
+  onType: (text: string) => void;
+  onSave: () => void;
+  onCancel: () => void;
+  onDownload: (item: MadeItem) => void;
+  onDelete: (item: MadeItem) => void;
+  onConfirm: () => void;
+}
+
+type MenuLine = "rename" | "download" | "delete";
+
+/** What the open item's menu offers: Rename and Delete… for an item the person may change, Download for one with something in it. */
+export function menuLines(item: MadeItem): MenuLine[] {
+  return [...(item.changeable ? (["rename"] as const) : []), ...(item.body ? (["download"] as const) : []), ...(item.changeable ? (["delete"] as const) : [])];
+}
+
+const LINE_ICON = { rename: "pencil", download: "arrow-down-to-line", delete: "trash" } as const;
+
+/** The open item's menu button and its menu. Esc, a choice and Tab close it; Esc gives focus back to the button. */
+function ItemMenu({ item, c, button }: { item: MadeItem; c: ChangeProps; button: React.RefObject<HTMLButtonElement | null> }) {
+  const [open, setOpen] = useState(false);
+  const menu = useRef<HTMLDivElement>(null);
+  const lines = menuLines(item);
+  useEffect(() => {
+    if (!open) return;
+    menu.current?.querySelector<HTMLElement>("button")?.focus();
+    const onDown = (e: MouseEvent) => {
+      if (!menu.current?.contains(e.target as Node) && !button.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open, button]);
+  if (lines.length === 0) return null;
+  const busy = c.state.kind !== "idle";
+  const pick = (line: MenuLine) => {
+    setOpen(false);
+    if (line === "rename") c.onRename(item);
+    else if (line === "download") {
+      button.current?.focus();
+      c.onDownload(item);
+    } else c.onDelete(item);
+  };
+  return (
+    <span className="made-menu-at">
+      <button ref={button} type="button" className="btn ghost made-menu-btn" aria-haspopup="menu" aria-expanded={open} disabled={busy}
+        aria-label={t("made.menu", { title: item.title })} onClick={() => setOpen((o) => !o)} data-testid="made-menu-btn">
+        <Icon name="dots" />
+      </button>
+      {open && (
+        <div ref={menu} className="row-menu made-menu" role="menu" aria-label={t("made.menu", { title: item.title })} data-testid="made-menu"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+              button.current?.focus();
+              return;
+            }
+            if (e.key === "Tab") return setOpen(false);
+            const btns = [...(menu.current?.querySelectorAll<HTMLButtonElement>("button") ?? [])];
+            const i = btns.indexOf(document.activeElement as HTMLButtonElement);
+            const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 + btns.length : e.key === "Home" ? 0 : e.key === "End" ? btns.length - 1 : null;
+            if (to === null) return;
+            e.preventDefault();
+            btns[to % btns.length]?.focus();
+          }}>
+          {lines.map((line) => (
+            <button key={line} type="button" role="menuitem" className={`row-mi${line === "delete" ? " danger" : ""}`}
+              {...(line === "delete" ? { "aria-haspopup": "dialog" as const } : {})} onClick={() => pick(line)} data-testid={`made-menu-${line}`}>
+              <MenuIcon name={LINE_ICON[line]} />
+              {t(`made.menu.${line}` as Key)}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** The rename form: the name, Save and Cancel. Enter saves and Esc cancels. */
+function RenameForm({ s, c }: { s: Extract<ChangeState, { kind: "renaming" }>; c: ChangeProps }) {
+  return (
+    <form className="made-rename" data-testid="made-rename" noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        c.onSave();
+      }}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        c.onCancel();
+      }}>
+      <label htmlFor="made-rename-name">{t("made.rename.label")}</label>
+      {/* oxlint-disable-next-line jsx-a11y/no-autofocus -- the form opens from the menu's Rename, so the field it is for takes focus */}
+      <input id="made-rename-name" autoFocus value={s.draft} disabled={s.busy} aria-invalid={s.error !== null}
+        aria-describedby={s.error ? "made-rename-err" : undefined} onChange={(e) => c.onType(e.target.value)} data-testid="made-rename-name" />
+      <div className="art-btns">
+        <button type="submit" className="btn dark" disabled={s.busy} data-testid="made-rename-save">{s.busy ? t("made.rename.saving") : t("made.rename.save")}</button>
+        <button type="button" className="btn ghost" disabled={s.busy} onClick={c.onCancel} data-testid="made-rename-cancel">{t("made.rename.cancel")}</button>
+      </div>
+      {s.error && <p id="made-rename-err" className="art-msg err" role="alert" data-testid="made-rename-err">{s.error}</p>}
+    </form>
+  );
+}
+
+/** The removal ask: it names the item, says what Delete does to it (a post or a page that went out stays where it went), and
+ *  only its Delete settles yes. Keep, and Esc, settle no. Focus starts on Keep, the choice that changes nothing. */
+function DeleteAsk({ s, c, practice }: { s: Extract<ChangeState, { kind: "deleting" }>; c: ChangeProps; practice: boolean }) {
+  const keep = useRef<HTMLButtonElement>(null);
+  useEffect(() => keep.current?.focus(), []);
+  const title = t("made.ask.delete", { name: s.name });
+  return (
+    <div className="art-ask" role="alertdialog" aria-modal="false" aria-label={title} aria-describedby="made-ask-what" data-testid="made-ask"
+      data-live={s.live ? "1" : "0"}
+      onKeyDown={(e) => {
+        if (e.key !== "Escape") return;
+        e.preventDefault();
+        e.stopPropagation();
+        c.onCancel();
+      }}>
+      <b>{title}</b>
+      <p className="art-warn" id="made-ask-what" data-testid="made-ask-what">{s.live ? t("made.ask.deleteLive") : t("made.ask.deleteKept")}</p>
+      {practice && <p className="l2" data-testid="made-ask-practice">{t("made.ask.practice")}</p>}
+      <div className="art-btns">
+        <button type="button" className="btn danger" disabled={s.busy} onClick={c.onConfirm} data-testid="made-ask-yes">
+          {s.busy ? t("made.ask.deleting") : t("made.ask.yes")}
+        </button>
+        <button ref={keep} type="button" className="btn ghost" disabled={s.busy} onClick={c.onCancel} data-testid="made-ask-no">{t("made.ask.no")}</button>
+      </div>
+      {s.error && <p className="art-msg err" role="alert" data-testid="made-ask-err">{s.error}</p>}
+    </div>
+  );
 }
 
 function Chips({ chip, onChip }: Pick<MadeViewProps, "chip" | "onChip">) {
@@ -91,13 +238,30 @@ function Body({ item }: { item: MadeItem }) {
   );
 }
 
-function Canvas(p: MadeViewProps & { item: MadeItem }) {
+/** Where focus goes when the control that held it is removed and its own place is gone too: the first row listed, else the filter chip
+ *  that is chosen, which is always there while the list is. A filter can hide the row an opened item came from (CodeRabbit on #863). */
+export const madeFocusFallback = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('[data-testid="made-item"]') ?? document.querySelector<HTMLElement>('[data-testid="made-chip"][aria-checked="true"]');
+
+function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean }) {
   const { item } = p;
-  // Closing gives focus back to the item's row, which stays in the list, so it is never lost with the canvas.
+  const c = p.changes;
+  const change = c && c.state.kind !== "idle" && c.state.id === item.id ? c.state : null;
+  // Focus goes back to the menu button whenever the rename form or the removal ask closes, whichever way it closed. If the item was
+  // deleted, the canvas goes with it, and focus goes to the list.
+  const menuBtn = useRef<HTMLButtonElement>(null);
+  const was = useRef(change?.kind ?? "idle");
+  useEffect(() => {
+    const before = was.current;
+    was.current = change?.kind ?? "idle";
+    if (before !== "idle" && !change) menuBtn.current?.focus();
+  }, [change]);
+  // Closing gives focus back to the item's row first, then closes: the row stays in the list unless the filter hides it, and then the
+  // first row or the chosen chip takes it, so it is never lost with the canvas.
   const close = () => {
     const row = document.querySelector<HTMLElement>(`[data-testid="made-item"][data-id="${CSS.escape(item.id)}"]`);
+    (row ?? madeFocusFallback())?.focus();
     p.onOpen(null);
-    row?.focus();
   };
   return (
     <section className="made-canvas" aria-label={item.title} data-testid="made-canvas" data-id={item.id}
@@ -108,8 +272,13 @@ function Canvas(p: MadeViewProps & { item: MadeItem }) {
       }}>
       <div className="made-canvas-top">
         <h2 className="made-canvas-title">{item.title}</h2>
-        <span className={`made-tag ${item.status}`} data-testid="made-canvas-tag">{t(`made.status.${item.status}` as Key)}</span>
+        <span className="made-canvas-end">
+          <span className={`made-tag ${item.status}`} data-testid="made-canvas-tag">{t(`made.status.${item.status}` as Key)}</span>
+          {c && <ItemMenu item={item} c={c} button={menuBtn} />}
+        </span>
       </div>
+      {change?.kind === "renaming" && c && <RenameForm s={change} c={c} />}
+      {change?.kind === "deleting" && c && <DeleteAsk s={change} c={c} practice={p.practice} />}
       <p className="l2">{[t(`made.kind.${item.kind}` as Key), t("made.byWhen", { who: p.nameOf(item.who), when: dayText(item.at, p.nowMs) })].join(" · ")}</p>
       {item.status === "making" && <p className="art-warn" data-testid="made-making">{t("made.making", { who: p.nameOf(item.who) })}</p>}
       <Body item={item} />
@@ -125,7 +294,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem }) {
         </button>
         <button type="button" className="btn ghost" onClick={close} data-testid="made-close">{t("made.close")}</button>
       </div>
-      {p.note && <p className="art-msg err" role="alert" data-testid="made-note">{p.note}</p>}
+      {p.note && <p className="art-msg err" data-testid="made-note">{p.note}</p>}
     </section>
   );
 }
@@ -167,20 +336,25 @@ function Rows({ items, p }: { items: MadeItem[]; p: MadeViewProps }) {
   );
 }
 
-export function MadeView(p: MadeViewProps) {
+export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   const s = p.state;
   const items = s.kind === "ready" ? filterMade(s.items, p.chip) : [];
   const open = s.kind === "ready" ? (s.items.find((i) => i.id === p.open) ?? null) : null;
+  // One polite live region for what happens on this list, so a change is said once and never as an interruption: a copy that worked or
+  // failed, why Share… cannot be used, a read or a next page that failed. The visible messages stay where they are with no alert role
+  // of their own, so none is said twice (CodeRabbit on #863).
+  const said = p.note ?? (s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : null) ?? (s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null) ?? (p.copied ? t("made.copied") : null);
   return (
     <section className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind}>
       <div className="band" id="made-h">{t("made.title")}</div>
+      <span className="vh" role="status" aria-live="polite" data-testid="made-live">{said ?? ""}</span>
       {s.kind === "reading" && (
         <ul className="rows made-rows" aria-busy="true" aria-label={t("made.reading")} data-testid="made-reading">
           {Array.from({ length: SKELETON_ROWS }, (_, i) => <li key={i} className="rowl made-skel" aria-hidden="true" />)}
         </ul>
       )}
       {s.kind === "failed" && (
-        <div className="art-why" role="alert" data-testid="made-failed">
+        <div className="art-why" data-testid="made-failed">
           <span>{t("made.err.read")} {s.message !== t("made.err.read") ? s.message : ""}</span>
           <button type="button" className="btn ghost" onClick={p.onRetry} data-testid="made-retry">{t("made.retry")}</button>
         </div>
@@ -188,7 +362,12 @@ export function MadeView(p: MadeViewProps) {
       {s.kind === "ready" && s.missing.length > 0 && (
         <p className="art-warn" role="note" data-testid="made-missing">{t("made.missing", { kinds: s.missing.map((k) => chipText(k)).join(", ") })}</p>
       )}
-      {s.kind === "ready" && s.items.length === 0 && s.next === null && (
+      {/* Nothing in the newest work is not nothing made: older work the runtime has not read may hold items, and the person is told where
+          to bring it in. "Nothing made yet" is for a workspace whose whole history was read (CodeRabbit on #863). */}
+      {s.kind === "ready" && s.items.length === 0 && s.next === null && s.older && (
+        <p className="art-warn" role="note" data-testid="made-older">{t("made.older")}</p>
+      )}
+      {s.kind === "ready" && s.items.length === 0 && s.next === null && !s.older && (
         <div className="empty made-empty" data-testid="made-empty">
           <h2>{t("made.none")}</h2>
           <p>{t("made.noneText")}</p>
@@ -213,11 +392,18 @@ export function MadeView(p: MadeViewProps) {
                   {s.more === "reading" ? t("made.moreReading") : t("made.more")}
                 </button>
               )}
-              {s.more === "failed" && <p className="art-msg err" role="alert" data-testid="made-more-failed">{t("made.moreFailed")}</p>}
+              {s.more === "failed" && <p className="art-msg err" data-testid="made-more-failed">{t("made.moreFailed")}</p>}
               {s.capped && <p className="art-warn" role="note" data-testid="made-capped">{t("made.capped", { max: MADE_HELD_MAX })}</p>}
               {s.older && <p className="art-warn" role="note" data-testid="made-older">{t("made.older")}</p>}
+              {/* One polite region for every change's outcome, there before any is said, so each is read once. It sits under the list
+                  rather than in the canvas, which a delete takes away with its item. */}
+              {p.changes && (
+                <p className={`art-msg${p.changes.note?.kind === "err" ? " err" : ""}`} aria-live="polite" data-testid="made-change-note">
+                  {p.changes.note?.text ?? ""}
+                </p>
+              )}
             </div>
-            {open && <Canvas {...p} item={open} />}
+            {open && <Canvas {...p} item={open} practice={p.practice === true} />}
           </div>
         </>
       )}

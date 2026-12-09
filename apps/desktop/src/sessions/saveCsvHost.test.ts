@@ -50,3 +50,19 @@ describe("saving a CSV in a plain browser", () => {
     await expect(h.saveCsv("x.csv", "a,b")).rejects.toThrow("write_failed");
   });
 });
+
+describe("saving what the team made in the app (item 237q2)", () => {
+  it("calls the shell's second save command with a name, the kind and the text, and no path", async () => {
+    const h = new Host();
+    expect(await h.saveText("Menu", "html", "<h1>x</h1>")).toBe("saved");
+    expect(h.calls).toEqual([["save_text_file", { name: "Menu", ext: "html", text: "<h1>x</h1>" }]]);
+    h.answer = "cancelled";
+    expect(await h.saveText("Menu", "md", "#")).toBe("cancelled");
+  });
+
+  it("is a refusal of a kind the stand-in does not write, as the shell's is", async () => {
+    const m = new MockHost({} as MockGlobals);
+    await expect(m.saveText("x", "exe", "a")).rejects.toThrow("bad_kind");
+    expect(await m.saveText("x", "tsv", "a\tb")).toBe("saved");
+  });
+});

@@ -264,6 +264,20 @@ describe("Mission Control", () => {
     expect(events[0]).toMatchObject({ title: t("rt.ev.draft", { who: "Nam" }), where: t("rt.ev.app"), text: { body: "Thank you! Your parcel left this morning.", private: true } });
   });
 
+  it("logs a page Pim kept as a post and a price list Ton kept as money (item 237q3)", async () => {
+    const { req } = await opened({ tasks: [
+      workerTaskJson({ id: "worker-task-page", member: "pim", job: "page", title: "A page", claimedAt: T0 + 60_000,
+        draft: "The page \"hours\" is kept privately in Artifacts. Nothing was published or sent." }),
+      workerTaskJson({ id: "worker-task-prices", member: "ton", job: "price_sheet", title: "A price list", claimedAt: T0 + 70_000,
+        draft: "The price list \"candles\" is kept privately in Artifacts. Nothing was published or sent." }),
+    ] });
+    const { events } = await req("activity.list", {});
+    expect(events.map((e: { id: string; kind: string; text: { private: boolean } }) => [e.id, e.kind, e.text.private])).toEqual([
+      ["worker-task-prices:draft", "money", false],
+      ["worker-task-page:draft", "post", false],
+    ]);
+  });
+
   it("says the team's state as the API's pause holds it: routines only, the jobs running now going on", async () => {
     const { req } = await opened();
     expect(await req("team.state", {})).toEqual({
@@ -587,6 +601,33 @@ describe("the owner's night replies on a reply routine", () => {
     const off = await req("routine.stopNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
     expect(writes(api).at(-1)).toEqual(["POST", "/v1/routines/allowance/revoke", OWNER_A, { routineId: "rt-0002-night" }]);
     expect(off.routine).toMatchObject({ id: "rt-0002-night", nightReplies: null, nightRepliesAllowable: true });
+  });
+
+  it("does not let a Not now answered late put back a routine a later change already showed (CodeRabbit on #860)", async () => {
+    const { api, req } = await opened({ routines: [routineJson(), nightReplyJson({ allowanceOffer: true })], schedules: [] });
+    await req("routine.list", {});
+    const delayed = api.hold("POST", "/v1/routines/allowance/decline");
+    const decline = req("routine.declineOffer", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    // the owner turns it on while the Not now is on its way; that answer arrives first
+    await req("routine.allowNightReplies", { shop: SHOP_A.id, routine: "rt-0002-night" });
+    delayed.release();
+    await decline;
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ nightReplies: { from: "21:00", to: "08:00" } });
+  });
+
+  it("reads the routines anew when the Allow check asks for a fresh read, and fails it offline instead of answering from a kept one (CodeRabbit on #860)", async () => {
+    const { api, req } = await opened({ routines: [routineJson(), nightReplyJson({ allowanceOffer: true })], schedules: [] });
+    const reads = () => api.to("GET", "/v1/tasks").length;
+    await req("routine.list", {});
+    const before = reads();
+    // the ordinary read is the snapshot while it is fresh; the check's is a read made now
+    await req("routine.list", {});
+    expect(reads()).toBe(before);
+    expect((await req("routine.list", { fresh: true })).routines[1]).toMatchObject({ allowanceOffer: true });
+    expect(reads()).toBeGreaterThan(before);
+    api.on("GET", "/v1/shops", "offline");
+    expect((await req("routine.list", {})).routines[1]).toMatchObject({ allowanceOffer: true });
+    expect(await refusal(req("routine.list", { fresh: true }))).toMatchObject({ code: "offline" });
   });
 
   it("says the API's two refusals in words, shows nothing as on, and refuses a routine the read does not list with nothing sent", async () => {

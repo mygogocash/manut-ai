@@ -262,6 +262,7 @@ impl Measures {
     }
 
     /// Main's content process ended, whether or not a page loads after it (that load, if it comes, is `page_started`'s).
+    #[cfg(any(target_os = "macos", test))]
     pub fn content_ended(&self) {
         self.change(|data| {
             if let Some(launch) = data.launches.last_mut() {
@@ -320,6 +321,7 @@ pub fn page_event(measures: &Measures, label: &str, event: PageLoadEvent) {
 /// this does what Tauri did, reload, for every webview whether or not it counts, and then counts main's end. The reload is
 /// asked for first and even when the counter is not there: the page coming back is the person's, and the count never delays
 /// it. A reload that fails changes nothing (Tauri only logged it), and the end is counted all the same.
+#[cfg(any(target_os = "macos", test))]
 pub fn content_process_ended(measures: Option<&Measures>, label: &str, reload: impl FnOnce() -> tauri::Result<()>) {
     let _ = reload();
     if label == crate::MAIN {
