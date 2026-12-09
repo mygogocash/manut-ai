@@ -85,6 +85,10 @@ pub trait Reply: Send + Sync {
     fn send(&self, message: &[u8]) -> bool;
     /// Whether that session is still the one open on the stream.
     fn alive(&self) -> bool;
+    /// Whether a page is attached to the road now (item 222b). While one is, the page answers a phone's chat requests, so
+    /// the shell's own answers to them (`remote_chat_acts.rs`, `remote_live.rs`) stand down. A road that cannot tell says
+    /// yes, so the shell never answers beside a page it could not see.
+    fn page_attached(&self) -> bool;
 }
 
 /// This Mac's simulators, as the acts reach them. The real one is the app's `simulators::Simulators`; a test's records
@@ -245,6 +249,12 @@ pub fn answer_option(simulator: &str, action: Action) -> String {
     }
     let request = serde_json::to_string(&(SIM_POWER, Payload { simulator, action })).unwrap_or_default();
     let json = serde_json::to_string(&("text", request.as_str())).unwrap_or_default();
+    option_of(&json)
+}
+
+/// `answerOption`'s id of an answer already written as its JSON (`["text", ...]` or `["answers", ...]`), as decision.ts
+/// hashes it: the label, a zero byte and the JSON's UTF-8.
+pub(crate) fn option_of(json: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(ANSWER_LABEL);
     hash.update([0u8]);
@@ -263,7 +273,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 }
 
 /// The challenge id a passkey answer names, when it names one a refusal can spend.
-fn challenge_id(passkey: Option<&Value>) -> Option<String> {
+pub(crate) fn challenge_id(passkey: Option<&Value>) -> Option<String> {
     let id = passkey?.get("challengeId")?.as_str()?;
     (!id.is_empty() && id.len() <= CHALLENGE_ID_MAX).then(|| id.to_owned())
 }
@@ -272,6 +282,12 @@ fn challenge_id(passkey: Option<&Value>) -> Option<String> {
 /// the request, revision and option this shell bound, never ones the phone says. `malformed` for a field missing, not a
 /// string, or past its limit.
 fn read_answer(passkey: &Value, request_id: &str, option_id: &str) -> Result<Answer, &'static str> {
+    read_answer_at(passkey, request_id, 1, option_id)
+}
+
+/// [`read_answer`] at `revision`: an ask's answer from a phone (item 222b, `remote_chat_acts.rs`) binds the ask's generation
+/// there, which this shell chose, never one the phone says.
+pub(crate) fn read_answer_at(passkey: &Value, request_id: &str, revision: u32, option_id: &str) -> Result<Answer, &'static str> {
     let body = passkey.as_object().ok_or("malformed")?;
     let field = |name: &str| -> Result<String, &'static str> {
         let text = body.get(name).and_then(Value::as_str).ok_or("malformed")?;
@@ -284,7 +300,7 @@ fn read_answer(passkey: &Value, request_id: &str, option_id: &str) -> Result<Ans
     Ok(Answer {
         challenge_id: challenge,
         request_id: request_id.to_owned(),
-        revision: 1,
+        revision,
         option_id: option_id.to_owned(),
         credential_id: field("credentialId")?,
         client_data_json: field("clientDataJSON")?,

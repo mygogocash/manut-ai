@@ -367,13 +367,14 @@ impl Streams {
                         // answer at once is sent here; anything else they answer later through the reply, which takes this
                         // lock again, so they never send from inside it.
                         if let Some(hook) = &self.acts {
-                            // A read while no page is attached is the core's to answer (item 222), rather than wait in the
-                            // reload queue past the phone's deadline. With a page attached the page answers it, as before.
+                            // A chat request while no page is attached (a read, or since item 222b an Allow, a reply or a
+                            // Stop) is the core's to answer (item 222), rather than wait in the reload queue past the
+                            // phone's deadline. With a page attached the page answers it, as before.
                             if self.page.is_none() {
                                 if let Some(reads) = hook.reads.as_ref().filter(|r| r.ready()) {
                                     if let Some(request) = crate::remote_reads::claim(&message) {
                                         let reply = (hook.reply)(stream, id);
-                                        if let Some(answer) = reads.take(&proved, &request, reply) {
+                                        if let Some(answer) = reads.take(&proved, id, &request, reply) {
                                             let _ = self.page_message(stream, id, &answer, road, sessions);
                                         }
                                         return;
@@ -519,6 +520,12 @@ impl Streams {
     #[cfg(test)]
     pub fn is_pairing(&self, stream: u32) -> bool {
         matches!(self.streams.get(&stream), Some(Stream::Pairing { .. }))
+    }
+
+    /// Whether a page is attached to this road now: the one moment the page, not the shell, answers a phone's chat requests
+    /// (items 222 and 222b).
+    pub fn page_attached(&self) -> bool {
+        self.page.is_some()
     }
 
     pub fn has_streams(&self) -> bool {

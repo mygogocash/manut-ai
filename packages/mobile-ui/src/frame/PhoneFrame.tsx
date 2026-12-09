@@ -59,6 +59,7 @@ import {
   chatsOf,
   firstChat,
   forgetSheets,
+  listsPartial,
   listsSettled,
   rememberSheet,
   samePlace,
@@ -916,6 +917,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const chats = machines ? chatsOf(machines) : [];
   const multi = entries.length > 1;
   const settled = machines ? listsSettled(machines) : false;
+  const partial = machines ? listsPartial(machines) : false;
   const place = page?.kind === "chat" ? page.place : null;
   const remote = (place && entries.find((e) => e.id === place.host)?.remote) || null;
   const view = remote?.view ?? null;
@@ -1839,8 +1841,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       modal={modalOpen}
       rootRef={frameRef}
       rootProps={edge}
-      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn || shareOn} />}
-      drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
+      sidebar={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn || removeOn || shareOn} />}
+      drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
           {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (

@@ -272,6 +272,12 @@ impl Journal {
         changed.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_millis() as u64)
     }
 
+    /// The seq of session `session`'s newest entry kept in this run, or none when this run kept none of it (item 222b): how a
+    /// phone's live updates tell, without reading a page of the journal, whether a chat said anything since they last looked.
+    pub fn newest_seq(&self, session: &str) -> Option<u64> {
+        self.state().logs.get(session).map(|l| l.seq)
+    }
+
     /// The greeting for window `webview`'s page, with the token it subscribes with.
     pub fn hello(&self, webview: &str) -> Hello {
         let st = self.state();
@@ -835,6 +841,25 @@ mod tests {
         let again = Journal::open(dir.join("journal"));
         let at = again.newest_at("s1").expect("dated by the file");
         assert!(at + 60_000 >= kept.at && at <= kept.at + 60_000, "{at} is about {}", kept.at);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Item 222b: a phone's live updates tell a chat that said something new by its newest seq, which moves with every kept
+    /// entry and with no other; a session this run kept nothing of has none.
+    #[test]
+    fn the_newest_seq_moves_with_each_kept_entry() {
+        let dir = temp("newest-seq");
+        let j = Journal::open(dir.join("journal"));
+        assert_eq!(j.newest_seq("s1"), None);
+        j.append("s1", msg("a")).unwrap();
+        assert_eq!(j.newest_seq("s1"), Some(1));
+        let kept = j.append("s1", msg("b")).unwrap();
+        assert_eq!(j.newest_seq("s1"), Some(kept.seq));
+        assert_eq!(kept.seq, 2);
+        // A piece of an answer is never kept, so it moves nothing.
+        assert!(j.append("s1", json!({"event": "delta", "text": "x"})).is_none());
+        assert_eq!(j.newest_seq("s1"), Some(2));
+        assert_eq!(j.newest_seq("s2"), None);
         let _ = fs::remove_dir_all(&dir);
     }
 

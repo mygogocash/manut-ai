@@ -16,6 +16,7 @@ import {
   folds,
   forgetSheets,
   greetingAt,
+  listsPartial,
   listsSettled,
   memberOf,
   rememberSheet,
@@ -171,6 +172,14 @@ describe("when the app may say nothing needs the person", () => {
     expect(allClear(machines(paired({ chats: [], listed: true })), none)).toBe(true);
     // one Mac's list that is old is enough
     expect(allClear(machines(paired({ chats: [] }), paired({ chats: [], listed: false })), none)).toBe(false);
+  });
+
+  it("is not over a list a Mac says is partial, its window closed while a chat it does not record may wait (item 222b)", () => {
+    expect(allClear(machines(paired({ chats: [], partial: true })), none)).toBe(false);
+    expect(allClear(machines(paired({ chats: [] }), paired({ chats: [row("a", "done", 1)], partial: true })), [chat("mac2", row("a", "done", 1))])).toBe(false);
+    expect(allClear(machines(paired({ chats: [], partial: false })), none)).toBe(true);
+    expect(listsPartial(machines(paired({ chats: [] }), paired({ chats: [], partial: true })))).toBe(true);
+    expect(listsPartial(machines(paired({ chats: [] }), paired({ chats: [], partial: false })))).toBe(false);
   });
 
   it("is not while any one Mac of several is away", () => {

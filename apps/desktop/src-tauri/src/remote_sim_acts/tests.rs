@@ -177,6 +177,10 @@ impl Reply for FakeReply {
     fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
+    fn page_attached(&self) -> bool {
+        // The simulator acts are the shell's whether or not a page is attached.
+        false
+    }
 }
 
 fn reply() -> (Arc<FakeReply>, mpsc::Receiver<Value>) {
