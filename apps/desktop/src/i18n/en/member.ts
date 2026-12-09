@@ -8,6 +8,6 @@ export const member = {
   "member.jobsLoading": "Reading the jobs…",
   "member.jobsNone": "{name} has not done a job yet.",
   "member.jobsFailed": "Couldn't read {name}'s jobs. That does not mean there are none.",
-  "member.jobsOlder": "Only the newest work was read, so older jobs by {name} may be missing. Recent work has them all.",
+  "member.jobsOlder": "Only the newest work was read, so older jobs by {name} may be missing.",
   "member.retry": "Try again",
 };

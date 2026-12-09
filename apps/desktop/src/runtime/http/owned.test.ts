@@ -524,6 +524,18 @@ describe("the owner's everyday writes", () => {
     expect(writes(api).slice(before)).toEqual([]);
   });
 
+  // CodeRabbit on #915: a team change answered while a routine's pause is still out must not advance the mark the routine's answer is
+  // checked against, or the routine's successful answer is dropped and the list keeps showing it enabled.
+  it("shows a routine's pause answered after a later team change", async () => {
+    const { api, req } = await opened();
+    const delayed = api.hold("POST", "/v1/routines/pause", (r) => (r.body as { routineId?: string }).routineId === "rt-0001-brief");
+    const pause = req("routine.pause", { shop: SHOP_A.id, routine: "rt-0001-brief" });
+    await req("team.pauseMember", { member: "pim" });
+    delayed.release();
+    await pause;
+    expect((await req("routine.list", {})).routines[0]).toMatchObject({ id: "rt-0001-brief", enabled: false });
+  });
+
   it("pauses and resumes one routine through the routines routes with exactly { routineId }", async () => {
     const { api, req } = await opened();
     const paused = await req("routine.pause", { shop: SHOP_A.id, routine: "rt-0001-brief" });
