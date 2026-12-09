@@ -1,0 +1,66 @@
+diff --git a/.claude/skills/coderabbit-standard/scripts/coderabbit-standard.test.mjs b/.claude/skills/coderabbit-standard/scripts/coderabbit-standard.test.mjs
+index 67caf8d1c..a45415bbf 100644
+--- a/.claude/skills/coderabbit-standard/scripts/coderabbit-standard.test.mjs
++++ b/.claude/skills/coderabbit-standard/scripts/coderabbit-standard.test.mjs
+@@ -390,6 +390,18 @@ describe("cr-prepush.py", () => {
+     assert.equal(c.status, 0, "a thematic break is not a row: " + c.out);
+   });
+ 
++  it("ends a fence under a list item when the item ends, and counts a nested item's indent once (CodeRabbit on #727)", () => {
++    const r = repo("tables-fence-end");
++    r.change({ "docs/a.md": "- item\n\n    ```\n    sample\n\n| a | b |\n| --- | --- |\n| bad |\n" });
++    let c = r.check();
++    assert.equal(c.status, 1, "the list ended, so did its unclosed fence, and the short row is found: " + c.out);
++    assert.match(c.out, /docs\/a\.md:8: 1 cells/);
++    r.change({ "docs/a.md": "- parent\n  - child\n\n    | a | b |\n    | --- | --- |\n    | bad |\n" });
++    c = r.check();
++    assert.equal(c.status, 1, "a nested item's content starts at column 4, not 6: " + c.out);
++    assert.match(c.out, /docs\/a\.md:6: 1 cells/);
++  });
++
+   it("reads a changed file whose name has a space", () => {
+     const r = repo("spaces");
+     r.change({ "docs/my plan.md": "| a | b |\n| --- | --- |\n| one |\n" });
+diff --git a/.claude/skills/coderabbit-standard/scripts/cr-prepush.py b/.claude/skills/coderabbit-standard/scripts/cr-prepush.py
+index eee2ddf51..3339f01ee 100755
+--- a/.claude/skills/coderabbit-standard/scripts/cr-prepush.py
++++ b/.claude/skills/coderabbit-standard/scripts/cr-prepush.py
+@@ -120,6 +120,7 @@ def table_problems(path, only=None):
+         lines = f.read().split("\n")
+     tables, table = [], None  # each table as its (line number, text) rows, the header and delimiter first
+     fence = None  # the open code fence's character and length, while inside one
++    fence_in = 0  # the content column of the list item the open fence is inside, 0 for one at the margin
+     code = False  # inside an indented code block
+     in_list = False  # inside a list item, whose content lines are measured from `list_indent`, not from the margin
+     list_indent = 0  # the column where the current list item's content begins
+@@ -128,14 +129,19 @@ def table_problems(path, only=None):
+         indent = len(ws.replace("\t", "    "))
+         # Inside a list item, a line indented to its content is measured from there, so a fence or a code block under an
+         # item is recognised at its own depth (CodeRabbit on #727).
++        # An unclosed fence ends where its container does (GFM): a line back at the margin of the list item the fence sits in
++        # ends the item, and the fence with it (CodeRabbit on #727).
++        if fence and fence_in and line.strip() and indent < fence_in:
++            fence, fence_in = None, 0
+         base = list_indent if in_list and indent >= list_indent else 0
+         m = re.match(r"[ \t]*(`{3,}|~{3,})", line)
+         if m and indent - base <= 3:
+             mark = m.group(1)
+             if fence is None:
+                 fence = (mark[0], len(mark))
++                fence_in = base
+             elif mark[0] == fence[0] and len(mark) >= fence[1] and not line.strip().strip(mark[0]):
+-                fence = None
++                fence, fence_in = None, 0
+             table = None
+             continue
+         if fence:
+@@ -149,7 +155,8 @@ def table_problems(path, only=None):
+         if rel < 4:
+             code = False
+             if li:
+-                in_list, list_indent = True, indent + len(li.group(0))
++                # `li` already includes the item's own leading spaces, so adding `indent` again counted them twice (CodeRabbit on #727).
++                in_list, list_indent = True, len(li.group(0).replace("\t", "    "))
+             elif not base:
+                 in_list = False
+         elif code or (i == 1 or not lines[i - 2].strip()):
