@@ -56,6 +56,8 @@ pub(crate) struct FakeCore {
     pub newest: Mutex<HashMap<String, u64>>,
     /// Run inside each journal read, so a test can change the world while a read is under way.
     pub on_read: Mutex<Option<OnRead>>,
+    /// Run once, after the next journal read has taken its entries: an entry kept just after a read.
+    pub after_read: Mutex<Option<OnRead>>,
     /// Run once, after the next read of the chats' list, so a test can change the world between a tick's rows and its sends.
     pub on_chats: Mutex<Option<OnRead>>,
     /// Each journal read waits here when armed, and says it began.
@@ -116,7 +118,13 @@ impl Core for FakeCore {
         if let Some(f) = self.on_read.lock().unwrap().as_ref() {
             f();
         }
-        self.entries.lock().unwrap().get(session).cloned().unwrap_or_else(|| Ok(Vec::new()))
+        let read = self.entries.lock().unwrap().get(session).cloned().unwrap_or_else(|| Ok(Vec::new()));
+        // Taken before it runs, so a hook that changes the entries does not wait on itself.
+        let after = self.after_read.lock().unwrap().take();
+        if let Some(f) = after {
+            f();
+        }
+        read
     }
     fn run(&self) -> String {
         "1700000000000-42".into()
@@ -191,6 +199,9 @@ pub(crate) struct FakeReply {
     pub alive: AtomicBool,
     /// A page attached to the road.
     pub page: AtomicBool,
+    /// When not 0, the number of looks at `page` after which a page attaches (the last of them still answers none): one
+    /// attaching between the shell's last check and its send.
+    pub page_after_looks: std::sync::atomic::AtomicUsize,
     tx: Mutex<mpsc::Sender<Value>>,
 }
 
@@ -202,13 +213,25 @@ impl Reply for FakeReply {
         self.alive.load(Ordering::SeqCst)
     }
     fn page_attached(&self) -> bool {
-        self.page.load(Ordering::SeqCst)
+        let attached = self.page.load(Ordering::SeqCst);
+        let looks = self.page_after_looks.load(Ordering::SeqCst);
+        if looks > 0 {
+            self.page_after_looks.store(looks - 1, Ordering::SeqCst);
+            if looks == 1 {
+                self.page.store(true, Ordering::SeqCst);
+            }
+        }
+        attached
+    }
+    fn send_unpaged(&self, message: &[u8]) -> bool {
+        // The road's lock is the test's one thread: the page read here is the one the send goes out under.
+        !self.page.load(Ordering::SeqCst) && self.send(message)
     }
 }
 
 pub(crate) fn reply() -> (Arc<FakeReply>, mpsc::Receiver<Value>) {
     let (tx, rx) = mpsc::channel();
-    (Arc::new(FakeReply { alive: AtomicBool::new(true), page: AtomicBool::new(false), tx: Mutex::new(tx) }), rx)
+    (Arc::new(FakeReply { alive: AtomicBool::new(true), page: AtomicBool::new(false), page_after_looks: std::sync::atomic::AtomicUsize::new(0), tx: Mutex::new(tx) }), rx)
 }
 
 /// The session id every test's channel has, unless it names another.

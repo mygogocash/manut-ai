@@ -30,6 +30,8 @@ interface Mac {
   listed?: boolean;
   forgotten?: boolean;
   cleared?: boolean;
+  /** The Mac listed only some of its chats (item 222b). */
+  partial?: boolean;
 }
 
 function viewOf(mac: Mac): MacView {
@@ -49,6 +51,7 @@ function viewOf(mac: Mac): MacView {
     machine: mac.name ? { status: { name: mac.name } } : null,
     projects: [],
     operation: { busy: false, note: null, confirm: null },
+    ...(mac.partial ? { partial: true } : {}),
   } as unknown as MacView;
 }
 
@@ -82,6 +85,24 @@ const hello = () => document.querySelector<HTMLElement>(".pf-hello-line");
 const cards = () => [...document.querySelectorAll<HTMLElement>("button.pf-card")];
 const titles = () => cards().map((card) => card.querySelector(".pf-card-title")?.textContent);
 const updated = (minutesAgo: number) => m.updated(whenText(s, new Date((SEC - minutesAgo * 60) * 1000).toISOString(), NOW));
+
+describe("a Mac that listed only some of its chats (CodeRabbit on #949)", () => {
+  it("is said on the Needs you page, which would otherwise show nothing with none waiting, and never as all clear", () => {
+    needs(machinesOf([{ chats: [row("a", "done", 5)], partial: true }]));
+    expect(screen.getByTestId("phone-note-partial").textContent).toBe(f["phone.chatsPartial"]);
+    expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
+  });
+
+  it("names the Mac when there are two, and says nothing of a whole list", () => {
+    needs(machinesOf([{ name: "Studio", chats: [], partial: true }, { name: "Laptop", chats: [] }]));
+    expect(screen.getAllByTestId("phone-note-partial").map((n) => n.textContent)).toEqual([`Studio: ${f["phone.chatsPartial"]}`]);
+  });
+
+  it("is not said while the Mac is away, where its own note says what is known", () => {
+    needs(machinesOf([{ link: "down", down: "lost", chats: [], partial: true }]));
+    expect(screen.queryByTestId("phone-note-partial")).toBeNull();
+  });
+});
 
 describe("Manut's page", () => {
   it("greets by the shop's clock: morning until noon, afternoon until six, evening after", () => {

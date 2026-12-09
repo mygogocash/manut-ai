@@ -325,12 +325,31 @@ export interface CloudChats {
   pending?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
 
+/** The one polite live region that says a paired Mac's list became partial, and that it became whole again (CodeRabbit on
+ *  #949): mounted once, outside the drawer and the sidebar, so it is heard in every layout, with the drawer shut too. It says
+ *  only a change, never what held when the app opened, which the drawer's line and the pages' note show. */
+export function ChatsPartialStatus({ partial, words }: { partial: boolean; words: FrameWords }) {
+  // The state before this render, kept in state so the change is said in the render that sees it (no effect to wait on).
+  const [before, setBefore] = useState(partial);
+  const [said, setSaid] = useState<"partial" | "whole" | null>(null);
+  if (before !== partial) {
+    setBefore(partial);
+    setSaid(partial ? "partial" : "whole");
+  }
+  return (
+    <p className="pf-sr" role="status" aria-live="polite" aria-atomic="true" data-testid="phone-chats-partial-status">
+      {said === "partial" ? words["phone.chatsPartial"] : said === "whole" ? words["phone.chatsWhole"] : ""}
+    </p>
+  );
+}
+
 export function Drawer({ m, words, chats, partial = false, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
   /** A paired Mac listed only some of its chats (item 222b, model.ts `listsPartial`): the drawer says the rest come back once
-   *  Manut AI is open on it, so an empty or short list is never read as all there is. */
+   *  Manut AI is open on it, so an empty or short list is never read as all there is. The change is said aloud once, by
+   *  `ChatsPartialStatus`, not here: the drawer and the sidebar are both mounted, and the shut drawer is hidden. */
   partial?: boolean;
   cloud?: CloudChats | null;
   page: Page | null;

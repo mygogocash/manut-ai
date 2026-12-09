@@ -661,6 +661,16 @@
 .pf-seeall {
   color: var(--mut);
 }
+/* Heard, not seen: the partial list's live region (Drawer.tsx `ChatsPartialStatus`). */
+.pf-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .pf-said {
   margin: 0;
   padding: 4px 12px;

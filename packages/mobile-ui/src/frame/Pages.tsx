@@ -65,8 +65,19 @@ export function MacNotes({ s, words, machines, multi, go }: { s: MobileStrings; 
         </Banner>,
       );
     }
+    const name = view.phase === "paired" && multi ? `${view.machine?.status.name ?? m.machine}: ` : "";
+    // A connected Mac that listed only some of its chats (item 222b): said on the page too, since on a phone the drawer's line
+    // is out of sight, and a Needs you page with none waiting would otherwise show nothing at all (CodeRabbit on #949). Not a
+    // live region: the change is said once, by the frame's `ChatsPartialStatus`.
+    if (view.phase === "paired" && view.link === "live" && view.listed && !view.forgotten && view.partial === true) {
+      notes.push(
+        <p key={`${id}-partial`} className="pf-status" data-testid="phone-note-partial">
+          {name}
+          {words["phone.chatsPartial"]}
+        </p>,
+      );
+    }
     if (view.phase !== "paired" || view.link === "live") continue;
-    const name = multi ? `${view.machine?.status.name ?? m.machine}: ` : "";
     if (view.forgotten) {
       notes.push(
         <Banner
