@@ -3418,11 +3418,13 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 }
                 // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
                 remote_relay::detach_page();
-                // Item 206h: the page that showed the code is going, so the pairing ends with it.
-                remote_pairing::end_now();
-                // Item 206g: so do the doors' streams, the tailnet's and the local network's. The page is counted first, so a
-                // door command the old page sent that is still waiting on Tailscale or a road change attaches nothing.
+                // Item 206g: the doors' streams go with the page, the tailnet's and the local network's. The page is counted
+                // first, so a door command the old page sent that is still waiting on Tailscale or a road change attaches
+                // nothing, and a pairing the old page asked for that is still reading the keychain does not open.
                 remote_door_link::page_loading();
+                // Item 206h: the page that showed the code is going, so the pairing ends with it. After the count, so a
+                // pairing either opened before this reads it, and is ended, or sees the new count, and never opens.
+                remote_pairing::end_now();
                 remote_door::detach_page();
                 local_door::detach_page();
             }

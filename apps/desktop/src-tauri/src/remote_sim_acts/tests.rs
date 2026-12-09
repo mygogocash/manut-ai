@@ -51,7 +51,10 @@ pub(crate) struct FakeTools {
     listing: Mutex<Option<Value>>,
     power_word: Mutex<Option<String>>,
     list_hold: Hold,
+    /// Held while the simulators module looks the device up, before the act is checked again and begun.
     power_hold: Hold,
+    /// Held while the act itself runs, once begun.
+    act_hold: Hold,
     /// The picture the device shows: a PNG's bytes and its size, or the module's word.
     pub(crate) picture: Mutex<Option<Result<(Vec<u8>, u32, u32), String>>>,
     picture_hold: Hold,
@@ -84,9 +87,12 @@ impl Tools for FakeTools {
         Ok(self.listing.lock().unwrap().clone().unwrap_or_else(|| listing(2)))
     }
 
-    fn power(&self, id: &str, action: Action) -> Result<(), String> {
-        self.asked.lock().unwrap().push(format!("{action:?} {id}"));
+    fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
+        // As the simulators module does: the device looked up first, then the act checked again just before it is begun.
         self.power_hold.pass();
+        still()?;
+        self.asked.lock().unwrap().push(format!("{action:?} {id}"));
+        self.act_hold.pass();
         match self.power_word.lock().unwrap().clone() {
             Some(word) => Err(word),
             None => Ok(()),
@@ -129,6 +135,8 @@ pub(crate) struct FakeEnv {
     pub(crate) gate: Mutex<Option<Gate>>,
     tools: Option<Arc<FakeTools>>,
     store_hold: Hold,
+    /// Held while a challenge's nonce is made, after the request was admitted.
+    nonce_hold: Hold,
     /// How many times main's page was woken to read the holds.
     pub(crate) woken: std::sync::atomic::AtomicUsize,
 }
@@ -149,6 +157,10 @@ impl Env for FakeEnv {
     }
     fn holds_changed(&self) {
         self.woken.fetch_add(1, Ordering::SeqCst);
+    }
+    fn nonce(&self) -> Option<[u8; 32]> {
+        self.nonce_hold.pass();
+        crate::remote_door::random32()
     }
 }
 
@@ -214,7 +226,7 @@ fn setup_for(id: &str, level: Level) -> Setup {
     gate.learn(&Doc { v: 1, host: None, devices: vec![device(id, level, &phone)] });
     gate.begin(rp());
     let tools = Arc::new(FakeTools::default());
-    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(Some(gate)), tools: Some(tools.clone()), store_hold: Hold::default(), woken: Default::default() });
+    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(Some(gate)), tools: Some(tools.clone()), store_hold: Hold::default(), nonce_hold: Hold::default(), woken: Default::default() });
     let acts = Acts::new(env.clone());
     Setup { env, tools, acts, phone }
 }
@@ -343,6 +355,25 @@ fn only_a_message_named_sim_is_claimed_and_everything_else_goes_to_the_page() {
     }
 }
 
+/// A name spelled with JSON escapes is the same name once decoded, so it meets the shell's checks and limits too and never
+/// reaches the page (CodeRabbit on #908).
+#[test]
+fn a_name_spelled_with_escapes_is_claimed_as_the_plain_one() {
+    // `%` stands for the backslash, so each case reads as the escape it holds: `%u0073` is the letter s.
+    let escape = |text: &str| text.replace('%', &char::from(92).to_string()).into_bytes();
+    for escaped in [
+        escape(r#"{"t":"%u0073im_list","id":1}"#),
+        escape(r#"{"t":"sim%u005fpower","id":1}"#),
+        escape(r#"{"t":"%u0076iew_close","id":1,"view":"sim-1"}"#),
+        escape(r#"{"t":"%u0076iew%u005fclose","id":1,"view":"%u0073im-1"}"#),
+    ] {
+        let plain: Value = serde_json::from_slice(&escaped).unwrap();
+        assert_eq!(claim(&escaped), claim(&serde_json::to_vec(&plain).unwrap()), "{}", String::from_utf8_lossy(&escaped));
+        assert!(claim(&escaped).is_some(), "{}", String::from_utf8_lossy(&escaped));
+    }
+    assert!(claim(&escape(r#"{"t":"%u006cist","id":1}"#)).is_none(), "an escaped name that is not the shell's still goes to the page");
+}
+
 // --- A listing -----------------------------------------------------------------------------------------------------------
 
 #[test]
@@ -384,6 +415,32 @@ fn listings_on_one_channel_share_the_one_on_its_way_and_say_busy_what_an_act_end
         assert_eq!(answer["simulators"]["devices"][1]["state"], "on");
     }
     assert_eq!(s.tools.asked().iter().filter(|a| *a == "list").count(), 1, "one listing ran for both");
+}
+
+/// A listing accepted while another is on its way is given that one's answer even when its own thread runs only after
+/// that one has ended, and one accepted after it ended looks afresh (CodeRabbit on #908).
+#[test]
+fn a_listing_is_bound_to_the_one_on_its_way_when_it_is_accepted() {
+    let s = setup(Level::Work);
+    in_grace(&s, 7);
+    let (release, began) = s.tools.list_hold.arm();
+    let (first, first_rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 1}), first).is_none());
+    began.recv_timeout(WAIT).unwrap();
+    // The second's thread is held at its first look at the session until the first has answered.
+    let (go, wait) = mpsc::channel::<()>();
+    let (second, second_rx) = reply();
+    *second.at_alive.lock().unwrap() = Some(Box::new(move || {
+        let _ = wait.recv_timeout(WAIT);
+    }));
+    assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 2}), second).is_none());
+    release.send(()).unwrap();
+    assert_eq!(first_rx.recv_timeout(WAIT).unwrap()["id"], 1);
+    go.send(()).unwrap();
+    assert_eq!(second_rx.recv_timeout(WAIT).unwrap()["id"], 2);
+    assert_eq!(s.tools.asked().iter().filter(|a| *a == "list").count(), 1, "the second was given the first's answer");
+    assert_eq!(ask(&s, json!({"t": "sim_list", "id": 3}))["id"], 3);
+    assert_eq!(s.tools.asked().iter().filter(|a| *a == "list").count(), 2, "one accepted after it ended looks afresh");
 }
 
 // --- Refusals ------------------------------------------------------------------------------------------------------------
@@ -432,7 +489,7 @@ fn with_the_switch_off_nothing_is_offered() {
 #[test]
 fn with_no_simulators_in_the_shell_nothing_is_offered() {
     let s = setup(Level::Work);
-    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(s.env.gate.lock().unwrap().take()), tools: None, store_hold: Hold::default(), woken: Default::default() });
+    let env = Arc::new(FakeEnv { on: AtomicBool::new(true), gate: Mutex::new(s.env.gate.lock().unwrap().take()), tools: None, store_hold: Hold::default(), nonce_hold: Hold::default(), woken: Default::default() });
     let acts = Acts::new(env);
     let (r, rx) = reply();
     assert!(acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 1}), r).is_none());
@@ -614,6 +671,22 @@ fn the_switch_turned_off_while_the_passkey_is_stored_stops_the_act() {
     assert!(s.tools.asked().is_empty());
 }
 
+/// The phone narrowed to Answer after it was admitted and before its challenge was issued: it is told `level`, and no
+/// challenge is made for it (CodeRabbit on #908). An unchanged Work grant is still challenged.
+#[test]
+fn a_phone_narrowed_before_its_challenge_is_issued_is_told_level() {
+    let s = setup(Level::Work);
+    assert_eq!(ask(&s, power(1, PIXEL, "boot"))["t"], "challenge", "an unchanged grant is challenged");
+    let (release, began) = s.env.nonce_hold.arm();
+    let (r, rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &power(2, PIXEL, "boot"), r).is_none());
+    began.recv_timeout(WAIT).unwrap();
+    s.env.gate.lock().unwrap().as_mut().unwrap().learn(&Doc { v: 1, host: None, devices: vec![device(PHONE, Level::Answer, &s.phone)] });
+    release.send(()).unwrap();
+    assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "level");
+    assert!(s.tools.asked().is_empty());
+}
+
 /// The phone narrowed below Work while the passkey was stored: the act is not begun.
 #[test]
 fn a_phone_narrowed_while_the_passkey_is_stored_is_refused_before_the_act() {
@@ -638,7 +711,7 @@ fn an_act_that_ends_after_its_session_closed_is_answered_to_nobody_and_renews_no
     let s = setup(Level::Work);
     in_grace(&s, 7);
     // Let the grace lapse in the gate's eyes by ending the channel's grace, as a close does, while the act runs.
-    let (release, began) = s.tools.power_hold.arm();
+    let (release, began) = s.tools.act_hold.arm();
     let (r, rx) = reply();
     assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r.clone()).is_none());
     began.recv_timeout(WAIT).unwrap();
@@ -655,7 +728,7 @@ fn an_act_that_ends_after_its_session_closed_is_answered_to_nobody_and_renews_no
 fn a_phone_narrowed_while_its_act_ran_is_told_and_renews_nothing() {
     let s = setup(Level::Work);
     in_grace(&s, 7);
-    let (release, began) = s.tools.power_hold.arm();
+    let (release, began) = s.tools.act_hold.arm();
     let (r, rx) = reply();
     assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r).is_none());
     began.recv_timeout(WAIT).unwrap();
@@ -663,6 +736,22 @@ fn a_phone_narrowed_while_its_act_ran_is_told_and_renews_nothing() {
     release.send(()).unwrap();
     assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "level");
     assert!(!s.env.gate.lock().unwrap().as_ref().unwrap().in_grace(PHONE, "7", Instant::now()));
+}
+
+/// The phone narrowed while the simulators module looked the device up, before the act began: the act is never begun,
+/// and the phone is told why (CodeRabbit on #908). An unchanged grant goes on to the act, which the tests above show.
+#[test]
+fn a_phone_narrowed_while_the_device_is_looked_up_is_refused_before_the_act() {
+    let s = setup(Level::Work);
+    in_grace(&s, 7);
+    let (release, began) = s.tools.power_hold.arm();
+    let (r, rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r).is_none());
+    began.recv_timeout(WAIT).unwrap();
+    s.env.gate.lock().unwrap().as_mut().unwrap().learn(&Doc { v: 1, host: None, devices: vec![device(PHONE, Level::Answer, &s.phone)] });
+    release.send(()).unwrap();
+    assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "level");
+    assert!(s.tools.asked().is_empty(), "nothing was started");
 }
 
 // --- Limits --------------------------------------------------------------------------------------------------------------

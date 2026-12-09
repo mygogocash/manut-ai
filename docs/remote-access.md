@@ -881,8 +881,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     table `remote_streams.rs`), checks the commit, the proof and the four digits the person types, makes the grant (the
     phone's id, its door token and K), asks for the passkey and checks its registration, and writes the phone to the
     keychain with K. `pairing.ts`'s rules are ported step for step and each refusal is tested in Rust: one code at a time,
-    two minutes for the code, spent at the first commit; the digits taken once, in the code step only, compared without
-    an early exit; two minutes for the passkey from the digits on; Terminal or Manage without Work refused; a passkey another
+    two minutes for the code, counted from when the keychain read is back (as the page's countdown is), spent at the
+    first commit; the digits taken once, in the code step only, compared without
+    an early exit; two minutes for the passkey from the digits on, checked at its last frame as well as by the clock; Terminal or Manage without Work refused; a passkey another
     phone holds (`taken`) or an eighth phone (`full`) refused; a vector written from the package holds both sides to
     the same bytes. The phone's side is unchanged.
   - What the page sees, road by road, now the same on all three: the link the QR code shows and when it expires, the door's
@@ -896,7 +897,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     the step before (the second from when the keychain write is back). A No, a late word, a cancel or the switch going
     off while the keychain wrote forgets the phone again and tells it `refused`. A yes is told to the phone first, and the
     page hears `paired` only once the road took it; a phone whose stream ended meanwhile, or a road that refused it, is
-    forgotten and the page hears `failed`. Main's page beginning to load another ends the open pairing.
+    forgotten and the page hears `failed`. Main's page beginning to load another ends the open pairing, and a start the
+    old page asked for that is still reading the keychain does not open one; the page waits for its own last Cancel to
+    reach the shell before it asks for a new code.
   - Pending until the last word (item 206k). `remote_pairing_keep` writes the new phone to a keychain item of its own
     (account `remote-pending`, at most one phone), never to the paired phones' document, so the shell's gate, its
     sessions and the page's read (`remote_keys_read`) leave it out: every request from it is refused as an unknown device.
@@ -918,13 +921,16 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 - **The simulator acts in the core** (item 206i, `src-tauri/src/remote_sim_acts.rs`). In the desktop app a paired phone's
   `sim_list` and `sim_power` are answered in the shell, not the page:
   - The stream table hands every message named `sim_...` on an open phone session to the shell's acts instead of to the
-    page, on all three roads. The page is told nothing of it. `sim_erase` is refused there by name (`stays_on_mac`), and
+    page, on all three roads, the name read after its JSON is decoded, so a name spelled with a backslash-u escape is the
+    shell's too. The page is told nothing of it. `sim_erase` is refused there by name (`stays_on_mac`), and
     any other `sim_` name is `unknown_request`.
   - Each request is decided from what the shell holds: the gate's table and the level in the phone's keychain record
     (`level` below Work, `unknown_device` for a phone the record does not keep or before the shell has read the record).
     The switch is read when the request is taken, after every wait and right before the act (`not_offered` while off),
-    and so are the phone's level and its session: a session the stream no longer holds is answered nothing and has
-    nothing done for it.
+    and so are the phone's level and its session. "Right before the act" is inside the simulators module, once the device
+    is listed and, for an Android Shut down, its console found, and a challenge is issued only after the level is read
+    again under the gate's lock. A session the stream no longer holds is answered nothing and has nothing started for it,
+    though an act already running when it closed is not cancelled.
   - `sim_power` asks for the passkey as the page did: once in Work's 15 minutes on that channel, kept on the shell's
     clock. The shell issues the challenge, bound to exactly the simulator, the action and the channel, checks the phone's
     answer against its record and stores its counter, and only then acts. Inside the grace, or after a checked answer,
