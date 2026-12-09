@@ -50,6 +50,12 @@ export function nameError(name: string): string | null {
 /** A failure whose outcome is unknown: the request may have gone out and its answer was lost. */
 const unknownOutcome = (e: unknown): boolean => (e as { code?: unknown } | null)?.code === "unavailable";
 
+/** A refusal that says the list is out of date: the item was renamed or deleted by someone else since it was read. */
+const staleList = (e: unknown): boolean => {
+  const code = (e as { code?: unknown } | null)?.code;
+  return code === "made_changed" || code === "not_found";
+};
+
 export class MadeChanges {
   private gen = 0;
   private intent: RemovalIntent | null = null;
@@ -106,7 +112,7 @@ export class MadeChanges {
     } catch (e) {
       if (gen !== this.gen) return;
       // The form stays as it was, with the person's words, so they can try again; a lost answer is read again, not guessed.
-      if (unknownOutcome(e)) this.deps.reload();
+      if (unknownOutcome(e) || staleList(e)) this.deps.reload();
       this.set({ ...s, busy: false, error: unknownOutcome(e) ? t("made.err.unconfirmed") : errText(e, "rt.change.refused") });
     }
   }
@@ -154,7 +160,7 @@ export class MadeChanges {
       if (gen !== this.gen || this.intent !== intent) return;
       // A failure that may have deleted it (the answer was lost) is read again; the ask stays, so Delete can be pressed again, and
       // the same approval is used for it.
-      if (unknownOutcome(e) || intent.consumed) this.deps.reload();
+      if (unknownOutcome(e) || intent.consumed || staleList(e)) this.deps.reload();
       // Opening the ask failed: nothing was asked, so the ask closes and a new press opens a new one.
       if (intent.failedToOpen) {
         this.intent = null;

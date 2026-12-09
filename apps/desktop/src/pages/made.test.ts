@@ -188,4 +188,28 @@ describe("a change made in the list (item 237q2)", () => {
     expect(l.state).toMatchObject({ kind: "ready", items: [{ id: "i1", title: "Lunch" }] });
     expect((l.state as Extract<MadeState, { kind: "ready" }>).items).toHaveLength(1);
   });
+
+  it("reads the list again when a deletion empties the loaded page while older items are still to read", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const first = l.reload();
+    d.calls[0].resolve(answer([item(1)], "i1"));
+    await first;
+    l.removed("ws-a", "i1");
+    expect(d.calls).toHaveLength(2);
+    expect(d.calls[1].after).toBeNull();
+    d.calls[1].resolve(answer([item(2)]));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(l.state).toMatchObject({ kind: "ready", items: [{ id: "i2" }], next: null });
+  });
+
+  it("does not read again when the emptied list has nothing older", async () => {
+    const calls: unknown[] = [];
+    const l = new MadeLoader(async (after) => { calls.push(after); return answer([item(1)]); }, () => {});
+    await l.reload();
+    l.removed("ws-a", "i1");
+    expect(calls).toHaveLength(1);
+    expect(l.state).toMatchObject({ kind: "ready", items: [], next: null });
+  });
 });

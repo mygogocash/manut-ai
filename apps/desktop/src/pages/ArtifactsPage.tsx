@@ -35,7 +35,7 @@ import { copyText, sharePlanOf, type MadeItem } from "../runtime/made";
 import { shareRefusal } from "../runtime/artifacts";
 import { MadeLoader, type MadeChip, type MadeState } from "./made";
 import { focusIfLost } from "../lib/focusLost";
-import { madeFocusFallback, MadeView } from "./MadeList";
+import { madeFocusAfterDelete, madeFocusFallback, MadeView } from "./MadeList";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
@@ -411,7 +411,7 @@ export function ArtifactsPage() {
       loader.current?.removed(shop, id);
       // The canvas goes with the deleted item, so focus goes to the list's row that takes focus, never lost to the page.
       setOpenItem((open) => (open === id ? null : open));
-      requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="made-item"][tabindex="0"]')?.focus());
+      requestAnimationFrame(() => madeFocusAfterDelete()?.focus());
     },
     reload: () => void loader.current?.reload(),
     onChange: (state, note) => setChange({ state, note }),
