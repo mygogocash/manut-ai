@@ -59,7 +59,11 @@ export class PracticePowers {
     const out: Kept = { ...kept, [shop]: { ...kept[shop], [member]: next.choices } };
     try {
       if (!this.store) throw new Error("no store");
-      this.store.setItem(PRACTICE_POWERS_KEY, JSON.stringify(out));
+      const text = JSON.stringify(out);
+      // A record `readKept` would refuse is never written: it would read back as nothing set to Never and quietly drop every
+      // power already kept (CodeRabbit on #852). The old record stays.
+      if (text.length > MAX_POWERS_RECORD) throw new Error("too long");
+      this.store.setItem(PRACTICE_POWERS_KEY, text);
     } catch {
       throw new PowersNotSaved();
     }

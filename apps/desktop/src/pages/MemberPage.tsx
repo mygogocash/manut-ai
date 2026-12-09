@@ -123,19 +123,23 @@ export function MemberPageView({ member, powers, jobs, nowMs, onBack, onMessage,
 
 /** The page for one member of the workspace shown. Its jobs are read for this workspace and member alone: a switch of workspace or a
  *  later read leaves an answer that lands late unused (`readMemberJobs`), and leaving the page drops the one on its way. */
-export function MemberPage({ shop, row, onBack, onMessage }: { shop: string | null; row: MemberPageProps["member"]; onBack: () => void; onMessage: () => void }) {
+export function MemberPage({ shop, switching, row, onBack, onMessage }: { shop: string | null; switching: boolean; row: MemberPageProps["member"]; onBack: () => void; onMessage: () => void }) {
   const key = `${shop ?? ""}\u0000${row.name}`;
   const [done, setDone] = useState<{ key: string; jobs: Load<JobRow[]> } | null>(null);
   const [reads, setReads] = useState(0);
   const turn = useRef(0);
   useEffect(() => {
     const mine = ++turn.current;
+    // no read while a switch of workspace is unresolved: it would be filed under the old workspace's key (CodeRabbit on #849); the
+    // effect runs again, and reads, once the switch is confirmed
+    if (switching) return;
     void readMemberJobs({
       shop,
       member: row.name,
       ask: () => getStore().actions.missionJobs(),
       shown: () => getStore().getState().shops.current,
       latest: () => turn.current === mine,
+      switching: () => getStore().getState().shops.switching !== null,
     }).then((r) => {
       if (r) setDone({ key, jobs: r });
     });
@@ -143,9 +147,9 @@ export function MemberPage({ shop, row, onBack, onMessage }: { shop: string | nu
       // unmount or another member: the read on its way is no longer wanted
       turn.current += 1;
     };
-  }, [key, reads, shop, row.name]);
+  }, [key, reads, shop, row.name, switching]);
   // what was read for another workspace or member is never shown for this one
-  const jobs = done?.key === key ? done.jobs : LOADING;
+  const jobs = !switching && done?.key === key ? done.jobs : LOADING;
   return (
     <MemberPageView
       member={row}
