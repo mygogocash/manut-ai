@@ -808,11 +808,13 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     since item 206g (the next entry).
   - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept in the shell
     and said again at every `ready`. The page may ask the relay to carry only the Mac's own messages, each checked for
-    its shape and at most 16 KiB; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
+    its shape (the webhook and push messages in the relay's own, since a message the relay cannot read closes the whole
+    socket) and at most 16 KiB; the dial tries up to 8 resolved addresses within its 10 seconds; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
     every stream the relay opens.
   - Main's page beginning to load another lets go of the socket's event channel (`detach_page`), and what arrives meanwhile
     waits, at most 512 events and 8 MiB. Past either, a phone's message is dropped and its stream ended, so the phone
-    redials rather than wait for an answer that cannot come; a relay message is dropped (a webhook delivery is handed
+    redials rather than wait for an answer that cannot come, and a stream that ends gives back what waited for its session;
+    a relay message is dropped (a webhook delivery is handed
     again after the next `ready` until it is taken; a hook's answer is not, and the card's wait times out). The page that
     starts next attaches and is handed the sessions still open and what waited, so the phone's session goes on with no
     new handshake. The relay's `ready` (its webhook addresses and those it could not read) is never queued: the shell keeps
