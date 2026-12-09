@@ -470,9 +470,14 @@
 .kitp .lane-rowed .lane-diff,
 .kitp .lane-rowed .lane-checks,
 .kitp .lane-rowed .lane-moved,
+.kitp .lane-rowed .lane-skip,
 .kitp .lane-rowed .lane-time {
   flex: none;
   white-space: nowrap;
+}
+/* the mark keeps the header's look (sessions.css .ss-head-skip); in the row it sits after the title with the row's own gap */
+.kitp .lane-rowed .lane-skip {
+  margin-left: 0;
 }
 .kitp .lane-rowed .lane-diff {
   font-size: var(--fs-12);

@@ -110,3 +110,55 @@ describe("the row's menu entries", () => {
     expect(laneMenuEntries({ moved: false, offer: false, mergeable: false, removable: false })).toEqual([]);
   });
 });
+
+// Item 355b: the mark of a mode that skips every ask, the header's own (words, class and tooltip), drawn from `skipsEveryAsk`.
+describe("the bypass mark on a row", () => {
+  const withMode = (agent: string, mode: string | undefined, rec: Partial<LaneRowInput["rec"]> = {}) =>
+    laneRowOf(input({ rec: { ...input().rec, agent, ...rec }, live: { branch: "kit/promptpay-qr", ...(mode !== undefined ? { mode } : {}) } }));
+  const marked = (r: LaneRow) => draw(r).includes('data-testid="lane-skip-mark"');
+
+  it.each([
+    ["claude", "bypassPermissions", "Bypass", true],
+    ["codex", "full-access", "Full access", true],
+    ["claude", "default", "", false],
+    ["claude", "plan", "", false],
+    ["claude", "acceptEdits", "", false],
+    ["claude", "auto", "", false],
+    ["codex", "read-only", "", false],
+    ["codex", "ask", "", false],
+    ["codex", "auto", "", false],
+    // one agent's skipping mode is not the other's
+    ["codex", "bypassPermissions", "", false],
+    ["claude", "full-access", "", false],
+    // a mode manut does not offer (the agent's own) is not a guess
+    ["claude", "", "", false],
+  ])("%s in %s: marked is %s", (agent, mode, words, on) => {
+    const html = draw(withMode(agent, mode));
+    expect(html.includes('data-testid="lane-skip-mark"')).toBe(on);
+    if (on) {
+      expect(html).toContain(`data-mode="${mode}"`);
+      expect(html).toMatch(new RegExp(`class="ss-head-skip lane-skip"[^>]*>${words}<`));
+    }
+  });
+
+  it("shows no mark for a lane whose mode is unknown, and none once its agent no longer runs", () => {
+    expect(marked(withMode("claude", undefined))).toBe(false);
+    expect(marked(withMode("claude", "bypassPermissions", { status: "exited" }))).toBe(false);
+  });
+
+  it("reads the mode the agent reported before the one the lane started with", () => {
+    expect(marked(withMode("claude", "default", { mode: "bypassPermissions" }))).toBe(false);
+    expect(marked(withMode("claude", "bypassPermissions", { mode: "default" }))).toBe(true);
+    expect(marked(withMode("claude", undefined, { mode: "bypassPermissions" }))).toBe(true);
+  });
+
+  it("follows the mode as it changes while the row shows, on and off", () => {
+    const states = ["default", "bypassPermissions", "default", "bypassPermissions"].map((m) => marked(withMode("claude", m)));
+    expect(states).toEqual([false, true, false, true]);
+  });
+
+  it("changes nothing else about the row: its menu and its open button are the same with and without the mark", () => {
+    const strip = (h: string) => h.replace(/<span class="ss-head-skip[^>]*>[^<]*<\/span>/, "");
+    expect(strip(draw(withMode("claude", "bypassPermissions")))).toBe(draw(withMode("claude", "default")).replace(/data-mode="[^"]*"/, ""));
+  });
+});
