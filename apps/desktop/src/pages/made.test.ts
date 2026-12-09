@@ -86,6 +86,20 @@ describe("the next page", () => {
     expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i9", "i1", "i2"]);
   });
 
+  it("tells the page each time the list starts again, a stamp mismatch included, so a Copy under way is dropped (CodeRabbit on #915)", async () => {
+    const d = deferred();
+    let restarts = 0;
+    const l = new MadeLoader(d.read, () => {}, () => { restarts += 1; });
+    const first = l.reload();
+    expect(restarts).toBe(1);
+    d.calls[0].resolve({ ...answer([item(1), item(2)], "i2"), stamp: "3-aaa" });
+    await first;
+    const more = l.more();
+    d.calls[1].resolve({ ...answer([item(3)]), stamp: "3-bbb" });
+    await more;
+    expect(restarts).toBe(2);
+  });
+
   it("holds at most MADE_HELD_MAX items, then asks for no more and says so", async () => {
     const pages = Math.ceil((MADE_HELD_MAX + 1) / MADE_PAGE);
     const all = Array.from({ length: pages * MADE_PAGE }, (_, i) => item(i));

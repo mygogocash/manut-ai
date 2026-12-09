@@ -170,6 +170,18 @@ describe("the allowance offer card", () => {
     expect(document.activeElement).toBe(host.querySelector('[data-routine="night-b"] [data-testid="upd-offer-allow"]'));
   });
 
+  it("with two cards, Allow on one that finds both closed leaves the focus on the page and not on the other card that goes too (CodeRabbit on #915)", async () => {
+    h.routineList = list("ws-a", [row({ id: "night-a", name: "First" }), row({ id: "night-b", name: "Second" })]);
+    await open();
+    expect(cards()).toEqual(["night-a", "night-b"]);
+    h.routineList = list("ws-a", [row({ id: "night-a", allowanceOffer: false }), row({ id: "night-b", allowanceOffer: false })]);
+    const first = host.querySelector<HTMLElement>('[data-routine="night-a"] [data-testid="upd-offer-allow"]')!;
+    first.focus();
+    await click(first);
+    expect(cards()).toEqual([]);
+    expect(document.activeElement).toBe(q("updates"));
+  });
+
   it("when Allow finds the offer closed, the focus is not left on the removed card", async () => {
     await open();
     h.routineList = list("ws-a", [row({ allowanceOffer: false })]);

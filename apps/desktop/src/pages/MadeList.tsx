@@ -404,6 +404,17 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
     }
     hadOrphan.current = orphan !== null;
   }, [orphan]);
+  // A list that starts again from the newest (a Show more that met another collection) swaps the canvas and every row for the reading
+  // skeleton, and the control that had focus goes with them: focus goes to the section, which stays, and the new list is read from there
+  // (CodeRabbit on #915).
+  const wasReady = useRef(s.kind === "ready");
+  useEffect(() => {
+    if (wasReady.current && s.kind !== "ready") {
+      const at = document.activeElement;
+      if (!at || at === document.body) section.current?.focus();
+    }
+    wasReady.current = s.kind === "ready";
+  }, [s.kind]);
   return (
     <section ref={section} className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind} tabIndex={-1}>
       <div className="band" id="made-h">{t("made.title")}</div>

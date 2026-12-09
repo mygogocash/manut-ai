@@ -15,7 +15,8 @@ import type { MadeState } from "./made";
 
 const NOW = Date.UTC(2026, 11, 9, 5);
 const POST: MadeItem = { id: "p1", kind: "post", title: "Spring teaser", who: "pim", at: NOW / 1000 - 60, status: "draft", body: { format: "text", text: "Spring is here." }, chat: { bot: "pim", job: "j1" } };
-const ready: MadeState = { kind: "ready", shop: "ws-a", items: [POST], next: null, missing: [], older: false, more: "idle", capped: false };
+const READY: MadeState = { kind: "ready", shop: "ws-a", items: [POST], next: null, missing: [], older: false, more: "idle", capped: false };
+let ready: MadeState = { ...READY };
 const noop = () => {};
 
 let host: HTMLDivElement;
@@ -47,6 +48,19 @@ describe("focus in the list when a change has no row", () => {
     await draw({ kind: "idle" });
     expect(byId("made-orphan")).toBeNull();
     expect(document.activeElement).toBe(byId("made"));
+  });
+
+  it("leaves focus on the section when a changed stamp restarts the list and its rows and canvas go (CodeRabbit on #915)", async () => {
+    const change: ChangeState = { kind: "idle" };
+    await draw(change);
+    const row = host.querySelector<HTMLElement>("button");
+    row!.focus();
+    expect(document.activeElement).toBe(row);
+    ready = { kind: "reading" };
+    await draw(change);
+    expect(byId("made")!.getAttribute("data-state")).toBe("reading");
+    expect(document.activeElement).toBe(byId("made"));
+    ready = { ...READY };
   });
 
   it("gives the field its focus back when a name is refused before any request, so typing edits it", async () => {

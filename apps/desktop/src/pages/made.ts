@@ -43,6 +43,9 @@ export class MadeLoader {
   constructor(
     private readonly read: (after: string | null) => Promise<Answer>,
     private readonly onState: (s: MadeState) => void,
+    /** Called each time the list starts again from nothing, whoever asked (the page, or a Show more that met another collection), so
+     *  what the page holds about the list as it was (a Copy under way, its feedback) can be dropped with it. */
+    private readonly onRestart: () => void = () => {},
   ) {}
 
   private set(s: MadeState): void {
@@ -53,6 +56,7 @@ export class MadeLoader {
   /** Reads the newest page again from nothing, dropping any read still on its way. */
   async reload(): Promise<void> {
     const gen = ++this.gen;
+    this.onRestart();
     this.set({ kind: "reading" });
     try {
       const r = await this.read(null);
