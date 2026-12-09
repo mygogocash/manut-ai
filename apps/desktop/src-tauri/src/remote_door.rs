@@ -61,7 +61,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex};
 
 use crate::lock::LockOrRecover;
@@ -1104,13 +1104,25 @@ fn nothing_listens_within(addr: SocketAddr, wait: Duration) -> bool {
 struct Road {
     door: Mutex<Option<Door>>,
     exiting: AtomicBool,
+    /// One more at each turn off, under the door's lock. A turn on counts it when its command starts and binds nothing once
+    /// it has moved: the command asks Tailscale first, and an off that finished meanwhile must not be followed by a door
+    /// that nothing will turn off (the page drops the late answer).
+    turn: AtomicU64,
 }
 
 impl Road {
-    fn on_with(&self, exe: Option<&std::path::Path>, port: u16, limit: Duration, bind: impl FnOnce() -> Result<Door, String>) -> Result<(), String> {
+    /// The turn a command starting now counts (`turn`).
+    fn turn(&self) -> u64 {
+        self.turn.load(Ordering::SeqCst)
+    }
+
+    fn on_with(&self, turn: u64, exe: Option<&std::path::Path>, port: u16, limit: Duration, bind: impl FnOnce() -> Result<Door, String>) -> Result<(), String> {
         let mut slot = self.door.lock_or_recover();
         if self.exiting.load(Ordering::SeqCst) {
             return Err("Manut AI is quitting".into());
+        }
+        if self.turn() != turn {
+            return Err(crate::remote_channel::word::CLOSED.into());
         }
         // A crash can leave --bg pointing here. Remove it even if binding will fail, before any new hello can arrive.
         crate::tailscale_serve::serve_off_with(exe, port, limit)?;
@@ -1128,17 +1140,23 @@ impl Road {
 
     /// Attaches `page` to the running door when it serves `host_id` from `origin`: the door a reload of the page left. None
     /// with no such door, or while quitting.
-    fn attach(&self, host_id: &str, origin: &str, page: crate::remote_streams::Sink) -> Option<crate::remote_streams::Snapshot> {
+    /// `page` is the page the command came from (`remote_door_link::page_now`): a page that has gone since attaches nothing.
+    /// `serve` makes sure Tailscale still serves the door's port, under the door's lock and before anything is handed over:
+    /// the entry can be removed while the listener stays (`tailscale serve reset`, another app), and a page told the road is
+    /// on would show phones an address that leads nowhere. Its refusal is the answer, and the door and its sessions stay.
+    fn attach(&self, host_id: &str, origin: &str, page: u64, serve: impl FnOnce() -> Result<(), String>, sink: crate::remote_streams::Sink) -> Result<Option<crate::remote_streams::Snapshot>, String> {
         let slot = self.door.lock_or_recover();
         if self.exiting.load(Ordering::SeqCst) {
-            return None;
+            return Ok(None);
         }
-        let door = slot.as_ref().filter(|d| d.serves(host_id, origin))?;
-        Some(door.hub()?.attach(page))
+        let Some(hub) = slot.as_ref().filter(|d| d.serves(host_id, origin)).and_then(|d| d.hub()) else { return Ok(None) };
+        serve()?;
+        Ok(hub.attach_from(page, sink))
     }
 
     fn off_with(&self, off: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
         let mut slot = self.door.lock_or_recover();
+        self.turn.fetch_add(1, Ordering::SeqCst);
         let served = off();
         slot.take();
         served
@@ -1236,6 +1254,10 @@ pub fn end_sessions() {
 /// every phone on it goes on.
 #[tauri::command]
 pub async fn tailscale_door_on(webview: tauri::Webview, host_id: String, origin: String, on_event: tauri::ipc::Channel<Value>) -> Result<DoorOn, String> {
+    // The page this came from and the road's turn, counted before anything waits: a reload while Tailscale is asked makes
+    // the page another's, and a turn off meanwhile means nothing is bound.
+    let page = crate::remote_door_link::page_now();
+    let turn = ROAD.turn();
     door_allowed(&webview)?;
     tauri::async_runtime::spawn_blocking(move || {
         let crate::tailscale::Tailscale::Ready { name } = crate::tailscale::read() else {
@@ -1246,13 +1268,19 @@ pub async fn tailscale_door_on(webview: tauri::Webview, host_id: String, origin:
             return Err(crate::remote_channel::word::OFF.into());
         }
         let port = crate::tailscale_serve::DOOR_PORT;
-        if let Some(attached) = ROAD.attach(&host_id, &origin, crate::remote_door_link::page_sink(on_event.clone())) {
+        let exe = crate::tailscale_serve::cli();
+        let serve = || crate::tailscale_serve::serve_on_with(exe.as_deref(), port, crate::tailscale::LIMIT);
+        if let Some(attached) = ROAD.attach(&host_id, &origin, page, serve, crate::remote_door_link::page_sink(on_event.clone(), page))? {
             return Ok(DoorOn { name, port, attached: attached.into() });
         }
-        let exe = crate::tailscale_serve::cli();
         let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
-        let attached = hub.attach(crate::remote_door_link::page_sink(on_event));
-        ROAD.on_with(exe.as_deref(), port, crate::tailscale::LIMIT, || {
+        // A page that has gone since makes no door either: the page that replaced it asks for its own.
+        let attached = hub.attach_from(page, crate::remote_door_link::page_sink(on_event, page)).ok_or(crate::remote_channel::word::CLOSED)?;
+        ROAD.on_with(turn, exe.as_deref(), port, crate::tailscale::LIMIT, || {
+            // Read again under the door's lock: a switch turned off while Tailscale was asked binds nothing.
+            if !crate::remote_keys::gate().is_on() {
+                return Err(crate::remote_channel::word::OFF.into());
+            }
             Ok(Door::start(SocketAddr::from(([127, 0, 0, 1], port)), &host_id, &origin, hub.clone())?.with_hub(hub.clone()))
         })?;
         Ok(DoorOn { name, port, attached: attached.into() })
@@ -1327,15 +1355,16 @@ mod tests {
     fn a_page_that_reloaded_attaches_to_the_running_door_only_for_its_host_and_origin() {
         let road = Road::default();
         let sink = || -> crate::remote_streams::Sink { Box::new(|_| true) };
-        assert!(road.attach(HOST, ORIGIN, sink()).is_none(), "no door yet");
+        let page = crate::remote_door_link::page_now();
+        assert!(road.attach(HOST, ORIGIN, page, || Ok(()), sink()).unwrap().is_none(), "no door yet");
         let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
         *road.door.lock().unwrap() = Some(Door::start(SocketAddr::from(([127, 0, 0, 1], 0)), HOST, ORIGIN, hub.clone()).unwrap().with_hub(hub));
-        assert!(road.attach(HOST, "https://manut.xyz", sink()).is_none(), "another origin");
-        assert!(road.attach(&"B".repeat(43), ORIGIN, sink()).is_none(), "another host");
-        assert!(road.attach(HOST, ORIGIN, sink()).is_some());
-        assert!(road.attach(HOST, &format!("{ORIGIN}/"), sink()).is_some(), "the origin in its one spelling");
+        assert!(road.attach(HOST, "https://manut.xyz", page, || Ok(()), sink()).unwrap().is_none(), "another origin");
+        assert!(road.attach(&"B".repeat(43), ORIGIN, page, || Ok(()), sink()).unwrap().is_none(), "another host");
+        assert!(road.attach(HOST, ORIGIN, page, || Ok(()), sink()).unwrap().is_some());
+        assert!(road.attach(HOST, &format!("{ORIGIN}/"), page, || Ok(()), sink()).unwrap().is_some(), "the origin in its one spelling");
         road.exiting.store(true, Ordering::SeqCst);
-        assert!(road.attach(HOST, ORIGIN, sink()).is_none(), "not while quitting");
+        assert!(road.attach(HOST, ORIGIN, page, || Ok(()), sink()).unwrap().is_none(), "not while quitting");
     }
 
     fn door(heard: &Arc<Heard>, wait: Duration) -> Door {
@@ -2341,16 +2370,64 @@ mod tests {
         let dir = stub("launch-order", &ours(port), &ours(port), &json!({}));
         let exe = dir.join("tailscale");
         let road = Road::default();
-        road.on_with(Some(&exe), port, Duration::from_secs(1), || {
+        road.on_with(road.turn(), Some(&exe), port, Duration::from_secs(1), || {
             assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
             start_when_free(addr)
         }).unwrap();
         assert!(TcpListener::bind(addr).is_err(), "the served port stays held by our listener");
         assert_eq!(&calls(&dir)[3..], [STATUS.to_string(), format!("[serve][--bg][--yes][--https={port}][http://127.0.0.1:{port}]"), STATUS.to_string()]);
-        road.on_with(Some(&exe), port, Duration::from_secs(1), || start_when_free(addr))
+        road.on_with(road.turn(), Some(&exe), port, Duration::from_secs(1), || start_when_free(addr))
             .expect("a replaced listener releases its port before the next bind");
         road.off_with(|| crate::tailscale_serve::serve_off_with(Some(&exe), port, Duration::from_secs(1))).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A door a reload left running is reused only while Tailscale still serves it: an entry removed meanwhile is served
+    /// again before the page is handed anything, and a port someone else now serves is refused, the door and what waited
+    /// for the page staying as they were.
+    #[cfg(unix)]
+    #[test]
+    fn a_reused_door_is_served_again_when_its_entry_went_and_refused_when_another_holds_the_port() {
+        use crate::tailscale_serve::tests::{calls, ours, stub, STATUS};
+        let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
+        let door = Door::start(SocketAddr::from(([127, 0, 0, 1], 0)), HOST, ORIGIN, hub.clone()).unwrap().with_hub(hub);
+        let port = door.addr().port();
+        let road = Road::default();
+        *road.door.lock().unwrap() = Some(door);
+        let sink = || -> crate::remote_streams::Sink { Box::new(|_| true) };
+        let page = crate::remote_door_link::page_now();
+        // `tailscale serve reset` took the door's entry away; the listener stayed.
+        let dir = stub("reuse-gone", &json!({}), &ours(port), &json!({}));
+        let exe = dir.join("tailscale");
+        let serve = || crate::tailscale_serve::serve_on_with(Some(&exe), port, Duration::from_secs(1));
+        assert!(road.attach(HOST, ORIGIN, page, serve, sink()).unwrap().is_some());
+        assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--bg][--yes][--https={port}][http://127.0.0.1:{port}]"), STATUS.to_string()]);
+        std::fs::remove_dir_all(dir).unwrap();
+        // Someone else serves the port now: the page is told so, and the door stays.
+        let theirs = json!({"TCP": {port.to_string(): {"HTTPS": true}}, "Web": {format!("mac:{port}"): {"Handlers": {"/": {"Proxy": "http://127.0.0.1:1"}}}}});
+        let dir = stub("reuse-taken", &theirs, &theirs, &theirs);
+        let exe = dir.join("tailscale");
+        let serve = || crate::tailscale_serve::serve_on_with(Some(&exe), port, Duration::from_secs(1));
+        assert!(road.attach(HOST, ORIGIN, page, serve, sink()).unwrap_err().contains("something else"));
+        assert!(road.door.lock().unwrap().is_some(), "the door and its sessions stay");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A turn on that counted the road before an off finished binds nothing after it: the page drops the late answer, so
+    /// nothing would ever turn that door off.
+    #[test]
+    fn a_turn_on_that_an_off_overtook_binds_nothing() {
+        let road = Road::default();
+        let turn = road.turn();
+        road.off_with(|| Ok(())).unwrap();
+        let bound = AtomicBool::new(false);
+        let refused = road.on_with(turn, None, 4430, Duration::from_secs(1), || {
+            bound.store(true, Ordering::SeqCst);
+            Err("bound".into())
+        });
+        assert_eq!(refused.unwrap_err(), crate::remote_channel::word::CLOSED);
+        assert!(!bound.load(Ordering::SeqCst), "nothing was bound");
+        assert!(road.door.lock().unwrap().is_none());
     }
 
     #[cfg(unix)]
@@ -2363,7 +2440,7 @@ mod tests {
         let dir = stub("launch-busy", &ours(port), &ours(port), &json!({}));
         let exe = dir.join("tailscale");
         let road = Road::default();
-        assert!(road.on_with(Some(&exe), port, Duration::from_secs(1), || {
+        assert!(road.on_with(road.turn(), Some(&exe), port, Duration::from_secs(1), || {
             Door::start(addr, HOST, ORIGIN, Arc::new(Heard::default()))
         }).unwrap_err().contains("could not open its port"));
         assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
@@ -2388,7 +2465,7 @@ mod tests {
         road.shutdown_with(|| panic!("a second quit must not run off again"), EXIT_WAIT).unwrap();
         assert_eq!(calls(&dir), [STATUS.to_string(), format!("[serve][--yes][--https={port}][off]"), STATUS.to_string()]);
         assert!(road.door.lock().unwrap().is_none());
-        assert_eq!(road.on_with(None, port, Duration::from_secs(1), || panic!("no bind during quit")).unwrap_err(), "Manut AI is quitting");
+        assert_eq!(road.on_with(road.turn(), None, port, Duration::from_secs(1), || panic!("no bind during quit")).unwrap_err(), "Manut AI is quitting");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

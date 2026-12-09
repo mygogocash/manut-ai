@@ -140,8 +140,10 @@ fn the_reload_queue_holds_its_limit_and_one_past_ends_that_phones_stream() {
     for f in phone.seal(b"one past") {
         streams.on_frame(7, &f, &on, &mut road, &table);
     }
-    assert_eq!(streams.queued(), PAGE_QUEUE_MAX, "the one past is dropped");
-    assert_eq!(road.closed, vec![7], "and its stream ends, so the phone redials");
+    assert_eq!(road.closed, vec![7], "the one past is dropped, and its stream ends, so the phone redials");
+    // What waited for the ended session gives its room back; the `session` event itself is no session's message, and the
+    // attach below hands it to no page.
+    assert_eq!(streams.queued(), 1, "what waited for the ended session gives its room back");
     // Its session is gone, so the next page is handed none of what waited for it.
     let (sink, _) = page();
     let snapshot = streams.attach(sink, &|_| false, &mut road, &table);
@@ -188,4 +190,68 @@ fn the_pairings_stream_is_the_shells_and_any_other_unknown_device_is_closed() {
     // The road ending the stream tells the pairing, which was waiting for the phone's proof.
     streams.closed_by_road(6, "closed", &table);
     assert_eq!(pairing.open_generation(), None);
+}
+
+const OTHER: &str = "0F1E2D3C-4B5A-4978-8695-A4B3C2D1E0F9";
+
+/// `open` for `device`, whose K is `k` in `test_doc`.
+fn open_as(streams: &mut Streams, road: &mut FakeRoad, table: &Mutex<Sessions>, stream: u32, device: &str, k: u8) -> TestPhone {
+    let on = || true;
+    let mut phone = TestPhone::new(device, k);
+    streams.on_open(stream, device.into(), true, road, table);
+    streams.on_frame(stream, &phone.hello(), &on, road, table);
+    let welcome = road.frames.pop().unwrap().1;
+    streams.on_frame(stream, &phone.finish(&welcome).unwrap(), &on, road, table);
+    assert!(streams.session_of(stream).is_some());
+    phone
+}
+
+#[test]
+fn a_closed_phones_queued_message_gives_its_room_back_to_the_others() {
+    let mut s = Sessions::default();
+    s.learn(&test_doc(&[(DEVICE, 1), (OTHER, 2)]));
+    s.begin(true);
+    let table = Mutex::new(s);
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let on = || true;
+    let mut a = open_as(&mut streams, &mut road, &table, 7, DEVICE, 1);
+    let mut b = open_as(&mut streams, &mut road, &table, 8, OTHER, 2);
+    // No page is attached: phone A's largest message waits, then A leaves.
+    let whole = vec![0u8; crate::remote_channel::MAX_MESSAGE_BYTES];
+    let before = streams.queued();
+    for f in a.seal(&whole) {
+        streams.on_frame(7, &f, &on, &mut road, &table);
+    }
+    assert_eq!(streams.queued(), before + 1);
+    streams.closed_by_road(7, "closed", &table);
+    // B's largest message fits on its own, and A's can never be handed to a page, so B's stream goes on.
+    for f in b.seal(&whole) {
+        streams.on_frame(8, &f, &on, &mut road, &table);
+    }
+    assert!(!road.closed.contains(&8), "B's stream was ended for room A's gone message held");
+    assert!(streams.session_of(8).is_some());
+    let (sink, _) = page();
+    let snapshot = streams.attach(sink, &|_| false, &mut road, &table);
+    assert_eq!(snapshot.queued.iter().filter(|e| e["t"] == "message").count(), 1, "B's message waited for the page");
+}
+
+#[test]
+fn a_session_the_table_lost_is_not_handed_to_the_next_page_and_its_stream_ends() {
+    let table = sessions();
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let (mut phone, session) = open(&mut streams, &mut road, &table, 7);
+    let on = || true;
+    for f in phone.seal(b"waited") {
+        streams.on_frame(7, &f, &on, &mut road, &table);
+    }
+    // A keychain read failed meanwhile and the table let go of every session; the stream does not know.
+    table.lock().unwrap().close(session);
+    let (sink, _) = page();
+    let snapshot = streams.attach(sink, &|_| false, &mut road, &table);
+    assert!(snapshot.sessions.is_empty(), "a dead session is never handed as open");
+    assert!(snapshot.queued.is_empty());
+    assert_eq!(road.closed, vec![7], "its stream ends, so the phone redials");
+    assert_eq!(streams.session_of(7), None);
 }
