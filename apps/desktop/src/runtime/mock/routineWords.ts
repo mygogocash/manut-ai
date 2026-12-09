@@ -52,7 +52,7 @@ function timeOf(words: string): string | null {
 /** Whether the words give a clock, as `timeOf` reads one: "at 9", "9:30" (two digits of minutes, so a ratio such as "1:1
  *  messages" is not one, CodeRabbit on #939) or "9pm". */
 function gaveAClock(words: string): boolean {
-  return /\bat\s+\d|(?<!\d)\d{1,2}:\d{2}(?!\d)|\d\s*(am|pm)\b/.test(words);
+  return /\bat\s+\d|(?:^|\D)\d{1,2}:\d{2}(?!\d)|\d\s*(am|pm)\b/.test(words);
 }
 
 /** How often, as the package's trigger, or null when the words do not say. */
