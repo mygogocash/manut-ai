@@ -332,9 +332,13 @@ export class MockHost {
   private replyAsks = new Map<string, ApprovalRecord>();
   /** The reply asks that timed out, by request id: their chat and the words they had last, for Ask again. */
   private timedOut = new Map<string, { key: string; words: string }>();
-  /** Ask again's record, old request id to the new ask's id, written before the new ask is made, so a second Ask again for the same
-   *  old ask gives the same new one and never prepares it twice. */
-  private askedAgain = new Map<string, string>();
+  /** Ask again's record, old request id to the new ask's id and the turn making it, written before the new ask is made, so a second
+   *  Ask again for the same old ask gives the same new one and never prepares it twice. The record holds only while the new ask
+   *  exists (`madeAsks`) or its turn is still on its way to making it: a turn that ends first (a stop, a Pause) leaves an id no card
+   *  carries, which a later Ask again must not return (CodeRabbit on #846). */
+  private askedAgain = new Map<string, { id: string; turn: Turn }>();
+  /** The reply asks that have been made, by request id: what tells an Ask again record that its new ask really exists. */
+  private madeAsks = new Set<string>();
 
   constructor(opts: MockHostOptions = {}) {
     this.now = opts.now ?? (() => Date.now() / 1000);
@@ -364,6 +368,7 @@ export class MockHost {
     this.replyAsks.clear();
     this.timedOut.clear();
     this.askedAgain.clear();
+    this.madeAsks.clear();
     this.removalAsks.clear();
     this.consumedRemovals.clear();
     for (const t of Object.values(this.turns)) t.timers.forEach(clearTimeout);
@@ -1240,8 +1245,12 @@ export class MockHost {
           );
           if (!opened.next) return;
           this.replyAsks.set(request_id, opened.next);
+          this.madeAsks.add(request_id);
           this.pending.set(request_id, { key, kind: "approval", ...(power ? { power } : {}) });
-          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], words, revision: 1, ask_again: true });
+          // A thread's or a folder chat's ask is answered, not changed: the store refuses Change and Ask again on a routed chat
+          // (createStore.ts), so the event does not offer them there (CodeRabbit on #846).
+          const changeable = splitKey(key)[1] === undefined;
+          this.ev(key, "approval.request", { request_id, title: APPROVAL_SEED.title, command: APPROVAL_SEED.commandOf(words), choices: [...CHOICES], ...(changeable ? { words, revision: 1, ask_again: true } : {}) });
           turn.timers.push(setTimeout(() => this.timeOutReply(key, turn, request_id), REPLY_ASK_LIFETIME_MS));
         },
       ],
@@ -1520,13 +1529,14 @@ export class MockHost {
       this.refusePaused(splitKey(key)[0]);
       const id = this.needText(p.request_id, "request_id");
       const made = this.askedAgain.get(id);
-      if (made) return { request_id: made };
+      if (made && (this.madeAsks.has(made.id) || this.turns[key] === made.turn)) return { request_id: made.id };
+      if (made) this.askedAgain.delete(id);
       const old = this.timedOut.get(id);
       if (!old || old.key !== key) throw new OpError("not_found", `no timed-out ask ${id}`);
       if (this.turns[key]) throw new OpError("busy", `${splitKey(key)[0]} is busy`);
       const request_id = this.nextId("approval");
-      this.askedAgain.set(id, request_id);
       this.beginTurn(key, APPROVAL_SEED.title);
+      this.askedAgain.set(id, { id: request_id, turn: this.turns[key] });
       this.scriptApproval(key, this.shop, old.words, request_id);
       return { request_id };
     },

@@ -73,6 +73,8 @@ test("Change edits the words, Save and send sends the edited words once, and the
   const line = tl.getByTestId("card-line").filter({ hasText: "Approved" });
   await expect(line).toBeVisible();
   await expect(line).toContainText(EDITED);
+  // the editor that held the focus is gone: the line takes it, so a keyboard user is not left on the page body (CodeRabbit on #846)
+  await expect(line).toBeFocused();
   await expect(tl.getByTestId("bubble-bot").last()).toContainText(`Sent the reply "${EDITED}"`);
   const revised = await calls("approval.revise");
   expect(revised.map((c: any) => [c.params.revision, c.params.words])).toEqual([[1, EDITED]]);
@@ -139,8 +141,11 @@ test("an ask that timed out offers Ask again, which brings a new card and leaves
   const again = tl.getByTestId("card-ask-again");
   await expect(again).toHaveText("Ask again");
   await page.screenshot({ path: join(SHOTS, "ask-again.png") });
-  await again.click();
+  // from the keyboard: the button holds the focus while the new card is made, and the "Asked again" line that replaces it takes it
+  await again.focus();
+  await page.keyboard.press("Enter");
   await expect(tl.getByTestId("card-asked-again")).toHaveText("Asked again");
+  await expect(tl.getByTestId("card-asked-again")).toBeFocused();
   const fresh = tl.getByTestId("card-approval");
   await expect(fresh).toHaveCount(1);
   await expect(fresh).toContainText(FIRST);

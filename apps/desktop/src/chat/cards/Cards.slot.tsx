@@ -27,6 +27,7 @@ import { plainAsk } from "./plain";
 import { t } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
+import { focusIfLost } from "../../lib/focusLost";
 import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/secrets";
 import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
@@ -178,9 +179,10 @@ function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | n
 }
 
 /** A closed card's one line. `ok`: an Allow, whose tick takes the green of done. */
-function Line({ icon, text, detail, testid, landed, ok }: { icon: string; text: string; detail?: string; testid: string; landed?: boolean; ok?: boolean }) {
+function Line({ icon, text, detail, testid, landed, ok, lineRef }: { icon: string; text: string; detail?: string; testid: string; landed?: boolean; ok?: boolean; lineRef?: RefObject<HTMLDivElement | null> }) {
   return (
-    <div className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid}>
+    // `lineRef` makes the line a place focus can be handed to (tabIndex -1: reachable by script, not a tab stop)
+    <div ref={lineRef} tabIndex={lineRef ? -1 : undefined} className={`line card-line${ok ? " ok" : ""}${landed ? " landed" : ""}`} data-testid={testid}>
       <span className="line-ic">{icon}</span>
       <span className="line-t">
         {text}
@@ -238,10 +240,19 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
 
   // Allow or No landing while the person watched settles into the row; a card that was decided before it mounted is still
   const landed = useLanded(!!item.resolved);
+  // A successful Save and send answers the ask, which swaps the card for its line and removes the editor that held the focus: the
+  // line takes it, unless the person already moved on (CodeRabbit on #846; ui rule "focus goes somewhere on every close").
+  const resolvedLine = useRef<HTMLDivElement>(null);
+  const resolved = !!item.resolved;
+  useEffect(() => {
+    if (resolved && changing) focusIfLost(resolvedLine.current);
+    // only a change of `resolved` is a close; `changing` is read as it was when the ask settled
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolved]);
   if (item.resolved) {
     const denied = item.resolved === "deny";
     // an ask Kit's dial answered by itself says how
-    return <Line icon={denied ? "✕" : "✓"} text={kitDoneText(bot, item.request_id) ?? t(ALLOW_LABEL[item.resolved])} detail={detail} testid="card-line" landed={landed} ok={!denied} />;
+    return <Line icon={denied ? "✕" : "✓"} text={kitDoneText(bot, item.request_id) ?? t(ALLOW_LABEL[item.resolved])} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />;
   }
   // the runtime's own words for why it stopped waiting ("Already decided by Mint at 19:42"), when it gave them; one that timed out and
   // that its member can prepare again offers Ask again under the line (item 237n), which makes a new ask and never reopens this one
