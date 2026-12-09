@@ -166,6 +166,24 @@ describe("the owner's devices", () => {
     ]);
   });
 
+  it("passes on the sessions that ended with the device, and only a list naming it (item 237u2)", async () => {
+    const answered = (json: unknown) => workspaceHandlers(fakeLink(() => ok(json)).link)["workspace.signOutDevice"]({ shop: SHOP, device: "b" });
+    expect(await answered({ signedOut: "b", ended: ["b", "c"] })).toEqual({ device: "b", ended: ["b", "c"] });
+    for (const ended of [["c"], "b", [7], [""], Array.from({ length: 65 }, (_, i) => (i === 0 ? "b" : `s${i}`))]) {
+      expect(await answered({ signedOut: "b", ended })).toEqual({ device: "b" });
+    }
+    expect(await answered({ signedOut: "b", ended: Array.from({ length: 64 }, (_, i) => (i === 0 ? "b" : `s${i}`)) })).toHaveProperty("ended");
+  });
+
+  it("reads sign_out_unavailable as a refusal and sign_out_unconfirmed as unknown (item 237u2)", async () => {
+    const failing = (code: string) => workspaceHandlers(fakeLink(() => ({ kind: "unavailable", status: 503, code })).link);
+    for (const op of ["workspace.signOutDevice", "workspace.signOutOthers"] as const) {
+      expect(await codeOf(failing("sign_out_unavailable")[op]({ shop: SHOP, device: "b" }))).toBe("sign_out_unavailable");
+      expect(await codeOf(failing("sign_out_unconfirmed")[op]({ shop: SHOP, device: "b" }))).toBe("unavailable");
+      expect(await codeOf(failing("people_unavailable")[op]({ shop: SHOP, device: "b" }))).toBe("unavailable");
+    }
+  });
+
   it("passes this_device and unknown_device on, and a lost answer as unavailable", async () => {
     const refusal = (code: string) => workspaceHandlers(fakeLink(() => ({ kind: "refused", status: code === "this_device" ? 409 : 404, code, json: {} })).link);
     expect(await codeOf(refusal("this_device")["workspace.signOutDevice"]({ shop: SHOP, device: "a" }))).toBe("this_device");

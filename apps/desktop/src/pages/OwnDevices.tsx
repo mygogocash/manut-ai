@@ -7,6 +7,10 @@
 // (a refusal, being offline) leaves the list exactly as it was, with the reason, and the button is there to try again; one whose
 // answer was lost says we could not confirm it and reads the list again rather than guess.
 //
+// A device signed out here is signed out of its account too (item 237u2; docs/decisions/237u2-device-signout.md): the API ends
+// the account sign-in first, so when it cannot (`sign_out_unavailable`) nothing changed in the workspace and the list stands,
+// and the device's other sessions here that shared that sign-in go off the list with it (`ended`).
+//
 // The list is the API's for the signed-in owner's own session (`owner.devices` of the security read), so it never holds another
 // account's devices, and a device id from anyone else is refused as one that does not exist (`unknown_device`).
 import { useEffect, useRef, useState } from "react";
@@ -168,7 +172,9 @@ export function OwnDevicesView({ p }: { p: OwnDevicesProps }) {
 
 /** Refusals a sign-out is known to have changed nothing on, each with its words. `unknown_device` and `this_device` say the
  *  list was out of date or the wrong row, so the list is read again after them. */
-const KNOWN: Record<string, { key: "wsx.dev.failedChange" | "wsx.dev.gone" | "wsx.dev.thisDevice"; reread: boolean }> = {
+const KNOWN: Record<string, { key: "wsx.dev.failedChange" | "wsx.dev.gone" | "wsx.dev.thisDevice" | "wsx.dev.notSignedOut"; reread: boolean }> = {
+  // The account sign-in could not be ended, so the API wrote nothing in the workspace (item 237u2): the list stands as it is.
+  sign_out_unavailable: { key: "wsx.dev.notSignedOut", reread: false },
   unknown_device: { key: "wsx.dev.gone", reread: true },
   this_device: { key: "wsx.dev.thisDevice", reread: true },
   owner_only: { key: "wsx.dev.failedChange", reread: false },
@@ -181,47 +187,56 @@ const KNOWN: Record<string, { key: "wsx.dev.failedChange" | "wsx.dev.gone" | "ws
   practice: { key: "wsx.dev.failedChange", reread: false },
 };
 
-/** What a sign-out came to: the list now (the one given, when nothing is known to have changed), what to say, and whether to read
- *  the list again because what happened is not known or the list was out of date. */
+/** Which devices a sign-out took off: their ids, or null for every device but this one. */
+export type OwnGone = string[] | null;
+
+/** What a sign-out came to: the list now (the one given, when nothing is known to have changed), what to say, whether to read
+ *  the list again because what happened is not known or the list was out of date, and which devices went (`gone`). A device's
+ *  other sessions here that shared its account sign-in go with it (item 237u2), when the runtime names them. */
 export async function ownSignOutStep(
-  call: { device: (shop: string, device: string) => Promise<{ device: string }>; others: (shop: string) => Promise<{ signedOut: number }> },
+  call: { device: (shop: string, device: string) => Promise<{ device: string; ended?: string[] }>; others: (shop: string) => Promise<{ signedOut: number }> },
   data: OwnDevices,
   ask: Exclude<OwnAsk, null>,
-): Promise<{ data: OwnDevices; ui: OwnUi; reread: boolean; changed: boolean }> {
+): Promise<{ data: OwnDevices; ui: OwnUi; reread: boolean; changed: boolean; gone: OwnGone }> {
   try {
     if ("everywhere" in ask) {
       const done = await call.others(data.shop);
       return {
-        data: { ...data, devices: data.devices.filter((d) => d.current) },
+        data: { ...data, devices: withoutGone(data.devices, null) },
         ui: { ...OWN_START, notice: t("wsx.dev.everywhereDone", { count: done.signedOut }) },
         reread: false,
         changed: true,
+        gone: null,
       };
     }
     const kind = data.devices.find((d) => d.id === ask.device)?.kind ?? null;
-    await call.device(data.shop, ask.device);
+    const done = await call.device(data.shop, ask.device);
+    const gone = done.ended ?? [ask.device];
     return {
-      data: { ...data, devices: data.devices.filter((d) => d.id !== ask.device) },
+      data: { ...data, devices: withoutGone(data.devices, gone) },
       ui: { ...OWN_START, notice: t("wsx.dev.done", { device: deviceName(kind) }) },
       reread: false,
       changed: true,
+      gone,
     };
   } catch (e) {
     const failed = unavailable(e);
     const code = failed.kind === "unavailable" ? failed.code : "internal";
     const known = KNOWN[code];
-    if (known) return { data, ui: { ...OWN_START, error: t(known.key) }, reread: known.reread, changed: false };
+    if (known) return { data, ui: { ...OWN_START, error: t(known.key) }, reread: known.reread, changed: false, gone: [] };
     // The answer was lost, so the sign-out may have happened: say so, and read the list again instead of guessing.
-    return { data, ui: { ...OWN_START, error: t("wsx.dev.unknownChange") }, reread: true, changed: false };
+    return { data, ui: { ...OWN_START, error: t("wsx.dev.unknownChange") }, reread: true, changed: false, gone: [] };
   }
 }
 
-/** What the list shows when a sign-out's answer arrives: one that worked takes its devices off the list now shown (a newer read
- *  may have put that up since), and one that did not leaves the list alone. */
-export function afterOwnSignOut(current: Load<OwnDevices>, ask: Exclude<OwnAsk, null>, worked: boolean): Load<OwnDevices> {
+/** `devices` less the ones in `gone` (every one but this device when it is null). This device is never taken off. */
+const withoutGone = (devices: OwnDevice[], gone: OwnGone): OwnDevice[] => devices.filter((d) => d.current || (gone !== null && !gone.includes(d.id)));
+
+/** What the list shows when a sign-out's answer arrives: one that worked takes the devices that went off the list now shown (a
+ *  newer read may have put that up since), and one that did not leaves the list alone. */
+export function afterOwnSignOut(current: Load<OwnDevices>, gone: OwnGone, worked: boolean): Load<OwnDevices> {
   if (!worked || current.kind !== "ready") return current;
-  const devices = "everywhere" in ask ? current.value.devices.filter((d) => d.current) : current.value.devices.filter((d) => d.id !== ask.device);
-  return { kind: "ready", value: { ...current.value, devices } };
+  return { kind: "ready", value: { ...current.value, devices: withoutGone(current.value.devices, gone) } };
 }
 
 /** The section's state and handlers for the workspace the switcher shows, read again whenever that changes. */
@@ -319,7 +334,7 @@ export function useOwnDevices(shop: string | null, settled = true): OwnDevicesPr
       ).then((step) => {
         if (visit.current !== mine) return;
         if (step.changed) worked.current += 1;
-        setState((now) => afterOwnSignOut(now, open, step.changed));
+        setState((now) => afterOwnSignOut(now, step.gone, step.changed));
         setUi(step.ui);
         if (step.reread) {
           // The error stays over the list the read brings, since it says why the list was read again.

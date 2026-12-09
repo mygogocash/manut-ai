@@ -130,6 +130,36 @@ describe("the owner's own devices", () => {
     expect(q("own-sign-out")?.getAttribute("aria-disabled")).toBeNull();
   });
 
+  it("takes off every session of the device that ended with it, and keeps this one and the rest (item 237u2)", async () => {
+    draw(A);
+    await answer("workspace.devices", list(A, "phone", "phone-older", "laptop"));
+    press(all("own-sign-out").find((b) => b.dataset.device === "phone")!);
+    press(q("own-yes"));
+    // The API names `here` too, as a stray id would be: this device is never taken off the list.
+    await answer("workspace.signOutDevice", { device: "phone", ended: ["phone", "phone-older", "here"] });
+    expect(ids()).toEqual(["here", "laptop"]);
+    expect(pending.filter((p) => p.op === "workspace.devices")).toHaveLength(0);
+  });
+
+  it("says the device could not be signed out when its account sign-in could not be ended, and keeps the list as it was", async () => {
+    draw(A);
+    await answer("workspace.devices", list(A, "phone"));
+    press(q("own-sign-out"));
+    press(q("own-yes"));
+    await refuse("workspace.signOutDevice", "sign_out_unavailable");
+    expect(ids()).toEqual(["here", "phone"]);
+    expect(q("own-error")?.textContent).toBe(t("wsx.dev.notSignedOut"));
+    expect(q("own-notice")).toBeNull();
+    expect(pending.filter((p) => p.op === "workspace.devices")).toHaveLength(0);
+    expect(q("own-sign-out")?.getAttribute("aria-disabled")).toBeNull();
+    // Sign out everywhere else is refused the same way.
+    press(q("own-everywhere"));
+    press(q("own-yes"));
+    await refuse("workspace.signOutOthers", "sign_out_unavailable");
+    expect(ids()).toEqual(["here", "phone"]);
+    expect(q("own-error")?.textContent).toBe(t("wsx.dev.notSignedOut"));
+  });
+
   it("says it could not confirm a lost answer and reads the list again", async () => {
     draw(A);
     await answer("workspace.devices", list(A, "phone"));

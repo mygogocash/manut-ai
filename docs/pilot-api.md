@@ -2594,6 +2594,11 @@ Every sign-in's session, Apple's and email's alike, lives in the one global auth
   with them, moved on by each refresh, and gone when the chain is signed out, ends at a check, is wiped or is swept. A
   tenant's wipe (a shop's or account's deletion) lists only its own rows and ends every chain older than the
   wipe, with both of its records; a sign-in just after the wipe stays. It reads no one else's session.
+- **Each chain has an id** (item 237u2): random, minted with its first session and kept by every refresh, on both records
+  and on its row. An owner session keeps the id of the sign-in it was opened with, so signing that device out from
+  Settings ends the chain (`/end-sign-ins`, from the Worker alone: it lists only the named tenant's rows, at most
+  `END_CHAINS_SCAN_ROWS`, 2048, and ends at most `MAX_END_SIGN_INS`, 16, chains a call; "The owner's own devices"). A
+  chain minted before ids existed gets one at its next refresh. The id is never a credential and never leaves the API.
 - **Ended sessions are swept.** The auth object's alarm, which already deletes used Apple tokens and old email code
   records, also sweeps sessions: each run reads at most 256 session records from where the last run stopped and deletes
   the access records past their hour, and the grants past their 30 days or their chain's 90 together with their access
@@ -3766,8 +3771,31 @@ last seen. `GET /v1/people/security` lists them under `owner` (above).
 
 | Route | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/people/devices/mine/sign-out` | `{ deviceId }` | `{ signedOut }`; 409 `this_device` for the asking session; 404 `unknown_device` for a session that is not this account's or no longer signed in |
+| `POST /v1/people/devices/mine/sign-out` | `{ deviceId }` | `{ signedOut, ended }`: `ended` lists every session id that ended, the device's other sessions here that share its account sign-in included; 409 `this_device` for the asking session; 404 `unknown_device` for a session that is not this account's or no longer signed in |
 | `POST /v1/people/devices/mine/sign-out-others` | `{}` | `{ signedOut: number }`: every other session of the owner ends, and the asking one stays |
+
+Both answer 503 `sign_out_unavailable` when the account sign-in could not be ended: nothing was written in the workspace,
+every session in it is as it was, and the sign-in may or may not have ended (asking again ends it, or finds it gone). They
+answer 503 `sign_out_unconfirmed` when a sign-in was ended and the workspace's write then failed or kept meeting a device
+that opened a session at that moment (`OWN_SIGN_OUT_ROUNDS`, 3): what the workspace holds is not known, so read the list
+again.
+
+- **What a sign-out ends** (item 237u2, docs/decisions/237u2-device-signout.md). Each owner session keeps the id of the
+  account sign-in it was opened with (the lifted auth's grant chain, which keeps one id through every refresh). Signing a
+  device out ends its owner session here, every other session of it here opened with the same sign-in, and that sign-in in
+  the lifted auth: its access token and its refresh token, so a refresh with it is 401 `invalid_grant` and the device must
+  sign in again. Sign out everywhere else does the same for each other device. The exceptions:
+  - A session opened with the asking device's own sign-in (an older session of this device) ends here alone; this
+    device's sign-in is never ended.
+  - A session opened before sign-ins were kept, or with a sign-in minted before they had ids, names no sign-in, so it ends
+    here alone, as before. A sign-in gets its id at its next refresh, within the hour its access token lasts.
+  - The device's sessions of other workspaces are not ended here; with its sign-in over, it can open none again.
+- **Order.** The Worker reads what would end, ends those sign-ins in AuthObject (only under the linked account's own
+  tenant), then ends the sessions in one write that checks the asking session, the device and the sign-ins again. A refresh
+  racing the sign-out either commits first, and its new tokens are ended, or after, and finds its grant gone. A request
+  that checked the sign-in just before it ended opens no owner session after it: the workspace keeps ended sign-ins for a
+  day (`ENDED_SIGN_IN_KEEP_MS`, at most `MAX_ENDED_SIGN_INS`, 64, the oldest dropped first) and answers such an open as one
+  from someone who is not the owner.
 
 - **Who.** An owner session only. The workspace's own lifted session is 403 `owner_session_only`, a helper's 403
   `owner_only`, and the operator has no route for either.

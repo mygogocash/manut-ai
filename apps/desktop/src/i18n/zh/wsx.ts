@@ -72,6 +72,7 @@ export const wsx: Record<keyof typeof en, string> = {
   "wsx.dev.everywhereDone": "已退出登录的其他设备：{count}。这台设备保持登录。",
   "wsx.dev.failedChange": "无法退出登录。没有任何改变。",
   "wsx.dev.unknownChange": "无法确认是否已退出登录，所以重新读取了列表。",
+  "wsx.dev.notSignedOut": "无法退出登录。列表中的设备仍登录在此工作区。请重试。",
   "wsx.dev.thisDevice": "要让这台设备退出登录，请使用账户菜单中的退出登录。",
   "wsx.dev.gone": "那台设备已经退出登录。",
   "wsx.dev.noOwn": "这个工作区自身的登录没有可列出的设备。",

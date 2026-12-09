@@ -71,6 +71,25 @@ const NOT_SENT = new Set(["send_refused", "email_not_configured", "not_configure
 
 const failed = (code: string) => new OpError(code, t("wsx.err.failed"));
 
+/** A device sign-out's answer, with the API's 503 `sign_out_unavailable` read as the refusal it is (item 237u2): the account
+ *  sign-in could not be ended, so nothing was written in the workspace and every device is still signed in there. Every
+ *  other 5xx, `sign_out_unconfirmed` included, stays unavailable: the sign-out may have been done. */
+function notSignedOut(answer: ShopAnswer): ShopAnswer {
+  return answer.kind === "unavailable" && answer.code === "sign_out_unavailable"
+    ? { kind: "refused", status: 503, code: "sign_out_unavailable", json: null }
+    : answer;
+}
+
+/** The most session ids a device sign-out's `ended` may list: an account keeps at most 10 owner sessions in a workspace
+ *  (`MAX_OWNER_SESSIONS`), so a longer list is not one the API wrote, and is read as no list. */
+const ENDED_MAX = 64;
+
+/** Session ids a device sign-out ended, with `device` among them, or null when the answer has no such list. */
+function endedOf(value: unknown, device: string): string[] | null {
+  if (!Array.isArray(value) || value.length > ENDED_MAX || !value.every((id) => typeof id === "string" && id.length > 0 && id.length <= 256)) return null;
+  return value.includes(device) ? (value as string[]) : null;
+}
+
 type Handlers = { [K in keyof WorkspaceOps]: (p: WorkspaceOps[K]["params"]) => Promise<WorkspaceOps[K]["result"]> };
 
 /** The workspace ops over `link`. `renamed` reads the person's workspaces again, so the switcher shows the new name. */
@@ -153,15 +172,18 @@ export function workspaceHandlers(link: OwnerLink, hooks: { renamed?: () => Prom
       link.live();
       const shop = target(p.shop);
       if (typeof p.device !== "string" || p.device.length === 0 || p.device.length > 256) throw failed("unknown_device");
-      const json = ok(await link.write(shop, SIGN_OUT_MINE_PATH, { deviceId: p.device }), shop, true);
+      const json = ok(notSignedOut(await link.write(shop, SIGN_OUT_MINE_PATH, { deviceId: p.device })), shop, true);
       if (!isObj(json) || json.signedOut !== p.device) throw new OpError("unavailable", t("rt.change.noReply"));
-      return { device: p.device };
+      // The device's other sessions here end with it when they share its sign-in (item 237u2). A list this build cannot
+      // read whole is left out: the page then takes off the one device, and the next read shows the rest.
+      const ended = endedOf(json.ended, p.device);
+      return ended ? { device: p.device, ended } : { device: p.device };
     },
 
     "workspace.signOutOthers": async (p) => {
       link.live();
       const shop = target(p.shop);
-      const json = ok(await link.write(shop, SIGN_OUT_OTHERS_PATH, {}), shop, true);
+      const json = ok(notSignedOut(await link.write(shop, SIGN_OUT_OTHERS_PATH, {})), shop, true);
       if (!isObj(json) || typeof json.signedOut !== "number" || !Number.isSafeInteger(json.signedOut) || json.signedOut < 0) {
         throw new OpError("unavailable", t("rt.change.noReply"));
       }

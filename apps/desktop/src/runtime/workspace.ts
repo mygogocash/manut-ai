@@ -55,8 +55,10 @@ export interface WorkspaceOps {
   "workspace.askDeletion": { params: { shop: string }; result: DeletionAsked };
   /** The owner's own devices of the workspace the switcher shows. Refused `owner_only` at one they help at, `no_shop` in none. */
   "workspace.devices": { params: Record<string, never>; result: OwnDevices };
-  /** Signs one other device of the owner's out of `shop`. Refused `this_device` and `unknown_device`. */
-  "workspace.signOutDevice": { params: { shop: string; device: string }; result: { device: string } };
+  /** Signs one other device of the owner's out of `shop`, and out of the account it signed in with (item 237u2). Refused
+   *  `this_device`, `unknown_device` and `sign_out_unavailable` (the account sign-in could not be ended, so nothing changed
+   *  here). `ended` is every session that ended with it, the device's other sessions here included, when the API listed them. */
+  "workspace.signOutDevice": { params: { shop: string; device: string }; result: { device: string; ended?: string[] } };
   /** Signs every other device of the owner's out of `shop`; this one stays. */
   "workspace.signOutOthers": { params: { shop: string }; result: { signedOut: number } };
 }
