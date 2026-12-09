@@ -5080,3 +5080,24 @@ is settled, because a provider that had begun to answer may have billed. Closing
 provider's stream and settles the same way; the settlement runs on after the connection closes (`ctx.waitUntil`). A
 settlement that is lost leaves the hold to expire and be charged its worst case, as for every call. The same rate limit
 (`CHAT_LIMITER`) counts every try while on.
+
+### A routine in the owner's words (item 237t2)
+
+**`POST /v1/buddy/hosted/routine`** with exactly `{ requestId, words }`: `requestId` as for the streamed route (16 to 64
+letters, digits, `-` or `_`, one per Enter, never reused), and `words` the owner's sentence, at most 80 code points once
+trimmed (`MAX_ROUTINE_WORDS`, the package's longest routine name) and not empty; the body at most 2 KB. Anything else is 400
+`invalid_request`. Everything before the provider is asked is the same as for the whole answer, in the same order and with the
+same answers (404 `not_enabled` while off; 401; 403 `owner_only`; 403 `consent_required`; 402 `allowance_used`), plus 409
+`already_sent` for a `requestId` the meter already has, with nothing held or sent.
+
+The route makes one whole-answer call through the gateway on the allowance's one model, `claude-haiku-5-5`, with a fixed
+instruction the route holds (`ROUTINE_INSTRUCTION`) and the words as the one user turn, at most 120 output tokens
+(`ROUTINE_MAX_OUTPUT_TOKENS`). The model's text is never answered. It is read by `@manut/routine-rules`' strict reader
+(`readRoutineAnswer`: one JSON object of the listed shapes, at most 400 characters, nothing around it) and checked by
+`createRoutine` with the words as the name, and the answer is 200 with `cache-control: no-store` and one of:
+`{ "proposal": { "action", "trigger" } }` (the kind of work and a `daily`, `weekly`, `monthly` or `window` timing), or
+`{ "unclear": "when" | "what" | "answer" }` (`answer`: the model said something the reader refuses). Nothing is kept; the
+desktop makes the card through `createRoutine`, which alone decides whether the routine asks first, and saves it only on
+Add this routine, through `POST /v1/routines`. A call the provider answered is charged like any other, unclear or not. A
+provider failure is 502 or 503 `provider_error` with `retryable`, as for the whole answer. The same rate limit
+(`CHAT_LIMITER`) counts every try while on.

@@ -20,7 +20,7 @@
 // A page never fills a gap with a guess of its own. A runtime that does not know what a routine does or whether it asks first
 // says `null`, and the page then shows nothing about it, never a claim either way. Times are seconds since the epoch, as
 // everywhere in the protocol, although the package counts milliseconds: each runtime converts at its own edge.
-import { createRoutine, type ActionKind, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
+import { createRoutine, describeTrigger, proposedTiming, type ActionKind, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
 import { t, type Key } from "../i18n";
 import type { RemovalApproval } from "./removalIntent";
 
@@ -91,6 +91,17 @@ export interface RoutineProposal {
   when: string;
   timeZone: string;
   asksFirst: boolean;
+}
+
+/** The card for a reading of the owner's words, made by the package: `createRoutine` with the words as the name, and a night window
+ *  kept only for a reply (`proposedTiming`), so `asksFirst` is the package's own answer for the kind of work and never the reader's.
+ *  Null when the package would refuse it. Practice's reader and the connected runtime's model both end here (items 237t, 237t2).
+ *  Without a zone it is the package's own, which is also the zone the API gives a routine `routine.create` sends none for. */
+export function proposalOf(name: string, action: ActionKind, trigger: Trigger, timeZone?: string): RoutineProposal | null {
+  const made = createRoutine({ id: "proposal", name, action, trigger: proposedTiming(action, trigger), ...(timeZone ? { timeZone } : {}) });
+  if (!made.ok) return null;
+  const { routine } = made;
+  return { name: routine.name, action: routine.action, trigger: routine.trigger, when: describeTrigger(routine), timeZone: routine.timeZone, asksFirst: routine.asksFirst };
 }
 
 /** What a new routine is made of, as the form gives it. */
@@ -204,10 +215,13 @@ export interface RoutineOps {
   /** Takes a routine away, with its runs and its clock, consuming the settled yes `approval` names. Refused `approval_required`
    *  without one. The answer names the routine and holds none of it. Refused `not_found` for one the shop no longer has. */
   "routine.remove": { params: { shop: string | null; routine: string; approval?: string }; result: { routine: string } };
-  /** Reads the owner's words as a routine and answers it as a proposal to confirm (item 237t); nothing is kept. Refused `needs_model`
-   *  by a runtime with no model to read them (the connected one until row 304b), `unclear_when` or `unclear_what` when the words do
-   *  not say when it runs or what kind of work it is, and `too_long` past `MAX_WORDS`. */
-  "routine.propose": { params: { shop: string | null; words: string }; result: { proposal: RoutineProposal } };
+  /** Reads the owner's words as a routine and answers it as a proposal to confirm (item 237t); nothing is kept. `request` is the page's
+   *  id for this one Enter, made before the call, so a second delivery of it spends the workspace's allowance once (item 237t2).
+   *  Refused `unclear_when` or `unclear_what` when the words do not say when it runs or what kind of work it is, `unclear` when the
+   *  reading could not be told at all, and `too_long` past `MAX_WORDS`. The connected runtime reads them through the allowance and is
+   *  refused besides `allowance_off`, `allowance_used`, `allowance_unreachable` or `consent_required`, `unconfirmed` when the answer
+   *  was lost (the call may have been made), and `needs_model` only from an API with no model to ask. */
+  "routine.propose": { params: { shop: string | null; words: string; request: string }; result: { proposal: RoutineProposal } };
   /** Runs one routine now, for the owner (item 237t): Run it again. `press` is the id of the one press, so the same press sent twice
    *  is one run. Refused `running` while its run is still running, and with the hold's reason (`routine_paused`, `team_paused`, ...)
    *  when it would not start. Whatever the run drafts that replies, sends, posts, pays or deletes asks the owner as any run's does. */

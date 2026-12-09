@@ -10,6 +10,7 @@ import { createStore } from "../../state/store";
 import { ShopCache, decodeCached } from "./cache";
 import { HttpHost } from "./host";
 import { HttpRuntime } from "./index";
+import { PROPOSE_WAIT_MS } from "./routineWords";
 import { ApiSession } from "./session";
 import {
   approvalJson,
@@ -741,13 +742,98 @@ describe("a routine's last run, Run it again, and the owner's words (item 237t)"
     expect(writes(api).slice(before)).toEqual([]);
   });
 
-  it("answers the owner's words with the honest needs-a-model line, never a card, and sends nothing", async () => {
+});
+
+describe("a routine in the owner's words, read through the allowance (item 237t2)", () => {
+  const WORDS = "Every Friday at 4pm, post where the stall will be";
+  const ENTER = "enter-0000000000000001";
+  const PATH = "/v1/buddy/hosted/routine";
+  const reading = (proposal: unknown) => ({ status: 200, json: { proposal } });
+  const FRIDAY = { action: "send", trigger: { kind: "weekly", weekdays: [5], at: "16:00" } };
+
+  it("sends exactly the request id and the words, with the workspace owner's session, and answers the package's card", async () => {
     const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
-    const before = api.calls.length;
-    expect(await refusal(req("routine.propose", { shop: SHOP_A.id, words: "Every day at 9 post the menu" }))).toEqual({ code: "needs_model", message: t("routines.wordsNotYet") });
-    expect(api.calls.slice(before)).toEqual([]);
+    api.on("POST", PATH, reading(FRIDAY));
+    const { proposal } = await req("routine.propose", { shop: SHOP_A.id, words: `  ${WORDS} `, request: ENTER });
+    // The name is the owner's words; asking first is the package's answer for sending, which the API never sent.
+    expect(proposal).toEqual({ name: WORDS, action: "send", trigger: FRIDAY.trigger, when: "Every Friday at 16:00", timeZone: "Asia/Bangkok", asksFirst: true });
+    expect(api.to("POST", PATH).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { requestId: ENTER, words: WORDS }]]);
+    // Nothing was kept: no routine was made.
+    expect(api.to("POST", "/v1/routines")).toEqual([]);
+  });
+
+  it("makes a draft said for the night a daily routine that only drafts, as Practice does", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    api.on("POST", PATH, reading({ action: "draft", trigger: { kind: "window", from: "22:00", to: "08:00" } }));
+    const { proposal } = await req("routine.propose", { shop: SHOP_A.id, words: "every night draft tomorrow's post", request: ENTER });
+    expect(proposal).toMatchObject({ trigger: { kind: "daily", at: "22:00" }, asksFirst: false });
+  });
+
+  it("says could not tell for an answer the strict reader refuses, and for the API's unclear answers", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    const cases: Array<[unknown, string, string]> = [
+      [{ proposal: { ...FRIDAY, asksFirst: false } }, "unclear", t("routines.words.unclear")],
+      [{ proposal: { action: "refund", trigger: FRIDAY.trigger } }, "unclear", t("routines.words.unclear")],
+      [{ proposal: FRIDAY, extra: 1 }, "unclear", t("routines.words.unclear")],
+      [{}, "unclear", t("routines.words.unclear")],
+      [{ unclear: "answer" }, "unclear", t("routines.words.unclear")],
+      [{ unclear: "when" }, "unclear_when", t("routines.words.modelWhen")],
+      [{ unclear: "what" }, "unclear_what", t("routines.words.modelWhat")],
+    ];
+    for (const [json, code, message] of cases) {
+      api.on("POST", PATH, { status: 200, json });
+      expect(await refusal(req("routine.propose", { shop: SHOP_A.id, words: WORDS, request: ENTER })), JSON.stringify(json)).toEqual({ code, message });
+    }
+  });
+
+  it("says each state of the allowance in its own words, sends once, and never puts the words in a refusal", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    const cases: Array<[Parameters<typeof api.on>[2], string, string]> = [
+      [{ status: 404, json: { error: "not_enabled" } }, "allowance_off", t("routines.words.off")],
+      [{ status: 402, json: { error: "allowance_used" } }, "allowance_used", t("routines.words.spent")],
+      [{ status: 403, json: { error: "consent_required" } }, "consent_required", t("routines.words.consent")],
+      [{ status: 503, json: { error: "hosted_unavailable" } }, "allowance_unreachable", t("routines.words.unreachable")],
+      [{ status: 429, json: { error: "rate_limited" } }, "allowance_unreachable", t("routines.words.unreachable")],
+      // A second delivery the meter already has, and an answer lost on the way: the call may have been made.
+      [{ status: 409, json: { error: "already_sent" } }, "unconfirmed", t("routines.words.unconfirmed")],
+      ["failed", "unconfirmed", t("routines.words.unconfirmed")],
+      // An API with no such route: there truly is no model to ask.
+      [{ status: 404, json: { error: "not_found" } }, "needs_model", t("routines.wordsNotYet")],
+    ];
+    for (const [answer, code, message] of cases) {
+      api.on("POST", PATH, answer);
+      const before = api.to("POST", PATH).length;
+      const refused = await refusal(req("routine.propose", { shop: SHOP_A.id, words: WORDS, request: ENTER }));
+      expect(refused, code).toEqual({ code, message });
+      expect(JSON.stringify(refused).includes(WORDS)).toBe(false);
+      expect(api.to("POST", PATH).length - before, code).toBe(1);
+    }
+    expect(t("routines.words.off")).not.toBe(t("routines.wordsNotYet"));
+  });
+
+  it("says could not confirm when the answer takes longer than its limit, and drops the late answer", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    api.on("POST", PATH, reading(FRIDAY));
+    const held = api.hold("POST", PATH);
+    let settled: unknown = "pending";
+    const pending = req("routine.propose", { shop: SHOP_A.id, words: WORDS, request: ENTER }).then((v) => (settled = v), (e: BridgeError) => (settled = e));
+    await vi.advanceTimersByTimeAsync(PROPOSE_WAIT_MS - 1);
+    expect(settled).toBe("pending");
+    await vi.advanceTimersByTimeAsync(1);
+    await pending;
+    expect(settled).toEqual({ code: "unconfirmed", message: t("routines.words.unconfirmed") });
+    held.release();
+    expect(api.to("POST", PATH)).toHaveLength(1);
+  });
+
+  it("refuses with nothing sent: a workspace the person helps at, no words, words past 80, and a request id that is not one", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    expect(await refusal(req("routine.propose", { shop: SHOP_A.id, words: "x".repeat(81), request: ENTER }))).toMatchObject({ code: "too_long" });
+    expect(await refusal(req("routine.propose", { shop: SHOP_A.id, words: "   ", request: ENTER }))).toMatchObject({ code: "empty" });
+    expect(await refusal(req("routine.propose", { shop: SHOP_A.id, words: WORDS, request: "short" }))).toMatchObject({ code: "invalid_request" });
     await req("shops.switch", { shop: SHOP_B.id });
-    expect(await refusal(req("routine.propose", { shop: SHOP_B.id, words: "Every day at 9 post the menu" }))).toMatchObject({ code: "owner_only" });
+    expect(await refusal(req("routine.propose", { shop: SHOP_B.id, words: WORDS, request: ENTER }))).toMatchObject({ code: "owner_only" });
+    expect(api.to("POST", PATH)).toEqual([]);
   });
 });
 

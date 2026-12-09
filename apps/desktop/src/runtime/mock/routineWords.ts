@@ -3,9 +3,10 @@
 // the month", "every night"), a time ("at 9", "9:30", "9pm", "in the morning") and the kind of work ("reply", "post", "pay",
 // "delete", "summary", "draft"). What it cannot read it refuses with the part it missed, never a guess. The routine itself is the
 // package's: `createRoutine` checks the proposal, so a card is always a routine the package would make, and one that replies,
-// sends, pays or deletes always asks first. The connected runtime has no such reader: it says the words need a model (row 304b).
-import { createRoutine, describeTrigger, type ActionKind, type Trigger } from "@manut/routine-rules";
-import { MAX_WORDS, type RoutineProposal } from "../routines";
+// sends, pays or deletes always asks first. The connected runtime reads the words with the gateway's model through the workspace's
+// allowance instead (item 237t2, runtime/http/routineWords.ts), and both end in the same `proposalOf`.
+import type { ActionKind, Trigger } from "@manut/routine-rules";
+import { MAX_WORDS, proposalOf, type RoutineProposal } from "../routines";
 
 export type WordsRefusal = "empty" | "too_long" | "unclear_when" | "unclear_what";
 
@@ -107,11 +108,7 @@ export function proposeFromWords(raw: string, timeZone?: string): { ok: true; pr
   if (!trigger) return { ok: false, reason: "unclear_when" };
   const action = WEIGHTY.find(([pattern]) => pattern.test(words))?.[1] ?? firstWork(words);
   if (!action) return { ok: false, reason: "unclear_what" };
-  // A window is how the package says "through the night", and only a reply waits for messages through one; any other work said
-  // for the night runs once, at the window's start.
-  const timing: Trigger = trigger.kind === "window" && action !== "reply" ? { kind: "daily", at: trigger.from } : trigger;
-  const made = createRoutine({ id: "proposal", name, action, trigger: timing, ...(timeZone ? { timeZone } : {}) });
-  if (!made.ok) return { ok: false, reason: made.reason === "invalid_name" ? "too_long" : "unclear_when" };
-  const { routine } = made;
-  return { ok: true, proposal: { name: routine.name, action: routine.action, trigger: routine.trigger, when: describeTrigger(routine), timeZone: routine.timeZone, asksFirst: routine.asksFirst } };
+  const proposal = proposalOf(name, action, trigger, timeZone);
+  // The words passed the length check above, so a refusal here is the timing's.
+  return proposal ? { ok: true, proposal } : { ok: false, reason: "unclear_when" };
 }

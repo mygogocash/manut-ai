@@ -1,6 +1,6 @@
 // Item 237t on Customize's routines half, kept apart from the page so it can be tested without one: a routine said in the owner's
 // own words, shown as a card to confirm; each routine's last run as a line; and Run it again, one run per press. Nothing here
-// decides what a routine is or runs one: the runtime reads the words (`routine.propose`, which on Connected says it needs a model),
+// decides what a routine is or runs one: the runtime reads the words (`routine.propose`, which on Connected asks the workspace's allowance, item 237t2),
 // keeps the routine only when the owner adds the card (`routine.create`), and runs it (`routine.run`), whose sends ask the owner
 // through approval-core as any run's do.
 import { lang, locale, t } from "../i18n";
@@ -97,6 +97,43 @@ export class Turns {
   /** Drops every answer on its way. */
   drop(): void {
     this.n += 1;
+  }
+}
+
+/** The reads of the words box, keyed by workspace (rule 5; item 237t2). Each Enter makes one request id before the call, which goes
+ *  with it to the runtime, so a second delivery of that request (the session layer's second post after a 401) spends the
+ *  workspace's allowance once (rule 3). While one read is on its way for a workspace a second Enter there sends nothing, even when
+ *  it comes before the page has drawn the box as busy. A new Enter after an answer, a lost one included, is a new request: the
+ *  owner asked again, and nothing is ever asked again by itself (rule 7). An answer from before a reset (a workspace switch, the
+ *  page closing, sign-out) is dropped (rule 1). */
+export class WordsReads {
+  private busy = new Set<string>();
+  private generation = 0;
+  constructor(private readonly newId: () => string) {}
+
+  private static key(shop: string | null): string {
+    return JSON.stringify([shop]);
+  }
+
+  /** Forgets every read on its way. */
+  reset(): void {
+    this.generation += 1;
+    this.busy.clear();
+  }
+
+  /** One Enter: `busy` while a read for this workspace is on its way, `dropped` when the page reset before the answer, else the
+   *  answer. */
+  async read<T>(shop: string | null, call: (request: string) => Promise<T>): Promise<Answer<T> | "busy" | "dropped"> {
+    const key = WordsReads.key(shop);
+    if (this.busy.has(key)) return "busy";
+    const request = this.newId();
+    const generation = this.generation;
+    this.busy.add(key);
+    const answer = await answerOf(() => call(request));
+    // The reset already cleared this read's flag, and a newer read of the same workspace may hold it now.
+    if (generation !== this.generation) return "dropped";
+    this.busy.delete(key);
+    return answer;
   }
 }
 
