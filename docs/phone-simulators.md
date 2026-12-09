@@ -215,7 +215,7 @@ hand in no shell.
 
 **And a simulator's screen** (item 206j, `src-tauri/src/remote_sim_acts/views.rs`; docs/remote-access.md, "A simulator's
 screen in the core"). A phone's `view_open` of a simulator, and its `view_input` and `view_close` of that view, never reach
-the page either: the shell names the view (`sim-` and 32 hex digits), reads its pictures and taps and types through the
+the page either: the shell names the view (a UUID of version 8, which the page's `crypto.randomUUID()` never makes), reads its pictures and taps and types through the
 same `Simulators`, and hands each frame to that phone's session alone. The rules under "On a phone" hold there, with two
 changes: a second tap or typing while one is under way on the view is refused `busy` (the hold stands) rather than waiting
 behind it, and a phone holds at most four views over all its channels. The band learns which simulators a phone holds from

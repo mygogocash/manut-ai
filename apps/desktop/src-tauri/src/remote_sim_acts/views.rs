@@ -4,9 +4,11 @@
 //! frame in its memory and called the shell's `simulators_picture` and `simulators_input` for it. Now the stream table hands
 //! those requests here on every road, as 206i hands it `sim_list` and `sim_power`, and the page sees none of them:
 //!
-//! - A view is the shell's, named `sim-` and 32 hex digits (`VIEW_PREFIX`); a preview's view (108g) is the page's and keeps
-//!   its UUID, so the two never meet. A `view_input` or `view_close` of a name with that prefix is answered here, open or
-//!   not, so a view the shell closed is refused here as `not_taken` and never reaches the page.
+//! - A view is the shell's, named by a lower-case UUID whose version digit is 8 (`is_shell_view`); a preview's view (108g) is
+//!   the page's, named by `crypto.randomUUID()`, whose version digit is always 4, so the two never meet. Both are UUIDs
+//!   because the phone takes no other view name (machine-client's `PREVIEW_ID`), and a frame's id is a UUID for the same
+//!   reason. A `view_input` or `view_close` of a shell view's name is answered here, open or not, so a view the shell closed
+//!   is refused here as `not_taken` and never reaches the page.
 //! - Each request is admitted by the gate from the phone's keychain record, with the switch and the stream read at the
 //!   moment of use, again after every wait, and right before the act (`Acts::may`). Opening, Take control, a tap and typing
 //!   ask for the person's passkey as they did in the page (once in Work's grace, bound to the channel and to
@@ -29,10 +31,9 @@ pub const VIEW_OPEN: &str = "view_open";
 pub const VIEW_INPUT: &str = "view_input";
 pub const VIEW_CLOSE: &str = "view_close";
 
-/// The start of every view name this shell gives. The page's names are UUIDs, which never start so.
-pub const VIEW_PREFIX: &str = "sim-";
-/// The longest view name a request may carry: serve.ts's `text(view, 64)`. Past it the request is malformed.
-pub const VIEW_ID_MAX: usize = 64;
+/// The version digit of every view name this shell gives (RFC 9562's version 8, for an id of one's own making). The page's
+/// names come from `crypto.randomUUID()`, version 4.
+pub const VIEW_VERSION: u8 = 8;
 /// How long a view stands with no picture asked (views.ts `VIEW_LEASE_MS`): past it the view is closed and its hold let go,
 /// so a phone that went quiet leaves no control held.
 pub const VIEW_LEASE: Duration = Duration::from_secs(15);
@@ -73,9 +74,27 @@ const PNG: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
 pub fn claims(message: &Value) -> bool {
     match message.get("t").and_then(Value::as_str) {
         Some(VIEW_OPEN) => message.get("simulator").is_some(),
-        Some(VIEW_INPUT | VIEW_CLOSE) => message.get("view").and_then(Value::as_str).is_some_and(|v| v.starts_with(VIEW_PREFIX)),
+        Some(VIEW_INPUT | VIEW_CLOSE) => message.get("view").and_then(Value::as_str).is_some_and(is_shell_view),
         _ => false,
     }
+}
+
+/// Sixteen random bytes as a UUID in the phone's form (machine-client's `PREVIEW_ID`): lower-case, dashed 8-4-4-4-12, with
+/// `version` in its version digit and RFC 9562's variant, so 122 of its bits stay random.
+pub(super) fn uuid(mut bytes: [u8; 16], version: u8) -> String {
+    bytes[6] = (bytes[6] & 0x0f) | (version << 4);
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex = data_encoding::HEXLOWER.encode(&bytes);
+    format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..])
+}
+
+/// Whether `view` is a name this shell gives: a lower-case UUID whose version digit is `VIEW_VERSION`. Anything else, a
+/// page's UUID or an upper-case spelling included, is not the shell's and goes to the page.
+pub fn is_shell_view(view: &str) -> bool {
+    let b = view.as_bytes();
+    b.len() == 36
+        && b.iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_digit() || (b'a'..=b'f').contains(c) })
+        && b[14] == b'0' + VIEW_VERSION
 }
 
 /// What one view request asks.
@@ -229,7 +248,7 @@ pub(super) fn read(request: &Value) -> Result<ViewRead, Value> {
     let object = request.as_object().ok_or_else(malformed)?;
     let only = |fields: &[&str]| object.keys().all(|k| k == "t" || k == "id" || fields.contains(&k.as_str()));
     let view = || {
-        object.get("view").and_then(Value::as_str).filter(|v| v.len() <= VIEW_ID_MAX && v.starts_with(VIEW_PREFIX)).map(str::to_owned)
+        object.get("view").and_then(Value::as_str).filter(|v| is_shell_view(v)).map(str::to_owned)
     };
     let (name, act) = match name {
         // A view of a simulator names it and nothing else: a `port` beside it is no request.
@@ -453,7 +472,7 @@ impl Acts {
         }
         self.may_view(key, VIEW_OPEN, reply.as_ref())?;
         let nonce = self.env.nonce().ok_or("busy")?;
-        let name = format!("{VIEW_PREFIX}{}", data_encoding::HEXLOWER.encode(&nonce[..16]));
+        let name = uuid(nonce[..16].try_into().map_err(|_| "busy")?, VIEW_VERSION);
         {
             let mut state = self.views.state.lock_or_recover();
             // With no sweep, a view would outlive its lease: none is opened rather than one that cannot end by itself.
@@ -517,7 +536,7 @@ impl Acts {
             return Ok(json!({"t": "done", "id": id, "picture": null}));
         }
         let nonce = self.env.nonce().ok_or("not_taken")?;
-        let made = Frame { id: data_encoding::HEXLOWER.encode(&nonce[..16]), bytes, width, height };
+        let made = Frame { id: uuid(nonce[..16].try_into().map_err(|_| "not_taken")?, 4), bytes, width, height };
         let answer = picture_part(id, &made, 0);
         v.frame = Some(made);
         Ok(answer)
@@ -634,6 +653,13 @@ impl Acts {
     #[cfg(test)]
     pub(super) fn views_open(&self) -> usize {
         self.views.state.lock_or_recover().views.len()
+    }
+
+    /// Keeps the background sweep from starting, so a test's own sweep is the only one: marked as running, a view's open
+    /// spawns none.
+    #[cfg(test)]
+    pub(super) fn views_no_sweep(&self) {
+        self.views.state.lock_or_recover().sweeping = true;
     }
 
     /// When a view's lease began, so a test can sweep at its very edge.

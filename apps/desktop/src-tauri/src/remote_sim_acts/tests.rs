@@ -368,8 +368,8 @@ fn a_name_spelled_with_escapes_is_claimed_as_the_plain_one() {
     for escaped in [
         escape(r#"{"t":"%u0073im_list","id":1}"#),
         escape(r#"{"t":"sim%u005fpower","id":1}"#),
-        escape(r#"{"t":"%u0076iew_close","id":1,"view":"sim-1"}"#),
-        escape(r#"{"t":"%u0076iew%u005fclose","id":1,"view":"%u0073im-1"}"#),
+        escape(r#"{"t":"%u0076iew_close","id":1,"view":"00000000-0000-8000-8000-000000000000"}"#),
+        escape(r#"{"t":"%u0076iew%u005fclose","id":1,"view":"00000000-0000-%u0038000-8000-000000000000"}"#),
     ] {
         let plain: Value = serde_json::from_slice(&escaped).unwrap();
         assert_eq!(claim(&escaped), claim(&serde_json::to_vec(&plain).unwrap()), "{}", String::from_utf8_lossy(&escaped));

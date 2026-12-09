@@ -251,7 +251,7 @@ pub struct Acts {
 
 /// Reads the name of a message a road opened, and whether it is a simulator request this module answers: an object whose
 /// `t` is a string beginning `sim_`, or a simulator's view (item 206j, `views::claims`): a `view_open` that names a
-/// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::VIEW_PREFIX`). Anything else, a
+/// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::is_shell_view`). Anything else, a
 /// preview's view included, goes to the page as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
     // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here. A message holding any JSON

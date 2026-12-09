@@ -956,8 +956,10 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   `docs/decisions/206j-sim-screen-shell.md`). In the desktop app a paired phone's view of a simulator is answered in the
   shell too, beside 206i's acts:
   - The stream table hands the shell a `view_open` that names a `simulator`, and a `view_input` or `view_close` of a view
-    whose name begins `sim-`, which is how the shell names its views (`sim-` and 32 hex digits). A preview's view (108g)
-    keeps the page's UUID and is the page's, as before. A view the shell closed is refused there as `not_taken`.
+    whose name is a lower-case UUID of version 8, which is how the shell names its views (`is_shell_view`). A preview's
+    view (108g) keeps the page's UUID, of version 4 (`crypto.randomUUID()`), and is the page's, as before. Both are UUIDs,
+    and so is a frame's id, because the phone takes no other (machine-client's `PREVIEW_ID`); an upper-case spelling of a
+    shell view's name is not the shell's and goes to the page. A view the shell closed is refused there as `not_taken`.
   - Each request is admitted as 206i's are: the gate's table and the phone's keychain record, the switch, and the session
     still the stream's, read when it is taken, after every wait and right before the act. When any of them refuses, every
     view of that channel ends. Opening, Take control, a tap and typing ask for the passkey once in Work's grace, bound to
