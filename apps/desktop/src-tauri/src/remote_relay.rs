@@ -442,6 +442,16 @@ impl Link {
         self.out.json(value)
     }
 
+    /// The devices the page holds as it starts a link (item 206k), wanted from the first `ready` on: a link made anew
+    /// (a page start after a mode switch) would otherwise revoke every phone the relay lists before the page's `device`
+    /// messages, sent after the start's answer, reached it. A phone the page no longer holds is not in the list, and a
+    /// `revoke` the page sends meanwhile takes it out, so the `ready` still revokes either.
+    fn seed(&mut self, devices: Vec<StartDevice>) {
+        for d in devices {
+            self.wanted.insert(d.id, d.token_hash);
+        }
+    }
+
     /// Takes what waits for the relay, in order.
     fn take_outbox(&mut self) -> Vec<Message> {
         self.out.bytes = 0;
@@ -984,12 +994,40 @@ struct Running {
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 
+/// The most devices a start may name: the relay keeps eight devices a Mac (the seven phones `remote_keys::MAX_PHONES` and
+/// one pairing door), so a longer list is not one the page holds.
+pub const START_DEVICES_MAX: usize = crate::remote_keys::MAX_PHONES + 1;
+
+/// One device the page holds as it starts the link: its id and its door token's hash, never a secret.
+#[derive(serde::Deserialize, Clone, PartialEq, Eq, Debug)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct StartDevice {
+    pub id: String,
+    pub token_hash: String,
+}
+
+/// The start's device list, checked whole: at most `START_DEVICES_MAX`, each id in the relay's form and each hash a
+/// digest, and none at all in the webhook-only mode, which lets no phone in (item 274). Anything else refuses the start.
+fn checked_devices(mode: Mode, devices: &[StartDevice]) -> Result<(), &'static str> {
+    if devices.len() > START_DEVICES_MAX || (mode != Mode::Phones && !devices.is_empty()) {
+        return Err(word::INVALID);
+    }
+    if devices.iter().all(|d| is_device_id(&d.id) && is_b64url(&d.token_hash, 43, 43)) {
+        Ok(())
+    } else {
+        Err(word::INVALID)
+    }
+}
+
 /// Starts the link in `mode` with `env`, or attaches `page` to the one running in that mode. A link running in the other
-/// mode is stopped first. Refused (`off`) while the switch is off, and (`invalid`) without a kept origin the relay lives at.
-fn start_with(mode: Mode, page: Sink, env: Arc<dyn Env>) -> Result<Attached, &'static str> {
+/// mode is stopped first. Refused (`off`) while the switch is off, and (`invalid`) without a kept origin the relay lives at
+/// or with a device list `checked_devices` refuses. A link made here wants `devices` from its first `ready` (item 206k);
+/// one already running keeps what it wants, which the page's own messages have kept current.
+fn start_with(mode: Mode, devices: Vec<StartDevice>, page: Sink, env: Arc<dyn Env>) -> Result<Attached, &'static str> {
     if !env.switch_on() {
         return Err(word::OFF);
     }
+    checked_devices(mode, &devices)?;
     let origin = env.origin().ok_or(word::INVALID)?;
     normal_origin(&origin).ok_or(word::INVALID)?;
     let mut running = RUNNING.lock_or_recover();
@@ -1003,6 +1041,7 @@ fn start_with(mode: Mode, page: Sink, env: Arc<dyn Env>) -> Result<Attached, &'s
         old.link.lock_or_recover().stop(env.sessions());
     }
     let link = Arc::new(Mutex::new(Link::new(mode)));
+    link.lock_or_recover().seed(devices);
     link.lock_or_recover().set_pairing(Arc::downgrade(&link), env.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let attached = link.lock_or_recover().attach(page, env.sessions());
@@ -1051,12 +1090,13 @@ fn from_b64(text: &str, max: usize) -> Result<zeroize::Zeroizing<Vec<u8>>, Strin
 }
 
 /// Starts the relay's socket in the shell, or attaches this page to the one running: where it stands, the phones' sessions
-/// open on it, and what arrived while no page was attached. Its events then come over `events`.
+/// open on it, and what arrived while no page was attached. Its events then come over `events`. `devices` is every phone the
+/// page holds (item 206k), which a link made now wants from its first `ready`; an empty list is the webhook-only mode's.
 #[tauri::command]
-pub fn remote_relay_start(webview: tauri::Webview, mode: Mode, events: tauri::ipc::Channel<Value>) -> Result<Attached, String> {
+pub fn remote_relay_start(webview: tauri::Webview, mode: Mode, devices: Vec<StartDevice>, events: tauri::ipc::Channel<Value>) -> Result<Attached, String> {
     main_only(&webview)?;
     let sink: Sink = Box::new(move |event| events.send(event.clone()).is_ok());
-    start_with(mode, sink, Arc::new(ShellEnv)).map_err(String::from)
+    start_with(mode, devices, sink, Arc::new(ShellEnv)).map_err(String::from)
 }
 
 /// Stops the relay's socket, as the switch turns off or the mode changes.

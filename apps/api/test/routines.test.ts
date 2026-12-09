@@ -769,6 +769,21 @@ describe("the owner's Run it again (item 237t)", () => {
     expect(await runsOf(tenant, id)).toHaveLength(1);
   });
 
+  it("still refuses a press while an older run is running under a newer skipped clock run", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    const claim = (instant: number, gate: string | null) => tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId: id, instant, late: false, gate, nowMs: Date.now() }) });
+    expect(((await (await claim(Date.now() - 5 * MINUTE, null)).json()) as ClaimOutcome).outcome).toBe("claimed");
+    expect(((await (await claim(Date.now() - 2 * MINUTE, "switch_off")).json()) as ClaimOutcome).outcome).toBe("settled");
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-9" }))
+      .toEqual({ status: 409, body: { error: "running" } });
+    expect(await runsOf(tenant, id)).toHaveLength(2);
+  });
+
   it("refuses a paused routine with its reason and writes no run", async () => {
     const tenant = (await shop()).tenant;
     const owner = await tenantSession(tenant);
