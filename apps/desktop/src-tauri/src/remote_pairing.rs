@@ -257,7 +257,7 @@ pub trait PairEnv: Send + Sync + 'static {
     fn fill(&self, out: &mut [u8]) -> Result<(), &'static str>;
     /// Milliseconds since 1970, for what the page shows and the record's dates; never what decides an expiry.
     fn wall_ms(&self) -> u64;
-    /// The monotonic clock, read once the keychain write is back: the app's, or a test's.
+    /// The monotonic clock, read once a keychain read or write is back: the app's, or a test's.
     fn now(&self) -> Instant {
         Instant::now()
     }
@@ -520,7 +520,17 @@ impl Pairing {
     /// Makes a new code, for the page to show. Refused while the switch is off or the server serves no phone (`off`),
     /// while another pairing is open (`busy`), without a kept origin or relay key (`invalid`), and when the Mac keeps
     /// seven phones already (`full`). `tailnet` is the Mac's name on the person's tailnet while that road is on.
+    /// The app always starts through `start_for`, naming the page; this is the tests' shorthand.
+    #[cfg(test)]
     pub fn start(&self, tailnet: Option<&str>, page: Sink, now: Instant) -> Result<Started, &'static str> {
+        self.start_for(tailnet, page, now, &|| true)
+    }
+
+    /// `start` for a page that is main's while `current` says so: checked under the pairing's lock, right before the
+    /// pairing opens, and refused (`closed`) once main has begun loading another (CodeRabbit on #908). The keychain read
+    /// can take seconds, and a reload meanwhile finds no pairing open to end, so without it the old page's request would
+    /// open one the new page never shows, and the new page's own Pair would be `busy` until it expired.
+    pub fn start_for(&self, tailnet: Option<&str>, page: Sink, now: Instant, current: &dyn Fn() -> bool) -> Result<Started, &'static str> {
         if !self.env.switch_on() || !self.env.serves_phones() {
             return Err(word::OFF);
         }
@@ -564,10 +574,16 @@ impl Pairing {
         if !self.env.switch_on() || !self.env.serves_phones() {
             return Err(word::OFF);
         }
+        if !current() {
+            return Err(word::CLOSED);
+        }
         // The keychain takes a new phone only while this window is open, so nothing but this pairing can add one.
         self.env.window(true)?;
         state.generation += 1;
         let generation = state.generation;
+        // Both clocks start here, once the keychain read is back, so the countdown the page shows and the shell's own
+        // expiry end together however long the read took (CodeRabbit on #908).
+        let now = self.env.now().max(now);
         let expires = now + PAIRING_TTL;
         let expires_at = self.env.wall_ms().saturating_add(PAIRING_TTL.as_millis() as u64);
         state.open = Some(Open {
@@ -714,6 +730,11 @@ impl Pairing {
     /// The phone's passkey, read and checked (`#register` in pairing.ts). The keychain is not touched here: the page is
     /// asked first (`keep`).
     fn register(&self, open: &mut Open, message: &[u8], now: Instant) -> Result<(), &'static str> {
+        // The passkey's own two minutes are checked here too, not only by the clock's next tick: a last frame that came
+        // after them would otherwise replace the deadline with the page's and keep the pairing alive (CodeRabbit on #908).
+        if now >= open.deadline {
+            return Err(why::EXPIRED);
+        }
         if message.len() > REGISTRATION_MAX_BYTES {
             return Err(why::REFUSED);
         }
@@ -1070,8 +1091,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, &'static str>
 #[tauri::command]
 pub async fn remote_pairing_start<R: tauri::Runtime>(webview: tauri::Webview<R>, tailnet: Option<String>, events: tauri::ipc::Channel<Value>) -> Result<Started, String> {
     crate::remote_relay::main_only(&webview)?;
-    let sink: Sink = Box::new(move |event| events.send(event.clone()).is_ok());
-    let started = blocking(move || PAIRING.start(tailnet.as_deref(), sink, Instant::now())).await?;
+    // The page counted now: its events go to it only while it is main's, and the pairing opens only while it still is.
+    let page = crate::remote_door_link::page_now();
+    let sink = crate::remote_door_link::page_sink(events, page);
+    let current = move || crate::remote_door_link::page_now() == page;
+    let started = blocking(move || PAIRING.start_for(tailnet.as_deref(), sink, Instant::now(), &current)).await?;
     run_clock(PAIRING.clone(), started.pairing);
     Ok(started)
 }

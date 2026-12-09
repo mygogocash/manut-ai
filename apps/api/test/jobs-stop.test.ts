@@ -88,7 +88,7 @@ describe("the owner stopping a running job", () => {
     const before = (await taskExport(j.shop.tenant, j.taskId)).task;
 
     expect(await stop(j.owner.headers, { taskId: j.taskId })).toEqual({ status: 200,
-      body: { taskId: j.taskId, attemptId: j.attemptId, superseded: 0 } });
+      body: { taskId: j.taskId, attemptId: j.attemptId, superseded: 0, keep: "fenced" } });
 
     // The worker's next call to its port tells it the attempt has ended, so it stops there.
     expect(await j.port.heartbeat()).toEqual({ ok: false, error: "stale_attempt", ended: true });
@@ -119,7 +119,7 @@ describe("the owner stopping a running job", () => {
     const requestId = await asks(j.port);
 
     expect(await stop(j.owner.headers, { taskId: j.taskId })).toEqual({ status: 200,
-      body: { taskId: j.taskId, attemptId: j.attemptId, superseded: 1 } });
+      body: { taskId: j.taskId, attemptId: j.attemptId, superseded: 1, keep: "fenced" } });
     const stored = await storedRequest(j.shop.tenant, j.taskId, requestId);
     // The record was never decided: it stands superseded because the attempt that asked has ended.
     expect(stored.record.status).not.toBe("decided");

@@ -233,7 +233,10 @@ function LaneRowWithTools({ root, moved, ...p }: ToolsProps) {
   // The review's draft, its ask or its method step, and Remove's question, are forms the menu opened under the row. When one closes
   // (Cancel, done, failed) its focused button goes with it, so focus goes back to the menu's "more" button, the form's opener
   // (rowFocusBack.ts, CodeRabbit on #829).
-  useRowFocusBack(flow.get().at !== "closed" || remove.expanded, row.id);
+  // One call for each form, so closing one while the other stays open is still a close: a single call on "either is open" saw no
+  // change then, and left focus on the page body (CodeRabbit on #888).
+  useRowFocusBack(flow.get().at !== "closed", row.id);
+  useRowFocusBack(remove.expanded, row.id);
   const pull = row.pull ?? null;
   const offer = flow.can && !pull;
   const mergeable = flow.can && !!pull && pull.state === "open" && flow.canMerge;

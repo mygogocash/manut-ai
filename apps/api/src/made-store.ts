@@ -12,12 +12,22 @@
 ///   a sortable id minted here (`made-…`).
 /// - `made-body:${tenant}:${id}`, what it holds, read by a list's page and the export.
 /// - `made-source:${tenant}:${attemptId}`, the id the attempt's keep made, so a second delivery of the same keep answers the
-///   item it already made and never a second one (rule 3).
+///   item it already made and never a second one (rule 3). Or, once the owner's Stop fenced the attempt before it kept anything,
+///   `{ stoppedAt }` (`POST /made/fence`, below), so no keep of that attempt lands after Stop's end.
 /// - `made-removal:${tenant}:${approval}`, a removal ask (removal-approval.ts).
 ///
 /// Atomicity. A keep, a rename and a removal each run inside `transactionSync` with the synchronous KV API: the count against the
 /// cap, the keys and the audit entry are written together or not at all. A rename and a removal name the exact name the person
 /// saw, and are refused `made_changed` when the item's name is no longer that, so a late request cannot undo a newer one.
+///
+/// The fence against Stop (CodeRabbit on #929; docs/decisions/crkeep-keep-stop-fence.md). A keep is checked by the attempt's
+/// heartbeat in the task object, then written here: two Durable Objects with no transaction between them, so the owner's Stop
+/// could end the attempt after the heartbeat and before this write. This object is where the two meet instead. Stop
+/// (job-flow.ts `cancelAttempt`) calls `POST /made/fence` before it ends the attempt, and a keep and a fence each run in one
+/// `transactionSync` over the attempt's source key, so one of them is first: a keep that committed first stands, and the fence
+/// answers its item (`kept`); a fence that is first leaves `{ stoppedAt }`, and every keep of the attempt after it is refused
+/// 409 `stopped_before_kept`, a second delivery included. `POST /made/kept` reads the source key and writes nothing: it is how a
+/// retry of a keep whose attempt has since ended learns what its first delivery did.
 ///
 /// Only the Worker reaches these paths, with its `x-made` header, the same defence in depth as `x-artifacts`.
 
@@ -56,6 +66,9 @@ export type MadeKind = (typeof MADE_KINDS)[number];
 export type MadeBody = { format: "html" | "markdown"; text: string } | { format: "rows"; rows: string[][] };
 
 /// One item as this object keeps it.
+/// What an attempt's source key holds: the id of the item its keep made, or the owner's Stop's fence when Stop came first.
+type Source = string | { stoppedAt: number };
+
 type StoredMade = {
   id: string;
   kind: MadeKind;
@@ -211,6 +224,13 @@ export async function madeTenantRoute(storage: DurableObjectStorage, request: Re
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   const tenant = body.tenant;
   if (route === "POST /made/keep") return keep(storage, tenant, body);
+  if (route === "POST /made/fence" || route === "POST /made/kept") {
+    if (typeof body.attemptId !== "string" || !SOURCE_ID.test(body.attemptId)) return json({ error: "invalid_request" }, 400);
+    const attemptId = body.attemptId;
+    const answer = storage.transactionSync((): SyncAnswer => route === "POST /made/fence"
+      ? fence(storage.kv, tenant, attemptId) : kept(storage.kv, tenant, attemptId));
+    return json(answer.body, answer.status);
+  }
   const owned = ["POST /made/rename", "POST /made/removal", "POST /made/removal/decision", "POST /made/remove"];
   if (!owned.includes(route)) return json({ error: "not_found" }, 404);
   if (typeof body.owner !== "string") return json({ error: "invalid_request" }, 400);
@@ -260,14 +280,8 @@ function keep(storage: DurableObjectStorage, tenant: string, body: Record<string
   if (bytes > MAX_MADE_BYTES) return json({ error: "too_large", max: MAX_MADE_BYTES }, 413);
   const answer = storage.transactionSync((): SyncAnswer => {
     const kv = storage.kv;
-    const already = kv.get<string>(keys.source(tenant, attemptId));
-    if (already !== undefined) {
-      const record = kv.get<StoredMade>(keys.record(tenant, already));
-      const kept = record ? kv.get<MadeBody>(keys.body(tenant, already)) : undefined;
-      // The attempt's item was deleted since: it stays deleted, and the keep is answered as done, not made again.
-      if (!record || !kept) return { status: 200, body: { item: null, again: true } };
-      return { status: 200, body: { item: view(record, kept), again: true } };
-    }
+    // A keep delivered again, or one the owner's Stop fenced first: answered from the source key, and nothing is written.
+    if (kv.get<Source>(keys.source(tenant, attemptId)) !== undefined) return kept(kv, tenant, attemptId);
     if ([...kv.list({ prefix: keys.records(tenant), limit: MAX_MADE })].length >= MAX_MADE) {
       return { status: 409, body: { error: "too_many", max: MAX_MADE } };
     }
@@ -282,6 +296,30 @@ function keep(storage: DurableObjectStorage, tenant: string, body: Record<string
     return { status: 200, body: { item: view(record, made), again: false } };
   });
   return json(answer.body, answer.status);
+}
+
+/// What the attempt's keep did, read inside the caller's transaction: its item (`again: true`), or `item: null` once the owner
+/// deleted it, which stays deleted; 409 `stopped_before_kept` when the owner's Stop fenced the attempt first; 404 `not_kept`
+/// when neither happened.
+function kept(kv: SyncKvStorage, tenant: string, attemptId: string): SyncAnswer {
+  const source = kv.get<Source>(keys.source(tenant, attemptId));
+  if (source === undefined) return { status: 404, body: { error: "not_kept" } };
+  if (typeof source !== "string") return { status: 409, body: { error: "stopped_before_kept" } };
+  const record = kv.get<StoredMade>(keys.record(tenant, source));
+  const body = record ? kv.get<MadeBody>(keys.body(tenant, source)) : undefined;
+  if (!record || !body) return { status: 200, body: { item: null, again: true } };
+  return { status: 200, body: { item: view(record, body), again: true } };
+}
+
+/// The owner's Stop, before it ends the attempt: `{ fenced: true }` when no keep of the attempt has landed, after which none
+/// will (a fence already there answers the same, so a Stop pressed again or retried after a lost answer changes nothing), or
+/// `{ fenced: false, madeId }` when its keep landed first, which stands. One small key per stopped attempt that kept nothing,
+/// wiped with the workspace.
+function fence(kv: SyncKvStorage, tenant: string, attemptId: string): SyncAnswer {
+  const source = kv.get<Source>(keys.source(tenant, attemptId));
+  if (typeof source === "string") return { status: 200, body: { fenced: false, madeId: source } };
+  if (source === undefined) kv.put(keys.source(tenant, attemptId), { stoppedAt: Date.now() } satisfies Source);
+  return { status: 200, body: { fenced: true } };
 }
 
 /// Renames an item to `name`, only while its name is still `was`, the name the person saw. A name the same as now changes

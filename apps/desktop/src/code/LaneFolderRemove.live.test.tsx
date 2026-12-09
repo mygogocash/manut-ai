@@ -61,6 +61,30 @@ describe("the Remove question under a List row", () => {
     expect(host.laneRemove).not.toHaveBeenCalled();
   });
 
+  it("does not open again when the lane is removable again before its delayed read answers (CodeRabbit on #888)", async () => {
+    let answer: (lane: KeptLane) => void = () => undefined;
+    host.laneStatus.mockImplementationOnce(() => new Promise<KeptLane>((resolve) => { answer = resolve; }));
+    draw("checked");
+    act(() => press());
+    draw("working");
+    draw("checked");
+    await act(async () => answer(LANE));
+    expect(panel()).toBeNull();
+  });
+
+  it("does not bring the question back when a delayed refusal of Delete answers after the lane went to work and returned", async () => {
+    let refuse: (e: Error) => void = () => undefined;
+    host.laneRemove.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    draw("checked");
+    await act(async () => press());
+    act(() => { el.querySelector<HTMLElement>('[data-testid="kept-confirm-remove"]')?.click(); });
+    expect(host.laneRemove).toHaveBeenCalledTimes(1);
+    draw("working");
+    draw("checked");
+    await act(async () => refuse(new Error("refused")));
+    expect(panel()).toBeNull();
+  });
+
   it("goes when the lane comes to wait on the person", async () => {
     draw("failed");
     await act(async () => press());

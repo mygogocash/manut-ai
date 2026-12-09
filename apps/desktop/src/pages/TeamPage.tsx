@@ -847,7 +847,9 @@ function ShopTeam({ shop }: { shop: string | null }) {
     if (addDraft.shop !== shop) return;
     s.clearAddMemberDraft();
     if (offer.why) {
-      // the grid says why adding is not offered; a member's page does not, so the page goes back to the grid to show it
+      // the grid says why adding is not offered; a member's page does not, so the page goes back to the grid to show it. The reason sits
+      // in the Add tile, which focus does not reach, so it is also said in the toasts' polite region (CodeRabbit on #915).
+      sayToast(offer.why);
       setViewing(null);
       return;
     }

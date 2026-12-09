@@ -15,7 +15,7 @@ import { RemoteMac, type RemoteMacDeps, type RemoteSnapshot } from "./host";
 import { localPushStore } from "./push";
 import { changes } from "../lib/changes";
 import { inTauri } from "../lib/tauri";
-import { openInOrder, type DoorAttached, type DoorShell } from "./door";
+import { DOOR_KEPT, DoorKeptError, openInOrder, type DoorAttached, type DoorShell } from "./door";
 import { MachineViews } from "./views";
 import { previewViewHost } from "./viewsShell";
 import { machineSimulators } from "./simulators";
@@ -140,12 +140,18 @@ function shellDoor(): DoorShell | undefined {
       const { Channel } = await import("@tauri-apps/api/core");
       // The shell answers each paired phone's session itself (item 206g); a door a reload left running is attached to, and
       // what it hands back comes before what the channel said meanwhile.
-      const { name, port } = await openInOrder((listen) => {
-        const channel = new Channel<unknown>();
-        channel.onmessage = listen;
-        return invoke<{ name: string; port: number; attached?: DoorAttached }>("tailscale_door_on", { hostId, origin, onEvent: channel });
-      }, onEvent);
-      return { name, port };
+      try {
+        const { name, port } = await openInOrder((listen) => {
+          const channel = new Channel<unknown>();
+          channel.onmessage = listen;
+          return invoke<{ name: string; port: number; attached?: DoorAttached }>("tailscale_door_on", { hostId, origin, onEvent: channel });
+        }, onEvent);
+        return { name, port };
+      } catch (e) {
+        // Tauri rejects with the shell's string. A refused reuse keeps the running door, and the host is told so.
+        const why = e instanceof Error ? e.message : String(e);
+        throw why.startsWith(DOOR_KEPT) ? new DoorKeptError(why.slice(DOOR_KEPT.length)) : e;
+      }
     },
     off: () => invoke<void>("tailscale_door_off"),
     devices: (devices) => invoke<boolean>("door_devices", { devices }),
