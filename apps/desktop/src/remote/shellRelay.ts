@@ -70,6 +70,9 @@ export class ShellRelayLink implements RelayRoad {
   #generation = 0;
   /** Events that came over the channel before the start's own answer, handled after it in the order they came. */
   #early: unknown[] | null = null;
+  /** The devices the start named (item 206k), which a link the shell made for it wants from its first `ready`. One revoked
+   *  before the start's answer is revoked again once the shell has it, since nothing is said to the shell meanwhile. */
+  #startedWith: ReadonlySet<string> = new Set();
 
   constructor(deps: ShellRelayDeps) {
     this.#deps = deps;
@@ -98,7 +101,13 @@ export class ShellRelayLink implements RelayRoad {
     void inTurn(this.#deps.invoke, async () => {
       // Stopped before its turn came: nothing is started for it.
       if (generation !== this.#generation) return null;
-      return this.#deps.invoke<unknown>("remote_relay_start", { mode: this.#deps.mode, events: await channel });
+      const events = await channel;
+      if (generation !== this.#generation) return null;
+      // Every device the page holds now, so a link the shell makes anew revokes none of them at its first `ready`, before
+      // `#attached` says them again (item 206k). The webhook-only mode holds none, and names an empty list.
+      const devices = [...this.#wanted].map(([id, tokenHash]) => ({ id, tokenHash }));
+      this.#startedWith = new Set(this.#wanted.keys());
+      return this.#deps.invoke<unknown>("remote_relay_start", { mode: this.#deps.mode, devices, events });
     }).then(
       (attached) => {
         if (generation !== this.#generation) return;
@@ -231,6 +240,8 @@ export class ShellRelayLink implements RelayRoad {
    *  what waited for this page. */
   #attached(attached: unknown): void {
     const a = isObject(attached) ? attached : {};
+    for (const id of this.#startedWith) if (!this.#wanted.has(id)) this.#send({ t: "revoke", v: 1, id });
+    this.#startedWith = new Set();
     for (const [id, tokenHash] of this.#wanted) this.#send({ t: "device", v: 1, id, tokenHash });
     for (const [id, endpoint] of this.#webPush) this.#send({ t: "webpush", v: 1, id, endpoint });
     for (const [id, target] of this.#apns) this.#send(pushTokenMessage(id, target));

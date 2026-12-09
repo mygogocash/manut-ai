@@ -8,6 +8,7 @@ import { HELPED_SHOP, OWN_SHOP } from "./shops";
 import { AgentBuddy } from "./buddy";
 import { StandInBuddyHost } from "./buddyKit";
 import { MockHost, MockRuntime } from "./index";
+import { PLANNED_STEP_MS } from "./host";
 import { ACTIVITY_KEPT_MONTHS, ACTIVITY_SEED, BOT_SEED, JOB_SEED, ROUTINE_SEED } from "./seed";
 
 const T0 = 1_800_000_000;
@@ -482,5 +483,51 @@ describe("Pause one member (the redesign's team flow)", () => {
     }
     await expect(rt.request("team.pauseMember", {} as { member: string })).rejects.toMatchObject({ code: "bad_request" });
     expect(await rt.request("team.state", {})).toMatchObject({ pausedMembers: {} });
+  });
+});
+
+describe("a working job's planned steps (item 325c)", () => {
+  const planned = JOB_SEED.find((j) => j.planned?.length)!;
+
+  it("takes one planned step at a time, each becoming a real trace step as it is reached, and none once it is done", async () => {
+    const { rt } = await open();
+    const first = await rt.request("jobs.get", { job: planned.id });
+    expect(first.plannedSteps).toEqual(planned.planned);
+    const before = first.trace.length;
+    await vi.advanceTimersByTimeAsync(PLANNED_STEP_MS);
+    const next = await rt.request("jobs.get", { job: planned.id });
+    expect(next.plannedSteps).toEqual(planned.planned!.slice(1));
+    expect(next.trace).toHaveLength(before + 1);
+    expect(next.trace.at(-1)).toMatchObject({ found: planned.planned![0], result: "running" });
+    expect(next.trace.at(-2)?.result).toBe("pass");
+    await vi.advanceTimersByTimeAsync(PLANNED_STEP_MS * planned.planned!.length);
+    const all = await rt.request("jobs.get", { job: planned.id });
+    expect(all.plannedSteps).toBeUndefined();
+    expect(all.trace).toHaveLength(before + planned.planned!.length);
+  });
+
+  it("drops the plan when the job is stopped, and a late timer then changes nothing", async () => {
+    const { rt } = await open();
+    await rt.request("jobs.stop", { job: planned.id });
+    const stopped = await rt.request("jobs.get", { job: planned.id });
+    expect(stopped.stage).toBe("cancelled");
+    expect(stopped.plannedSteps).toBeUndefined();
+    const len = stopped.trace.length;
+    await vi.advanceTimersByTimeAsync(PLANNED_STEP_MS * 10);
+    expect((await rt.request("jobs.get", { job: planned.id })).trace).toHaveLength(len);
+  });
+
+  it("keeps its plan while Pause everyone holds it and takes the next step after Resume, and a reset drops late timers", async () => {
+    const { rt, host } = await open();
+    await rt.request("team.pause", {});
+    await vi.advanceTimersByTimeAsync(PLANNED_STEP_MS * 3);
+    const held = await rt.request("jobs.get", { job: planned.id });
+    expect(held.plannedSteps).toEqual(planned.planned);
+    await rt.request("team.resume", {});
+    await vi.advanceTimersByTimeAsync(PLANNED_STEP_MS);
+    expect((await rt.request("jobs.get", { job: planned.id })).plannedSteps).toEqual(planned.planned!.slice(1));
+    host.reset();
+    await vi.advanceTimersByTimeAsync(PLANNED_STEP_MS - 1);
+    expect((await rt.request("jobs.get", { job: planned.id })).plannedSteps).toEqual(planned.planned);
   });
 });

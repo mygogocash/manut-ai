@@ -24,9 +24,15 @@
 //! whatever it brings; the digits compared once, without an early exit, and a wrong or late code ends the pairing; the
 //! passkey's own two minutes from the digits on (`REGISTRATION_TTL`); a passkey that belongs to another phone, or a Mac
 //! that keeps seven already, refused; and the phone kept only through the shell's own pairing window
-//! (`remote_keys::add_device`). What the page decided by itself, whether the person or phone that asked may still pair
+//! (`remote_keys::keep_pending`). What the page decided by itself, whether the person or phone that asked may still pair
 //! (`may` in serve.ts and host.ts), it still decides, at the same two moments as before: before the keychain write
 //! (`keep`) and after it (`finish`), each within `KEEP_WAIT`, and a page that does not answer keeps nothing.
+//!
+//! Since item 206k the phone `keep` writes is pending (an item of its own, `remote_keys::PENDING_ACCOUNT`): the gate, the
+//! sessions and the page's read leave it out, but for the open pairing's own read-back. `finish` moves it among the paired
+//! phones before the phone is told, and reads the switch and the record again once that write is back. A pairing cut off
+//! between the two (the app quitting, or a removal the keychain refused) leaves it pending, never paired, and the app's
+//! start and each new pairing sweep it.
 //!
 //! The pairing door's stream is bound here when a road opens it (`bind`), and its frames are answered here
 //! (`on_frame`), under the road's own lock: what they send goes back to that road to send. Everything else that sends
@@ -237,9 +243,16 @@ pub trait PairEnv: Send + Sync + 'static {
     fn record(&self) -> Result<Option<Doc>, String>;
     /// Opens or closes the keychain's window for adding one phone (`Gate::set_pairing`).
     fn window(&self, open: bool) -> Result<(), &'static str>;
-    /// Keeps the phone, spending the window (`remote_keys::add_device`).
+    /// Keeps the phone pending, spending the window (`remote_keys::keep_pending`, item 206k): the gate, the sessions and the
+    /// page's read leave it out until `promote`.
     fn add(&self, device: Device) -> Result<(), String>;
-    /// Forgets a phone kept by a pairing that then failed.
+    /// Moves the pending phone among the paired phones (`remote_keys::promote`), before it is told it paired.
+    fn promote(&self, id: &str) -> Result<(), String>;
+    /// Whether the phone is paired now and not pending, read again after the write; a read that fails is an error.
+    fn is_paired(&self, id: &str) -> Result<bool, String>;
+    /// Clears every pending phone but `spare` (`remote_keys::sweep_pending`).
+    fn sweep(&self, spare: Option<&str>) -> Result<(), String>;
+    /// Forgets a phone kept by a pairing that then failed, pending or paired.
     fn remove(&self, id: &str);
     fn fill(&self, out: &mut [u8]) -> Result<(), &'static str>;
     /// Milliseconds since 1970, for what the page shows and the record's dates; never what decides an expiry.
@@ -274,11 +287,24 @@ impl PairEnv for ShellEnv {
     }
 
     fn add(&self, device: Device) -> Result<(), String> {
-        crate::remote_keys::add_device(device)
+        crate::remote_keys::keep_pending(device)
+    }
+
+    fn promote(&self, id: &str) -> Result<(), String> {
+        crate::remote_keys::promote(id)
+    }
+
+    fn is_paired(&self, id: &str) -> Result<bool, String> {
+        crate::remote_keys::is_paired(id)
+    }
+
+    fn sweep(&self, spare: Option<&str>) -> Result<(), String> {
+        crate::remote_keys::sweep_pending(spare).map(|_| ())
     }
 
     fn remove(&self, id: &str) {
-        let _ = crate::remote_keys::change(|doc| Ok(crate::remote_keys::without_device(doc, id)));
+        // A removal the keychain refuses leaves a pending phone pending, which the next sweep clears; never paired.
+        let _ = crate::remote_keys::remove_device(id);
     }
 
     fn fill(&self, out: &mut [u8]) -> Result<(), &'static str> {
@@ -306,8 +332,10 @@ enum Step {
     Registered,
     /// The keychain is being written.
     Keeping,
-    /// Kept; the page's word before the phone is told is awaited.
+    /// Kept pending; the page's word before the phone is told is awaited.
     Kept,
+    /// The page said yes, and the pending phone is being moved among the paired phones, outside the lock.
+    Promoting,
     /// The page said yes, and the phone is being told it is paired, outside the lock; the page hears once it was.
     Telling,
 }
@@ -349,6 +377,8 @@ struct Open {
     device: Option<Device>,
     /// The phone once kept: its id, its name and its door token's hash.
     kept: Option<(String, String, String)>,
+    /// The id of the phone this pairing is keeping or kept pending, from the keychain write on, so a sweep spares it.
+    held: Option<String>,
     page: Sink,
 }
 
@@ -500,6 +530,10 @@ impl Pairing {
         if tailnet.is_some_and(|n| !tailnet_name_ok(n)) {
             return Err(word::INVALID);
         }
+        // Item 206k: what an earlier pairing left pending (the app quit before its last word, or the keychain refused its
+        // removal) is cleared first. No pairing is open, so none is spared; a sweep that fails refuses the new pairing,
+        // whose own phone could not be kept pending beside the old one anyway, and the old one stays pending.
+        self.env.sweep(None).map_err(|_| word::INVALID)?;
         let rp = self.env.origin().and_then(|o| Rp::of_origin(&o)).ok_or(word::INVALID)?;
         let doc = self.env.record().map_err(|_| word::INVALID)?.ok_or(word::INVALID)?;
         let host_key = doc.host.as_ref().ok_or(word::INVALID)?;
@@ -555,6 +589,7 @@ impl Pairing {
             bound: None,
             device: None,
             kept: None,
+            held: None,
             page,
         });
         Ok(Started { pairing: generation, door_id, token_hash: hash, link, expires_at })
@@ -595,6 +630,21 @@ impl Pairing {
     /// The pairing open now, if any.
     pub fn open_generation(&self) -> Option<u64> {
         self.state.lock_or_recover().open.as_ref().map(|o| o.generation)
+    }
+
+    /// The phone the open pairing kept pending and the page is reading back before its last word (item 206k), the one
+    /// pending phone the page's read may show; `None` at every other moment.
+    pub fn read_back_id(&self) -> Option<String> {
+        let state = self.state.lock_or_recover();
+        state.open.as_ref().filter(|o| o.step == Step::Kept).and_then(|o| o.kept.as_ref()).map(|(id, _, _)| id.clone())
+    }
+
+    /// Clears what earlier pairings left pending, sparing the open pairing's own phone (item 206k): at the app's start, in
+    /// case it quit between a pairing's `keep` and its `finish`. A sweep that fails leaves them pending, and the next start
+    /// or pairing tries again.
+    pub fn sweep_stale(&self) -> Result<(), String> {
+        let spare = self.state.lock_or_recover().open.as_ref().and_then(|o| o.held.clone());
+        self.env.sweep(spare.as_deref())
     }
 
     /// The stream `token` ended. A pairing waiting for the phone's proof or its passkey cannot finish without it; one that
@@ -648,7 +698,7 @@ impl Pairing {
             // Nothing is read while the person types the digits.
             Step::Code => Err(word::MALFORMED),
             // Nothing more is read once the passkey came: what the phone sends now is dropped.
-            Step::Registered | Step::Keeping | Step::Kept | Step::Telling => Ok(Vec::new()),
+            Step::Registered | Step::Keeping | Step::Kept | Step::Promoting | Step::Telling => Ok(Vec::new()),
         };
         match read {
             Ok(frames) => Out { frames, close: false },
@@ -794,7 +844,9 @@ impl Pairing {
                 return Err(reason);
             }
             open.step = Step::Keeping;
-            open.device.take().ok_or(word::CLOSED)?
+            let device = open.device.take().ok_or(word::CLOSED)?;
+            open.held = Some(device.id.clone());
+            device
         };
         let (id, name, hash) = (device.id.clone(), device.name.clone(), device.token_hash.clone());
         let added = self.env.add(device);
@@ -829,13 +881,14 @@ impl Pairing {
         Ok(Kept { id, name, token_hash: hash })
     }
 
-    /// The page's word after the keychain write. Yes: the phone is told it is paired, and only once its road took that does
-    /// the pairing end and the page hear the phone's name, so the page's next move (revoking the code's door, which ends the
-    /// stream) cannot come before it. No, a late word, the switch gone, a phone whose stream has ended or a road that refused
-    /// the outcome: the phone is forgotten again, and the page is told it failed, since a phone that never heard `paired`
-    /// keeps nothing of this Mac.
+    /// The page's word after the keychain write. Yes: the pending phone is moved among the paired phones (item 206k), the
+    /// switch and the record are read again once that write is back, and only then is the phone told it is paired; only once
+    /// its road took that does the pairing end and the page hear the phone's name, so the page's next move (revoking the
+    /// code's door, which ends the stream) cannot come before it. No, a late word, the switch gone, a phone whose stream has
+    /// ended, a move the keychain refused or a road that refused the outcome: the phone is forgotten again, and the page is
+    /// told it failed, since a phone that never heard `paired` keeps nothing of this Mac.
     pub fn finish(&self, generation: u64, yes: bool, now: Instant) -> Result<(), &'static str> {
-        let (frames, wire) = {
+        let id = {
             let mut state = self.state.lock_or_recover();
             if !Self::is_open(&state, generation) {
                 return Err(word::CLOSED);
@@ -852,9 +905,33 @@ impl Pairing {
                 self.finish_after(after);
                 return Err(reason);
             }
-            let Some(wire) = open.bound.as_ref().map(|(_, w)| w.clone()) else {
+            if open.bound.is_none() {
                 // The phone's stream ended while the page read the record back: nothing can tell it.
                 let after = self.fail(&mut state, why::REFUSED);
+                drop(state);
+                self.finish_after(after);
+                return Err(why::REFUSED);
+            }
+            open.step = Step::Promoting;
+            open.kept.as_ref().map(|(id, _, _)| id.clone()).ok_or(word::CLOSED)?
+        };
+        // The keychain is written with no lock held, as `keep`'s write is; then the record is read again, so the phone is
+        // told only what the keychain now holds (rule 4: checked again after the wait).
+        let promoted = self.env.promote(&id).and_then(|()| self.env.is_paired(&id));
+        let (frames, wire) = {
+            let mut state = self.state.lock_or_recover();
+            if !Self::is_open(&state, generation) {
+                // Cancelled or switched off while the keychain wrote: that ending forgot the phone, which `kept` still
+                // named, and it is forgotten once more here, after the write, in case the ending's removal came first.
+                drop(state);
+                self.env.remove(&id);
+                return Err(word::CLOSED);
+            }
+            let switch_on = self.env.switch_on();
+            let open = state.open.as_mut().ok_or(word::CLOSED)?;
+            let wire = open.bound.as_ref().map(|(_, w)| w.clone());
+            let (Ok(true), true, Some(wire)) = (promoted, switch_on, wire) else {
+                let after = self.refuse(&mut state, why::REFUSED);
                 drop(state);
                 self.finish_after(after);
                 return Err(why::REFUSED);
@@ -892,7 +969,7 @@ impl Pairing {
             let mut state = self.state.lock_or_recover();
             let Some(open) = state.open.as_ref().filter(|o| o.generation == generation) else { return false };
             // The keychain write is not cut short: `keep` decides once it is back.
-            if matches!(open.step, Step::Keeping | Step::Telling) || now < open.deadline {
+            if matches!(open.step, Step::Keeping | Step::Promoting | Step::Telling) || now < open.deadline {
                 return true;
             }
             self.refuse(&mut state, why::EXPIRED)
