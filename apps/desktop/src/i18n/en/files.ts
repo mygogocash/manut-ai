@@ -78,7 +78,7 @@ export const files = {
   "files.tabPreview": "{name} (preview, open it twice to keep it)",
   "files.closeAsk": "Save your changes to {name} before closing it?",
   "files.closeSave": "Save and close",
-  "files.closeSaveFailed": "{name} could not be saved, so it is still open.",
+  "files.closeSaveFailed": "Couldn't save {name}. It's still open, with your changes. Try saving again.",
   "files.treeShow": "Files",
   "files.treeBack": "Back to files",
   "files.noFileOpen": "No file is open. Pick one from the list.",

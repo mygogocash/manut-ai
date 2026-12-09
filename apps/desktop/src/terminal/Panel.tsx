@@ -381,7 +381,9 @@ export function TerminalPanel() {
           e.preventDefault();
           if (!settled) return;
           const step = e.shiftKey ? STEP * 4 : STEP;
-          set(height + (e.key === "ArrowUp" ? step : -step));
+          // Start from what is stored now, not from this render's `height`: presses that land before React draws again
+          // (a held key, or a loaded machine) would all add to the same old height and only the last would count.
+          set(clampPanelH(panelHeightIn(scope), window.innerHeight) + (e.key === "ArrowUp" ? step : -step));
         }}
       />
       <ScriptBar />

@@ -199,8 +199,10 @@ export function ModelMenu(p: ModelMenuProps) {
           <ModelIcon model={p.mark.model} provider={p.mark.provider} size={14} />
           <span className={`mp-d${p.live ? " live" : ""}`} aria-hidden="true" />
         </span>
-        {open ? (
-          // GoSpark's chip says what the open card is for, in place of the model and its level
+        {open && p.efforts.length > 0 ? (
+          // GoSpark's chip says what the open card is for, in place of the model and its level. Only where a level can be
+          // picked: before a chat's agent has listed any (Home, before the first message) the chip keeps the model's name, since
+          // the person would be asked to select what is not there (item box-menus, 9 Dec 2026)
           <span className="mp-l" data-testid="model-select">
             {t("ef.select")}
           </span>
@@ -229,7 +231,8 @@ export function ModelMenu(p: ModelMenuProps) {
           if (why === "escape") pillRef.current?.focus();
         }}
         side={p.side ?? "top"}
-        align="right"
+        align="left"
+        fit
         label={t("mp.title")}
         width={330}
         className="mp-pop bx-pop ef-pop"

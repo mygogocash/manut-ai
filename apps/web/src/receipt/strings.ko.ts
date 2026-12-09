@@ -27,7 +27,7 @@ export const ko: ReceiptStrings = {
   signIn: "로그인",
   subscriptionLine: "Manut AI 구독",
   billedToLine: (business) => `청구 대상: ${business}`,
-  referenceLine: (reference) => `참조 번호 ${reference}`,
+  referenceLine: (reference) => `결제 참조 번호 ${reference}`,
   notFoundTitle: "이 영수증을 열 수 없습니다",
   notFoundBody: "영수증이 없거나 내가 소유하지 않은 워크스페이스의 영수증일 수 있습니다. 해당 워크스페이스의 소유자로 로그인하면 볼 수 있습니다.",
 };

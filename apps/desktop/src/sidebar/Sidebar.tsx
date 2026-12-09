@@ -311,11 +311,11 @@ export function Sidebar() {
     return url ? { copyLink: url } : {};
   };
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
-  // Manut's row opens the lead's own chat, where its first-week questions and updates arrive; with no team yet, New chat's Home
+  // Manut's row opens the lead's own chat, where its first-week questions and updates arrive; with no team yet (the list read, and no lead in it), New chat's Home
   const go = (row: PlaceRow) => {
     if (row === "manut") {
-      if (lead) void s.selectBot(lead);
-      else s.openPage("home");
+      // the store decides: a press before the members list has arrived waits for it (state/createStore.ts `openManut`)
+      s.openManut();
       return;
     }
     s.openPage(rowPage(row));

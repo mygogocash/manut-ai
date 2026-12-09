@@ -30,7 +30,7 @@ describe("permission modes", () => {
     expect(startAgain("claude", undefined)).toBeUndefined();
   });
   it("item 355: Claude Code's Auto is named as its own, not as Codex's Auto in folder, in every language", () => {
-    const want: Record<Lang, [string, string]> = { en: ["Auto", "Runs what it judges safe; asks for the rest"], ja: ["Auto", "安全と判断したものは実行し、それ以外は確認します"], ko: ["Auto", "안전하다고 판단한 것은 실행하고, 나머지는 물어봐요"], zh: ["Auto", "直接运行它判断安全的操作，其余的先询问"] } as Record<Lang, [string, string]>;
+    const want: Record<Lang, [string, string]> = { en: ["Auto", "Runs what it thinks is safe; asks you about the rest"], ja: ["Auto", "安全だと思うことは実行し、残りは確認します"], ko: ["Auto", "안전하다고 생각하는 것은 실행하고, 나머지는 물어봐요"], zh: ["Auto", "直接运行它认为安全的操作，其余的先询问"] } as Record<Lang, [string, string]>;
     try {
       for (const lang of ["en", "ja", "ko", "zh"] as Lang[]) {
         setLang(lang);
@@ -44,8 +44,8 @@ describe("permission modes", () => {
     } finally {
       setLang("en");
     }
-    expect(modeHint("bypassPermissions", "claude")).toBe("Asks nothing: commands, pushes and network calls run");
-    expect(modeHint("full-access", "codex")).toBe("Asks nothing and runs with no sandbox");
+    expect(modeHint("bypassPermissions", "claude")).toBe("Asks nothing: commands, pushes and anything online all run");
+    expect(modeHint("full-access", "codex")).toBe("Asks nothing, and nothing limits what it can reach on this computer");
   });
   it("names each mode, and a mode it does not offer as the agent's own", () => {
     expect(modeLabel("plan")).toBe("Plan");

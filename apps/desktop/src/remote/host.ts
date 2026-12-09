@@ -48,7 +48,7 @@ import { type Session, type Sessions, pageSessions } from "./coreChannel";
 import { type Level, OFFERED_LEVELS } from "./levels";
 import type { ShellRelayEvents } from "./shellRelay";
 import { type LinkState, type RelayProbe, type RelayRoad, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
-import { PairingDoor, type PairingView } from "./pairing";
+import { PairingDoor, type PairingRole, type PairingView } from "./pairing";
 import { DoorLink, type DoorShell } from "./door";
 import { Roads } from "./roads";
 import { LivePlan, liveCounts } from "./live";
@@ -231,7 +231,7 @@ export class RemoteMac {
   #tailscale: TailscaleRoad = { state: "off" };
   #local: LocalRoad = { state: "off" };
   #localTurn = 0;
-  #pairing: PairingDoor | null = null;
+  #pairing: PairingRole | null = null;
   #server: Server | null = null;
   #challenges: Challenges = new DecisionChallenges();
   /** Who answers each hello and keeps each session (item 206c, coreChannel.ts): the shell in the desktop app, made anew for
@@ -767,7 +767,21 @@ export class RemoteMac {
       },
       core: this.#deps.core,
     });
-    this.#pairing = new PairingDoor({
+    const tailnet = () => (this.#tailscale.state === "on" ? this.#tailscale.name : null);
+    const onView = (view: PairingView) => {
+      this.#pairingView = view;
+      this.#changed();
+    };
+    // In the desktop app the shell pairs a phone (item 206h, shellPairing.ts): it reads the pairing door's stream on every road
+    // and makes K, and the page is told only what it draws. Elsewhere the page pairs itself, as before.
+    this.#pairing = this.#deps.core?.pairing?.({
+      vault,
+      allowDevice: (id, hash) => link.allowDevice(id, hash),
+      revokeDevice: (id) => link.revokeDevice(id),
+      tailnet,
+      onView,
+      onPaired: () => this.#changed(),
+    }) ?? new PairingDoor({
       hostId: identity.hostId,
       appUrl: `${rp.origin}/app/`,
       rp,
@@ -779,11 +793,8 @@ export class RemoteMac {
       now: () => this.#deps.now(),
       timers: this.#timers,
       ...(this.#deps.random ? { random: this.#deps.random } : {}),
-      tailnet: () => (this.#tailscale.state === "on" ? this.#tailscale.name : null),
-      onView: (view) => {
-        this.#pairingView = view;
-        this.#changed();
-      },
+      tailnet,
+      onView,
       onPaired: () => this.#changed(),
     });
     link.setPresence("available", Math.floor(this.#deps.now() / 1000));
@@ -863,16 +874,18 @@ export class RemoteMac {
     this.#tailscale = { state: "starting" };
     this.#changed();
     const door = new DoorLink({ shell: this.#deps.door, hostId, origin, events: roads.eventsFor("door") });
+    // The road is in place before the door opens (item 206g): a door a reload of this page left running hands back its
+    // phones' sessions with its answer, and the host answers each at once, down this road.
+    roads.setRoad("door", door);
     try {
       const served = await door.open();
-      if (generation !== this.#generation || this.#link !== roads) {
-        door.stop();
-        return false;
-      }
-      roads.setRoad("door", door);
+      // Turned off, or the switch went, while it opened: whatever did so took the road away, which stopped the door.
+      if (generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
       this.#tailscale = { state: "on", name: served.name, port: served.port };
       this.#announceRoad();
     } catch (e) {
+      if (generation !== this.#generation || this.#link !== roads || this.#tailscale.state !== "starting") return false;
+      roads.removeRoad("door");
       this.#tailscale = { state: "failed", why: e instanceof Error ? e.message : String(e) };
     }
     this.#changed();
@@ -928,17 +941,20 @@ export class RemoteMac {
     this.#local = { state: "starting" };
     this.#changed();
     const door = new DoorLink({ shell, hostId, origin, events: roads.eventsFor("local") });
+    // In place before the door opens, as the tailnet's door is (item 206g): a reload's sessions come with the answer.
+    roads.setRoad("local", door);
     try {
       const addresses = await door.open();
-      // Off already queued shell.off after this on, even when the IPC reply is still pending.
+      // Off already queued shell.off after this on, even when the IPC reply is still pending, and took the road away.
       if (turn !== this.#localTurn || this.#link !== roads) return false;
-      roads.setRoad("local", door);
       this.#local = { state: "on", addresses };
       this.#announceRoad();
     } catch {
       if (turn === this.#localTurn) {
         this.#local = { state: "failed" };
-        void shell.off().catch(() => undefined);
+        // Taking the road away stops the door, which asks the shell to close it.
+        if (this.#link?.has("local")) this.#link.removeRoad("local");
+        else void shell.off().catch(() => undefined);
       }
     }
     this.#changed();

@@ -214,7 +214,7 @@ test("a failed job offers Try this step again and Skip, and its retried send ask
   await shot(page, "job-failed");
 
   await page.getByTestId("job-next-retry").click();
-  await expect(page.getByTestId("job-next-status")).toHaveText("Trying that step again. If it sends anything, it asks you first in Needs you.");
+  await expect(page.getByTestId("job-next-status")).toHaveText("Trying that step again. If it sends anything, it asks you first, and the question appears in Needs you.");
   await expect(page.getByTestId("canvas-tag")).toHaveText("Waiting for you");
   await expect(page.getByTestId("canvas-open-needs")).toBeVisible();
   await expect(page.getByTestId("job-next-retry")).toHaveCount(0);

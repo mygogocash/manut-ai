@@ -107,6 +107,8 @@ list names only.
   4. Push when the item is done, not on the way. Every pull request here shares about ten CodeRabbit reviews an hour, and
      a push can spend one.
   5. Name in your report the rules that applied and what you did for each.
+  6. Run step 1 again before every later push too, after a review or CI fix: a changed script or table can break what the
+     first run passed. Fix every failure it prints and check the new lines against the rule files it names.
 - When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/alpha`,
   since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
   CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. If the
