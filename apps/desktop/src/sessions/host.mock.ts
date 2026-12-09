@@ -31,7 +31,7 @@ import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
-import { CORE_AGENTS, MockCore } from "./mockCore";
+import { CORE_AGENTS, MOCK_PLAIN_CHAT_BASE, MockCore } from "./mockCore";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
 
@@ -1140,7 +1140,8 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (fork) mode = agent === "claude" ? "default" : "ask";
     // a Claude Code or Codex chat of a SESSIONS row is the core's to record, with an id the core gives (item 218c)
     const recorded = !!this.core && !!session && CORE_AGENTS.includes(agent) && !fork && !(session && keptInHelper(agent) && this.g.__manutMockDaemonOn);
-    const id = recorded ? this.core!.nextId() : ++this.next;
+    // a chat the core does not record takes an id from a range the core never issues, so the two never share a key of `chats`
+    const id = recorded ? this.core!.nextId() : this.core ? MOCK_PLAIN_CHAT_BASE + ++this.next : ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
     // as the shell's `start_lane_with`: a session still kept by the helper is handed back by any
     // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
@@ -1191,13 +1192,16 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     }
     const c = this.chats.get(id);
     if (!c) throw new Error("no such session");
-    // the person's message joins the journal before the agent can answer it (`ChatSessions::input`); one the chat refuses is dropped
-    // by its `message.dropped`, as the page's fold reads it
-    if (input.kind === "send" && input.id) this.core?.userMessage(id, input.text, input.id);
-    // and an answer is decided in the core, which journals it before the agent hears it (item 221d)
+    // the person's message joins the journal once the chat has accepted it and before the agent can answer it (`ChatSessions::input`):
+    // a send to a chat that ended throws first and journals nothing, and a steer is kept as a send is
+    const journal = () => {
+      if ((input.kind === "send" || input.kind === "steer") && input.id) this.core?.userMessage(id, input.text, input.id);
+    };
+    // an answer is decided in the core, which journals the decision before the agent hears it, and keeps it decided even when the
+    // delivery then fails (item 221d)
     if (input.kind === "approve") this.core?.decided(id, input.request_id, input.choice);
     if (input.kind === "clarify") this.core?.decided(id, input.request_id, "answer");
-    c.input(input);
+    c.input(input, journal);
   }
   async chatClose(id: number) {
     this.log({ op: "chat.close", id });
@@ -2414,10 +2418,11 @@ class MockChat {
     this.at(at + 120, () => this.emit({ event: "delta", text: parts[1] }));
     this.at(at + 240, () => this.emit({ event: "message", id: `m${++this.seq}`, text }));
   }
-  input(i: ChatInput) {
+  input(i: ChatInput, accepted: () => void = () => undefined) {
     if (this.dead) throw new Error("the session has ended");
     if (i.kind === "send" && this.turn && i.id) {
       // sent while a turn runs: it waits until the agent takes it
+      accepted();
       this.queue.push({ text: i.text, id: i.id, images: i.images });
       this.emit({ event: "message.queued", id: i.id });
       return;
@@ -2427,6 +2432,7 @@ class MockChat {
       // into the running turn, then says it took it
       if (!steersOf(this.agent)) throw new Error(`${agentDef(this.agent).label} cannot take a message into a running answer`);
       if (!this.turn) throw new Error("nothing is running to steer");
+      accepted();
       this.at(60, () => this.emit({ event: "message.taken", id: i.id }));
       return;
     }
@@ -2443,6 +2449,7 @@ class MockChat {
       return;
     }
     if (i.kind === "send") {
+      accepted();
       if (!this.turn) {
         this.turn = true;
         this.emit({ event: "turn.start" });

@@ -38,6 +38,10 @@ export const MOCK_SESSION_EFFECTS = 64;
 export const MOCK_PULL_COMMANDS = 8;
 export const MOCK_PULL_OUTPUT = 4_096;
 
+/** The first id of a chat the host makes that the core does not record. The core's ids count up from 1 and it holds at most `MOCK_CHATS`
+ *  chats, so an id from here never meets one of its own, in this page or after a reload that gives a core its old counter back. */
+export const MOCK_PLAIN_CHAT_BASE = 1_000_000;
+
 /** The agents whose chats the core records and the page takes up again (`Adapter::adoptable`). */
 export const CORE_AGENTS: readonly string[] = ["claude", "codex"];
 
@@ -152,6 +156,16 @@ export class MockCore {
       /* no storage: the core then holds nothing past this page */
     }
   }
+  /** Save a claim that must last (a notice given, work done): when the write fails the claim is undone and the caller sees the failure,
+   *  so a reload never offers the same notice again after a page was told it had it, and finished work never comes back unnoticed. */
+  private saveClaim(undo: () => void) {
+    try {
+      this.process.setItem(CORE_PROCESS_KEY, JSON.stringify(this.proc));
+    } catch {
+      undo();
+      throw new Error("the core could not save what it was told");
+    }
+  }
   /** The app's process starting again: what it held in memory is gone, what it wrote to files stays. */
   static restart(process: KeyStore): void {
     process.removeItem(CORE_PROCESS_KEY);
@@ -258,6 +272,9 @@ export class MockCore {
   record(id: number, ev: ChatEvent, away = false): ChatEvent {
     const c = this.chat(id);
     if (!c) return ev;
+    // a replay is history the record and the journal hold already: it changes neither, so a second delivery of a turn end raises no
+    // second effect or notice (the away hook may carry a page's replay back in)
+    if (ev.replay === true) return ev;
     const e: ChatEvent = { ...ev };
     // An ask is stamped with the generation of its record before anything keeps or hears it, as `observed` in `agent_chat/live.rs` stamps
     // it (item 221c): the same ask emitted again while it waits keeps its generation, and a request id used again after its ask was over
@@ -316,6 +333,8 @@ export class MockCore {
     const c = this.chat(id);
     if (!c) return;
     c.exit = { code, error };
+    // the journal keeps the exit as `agent_chat` writes one: the fold reads it as the end of a turn that never sent its own
+    this.append(c.session, { event: "exit", code, error });
     this.save();
     if (!away && c.attached) this.out.get(id)?.({ event: "exit", code, error });
   }
@@ -366,7 +385,8 @@ export class MockCore {
           ...Object.values(c.asks),
           ...c.ends.filter((x) => this.holds(c.session, x.n) || c.notices.some((m) => m.n === x.n)),
         ].sort((a, b) => a.n - b.n)
-      : c.events.filter(({ e }) => !isAsk(e.event) || c.asks[String(e.request_id)]?.n !== undefined);
+      : // an open ask is replayed once, as its latest version (the stored ordinal), as `adopt.rs` compares it
+        c.events.filter(({ n, e }) => !isAsk(e.event) || c.asks[String(e.request_id)]?.n === n);
     const replay: ChatEvent[] = chosen.map(({ n, e }) => ({
       ...e,
       ...at(n),
@@ -386,9 +406,13 @@ export class MockCore {
     const c = this.chat(id);
     const at = c?.notices.findIndex((x) => x.n === seq) ?? -1;
     if (!c || at < 0) return null;
+    const before = { notices: [...c.notices], ends: [...c.ends] };
     const [taken] = c.notices.splice(at, 1);
     this.trimEnds(c);
-    this.save();
+    this.saveClaim(() => {
+      c.notices = before.notices;
+      c.ends = before.ends;
+    });
     return taken!.notice;
   }
 
@@ -443,8 +467,11 @@ export class MockCore {
   /** `core_outbox_done`: the effects the page ran are forgotten. Unlike the Rust outbox it keeps no list of what was done: no end is
    *  ever heard twice here (a replay is never journalled or raised again, and there is no daemon to hand an end over twice). */
   doneWork(ids: readonly string[]): void {
-    this.proc.effects = this.proc.effects.filter((x) => !ids.includes(x.id));
-    this.save();
+    const before = this.proc.effects;
+    this.proc.effects = before.filter((x) => !ids.includes(x.id));
+    this.saveClaim(() => {
+      this.proc.effects = before;
+    });
   }
 
   /** A page's load: what the earlier page took and never finished waits again (only reads are ever raised here, which are safe to run
