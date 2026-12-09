@@ -126,10 +126,6 @@ impl Page {
     fn take(&self) -> Vec<Value> {
         std::mem::take(&mut self.events.lock().unwrap())
     }
-
-    fn kinds(&self) -> Vec<String> {
-        self.events.lock().unwrap().iter().map(|e| e["t"].as_str().unwrap().to_owned()).collect()
-    }
 }
 
 fn ready_text(devices: &[&str]) -> String {
@@ -417,7 +413,7 @@ fn the_webhook_link_serves_no_phone() {
     // Nor does it let a phone in or push to one, whatever the page asks.
     assert_eq!(hooks.page_send(json!({"t": "device", "v": 1, "id": DEVICE, "tokenHash": HASH})), Err(word::OFF));
     assert_eq!(hooks.page_send(json!({"t": "push", "v": 1, "kind": "decision", "devices": [DEVICE]})), Err(word::OFF));
-    assert_eq!(hooks.page_send(json!({"t": "unhook", "v": 1, "id": "h_1"})), Ok(true));
+    assert_eq!(hooks.page_send(json!({"t": "unhook", "v": 1, "id": "h".repeat(43)})), Ok(true));
 }
 
 #[test]
@@ -453,9 +449,11 @@ fn a_session_outlives_the_page_reloading_and_the_next_page_is_handed_it_with_wha
     let attached = link.attach(next.sink(), env.sessions());
     assert_eq!(attached.state, "ready");
     assert_eq!(attached.sessions, vec![json!({"stream": 7, "device": DEVICE, "session": session})]);
-    assert_eq!(attached.queued.len(), 2);
-    assert_eq!(attached.queued[0]["message"], b64(b"while reloading"));
-    assert_eq!(attached.queued[1], json!({"t": "relay", "message": {"t": "delivery", "v": 1, "hook": "h_1"}}));
+    // The socket is still ready, so its `ready` comes first, then what waited.
+    assert_eq!(attached.queued.len(), 3);
+    assert_eq!(attached.queued[0], json!({"t": "ready", "hooks": ["h_1"]}));
+    assert_eq!(attached.queued[1]["message"], b64(b"while reloading"));
+    assert_eq!(attached.queued[2], json!({"t": "relay", "message": {"t": "delivery", "v": 1, "hook": "h_1"}}));
     // The pairing door's stream belonged to the page that went, so it ends; the phone's session does not.
     assert_eq!(drain(&mut link).0, vec![json!({"t": "close", "v": 1, "stream": 9})]);
     link.page_message(7, session, b"after", env.sessions()).unwrap();
@@ -467,7 +465,7 @@ fn a_session_outlives_the_page_reloading_and_the_next_page_is_handed_it_with_wha
         link.on_binary(&bin(7, &f), &env);
     }
     let third = Page::default();
-    assert_eq!(link.attach(third.sink(), env.sessions()).queued[0]["message"], b64(b"lost?"));
+    assert_eq!(link.attach(third.sink(), env.sessions()).queued[1]["message"], b64(b"lost?"), "after the socket's ready");
 }
 
 #[test]
@@ -487,7 +485,9 @@ fn the_reload_queue_holds_its_limit_and_one_past_ends_that_phones_stream() {
     assert_eq!(drain(&mut link).0, vec![json!({"t": "close", "v": 1, "stream": 7})]);
     let next = Page::default();
     let attached = link.attach(next.sink(), env.sessions());
-    assert_eq!(attached.queued.len(), PAGE_QUEUE_MAX);
+    // The socket's `ready` is handed beside the queue, not counted in it.
+    assert_eq!(attached.queued.len(), PAGE_QUEUE_MAX + 1);
+    assert_eq!(attached.queued[0]["t"], "ready");
     assert!(attached.sessions.is_empty());
     assert_eq!(env.sessions.lock().unwrap().len(), 0);
 }
@@ -653,9 +653,14 @@ fn over_a_real_socket_the_hello_is_signed_and_a_phone_is_answered_in_the_shell()
         let mut phone = TestPhone::new(DEVICE, 1);
         ws.send(Message::Text(open_text(11, DEVICE).into())).unwrap();
         ws.send(Message::Binary(bin(11, &phone.hello()).into())).unwrap();
+        // The Mac's welcome, within the test's wait: a socket that fails or closes first ends this relay, and the test
+        // hears of it as no answer, rather than leave this thread reading a dead socket.
+        let deadline = Instant::now() + Duration::from_secs(20);
         let welcome = loop {
-            if let Ok(Message::Binary(b)) = ws.read() {
-                break b[4..].to_vec();
+            match ws.read() {
+                Ok(Message::Binary(b)) => break b[4..].to_vec(),
+                Ok(_) if Instant::now() < deadline => {}
+                _ => return,
             }
         };
         ws.send(Message::Binary(bin(11, &phone.finish(&welcome).unwrap()).into())).unwrap();
@@ -678,17 +683,23 @@ fn over_a_real_socket_the_hello_is_signed_and_a_phone_is_answered_in_the_shell()
     *env.origin.lock().unwrap() = Some(origin);
     let link = Arc::new(Mutex::new(Link::new(Mode::Phones)));
     let page = Page::default();
-    link.lock().unwrap().attach(page.sink(), env.sessions());
+    // The page signals the phone's message as it is handed it, so the test waits on that signal.
+    let (heard_tx, heard_rx) = mpsc::channel::<()>();
+    let sink = page.sink();
+    let heard_tx = Mutex::new(heard_tx);
+    link.lock().unwrap().attach(Box::new(move |event| {
+        let taken = sink(event);
+        if event["t"] == "message" {
+            let _ = heard_tx.lock().unwrap().send(());
+        }
+        taken
+    }), env.sessions());
     let stop = Arc::new(AtomicBool::new(false));
     let (l, e, s) = (link.clone(), env.clone(), stop.clone());
     let socket = std::thread::spawn(move || dial_once(&l, &*e, &s));
     assert!(hello.recv_timeout(Duration::from_secs(20)).unwrap().1, "the relay took a hello signed by the relay key");
     // Wait for the phone's message to reach the page, then answer it.
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !page.kinds().contains(&"message".to_owned()) {
-        assert!(Instant::now() < deadline, "the page was handed the phone's message");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    heard_rx.recv_timeout(Duration::from_secs(20)).expect("the page was handed the phone's message");
     let events = page.take();
     assert!(!events.iter().any(|e| e["t"] == "frame" || e["t"] == "open"), "the page saw no frame of the session");
     let message = events.iter().find(|e| e["t"] == "message").unwrap();
@@ -745,4 +756,91 @@ fn over_a_real_socket_a_switched_off_relay_waits_long_and_another_copy_waits_lon
     env.on.store(false, Ordering::SeqCst);
     assert_eq!(dial_once(&Mutex::new(Link::new(Mode::Phones)), &env, &AtomicBool::new(false)), Ended::Stopped);
     assert_eq!(env.signed.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn a_ready_from_a_socket_that_dropped_while_no_page_was_attached_is_never_handed_to_the_next_page() {
+    let env = FakeEnv::new();
+    let mut link = Link::new(Mode::Phones);
+    // The page is reloading: the socket comes up and drops before the next one attaches.
+    assert!(link.on_ready(&ready_text(&[]), env.sessions()));
+    link.socket_down("closed", env.sessions());
+    link.set_state(LinkState::Waiting);
+    let page = Page::default();
+    let attached = link.attach(page.sink(), env.sessions());
+    assert_eq!(attached.state, "waiting");
+    assert!(attached.queued.iter().all(|e| e["t"] != "ready"), "a ready of a socket that is gone: {:?}", attached.queued);
+}
+
+#[test]
+fn a_page_that_reloads_after_the_ready_is_handed_the_sockets_webhook_addresses_again() {
+    let env = FakeEnv::new();
+    let (mut link, first) = up(&env, Mode::Phones);
+    // The first page took the live `ready` (in `up`); it reloads, and nothing arrives meanwhile.
+    link.detach();
+    first.gone.store(true, Ordering::SeqCst);
+    let second = Page::default();
+    let attached = link.attach(second.sink(), env.sessions());
+    assert_eq!(attached.state, "ready");
+    assert_eq!(attached.queued, vec![json!({"t": "ready", "hooks": ["h_1"]})]);
+    // A page that attaches again before the socket drops is handed it again too, and none once the socket is gone.
+    link.socket_down("closed", env.sessions());
+    link.dialling();
+    let third = Page::default();
+    assert!(link.attach(third.sink(), env.sessions()).queued.is_empty());
+}
+
+#[test]
+fn a_control_message_the_relay_could_not_read_is_refused_alone_and_never_closes_the_socket() {
+    let env = FakeEnv::new();
+    let (mut link, _page) = up(&env, Mode::Phones);
+    let id = "A".repeat(43);
+    let ask = "B".repeat(22);
+    for good in [
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(16)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "stripe", "secret": "s".repeat(256), "ask": ask}),
+        json!({"t": "unhook", "v": 1, "id": id}),
+        json!({"t": "confirm", "v": 1, "id": id, "ask": ask}),
+        json!({"t": "revert", "v": 1, "id": id, "ask": ask}),
+        json!({"t": "taken", "v": 1, "hook": id, "id": "d".repeat(128)}),
+        json!({"t": "push", "v": 1, "kind": "decision", "devices": [DEVICE]}),
+        json!({"t": "push", "v": 1, "kind": "finished"}),
+        json!({"t": "activity", "v": 1, "needsYou": 999, "working": 0}),
+    ] {
+        assert_eq!(link.page_send(good.clone()), Ok(true), "{good}");
+    }
+    drain(&mut link);
+    for bad in [
+        json!({"t": "hook", "v": 1}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "gitlab", "secret": "s".repeat(16)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(15)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(257)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "has space here!!"}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(16), "ask": null}),
+        json!({"t": "unhook", "v": 1, "id": "A".repeat(42)}),
+        json!({"t": "confirm", "v": 1, "id": id}),
+        json!({"t": "revert", "v": 1, "id": id, "ask": "B".repeat(23)}),
+        json!({"t": "taken", "v": 1, "hook": id, "id": "d".repeat(129)}),
+        json!({"t": "taken", "v": 1, "hook": id}),
+        json!({"t": "push", "v": 1, "kind": "news"}),
+        json!({"t": "push", "v": 1, "kind": "decision", "devices": vec![DEVICE; 9]}),
+        json!({"t": "push", "v": 1, "kind": "decision", "devices": "all"}),
+        json!({"t": "activity", "v": 1, "needsYou": 1000, "working": 0}),
+        json!({"t": "activity", "v": 1, "needsYou": -1, "working": 0}),
+        json!({"t": "activity", "v": 1, "working": 0}),
+    ] {
+        assert_eq!(link.page_send(bad.clone()), Err(word::INVALID), "{bad}");
+    }
+    assert!(drain(&mut link).0.is_empty(), "nothing malformed reached the relay");
+}
+
+#[test]
+fn a_dial_tries_the_next_address_when_the_first_takes_no_connection() {
+    // A port nothing listens on: bound, then let go, so a connection to it is refused at once.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let live = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = connect_any(&[gone, live.local_addr().unwrap()], Duration::from_secs(5)).expect("the second address answers");
+    assert_eq!(tcp.peer_addr().unwrap(), live.local_addr().unwrap());
+    assert!(connect_any(&[gone], Duration::from_secs(5)).is_none());
+    assert!(connect_any(&[], Duration::from_secs(5)).is_none());
 }
