@@ -31,8 +31,8 @@ import { parseResume, RESUME_KEY } from "../app/resume";
 import type { BridgeEvent, Msg } from "../lib/protocol";
 import type { ApprovalItem, AppState } from "./types";
 import { readList } from "./prefs";
-import { chatRoute, folderKey, isSessionChat } from "./chatRoutes";
-import { askFrom, askOpen, selectAsks } from "./selectors";
+import { askFrom, chatRoute, folderKey, isSessionChat } from "./chatRoutes";
+import { askOpen, selectAsks } from "./selectors";
 import { memberName } from "../lib/lead";
 import type { Action } from "./reducer";
 import { createStore, type Actions, type Store } from "./createStore";
@@ -47,12 +47,12 @@ export type {
 export { activityText, WORKING, THINKING, PENDING_TURN_MS, THINKING_MAX, parsePlan, liveLabel, answerSoFar, turnHasActivity } from "./activity";
 export { DEFAULT_LOOK, LOOK_VERSION, parseLook, savedLook, ROSTER_KEY, seedRoster, readTheme, initialState, FACES_KEY, parseFaces } from "./prefs";
 export { SUB_STEPS, subagentEnded, answerSlot, replyOf, replyChipFor } from "./helpers";
-export { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
+export { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget, askFrom } from "./chatRoutes";
 export type { ChatRoute } from "./chatRoutes";
 export { reduceQueue, queueReady, heldDrafts, mustHold } from "./queue";
 export type { QueueAction } from "./queue";
 export {
-  selectTimeline, shopName, viewedShopName, askOpen, selectAsks, asksIn, askFrom, askText, selectSidebarBots, selectUnlisted,
+  selectTimeline, shopName, viewedShopName, askOpen, selectAsks, asksIn, askText, selectSidebarBots, selectUnlisted,
   selectUnreadTotal,
 } from "./selectors";
 export type { Ask } from "./selectors";

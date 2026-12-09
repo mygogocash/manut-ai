@@ -2,6 +2,8 @@
 // store.ts (item 125d). The routes are one Map for the whole app: this module holds it, and every reader imports
 // it from here.
 import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
+import { memberName } from "../lib/lead";
+import type { AppState } from "./types";
 
 // ---- chats that are not a bot's main chat ------------------------------------------------------
 //
@@ -31,10 +33,15 @@ export function setChatRoute(key: string, route: ChatRoute | null): void {
   else chatRoutes.delete(key);
 }
 export const chatRoute = (key: string): ChatRoute | undefined => chatRoutes.get(key);
-/** Key of a folder chat's events. */
-export const folderKey = (bot: string, session: string) => `fold:${bot}:${session}`;
-/** True for a SESSIONS chat key (not a bot's main chat). */
-export const isSessionChat = (key: string) => key.startsWith("fold:") || key.startsWith("agent:");
+// The keys' own rules are in `chatKeys.ts` (item 221b), which the reducer imports without the route map; read here as before.
+export { folderKey, isSessionChat } from "./chatKeys";
+
+/** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
+ *  label (the session's folder and agent, "web-app · Claude Code"). Beside the routes it reads (item 221b moved it from
+ *  `selectors.ts`, so the reducer, which reads selectors, never reaches the route map). */
+export function askFrom(state: AppState, key: string): string {
+  return chatRoute(key)?.label ?? memberName(state.bots, key);
+}
 /** Where a Hermes chat's words go on the bridge: a bot's main chat (`<bot>`) or its folder chat / thread
  *  (`fold:<bot>:<session>`, the bridge's `session=`). The steer queue sends, steers and stops through this. */
 export function chatTarget(key: string): { bot: string; session?: string } {
