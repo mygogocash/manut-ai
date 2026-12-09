@@ -377,6 +377,44 @@ fn device_field(message: &Map<String, Value>) -> Option<String> {
     message.get("id").filter(|v| is_device(v)).and_then(Value::as_str).map(str::to_owned)
 }
 
+/// `[A-Za-z0-9_-]` exactly `len` characters long, or between `min` and `max`.
+fn b64url_len(value: Option<&Value>, min: usize, max: usize) -> bool {
+    value.and_then(Value::as_str).is_some_and(|s| (min..=max).contains(&s.len()) && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'))
+}
+
+/// Whether a control message the page asks the relay to carry has the fields the relay requires of it, in the relay's own
+/// shapes (apps/api/src/hooks.ts, live-activity.ts and relay-object.ts): a hook's id of 43 base64url characters, its kind
+/// one the relay keeps, its secret 16 to 256 printable ASCII characters and an optional ask of 22; a settle's ask; a
+/// delivery's id of at most 128; a push's kind and at most `MAX_DEVICES` device ids; an activity's two counts of 0 to 999.
+fn control_ok(kind: &str, fields: &Map<String, Value>) -> bool {
+    const HOOK_KINDS: [&str; 2] = ["github", "stripe"];
+    const PUSH_KINDS: [&str; 3] = ["decision", "finished", "failed"];
+    const MAX_DEVICES: usize = 8;
+    const MAX_ACTIVITY_COUNT: u64 = 999;
+    let hook_id = || b64url_len(fields.get("id"), 43, 43);
+    match kind {
+        "hook" => {
+            let secret = fields.get("secret").and_then(Value::as_str).is_some_and(|s| (16..=256).contains(&s.len()) && s.bytes().all(|c| (0x21..=0x7e).contains(&c)));
+            let ask = fields.get("ask").is_none_or(|a| b64url_len(Some(a), 22, 22));
+            hook_id() && fields.get("kind").and_then(Value::as_str).is_some_and(|k| HOOK_KINDS.contains(&k)) && secret && ask
+        }
+        "unhook" => hook_id(),
+        "confirm" | "revert" => hook_id() && b64url_len(fields.get("ask"), 22, 22),
+        "taken" => b64url_len(fields.get("hook"), 43, 43) && b64url_len(fields.get("id"), 1, 128),
+        "push" => {
+            let kind_ok = fields.get("kind").and_then(Value::as_str).is_some_and(|k| PUSH_KINDS.contains(&k));
+            let devices_ok = match fields.get("devices") {
+                None => true,
+                Some(Value::Array(list)) => list.len() <= MAX_DEVICES && list.iter().all(is_device),
+                Some(_) => false,
+            };
+            kind_ok && devices_ok
+        }
+        "activity" => ["needsYou", "working"].iter().all(|k| fields.get(*k).and_then(Value::as_u64).is_some_and(|n| n <= MAX_ACTIVITY_COUNT)),
+        _ => false,
+    }
+}
+
 /// The queued events not of a session that a reloaded page is handed again: the relay's own messages. Its `ready` is not
 /// queued at all (`Link::ready`).
 fn relay_kept(event: &Value) -> bool {
@@ -580,7 +618,13 @@ impl Link {
                 self.presence = Some(message.clone());
             }
             Some("push" | "activity") if !phones => return Err(word::OFF),
-            Some("push" | "activity" | "hook" | "unhook" | "confirm" | "revert" | "taken") => {}
+            Some(kind @ ("push" | "activity" | "hook" | "unhook" | "confirm" | "revert" | "taken")) => {
+                // The relay closes the whole socket at a message it knows but cannot read, which ends every phone on it,
+                // so each is checked here in the relay's own shape and refused alone.
+                if !control_ok(kind, fields) {
+                    return Err(word::INVALID);
+                }
+            }
             _ => return Err(word::INVALID),
         }
         if !self.out.ready {

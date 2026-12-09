@@ -417,7 +417,7 @@ fn the_webhook_link_serves_no_phone() {
     // Nor does it let a phone in or push to one, whatever the page asks.
     assert_eq!(hooks.page_send(json!({"t": "device", "v": 1, "id": DEVICE, "tokenHash": HASH})), Err(word::OFF));
     assert_eq!(hooks.page_send(json!({"t": "push", "v": 1, "kind": "decision", "devices": [DEVICE]})), Err(word::OFF));
-    assert_eq!(hooks.page_send(json!({"t": "unhook", "v": 1, "id": "h_1"})), Ok(true));
+    assert_eq!(hooks.page_send(json!({"t": "unhook", "v": 1, "id": "h".repeat(43)})), Ok(true));
 }
 
 #[test]
@@ -781,4 +781,48 @@ fn a_page_that_reloads_after_the_ready_is_handed_the_sockets_webhook_addresses_a
     link.dialling();
     let third = Page::default();
     assert!(link.attach(third.sink(), env.sessions()).queued.is_empty());
+}
+
+#[test]
+fn a_control_message_the_relay_could_not_read_is_refused_alone_and_never_closes_the_socket() {
+    let env = FakeEnv::new();
+    let (mut link, _page) = up(&env, Mode::Phones);
+    let id = "A".repeat(43);
+    let ask = "B".repeat(22);
+    for good in [
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(16)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "stripe", "secret": "s".repeat(256), "ask": ask}),
+        json!({"t": "unhook", "v": 1, "id": id}),
+        json!({"t": "confirm", "v": 1, "id": id, "ask": ask}),
+        json!({"t": "revert", "v": 1, "id": id, "ask": ask}),
+        json!({"t": "taken", "v": 1, "hook": id, "id": "d".repeat(128)}),
+        json!({"t": "push", "v": 1, "kind": "decision", "devices": [DEVICE]}),
+        json!({"t": "push", "v": 1, "kind": "finished"}),
+        json!({"t": "activity", "v": 1, "needsYou": 999, "working": 0}),
+    ] {
+        assert_eq!(link.page_send(good.clone()), Ok(true), "{good}");
+    }
+    drain(&mut link);
+    for bad in [
+        json!({"t": "hook", "v": 1}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "gitlab", "secret": "s".repeat(16)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(15)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(257)}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "has space here!!"}),
+        json!({"t": "hook", "v": 1, "id": id, "kind": "github", "secret": "s".repeat(16), "ask": null}),
+        json!({"t": "unhook", "v": 1, "id": "A".repeat(42)}),
+        json!({"t": "confirm", "v": 1, "id": id}),
+        json!({"t": "revert", "v": 1, "id": id, "ask": "B".repeat(23)}),
+        json!({"t": "taken", "v": 1, "hook": id, "id": "d".repeat(129)}),
+        json!({"t": "taken", "v": 1, "hook": id}),
+        json!({"t": "push", "v": 1, "kind": "news"}),
+        json!({"t": "push", "v": 1, "kind": "decision", "devices": vec![DEVICE; 9]}),
+        json!({"t": "push", "v": 1, "kind": "decision", "devices": "all"}),
+        json!({"t": "activity", "v": 1, "needsYou": 1000, "working": 0}),
+        json!({"t": "activity", "v": 1, "needsYou": -1, "working": 0}),
+        json!({"t": "activity", "v": 1, "working": 0}),
+    ] {
+        assert_eq!(link.page_send(bad.clone()), Err(word::INVALID), "{bad}");
+    }
+    assert!(drain(&mut link).0.is_empty(), "nothing malformed reached the relay");
 }
