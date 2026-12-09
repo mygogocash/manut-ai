@@ -846,7 +846,7 @@ describe("Auto and Bypass in Manut's chat (item 356)", () => {
     await rt.request("agent.set", { bot: "buddy", approval: "bypassPermissions" });
     agent.refuseBypass = "Bypass is turned on only from this chat's own approval menu in the main window";
     await answered(rt, "go on");
-    expect(said().some((x) => x.includes("Bypass was not turned on: Bypass is turned on only from this chat's own approval menu in the main window You can try again."))).toBe(true);
+    expect(said().some((x) => x.includes("Bypass was not turned on. You can try again. Reason: Bypass is turned on only from this chat's own approval menu in the main window"))).toBe(true);
     // one refused Bypass start, then one in Ask, set back to Auto before the message went
     expect(agent.starts.map((s) => s.mode)).toEqual([undefined, undefined]);
     expect((await box(rt)).approval).toBe("auto");
