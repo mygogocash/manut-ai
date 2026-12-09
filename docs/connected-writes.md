@@ -223,7 +223,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   `task-object.ts:204`), which a redo (5) must not.
 - **The API, new.** `POST /v1/jobs/stop` with exactly `{ taskId }`. The API finds the task's newest attempt itself (its
   `current-attempt`), so a client never names an attempt and cannot stop an old one, and ends it with `cancelAttempt` and the
-  owner's account as actor. It answers `{ taskId, attemptId, superseded }`, the number of requests it closed. Refusals: 404
+  owner's account as actor. It answers `{ taskId, attemptId, superseded, keep }`, the number of requests it closed and what is
+  known of a page or a sheet the job was keeping (`fenced`, `kept` or `unknown`; `docs/pilot-api.md`, "Stopping a job"). Refusals: 404
   `not_found` (no task of this shop, another shop's included); 409 `not_running` (its newest attempt is not active: done,
   failed, swept, or waiting for the owner); the owner routes' 401, 403 and 404; 503 `task_unavailable`. The task, its draft,
   its log and its state stay as they were.
