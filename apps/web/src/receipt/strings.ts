@@ -76,7 +76,7 @@ const en: ReceiptStrings = {
   signIn: "Sign in",
   subscriptionLine: "Manut AI subscription",
   fromLine: (business) => `From ${business}`,
-  referenceLine: (reference) => `Reference ${reference}`,
+  referenceLine: (reference) => `Payment reference: ${reference}`,
   notFoundTitle: "This receipt can't be opened",
   notFoundBody: "It may not exist, or it may belong to a workspace you do not own. Sign in as that workspace's owner to see it.",
 };

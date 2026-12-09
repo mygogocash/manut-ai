@@ -96,6 +96,17 @@ describe("a member's power set to Never in Practice", () => {
     expect(await rt.request("team.powers", { member: "nam" })).toEqual({ member: "nam", never: ["reply_customers"] });
   });
 
+  it("refuses a write that would make the record too long to read back, and keeps the one it has", async () => {
+    const base = JSON.stringify({ [OWN_SHOP]: { nam: { never: ["reply_customers"] } } });
+    const raw = base.slice(0, -1) + `,"other":{"pad":"${"x".repeat(MAX_POWERS_RECORD - base.length - 19)}"}}`;
+    expect(raw.length).toBe(MAX_POWERS_RECORD);
+    const store = memoryStore({ [PRACTICE_POWERS_KEY]: raw });
+    const { rt } = await open(store);
+    await expect(rt.request("team.setPower", { member: "ton", power: "send_books", answer: "never" })).rejects.toMatchObject({ code: "unavailable" });
+    expect(store.items.get(PRACTICE_POWERS_KEY)).toBe(raw);
+    expect(await rt.request("team.powers", { member: "nam" })).toEqual({ member: "nam", never: ["reply_customers"] });
+  });
+
   it("never takes Allowed for a write, nor a read set to Never, nor a member it does not choose for", async () => {
     const store = memoryStore();
     const { rt } = await open(store);

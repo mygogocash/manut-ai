@@ -215,7 +215,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const [passing, setPassing] = useState(false);
   // Change's editor is open (item 237n); its Change button takes focus back when it closes
   const [changing, setChanging] = useState(false);
+  const [draft, setDraft] = useState("");
   const changeBtn = useRef<HTMLButtonElement>(null);
+  const closeChange = () => {
+    setChanging(false);
+    // the editor is gone after this render; its Change button is back and takes the focus
+    requestAnimationFrame(() => changeBtn.current?.focus());
+  };
   // what became of an Approve pressed on a notification, which the app had no card on screen to show (askNote.ts)
   const noted = useAskNote(item.request_id);
   const ref = useRef<HTMLDivElement>(null);
@@ -240,6 +246,16 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // the runtime's own words for why it stopped waiting ("Already decided by Mint at 19:42"), when it gave them; one that timed out and
   // that its member can prepare again offers Ask again under the line (item 237n), which makes a new ask and never reopens this one
   if (item.expired && !busy) {
+    // An editor with words in it outlives the ask's end: the words stay, Save and send is off, and the line says why it ended
+    // (CodeRabbit on #846). Closing it is the person's call.
+    if (changing) {
+      return (
+        <>
+          <Line icon="–" text={item.expiredNote || t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />
+          <ChangeEditor bot={bot} item={item} draft={draft} setDraft={setDraft} ended onClose={closeChange} />
+        </>
+      );
+    }
     const line = <Line icon="–" text={item.expiredNote || t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
     return item.expired === "timeout" && item.askAgain && !elsewhere ? (
       <>
@@ -254,7 +270,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
 
   /** `keep`: Always allow in this project, which allows this one ask once and then keeps the project's rule. */
   const pick = async (choice: ApprovalChoice, keep = false) => {
-    if (busy || kept || outdated || elsewhere) return;
+    // while Change's editor is open the only way to answer is its Save and send (which revises first); a number key pressed from
+    // its buttons must not answer the first words (CodeRabbit on #846)
+    if (busy || kept || outdated || elsewhere || changing) return;
     setBusy(choice);
     setErr(null);
     clearAskNote(item.request_id);
@@ -281,7 +299,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (e === null) setNote(null);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (elsewhere || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (elsewhere || changing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const b = shown.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
@@ -410,11 +428,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         <ChangeEditor
           bot={bot}
           item={item}
-          onClose={() => {
-            setChanging(false);
-            // the editor is gone after this render; its Change button is back and takes the focus
-            requestAnimationFrame(() => changeBtn.current?.focus());
-          }}
+          draft={draft}
+          setDraft={setDraft}
+          onClose={closeChange}
         />
       )}
       {!changing && <div className="card-acts">
@@ -425,7 +441,10 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         ))}
         {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
         {canChange(item) && !elsewhere && !kept && (
-          <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => setChanging(true)} data-testid="card-change">
+          <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => {
+              setDraft(item.words ?? "");
+              setChanging(true);
+            }} data-testid="card-change">
             {t("card.change")}
           </button>
         )}

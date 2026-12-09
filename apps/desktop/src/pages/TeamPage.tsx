@@ -871,6 +871,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
       {viewedRow ? (
         <MemberPage
           shop={shop}
+          switching={unsure}
           row={{ name: viewedRow.name, displayName: tileName(viewedRow, twice), role: viewedRow.description, status: viewedRow.status }}
           onBack={() => setViewing(null)}
           onMessage={() => void s.selectBot(viewedRow.name)}

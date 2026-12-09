@@ -79,7 +79,7 @@ export const files: Record<keyof typeof en, string> = {
   "files.tabPreview": "{name} (미리보기, 두 번 열면 유지됩니다)",
   "files.closeAsk": "{name}을(를) 닫기 전에 수정한 부분을 저장할까요?",
   "files.closeSave": "저장하고 닫기",
-  "files.closeSaveFailed": "{name}을(를) 저장하지 못해서 계속 열려 있습니다.",
+  "files.closeSaveFailed": "{name}을(를) 저장하지 못했습니다. 변경한 내용과 함께 계속 열려 있습니다. 다시 저장해 보세요.",
   "files.treeShow": "파일",
   "files.treeBack": "파일로 돌아가기",
   "files.noFileOpen": "열린 파일이 없습니다. 목록에서 하나를 고르세요.",

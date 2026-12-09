@@ -34,7 +34,7 @@ import { macMakeSource } from "./approval-link";
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { relaySourceGroup } from "./relay";
-import { bearer, hasExactly, newOwnerSession, openOwnerSession, sessionOf, signedInPerson, type PeopleEnv } from "./people";
+import { bearer, deviceKindOf, hasExactly, newOwnerSession, openOwnerSession, sessionOf, signedInPerson, type PeopleEnv } from "./people";
 import { keptName } from "./people-store";
 import { newShopTenant, writeNewShop, type PilotEnv } from "./pilot";
 import { checkedTemplate } from "./routine-setup";
@@ -151,14 +151,15 @@ async function makeOwnShop(request: Request, env: SelfServeEnv, first: boolean):
     // The owner's account makes the shop, so every entry of the making names it, by its link id.
     const actor: AuditActor = { kind: "owner", id: accountId };
     const made = await writeNewShop(env, tenant, { name, ownerName, template }, actor, { accountId, subject: person.tenant,
-      sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt });
+      sessionId: session.sessionId, tokenHash: session.tokenHash, expiresAt: session.expiresAt,
+      device: deviceKindOf(request) });
     if (!made) return await unavailable();
     let owner = { account: { id: accountId }, session: sessionOf(session) };
     if (made === "existing") {
       // An earlier try wrote the shop with its first owner session, whose token only that try's answer would have carried
       // and never reached anyone. This try opens a session of its own, as the person's sign-in opens their shop (shops.ts),
       // for the account that try linked, and leaves the person's index to the write that lists the shop.
-      const opened = await openOwnerSession(env, person, tenant, { index: false });
+      const opened = await openOwnerSession(env, person, tenant, { index: false, device: deviceKindOf(request) });
       if (!opened || opened === "not_the_owner") return await unavailable();
       owner = opened;
     }

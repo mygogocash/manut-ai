@@ -23,7 +23,7 @@
 
 import { readJsonBody } from "./body";
 import { shopConsented } from "./chat";
-import { callModel, type ModelCallResult, type ModelGatewayEnv } from "./model-gateway";
+import { callModel, streamModel, type ModelCallResult, type ModelGatewayEnv, type StreamOpenResult } from "./model-gateway";
 import type { UsageState } from "./model-meter";
 import {
   bangkokMonth,
@@ -41,6 +41,8 @@ import { tenantCall } from "./tenant-data";
 
 export const BUDDY_HOSTED_PATH = "/v1/buddy/hosted";
 export const BUDDY_HOSTED_CHAT_PATH = "/v1/buddy/hosted/chat";
+/// The same call, its answer streamed (item 304c).
+export const BUDDY_HOSTED_STREAM_PATH = "/v1/buddy/hosted/stream";
 
 /// The free allowance per shop per Bangkok month, in whole satang.
 // TODO(owner): the allowance size is the owner's call (item 304); 0 until set.
@@ -64,7 +66,14 @@ export type BuddyHostedEnv = PeopleEnv & ModelGatewayEnv & GatewaySettingsEnv & 
   BUDDY_FREE_ALLOWANCE_SATANG?: string;
 };
 
-export type BuddyHostedOptions = { provider?: ModelProvider; now?: () => number };
+/// `waitUntil` keeps a streamed call's settlement running after the person's connection closes (the Worker's
+/// `ctx.waitUntil`); `idleMs` exists for tests.
+export type BuddyHostedOptions = {
+  provider?: ModelProvider;
+  now?: () => number;
+  waitUntil?: (work: Promise<unknown>) => void;
+  idleMs?: number;
+};
 
 function json(data: unknown, status = 200): Response {
   // What a shop spends is the owner's business: no browser or proxy keeps a copy.
@@ -95,8 +104,11 @@ function gatewayReady(env: BuddyHostedEnv, provider: ModelProvider): boolean {
 /// the POST answers 404 before any session, body or store is read.
 export async function buddyHostedRoute(request: Request, url: URL, env: BuddyHostedEnv, options: BuddyHostedOptions = {}):
   Promise<Response | null> {
-  if (url.pathname !== BUDDY_HOSTED_PATH && url.pathname !== BUDDY_HOSTED_CHAT_PATH) return null;
-  const chatting = url.pathname === BUDDY_HOSTED_CHAT_PATH;
+  if (url.pathname !== BUDDY_HOSTED_PATH && url.pathname !== BUDDY_HOSTED_CHAT_PATH && url.pathname !== BUDDY_HOSTED_STREAM_PATH) {
+    return null;
+  }
+  const streaming = url.pathname === BUDDY_HOSTED_STREAM_PATH;
+  const chatting = url.pathname === BUDDY_HOSTED_CHAT_PATH || streaming;
   const provider = options.provider ?? modelProvider(env);
   const on = buddyHostedSwitchedOn(env) && gatewayReady(env, provider);
   if (!on) {
@@ -110,6 +122,7 @@ export async function buddyHostedRoute(request: Request, url: URL, env: BuddyHos
   // A helper's call would spend the owner's money, as on the shop's own chat.
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  if (streaming) return stream(request, env, caller.shop, provider, options);
   return chatting ? chat(request, env, caller.shop, provider, options) : status(env, caller.shop, options.now ?? Date.now);
 }
 
@@ -172,11 +185,28 @@ function chatRequestOf(body: unknown): ChatRequest | null {
   return { model: BUDDY_HOSTED_MODEL, system, messages: turns, maxOutputTokens: MAX_OUTPUT_TOKENS };
 }
 
-async function chat(request: Request, env: BuddyHostedEnv, shop: string, provider: ModelProvider, options: BuddyHostedOptions):
-  Promise<Response> {
+/// A streamed request also names itself, so a second delivery of it is refused (model-meter.ts, `already_sent`): 16 to 64
+/// letters, digits, `-` or `_`.
+const REQUEST_ID = /^[A-Za-z0-9_-]{16,64}$/;
+
+/// The checks both chat routes make, in this order, before the gateway is asked: the body, the shop's consent, and the
+/// allowance read from the meter. Answers the request to send, or the refusal.
+async function checked(request: Request, env: BuddyHostedEnv, shop: string, options: BuddyHostedOptions, named: boolean):
+  Promise<{ built: ChatRequest; requestId: string | null } | Response> {
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
-  const built = chatRequestOf(parsed.value);
+  let body = parsed.value;
+  let requestId: string | null = null;
+  if (named) {
+    // Exactly `{ requestId, system, messages }`: the id is taken off and the rest read as the whole-answer route reads it.
+    if (!isRecord(body) || typeof body.requestId !== "string" || !REQUEST_ID.test(body.requestId)) {
+      return json({ error: "invalid_request" }, 400);
+    }
+    const { requestId: id, ...rest } = body;
+    requestId = id as string;
+    body = rest;
+  }
+  const built = chatRequestOf(body);
   if (!built) return json({ error: "invalid_request" }, 400);
   // The shop's cloud-work consent, as the shop's own chat requires it (chat.ts), before the meter is read or a provider is
   // asked: the owner's words leave for a model provider only once the shop has agreed to cloud work.
@@ -197,15 +227,76 @@ async function chat(request: Request, env: BuddyHostedEnv, shop: string, provide
   if (month.spentMillisatang + month.heldMillisatang + worst > effectiveAllowance(env, month) * MILLISATANG_PER_SATANG) {
     return json({ error: "allowance_used" }, 402);
   }
+  return { built, requestId };
+}
 
-  const answered = await callModel(env, shop, built, { provider, ...(options.now ? { now: options.now } : {}) });
+async function chat(request: Request, env: BuddyHostedEnv, shop: string, provider: ModelProvider, options: BuddyHostedOptions):
+  Promise<Response> {
+  const ready = await checked(request, env, shop, options, false);
+  if (ready instanceof Response) return ready;
+  const answered = await callModel(env, shop, ready.built, { provider, ...(options.now ? { now: options.now } : {}) });
   if (!answered.ok) return refusal(answered);
   return json({ text: answered.text });
 }
 
+/// The answer as newline-delimited JSON (item 304c; docs/pilot-api.md, "Buddy's hosted allowance, streamed"): one
+/// `{ type: "text", text }` line per piece as the provider gives it, then one `{ type: "end", outcome }`, where `outcome` is
+/// `done`, `cut` (the answer passed the gateway's limit) or `broken` (the provider's stream broke or stalled; what it was
+/// charged is then the hold's worst case, so the person is told it could not be confirmed). Anything refused before the
+/// provider began to answer is answered as the whole-answer route answers it, as JSON with its status. The call is held
+/// before the first line and settled once after the last, however the stream ends: a person's Stop closes the connection,
+/// which stops the call, and `waitUntil` keeps its settlement running after that.
+async function stream(request: Request, env: BuddyHostedEnv, shop: string, provider: ModelProvider, options: BuddyHostedOptions):
+  Promise<Response> {
+  const ready = await checked(request, env, shop, options, true);
+  if (ready instanceof Response) return ready;
+  const opened: StreamOpenResult = await streamModel(env, shop, ready.built, {
+    provider,
+    requestKey: ready.requestId!,
+    ...(options.now ? { now: options.now } : {}),
+    ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
+  });
+  if (!opened.ok) {
+    if (opened.error === "already_sent") return json({ error: "already_sent" }, 409);
+    return refusal(opened);
+  }
+  const call = opened.stream;
+  options.waitUntil?.(call.ended);
+  const pieces = call.text[Symbol.asyncIterator]();
+  const line = (value: unknown) => streamEncoder.encode(`${JSON.stringify(value)}\n`);
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const next = await pieces.next();
+        if (!next.done) {
+          controller.enqueue(line({ type: "text", text: next.value }));
+          return;
+        }
+        const end = await call.ended;
+        controller.enqueue(line({ type: "end", outcome: end.outcome === "stopped" ? "broken" : end.outcome }));
+        controller.close();
+      } catch {
+        controller.enqueue(line({ type: "end", outcome: "broken" }));
+        controller.close();
+      }
+    },
+    async cancel() {
+      // The person's Stop, or their connection closing: the call stops and settles once (`streamModel`).
+      call.stop();
+      await pieces.return?.().catch(() => undefined);
+    },
+  });
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
+  });
+}
+
+const streamEncoder = new TextEncoder();
+
 /// The gateway's own refusals in this route's words. The gateway's cap refusal is the allowance used up, too, and no
 /// refusal names a setting, a model or an amount.
-function refusal(result: Exclude<ModelCallResult, { ok: true }>): Response {
+function refusal(result: Exclude<ModelCallResult, { ok: true }> | Exclude<StreamOpenResult, { ok: true }>): Response {
   switch (result.error) {
     case "budget_exceeded": return json({ error: "allowance_used" }, 402);
     case "provider_error": return json({ error: "provider_error", retryable: result.retryable }, result.status);

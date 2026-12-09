@@ -137,6 +137,8 @@ describe("a late answer", () => {
     d.calls[3].resolve(answer([item(5)], null, "ws-b"));
     await m2;
     expect(l2.state.kind === "ready" && l2.state.items.map((i) => i.id)).toEqual(["i1"]);
+    // and Show more is offered again, not left reading
+    expect(l2.state.kind === "ready" && l2.state.more).toBe("idle");
   });
 });
 

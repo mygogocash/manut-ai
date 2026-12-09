@@ -10,9 +10,10 @@
 //!   binary frames of at most 65,532 bytes, the `ping` keepalive, and the relay's close codes. It is the relay object made
 //!   small and local: it reads no frame (each carries `@manut/remote-channel`'s sealed records, which only the page and the
 //!   phone hold keys for), decides nothing, and holds no key.
-//! - The page says which devices may come in (`door_devices`, the same ids and token hashes it registers with the relay),
-//!   what a new phone is told about the Mac (`door_status`), and is handed each stream's `open`, frames and `close` over a
-//!   Tauri channel, so `remote/link.ts`'s session code serves both roads alike.
+//! - The page says which devices may come in (`door_devices`, the same ids and token hashes it registers with the relay)
+//!   and what a new phone is told about the Mac (`door_status`). Each stream's `open`, frames and `close` go to the door's
+//!   events: in the app the shell's end of its streams (item 206g, `remote_door_link.rs`), which answers a paired phone's
+//!   session itself and hands the page the open session and each whole message, and a pairing stream's raw frames.
 //! - Every connection arrives from 127.0.0.1, so its limits count all connections together, never by address: at most 8
 //!   that have not said a valid `hello` yet and 8 phones. A full waiting pool evicts its oldest socket for the new one.
 //!
@@ -294,6 +295,44 @@ pub struct Door {
     inner: Arc<Inner>,
     addr: SocketAddr,
     listeners: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    /// The shell's end of this door's streams (item 206g, `remote_door_link.rs`), when the app made it with one: stopped with
+    /// the door, so no session of it outlives its listener.
+    hub: Option<Arc<crate::remote_door_link::Hub>>,
+}
+
+/// What the shell's end of the streams sends a door's phones through: the door's frames and closes, without the door. It
+/// holds the door weakly, so the door (whose events are that same end) is never kept alive by it; once the door is gone,
+/// every send is refused.
+#[derive(Clone)]
+pub struct DoorWire(std::sync::Weak<Inner>);
+
+impl DoorWire {
+    /// A frame for the phone on `stream` (`Door::send`).
+    pub fn send(&self, stream: u32, payload: Vec<u8>) -> bool {
+        self.0.upgrade().is_some_and(|inner| send_on(&inner, stream, payload))
+    }
+
+    /// Closes the phone on `stream` (`Door::close_stream`).
+    pub fn close(&self, stream: u32) -> bool {
+        self.0.upgrade().is_some_and(|inner| close_on(&inner, stream))
+    }
+}
+
+/// A frame for the phone on `stream`. False when there is no such phone, the frame is too large, or the phone has left
+/// `OUT_BYTES_MAX` waiting already, which shuts it (`tell`).
+fn send_on(inner: &Inner, stream: u32, payload: Vec<u8>) -> bool {
+    if payload.len() > MAX_PAYLOAD {
+        return false;
+    }
+    inner.phones.lock_or_recover().get(&stream).is_some_and(|p| tell(p, Out::Frame(payload)))
+}
+
+/// Closes `stream` (1000) on the Mac's side; the events are not told again.
+fn close_on(inner: &Inner, stream: u32) -> bool {
+    let phones = inner.phones.lock_or_recover();
+    let Some(p) = phones.get(&stream) else { return false };
+    p.quiet.store(true, Ordering::SeqCst);
+    tell(p, Out::Close(close::NORMAL, "closed"))
 }
 
 /// A device id as the relay takes one: a UUID in upper-case 8-4-4-4-12 form.
@@ -599,11 +638,34 @@ impl Door {
                 }
             }
         }
-        Ok(Door { inner, addr, listeners: Mutex::new(handles) })
+        Ok(Door { inner, addr, listeners: Mutex::new(handles), hub: None })
     }
 
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// The door's frames and closes, for the shell's end of its streams.
+    pub fn wire(&self) -> DoorWire {
+        DoorWire(Arc::downgrade(&self.inner))
+    }
+
+    /// Keeps `hub`, the shell's end of this door's streams, and gives it the door's wire. The door stops it when it stops.
+    pub fn with_hub(mut self, hub: Arc<crate::remote_door_link::Hub>) -> Door {
+        hub.set_wire(self.wire());
+        self.hub = Some(hub);
+        self
+    }
+
+    /// The shell's end of this door's streams, when it has one.
+    pub fn hub(&self) -> Option<&Arc<crate::remote_door_link::Hub>> {
+        self.hub.as_ref()
+    }
+
+    /// Whether this door serves `host_id`'s phones from `origin`'s page, as a page that reloaded asks before it attaches to
+    /// it rather than make a new one.
+    pub fn serves(&self, host_id: &str, origin: &str) -> bool {
+        self.inner.host_id == host_id && self.inner.origin == origin.trim_end_matches('/')
     }
 
     /// The devices that may come in, as the page has them now. A phone whose device is gone, or whose token changed, is
@@ -635,19 +697,16 @@ impl Door {
 
     /// A frame from the page to the phone on `stream`. False when there is no such phone, the frame is too large, or the
     /// phone has left `OUT_BYTES_MAX` waiting already, which shuts it (`tell`).
+    /// Only the tests send through the door itself; the app sends through its hub's wire (`DoorWire`).
+    #[cfg(test)]
     pub fn send(&self, stream: u32, payload: Vec<u8>) -> bool {
-        if payload.len() > MAX_PAYLOAD {
-            return false;
-        }
-        self.inner.phones.lock_or_recover().get(&stream).is_some_and(|p| tell(p, Out::Frame(payload)))
+        send_on(&self.inner, stream, payload)
     }
 
     /// The page closes `stream` (1000); it is not told again.
+    #[cfg(test)]
     pub fn close_stream(&self, stream: u32) -> bool {
-        let phones = self.inner.phones.lock_or_recover();
-        let Some(p) = phones.get(&stream) else { return false };
-        p.quiet.store(true, Ordering::SeqCst);
-        tell(p, Out::Close(close::NORMAL, "closed"))
+        close_on(&self.inner, stream)
     }
 
     /// Closes every phone and stops listening. The tailnet's door asks each phone to close, so it hears why; the local
@@ -655,6 +714,10 @@ impl Door {
     /// upgrade and the ones waiting for a hello as well, so nothing it holds can outlive the switch.
     pub fn stop(&self) {
         self.inner.stop.store(true, Ordering::SeqCst);
+        // The shell's end first: every session it held ends now, and what the closes below report reaches no page.
+        if let Some(hub) = &self.hub {
+            hub.stop();
+        }
         // Join only the nonblocking accept loop so the next road start can bind the same port at once.
         for listener in self.listeners.lock_or_recover().drain(..) {
             let _ = listener.join();
@@ -996,9 +1059,13 @@ impl Door {
     /// `stand_in` with the record of hellos the doors before it took, as the local road's switch hands each door it makes.
     pub(crate) fn stand_in_with(wait: Duration, idle: Duration, hellos: Hellos) -> (Door, Arc<Heard>) {
         let heard = Arc::new(Heard::default());
+        (Door::stand_in_for(heard.clone(), wait, idle, hellos), heard)
+    }
+
+    /// `stand_in_with` handing its events to `events` (the shell's end of the streams, in `remote_door_link.rs`'s tests).
+    pub(crate) fn stand_in_for(events: Arc<dyn DoorEvents>, wait: Duration, idle: Duration, hellos: Hellos) -> Door {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let door = Door::from_listeners(vec![listener], &"A".repeat(43), "", heard.clone(), wait, true, idle, |ip| ip.is_loopback(), hellos).unwrap();
-        (door, heard)
+        Door::from_listeners(vec![listener], &"A".repeat(43), "", events, wait, true, idle, |ip| ip.is_loopback(), hellos).unwrap()
     }
 }
 
@@ -1032,22 +1099,6 @@ fn nothing_listens_within(addr: SocketAddr, wait: Duration) -> bool {
 
 // ---- the app's door ---------------------------------------------------------------------------------------------------
 
-/// The page's channel: `{"t":"open","stream","device"}`, `{"t":"frame","stream","data"}` (the payload in standard base64)
-/// and `{"t":"close","stream","reason"}`.
-pub(crate) struct ChannelEvents(pub(crate) tauri::ipc::Channel<Value>);
-
-impl DoorEvents for ChannelEvents {
-    fn open(&self, stream: u32, device: &str) {
-        let _ = self.0.send(json!({"t": "open", "stream": stream, "device": device}));
-    }
-    fn frame(&self, stream: u32, payload: &[u8]) {
-        let _ = self.0.send(json!({"t": "frame", "stream": stream, "data": crate::computer::hub::base64(payload)}));
-    }
-    fn close(&self, stream: u32, reason: &str) {
-        let _ = self.0.send(json!({"t": "close", "stream": stream, "reason": reason}));
-    }
-}
-
 /// Serializes road changes so a stale proxy is removed before a listener is replaced or rebound.
 #[derive(Default)]
 struct Road {
@@ -1073,6 +1124,17 @@ impl Road {
         crate::tailscale_serve::serve_on_with(exe, port, limit)?;
         *slot = Some(door);
         Ok(())
+    }
+
+    /// Attaches `page` to the running door when it serves `host_id` from `origin`: the door a reload of the page left. None
+    /// with no such door, or while quitting.
+    fn attach(&self, host_id: &str, origin: &str, page: crate::remote_streams::Sink) -> Option<crate::remote_streams::Snapshot> {
+        let slot = self.door.lock_or_recover();
+        if self.exiting.load(Ordering::SeqCst) {
+            return None;
+        }
+        let door = slot.as_ref().filter(|d| d.serves(host_id, origin))?;
+        Some(door.hub()?.attach(page))
     }
 
     fn off_with(&self, off: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
@@ -1108,37 +1170,102 @@ pub fn shutdown() {
     let _ = ROAD.shutdown_with(|| crate::tailscale_serve::serve_off_on_exit(crate::tailscale_serve::DOOR_PORT), EXIT_WAIT);
 }
 
-/// What turning the road on gives the page: the Mac's name on the tailnet and the door's port, for the pairing code.
+/// What turning the road on gives the page: the Mac's name on the tailnet and the door's port, for the pairing code, and
+/// the phones' sessions still open on a door a reload of the page left running, with what waited for the page.
 #[derive(serde::Serialize)]
 pub struct DoorOn {
     pub name: String,
     pub port: u16,
+    pub attached: crate::remote_door_link::Attached,
 }
 
-/// Settings, Sharing and access, the Tailscale road switched on: only when Tailscale says this Mac is ready (HTTPS
-/// certificates on), the door starts on 127.0.0.1 and Tailscale serves it on the door's one port. If serving fails, the
-/// door stops again, so a door is never left listening with no road to it.
+/// Every door command answers main's page only, and none opens a door while the switch is off (read at the moment of use).
+fn door_allowed(webview: &tauri::Webview) -> Result<(), String> {
+    crate::remote_relay::main_only(webview)?;
+    if !crate::remote_keys::gate().is_on() {
+        return Err(crate::remote_channel::word::OFF.into());
+    }
+    Ok(())
+}
+
+/// The running door's hub, for the page's commands: refused (`closed`) with no door.
+fn hub() -> Result<Arc<crate::remote_door_link::Hub>, String> {
+    ROAD.door.lock_or_recover().as_ref().and_then(|d| d.hub().cloned()).ok_or_else(|| crate::remote_channel::word::CLOSED.to_string())
+}
+
+/// Bounded before decoding, so an oversized argument is never decoded whole.
+pub(crate) fn from_b64(text: &str, max: usize) -> Result<zeroize::Zeroizing<Vec<u8>>, String> {
+    if text.len() > max.div_ceil(3) * 4 {
+        return Err(crate::remote_channel::word::TOO_LARGE.into());
+    }
+    data_encoding::BASE64.decode(text.as_bytes()).map(zeroize::Zeroizing::new).map_err(|_| crate::remote_channel::word::MALFORMED.into())
+}
+
+/// The running door's hub without waiting: these two run on the event loop, and a road change holds the door's lock while
+/// the Tailscale CLI runs, for up to `tailscale::LIMIT`. While it is held, None. Neither caller needs the wait: a page that
+/// cannot be reached is let go of by the hub at its next event, and a session the switch ended is refused at its next frame,
+/// since the session table was reset first.
+fn hub_now() -> Option<Arc<crate::remote_door_link::Hub>> {
+    let slot = match ROAD.door.try_lock() {
+        Ok(slot) => slot,
+        Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+        Err(std::sync::TryLockError::WouldBlock) => return None,
+    };
+    slot.as_ref().and_then(|d| d.hub().cloned())
+}
+
+/// Main's page began loading another: the door's streams let go of its channel and queue for the next (item 206g).
+pub fn detach_page() {
+    if let Some(hub) = hub_now() {
+        hub.detach();
+    }
+}
+
+/// The switch went off, or a different origin was kept: every phone's stream on the door ends; the door stays, and refuses
+/// every hello until the switch is on again.
+pub fn end_sessions() {
+    if let Some(hub) = hub_now() {
+        hub.end_all();
+    }
+}
+
+/// Settings, Sharing and access, the Tailscale road switched on: only from main's page, only while the switch is on, and
+/// only when Tailscale says this Mac is ready (HTTPS certificates on), the door starts on 127.0.0.1 and Tailscale serves it
+/// on the door's one port. If serving fails, the door stops again, so a door is never left listening with no road to it. A
+/// door already running for the same host and origin is the one a reload of the page left: the page attaches to it, and
+/// every phone on it goes on.
 #[tauri::command]
-pub async fn tailscale_door_on(host_id: String, origin: String, on_event: tauri::ipc::Channel<Value>) -> Result<DoorOn, String> {
+pub async fn tailscale_door_on(webview: tauri::Webview, host_id: String, origin: String, on_event: tauri::ipc::Channel<Value>) -> Result<DoorOn, String> {
+    door_allowed(&webview)?;
     tauri::async_runtime::spawn_blocking(move || {
         let crate::tailscale::Tailscale::Ready { name } = crate::tailscale::read() else {
             return Err("Tailscale is not ready on this Mac".to_string());
         };
+        // Read again after asking Tailscale, which can take a while: a switch turned off meanwhile opens nothing.
+        if !crate::remote_keys::gate().is_on() {
+            return Err(crate::remote_channel::word::OFF.into());
+        }
         let port = crate::tailscale_serve::DOOR_PORT;
+        if let Some(attached) = ROAD.attach(&host_id, &origin, crate::remote_door_link::page_sink(on_event.clone())) {
+            return Ok(DoorOn { name, port, attached: attached.into() });
+        }
         let exe = crate::tailscale_serve::cli();
+        let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
+        let attached = hub.attach(crate::remote_door_link::page_sink(on_event));
         ROAD.on_with(exe.as_deref(), port, crate::tailscale::LIMIT, || {
-            Door::start(SocketAddr::from(([127, 0, 0, 1], port)), &host_id, &origin, Arc::new(ChannelEvents(on_event)))
+            Ok(Door::start(SocketAddr::from(([127, 0, 0, 1], port)), &host_id, &origin, hub.clone())?.with_hub(hub.clone()))
         })?;
-        Ok(DoorOn { name, port })
+        Ok(DoorOn { name, port, attached: attached.into() })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
 /// The Tailscale road switched off: Tailscale stops serving the door's port (only that entry), and the door closes every
-/// phone and stops listening.
+/// phone and stops listening, ending every session it held.
 #[tauri::command]
-pub async fn tailscale_door_off() -> Result<(), String> {
+pub async fn tailscale_door_off(webview: tauri::Webview) -> Result<(), String> {
+    crate::remote_relay::main_only(&webview)?;
     tauri::async_runtime::spawn_blocking(|| {
         ROAD.off_with(|| crate::tailscale_serve::serve_off(crate::tailscale_serve::DOOR_PORT))
     })
@@ -1146,28 +1273,38 @@ pub async fn tailscale_door_off() -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// The devices that may come in, as the page has them now (`Door::set_devices`).
 #[tauri::command]
-pub fn door_devices(devices: Vec<DeviceEntry>) -> bool {
-    ROAD.door.lock_or_recover().as_ref().map(|d| d.set_devices(&devices)).is_some()
+pub fn door_devices<R: tauri::Runtime>(webview: tauri::Webview<R>, devices: Vec<DeviceEntry>) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    Ok(ROAD.door.lock_or_recover().as_ref().map(|d| d.set_devices(&devices)).is_some())
 }
 
+/// What a new phone is told (`Door::set_status`).
 #[tauri::command]
-pub fn door_status(state: HostState) -> bool {
-    ROAD.door.lock_or_recover().as_ref().map(|d| d.set_status(state)).is_some()
+pub fn door_status<R: tauri::Runtime>(webview: tauri::Webview<R>, state: HostState) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    Ok(ROAD.door.lock_or_recover().as_ref().map(|d| d.set_status(state)).is_some())
 }
 
-/// A frame for the phone on `stream`, its payload in standard base64.
+/// One whole message (standard base64) for the phone whose session `session` is open on `stream`, sealed in the shell.
 #[tauri::command]
-pub fn door_send(stream: u32, data: String) -> bool {
-    let Ok(payload) = data_encoding::BASE64.decode(data.as_bytes()) else { return false };
-    ROAD.door.lock_or_recover().as_ref().is_some_and(|d| d.send(stream, payload))
+pub async fn door_message(webview: tauri::Webview, stream: u32, session: u64, message: String) -> Result<(), String> {
+    crate::remote_relay::main_only(&webview)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = from_b64(&message, crate::remote_channel::MAX_MESSAGE_BYTES)?;
+        hub()?.page_message(stream, session, &bytes).map_err(String::from)
+    })
+    .await
+    .map_err(|_| crate::remote_channel::word::INVALID.to_string())?
 }
 
+/// Ends one stream the page was handed; false for any other.
 #[tauri::command]
-pub fn door_close(stream: u32) -> bool {
-    ROAD.door.lock_or_recover().as_ref().is_some_and(|d| d.close_stream(stream))
+pub fn door_close<R: tauri::Runtime>(webview: tauri::Webview<R>, stream: u32) -> Result<bool, String> {
+    crate::remote_relay::main_only(&webview)?;
+    Ok(hub().is_ok_and(|h| h.page_close(stream)))
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1182,6 +1319,23 @@ mod tests {
         let t = [n; 32];
         let hash: [u8; 32] = Sha256::digest(t).into();
         (t, data_encoding::BASE64URL_NOPAD.encode(&t), data_encoding::BASE64URL_NOPAD.encode(&hash))
+    }
+
+    /// Item 206g: a page that reloaded attaches to the running door, so its phones' sessions go on, but only for the same
+    /// host and origin, and never while the app quits.
+    #[test]
+    fn a_page_that_reloaded_attaches_to_the_running_door_only_for_its_host_and_origin() {
+        let road = Road::default();
+        let sink = || -> crate::remote_streams::Sink { Box::new(|_| true) };
+        assert!(road.attach(HOST, ORIGIN, sink()).is_none(), "no door yet");
+        let hub = crate::remote_door_link::Hub::new(Arc::new(crate::remote_door_link::ShellEnv));
+        *road.door.lock().unwrap() = Some(Door::start(SocketAddr::from(([127, 0, 0, 1], 0)), HOST, ORIGIN, hub.clone()).unwrap().with_hub(hub));
+        assert!(road.attach(HOST, "https://manut.xyz", sink()).is_none(), "another origin");
+        assert!(road.attach(&"B".repeat(43), ORIGIN, sink()).is_none(), "another host");
+        assert!(road.attach(HOST, ORIGIN, sink()).is_some());
+        assert!(road.attach(HOST, &format!("{ORIGIN}/"), sink()).is_some(), "the origin in its one spelling");
+        road.exiting.store(true, Ordering::SeqCst);
+        assert!(road.attach(HOST, ORIGIN, sink()).is_none(), "not while quitting");
     }
 
     fn door(heard: &Arc<Heard>, wait: Duration) -> Door {

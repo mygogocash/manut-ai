@@ -431,6 +431,9 @@ export interface SessionHost extends HistoryHost {
   /** Save `text` as a file of kind `ext` (item 237q2, Download on something the team made): as `saveCsv`, for one of the text
    *  kinds the shell takes (txt, md, html, tsv; src-tauri/src/csv_save.rs `TEXT_EXTS`). Absent on a shell older than the item. */
   saveText?(name: string, ext: string, text: string): Promise<"saved" | "cancelled">;
+  /** Save `text` as a JSON file (item 237u, the workspace's export before a deletion), as `saveCsv` saves a CSV: the shell's
+   *  own save dialog and nothing but the path picked there. Absent on a shell older than the item and in a plain browser. */
+  saveJson?(name: string, text: string): Promise<"saved" | "cancelled">;
   /** The recent conversations `agent` keeps for `cwds`, newest first (read-only). */
   pastChats(agent: "claude" | "codex", cwds: string[]): Promise<PastChat[]>;
   /** The last messages of `agent`'s conversation `id` in `cwd`. */

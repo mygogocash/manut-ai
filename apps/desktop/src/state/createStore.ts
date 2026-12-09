@@ -10,7 +10,7 @@ import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
-import type { NewRoutine, RoutineRow } from "../runtime/routines";
+import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
-import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
+import { LANG_KEY, switchLang, t as tr, type Lang } from "../i18n";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
 import { helpedShop } from "../lib/shops";
@@ -67,6 +67,7 @@ import {
   type MenuPage,
   type AppState,
   type CanvasRef,
+  type Ui,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, removeStored, initialState, FACES_KEY } from "./prefs";
@@ -74,6 +75,7 @@ import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
+import { homeBot } from "../sidebar/menu";
 import { reduce, type Action } from "./reducer";
 import { AddRaced, AddUnsure, settledAdd, settledAddWithId } from "./teamAdd";
 import { createNavigation } from "./navigation";
@@ -168,6 +170,9 @@ export interface Actions {
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
+  /** Manut's row: the lead's chat, Home when the list was read and has no lead, and when the list is not yet read the press waits for it
+   *  (dropped if the person goes elsewhere first, the shop changes, or the read fails). */
+  openManut(): void;
   openPage(page: MenuPage, opts?: { find?: boolean; query?: string; tab?: "memory" | "connections"; night?: { shop: string | null; routine: string } }): void;
   clearCustomizeTab(): void;
   clearCustomizeNight(): void;
@@ -240,6 +245,10 @@ export interface Actions {
   routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  /** the owner's words read as a routine to confirm; nothing is kept (item 237t) */
+  routinePropose(shop: string | null, words: string): Promise<{ proposal: RoutineProposal }>;
+  /** Run it again: one run per press (item 237t) */
+  routineRun(shop: string | null, routine: string, press: string): Promise<{ run: RoutineLastRun }>;
   /** The owner's Not now on the night replies offered for a routine (item 237p): grants nothing. */
   routineDeclineOffer(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
@@ -293,7 +302,9 @@ export interface Actions {
   pluginsUpdate(bot: string, name: string): Promise<OpMap["plugins.update"]["result"]>;
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
-  setLanguage(lang: Lang): void;
+  /** Loads the language's dictionary, then switches and saves the choice. A dictionary that cannot be read keeps the
+   *  current language and saves nothing; a newer pick that lands first wins. Resolves true when it switched. */
+  setLanguage(lang: Lang): Promise<boolean>;
   /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
@@ -958,6 +969,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     await Promise.all(jobs);
   };
 
+  // A press on Manut made before `bots.list` answered: the page it was made on and the shop, so a later answer drops it when the person
+  // moved on (any page change replaces `state.ui`) or the shop changed (docs/decisions/offer-race.md).
+  let manutWait: { ui: Ui; moves: number } | null = null;
+  const manutPress = (): void => {
+    const lead = homeBot(state.bots, selectSidebarBots(state).map((b) => b.name));
+    if (lead) void selectBot(lead).catch(fail);
+    else dispatch({ type: "ui.page", page: "home" });
+  };
+  /** Settles a waiting press once a list answer is in: it does what the person meant unless they have gone elsewhere since. */
+  const settleManut = (): void => {
+    const wait = manutWait;
+    manutWait = null;
+    if (wait && wait.moves === shopMoves && wait.ui === state.ui) manutPress();
+  };
+  /** A list read that failed: the press waiting on it is dropped, and "the read failed" is its own state, not "no team". */
+  const listFailed = (e: unknown): void => {
+    manutWait = null;
+    dispatch({ type: "bots.failed" });
+    fail(e);
+  };
+
   const reloadBots = async () => {
     try {
       const at = shopMoves;
@@ -967,6 +999,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (shopMoves !== at) return;
       dispatch({ type: "bots", bots: r.bots });
       ensureRoster();
+      settleManut();
       // a reconnect whose bots.list failed left chats unread (stale): read them now, so their held rows go out
       const names = new Set(state.bots.map((b) => b.name));
       const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
@@ -977,7 +1010,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         selectUnlisted(state).filter((b) => !before.has(b.name) && !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
       );
     } catch (e) {
-      fail(e);
+      listFailed(e);
     }
   };
 
@@ -988,8 +1021,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const r = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots: r.bots });
       ensureRoster();
+      settleManut();
     } catch (e) {
-      return fail(e);
+      return listFailed(e);
     }
     const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
@@ -1147,8 +1181,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const { bots } = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots });
       ensureRoster();
+      settleManut();
     } catch (e) {
-      return fail(e);
+      return listFailed(e);
     }
     const listed = selectSidebarBots(state).map((b) => b.name);
     const first = state.selectedBot && state.bots.some((b) => b.name === state.selectedBot) ? state.selectedBot : listed[0];
@@ -1309,6 +1344,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // A press on Manut made while the list was coming (the person's first moments): it opens the lead's chat now, and the start
+        // below must neither undo it with Home nor take the person to another member's chat. Dropped if the person went elsewhere.
+        const pressed = !!manutWait && manutWait.moves === shopMoves && manutWait.ui === state.ui;
+        manutWait = null;
         // the members are known: until their lists are read the sidebar draws its quiet bars where the chats will be
         dispatch({ type: "threads.loading", on: true });
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
@@ -1317,20 +1356,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const back = saved ? forBots(saved, bots.map((b) => b.name)) : null;
         ensureRoster(back?.bot ?? null);
         const listed = selectSidebarBots(state).map((b) => b.name);
+        const lead = pressed ? homeBot(bots, listed) : null;
         const first =
-          state.selectedBot && bots.some((b) => b.name === state.selectedBot)
+          lead ??
+          (state.selectedBot && bots.some((b) => b.name === state.selectedBot)
             ? state.selectedBot
             : back?.bot && listed.includes(back.bot)
               ? back.bot
-              : listed[0];
+              : listed[0]);
         void loadAutomations();
         // The person may already have opened a page while the app was connecting (the side menu answers at once): the
         // first member is then chosen behind that page, and nothing below takes the person away from it. Before this, the
         // start chose the member's chat and then Home, and undid the click.
-        const moved = state.ui.view !== "chat" || state.ui.thread !== null || !!state.ui.session;
+        const moved = state.ui.view !== "chat" || state.ui.thread !== null || !!state.ui.session || !!lead;
         // the panel and view come back as the bot is selected, before its chat and lists load: put back only once
         // those reads ended, a click on the panel in the meantime (the places chip, ⌘.) was undone by it
-        const loading = first ? selectBot(first, moved, false) : Promise.resolve();
+        const loading = first ? selectBot(first, moved && !lead, false) : Promise.resolve();
         if (moved) {
           // the page the person opened stays; what was saved before the restart is not put back over it
         } else if (back?.bot && back.bot === first) {
@@ -1357,7 +1398,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           loadShops(),
         ]);
       } catch (e) {
-        fail(e);
+        listFailed(e);
       }
       // a start that failed, or had no other member to read, ends the bars too
       dispatch({ type: "threads.loading", on: false });
@@ -1577,6 +1618,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
+    openManut: () => {
+      // Read already: the lead's chat, or Home when the list has no lead. Not read yet (or its read failed): the press waits for the answer
+      // instead of opening Home and being lost; after a failed read it asks again, which is the person's retry.
+      if (state.botsRead === "read") return manutPress();
+      manutWait = { ui: state.ui, moves: shopMoves };
+      if (state.botsRead === "failed") void reloadBots();
+    },
     openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query, tab: opts?.tab, night: opts?.night }),
     clearCustomizeTab: () => dispatch({ type: "ui.customizeTab.clear" }),
     clearCustomizeNight: () => dispatch({ type: "ui.customizeNight.clear" }),
@@ -1688,6 +1736,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
+    routinePropose: (shop, words) => bridge.request("routine.propose", { shop, words }),
+    routineRun: (shop, routine, press) => bridge.request("routine.run", { shop, routine, press }),
     routineDeclineOffer: (shop, routine) => bridge.request("routine.declineOffer", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
     madeList: (after) => bridge.request("made.list", after ? { after } : {}),
@@ -1768,14 +1818,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async pluginsRemove(bot, name) {
       await bridge.request("plugins.remove", { bot, name });
     },
-    setLanguage(lang) {
+    async setLanguage(lang) {
+      if (!(await switchLang(lang))) return false;
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);
       } catch {
         /* no storage */
       }
-      setLang(lang);
       dispatch({ type: "ui.lang", lang });
+      return true;
     },
     firstRunDo(e) {
       const cur = state.ui.firstRun;

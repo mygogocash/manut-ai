@@ -194,7 +194,7 @@ describe("a live receipt", () => {
     expect(within(card).getByText("Paid", { selector: ".tag" })).toBeTruthy();
     expect(within(card).getByText("Paid 4 Dec 2026 14:05")).toBeTruthy();
     expect(within(card).getByText("From Baan Mali")).toBeTruthy();
-    expect(within(card).getByText("Reference sub-0abcdefgh-001-0a1b2c3d")).toBeTruthy();
+    expect(within(card).getByText("Payment reference: sub-0abcdefgh-001-0a1b2c3d")).toBeTruthy();
     // No PDF is made for a live receipt, so none is offered, and nothing says one is coming.
     expect(screen.queryByRole("button", { name: "Download PDF" })).toBeNull();
     expect(screen.queryByRole("note")).toBeNull();
@@ -269,11 +269,11 @@ describe("a live receipt", () => {
     view.rerender(
       <ApiProvider value={{ api: stubApi({ webReceipt }), mode: "live" }}><ReceiptPage token={other} /></ApiProvider>,
     );
-    expect(await screen.findByText("Reference sub-0abcdefgh-002-0a1b2c3d")).toBeTruthy();
+    expect(await screen.findByText("Payment reference: sub-0abcdefgh-002-0a1b2c3d")).toBeTruthy();
     await act(async () => {
       late({ status: 200, body: { receipt: RECEIPT } });
     });
-    expect(screen.getByText("Reference sub-0abcdefgh-002-0a1b2c3d")).toBeTruthy();
-    expect(screen.queryByText("Reference sub-0abcdefgh-001-0a1b2c3d")).toBeNull();
+    expect(screen.getByText("Payment reference: sub-0abcdefgh-002-0a1b2c3d")).toBeTruthy();
+    expect(screen.queryByText("Payment reference: sub-0abcdefgh-001-0a1b2c3d")).toBeNull();
   });
 });
