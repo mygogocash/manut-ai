@@ -91,7 +91,9 @@ pub trait Reply: Send + Sync {
 /// what it was asked.
 pub trait Tools: Send + Sync {
     fn list(&self) -> Result<Value, String>;
-    fn power(&self, id: &str, action: Action) -> Result<(), String>;
+    /// Starts or shuts down the device. `still` is called once the device has been looked up and any wait is over, right
+    /// before the command or process action that changes its power, and its refusal begins nothing.
+    fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String>;
     /// The device's screen now: a PNG's bytes, its width and its height (item 206j).
     fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String>;
     /// A tap or typing on the device (item 206j).
@@ -103,10 +105,10 @@ impl Tools for crate::simulators::Simulators {
         serde_json::to_value(crate::simulators::Simulators::list(self)).map_err(|_| "not_taken".to_string())
     }
 
-    fn power(&self, id: &str, action: Action) -> Result<(), String> {
+    fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         match action {
-            Action::Boot => self.start(id),
-            Action::Shutdown => self.stop(id),
+            Action::Boot => self.start_if(id, still),
+            Action::Shutdown => self.stop_if(id, still),
         }
     }
 
@@ -574,7 +576,20 @@ impl Acts {
     #[allow(clippy::too_many_arguments)]
     fn power(&self, key: &Key, id: u64, simulator: &str, action: Action, epoch: u64, tools: &dyn Tools, reply: &dyn Reply) -> Result<Value, &'static str> {
         self.may(key, SIM_POWER, reply)?;
-        let done = tools.power(simulator, action);
+        // Checked again inside the simulators module, after its own listing and any wait for an Android device's console,
+        // right before the act (CodeRabbit on #908): a phone narrowed during `simctl list` begins nothing. Its refusal is
+        // kept here so the phone hears it, and not the module's word.
+        let refused: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
+        let still = || {
+            self.may(key, SIM_POWER, reply).map(|_| ()).map_err(|why| {
+                refused.set(Some(why));
+                why.to_string()
+            })
+        };
+        let done = tools.power(simulator, action, &still);
+        if let Some(why) = refused.get() {
+            return Err(why);
+        }
         // Whatever its answer, a listing of this channel that looked while it ran may have seen the device before it.
         if let Some(listing) = self.state.lock_or_recover().channels.get(key).and_then(|c| c.listing.clone()) {
             listing.acted.lock_or_recover().insert(simulator.to_owned());

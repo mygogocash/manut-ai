@@ -51,7 +51,10 @@ pub(crate) struct FakeTools {
     listing: Mutex<Option<Value>>,
     power_word: Mutex<Option<String>>,
     list_hold: Hold,
+    /// Held while the simulators module looks the device up, before the act is checked again and begun.
     power_hold: Hold,
+    /// Held while the act itself runs, once begun.
+    act_hold: Hold,
     /// The picture the device shows: a PNG's bytes and its size, or the module's word.
     pub(crate) picture: Mutex<Option<Result<(Vec<u8>, u32, u32), String>>>,
     picture_hold: Hold,
@@ -84,9 +87,12 @@ impl Tools for FakeTools {
         Ok(self.listing.lock().unwrap().clone().unwrap_or_else(|| listing(2)))
     }
 
-    fn power(&self, id: &str, action: Action) -> Result<(), String> {
-        self.asked.lock().unwrap().push(format!("{action:?} {id}"));
+    fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
+        // As the simulators module does: the device looked up first, then the act checked again just before it is begun.
         self.power_hold.pass();
+        still()?;
+        self.asked.lock().unwrap().push(format!("{action:?} {id}"));
+        self.act_hold.pass();
         match self.power_word.lock().unwrap().clone() {
             Some(word) => Err(word),
             None => Ok(()),
@@ -653,7 +659,7 @@ fn an_act_that_ends_after_its_session_closed_is_answered_to_nobody_and_renews_no
     let s = setup(Level::Work);
     in_grace(&s, 7);
     // Let the grace lapse in the gate's eyes by ending the channel's grace, as a close does, while the act runs.
-    let (release, began) = s.tools.power_hold.arm();
+    let (release, began) = s.tools.act_hold.arm();
     let (r, rx) = reply();
     assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r.clone()).is_none());
     began.recv_timeout(WAIT).unwrap();
@@ -670,7 +676,7 @@ fn an_act_that_ends_after_its_session_closed_is_answered_to_nobody_and_renews_no
 fn a_phone_narrowed_while_its_act_ran_is_told_and_renews_nothing() {
     let s = setup(Level::Work);
     in_grace(&s, 7);
-    let (release, began) = s.tools.power_hold.arm();
+    let (release, began) = s.tools.act_hold.arm();
     let (r, rx) = reply();
     assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r).is_none());
     began.recv_timeout(WAIT).unwrap();
@@ -678,6 +684,22 @@ fn a_phone_narrowed_while_its_act_ran_is_told_and_renews_nothing() {
     release.send(()).unwrap();
     assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "level");
     assert!(!s.env.gate.lock().unwrap().as_ref().unwrap().in_grace(PHONE, "7", Instant::now()));
+}
+
+/// The phone narrowed while the simulators module looked the device up, before the act began: the act is never begun,
+/// and the phone is told why (CodeRabbit on #908). An unchanged grant goes on to the act, which the tests above show.
+#[test]
+fn a_phone_narrowed_while_the_device_is_looked_up_is_refused_before_the_act() {
+    let s = setup(Level::Work);
+    in_grace(&s, 7);
+    let (release, began) = s.tools.power_hold.arm();
+    let (r, rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &power(1, PIXEL, "boot"), r).is_none());
+    began.recv_timeout(WAIT).unwrap();
+    s.env.gate.lock().unwrap().as_mut().unwrap().learn(&Doc { v: 1, host: None, devices: vec![device(PHONE, Level::Answer, &s.phone)] });
+    release.send(()).unwrap();
+    assert_eq!(reason(&rx.recv_timeout(WAIT).unwrap()), "level");
+    assert!(s.tools.asked().is_empty(), "nothing was started");
 }
 
 // --- Limits --------------------------------------------------------------------------------------------------------------
