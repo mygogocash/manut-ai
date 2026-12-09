@@ -800,8 +800,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - A stream the relay opens for a phone the record keeps is answered in the shell, from the hello to every record, through
     `remote_channel.rs`. What the page sees, road by road: of a phone's session on the relay, that it opened (its stream,
     its device and the session's id, which the page's own commands refuse) and each whole message, never a frame, K or a
-    session key; of the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The
-    doors are the same since item 206g (the next entry).
+    session key, and since item 206i never a simulator request or its answer (see "The simulator acts in the core"); of
+    the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The doors are the same
+    since item 206g (the next entry).
   - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept in the shell
     and said again at every `ready`. The page may ask the relay to carry only the Mac's own messages, each checked for
     its shape and at most 16 KiB; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
@@ -874,6 +875,35 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     `remote_pairing_*` command checks in its own handler that its caller is the main window, and the shell reads its
     switch at each step. The web build's preview, and tests that hand in no shell, pair in the page as before
     (`PairingDoor`).
+- **The simulator acts in the core** (item 206i, `src-tauri/src/remote_sim_acts.rs`). In the desktop app a paired phone's
+  `sim_list` and `sim_power` are answered in the shell, not the page:
+  - The stream table hands every message named `sim_...` on an open phone session to the shell's acts instead of to the
+    page, on all three roads. The page is told nothing of it. `sim_erase` is refused there by name (`stays_on_mac`), and
+    any other `sim_` name is `unknown_request`.
+  - Each request is decided from what the shell holds: the gate's table and the level in the phone's keychain record
+    (`level` below Work, `unknown_device` for a phone the record does not keep or before the shell has read the record).
+    The switch is read when the request is taken, after every wait and right before the act (`not_offered` while off),
+    and so are the phone's level and its session: a session the stream no longer holds is answered nothing and has
+    nothing done for it.
+  - `sim_power` asks for the passkey as the page did: once in Work's 15 minutes on that channel, kept on the shell's
+    clock. The shell issues the challenge, bound to exactly the simulator, the action and the channel, checks the phone's
+    answer against its record and stores its counter, and only then acts. Inside the grace, or after a checked answer,
+    it starts or shuts down the simulator, checks the level again after the act (an act done for a phone narrowed
+    meanwhile stands but says `level` and renews nothing), and renews the grace only for a session still open.
+  - A channel's listings share the one on its way, and a device a Start or a Shut down of that channel ended on
+    meanwhile is listed busy, as `#simList` did. A listing hands at most 200 devices.
+  - Limits: at most 4 Starts and Shut downs under way on one channel, and 32 simulator requests of any kind in the whole
+    shell, each on a thread of its own; past either the request is refused `busy` and not queued. A listing takes no
+    place among a channel's 4. A passkey field is at most 24,000 characters and a challenge id 64, checked before
+    anything is decoded.
+  - What the page sees, road by road, now the same on all three: of a kept phone's session, that it opened and each whole
+    message in and out, except its simulator requests and their answers, of which it sees nothing. Of a pairing, what
+    "Pairing in the core" says.
+  - What crosses to the phone is a fixed word, the listing (each device's id, name, system and state), a challenge or
+    `done`. A word of the simulators module that is not one of its fixed words is `not_taken`. Nothing is logged.
+  - The `simulators_*` commands, which the Code page's band calls, now check in their own handlers that the caller is
+    the main window, as well as lib.rs's caller guard. The web build's preview, and tests that hand in no shell, answer
+    in the page as before (`serve.ts`).
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:

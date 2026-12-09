@@ -498,12 +498,16 @@ fn an_answer_refused_before_its_check_still_spends_its_challenge() {
 #[test]
 fn a_passkey_field_one_past_its_limit_is_malformed() {
     let s = setup(Level::Work);
-    let challenge = ask(&s, power(1, PIXEL, "boot"));
-    let mut answer = answer_to(&s, &challenge, &Shape::default());
-    answer["signature"] = json!("A".repeat(ANSWER_FIELD_MAX + 1));
-    let mut with = power(2, PIXEL, "boot");
-    with["passkey"] = answer;
-    assert_eq!(reason(&ask(&s, with)), "malformed");
+    // One past the limit, and the nearest length past it that is valid base64url (one character past never is, so the
+    // gate would refuse it too): the shell's own limit refuses both before anything is decoded.
+    for past in [ANSWER_FIELD_MAX + 1, ANSWER_FIELD_MAX + 4] {
+        let challenge = ask(&s, power(1, PIXEL, "boot"));
+        let mut answer = answer_to(&s, &challenge, &Shape::default());
+        answer["signature"] = json!("A".repeat(past));
+        let mut with = power(2, PIXEL, "boot");
+        with["passkey"] = answer;
+        assert_eq!(reason(&ask(&s, with)), "malformed", "{past}");
+    }
     // At the limit the field is read, and only the signature it carries is wrong.
     let challenge = ask(&s, power(3, PIXEL, "boot"));
     let mut answer = answer_to(&s, &challenge, &Shape::default());
@@ -611,9 +615,13 @@ fn a_channel_holds_its_limit_of_acts_and_one_past_is_busy() {
     let (r, _rx) = reply();
     let answer: Value = serde_json::from_slice(&s.acts.take(PHONE, 7, 1, &power(99, PIXEL, "boot"), r).expect("at once")).unwrap();
     assert_eq!(reason(&answer), "busy");
-    // Another channel still has room.
+    // A listing takes no place among the acts, as it took none beside the page's line: it is answered.
+    let (r, rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 1}), r).is_none());
+    assert_eq!(rx.recv_timeout(WAIT).unwrap()["t"], "simulators");
+    // Another channel still has room for acts.
     let (r, _rx) = reply();
-    assert!(s.acts.take(PHONE, 8, 1, &json!({"t": "sim_list", "id": 1}), r).is_none());
+    assert!(s.acts.take(PHONE, 8, 1, &power(2, PIXEL, "boot"), r).is_none());
     for release in releases {
         release.send(()).unwrap();
     }

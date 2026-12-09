@@ -40,11 +40,12 @@ use crate::remote_passkey::{Answer, Binding};
 pub const SIM_LIST: &str = "sim_list";
 pub const SIM_POWER: &str = "sim_power";
 
-/// Acts one channel may have under way at once: the page's `BESIDE_AT_ONCE` (host.ts), where these requests waited
-/// beside the line. Past it the request is refused `busy`, which the phone reads as in use, rather than queued.
+/// Starts and shut downs one channel may have under way at once: the page's `BESIDE_AT_ONCE` (host.ts), where they waited
+/// beside the line. Past it the request is refused `busy`, which the phone reads as in use, rather than queued. A listing
+/// takes no place here, as it took none beside the line: a channel runs one at a time, and the others share it.
 pub const ACTS_AT_ONCE: usize = 4;
-/// Acts the whole shell may have under way at once, each on a thread of its own: eight phones, each on a road or two.
-/// Past it the request is refused `busy`.
+/// Requests the whole shell may have under way at once, listings and acts, each on a thread of its own: eight phones, each
+/// on a road or two. Past it the request is refused `busy`.
 pub const ACTS_MAX: usize = 32;
 /// The most devices a listing hands a phone: what every client reads of one (`readSimListing`'s 200). Past it the rest are
 /// left out.
@@ -186,7 +187,10 @@ struct Listing {
 
 #[derive(Default)]
 struct Channel {
+    /// Requests under way, listings included.
     running: usize,
+    /// Starts and shut downs under way, held to `ACTS_AT_ONCE`.
+    powers: usize,
     listing: Option<Arc<Listing>>,
 }
 
@@ -325,6 +329,7 @@ fn read(request: &Value) -> Result<(u64, Act), Value> {
 struct Slot<'a> {
     acts: &'a Acts,
     key: Key,
+    power: bool,
 }
 
 impl Drop for Slot<'_> {
@@ -333,6 +338,9 @@ impl Drop for Slot<'_> {
         state.running = state.running.saturating_sub(1);
         if let Some(channel) = state.channels.get_mut(&self.key) {
             channel.running = channel.running.saturating_sub(1);
+            if self.power {
+                channel.powers = channel.powers.saturating_sub(1);
+            }
             if channel.running == 0 {
                 state.channels.remove(&self.key);
             }
@@ -354,21 +362,26 @@ impl Acts {
             Ok(read) => read,
             Err(refusal) => return Some(bytes(&refusal)),
         };
-        let name = if matches!(act, Act::List) { SIM_LIST } else { SIM_POWER };
+        let power = !matches!(act, Act::List);
+        let name = if power { SIM_POWER } else { SIM_LIST };
         let key = Key { device: device.to_owned(), stream, session };
         {
             let mut state = self.state.lock_or_recover();
-            let channel_running = state.channels.get(&key).map_or(0, |c| c.running);
-            if state.running >= ACTS_MAX || channel_running >= ACTS_AT_ONCE {
+            let powers = state.channels.get(&key).map_or(0, |c| c.powers);
+            if state.running >= ACTS_MAX || (power && powers >= ACTS_AT_ONCE) {
                 return Some(bytes(&refused(Some(id), Some(name), "busy")));
             }
             state.running += 1;
-            state.channels.entry(key.clone()).or_default().running += 1;
+            let channel = state.channels.entry(key.clone()).or_default();
+            channel.running += 1;
+            if power {
+                channel.powers += 1;
+            }
         }
         let acts = self.clone();
         let call_key = key.clone();
         let spawned = std::thread::Builder::new().name("remote-sim-act".into()).spawn(move || {
-            let _slot = Slot { acts: &acts, key: call_key.clone() };
+            let _slot = Slot { acts: &acts, key: call_key.clone(), power };
             let answer = acts.answer(&call_key, id, &act, reply.as_ref());
             // A session that closed meanwhile is sent nothing; `send` checks it again under the road's lock.
             if reply.alive() {
@@ -376,7 +389,7 @@ impl Acts {
             }
         });
         if spawned.is_err() {
-            drop(Slot { acts: self, key });
+            drop(Slot { acts: self, key, power });
             return Some(bytes(&refused(Some(id), Some(name), "busy")));
         }
         None
