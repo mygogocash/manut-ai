@@ -415,7 +415,11 @@ impl Drop for Slot<'_> {
 
 impl Acts {
     pub fn new(env: Arc<dyn Env>) -> Arc<Acts> {
-        Arc::new(Acts { env, state: Mutex::new(State::default()), views: views::Views::default() })
+        Arc::new(Acts {
+            env,
+            state: Mutex::new(State::default()),
+            views: views::Views::default(),
+        })
     }
 
     /// Takes one simulator request that arrived on `stream`, in the session `session` of `device`. Called by the stream

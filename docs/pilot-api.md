@@ -2897,7 +2897,7 @@ The owner stops a member's running job (item 238e, 4 Dec 2026; `apps/api/src/job
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
-| `POST /v1/jobs/stop` | exactly `{ taskId }` | `{ taskId, attemptId, superseded }`: the attempt it ended and how many requests that closed |
+| `POST /v1/jobs/stop` | exactly `{ taskId }` | `{ taskId, attemptId, superseded, keep }`: the attempt it ended, how many requests that closed, and what is known of a page or a sheet it was keeping |
 
 The API finds the task's newest attempt itself (the task object's `GET /attempts/current`, which only the control plane
 reaches and which never shows the fence), so a client never names an attempt and cannot stop an old one. It ends it
@@ -2906,6 +2906,16 @@ gets `attempt.ended` by the owner and `approval.superseded` (`attempt_ended`, by
 waiting, and the worker's next call to its port answers `stale_attempt` with `ended`, so it stops at its next safe point.
 A model call already on its way finishes and is billed; the draft it would have made is refused. The task, its draft, its
 log and its state stay as they were, so the job can run again.
+
+**A page or a sheet the job was keeping** (CodeRabbit on #929; `docs/decisions/crkeep-keep-stop-fence.md`). The keep is checked
+in the task object and written in the workspace's store, so before it ends the attempt, Stop fences the attempt's keep in that
+store (`POST /made/fence`, "What the team made" below). Either the keep landed first, stays in Artifacts, and `keep` is `kept`;
+or the fence is first, `keep` is `fenced`, and the worker's keep, however late or however often delivered, is refused 409
+`stopped_before_kept` with `ended`, so nothing lands for the stopped attempt. Stop waits on the store at most 2 seconds a call
+(`KEEP_FENCE_MS`, `made.ts`) for at most 2 calls (`KEEP_FENCE_TRIES`); a store that does not answer in that time leaves `keep`
+`unknown`, and the attempt is ended all the same, since a Stop always stops. In that one case a keep already on its way could
+still land after the end, and it would be listed in Artifacts as any kept item is. A fence whose end then fails (503
+`task_unavailable`) leaves the attempt running for the owner to stop again, and refuses its keeps as stopped meanwhile.
 
 No approval is asked: it ends work and sends, posts, pays and deletes nothing, and what was approved and sent stays sent.
 It closes requests only by approval-core's own rule for a request whose attempt ended, and decides none. Neither switch
@@ -4462,7 +4472,12 @@ the column names, inside one code fence or none; anything else fails the job `no
 1,000 characters in a cell (`MAX_SHEET_CELL_CHARS`) or an answer the model was stopped in fails it `sheet_too_large`, keeping
 nothing. A kept item leaves a short draft on the job's task naming it, `about: { madeId }`. A job done again (`POST /v1/jobs/redo`)
 is a new attempt, so it keeps a new item. A second call for the same attempt answers the item the first kept (`again: true`), or `item: null`
-when the owner deleted it since, which stays deleted. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
+when the owner deleted it since, which stays deleted. It does so even once the attempt has ended: the port then reads the store's
+`POST /made/kept`, which writes nothing, so a retry after a lost answer or after the owner's Stop learns what the first call did and
+never keeps a second item; an ended attempt that kept nothing is refused as ended (`stale_attempt`, `lease_expired`). A keep whose
+answer was lost is read again at once, and is `made_unknown` only when that read is lost too. 409 `stopped_before_kept` (with
+`ended`) means the owner's Stop fenced the attempt first ("Stopping a job"); the attempt's source key then holds the fence, and
+`POST /made/fence` answers `{ fenced: true }` or, when the keep landed first, `{ fenced: false, madeId }`. `kind` is `page` with `body` exactly `{ format: "html" | "markdown", text }`
 (text not blank, no NUL or lone surrogate), or `sheet` with `body` exactly `{ format: "rows", rows }` (1 to 1,000 rows of 1 to 50
 string cells). Refusals: 400 `invalid_request` (`member` a roster code, `taskId` and `attemptId` ids, `name` by the rule below),
 400 `invalid_body`, 413 `{ error: "too_large", max: 131072 }` over 128 KiB of the body as JSON, and 409

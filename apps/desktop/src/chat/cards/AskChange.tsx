@@ -36,6 +36,13 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
     };
   }, []);
   const box = useRef<HTMLTextAreaElement>(null);
+  // An editor that mounts because its ask ended is the replacement of one that was already open: it takes the focus only if the old one
+  // held it and it was lost with it, so a person who moved on to the composer keeps typing there, not into an ask that is over (#915).
+  useEffect(() => {
+    if (ended) focusIfLost(box.current);
+    // once, when this editor mounts
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const save = async () => {
     // an ask that has ended cannot be answered: the words stay for the person to copy, and nothing is sent
     if (busy || ended) return;
@@ -75,7 +82,7 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
         rows={3}
         maxLength={ASK_WORDS_MAX}
         ref={box}
-        autoFocus
+        autoFocus={!ended}
         readOnly={busy}
         aria-busy={busy}
         aria-label={t("card.change.label")}

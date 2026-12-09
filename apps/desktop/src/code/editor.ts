@@ -223,6 +223,18 @@ export async function openFolderInEditor(host: EditorHost, folder: string, pref:
   }
 }
 
+/** The palette's "Open the project in <editor>": what it does for `root`, and where a failure is said. The palette has closed by then and
+ *  the Lanes body that held the old inline line is hidden while Terminals shows, so `say` is the app's toasts, which are on screen
+ *  whichever tab is (CodeRabbit on #888). A failure is said once, in the app's plain words. */
+export function projectEditorPlace(root: string, host: EditorHost, say: (words: string) => void): { open: () => void; folder: string } {
+  return {
+    open: () => {
+      void openFolderInEditor(host, root).catch((e: unknown) => say(e instanceof Error && e.message ? e.message : editorWhy(e)));
+    },
+    folder: root,
+  };
+}
+
 /** Open file `at` of `folder` in the editor the saved choice names (else the first installed) through `host`, at its line where
  *  the editor's own documentation says how (the shell knows which; item 148). The editor is always one the shell found, from its
  *  fixed list: a saved choice that is not one of them is Automatic, never an id the page makes up. Rejects with the app's plain

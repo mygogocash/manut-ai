@@ -655,6 +655,12 @@ impl Link {
         self.streams.page_message(stream, session, message, &mut self.out, sessions)
     }
 
+    /// A message the shell answered a phone with: as `page_message`, and the page is told when it ends the stream
+    /// (`Streams::reply_message`).
+    pub fn reply_message(&mut self, stream: u32, session: u64, message: &[u8], sessions: &Mutex<Sessions>) -> Result<(), &'static str> {
+        self.streams.reply_message(stream, session, message, &mut self.out, sessions)
+    }
+
     /// Lets this link carry the pairing's door (item 206h), reaching it through `me` outside a frame.
     fn set_pairing(&mut self, me: Weak<Mutex<Link>>, env: Arc<dyn Env>) {
         self.streams.set_pairing(PairingHook {
@@ -967,7 +973,7 @@ struct RelayReply {
 
 impl Reply for RelayReply {
     fn send(&self, message: &[u8]) -> bool {
-        self.link.upgrade().is_some_and(|link| link.lock_or_recover().page_message(self.stream, self.session, message, self.env.sessions()).is_ok())
+        self.link.upgrade().is_some_and(|link| link.lock_or_recover().reply_message(self.stream, self.session, message, self.env.sessions()).is_ok())
     }
 
     fn alive(&self) -> bool {

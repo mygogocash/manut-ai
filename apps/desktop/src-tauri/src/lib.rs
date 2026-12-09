@@ -2671,12 +2671,46 @@ async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, window
 
 /// One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), up to
 /// `max` bytes (at most `journal::READ_MAX`). What a page folds into the chat after the app starts again (item 217).
+/// A lane's own window (item 221c) reads only the session its lane is, under the display it shows it in, which is read again once the
+/// page is read: a window given back meanwhile is told nothing of it.
 #[tauri::command]
-async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, session: String, before: Option<u64>, max: Option<usize>) -> Result<session_core::journal::Read, String> {
-    main_only(&webview)?;
+async fn journal_read(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, before: Option<u64>, max: Option<usize>) -> Result<session_core::journal::Read, String> {
+    let shown = journal_reader(webview.label(), &windows)?;
+    if shown.as_ref().is_some_and(|(lane, _)| *lane != session) {
+        return Err(NOT_SHOWN.into());
+    }
     let journal = shell.journal.clone();
     let max = max.unwrap_or(session_core::journal::READ_MAX).min(session_core::journal::READ_MAX);
-    tauri::async_runtime::spawn_blocking(move || journal.read(&session, before, max)).await.map_err(|e| e.to_string())?
+    let read = tauri::async_runtime::spawn_blocking(move || journal.read(&session, before, max)).await.map_err(|e| e.to_string())??;
+    if shown.is_some() && windows.shown_lane(webview.label()) != shown {
+        return Err(NOT_SHOWN.into());
+    }
+    Ok(read)
+}
+
+/// The refusal a second window hears for a session its lane is not, or no longer is.
+const NOT_SHOWN: &str = "this window does not show that lane";
+
+/// Answer an ask of the lane a second window shows (item 221c), from that window, while main's page may be reloading. The window names
+/// the session and the display generation it was shown the lane under, and the ask's generation (`ask_gen`) as it was shown it; the
+/// shell checks the first two against its registry before the answer and again right before it (rule 4), and the core decides the
+/// ask once through [`agent_chat::ChatSessions::lane_answer`], the one answer path every surface takes. Only a registered second
+/// window that shows that lane may call it; main answers through `core_answer`.
+#[tauri::command]
+async fn core_lane_answer(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64, command: session_core::agent_asks::Answer) -> Result<session_core::agent_asks::Receipt, String> {
+    let wanted = (session.clone(), display);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    let chats = shell.chats.clone();
+    let app = webview.app_handle().clone();
+    let label = webview.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let shows = || app.try_state::<windows::Windows>().is_some_and(|w| w.shown_lane(&label).as_ref() == Some(&wanted));
+        chats.lane_answer(&session, &command, &shows)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
@@ -2707,7 +2741,8 @@ async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at
     tauri::async_runtime::spawn_blocking(move || table.save(at, list)).await.map_err(|e| e.to_string())?
 }
 
-/// The journal's commands, but for `core_hello` and `core_subscribe` (item 221b, `journal_reader`), answer main's page only.
+/// The journal's commands, but for `core_hello`, `core_subscribe` and `journal_read` (items 221b and 221c, `journal_reader`), answer
+/// main's page only.
 /// Item 355: a mode of `agent` that skips every ask (`agent_chat::skips_every_ask`) is taken only from the main window, whose own
 /// approval menu confirms it once per lane. Any other webview (the second window, the outpost, the preview, a forged label) is
 /// refused with the reason. An empty `agent` checks the mode as either lane agent's (`chat_input`, which names no agent).
@@ -3624,6 +3659,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_sessions_save,
         chat_notice,
         core_answer,
+        core_lane_answer,
         buddy_start,
         buddy_input,
         buddy_file_save,
@@ -4115,9 +4151,10 @@ mod tests {
         let mut bridge = super::windows::BRIDGE_COMMANDS.to_vec();
         bridge.sort();
         assert_eq!(bridge, reaches);
-        // and since item 221b the core's two reads, which `core_subscribe` narrows to the lane the window shows; nothing that writes
-        assert_eq!(super::windows::CORE_READ_COMMANDS, ["core_hello", "core_subscribe"]);
-        reaches.extend(["core_hello", "core_subscribe"]);
+        // and since item 221b the core's two reads, which `core_subscribe` narrows to the lane the window shows; since item 221c the
+        // journal's older pages of that lane alone and the answer to its asks, bound to it, its display and the ask's generation
+        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer"]);
+        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer"]);
         reaches.sort();
         let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
         // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants
@@ -4506,15 +4543,16 @@ mod tests {
                     url: "tauri://localhost".parse().unwrap(), body: InvokeBody::Json(serde_json::json!({"label":"main", "owner":true})),
                     headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
                 });
-                // the bridge, and since item 221b the core's two reads, which the command narrows to the lane the window shows
-                let secondary_may = super::windows::BRIDGE_COMMANDS.contains(&name) || super::windows::CORE_READ_COMMANDS.contains(&name);
+                // the bridge, and since items 221b and 221c the core's commands a lane's window makes, each narrowed by the command
+                // itself to the lane the window shows; every other command is refused
+                let secondary_may = super::windows::BRIDGE_COMMANDS.contains(&name) || super::windows::CORE_WINDOW_COMMANDS.contains(&name);
                 let expected = label == "main" || (label == "secondary" && secondary_may);
                 assert_eq!(response.is_ok(), expected, "{label}: {name}");
             }
         }
-        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len() + super::windows::CORE_READ_COMMANDS.len();
+        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len() + super::windows::CORE_WINDOW_COMMANDS.len();
         assert_eq!(ran.lock().unwrap().len(), expected);
-        for name in super::windows::BRIDGE_COMMANDS.iter().chain(super::windows::CORE_READ_COMMANDS) { assert!(names.iter().any(|n| n == name), "unwired command {name}"); }
+        for name in super::windows::BRIDGE_COMMANDS.iter().chain(super::windows::CORE_WINDOW_COMMANDS) { assert!(names.iter().any(|n| n == name), "unwired command {name}"); }
     }
 
     #[test]

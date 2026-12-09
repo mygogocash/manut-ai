@@ -104,5 +104,13 @@ describe("Practice's Rename and Delete (item 237q2)", () => {
     host.reset();
     expect((await rt.request("made.list", {})).items.map((i) => [i.id, i.title])).toEqual(seeded.map((i) => [i.id, i.title]));
     await expect(rt.request("made.remove", { ask: open.id })).rejects.toMatchObject({ code: "not_settled" });
+    // The asks that follow the reset never reuse an id an older ask had, so replaying the old approval settles none of them.
+    const [first, second] = [seeded[3] ?? seeded[0], seeded[1]];
+    const a = await rt.request("made.removal", { shop: OWN_SHOP, id: first.id, name: first.title });
+    const b = await rt.request("made.removal", { shop: OWN_SHOP, id: second.id, name: second.title });
+    expect(new Set([a.id, b.id, open.id, approval.id]).size).toBe(4);
+    await rt.request("made.removalDecision", { approval: open, approve: true }).catch(() => undefined);
+    await expect(rt.request("made.remove", { ask: b.id })).rejects.toMatchObject({ code: "not_settled" });
+    expect((await rt.request("made.list", {})).items.map((i) => i.id)).toContain(second.id);
   });
 });

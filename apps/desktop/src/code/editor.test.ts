@@ -1,9 +1,9 @@
 // Open a folder in the person's editor (item 107): the saved choice, which editor an open uses, the words a failure is said in,
 // and that every call goes to the host it is given and carries only an id from the fixed list and the folder.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { MockHost, type MockCall } from "../sessions/host";
-import { editorPrefFor, editorsOf, editorWhy, EDITOR_IDS, openFileInEditor, openFolderInEditor, parseProjectEditors, projectEditor, projectOfFolder, projectsWithOwnEditor, readEditorPref, resolveEditor, setEditorPref, setFolderRows, setProjectEditor, type EditorAt, type EditorHost, type EditorInfo } from "./editor";
+import { projectEditorPlace, editorPrefFor, editorsOf, editorWhy, EDITOR_IDS, openFileInEditor, openFolderInEditor, parseProjectEditors, projectEditor, projectOfFolder, projectsWithOwnEditor, readEditorPref, resolveEditor, setEditorPref, setFolderRows, setProjectEditor, type EditorAt, type EditorHost, type EditorInfo } from "./editor";
 
 const VS = { id: "vscode", label: "Visual Studio Code" };
 const CUR = { id: "cursor", label: "Cursor" };
@@ -68,6 +68,22 @@ describe("which editor opens", () => {
     expect(resolveEditor("zed", [VS, CUR])).toBe(VS);
     expect(resolveEditor("auto", [])).toBeNull();
     expect(resolveEditor("cursor", [])).toBeNull();
+  });
+});
+
+describe("the palette's project editor place (CodeRabbit on #888)", () => {
+  it("opens the folder, and says a failure once in the app's words, through `say`, not on a line that can be hidden", async () => {
+    const ok = fake([VS]);
+    const said: string[] = [];
+    const place = projectEditorPlace("/w/shop", ok.host, (w) => said.push(w));
+    expect(place.folder).toBe("/w/shop");
+    place.open();
+    await vi.waitFor(() => expect(ok.opened).toEqual([["/w/shop", "vscode"]]));
+    expect(said).toEqual([]);
+    const none = fake([]);
+    projectEditorPlace("/w/shop", none.host, (w) => said.push(w)).open();
+    await vi.waitFor(() => expect(said).toHaveLength(1));
+    expect(said[0]).toBe("No editor was found on this computer, so nothing was opened.");
   });
 });
 
