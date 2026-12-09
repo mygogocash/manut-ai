@@ -244,6 +244,10 @@ pub trait PairEnv: Send + Sync + 'static {
     fn fill(&self, out: &mut [u8]) -> Result<(), &'static str>;
     /// Milliseconds since 1970, for what the page shows and the record's dates; never what decides an expiry.
     fn wall_ms(&self) -> u64;
+    /// The monotonic clock, read once the keychain write is back: the app's, or a test's.
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
 }
 
 pub struct ShellEnv;
@@ -304,6 +308,8 @@ enum Step {
     Keeping,
     /// Kept; the page's word before the phone is told is awaited.
     Kept,
+    /// The page said yes, and the phone is being told it is paired, outside the lock; the page hears once it was.
+    Telling,
 }
 
 struct Exchange {
@@ -642,7 +648,7 @@ impl Pairing {
             // Nothing is read while the person types the digits.
             Step::Code => Err(word::MALFORMED),
             // Nothing more is read once the passkey came: what the phone sends now is dropped.
-            Step::Registered | Step::Keeping | Step::Kept => Ok(Vec::new()),
+            Step::Registered | Step::Keeping | Step::Kept | Step::Telling => Ok(Vec::new()),
         };
         match read {
             Ok(frames) => Out { frames, close: false },
@@ -816,15 +822,20 @@ impl Pairing {
         }
         let open = state.open.as_mut().ok_or(word::CLOSED)?;
         open.step = Step::Kept;
-        open.deadline = now + KEEP_WAIT;
+        // The page's wait starts once the write is back, not when it began: a keychain that took most of `KEEP_WAIT` to
+        // write would otherwise leave the page no time to answer, and the phone would be forgotten for the keychain's delay.
+        open.deadline = self.env.now().max(now) + KEEP_WAIT;
         open.kept = Some((id.clone(), name.clone(), hash.clone()));
         Ok(Kept { id, name, token_hash: hash })
     }
 
-    /// The page's word after the keychain write. Yes: the phone is told it is paired, the pairing ends and the page is told
-    /// the phone's name. No, a late word, or the switch gone: the phone is forgotten again and told it was refused.
+    /// The page's word after the keychain write. Yes: the phone is told it is paired, and only once its road took that does
+    /// the pairing end and the page hear the phone's name, so the page's next move (revoking the code's door, which ends the
+    /// stream) cannot come before it. No, a late word, the switch gone, a phone whose stream has ended or a road that refused
+    /// the outcome: the phone is forgotten again, and the page is told it failed, since a phone that never heard `paired`
+    /// keeps nothing of this Mac.
     pub fn finish(&self, generation: u64, yes: bool, now: Instant) -> Result<(), &'static str> {
-        let after = {
+        let (frames, wire) = {
             let mut state = self.state.lock_or_recover();
             if !Self::is_open(&state, generation) {
                 return Err(word::CLOSED);
@@ -841,11 +852,34 @@ impl Pairing {
                 self.finish_after(after);
                 return Err(reason);
             }
+            let Some(wire) = open.bound.as_ref().map(|(_, w)| w.clone()) else {
+                // The phone's stream ended while the page read the record back: nothing can tell it.
+                let after = self.fail(&mut state, why::REFUSED);
+                drop(state);
+                self.finish_after(after);
+                return Err(why::REFUSED);
+            };
             let frames = open.say(&json!({"t": "paired"}));
+            open.step = Step::Telling;
+            (frames, wire)
+        };
+        // Sent with no lock held, as every send of the pairing's is.
+        let told = !frames.is_empty() && wire.send(frames);
+        let after = {
+            let mut state = self.state.lock_or_recover();
+            if !Self::is_open(&state, generation) {
+                // Cancelled while the phone was told: the cancel's ending forgot the phone.
+                return Err(word::CLOSED);
+            }
+            if !told {
+                let after = self.fail(&mut state, why::REFUSED);
+                drop(state);
+                self.finish_after(after);
+                return Err(why::REFUSED);
+            }
+            let open = state.open.as_mut().ok_or(word::CLOSED)?;
             let (id, name, _) = open.kept.take().ok_or(word::CLOSED)?;
-            let mut after = self.end(&mut state, json!({"phase": "paired", "name": name, "id": id}));
-            after.frames = frames;
-            after
+            self.end(&mut state, json!({"phase": "paired", "name": name, "id": id}))
         };
         self.finish_after(after);
         Ok(())
@@ -858,7 +892,7 @@ impl Pairing {
             let mut state = self.state.lock_or_recover();
             let Some(open) = state.open.as_ref().filter(|o| o.generation == generation) else { return false };
             // The keychain write is not cut short: `keep` decides once it is back.
-            if open.step == Step::Keeping || now < open.deadline {
+            if matches!(open.step, Step::Keeping | Step::Telling) || now < open.deadline {
                 return true;
             }
             self.refuse(&mut state, why::EXPIRED)
