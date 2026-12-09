@@ -122,6 +122,15 @@ const LOOKUP_GONE = "lookup-gone";
 /// The most ids that note keeps, newest last. It grows only while reports fail, prune after prune; 2,000 UUIDs stay far
 /// inside what one stored value may hold. An id it drops is the old case: its entry stays until a read reaches it.
 const MAX_LOOKUP_GONE = 2_000;
+/// The most presses of the owner's next step one task remembers (`POST /next`), oldest forgotten first. A press is
+/// delivered again within moments of its first delivery, and a job is pressed a handful of times, so this is far past any
+/// real use; it keeps one task's storage bounded however often a client presses.
+export const MAX_NEXT_PRESSES = 100;
+/// A press's id: what the desktop makes (`crypto.randomUUID()`), or any id of the same alphabet and size.
+const PRESS_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/// How long a Try this step again holds the attempt it was pressed on before its run claims a new one. The route claims within
+/// moments (a few reads), so a hold this old belongs to a route that stopped part way, and a new press may take the attempt.
+export const NEXT_HOLD_SECONDS = 60;
 
 /// One execution of a task by one executor. The fencing token plus the lease
 /// decide who may publish: a stale or fenced-out executor's steps and finish
@@ -159,7 +168,21 @@ export type AttemptJSON = {
   /// therefore never prunes.
   finishedAt?: number;
   steps: StepJSON[];
+  /// Epoch seconds when the owner chose Skip for this failed attempt (item 237o2, `POST /next`): its step was not done, and
+  /// the job reads Partly done. Absent on every attempt nobody skipped, so an older reader still reads it as failed.
+  skippedAt?: number;
+  /// The owner's press that took this failed attempt on (Try this step again or Skip) and when, so a second press made on the
+  /// same view, with another id, is refused `moved` rather than run beside it. Cleared when that press is forgotten; a Try again
+  /// whose run has not claimed within `NEXT_HOLD_SECONDS` holds it no longer (its route stopped), and only a claim by the press
+  /// that holds it can start the run (`claimAttempt`).
+  nextPress?: { id: string; at: number };
 };
+
+/// One press of the owner's next step for a job (item 237o2; jobs-next.ts), as the task keeps it under `next:<press id>`:
+/// what was pressed, on which attempt, and the task to show next (this one, or a restart's new task). A second delivery of the
+/// same press answers this and does nothing more.
+/// `claimed` is the attempt a Try again's run claimed for it, written in that claim: once set, the press started.
+export type NextPressJSON = { act: "retry" | "skip" | "restart"; attemptId: string; job: string; at: number; claimed?: string };
 
 export type StepJSON = {
   id: string;
@@ -1066,6 +1089,11 @@ export class TaskObject extends DurableObject {
       return this.endAttempt(request, attemptId);
     }
     if (request.method === "GET" && url.pathname === "/attempts/current") return this.currentAttempt(request);
+    // The owner's next step for a job that ended badly (item 237o2, jobs-next.ts): control plane only.
+    if (request.method === "POST" && url.pathname === "/next") return this.takeNext(request);
+    if (request.method === "POST" && url.pathname === "/next/forget") return this.forgetNext(request);
+    const nextRead = url.pathname.match(/^\/next\/([^/]+)$/);
+    if (request.method === "GET" && nextRead) return this.readNext(request, nextRead[1] ?? "");
     if (request.method === "GET" && url.pathname === "/requests") return this.listRequests(request, url);
     const requestItem = url.pathname.match(/^\/requests\/([^/]+)(\/decision|\/allowance)?$/);
     if (requestItem) {
@@ -1854,6 +1882,136 @@ export class TaskObject extends DurableObject {
       running: attempt.status === "active" && attempt.leaseUntil > nowS && attempt.deadline > nowS });
   }
 
+  /// The task's own shop asking with `x-control`, or the refusal: another shop's task, or one with no tenant (the operator's),
+  /// answers 404, as a task that is not there does.
+  private nextDocSync(kv: SyncKvStorage, request: Request): TaskDocJSON | SyncAnswer {
+    const doc = kv.get<TaskDocJSON>("task");
+    const tenant = request.headers.get("x-tenant") ?? "";
+    if (!doc || !tenant || doc.tenantId !== tenant) return { status: 404, body: { error: "not_found" } };
+    return doc;
+  }
+
+  /// `GET /next/:press` with `x-control`: the press as the task keeps it, or `press: null` when it never took one by that id.
+  private async readNext(request: Request, pressId: string): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    if (!PRESS_ID.test(pressId)) return Response.json({ error: "invalid_request" }, { status: 400 });
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.nextDocSync(kv, request);
+      if ("status" in doc) return doc;
+      return { status: 200, body: { press: kv.get<NextPressJSON>(`next:${pressId}`) ?? null } };
+    }));
+  }
+
+  /// `POST /next` with `x-control` and `{ pressId, act, attemptId, job? }` (item 237o2, jobs-next.ts): takes the owner's press
+  /// of Try this step again, Skip or Start it again, once, in one transaction with every check it rests on, read here and not
+  /// only at the route (rule 4: the route's read is from before its awaits).
+  ///
+  /// The press's id comes first: a press this task already took answers `already` with what it answered, whatever moved since,
+  /// so a second delivery does nothing more. Then the view it was made on: `attemptId` must still be the task's newest claim,
+  /// with no Skip and no other press on it since, or it is refused `moved`. Then what that claim offers: a failed one (or an
+  /// active one whose lease or deadline lapsed, which can no longer act) offers Try again and Skip; a stopped one, or one that
+  /// asked and whose every request was declined or ran out, offers Start it again; anything else is refused `not_offered`.
+  ///
+  /// Skip is done here, whole: the attempt is closed (if it had only lapsed) and marked skipped, and nothing is sent. Try again
+  /// marks the attempt with the press, and the route's claim of the new attempt is refused unless this attempt is still the
+  /// newest (`claimAttempt`'s `after`). Start it again records `job`, the new task the route makes, so a second delivery shows
+  /// the same new run. The task keeps the newest `MAX_NEXT_PRESSES` presses.
+  private async takeNext(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<{ pressId?: unknown; act?: unknown; attemptId?: unknown; job?: unknown }>(request,
+      MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { pressId, act, attemptId, job } = parsed.value;
+    if (typeof pressId !== "string" || !PRESS_ID.test(pressId) || (act !== "retry" && act !== "skip" && act !== "restart") ||
+        typeof attemptId !== "string" || attemptId.length === 0 || attemptId.length > 128 ||
+        (act === "restart") !== (typeof job === "string" && job.length > 0 && job.length <= 128)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.nextDocSync(kv, request);
+      if ("status" in doc) return doc;
+      const done = kv.get<NextPressJSON>(`next:${pressId}`);
+      if (done) return { status: 200, body: { already: true, press: done } };
+      const attempt = kv.get<AttemptJSON>(`attempt:${attemptId}`);
+      const nowS = Date.now() / 1000;
+      const held = attempt?.nextPress !== undefined && attempt.nextPress.id !== pressId &&
+        attempt.nextPress.at > nowS - NEXT_HOLD_SECONDS;
+      if (!attempt || kv.get<string>("current-attempt") !== attemptId || attempt.skippedAt !== undefined || held) {
+        return { status: 409, body: { error: "moved" } };
+      }
+      const lapsed = attempt.status === "active" && (attempt.leaseUntil <= nowS || attempt.deadline <= nowS);
+      const failed = attempt.outcome === "failed" || lapsed;
+      if (act === "restart" ? !this.restartableSync(kv, attempt) : !failed) {
+        return { status: 409, body: { error: "not_offered" } };
+      }
+      const press: NextPressJSON = { act, attemptId, job: act === "restart" ? (job as string) : doc.id, at: nowS };
+      if (act === "skip") {
+        // A lapsed attempt is closed as the sweep would close it, so it reads failed and skipped, and can never act again.
+        const closed = lapsed
+          ? this.closeAttemptSync(kv, doc, attempt, "failed", attempt.deadline <= nowS ? "deadline" : "silent", nowS,
+            `attempt:sweep:${attempt.id}`).attempt
+          : attempt;
+        kv.put(`attempt:${attempt.id}`, { ...closed, skippedAt: nowS, nextPress: { id: pressId, at: nowS } });
+        this.appendEventsSync(kv, doc, [{ kind: "updated", via: `next:skip:${attempt.id}` }]);
+      } else if (act === "retry") {
+        kv.put(`attempt:${attempt.id}`, { ...attempt, nextPress: { id: pressId, at: nowS } });
+      }
+      kv.put(`next:${pressId}`, press);
+      const kept = [...(kv.get<string[]>("next-presses") ?? []), pressId];
+      while (kept.length > MAX_NEXT_PRESSES) kv.delete(`next:${kept.shift()}`);
+      kv.put("next-presses", kept);
+      return { status: 200, body: { already: false, press } };
+    }));
+  }
+
+  /// Whether a claim that is the newest may be started again as a new run: it was stopped, or it asked and stopped for the
+  /// owner and every request the task holds was since declined or ran out of time, so nothing waits, nothing is on its way and
+  /// nothing went. A claim that still runs, or one whose send went or may have gone, is not.
+  private restartableSync(kv: SyncKvStorage, attempt: AttemptJSON): boolean {
+    if (attempt.status === "active") return false;
+    if (attempt.outcome === "cancelled") return true;
+    if (attempt.outcome !== "awaiting_owner") return false;
+    const actions = [...kv.list<ActionProposalJSON>({ prefix: "action:" })].map(([, action]) => action.state);
+    return actions.length > 0 && actions.every((state) => state === "rejected" || state === "expired");
+  }
+
+  /// `POST /next/forget` with `x-control` and `{ pressId }`: lets go of a press of Try this step again or Start it again whose run
+  /// the route knows never started (a refusal before any attempt was claimed), so the owner's next press of the same id is a new
+  /// try, and the attempt it marked can be pressed again. Refused `started` once the press's own claim was made (`claimed`, written
+  /// in `claimAttempt`): the run began, and the press stays done. A Skip is never forgotten: it was done whole in `takeNext`.
+  private async forgetNext(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<{ pressId?: unknown }>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { pressId } = parsed.value;
+    if (typeof pressId !== "string" || !PRESS_ID.test(pressId)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.nextDocSync(kv, request);
+      if ("status" in doc) return doc;
+      const press = kv.get<NextPressJSON>(`next:${pressId}`);
+      if (!press) return { status: 200, body: { forgot: false } };
+      if (press.act === "skip" || press.claimed !== undefined) {
+        return { status: 409, body: { error: "started" } };
+      }
+      const attempt = kv.get<AttemptJSON>(`attempt:${press.attemptId}`);
+      if (attempt?.nextPress?.id === pressId) {
+        const { nextPress: _press, ...rest } = attempt;
+        kv.put(`attempt:${attempt.id}`, rest);
+      }
+      kv.delete(`next:${pressId}`);
+      kv.put("next-presses", (kv.get<string[]>("next-presses") ?? []).filter((id) => id !== pressId));
+      return { status: 200, body: { forgot: true } };
+    }));
+  }
+
   /// `POST /attempts/sweep` with `x-control`: ends every active attempt that stopped reporting (its lease lapsed:
   /// `silent`) or ran out of time (`deadline`), as failed, and answers each with the requests it superseded. The
   /// clock is the server's only, so no caller can end a live attempt early.
@@ -1994,6 +2152,8 @@ export class TaskObject extends DurableObject {
       model?: unknown;
       maxSteps?: unknown;
       maxActiveSeconds?: unknown;
+      after?: unknown;
+      press?: unknown;
     };
     const claimed = await readJsonBody<typeof body>(request, MAX_BODY_BYTES);
     if (!claimed.ok) return Response.json({ error: claimed.error }, { status: claimed.status });
@@ -2017,12 +2177,32 @@ export class TaskObject extends DurableObject {
     if (!Number.isInteger(maxActiveSeconds) || maxActiveSeconds < 60 || maxActiveSeconds > 7200) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
+    // The owner's Try this step again (item 237o2, jobs-next.ts) claims only after the attempt it was pressed on, and only for
+    // that press: `after` names the attempt and `press` the press `POST /next` took on it. Both or neither.
+    const after = body.after;
+    const press = body.press;
+    if ((after === undefined) !== (press === undefined) || (after !== undefined &&
+        (typeof after !== "string" || !after || after.length > 128 || typeof press !== "string" || !PRESS_ID.test(press)))) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
     // Claims mint fresh attempts by design: a retried claim after a lost
     // response leaves an orphan that lease expiry fences off, and the
     // executor continues with the new attempt.
     const stamps = await this.takeWriteStamp();
     if (stamps === null) {
       return Response.json({ error: "rate_limited" }, { status: 429, headers: { "retry-after": "60" } });
+    }
+    // Read again here, after the last await and right before the write, with nothing between them that lets another request
+    // in (rule 4): the attempt pressed on must still be the newest claim, still taken by this press and not skipped since, or
+    // the job moved and this claim is refused `moved`, starting nothing.
+    let pressRecord: NextPressJSON | undefined;
+    if (typeof after === "string") {
+      const pressed = this.ctx.storage.kv.get<AttemptJSON>(`attempt:${after}`);
+      pressRecord = this.ctx.storage.kv.get<NextPressJSON>(`next:${String(press)}`);
+      if (this.ctx.storage.kv.get<string>("current-attempt") !== after || !pressed || pressed.nextPress?.id !== press ||
+          pressed.skippedAt !== undefined || !pressRecord || pressRecord.claimed !== undefined) {
+        return Response.json({ error: "moved" }, { status: 409 });
+      }
     }
     const now = Date.now() / 1000;
     const fence = [...crypto.getRandomValues(new Uint8Array(16))]
@@ -2045,6 +2225,8 @@ export class TaskObject extends DurableObject {
       [`attempt:${attempt.id}`]: attempt,
       "current-attempt": attempt.id,
       writeStamps: stamps,
+      // The press this claim is for now started, in the same write: forgetting it is refused from here on.
+      ...(pressRecord ? { [`next:${String(press)}`]: { ...pressRecord, claimed: attempt.id } } : {}),
     });
     await this.appendEvent(doc, {
       kind: "updated",
