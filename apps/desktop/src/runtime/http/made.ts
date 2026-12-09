@@ -194,9 +194,15 @@ export function madeHandlers(link: OwnerLink): Handlers {
       const held = removals.get(p.approval.id);
       if (!held || held.request.revision !== p.approval.revision) throw refusal("not_settled");
       const shop = target(held.shop);
-      const json = madeAnswer(await link.write(shop, `${MADE_PATH}/removal/decision`, {
+      const answer = await link.write(shop, `${MADE_PATH}/removal/decision`, {
         approval: p.approval.id, seenRevision: p.approval.revision, approve: p.approve,
-      }), link, shop, true);
+      });
+      // A yes whose answer was lost is on record, and its repeat hears `already_decided` with that decision. When the decision is
+      // this ask's own yes, it settles the held ask as the first answer would have; a recorded no, or a decision that is not
+      // this ask's, falls through and is refused as before. The delete that follows is still gated by the API.
+      if (p.approve && answer.kind === "refused" && answer.code === "already_decided" && isObj(answer.json) &&
+          removals.decided(p.approval.id, { decision: answer.json.decision }, true)) return {};
+      const json = madeAnswer(answer, link, shop, true);
       if (!removals.decided(p.approval.id, json, p.approve)) throw new OpError("unavailable", t("rt.change.unreadable"));
       return {};
     },

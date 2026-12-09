@@ -4425,11 +4425,13 @@ method (405), the query and the body (400), and only then the workspace's record
 - `POST /v1/made/removal` with exactly `{ id, name }` opens a ten-minute approval-core `command`, answering `{ request }`, its
   `detail` `{ action: "made.remove", tenant, shopName, madeId, name }`, bound to the requesting owner (`shopName` masked, empty for
   a person's own sign-in). The name must be the item's now, else 409 `made_changed`. Options are `remove` (approve) and `keep`
-  (decline). `POST /v1/made/removal/decision` with exactly `{ approval, seenRevision, approve }` settles the owner's press once.
+  (decline). `POST /v1/made/removal/decision` with exactly `{ approval, seenRevision, approve }` settles the owner's press once; a repeat answers 409 `already_decided` with `decision`, the one on record, so a caller whose
+  yes was lost can tell its own yes from a no.
   `POST /v1/made/remove` with exactly `{ id, approval }` consumes the settled, unexpired, unconsumed owner yes naming this item
   and workspace, with the record, its body and the audit entry `made.removed` in one transaction, and answers `{ id }`. A yes
   for an item renamed since answers 409 `made_changed`; the approval refusals are the same as an artifact link's. The consumed
-  marker keeps no name. All three are the owner's alone.
+  marker keeps no name, and neither does any other ask opened for the item, abandoned ones included (their decisions stay). All three are
+  the owner's alone.
 
 **Export and deletion.** The tenant export carries `made`, each item with its body and the attempt that made it. The tenant wipe
 removes every record, body, the attempts' keys and the removal asks.

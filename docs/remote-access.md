@@ -943,6 +943,28 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - The `simulators_*` commands, which the Code page's band calls, now check in their own handlers that the caller is
     the main window, as well as lib.rs's caller guard. The web build's preview, and tests that hand in no shell, answer
     in the page as before (`serve.ts`).
+- **The phone's reads in the core** (item 222, first slice, `src-tauri/src/remote_reads.rs`,
+  `docs/decisions/222-phone-reads-core.md`). In the desktop app, while no page is attached (main's page is loading
+  another, or main has no page), a paired phone's `list`, `open` and `catchup` are answered in the shell from the core
+  instead of waiting in the reload queue past the phone's deadline. With a page attached the page answers them, as before.
+  - The list is the chats the core records (Claude Code and Codex chats this process runs with a SESSIONS id), named
+    `agent:<id>` as the page names them, titled from the core's session list, `needs_you` while the core holds an ask of
+    theirs open, `working` while a turn of theirs runs, else `done`. Other chats come back with the page.
+  - `open` and `catchup` answer the whole chat, folded from the core's journal (already masked there): the person's
+    sends, the agent's answers, rewinds and dropped sends taken back, and the asks the core holds open, every text masked
+    again with hidden characters as visible marks. An answer of a turn whose blocks the app reads itself (helpers, reach,
+    share) is left out, and no step is said. The cursor names the core's journal run (`core:<run>`), so a catch-up from
+    either answerer's cursor at the other is the whole chat: nothing is lost or doubled.
+  - Nothing is answerable from this view: no approval offers anything, and a phone's `allow`, `reply` and `stop` still
+    wait for the page, whose passkey check and `core_answer` settle them (row 222b moves them).
+  - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
+    when the request is taken and again after the journal read, right before the answer (`not_offered`,
+    `unknown_device`; a closed session is sent nothing). An unknown chat is `no_chat`, and a journal that could not be
+    read is `not_taken`, never an empty chat.
+  - Limits: 200 rows a list, 100 messages and 20 open asks a view, 4 MiB of journal read a view, 1 MiB an answer (the
+    oldest messages, then the oldest asks, left out until it fits), a command cut at 20,000 characters and marked `long`,
+    and 16 reads under way in the shell (`busy` past it, not queued). Nothing is logged, and the page is told nothing of
+    these reads.
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:
