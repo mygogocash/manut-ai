@@ -1316,10 +1316,15 @@ impl Sessions {
     /// read or stopped. A session that ended is not listed (its pid may be someone else's by now).
     pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        let mut roots: Vec<_> = g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone(), l.started))).collect();
+        let roots: Vec<_> = g.iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).filter_map(|(id, l)| Some((*id, l.pid?, l.cwd.clone(), l.started))).collect();
         drop(g);
+        // Only the Mac reads another machine's roots, so only its `roots` is changed after it is made.
         #[cfg(target_os = "macos")]
-        roots.extend(self.remote_roots());
+        let roots = {
+            let mut roots = roots;
+            roots.extend(self.remote_roots());
+            roots
+        };
         roots
     }
 

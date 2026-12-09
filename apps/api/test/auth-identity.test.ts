@@ -11,7 +11,7 @@ import { sourceWorker as SELF } from "./source-worker";
 const bindings = env as unknown as Env;
 
 /// What AUTH's own check of an access token answers: the tenant, and the verified email when the session has one.
-async function verify(accessToken: string): Promise<{ ok: boolean; tenant?: string; email?: string }> {
+async function verify(accessToken: string): Promise<{ ok: boolean; tenant?: string; email?: string; chain?: string }> {
   const response = await bindings.AUTH.get(bindings.AUTH.idFromName("auth")).fetch(new Request("https://auth/verify", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: accessToken }) }));
   return (await response.json()) as { ok: boolean; tenant?: string; email?: string };
@@ -31,7 +31,8 @@ describe("the email a session keeps", () => {
     const sub = `identity-${crypto.randomUUID()}`;
     const session = await exchange({ sub, email: " Mint@BaanMali.Example ", email_verified: true });
     expect(session.tenant).toBe(`apple:${sub}`);
-    expect(await verify(session.accessToken)).toEqual({ ok: true, tenant: `apple:${sub}`, email: "mint@baanmali.example" });
+    expect(await verify(session.accessToken)).toEqual({ ok: true, tenant: `apple:${sub}`, email: "mint@baanmali.example",
+      chain: expect.stringMatching(/^[0-9a-f]{64}$/) });
   });
 
   it("takes Apple's string form of email_verified too", async () => {
@@ -57,11 +58,15 @@ describe("the email a session keeps", () => {
 
   it("keeps the email through a refresh", async () => {
     const signedIn = await signIn("pim@baanmali.example");
+    // The sign-in's id (item 237u2) stays the same through the refresh.
+    const before = (await verify(signedIn.accessToken)).chain;
+    expect(before).toMatch(/^[0-9a-f]{64}$/);
     const refreshed = await SELF.fetch("https://api.manut.test/v1/auth/refresh", { method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ refreshToken: signedIn.refreshToken, deviceId: signedIn.deviceId }) });
     expect(refreshed.status).toBe(200);
     const next = (await refreshed.json()) as { accessToken: string };
-    expect(await verify(next.accessToken)).toEqual({ ok: true, tenant: signedIn.tenant, email: "pim@baanmali.example" });
+    expect(await verify(next.accessToken)).toEqual({ ok: true, tenant: signedIn.tenant, email: "pim@baanmali.example",
+      chain: before });
   });
 });

@@ -1407,10 +1407,15 @@ impl ChatSessions {
     /// chat has no process between its messages, so it is not here; a chat that ended is not listed.
     pub(crate) fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
         let g = self.live.lock().unwrap();
-        let mut roots: Vec<_> = g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone(), c.started)).collect();
+        let roots: Vec<_> = g.iter().filter(|(_, c)| !c.exited.load(Ordering::SeqCst)).map(|(id, c)| (*id, c.pid, c.cwd.clone(), c.started)).collect();
         drop(g);
+        // Only the Mac reads another machine's roots, so only its `roots` is changed after it is made.
         #[cfg(target_os = "macos")]
-        roots.extend(self.remote_roots());
+        let roots = {
+            let mut roots = roots;
+            roots.extend(self.remote_roots());
+            roots
+        };
         roots
     }
 

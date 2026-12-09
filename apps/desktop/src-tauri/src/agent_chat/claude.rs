@@ -326,6 +326,8 @@ impl Adapter for Claude {
         true
     }
 
+    #[cfg(any(target_os = "macos", test))]
+
     fn safe_idle(&self) -> bool {
         // a message queued across a Stop (`waiting.keep_queued`) is work Claude Code runs next, as Codex's `queued` is there:
         // a lane that holds one is never stopped and resumed as idle (rule S9)
