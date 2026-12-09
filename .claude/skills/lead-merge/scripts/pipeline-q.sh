@@ -81,6 +81,14 @@ drop() { grep -vxF -- "$1" "$q" > "$q.tmp"; mv "$q.tmp" "$q"; }
 # only that block, as the queue's log did on 6 Dec ("not merged without a run (hint: if you need to wait ..."), so the
 # block is dropped there. Any other line is kept.
 unhinted() { awk '/^hint: /{skip=1; next} skip && /^[[:space:]]/{next} {skip=0; print}'; }
+# Every gh call the queue and the train make is a read or a short write, and none waits on purpose. On 9 Dec 2026 one
+# `gh api` read of a pull request hung for 17 minutes on a stalled connection, and the queue stood still with it. Each
+# call now ends after GH_CALL_SECONDS with timeout's status 124, which the callers already take as a failed call: a read
+# that fails is "no answer" (a held or skipped entry, tried again next pass), never "nothing there".
+GH_CALL_SECONDS=${GH_CALL_SECONDS:-120}
+case "$GH_CALL_SECONDS" in ''|*[!0-9]*|0) echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1 ;; esac
+# `timeout` runs the gh first on PATH, never this function, so the tests' stand-in gh is the one timed.
+gh() { timeout "$GH_CALL_SECONDS" gh "$@"; }
 hold() { locked drop "$1"; printf '%s\t%s\n' "$1" "$2" >> "$held"; log "HELD #$(cut -d: -f2 <<<"$1"): $2"; }
 
 # The newest CI run (push or workflow_dispatch, as ci-wait.sh counts them) of <branch> at <sha>: "<state> <id> <attempt>",
