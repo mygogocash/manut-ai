@@ -547,7 +547,7 @@ describe("a shop the person owns", () => {
         createdAt: NOW - 60_000,
         updatedAt: NOW - 30_000,
         actions: [],
-        attempts: [{ id: "a1", executor: "pim", status: "done", outcome: "done", reason: "", claimedAt: NOW - 50_000, finishedAt: NOW - 45_000, deadline: NOW + 1_000_000, leaseUntil: NOW + 300_000, handedTo: null, costSatang: 52, tokens: 900, model: "claude-haiku-5-5" }],
+        attempts: [{ id: "a1", executor: "pim", status: "done", outcome: "done", reason: "", claimedAt: NOW - 50_000, finishedAt: NOW - 45_000, deadline: NOW + 1_000_000, leaseUntil: NOW + 300_000, handedTo: null, costSatang: 52, tokens: 900, model: "claude-haiku-5-5", skippedAt: null }],
         draft: { member: "pim", job: "post", text: "New candles are in!", at: NOW - 45_000 },
         raw: { secret: "RAW-WORK-SECRET" },
       },
@@ -599,6 +599,19 @@ describe("a shop the person owns", () => {
     expect(plain.kind === "usable" && plain.snapshot.team && "stopsJobs" in plain.snapshot.team).toBe(false);
     const file = JSON.parse(encodeSnapshot(owned()));
     file.snapshot.shops[0].work.team.stopsJobs = "yes";
+    expect(decodeCached(JSON.stringify(file), NOW).kind).toBe("none");
+  });
+
+  it("keeps when a run was skipped (item 237o2), reads a file from before it as a run nobody skipped, and refuses one that is not a time", () => {
+    const on = owned();
+    on.shops![0].work!.tasks[0].attempts[0].skippedAt = NOW - 2_000;
+    const read = decodeCached(encodeSnapshot(on), NOW);
+    expect(read.kind === "usable" && read.snapshot.shops?.[0].work?.tasks[0].attempts[0].skippedAt).toBe(NOW - 2_000);
+    const file = JSON.parse(encodeSnapshot(on));
+    delete file.snapshot.shops[0].work.tasks[0].attempts[0].skippedAt;
+    const old = decodeCached(JSON.stringify(file), NOW);
+    expect(old.kind === "usable" && old.snapshot.shops?.[0].work?.tasks[0].attempts[0].skippedAt).toBeNull();
+    file.snapshot.shops[0].work.tasks[0].attempts[0].skippedAt = "yesterday";
     expect(decodeCached(JSON.stringify(file), NOW).kind).toBe("none");
   });
 

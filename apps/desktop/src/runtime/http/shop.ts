@@ -54,6 +54,8 @@ export interface ShopAttempt {
   tokens: number | null;
   /** the model its last spend report named, or "" */
   model: string;
+  /** ms: when the owner chose Skip for this failed run (item 237o2), or null when nobody did; an API from before it never says */
+  skippedAt: number | null;
 }
 
 /** What a member wrote on a task for the owner to read (a worker's draft): the newest, when there are several. */
@@ -360,6 +362,7 @@ function decodeAttempts(v: Obj, events: unknown[], unreadable: unknown[]): ShopA
       costSatang,
       tokens,
       model,
+      skippedAt: secMs(a.skippedAt),
       seq: claim?.seq ?? Number.MAX_SAFE_INTEGER,
     });
   }

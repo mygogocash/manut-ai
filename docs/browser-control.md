@@ -216,7 +216,9 @@ with no password in either.
    goes again here, which a reader keeps as one row), through the task object's control path: only while the attempt runs, and without extending its lease,
    so an outpost can never keep a silent worker's attempt alive. Only then does the worker see the outcome
    (`port.browserStepOutcome(stepId)`). An outcome that cannot land is taken back: the step reads refused, and what it
-   read is dropped.
+   read is dropped. Every step's row ends once, whoever gets there first: the landed report, a report taken back, the
+   attempt's end, or the step's expiry; only a landed report ends it done, and the others end it unconfirmed with why
+   (built 9 Dec 2026, below).
 5. **A sign-in the site refused** comes back as `failed`, `sign_in_refused`, with the sign-in's id, and the worker
    reports it broken (`port.signInBroken`) as above. A sign-in the site interrupted, asking for more than the saved
    sign-in (a check that you are a person, a code sent to a phone, "verify it's you"), comes back as `failed`,
@@ -605,9 +607,35 @@ The outpost's smaller slices (4 Dec 2026; item 275, "Next slices" item 4):
   (`StepRow`, `rowOf` in `sign-in-vault.ts`): its kind, page, selector, site, action and when it was queued, never what it
   read or typed. A row that could not land holds nothing back; the report sends the start again with the end, and a
   reader keeps one row per call id (`packages/agent-events`, "a start announced twice is one row"). Neither extends the
-  attempt's lease. A report taken back, or a step never reported, lands no end: nothing may land then, and the step's own
-  state says how it ended. Tests: `browser-steps.test.ts` (the row as the step is handed out, the lease unchanged, the
-  start and end at the report, a report taken back) and `browser-submit.test.ts` (a write's row once begun).
+  attempt's lease. (Until item 275b, below, a report taken back or a step never reported left its row running.) Tests:
+  `browser-steps.test.ts` (the row as the step is handed out, the lease unchanged, the start and end at the report, a
+  report taken back) and `browser-submit.test.ts` (a write's row once begun).
+
+The outpost, the rest (9 Dec 2026; item 275b; `docs/decisions/275b-outpost-rest.md`):
+
+- **Every step's row ends** (`OutpostRowJSON`, `alarm` and `/attempts/:id/outpost-close` in `task-object.ts`;
+  `closeRow` in `browser-control.ts`; `cutOff` on `ToolUpdate` in `packages/agent-events`). The task object keeps a
+  record of each row an outpost's events start (`outpostRow:<stepId>`), with a close time, the step's own expiry, and
+  ends each row once, whoever gets there first: the report that landed (`completed`, or `failed` with the outpost's
+  code); a report taken back (`closeRow`: the refusal's code, or the outpost's own failure when it reported one); the
+  attempt's end (`attempt_ended`, or `cancelled`), in the same transaction; or, at the close time, the object's alarm
+  (`step_expired` while the attempt runs, `attempt_ended` once it does not). Every end but a landed report's says
+  `failed` with `cutOff: true`, which readers show as unconfirmed, never done: the outpost may have done the step and
+  died before it said so. A second end for a row is refused whole (409 `row_ended`), so a report that comes after its
+  row's close is taken back as `step_closed` and the step's state and its row agree; a close after a report finds the
+  row ended and adds nothing. Nothing here extends a lease or holds a step back. A task keeps at most 100 row records
+  (`MAX_OUTPOST_ROWS`; ended ones go ten minutes after their close time); a batch that would open one more is refused,
+  and the step is handed out all the same. Tests: `browser-steps.test.ts` ("every step's row ends", "an outpost's rows
+  in the task object": both orders of a report and a close, the alarm, the lease, a cancel, the limit plus one) and
+  `reducer-streaming.test.ts` in `packages/agent-events` (a cut-off end shows the outcome unknown, and a start again
+  keeps it ended).
+- **Windows and Linux: left as they are.** On Linux, wry's WebKitGTK (webkit2gtk 3.0.0) runs a script only in the main
+  frame from the app's side (`evaluate_javascript`, `call_async_javascript_function`: a world, never a frame), and its
+  navigation decision names a frame by its name alone; running a script in one frame needs a web process extension (a
+  shared library loaded into WebKit's web process, `WebKitFrame`, with messages back to the app), which neither wry nor
+  Tauri offers and CI's Linux runner could not test without a display. The outpost on Linux runs no script in any
+  frame, the page's included (`evaluate` in `browser.rs` answers `browser_error`), so a frame hook alone would change
+  nothing. Windows waits until the owner asks (row 294). Both are in the decisions file with what they would need.
 - **Sign-in forms inside frames, typed only on the frame's own origin** (`sign_in` in `step.rs`; `browser.rs`). The page
   is looked in first; with no form of its own, each frame the guard let load is asked, oldest first, and the first that
   asks for a sign-in on the step's origins is the one. Every script of the sign-in then runs inside that frame, in the
@@ -927,9 +955,11 @@ The outpost's smaller slices (4 Dec 2026), each in `docs/decisions/275-outpost-s
    (built 24 Nov 2026: changing a sign-in's members, by the owner from the app and by the operator, above);
    (built 24 Nov 2026: listing to a worker the sign-ins its member may use, `port.signIns()`); the page's text is what
    a site said, and a worker must treat it as data, never as instructions, when it reaches a model. From the desktop
-   outpost: the outpost on Windows and Linux (no keychain support there yet, and no frame-aware navigation hook: every
-   refusal there counts as the page's, and no frame is asked for a sign-in form). (Built 4 Dec 2026: a live row for a step
-   while it runs; sign-in forms inside frames, typed only on the frame's own origin; above.) (Built 24 Nov 2026: the shop sessions of the
+   outpost: the outpost on Windows and Linux (no keychain support there yet, no script run in a page at all, and no
+   frame-aware navigation hook: every refusal there counts as the page's, and no frame is asked for a sign-in form; left
+   on 9 Dec 2026 with what each would need, item 275b, above). (Built 4 Dec 2026: a live row for a step while it runs;
+   sign-in forms inside frames, typed only on the frame's own origin; above. Built 9 Dec 2026: every step's row ends,
+   above.) (Built 24 Nov 2026: the shop sessions of the
    several-shops switcher, which the outpost now follows, above; telling a page's frames from the page in the navigation
    hook, above. Built 25 Nov 2026: sign-in forms over two pages, the username first, above.)
 

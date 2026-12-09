@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { MAX_WORKSPACE_NAME } from "../runtime/workspace";
+import { clearSettingsQuery, scopeTo, setSettingsQuery } from "./search/state";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -243,6 +244,27 @@ describe("the delete page", () => {
     act(() => root.render(h("div")));
     draw("rows");
     expect(document.activeElement).not.toBe(q("workspace-delete-open"));
+  });
+
+  it("gives focus to the name field when a search on General hides Delete workspace… as Keep returns (#880, #909)", () => {
+    draw("delete");
+    q("workspace-delete-keep")!.focus();
+    press(q("workspace-delete-keep"));
+    // "name" finds the name row and not the Delete row, so there is no opener to give focus back to
+    act(() => {
+      scopeTo("general");
+      setSettingsQuery("name");
+    });
+    try {
+      draw("rows");
+      expect(q("workspace-delete-open")).toBeNull();
+      expect(document.activeElement).toBe(q("workspace-name"));
+    } finally {
+      act(() => {
+        scopeTo(null);
+        clearSettingsQuery();
+      });
+    }
   });
 
   it("never says nothing was saved when the copy's write failed: a chosen file may hold part of it (#880)", async () => {

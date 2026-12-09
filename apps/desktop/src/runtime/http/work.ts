@@ -11,7 +11,7 @@
 // routines and nothing else (`holds: "routines"`), so the jobs running now went on running, and the page said so. Since,
 // the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, `holds: "jobs"`).
 import { t } from "../../i18n";
-import type { ActivityEvent, ActivityKind, Job, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
+import type { ActivityEvent, ActivityKind, Job, JobNextAct, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
 import { isAsk } from "./approvals";
 import { shownTasks } from "./older";
 import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
@@ -49,7 +49,8 @@ function attemptStage(a: ShopAttempt, task: ShopTask, nowMs: number): JobStage {
     case "done":
       return a.handedTo ? "working" : task.draft ? "drafted" : "checked";
     case "failed":
-      return "failed";
+      // A failed run the owner chose to Skip (item 237o2): its step was not done, and the job goes on as Partly done.
+      return a.skippedAt !== null ? "partly" : "failed";
     case "cancelled":
       return "cancelled";
     case "awaiting_owner":
@@ -99,7 +100,7 @@ function lastMsOf(task: ShopTask, readAt: number): number {
     task.updatedAt,
     task.createdAt,
     task.draft?.at ?? null,
-    ...task.attempts.flatMap((a) => [a.claimedAt, a.finishedAt]),
+    ...task.attempts.flatMap((a) => [a.claimedAt, a.finishedAt, a.skippedAt]),
     ...task.actions.flatMap((a) => [a.proposedAt, a.approvedAt, a.dispatchedAt]),
   ].filter((x): x is number => x !== null);
   return times.length ? Math.max(...times) : readAt;
@@ -135,7 +136,7 @@ function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
     costSatang: a.costSatang,
     tokens: a.tokens,
     // A run a stop ended is neither a pass nor a fail, and is said as such, so the canvas never ticks it as done.
-    result: live ? "running" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : a.outcome === "cancelled" ? "stopped" : null,
+    result: live ? "running" : a.skippedAt !== null ? "skipped" : a.outcome === "done" ? "pass" : a.outcome === "failed" || a.status === "active" ? "fail" : a.outcome === "cancelled" ? "stopped" : null,
   };
 }
 
@@ -158,8 +159,33 @@ export function jobOf(s: ShopSnapshot, id: string): Job | null {
     tookSeconds: live || !spans.length || spans.includes(null) ? null : Math.round(spans.reduce<number>((n, x) => n + (x ?? 0), 0) / 1000),
     trace: task.attempts.map((a) => traceStep(a, s.readAt)),
     ...(task.draft?.text ? { draft: task.draft.text } : {}),
+    ...nextField(task, s.readAt),
   };
 }
+
+/** Action states that mean a request was answered no or ran out, so nothing of it went and nothing is on its way. */
+const DECLINED = new Set(["rejected", "expired"]);
+
+/** What a member's job offers next on Connected (item 237o2; `POST /v1/jobs/next`), as apps/api/src/jobs-next.ts `nextOffers`
+ *  decides it: Try again and Skip for a newest run that failed (or can no longer act) and was not skipped; Start it again for one
+ *  the owner stopped, or one that asked and whose every request was declined or ran out; nothing for one still running, done,
+ *  skipped or waiting, or whose send went or may have gone. Only a member's job has the road: any other task has no `next`, and
+ *  the canvas says it cannot be tried again from here. */
+export function nextOf(task: ShopTask, nowMs: number): JobNextAct[] | undefined {
+  const run = task.attempts.at(-1);
+  if (!WORKER_TASK.test(task.id) || memberOf(task) === TEAM || !run) return undefined;
+  if (attemptLive(run, nowMs) || run.skippedAt !== null) return [];
+  if (run.outcome === "failed" || run.status === "active") return ["retry", "skip"];
+  if (run.outcome === "cancelled") return ["restart"];
+  const states = task.actions.map((a) => a.state);
+  if (run.outcome === "awaiting_owner" && states.length > 0 && states.every((x) => DECLINED.has(x))) return ["restart"];
+  return [];
+}
+
+const nextField = (task: ShopTask, nowMs: number): { next?: JobNextAct[] } => {
+  const next = nextOf(task, nowMs);
+  return next ? { next } : {};
+};
 
 /** The tasks the API's runner makes for a member's job (apps/api/src/workers.ts `JOB_TASK`), the only ones `POST /v1/jobs/redo` does
  *  again. */

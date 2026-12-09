@@ -1,0 +1,13 @@
+# Item 324c: show the folder-permission page where macOS refuses a folder
+
+Mounts the page built in 324b (`computer/FolderPermission.tsx`) on the one read a person causes first: the folder they just
+chose in the chat box (Add context, Folder).
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 9 Dec 2026 | The page appears in the chat box, under the folder chips, right after the person picks a folder macOS refuses. The folder is not added as a chip. The owner may move it; this is the owner's call. | The folder just chosen is the first place a person meets a protected folder (Desktop, Documents, Downloads, iCloud, a removable volume), and the pick is the only moment the app reads it for them. Nothing else reads a person's folder at that point. | Claude | Remove `refused` and `<FolderPermission>` in `chat/parts/Composer.tsx` and the `probeFolder` call in `addFolder`. |
+| 9 Dec 2026 | A new shell command `folder_probe` (`src-tauri/src/folder_read.rs`) reads one entry of the folder and answers one of `read`, `empty`, `refused`, `missing`, `failed`. The page maps `refused` to `folderRefused`. | Before this, `folder_open::folder` turned any `canonicalize` failure into "the folder is not there", so a refusal read as missing (rules 2 and 7). Refused is `PermissionDenied` or a raw `EPERM`/`EACCES`; nothing else counts. | Claude | Delete `folder_read.rs`, its `mod` and command line in `lib.rs`, and `computer/folderRead.ts`. |
+| 9 Dec 2026 | Every outcome but `folderRefused` keeps the folder as a chip as before, including `missing`, `failed` and a probe that could not be asked (`unknown`, also in a browser). | The brief asks only for refusal to be its own outcome. Changing how a missing folder is shown is a separate decision, and a probe that fails must never read as a refusal. | Claude | Branch on `read` in `addFolder`. |
+| 9 Dec 2026 | The page names the folder by its last part only, and the probe's errors carry no path. | A path of a person's folder stays out of logs and error strings beyond what the screen shows. | Claude | `folderLabel` in `computer/folderRead.ts`. |
+| 9 Dec 2026 | No new words. The page keeps 324b's three keys (`folderPerm.*`), whose Thai is still the owner's. | Nothing new to say: the page already explains, links to System Settings and claims nothing granted. | Claude | None needed. |
+| 9 Dec 2026 | Other reads of a person's folders (session start, history import, the editors) are not changed. | They read inside folders the person has already opened a session in, and none reports a refusal to a screen yet; each is its own item once the owner says where it should show. | Claude | n/a |

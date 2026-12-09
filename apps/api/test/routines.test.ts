@@ -769,6 +769,84 @@ describe("the owner's Run it again (item 237t)", () => {
     expect(await runsOf(tenant, id)).toHaveLength(1);
   });
 
+  it("answers a retried press `already_pressed` after 30 newer runs have pushed its run out of the list", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    const first = await asSession<{ run: RoutineRun }>(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-old" });
+    expect(first.status).toBe(200);
+    const taskId = first.body.run.taskId;
+    const claim = (instant: number) => tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId: id, instant, late: false, gate: "switch_off", nowMs: Date.now() }) });
+    for (let i = 1; i <= 30; i += 1) await claim(Date.now() + i * 2000 * 1000);
+    expect((await runsOf(tenant, id)).some((run) => run.press === "press-old")).toBe(false);
+    const tasks = await taskIds(tenant);
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-old" }))
+      .toEqual({ status: 409, body: { error: "already_pressed" } });
+    expect(await taskIds(tenant)).toEqual(tasks);
+    expect(taskId).toBeDefined();
+  });
+
+  it("still holds a press for a run claimed 29 minutes ago", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    const claim = (instant: number, nowMs: number) => tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId: id, instant, late: false, gate: null, nowMs }) });
+    // Claimed 29 minutes ago: still held. Claimed 31 minutes ago: its finish was lost, so its outcome is unknown.
+    expect(((await (await claim(Date.now() - 29 * MINUTE, Date.now() - 29 * MINUTE)).json()) as ClaimOutcome).outcome)
+      .toBe("claimed");
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: id, press: "press-held" }))
+      .toEqual({ status: 409, body: { error: "running" } });
+  });
+
+  it("does not hold a press for a run whose finish write was lost 31 minutes ago", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine.id;
+    const lost = Date.now() - 31 * MINUTE;
+    const claimed = await tenantCall(bindings, tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant, routineId: id, instant: lost, late: false, gate: null, nowMs: lost }) });
+    expect(((await claimed.json()) as ClaimOutcome).outcome).toBe("claimed");
+    const pressed = await asSession<{ run: { status: string } }>(owner, "POST", "/v1/routines/run",
+      { routineId: id, press: "press-after-lost" });
+    expect(pressed.status).toBe(200);
+    expect(await runsOf(tenant, id)).toHaveLength(2);
+  });
+
+  it("writes a run's ending again when the first finish write is lost, without running the job again", async () => {
+    const s = await shop();
+    const id = (await made(s.tenant, { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).id;
+    // A shop object that drops the first /routines/finish it is sent, as a connection lost after the job ended does.
+    let dropped = 0;
+    const flaky = { ...flowEnv, TENANT: { ...flowEnv.TENANT,
+      idFromName: (name: string) => flowEnv.TENANT.idFromName(name),
+      get: (stubId: DurableObjectId) => {
+        const stub = flowEnv.TENANT.get(stubId);
+        return { fetch: (request: Request) => {
+          if (request.url.endsWith("/routines/finish") && dropped === 0) {
+            dropped += 1;
+            return Promise.reject(new Error("connection lost"));
+          }
+          return stub.fetch(request);
+        } } as unknown as DurableObjectStub;
+      } } } as unknown as typeof flowEnv;
+    const instant = Date.now() - MINUTE;
+    const outcome = await runRoutineOccurrence(flaky, { tenant: s.tenant, routineId: id, instant, late: false });
+    expect(dropped).toBe(1);
+    expect(outcome).toMatchObject({ status: "done" });
+    const runs = await runsOf(s.tenant, id);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ status: "done" });
+    expect(await taskIds(s.tenant)).toHaveLength(1);
+  });
+
   it("still refuses a press while an older run is running under a newer skipped clock run", async () => {
     const tenant = (await shop()).tenant;
     const owner = await tenantSession(tenant);

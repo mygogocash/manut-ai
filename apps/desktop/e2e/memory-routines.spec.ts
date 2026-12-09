@@ -203,6 +203,8 @@ test.describe("in Practice", () => {
     await expect(row).toContainText("Asks first");
     await expect(row.getByTestId("routine-last")).toHaveText("Not run yet");
     await expect(page.getByTestId("routine-words-input")).toHaveValue("");
+    // After a successful Add the box is enabled again and holds the focus, so a keyboard-only owner keeps typing.
+    await expect(page.getByTestId("routine-words-input")).toBeFocused();
 
     // Run now: its post waits for the owner in Needs you, and the row says it ran, with See the run.
     await row.getByTestId("routine-run").click();

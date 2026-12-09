@@ -83,7 +83,13 @@ describe("Rename", () => {
     c.type("Lunch");
     await c.saveRename();
     expect(c.state).toMatchObject({ kind: "renaming", draft: "Lunch", busy: false, error: t("made.err.changed") });
-    expect(log).toEqual([]);
+    // The refusal says the list is out of date, so it is read again; the retry still carries the name seen, and the person reviews first.
+    expect(log).toEqual([["reload"]]);
+    log.length = 0;
+    fail = new OpError("not_found", t("rt.notFound"));
+    await c.saveRename();
+    expect(log).toEqual([["reload"]]);
+    log.length = 0;
     fail = new OpError("unavailable", t("rt.change.noReply"));
     await c.saveRename();
     expect(c.state).toMatchObject({ kind: "renaming", draft: "Lunch", busy: false, error: t("made.err.unconfirmed") });

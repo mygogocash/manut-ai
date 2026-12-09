@@ -44,5 +44,5 @@ export const ctl: Record<keyof typeof en, string> = {
   "ctl.skip.busy": "Bypass はレーンを起動し直します。ターンが終わるのを待つか停止してから、オンにしてください。",
   "ctl.skip.kept": "バックグラウンドで実行し続けるレーンでは Bypass を使えません。",
   "ctl.skip.fresh": "最初のメッセージを送ってから Bypass をオンにしてください。会話を引き継いでレーンを起動し直します。",
-  "ctl.skip.notStarted": "Bypass をオンにできませんでした: {error} もう一度お試しいただけます。",
+  "ctl.skip.notStarted": "Bypass をオンにできませんでした。もう一度お試しいただけます。理由: {error}",
 };

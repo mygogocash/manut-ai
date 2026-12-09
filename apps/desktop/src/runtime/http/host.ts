@@ -99,12 +99,13 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } 
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
-import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
+import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
 import { madeHandlers, madePage } from "./made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
+import { decodeNext, JOBS_NEXT_PATH, nextBody, nextWords, type NextBody } from "./next";
 
 /** A read of the shop while open, every minute. */
 export const POLL_MS = 60_000;
@@ -190,6 +191,9 @@ const ownerOnly = (shop: ShopRow) => new OpError("owner_only", t("rt.ownerOnly",
 /** A note passed on is 1 to 500 characters once trimmed, counted by character, as `@manut/people-rules` counts it
  *  (MAX_NOTE_LENGTH); the API checks it again. */
 const MAX_NOTE = 500;
+/** The most unanswered `jobs.next` presses the host remembers (`nextSent`). A press is pressed again within moments of a lost answer,
+ *  and a person presses a handful at most, so the oldest dropped past this is long settled. */
+const NEXT_SENT_MAX = 100;
 const PASS_ON_PATH = (requestId: string) => `/v1/approvals/${encodeURIComponent(requestId)}/pass-on`;
 /** The team's routines: `POST` makes one (`GET` lists them, with the shop's read), and `/remove` takes one away. */
 const ROUTINES_PATH = "/v1/routines";
@@ -302,7 +306,12 @@ const memberWords = (code: string): string | null =>
     : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
+/** Whether the routine's kept latest run is newer than `run`, so a replayed press's older run does not replace it. */
+function newerRun(kept: TeamRun | null | "unknown" | undefined, run: TeamRun): boolean {
+  return kept !== undefined && kept !== null && kept !== "unknown" && kept.instant > run.instant;
+}
+
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.run", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -351,6 +360,10 @@ export class HttpHost {
   private offSession: (() => void) | null = null;
   /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
   private redoing = new Set<string>();
+  /** Each `jobs.next` press this host sent and has no answer for, by shop and press id, with exactly what it sent (item 237o2). A press the
+   *  screen sends again after a lost answer goes again as it first went, so the API answers what it did with it (`already`), even though
+   *  the job has moved since; a press answered or refused is forgotten. At most `NEXT_SENT_MAX`, the oldest dropped first. */
+  private nextSent = new Map<string, NextBody>();
   /** For each shop, the changes of its team sent and the newest answer shown, so a late answer never replaces a newer one (`showTeamAnswer`). */
   private teamWrites = new Map<string, { issued: number; applied: number }>();
   /** The same tickets for one routine's changes, by workspace and routine: a team answer carries no routine state, so it must not
@@ -1404,6 +1417,41 @@ export class HttpHost {
     return answered;
   }
 
+  /** The owner's next step for a job (item 237o2): `POST /v1/jobs/next` with exactly `{ taskId, act, pressId, attemptId }`, for a member's
+   *  job of the shop viewed, which the person owns. A new press is checked against the read first, as the API would check it (the view it
+   *  was made on, what the job offers), and refused with nothing sent. A press sent before and not answered goes again exactly as it went,
+   *  so the API, which takes each press once, answers what it did. An answer that was lost, or that cannot be read, is "we could not
+   *  confirm whether it started" (`unknown`), and the press is kept for the screen to send again; a refusal ends it. The shop is read again
+   *  before this answers, so the job view's next read shows the retried, skipped or new run. */
+  private async nextJob(p: OpMap["jobs.next"]["params"]): Promise<OpMap["jobs.next"]["result"]> {
+    // A kept read is not the live shop: a run must not start from a job only a kept read shows.
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
+    const key = `${shop.id}\u0000${typeof p.id === "string" ? p.id : ""}`;
+    let body = this.nextSent.get(key);
+    if (!body) {
+      const made = nextBody(snapshot, p);
+      if ("refused" in made) throw made.refused === "not_found" ? notFound() : new OpError(made.refused, nextWords(made.refused) ?? t("rt.change.refused"));
+      body = made;
+      this.nextSent.set(key, body);
+      while (this.nextSent.size > NEXT_SENT_MAX) this.nextSent.delete(this.nextSent.keys().next().value!);
+    }
+    let json: unknown;
+    try {
+      json = await this.change(shop, JOBS_NEXT_PATH, body, nextWords);
+    } catch (e) {
+      // No answer came: the press may have started. It is kept, and the screen says it could not confirm.
+      if (e instanceof OpError && e.code === "unavailable") throw new OpError("unknown", t("job.next.unknown"));
+      this.nextSent.delete(key);
+      throw e;
+    }
+    await this.refresh().catch(() => undefined);
+    const answered = decodeNext(json);
+    if (!answered) throw new OpError("unknown", t("job.next.unknown"));
+    this.nextSent.delete(key);
+    return answered;
+  }
+
   /** The place of a change of one shop's team in the order the changes were sent, taken as it is sent (`showTeamAnswer`). */
   private teamTicket(shop: string): number {
     const at = this.teamWrites.get(shop) ?? { issued: 0, applied: 0 };
@@ -1561,7 +1609,9 @@ export class HttpHost {
     const run = decodeRun(json?.run);
     // An answer that is no run is never shown as one: the read that follows says what the API holds.
     if (run === null || run === "unknown") throw new OpError("unavailable", t("rt.change.unreadable"));
-    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routineId ? { ...r, lastRun: run } : r)) }));
+    // A replayed press answers its own, older run: another device may have finished a newer one since, and the routine's latest run
+    // is the newer. The press's answer is returned to the caller either way; only the kept read's latest-run state is guarded.
+    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routineId && !newerRun(r.lastRun, run) ? { ...r, lastRun: run } : r)) }));
     return { run: lastRunRow(run) as RoutineLastRun };
   }
 
@@ -2240,10 +2290,9 @@ export class HttpHost {
       // Replay as a test needs a route that runs a task again as a draft that sends nothing, which the API does not have yet
       // (item 237a). The connected runtime's members already draft and never send, so nothing is lost by waiting for it.
       "jobs.replay": notYet,
-      // Trying one step again, skipping it, or starting a stopped job again needs a route the API does not have yet (item 237o):
-      // a job's view here lists no `next`, so the canvas offers none of these and says so, and Do it again with a note
-      // (`jobs.redo`) stays the way to run a member's job again. An op sent anyway is refused in words, never pretended.
-      "jobs.next": notYet,
+      // Trying one step again, skipping it, or starting a stopped job again (item 237o2): `POST /v1/jobs/next` for a member's job,
+      // whose view lists what it offers (`next`). Any other task lists none, and the canvas says it cannot be tried again from here.
+      "jobs.next": (p) => this.nextJob(p),
       // What the team made (items 237q, 237q2): the drafts the read of the viewed workspace holds and the pages and sheets the API
       // keeps for it (made.ts), merged a page at a time; an item the API keeps is renamed and deleted through `madeHandlers`.
       "made.list": async (p) => {

@@ -25,6 +25,8 @@ export type SessionIndexRow = { accessHash: string; generation: number; chain?: 
 /// (a chain ends at its next refresh after that, and the sweep takes it), so a person never comes near this; a tenant
 /// past it is refused whole rather than have only part of a sign-out done.
 export const END_CHAINS_SCAN_ROWS = 2048;
+/// Rows `endTenantChains` reads past `END_CHAINS_SCAN_ROWS`, to tell a tenant at the cap from one over it: one is enough.
+export const END_CHAINS_LOOKAHEAD = 1;
 
 const ACCESS_PREFIX = "sat:";
 const REFRESH_PREFIX = "srt:";
@@ -189,7 +191,10 @@ export async function endTenantChains(storage: Store, tenant: string, chains: Re
   let read = 0;
   let ended = 0;
   for (let after: string | undefined; ;) {
-    const page = await storage.list<SessionIndexRow>({ prefix, limit: PAGE, ...(after === undefined ? {} : { startAfter: after }) });
+    // Never more than the rows left under the cap, plus the one row (`END_CHAINS_LOOKAHEAD`) that shows the tenant is past
+    // it (CodeRabbit on #921): exactly the cap is read whole, and one more is refused, without reading a page beyond.
+    const limit = Math.min(PAGE, END_CHAINS_SCAN_ROWS - read + END_CHAINS_LOOKAHEAD);
+    const page = await storage.list<SessionIndexRow>({ prefix, limit, ...(after === undefined ? {} : { startAfter: after }) });
     read += page.size;
     if (read > END_CHAINS_SCAN_ROWS) return null;
     for (const [key, row] of page) {
@@ -198,7 +203,7 @@ export async function endTenantChains(storage: Store, tenant: string, chains: Re
       doomed.push(key, `${ACCESS_PREFIX}${row.accessHash}`, `${REFRESH_PREFIX}${key.slice(prefix.length)}`);
       ended++;
     }
-    if (page.size < PAGE) break;
+    if (page.size < limit) break;
   }
   await deleteKeys(storage, doomed);
   return ended;

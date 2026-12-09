@@ -45,6 +45,10 @@ pub trait Env: Send + Sync + 'static {
     fn acts(&self) -> Arc<Acts> {
         crate::remote_sim_acts::ACTS.clone()
     }
+    /// Where a phone's reads go while no page is attached (item 222): the app's core, or none for a test's road.
+    fn reads(&self) -> Option<Arc<crate::remote_reads::Reads>> {
+        Some(crate::remote_reads::READS.clone())
+    }
     /// Main's page as counted now (`page_now`): the app's count, or a test's.
     fn page(&self) -> u64 {
         page_now()
@@ -135,6 +139,7 @@ impl Hub {
             let reply_to = me.clone();
             streams.set_acts(ActsHook {
                 acts: env.acts(),
+                reads: env.reads(),
                 reply: Box::new(move |stream, session| Arc::new(HubReply { hub: reply_to.clone(), stream, session })),
             });
             Hub { order: Mutex::new(()), streams: Mutex::new(streams), wire: Mutex::new(None), env }

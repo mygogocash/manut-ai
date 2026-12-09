@@ -101,8 +101,11 @@ export const job: Record<keyof typeof en, string> = {
   "job.next.skipped": "건너뛰었어요. 그 단계는 하지 않았으므로 이 작업은 이제 일부 완료로 표시돼요.",
   "job.next.restarted": "새 실행으로 다시 시작했어요. 이번 실행은 그대로 남아 있어요.",
   "job.next.openRun": "새 실행 보기",
-  "job.next.refused": "시작하지 못했어요 ({reason}). 작업은 그대로예요. 확인한 뒤 다시 시도해 주세요.",
-  "job.next.unknown": "응답이 없어 시작됐는지 확인하지 못했어요. 위에서 작업을 다시 읽고 있어요. 다시 시도하기 전에 확인해 주세요. 다시 눌러도 최대 한 번만 실행돼요.",
+  "job.next.refused": "시작하지 못했어요 ({reason}). 이번 시도는 시작되지 않았어요. 작업을 확인한 뒤 다시 시도해 주세요.",
+  "job.next.unknown": "응답이 없어 시작됐는지 확인하지 못했어요. 위에서 작업을 다시 읽고 있어요. 다시 읽혔다면 다시 시도하기 전에 확인해 주세요. 읽히지 않으면 여전히 확인하지 못한 거예요. 다시 눌러도 최대 한 번만 실행돼요.",
+  "job.next.moved": "연 뒤에 이 작업이 바뀌었어요. 다시 확인한 뒤 선택하세요.",
+  "job.next.notOffered": "이 작업은 지금 그것을 할 수 없어요.",
+  "job.next.notRedoable": "이 작업은 여기서 다시 실행할 수 없어요. 무엇에 관한 작업이었는지가 더 이상 남아 있지 않아요. 이 단계를 건너뛰거나 작업을 다시 부탁해 주세요.",
   "job.next.none": "이 단계는 아직 여기서 다시 시도할 수 없어요.",
   "job.next.noneRedo": "이 단계만 다시 시도할 수는 아직 없어요. 다시 하기로 작업 전체를 한 번 더 실행해요.",
   // Something was wrong's quick picks (item 237o)
