@@ -343,7 +343,9 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   // One polite live region for what happens on this list, so a change is said once and never as an interruption: a copy that worked or
   // failed, why Share… cannot be used, a read or a next page that failed. The visible messages stay where they are with no alert role
   // of their own, so none is said twice (CodeRabbit on #863).
-  const said = p.note ?? (s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : null) ?? (s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null) ?? (p.copied ? t("made.copied") : null);
+  // A failed read comes before an older note, so a Show more that fails after a Copy that failed is still said: the live region's text must
+  // change for it to be announced (CodeRabbit on #915).
+  const said = (s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : null) ?? (s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null) ?? p.note ?? (p.copied ? t("made.copied") : null);
   return (
     <section className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind}>
       <div className="band" id="made-h">{t("made.title")}</div>
