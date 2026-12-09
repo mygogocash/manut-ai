@@ -132,6 +132,12 @@ mod tests {
         assert_eq!(of_error(&Error::from_raw_os_error(2)), Outcome::Missing);
         assert_eq!(of_error(&Error::from(ErrorKind::NotFound)), Outcome::Missing);
         assert_eq!(of_error(&Error::from(ErrorKind::TimedOut)), Outcome::Failed);
+    }
+
+    /// 5 is EIO on macOS and Linux; Windows reads the same number as ERROR_ACCESS_DENIED, which is a refusal.
+    #[cfg(unix)]
+    #[test]
+    fn a_unix_io_error_keeps_its_own_outcome() {
         assert_eq!(of_error(&Error::from_raw_os_error(5)), Outcome::Failed);
     }
 
