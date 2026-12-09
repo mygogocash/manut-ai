@@ -1,5 +1,8 @@
 // This Mac's phone simulators for a paired device with Work (item 110, docs/phone-simulators.md): `sim_list` and
-// `sim_power`, served by serve.ts. A simulator's screen is not here: it is one of 108g's views (`view_open` with
+// `sim_power`, served by serve.ts. Since item 206i the desktop app answers both in the shell (src-tauri/src/remote_sim_acts.rs)
+// and a phone's request never reaches the page, so this serves the web build's preview and tests that hand in no shell;
+// the server still offers both in its `requests` while it has simulators, which is what tells the phone to show them. A
+// simulator's screen is not here: it is one of 108g's views (`view_open` with
 // `simulator`), served by views.ts through the simulator view host (viewsShell.ts).
 //
 // A device may list the simulators, start one and shut one down. Erasing stays on the Mac (`sim_erase` is in

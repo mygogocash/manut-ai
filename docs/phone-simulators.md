@@ -203,6 +203,14 @@ Two requests are added to the shared table (`packages/remote-channel/src/levels.
 `sim_erase` is refused by name at every level (`STAYS_ON_MACHINE`): erasing takes away the simulator's apps and their data,
 and the person at the phone cannot see what goes, so it is one press at the Mac.
 
+**In the desktop app the shell answers both** (item 206i, `src-tauri/src/remote_sim_acts.rs`; docs/remote-access.md, "The
+simulator acts in the core"). A phone's `sim_list` and `sim_power` never reach the page: the shell reads the phone's level
+from its keychain record, asks for and checks the passkey itself, and runs the same `Simulators` the band uses. The rules
+above hold there with one change: past four Starts and Shut downs under way on one session, the next is refused `busy` (the
+phone says it is in use) rather than waiting for a place. A listing still takes no place, and the session's listings still
+share the one on its way. `serve.ts` answers both, as described above, only in the web build's preview and in tests that
+hand in no shell.
+
 ## What asks and what does not
 
 The one promise holds: anything public, costly or irreversible asks first, through `packages/approval-core`.

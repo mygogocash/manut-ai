@@ -86,6 +86,7 @@ mod remote_door_link;
 mod remote_gate;
 mod remote_passkey;
 mod remote_pairing;
+mod remote_sim_acts;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -3144,7 +3145,11 @@ pub fn run() {
             design_mode::main_window(app)?;
             app.manage(outpost::Outposts::new(app.handle().clone()));
             app.manage(Arc::new(preview_view::Views::new(app.handle().clone())));
-            app.manage(Arc::new(simulators::Simulators::real()));
+            // One set of simulators for the Code page's band and for a paired phone's acts, which the shell answers itself
+            // (item 206i, remote_sim_acts.rs), so both see the same starts and stops.
+            let sims = Arc::new(simulators::Simulators::real());
+            remote_sim_acts::install(sims.clone());
+            app.manage(sims);
             app.manage(Arc::new(tasks::Tasks::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // the asks that push a lane and open or merge its pull request, each settled once (review.rs)
@@ -3383,7 +3388,9 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 remote_relay::detach_page();
                 // Item 206h: the page that showed the code is going, so the pairing ends with it.
                 remote_pairing::end_now();
-                // Item 206g: so do the doors' streams, the tailnet's and the local network's.
+                // Item 206g: so do the doors' streams, the tailnet's and the local network's. The page is counted first, so a
+                // door command the old page sent that is still waiting on Tailscale or a road change attaches nothing.
+                remote_door_link::page_loading();
                 remote_door::detach_page();
                 local_door::detach_page();
             }
