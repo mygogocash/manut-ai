@@ -46,10 +46,12 @@ export interface MadeOps {
   /** The viewed workspace's items, newest first, `MADE_PAGE` at a time: those after the item `after` names (null or absent for
    *  the newest), and the id to ask after for the next page, or null at the end. `shop` is the workspace they were read for.
    *  `missing` names the kinds this runtime keeps nowhere yet. `older` is `more` when the workspace has older work the runtime has
-   *  not read yet (Show older, `jobs.older`), as `jobs.list` says it. */
+   *  not read yet (Show older, `jobs.older`), as `jobs.list` says it. `stamp` names the collection the page was cut from: it changes when
+   *  an item is added, removed or changed, so a page read later that carries another stamp was cut from a different collection and the
+   *  list starts again from the newest (the cursor is an item, and an item that changed may have moved before it). */
   "made.list": {
     params: { after?: string | null };
-    result: { shop: string | null; items: MadeItem[]; next: string | null; missing: MadeKind[]; older?: "more" | "end" };
+    result: { shop: string | null; items: MadeItem[]; next: string | null; missing: MadeKind[]; older?: "more" | "end"; stamp?: string };
   };
 }
 
@@ -58,12 +60,23 @@ export const madeOrder = (a: MadeItem, b: MadeItem): number => b.at - a.at || (a
 
 /** One page of `all`: the `MADE_PAGE` items after the one `after` names, and the id to ask after next, or null at the end. An
  *  `after` that names no item (it went away since) starts again from the newest rather than skip the whole list. */
-export function pageOf(all: readonly MadeItem[], after: string | null | undefined): { items: MadeItem[]; next: string | null } {
+export function pageOf(all: readonly MadeItem[], after: string | null | undefined): { items: MadeItem[]; next: string | null; stamp: string } {
   const sorted = [...all].sort(madeOrder);
   const from = after ? sorted.findIndex((i) => i.id === after) + 1 : 0;
   const items = sorted.slice(from, from + MADE_PAGE);
   const last = items[items.length - 1];
-  return { items, next: last && from + MADE_PAGE < sorted.length ? last.id : null };
+  return { items, next: last && from + MADE_PAGE < sorted.length ? last.id : null, stamp: stampOf(sorted) };
+}
+
+/** A short name for the collection `sorted` (id and last change of each item, in order): FNV-1a over those, in hex. Two collections that
+ *  differ in what they hold or in when an item last changed do not share one, short of a 32-bit collision, which would only show a page
+ *  cut from a changed list, as before the stamp existed. */
+function stampOf(sorted: readonly MadeItem[]): string {
+  let h = 0x811c9dc5;
+  for (const i of sorted) {
+    for (const ch of `${i.id}@${i.at}|`) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+  }
+  return `${sorted.length}-${h.toString(16)}`;
 }
 
 /** What Copy puts on the clipboard: exactly the words the item shows, and a sheet's rows as tab-separated lines, which paste into

@@ -62,6 +62,30 @@ describe("the next page", () => {
     expect(l.state).toMatchObject({ more: "idle", next: null });
   });
 
+  it("starts again from the newest when the next page was cut from another collection, so a changed item is not skipped for good (CodeRabbit on #863)", async () => {
+    const d = deferred();
+    const l = new MadeLoader(d.read, () => {});
+    const first = l.reload();
+    d.calls[0].resolve({ ...answer([item(1), item(2)], "i2"), stamp: "3-aaa" });
+    await first;
+    const more = l.more();
+    // an unread item gained a newer draft meanwhile: the page it answers is of a collection with another stamp
+    d.calls[1].resolve({ ...answer([item(3)]), stamp: "3-bbb" });
+    await more;
+    expect(d.calls).toHaveLength(3);
+    expect(d.calls[2].after).toBeNull();
+    expect(l.state).toMatchObject({ kind: "reading" });
+    d.calls[2].resolve({ ...answer([item(9), item(1)], "i1"), stamp: "3-bbb" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i9", "i1"]);
+    // the same stamp goes on as before
+    const next = l.more();
+    d.calls[3].resolve({ ...answer([item(2)]), stamp: "3-bbb" });
+    await next;
+    expect(l.state.kind === "ready" && l.state.items.map((i) => i.id)).toEqual(["i9", "i1", "i2"]);
+  });
+
   it("holds at most MADE_HELD_MAX items, then asks for no more and says so", async () => {
     const pages = Math.ceil((MADE_HELD_MAX + 1) / MADE_PAGE);
     const all = Array.from({ length: pages * MADE_PAGE }, (_, i) => item(i));

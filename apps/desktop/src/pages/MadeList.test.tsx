@@ -52,6 +52,33 @@ describe("the list's states", () => {
     expect(count(draw({ state: ready({ items: [], next: "x" }) }), "made-empty")).toBe(0);
   });
 
+  it("says older work is not read, not that nothing was made, when the newest work holds none of it (CodeRabbit on #863)", () => {
+    const html = draw({ state: ready({ items: [], older: true }) });
+    expect(count(html, "made-older")).toBe(1);
+    expect(count(html, "made-empty")).toBe(0);
+    expect(words(html)).toContain("Only recent work is listed.");
+    expect(words(html)).not.toContain("Nothing made yet");
+    // with the whole history read, it is nothing
+    expect(count(draw({ state: ready({ items: [] }) }), "made-empty")).toBe(1);
+  });
+
+  it("says what happens on the list through one polite region, and no message of its own is an alert", () => {
+    for (const over of [
+      { note: "Couldn't copy." },
+      { copied: true, state: ready({ items: [POST], }), open: "p1" },
+      { state: ready({ more: "failed", next: "x" }) },
+      { state: { kind: "failed", message: "No connection" } as MadeState },
+    ] as Partial<MadeViewProps>[]) {
+      const html = draw(over);
+      expect(count(html, "made-live")).toBe(1);
+      expect(html).toMatch(/role="status" aria-live="polite" data-testid="made-live"/);
+      expect(html).not.toContain('role="alert"');
+    }
+    expect(draw({ note: "Couldn't copy." })).toMatch(/data-testid="made-live">Couldn&#x27;t copy\.</);
+    expect(draw({ state: ready({ items: [POST], more: "failed", next: "x" }) })).toMatch(/data-testid="made-live">[^<]+</);
+    expect(draw({})).toMatch(/data-testid="made-live"><\/span>/);
+  });
+
   it("lists each item with its kind, who made it, and its tag, newest first, a ring for one being made", () => {
     const html = draw({ state: ready({ items: [MAKING, POST, SHEET] }) });
     expect(count(html, "made-item")).toBe(3);

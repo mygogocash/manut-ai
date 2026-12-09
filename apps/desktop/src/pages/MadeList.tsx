@@ -91,13 +91,19 @@ function Body({ item }: { item: MadeItem }) {
   );
 }
 
+/** Where focus goes when the control that held it is removed and its own place is gone too: the first row listed, else the filter chip
+ *  that is chosen, which is always there while the list is. A filter can hide the row an opened item came from (CodeRabbit on #863). */
+export const madeFocusFallback = (): HTMLElement | null =>
+  document.querySelector<HTMLElement>('[data-testid="made-item"]') ?? document.querySelector<HTMLElement>('[data-testid="made-chip"][aria-checked="true"]');
+
 function Canvas(p: MadeViewProps & { item: MadeItem }) {
   const { item } = p;
-  // Closing gives focus back to the item's row, which stays in the list, so it is never lost with the canvas.
+  // Closing gives focus back to the item's row first, then closes: the row stays in the list unless the filter hides it, and then the
+  // first row or the chosen chip takes it, so it is never lost with the canvas.
   const close = () => {
     const row = document.querySelector<HTMLElement>(`[data-testid="made-item"][data-id="${CSS.escape(item.id)}"]`);
+    (row ?? madeFocusFallback())?.focus();
     p.onOpen(null);
-    row?.focus();
   };
   return (
     <section className="made-canvas" aria-label={item.title} data-testid="made-canvas" data-id={item.id}
@@ -125,7 +131,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem }) {
         </button>
         <button type="button" className="btn ghost" onClick={close} data-testid="made-close">{t("made.close")}</button>
       </div>
-      {p.note && <p className="art-msg err" role="alert" data-testid="made-note">{p.note}</p>}
+      {p.note && <p className="art-msg err" data-testid="made-note">{p.note}</p>}
     </section>
   );
 }
@@ -171,16 +177,21 @@ export function MadeView(p: MadeViewProps) {
   const s = p.state;
   const items = s.kind === "ready" ? filterMade(s.items, p.chip) : [];
   const open = s.kind === "ready" ? (s.items.find((i) => i.id === p.open) ?? null) : null;
+  // One polite live region for what happens on this list, so a change is said once and never as an interruption: a copy that worked or
+  // failed, why Share… cannot be used, a read or a next page that failed. The visible messages stay where they are with no alert role
+  // of their own, so none is said twice (CodeRabbit on #863).
+  const said = p.note ?? (s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : null) ?? (s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null) ?? (p.copied ? t("made.copied") : null);
   return (
     <section className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind}>
       <div className="band" id="made-h">{t("made.title")}</div>
+      <span className="vh" role="status" aria-live="polite" data-testid="made-live">{said ?? ""}</span>
       {s.kind === "reading" && (
         <ul className="rows made-rows" aria-busy="true" aria-label={t("made.reading")} data-testid="made-reading">
           {Array.from({ length: SKELETON_ROWS }, (_, i) => <li key={i} className="rowl made-skel" aria-hidden="true" />)}
         </ul>
       )}
       {s.kind === "failed" && (
-        <div className="art-why" role="alert" data-testid="made-failed">
+        <div className="art-why" data-testid="made-failed">
           <span>{t("made.err.read")} {s.message !== t("made.err.read") ? s.message : ""}</span>
           <button type="button" className="btn ghost" onClick={p.onRetry} data-testid="made-retry">{t("made.retry")}</button>
         </div>
@@ -188,7 +199,12 @@ export function MadeView(p: MadeViewProps) {
       {s.kind === "ready" && s.missing.length > 0 && (
         <p className="art-warn" role="note" data-testid="made-missing">{t("made.missing", { kinds: s.missing.map((k) => chipText(k)).join(", ") })}</p>
       )}
-      {s.kind === "ready" && s.items.length === 0 && s.next === null && (
+      {/* Nothing in the newest work is not nothing made: older work the runtime has not read may hold items, and the person is told where
+          to bring it in. "Nothing made yet" is for a workspace whose whole history was read (CodeRabbit on #863). */}
+      {s.kind === "ready" && s.items.length === 0 && s.next === null && s.older && (
+        <p className="art-warn" role="note" data-testid="made-older">{t("made.older")}</p>
+      )}
+      {s.kind === "ready" && s.items.length === 0 && s.next === null && !s.older && (
         <div className="empty made-empty" data-testid="made-empty">
           <h2>{t("made.none")}</h2>
           <p>{t("made.noneText")}</p>
@@ -213,7 +229,7 @@ export function MadeView(p: MadeViewProps) {
                   {s.more === "reading" ? t("made.moreReading") : t("made.more")}
                 </button>
               )}
-              {s.more === "failed" && <p className="art-msg err" role="alert" data-testid="made-more-failed">{t("made.moreFailed")}</p>}
+              {s.more === "failed" && <p className="art-msg err" data-testid="made-more-failed">{t("made.moreFailed")}</p>}
               {s.capped && <p className="art-warn" role="note" data-testid="made-capped">{t("made.capped", { max: MADE_HELD_MAX })}</p>}
               {s.older && <p className="art-warn" role="note" data-testid="made-older">{t("made.older")}</p>}
             </div>

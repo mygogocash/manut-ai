@@ -122,6 +122,51 @@ test("lists what the team made, filters it, opens one beside the list, copies it
   expect(api).toEqual([]);
 });
 
+// CodeRabbit on #863: a filter that hides the row an open item came from leaves Close, and Esc, a place to give the focus to; Copy's
+// feedback belongs to the item it was pressed on; and what happens on the list is said through one polite region.
+test("closing an item whose row the filter hides keeps the focus on the list, and a late Copy never shows on another item", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("manut.artifacts", JSON.stringify({ publish: true }));
+    // a clipboard whose write the test finishes when it chooses
+    const held: (() => void)[] = [];
+    (window as unknown as { __release: () => void }).__release = () => held.splice(0).forEach((f) => f());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => new Promise<void>((res) => held.push(res)) }, configurable: true });
+  });
+  await page.goto("/");
+  await openMore(page, "artifacts");
+  const row = (kind: string) => page.locator(`[data-testid="made-item"][data-kind="${kind}"]`).first();
+  const onBody = () => page.evaluate(() => document.activeElement === document.body || document.activeElement === null);
+
+  // Copy on the post, then open the sheet before the copy lands: the sheet must not say Copied for what the clipboard does not hold
+  await row("post").click();
+  await page.getByTestId("made-copy").click();
+  await page.locator('[data-testid="made-chip"][data-chip="sheet"]').click();
+  await row("sheet").click();
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(page.getByTestId("made-canvas")).toHaveAttribute("data-id", /.+/);
+  await expect(page.getByTestId("made-copy")).toHaveText("Copy");
+  await expect(page.getByTestId("made-live")).toHaveText("");
+
+  // the post's canvas, then a filter that hides its row, then Close: the focus goes to a row that is still there
+  await page.locator('[data-testid="made-chip"][data-chip="all"]').click();
+  await row("post").click();
+  await page.locator('[data-testid="made-chip"][data-chip="sheet"]').click();
+  await expect(page.locator('[data-testid="made-item"][data-kind="post"]')).toHaveCount(0);
+  await page.getByTestId("made-close").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("made-canvas")).toHaveCount(0);
+  expect(await onBody()).toBe(false);
+  await expect(page.getByTestId("made-item").first()).toBeFocused();
+
+  // Copy that lands on its own item is said once, in the polite region
+  await row("sheet").click();
+  await page.getByTestId("made-copy").click();
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(page.getByTestId("made-copy")).toHaveText("Copied");
+  await expect(page.getByTestId("made-live")).toHaveText("Copied");
+  await expect(page.getByTestId("made-live")).toHaveAttribute("aria-live", "polite");
+});
+
 // Item 261: Settings › MCP and Skills lists Gemini CLI's and Grok's servers and skills from the shell's list (stood in for here by
 // `__manutAgentConfig`, whose entries carry what the real one must not send: a command, an environment value, a header, a path).
 // Names, sources and states reach the page and nothing else, and the page has no button that changes a server or a skill.
