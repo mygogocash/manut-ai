@@ -202,7 +202,12 @@ Playwright stubs of the shell do, with main's registration.
 
 A secondary's graph was five modules in 163d (`secondary.ts`, `viewClient.ts`, `bridge.ts`, `protocol.ts` and `types.ts`); 163f adds the
 screens (`secondaryModel.ts`, `secondaryPage.tsx`, `SecondaryView.tsx`), React, the four dictionaries and five stylesheets, and
-`secondary.test.ts` lists exactly those and fails on any other module in it. The view client listens for hints before its first read, reads on each hint, on focus, on coming
+`secondary.test.ts` lists exactly those and fails on any other module in it. Since item 221b a lane's window folds its session's
+journal from the core itself (`windows/coreFeed.ts`, over `core_hello` and `core_subscribe`, which the shell narrows to the one session
+the window shows), with main's own fold and reducer, so the list holds the reducer and its pure helpers too; the walk leaves out a
+declaration that names only types, which the build erases, and still refuses the store, the route map, main's first state, the hosts and
+the answer paths by name. While main's snapshot is not answering (main's page reloading), the lane draws main's older rows, then the
+fold's, then main's asks. The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
 `windows/owner.ts` (`bindOwnerLane`, which the display of 163g, `windows/display.ts`, calls with the registration that 163f's
 `windows_open_secondary` returns for the window it makes; nothing calls the display yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,

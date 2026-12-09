@@ -192,6 +192,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
+    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false }), subscribe: () => () => {}, stop: vi.fn() };
     const stop = mountSecondary(
       root as unknown as HTMLElement,
       {
@@ -201,11 +202,14 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
         resync: async () => {},
       },
       { receipt: async () => ({ ok: false, reason: "not_available" }) },
+      feed,
     );
     expect(seen.rendered).toHaveLength(1);
     expect(listeners.size).toBe(1);
     stop();
     expect(listeners.size).toBe(0);
+    // and the lane's own reading of the core (item 221b) ends with it
+    expect(feed.stop).toHaveBeenCalledTimes(1);
     expect(seen.unmounted).toBe(1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -263,12 +267,28 @@ function local(from: string, spec: string): string | null {
   }
   throw new Error(`${relative(SRC, from)} imports ${spec}, which this check cannot find`);
 }
-/** The modules a file names: `static` for import and export-from declarations, `dynamic` for `import("...")` calls. */
+/** Whether a declaration names only types: `import type`, `export type ... from`, or braces whose every name is marked `type`. The build
+ *  erases each of them (the app's tsconfig sets neither `verbatimModuleSyntax` nor `preserveValueImports`, pinned below), so the page
+ *  never loads the module through it and it adds nothing a window runs or downloads (item 221b). A default or namespace import, a bare
+ *  `import "x"`, or braces holding one value name is code, and is followed. */
+export function typeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+  if (ts.isExportDeclaration(node)) return node.isTypeOnly || (!!node.exportClause && ts.isNamedExports(node.exportClause) && node.exportClause.elements.length > 0 && node.exportClause.elements.every((e) => e.isTypeOnly));
+  const clause = node.importClause;
+  if (!clause) return false;
+  if (clause.isTypeOnly) return true;
+  if (clause.name || !clause.namedBindings || !ts.isNamedImports(clause.namedBindings)) return false;
+  return clause.namedBindings.elements.length > 0 && clause.namedBindings.elements.every((e) => e.isTypeOnly);
+}
+
+/** The modules a file names: `static` for import and export-from declarations, `dynamic` for `import("...")` calls. A declaration
+ *  that names only types is left out (`typeOnly`): it is erased before any window loads the file. */
 function edges(file: string): { static: string[]; dynamic: string[] } {
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const found = { static: [] as string[], dynamic: [] as string[] };
   const visit = (node: ts.Node) => {
-    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) found.static.push(node.moduleSpecifier.text);
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+      if (!typeOnly(node)) found.static.push(node.moduleSpecifier.text);
+    }
     else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
       const [arg] = node.arguments;
       // an import whose name is computed could name anything, so it is refused outright
@@ -314,6 +334,44 @@ function reach(entry: string, stopAt: readonly string[] = []) {
   return { files: [...files].map((f) => relative(SRC, f)).sort(), packages: [...packages].sort(), styles: [...styles].sort(), data: [...data].sort() };
 }
 
+// Item 221b: the walk leaves out a declaration that names only types, and only that. Every shape a declaration can take is read here.
+describe("which declarations the walk leaves out", () => {
+  const first = (code: string) => {
+    const node = ts.createSourceFile("x.ts", code, ts.ScriptTarget.Latest, true).statements[0];
+    if (!node || !(ts.isImportDeclaration(node) || ts.isExportDeclaration(node))) throw new Error(code);
+    return typeOnly(node);
+  };
+  it.each([
+    'import type { A } from "../state/store";',
+    'import type A from "../state/store";',
+    'import type * as A from "../state/store";',
+    'import { type A } from "../state/store";',
+    'import { type A, type B } from "../state/store";',
+    'export type { A } from "../state/store";',
+    'export { type A } from "../state/store";',
+  ])("leaves out %s, which the build erases", (code) => expect(first(code)).toBe(true));
+  it.each([
+    'import { A } from "../state/store";',
+    'import { type A, B } from "../state/store";',
+    'import A from "../state/store";',
+    'import A, { type B } from "../state/store";',
+    'import * as A from "../state/store";',
+    'import "../state/store";',
+    'import {} from "../state/store";',
+    'export { A } from "../state/store";',
+    'export * from "../state/store";',
+    'export * as A from "../state/store";',
+    'export {} from "../state/store";',
+  ])("follows %s, which loads the module", (code) => expect(first(code)).toBe(false));
+
+  it("holds only while the build erases what names only types: neither setting that keeps such a declaration is on", () => {
+    const options = (JSON.parse(readFileSync(resolve(SRC, "../tsconfig.json"), "utf8")) as { compilerOptions: Record<string, unknown> }).compilerOptions;
+    expect(options.verbatimModuleSyntax).toBeUndefined();
+    expect(options.preserveValueImports).toBeUndefined();
+    expect(options.isolatedModules).toBe(true);
+  });
+});
+
 describe("what a window's entry can reach", () => {
   it("is, for a secondary, the view client, the shell commands, the protocol, the screens, the lane view, the pane beside it and their actions, a terminal's display parts, and their words, and nothing else", () => {
     const { files, packages, styles, data } = reach("windows/secondary.ts");
@@ -323,23 +381,38 @@ describe("what a window's entry can reach", () => {
     // The pane beside the lane (item 163h) draws the preview's page in the one frame the main window's pane draws it in, and reads what the
     // page sends through the one picker contract (`designPick.ts`, which holds no note and no store), so its frame and its origin are
     // judged by the same rules in both windows. `lib/secrets.ts` only names the app's masker, which the picker applies to what a page says.
+    // Since item 221b a lane's window folds its session's journal itself (`windows/coreFeed.ts`), with the fold main's restore uses
+    // (`sessions/journalFold.ts`) and so the store's reducer, and builds its words with main's own functions (`windows/laneWords.ts`).
+    // What that adds is the reducer and the pure helpers it calls at run time: none reads storage, calls the shell or holds a store, a
+    // route or a host. The modules it names only for their types are erased and are not here (`typeOnly`).
     expect(files.filter((f) => !f.startsWith("i18n/"))).toEqual([
+      "app/time.ts",
+      "chat/activity/turnLine.ts",
       "chat/box/quote.ts",
       "code/designFrame.tsx",
       "code/designPick.ts",
+      "code/fileRead.ts",
+      "code/fuzzy-scorer.ts",
       "code/previewFrame.ts",
       "code/useDesignFrame.ts",
       // the choice of view (item 251b): its key, its two values and the one question the lane's view asks of them. The window reads the
       // choice that main keeps and never writes it, so nothing of `code/codeView.ts`, which decides a default from the app's stores, is here.
       "code/viewChoice.ts",
+      "jobs/helperBlocks.ts",
+      "jobs/reachBlocks.ts",
+      "jobs/shareBlocks.ts",
       "lib/ime.ts",
+      "lib/linearText.ts",
+      "lib/pad.ts",
       "lib/secrets.ts",
+      "onboarding/shop.ts",
+      "runtime/artifacts.ts",
+      "sessions/journalFold.ts",
       // what a terminal's window adds (item 163j), reached only by a dynamic import when the window's target is a terminal: the display
       // and its passive xterm, the wire it is sent over, and the pure terminal modules that give it the main window's look, its input
       // method and its paste confirm. Not one of them starts, closes, acknowledges or answers anything, and none is an owner: the owner of
       // a terminal (sessions/termOwner.ts), the engine and the sessions store are not here.
       "sessions/term/appColors.ts",
-      "sessions/term/capture-reasons.ts",
       "sessions/term/engine-find.ts",
       "sessions/term/engine-ime.ts",
       "sessions/term/find-colors.ts",
@@ -351,15 +424,27 @@ describe("what a window's entry can reach", () => {
       "sessions/term/settings.ts",
       "sessions/term/themes-orca.ts",
       "sessions/term/themes.ts",
+      "state/activity.ts",
+      "state/blank.ts",
+      "state/chatKeys.ts",
+      "state/helpers.ts",
+      "state/queue.ts",
+      "state/reducer.ts",
+      "state/selectors.ts",
+      "state/types.ts",
+      "state/usage.ts",
+      "threads/types.ts",
       "windows/LaneView.tsx",
       "windows/PaneView.tsx",
       "windows/SecondaryView.tsx",
       "windows/TerminalView.tsx",
       "windows/bridge.ts",
       "windows/codeViewRead.ts",
+      "windows/coreFeed.ts",
       "windows/hearHints.ts",
       "windows/intentRunner.ts",
       "windows/laneActions.ts",
+      "windows/laneWords.ts",
       "windows/menuRequest.ts",
       "windows/paneActions.ts",
       "windows/protocol.ts",
@@ -424,7 +509,9 @@ describe("what a window's entry can reach", () => {
     // 163h's owner of the pane and 163g's commands of main about the window are owners too (merged in train 18)
     // and the code that shows a notification, takes a person to a window or reads which window holds a lane: those are main's, so a second
     // window cannot show a second notification, bring a window forward or decide where a lane is (item 163l)
-    for (const owner of ["sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx", "lib/notify.ts", "windows/holder.ts", "windows/display.ts", "windows/displayState.ts", "windows/askDisplay.ts", "app/menuClose.ts"]) {
+    // and since item 221b, when the window folds with the reducer: the route map that sends a chat's answers, main's first state read from
+    // storage, the store, main's own fold of the store, and the hosts that start and answer chats
+    for (const owner of ["state/chatRoutes.ts", "state/prefs.ts", "state/createStore.ts", "windows/laneProjection.ts", "sessions/host.ts", "sessions/host.tauri.ts", "sessions/host.mock.ts", "sessions/sessionCli.ts", "chat/cards/respond.ts", "sessions/coreAnswer.ts", "sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx", "lib/notify.ts", "windows/holder.ts", "windows/display.ts", "windows/displayState.ts", "windows/askDisplay.ts", "app/menuClose.ts"]) {
       expect(files, owner).not.toContain(owner);
     }
   });

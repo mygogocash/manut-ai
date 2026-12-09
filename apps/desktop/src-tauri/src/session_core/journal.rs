@@ -41,6 +41,14 @@ pub const SESSION_FILE: u64 = 32 * 1024 * 1024;
 /// The most one [`Journal::read`] returns, counted as the entries' JSON, so one call never carries a whole long session
 /// across the bridge at once.
 pub const READ_MAX: usize = 4 * 1024 * 1024;
+/// The most subscriptions one window's page holds at once (item 221b). A page that subscribes again past it gets its newest and loses
+/// its oldest, which nothing then sends to: a page re-subscribes only to start over, and two live channels would send it each entry
+/// twice.
+pub const WINDOW_SUBSCRIPTIONS: usize = 2;
+/// The most entries one catch-up of a second window's one session sends (item 221b), so a window that opens on a long session does
+/// not take a whole journal over the bridge at once. Past it the newest are sent and the session is reported missing, as when
+/// memory and file do not reach back, and the window says it shows only the latest part.
+pub const WINDOW_CATCH_UP: usize = 2_000;
 
 /// One event of one session, as it is kept.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -144,6 +152,17 @@ type Sink = Box<dyn FnMut(&Delivered) + Send>;
 struct Sub {
     webview: String,
     send: Sink,
+    /// The one session a second window's subscription carries (item 221b); none for main's, which hears every session.
+    scope: Option<Scope>,
+}
+
+/// What a second window may hear: one session, for as long as `shows` says the window still shows it.
+pub struct Scope {
+    pub session: String,
+    /// Read again before every live delivery (rule 4: a window that was given another target, closed or was revoked while its
+    /// subscription waited hears nothing more). False ends the subscription. It reads the window registry, which never takes the
+    /// journal's lock, so calling it under that lock cannot deadlock.
+    pub shows: Box<dyn Fn() -> bool + Send>,
 }
 
 /// One session's part of the journal in this run.
@@ -316,9 +335,19 @@ impl Journal {
         st.bytes += size;
         self.evict(st, session);
         let out = Delivered { cursor, session: entry.session.clone(), seq: entry.seq, at, event: entry.event.clone(), replay: false };
-        for sub in st.subs.iter_mut() {
-            (sub.send)(&out);
-        }
+        st.subs.retain_mut(|sub| match &sub.scope {
+            None => {
+                (sub.send)(&out);
+                true
+            }
+            // another session's entry is not this window's, and is never sent to it
+            Some(scope) if scope.session != out.session => true,
+            Some(scope) if !(scope.shows)() => false,
+            Some(_) => {
+                (sub.send)(&out);
+                true
+            }
+        });
         Some(entry)
     }
 
@@ -481,10 +510,33 @@ impl Journal {
     /// holds. The feeds are merged by cursor holding one entry of each at a time, so a catch-up over many long sessions never
     /// holds their files in memory (CodeRabbit on #419). A session is whole when its file had every entry the catch-up needs
     /// ([`Log::lost`] is at or before `after`) and reading it gave them all, ending at the newest entry memory let go of.
-    fn catch_up(&self, st: &State, after: u64, send: &mut Sink) -> Vec<String> {
+    fn catch_up(&self, st: &State, after: u64, only: Option<&str>, send: &mut dyn FnMut(&Delivered)) -> Vec<String> {
+        let Some(only) = only else { return self.merge(st, after, None, send) };
+        // A window's one session: the newest `WINDOW_CATCH_UP` entries are held, oldest first, and sent once the merge is done, so
+        // the window gets the latest part of a session too long to carry whole rather than its beginning.
+        let mut held: VecDeque<Delivered> = VecDeque::new();
+        let mut cut = false;
+        let mut missing = self.merge(st, after, Some(only), &mut |d: &Delivered| {
+            if held.len() == WINDOW_CATCH_UP {
+                held.pop_front();
+                cut = true;
+            }
+            held.push_back(d.clone());
+        });
+        for d in &held {
+            send(d);
+        }
+        if cut && !missing.iter().any(|s| s == only) {
+            missing.push(only.to_string());
+        }
+        missing
+    }
+
+    fn merge(&self, st: &State, after: u64, only: Option<&str>, send: &mut dyn FnMut(&Delivered)) -> Vec<String> {
         let mut feeds: Vec<Feed<'_>> = st
             .logs
             .iter()
+            .filter(|(session, _)| only.is_none_or(|o| o == session.as_str()))
             .map(|(session, log)| Feed {
                 session,
                 log,
@@ -529,7 +581,19 @@ impl Journal {
     /// `page` is the token the page had from [`Journal::hello`]. A request of a page the window has since left is refused under
     /// the lock `drop_webview` takes, so a subscription that waited on its way here never registers the channel of a page that
     /// is gone, which nothing would remove (CodeRabbit on #419).
+    // main's page reaches this through `subscribe_scoped` with no scope; the tests keep the shorter name
+    #[cfg(test)]
     pub fn subscribe<F>(&self, webview: &str, page: u64, after: u64, started: Option<&str>, send: F) -> Result<Subscribed, String>
+    where
+        F: FnMut(&Delivered) + Send + 'static,
+    {
+        self.subscribe_scoped(webview, page, after, started, None, send)
+    }
+
+    /// [`Journal::subscribe`] for a second window (item 221b): only session `scope.session` is caught up and sent, at most
+    /// [`WINDOW_CATCH_UP`] entries of it at once, and nothing more once `scope.shows` says the window no longer shows it. `None`
+    /// is main's subscription to every session. Either way a page holds at most [`WINDOW_SUBSCRIPTIONS`]: past it its oldest ends.
+    pub fn subscribe_scoped<F>(&self, webview: &str, page: u64, after: u64, started: Option<&str>, scope: Option<Scope>, send: F) -> Result<Subscribed, String>
     where
         F: FnMut(&Delivered) + Send + 'static,
     {
@@ -539,10 +603,29 @@ impl Journal {
         if Journal::page_of(&st, webview) != page {
             return Err("the page that asked has gone".into());
         }
-        let missing = self.catch_up(&st, from, &mut send);
+        // checked under the lock the deliveries take, so a window that stopped showing the session while this request waited
+        // registers nothing
+        if let Some(scope) = &scope {
+            if !valid_session(&scope.session) || !(scope.shows)() {
+                return Err("this window does not show that session".into());
+            }
+        }
+        let missing = self.catch_up(&st, from, scope.as_ref().map(|s| s.session.as_str()), &mut send);
         let id = st.next_sub;
         st.next_sub += 1;
-        st.subs.push(Sub { webview: webview.to_string(), send });
+        let held = st.subs.iter().filter(|s| s.webview == webview).count();
+        if held >= WINDOW_SUBSCRIPTIONS {
+            let mut over = held + 1 - WINDOW_SUBSCRIPTIONS;
+            // `subs` is in the order they were made, so the first of this page's are its oldest
+            st.subs.retain(|s| {
+                if over > 0 && s.webview == webview {
+                    over -= 1;
+                    return false;
+                }
+                true
+            });
+        }
+        st.subs.push(Sub { webview: webview.to_string(), send, scope });
         Ok(Subscribed { subscription: id, from, missing })
     }
 
@@ -1313,6 +1396,101 @@ mod tests {
         assert!(j.subscribe("main", j.hello("main").page, 0, None, move |d| s3.lock().unwrap().push(d.clone())).is_ok());
         assert_eq!(seen.lock().unwrap().len(), 1, "it catches up");
         assert_eq!(j.hello("secondary").page, 0);
+    }
+
+    type Seen = Arc<Mutex<Vec<Delivered>>>;
+
+    fn window_sub(j: &Journal, webview: &str, session: &str, after: u64, shows: Arc<std::sync::atomic::AtomicBool>) -> (Seen, Result<Subscribed, String>) {
+        let seen: Seen = Arc::default();
+        let s2 = seen.clone();
+        let scope = Scope { session: session.into(), shows: Box::new(move || shows.load(std::sync::atomic::Ordering::SeqCst)) };
+        let r = j.subscribe_scoped(webview, j.hello(webview).page, after, None, Some(scope), move |d| s2.lock().unwrap().push(d.clone()));
+        (seen, r)
+    }
+
+    fn sessions_of(seen: &Seen) -> Vec<(String, u64, bool)> {
+        seen.lock().unwrap().iter().map(|d| (d.session.clone(), d.cursor, d.replay)).collect()
+    }
+
+    #[test]
+    fn a_second_windows_subscription_hears_only_the_session_it_shows() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE);
+        j.append("s1", msg("one"));
+        j.append("s2", msg("other"));
+        let shows = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (seen, r) = window_sub(&j, "secondary", "s1", 0, shows);
+        assert!(r.unwrap().missing.is_empty());
+        j.append("s2", msg("other again"));
+        j.append("s1", msg("two"));
+        assert_eq!(sessions_of(&seen), [("s1".into(), 1, true), ("s1".into(), 4, false)], "s2's entries never reach it, caught up or live");
+        // main's page reloads: its own subscriptions go, and the window's goes on hearing, once each
+        j.drop_webview("main");
+        j.append("s1", msg("during main's reload"));
+        assert_eq!(sessions_of(&seen).last(), Some(&("s1".into(), 5, false)));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        // and the window's own reload ends it
+        j.drop_webview("secondary");
+        j.append("s1", msg("after the window's reload"));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn a_window_that_no_longer_shows_the_session_hears_nothing_more_and_cannot_subscribe() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE);
+        let shows = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let (seen, r) = window_sub(&j, "secondary", "s1", 0, shows.clone());
+        r.unwrap();
+        j.append("s1", msg("shown"));
+        // the window was given back, closed or given another lane while the subscription stood
+        shows.store(false, std::sync::atomic::Ordering::SeqCst);
+        j.append("s1", msg("after"));
+        assert_eq!(sessions_of(&seen), [("s1".into(), 1, false)]);
+        assert!(j.state().subs.is_empty(), "the subscription ended at the first entry it could not send");
+        // and one asked for after that is refused under the lock, with nothing sent
+        let (late, r) = window_sub(&j, "secondary", "s1", 0, shows);
+        assert!(r.is_err());
+        assert!(late.lock().unwrap().is_empty());
+        // a name that is not a session's is refused even while the window shows it
+        let (_, r) = window_sub(&j, "secondary", "../s1", 0, Arc::new(std::sync::atomic::AtomicBool::new(true)));
+        assert!(r.is_err());
+    }
+
+    #[test]
+    fn a_window_catch_up_sends_at_most_its_limit_the_newest_and_says_the_session_is_cut() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY * 4, TOTAL_MEMORY, SESSION_FILE);
+        for i in 0..WINDOW_CATCH_UP {
+            j.append("s1", msg(&format!("{i}")));
+        }
+        let shows = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        // exactly the limit: everything, and nothing is missing
+        let (seen, r) = window_sub(&j, "secondary", "s1", 0, shows.clone());
+        assert!(r.unwrap().missing.is_empty());
+        assert_eq!(seen.lock().unwrap().len(), WINDOW_CATCH_UP);
+        // one past it: the newest `WINDOW_CATCH_UP`, oldest first, and the session is reported cut
+        j.append("s1", msg("one past"));
+        let (seen, r) = window_sub(&j, "other", "s1", 0, shows);
+        assert_eq!(r.unwrap().missing, ["s1"]);
+        let cursors: Vec<u64> = seen.lock().unwrap().iter().map(|d| d.cursor).collect();
+        assert_eq!(cursors, (2..=(WINDOW_CATCH_UP as u64 + 1)).collect::<Vec<u64>>());
+    }
+
+    #[test]
+    fn a_page_holds_at_most_its_limit_of_subscriptions_and_its_oldest_goes() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE);
+        let shows = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let subs: Vec<Seen> = (0..=WINDOW_SUBSCRIPTIONS).map(|_| window_sub(&j, "secondary", "s1", 0, shows.clone()).0).collect();
+        // main's own subscriptions are another page's and are not counted against this one's
+        let (main_seen, _) = {
+            let seen: Seen = Arc::default();
+            let s2 = seen.clone();
+            (seen, j.subscribe("main", j.hello("main").page, 0, None, move |d| s2.lock().unwrap().push(d.clone())))
+        };
+        j.append("s1", msg("live"));
+        let heard: Vec<usize> = subs.iter().map(|s| s.lock().unwrap().len()).collect();
+        let mut want = vec![1; WINDOW_SUBSCRIPTIONS + 1];
+        want[0] = 0;
+        assert_eq!(heard, want, "one past the limit: the oldest hears nothing more");
+        assert_eq!(main_seen.lock().unwrap().len(), 1);
     }
 
     /// The page's types are generated from the ones above (item 217: "written once in Rust and generated for the page"). This
