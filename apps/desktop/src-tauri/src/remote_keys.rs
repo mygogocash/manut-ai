@@ -45,8 +45,10 @@ pub const ACCOUNT: &str = "remote";
 
 /// The most phones one Mac keeps: the relay holds eight devices a Mac, and one place stays for the pairing door.
 pub const MAX_PHONES: usize = 7;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MAX_NAME_CHARS: usize = 64;
 /// A credential id is at most 1023 bytes (WebAuthn Level 3, section 6.5.1): 1364 base64url characters.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const MAX_CREDENTIAL_CHARS: usize = 1364;
 
 /// The Mac's relay key, as its JWK's fields. Wiped when dropped.
@@ -173,6 +175,7 @@ pub fn is_device_id(value: &str) -> bool {
 
 /// A phone's name as the page cleans it: no control or line-separator characters, no space at either end and none
 /// doubled, at most 64 characters, and not empty.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn is_name(value: &str) -> bool {
     let count = value.chars().count();
     count > 0
@@ -183,6 +186,7 @@ fn is_name(value: &str) -> bool {
         && !value.chars().any(|c| c.is_whitespace() && c != ' ')
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn is_hex64(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
@@ -196,6 +200,7 @@ fn valid_grant(level: Level, terminal: bool, manage: bool) -> bool {
     level == Level::Work || (!terminal && !manage)
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn valid_device(device: &Device) -> bool {
     valid_grant(device.level, device.terminal, device.manage)
         && is_device_id(&device.id)
@@ -224,6 +229,7 @@ pub const PENDING_ACCOUNT: &str = "remote-pending";
 
 /// The most phones the pending item holds: one pairing is open at a time, and each new pairing sweeps what an earlier one
 /// left (and is refused when it cannot), so a second is never written. A pending item holding more is read as damaged.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const MAX_PENDING: usize = 1;
 
 /// The phones a pairing kept before the page's last word (item 206k), in an item of their own (`PENDING_ACCOUNT`). The
@@ -233,6 +239,7 @@ pub const MAX_PENDING: usize = 1;
 /// document's form is unchanged, so an older build still reads it: a `pending` field in it would have made `Doc`'s
 /// `deny_unknown_fields` read the whole document as none, and that build's next change would write a fresh one over every
 /// paired phone and the relay key.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct PendingDoc {
@@ -247,6 +254,7 @@ impl Default for PendingDoc {
 }
 
 /// The pending item checked whole: version 1, at most `MAX_PENDING` valid phones, no id twice.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn valid_pending(pending: &PendingDoc) -> bool {
     pending.v == 1
         && pending.devices.len() <= MAX_PENDING
@@ -256,11 +264,13 @@ pub fn valid_pending(pending: &PendingDoc) -> bool {
 
 /// The pending item, or `None` for one this build cannot read. A damaged pending item holds no phone anyone can use, so the
 /// sweep clears it; it never makes a phone paired.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn parse_pending(text: &str) -> Option<PendingDoc> {
     serde_json::from_str::<PendingDoc>(text).ok().filter(valid_pending)
 }
 
 /// The pending item as it is kept, in a buffer wiped when dropped.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn write_pending_text(pending: &PendingDoc) -> Result<Zeroizing<String>, &'static str> {
     if !valid_pending(pending) {
         return Err("invalid");
@@ -271,6 +281,7 @@ pub fn write_pending_text(pending: &PendingDoc) -> Result<Zeroizing<String>, &'s
 /// Keeps a phone pending. Refused for a malformed record, an id or a passkey that a paired or a pending phone holds
 /// (`exists`, `credential_taken`), a Mac that keeps seven paired phones (`full`), and a pending item that holds one already
 /// (`busy`: the sweep at the pairing's start could not clear it).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn with_pending(doc: &Doc, mut pending: PendingDoc, device: Device) -> Result<PendingDoc, &'static str> {
     if !valid_device(&device) {
         return Err("invalid");
@@ -294,6 +305,7 @@ pub fn with_pending(doc: &Doc, mut pending: PendingDoc, device: Device) -> Resul
 
 /// Moves the pending phone `id` into the paired phones, by `with_device`'s rules. Refused (`not_found`) when it is not
 /// pending, as when a removal or a sweep took it first.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn promoted(doc: Doc, mut pending: PendingDoc, id: &str) -> Result<(Doc, PendingDoc), &'static str> {
     let at = pending.devices.iter().position(|d| d.id == id).ok_or("not_found")?;
     let device = pending.devices.remove(at);
@@ -301,6 +313,7 @@ pub fn promoted(doc: Doc, mut pending: PendingDoc, id: &str) -> Result<(Doc, Pen
 }
 
 /// The pending item without `id`, and whether it held it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn without_pending(mut pending: PendingDoc, id: &str) -> (PendingDoc, bool) {
     let before = pending.devices.len();
     pending.devices.retain(|d| d.id != id);
@@ -566,6 +579,7 @@ pub fn with_host(mut doc: Doc, host: HostKey) -> Result<Doc, &'static str> {
 
 /// Adds a phone. Refused for a malformed record, an id already held, a passkey that belongs to another phone, and past
 /// the most phones.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn with_device(mut doc: Doc, device: Device) -> Result<Doc, &'static str> {
     if !valid_device(&device) {
         return Err("invalid");
@@ -622,6 +636,7 @@ pub fn with_level(mut doc: Doc, id: &str, level: Level, terminal: bool, manage: 
 }
 
 /// Forgets a phone, K and passkey with it. Forgetting one that is not there is not an error.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn without_device(mut doc: Doc, id: &str) -> Doc {
     doc.devices.retain(|d| d.id != id);
     doc
