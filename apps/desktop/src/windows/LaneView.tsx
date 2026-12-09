@@ -3,6 +3,7 @@ import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
+import { withCore, type CoreFeed, type FeedState } from "./coreFeed";
 import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
@@ -241,8 +242,12 @@ export interface LaneClient {
 /** Starts the lane's actions with the first lane view this window gets, and draws the lane over what the client holds. It is mounted
  *  when the window has its first view and stays mounted while main does not answer, so the words in the box are never lost to a screen
  *  that replaces it; it ends, with its timers, when the window is not the lane's any more. */
-export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge: Pick<WindowBridge, "receipt">; stale: boolean }) {
+export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneClient; bridge: Pick<WindowBridge, "receipt">; stale: boolean; feed?: CoreFeed | null }) {
   const held = useSyncExternalStore(client.subscribe, client.getSnapshot, client.getSnapshot);
+  // the window's own reading of the core (item 221b): drawn only while main's snapshot is not answering, below what main last sent
+  // and read only then: a feed folds when it is read, so a window whose main answers folds nothing
+  const reading = stale ? feed : null;
+  const core = useSyncExternalStore(reading?.subscribe ?? NO_SUBSCRIPTION, reading?.getSnapshot ?? NO_FEED, reading?.getSnapshot ?? NO_FEED);
   // the person's choice of view, which main keeps; this window follows it (codeViewRead.ts)
   const codeView = useSavedCodeView();
   // the box and the pane beside it share one runner, so the window's operation ids count up together and its requests go in their turn, and
@@ -268,7 +273,8 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
     },
     [kit],
   );
-  const view = held.snapshot?.view;
+  const sent = held.snapshot?.view;
+  const view = stale && sent?.kind === "lane" && core.rows.length ? { ...sent, items: withCore(sent.items, core.rows) } : sent;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
   return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} />;
@@ -276,4 +282,6 @@ export function LaneHost({ client, bridge, stale }: { client: LaneClient; bridge
 
 const NO_SUBSCRIPTION = () => () => {};
 const NO_STATE = (): LaneState => EMPTY;
+const NO_FEED = (): FeedState => QUIET;
+const QUIET: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false });
 const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false });

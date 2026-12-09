@@ -102,6 +102,9 @@ export const job = {
   "job.next.openRun": "See the new run",
   "job.next.refused": "We couldn't start this ({reason}). This attempt did not start. Check the job, then try again.",
   "job.next.unknown": "We couldn't confirm whether this started, because no answer came back. The job above is being read again. If it refreshes, check it before trying again; if it does not, we still could not confirm. Pressing again does it at most once.",
+  "job.next.moved": "This job changed since you opened it. Look at it again, then choose.",
+  "job.next.notOffered": "This job does not offer that now.",
+  "job.next.notRedoable": "This job can't be run again from here: what it was about is no longer kept. Skip this step, or ask for the job again.",
   "job.next.none": "This step can't be tried again from here yet.",
   "job.next.noneRedo": "This step can't be tried again on its own yet. Do it again runs the whole job once more.",
   // Something was wrong's quick picks (item 237o)

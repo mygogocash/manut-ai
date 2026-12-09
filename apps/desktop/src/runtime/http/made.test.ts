@@ -9,7 +9,7 @@ const T = Date.UTC(2026, 10, 24, 3, 0, 0);
 
 const done = (over: Partial<ShopAttempt> = {}): ShopAttempt => ({
   id: "a1", executor: "pim", status: "done", outcome: "done", reason: "", claimedAt: T - 10_000, finishedAt: T - 6_000, deadline: T + 1_200_000,
-  leaseUntil: T + 300_000, handedTo: null, costSatang: 38, tokens: 640, model: "m", ...over,
+  leaseUntil: T + 300_000, handedTo: null, costSatang: 38, tokens: 640, model: "m", skippedAt: null, ...over,
 });
 const task = (over: Partial<ShopTask> = {}): ShopTask => ({
   id: "t1", title: "Spring teaser", objective: "Write a post.", state: "draft", createdAt: T - 20_000, updatedAt: T - 10_000, actions: [], attempts: [done()],

@@ -2,12 +2,10 @@
 // sidebar's bots, the shop's name. Split out of store.ts (item 125d), which re-exports every one. The two
 // memos are module-level and live here only.
 import { maskCommand, revealHidden } from "../lib/secrets";
-import { memberName } from "../lib/lead";
 import { t as tr } from "../i18n";
 import type { Bot, ShopRow } from "../lib/protocol";
 import type { SubagentRow, ApprovalItem, ClarifyItem, ChatItem, TimelineItem, AppState } from "./types";
 import { subagentEnded } from "./helpers";
-import { chatRoute } from "./chatRoutes";
 
 // ---- selectors ------------------------------------------------------------------------------
 
@@ -149,11 +147,6 @@ export function selectAsks(state: AppState): Ask[] {
   return out;
 }
 
-/** Who an ask comes from, as the Needs-you list names it: the bot's name, or for a SESSIONS chat its route's
- *  label (the session's folder and agent, "web-app · Claude Code"). */
-export function askFrom(state: AppState, key: string): string {
-  return chatRoute(key)?.label ?? memberName(state.bots, key);
-}
 
 /** One plain line for an ask: "Allow `rm -rf build/`?" or the (first) question. A command's keys are masked as on its
  *  card (maskCommand), never anything else in it; a browser write's sentence is as typed. Every character that does not

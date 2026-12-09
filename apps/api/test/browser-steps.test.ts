@@ -1,13 +1,13 @@
 import { adminFetch, tenantSession, trustedTaskPut } from "./authenticated-fixtures";
 import { sourceWorker } from "./source-worker";
-import { SELF, env, runInDurableObject } from "cloudflare:test";
+import { SELF, env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditEntry } from "../src/audit-log";
 import { sha256Hex } from "../src/auth";
 import type { Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
 import { stepOrder, type BrowserStepView, type NewBrowserStep } from "../src/sign-in-vault";
-import type { AttemptJSON, TaskEventJSON } from "../src/task-object";
+import { MAX_OUTPOST_ROWS, type AttemptJSON, type TaskEventJSON } from "../src/task-object";
 import { tenantCall, tenantDelete } from "../src/tenant-data";
 
 // The step channel (docs/browser-control.md): how a worker's browser step reaches an outpost, and how what the
@@ -269,6 +269,219 @@ describe("the order steps are handed out in", () => {
     expect([...steps].sort(stepOrder).map((step) => step.seq)).toEqual([8, 6, 7]);
     // a step queued before the order existed sorts first among its millisecond, then by its id as before
     expect([{ queuedAt: at, seq: 1, id: "a" }, { queuedAt: at, id: "b" }].sort(stepOrder).map((step) => step.id)).toEqual(["b", "a"]);
+  });
+});
+
+/// The task object's record of a step's row, as stored.
+async function rowRecord(s: Shop, stepId: string): Promise<{ attemptId: string; closeAt: number; endedAt: number | null } | undefined> {
+  return runInDurableObject(task(s.taskId), async (_instance, state) => state.storage.get(`outpostRow:${stepId}`));
+}
+
+/// Moves a row's close time into the past, as time passing would, and runs the task object's alarm, as workerd would.
+async function closeTimePasses(s: Shop, stepId: string) {
+  await runInDurableObject(task(s.taskId), async (_instance, state) => {
+    const row = await state.storage.get<Record<string, unknown>>(`outpostRow:${stepId}`);
+    await state.storage.put(`outpostRow:${stepId}`, { ...row, closeAt: Date.now() - 1 });
+    await state.storage.setAlarm(Date.now() - 1);
+  });
+  await runDurableObjectAlarm(task(s.taskId));
+}
+
+const unconfirmed = (id: string, output: string) => ({ type: "toolUpdated", id, update: { status: "failed", output, cutOff: true } });
+
+describe("every step's row ends (item 275b)", () => {
+  it("closes a step nobody reported at its expiry, unconfirmed, and keeps the alarm on the next close time", async () => {
+    const s = await shop();
+    await addSignIn(s.tenant);
+    const mac = await outpost(s.tenant);
+    const nam = await attempt(s, "nam");
+    const first = await queued(nam, { kind: "open", outpostId: mac.id, url: ORDERS });
+    const second = await queued(nam, { kind: "read", outpostId: mac.id });
+    const handed = await mac.take();
+    expect(handed).toHaveLength(2);
+    // Each row closes at its step's own expiry, which the alarm is set to.
+    expect((await rowRecord(s, first.stepId))?.closeAt).toBe(Date.parse(handed[0]?.expiresAt ?? ""));
+    expect(await runInDurableObject(task(s.taskId), async (_instance, state) => state.storage.getAlarm()))
+      .toBe(Math.min(...handed.map((step) => Date.parse(step.expiresAt))));
+    const lease = await leaseOf(s, nam.job.attemptId);
+
+    // The outpost went quiet: the first step's time passes with no report, while the attempt still runs.
+    await closeTimePasses(s, first.stepId);
+    expect((await landed(s, nam.job.attemptId)).slice(2)).toEqual([unconfirmed(first.stepId, "step_expired")]);
+    // The second is untouched and still running, and the alarm waits for it; the lease is as it was.
+    expect((await rowRecord(s, second.stepId))?.endedAt).toBeNull();
+    expect(await runInDurableObject(task(s.taskId), async (_instance, state) => state.storage.getAlarm()))
+      .toBe((await rowRecord(s, second.stepId))?.closeAt);
+    expect(await leaseOf(s, nam.job.attemptId)).toBe(lease);
+    // A second alarm finds the first ended and adds nothing.
+    await runDurableObjectAlarm(task(s.taskId));
+    expect(await landed(s, nam.job.attemptId)).toHaveLength(3);
+  });
+
+  it("a report that comes after its row's close changes nothing, and the close after a report adds nothing", async () => {
+    const s = await shop();
+    await addSignIn(s.tenant);
+    const mac = await outpost(s.tenant);
+    const nam = await attempt(s, "nam");
+
+    // The close first, the report last: the vault held the report in time, but its row had closed meanwhile.
+    const late = await queued(nam, { kind: "read", outpostId: mac.id });
+    expect(await mac.take()).toHaveLength(1);
+    await closeTimePasses(s, late.stepId);
+    await refusal(await mac.report(late.stepId, { outcome: "done", text: "Shipped" }), 409, "step_closed");
+    expect(await landed(s, nam.job.attemptId)).toEqual([expect.objectContaining({ type: "toolStarted", id: late.stepId }),
+      unconfirmed(late.stepId, "step_expired")]);
+    // The worker never reads an outcome its events do not hold.
+    expect(await outcome(nam, late.stepId)).toEqual({ ...late, state: "refused", code: "step_closed" });
+    expect(JSON.stringify(await exported(s))).not.toContain("Shipped");
+
+    // The report first, the close last: the row ended with the report, so the close time passing adds nothing.
+    const prompt = await queued(nam, { kind: "open", outpostId: mac.id, url: ORDERS });
+    expect(await mac.take()).toHaveLength(1);
+    expect((await mac.report(prompt.stepId, { outcome: "done" })).status).toBe(200);
+    await closeTimePasses(s, prompt.stepId);
+    expect((await landed(s, nam.job.attemptId)).slice(2)).toEqual([
+      expect.objectContaining({ type: "toolStarted", id: prompt.stepId }),
+      expect.objectContaining({ type: "toolStarted", id: prompt.stepId }),
+      { type: "toolUpdated", id: prompt.stepId, update: { status: "completed", output: "" } }]);
+    expect((await outcome(nam, prompt.stepId)).state).toBe("done");
+  });
+
+  it("says the attempt ended, or was cancelled, for a row its attempt left running", async () => {
+    const s = await shop();
+    await addSignIn(s.tenant);
+    const mac = await outpost(s.tenant);
+
+    // The worker went silent and its lease lapsed with nobody looking: the alarm finds the attempt no longer runs.
+    const nam = await attempt(s, "nam");
+    const quiet = await queued(nam, { kind: "read", outpostId: mac.id });
+    expect(await mac.take()).toHaveLength(1);
+    await runInDurableObject(task(s.taskId), async (_instance, state) => {
+      const record = await state.storage.get<AttemptJSON>(`attempt:${nam.job.attemptId}`);
+      await state.storage.put(`attempt:${nam.job.attemptId}`, { ...record, leaseUntil: Date.now() / 1000 - 1 });
+    });
+    await closeTimePasses(s, quiet.stepId);
+    expect((await landed(s, nam.job.attemptId)).at(-1)).toEqual(unconfirmed(quiet.stepId, "attempt_ended"));
+
+    // The control plane cancels the next attempt: its running row ends at once, as cancelled.
+    const ton = await attempt(s, "ton");
+    const open = await queued(ton, { kind: "open", outpostId: mac.id, url: ORDERS });
+    expect(await mac.take()).toHaveLength(1);
+    const ended = await task(s.taskId).fetch(new Request(`https://task/attempts/${ton.job.attemptId}/end`, { method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": s.tenant, "x-control": "1" },
+      body: JSON.stringify({ outcome: "cancelled" }) }));
+    expect(ended.status).toBe(200);
+    expect((await landed(s, ton.job.attemptId)).at(-1)).toEqual(unconfirmed(open.stepId, "cancelled"));
+    // Its close time passing later adds nothing.
+    await closeTimePasses(s, open.stepId);
+    expect(await landed(s, ton.job.attemptId)).toHaveLength(2);
+  });
+});
+
+describe("an outpost's rows in the task object", () => {
+  const post = (s: Shop, attemptId: string, path: string, body: unknown, headers: Record<string, string> = { "x-control": "1" }) =>
+    task(s.taskId).fetch(new Request(`https://task/attempts/${attemptId}/${path}`, { method: "POST",
+      headers: { "content-type": "application/json", "x-tenant": s.tenant, ...headers }, body: JSON.stringify(body) }));
+  const start = (id: string) => ({ type: "toolStarted", id, call: { kind: "web", title: "Read the page", output: "",
+    status: "running", edits: [], startedAt: "2026-12-09T09:00:00.000Z" } });
+  const end = (id: string) => ({ type: "toolUpdated", id, update: { status: "completed", output: "" } });
+
+  it("ends a row once: a second end is refused whole, and a close finds it ended", async () => {
+    const s = await shop();
+    const nam = await attempt(s, "nam");
+    const { attemptId } = nam.job;
+    const id = crypto.randomUUID();
+    expect((await post(s, attemptId, "outpost-events", { events: [start(id)] })).status).toBe(200);
+    expect((await post(s, attemptId, "outpost-events", { events: [start(id), end(id)] })).status).toBe(200);
+    const other = crypto.randomUUID();
+    // A batch with a second end lands nothing of itself, not even its other row's start.
+    await refusal(await post(s, attemptId, "outpost-events", { events: [start(other), end(id)] }), 409, "row_ended");
+    expect(await rowRecord(s, other)).toBeUndefined();
+    expect(await (await post(s, attemptId, "outpost-close", { stepId: id, code: "attempt_ended" })).json())
+      .toEqual({ closed: false });
+    expect(await landed(s, attemptId)).toEqual([start(id), start(id), end(id)]);
+
+    // A close ends a running row once, and a later report for it is refused.
+    expect((await post(s, attemptId, "outpost-events", { events: [start(other)] })).status).toBe(200);
+    expect(await (await post(s, attemptId, "outpost-close", { stepId: other, code: "consent_required" })).json())
+      .toEqual({ closed: true });
+    expect(await (await post(s, attemptId, "outpost-close", { stepId: other, code: "consent_required" })).json())
+      .toEqual({ closed: false });
+    await refusal(await post(s, attemptId, "outpost-events", { events: [start(other), end(other)] }), 409, "row_ended");
+    expect((await landed(s, attemptId)).slice(3)).toEqual([start(other), unconfirmed(other, "consent_required")]);
+
+    // Another attempt's row is never ended in this one's name.
+    const ton = await attempt(s, "ton");
+    const theirs = crypto.randomUUID();
+    expect((await post(s, ton.job.attemptId, "outpost-events", { events: [start(theirs)] })).status).toBe(200);
+    expect(await (await post(s, attemptId, "outpost-close", { stepId: theirs, code: "attempt_ended" })).json())
+      .toEqual({ closed: false });
+    await refusal(await post(s, attemptId, "outpost-events", { events: [end(theirs)] }), 409, "wrong_attempt");
+  });
+
+  it("closes only for the control plane, with a code, and whether or not the attempt still runs", async () => {
+    const s = await shop();
+    const nam = await attempt(s, "nam");
+    const { attemptId } = nam.job;
+    const id = crypto.randomUUID();
+    expect((await post(s, attemptId, "outpost-events", { events: [start(id)] })).status).toBe(200);
+    await refusal(await post(s, attemptId, "outpost-close", { stepId: id, code: "attempt_ended" }, {}), 403, "forbidden");
+    for (const body of [{ stepId: id }, { stepId: id, code: "Not A Code" }, { stepId: "", code: "x" },
+      { stepId: "x".repeat(129), code: "x" }, { stepId: id, code: "x", outcome: "done" }]) {
+      await refusal(await post(s, attemptId, "outpost-close", body), 400, "invalid_request");
+    }
+    await refusal(await post(s, crypto.randomUUID(), "outpost-close", { stepId: id, code: "x" }), 404, "not_found");
+    await refusal(await post(s, attemptId, "outpost-events", { events: [start(id)], closeAt: "soon" }), 400, "invalid_request");
+    // The attempt's end closed it already; a close after that finds nothing running.
+    expect((await nam.finish("done")).ok).toBe(true);
+    expect((await landed(s, attemptId)).at(-1)).toEqual(unconfirmed(id, "attempt_ended"));
+    expect(await (await post(s, attemptId, "outpost-close", { stepId: id, code: "attempt_ended" })).json())
+      .toEqual({ closed: false });
+  });
+
+  it("gives a row at most ten minutes, two when no close time is named", async () => {
+    const s = await shop();
+    const nam = await attempt(s, "nam");
+    const { attemptId } = nam.job;
+    const [named, unnamed, far] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const before = Date.now();
+    expect((await post(s, attemptId, "outpost-events", { events: [start(unnamed)] })).status).toBe(200);
+    expect((await post(s, attemptId, "outpost-events", { events: [start(far)], closeAt: before + 3_600_000 })).status)
+      .toBe(200);
+    expect((await post(s, attemptId, "outpost-events", { events: [start(named)], closeAt: before + 30_000 })).status)
+      .toBe(200);
+    const after = Date.now();
+    expect((await rowRecord(s, named))?.closeAt).toBe(before + 30_000);
+    expect((await rowRecord(s, unnamed))?.closeAt).toBeGreaterThanOrEqual(before + 120_000);
+    expect((await rowRecord(s, unnamed))?.closeAt).toBeLessThanOrEqual(after + 120_000);
+    expect((await rowRecord(s, far))?.closeAt).toBeLessThanOrEqual(after + 600_000);
+    expect(await runInDurableObject(task(s.taskId), async (_instance, state) => state.storage.getAlarm()))
+      .toBe(before + 30_000);
+  });
+
+  it(`keeps at most ${MAX_OUTPOST_ROWS} rows, refusing the batch that would open one more`, async () => {
+    const s = await shop();
+    const nam = await attempt(s, "nam");
+    const { attemptId } = nam.job;
+    for (let i = 0; i < MAX_OUTPOST_ROWS / 10; i += 1) {
+      const batch = Array.from({ length: 10 }, () => start(crypto.randomUUID()));
+      expect((await post(s, attemptId, "outpost-events", { events: batch })).status).toBe(200);
+    }
+    const one = crypto.randomUUID();
+    await refusal(await post(s, attemptId, "outpost-events", { events: [start(one)] }), 409, "too_many_rows");
+    expect(await rowRecord(s, one)).toBeUndefined();
+    // An event for no row still lands at the limit.
+    expect((await post(s, attemptId, "outpost-events", { events: [{ type: "spend", tokens: 1 }] })).status).toBe(200);
+
+    // Rows that ended longer ago than their keep time make room: their records go before a new row is counted.
+    await runInDurableObject(task(s.taskId), async (_instance, state) => {
+      const rows = await state.storage.list<Record<string, unknown>>({ prefix: "outpostRow:" });
+      const old = Date.now() - 11 * 60_000;
+      for (const [key, row] of rows) await state.storage.put(key, { ...row, closeAt: old, endedAt: old });
+    });
+    expect((await post(s, attemptId, "outpost-events", { events: [start(one)] })).status).toBe(200);
+    expect(await runInDurableObject(task(s.taskId), async (_instance, state) =>
+      (await state.storage.list({ prefix: "outpostRow:" })).size)).toBe(1);
   });
 });
 
@@ -661,11 +874,12 @@ describe("browser steps", () => {
     await refusal(await mac.report(read.stepId, { outcome: "done", text: "Shipped" }), 403, "consent_required");
     await consent(s.tenant, true);
     // What it read is kept nowhere, and nothing of it landed in the attempt's events: only the row it started as it
-    // was handed out, with no end, since nothing may land while consent is withdrawn.
+    // was handed out, and that row's end, unconfirmed with why, never done, since the report did not stand.
     expect(await outcome(nam, read.stepId)).toEqual({ ...read, state: "refused", code: "consent_required" });
     expect(JSON.stringify(await stepRecords(s.tenant))).not.toContain("Shipped");
     expect(JSON.stringify(await landed(s, nam.job.attemptId))).not.toContain("Shipped");
-    expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type)).toEqual(["toolStarted"]);
+    expect((await landed(s, nam.job.attemptId)).slice(1)).toEqual([{ type: "toolUpdated", id: read.stepId,
+      update: { status: "failed", output: "consent_required", cutOff: true } }]);
     await refusal(await mac.report(read.stepId, { outcome: "done", text: "Shipped" }), 409, "step_reported");
 
     const open = await queued(nam, { kind: "open", outpostId: mac.id, url: ORDERS });
@@ -674,8 +888,23 @@ describe("browser steps", () => {
     await refusal(await mac.report(open.stepId, { outcome: "done" }), 409, "attempt_ended");
     expect((await stepRecords(s.tenant)).find((record) => record.id === open.stepId))
       .toMatchObject({ state: "refused", code: "attempt_ended", text: null });
-    expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type))
-      .toEqual(["toolStarted", "toolStarted"]);
+    // The attempt's end closed the open step's row first; the report that came after it changed nothing.
+    expect((await landed(s, nam.job.attemptId)).slice(2)).toEqual([
+      expect.objectContaining({ type: "toolStarted", id: open.stepId }),
+      { type: "toolUpdated", id: open.stepId, update: { status: "failed", output: "attempt_ended", cutOff: true } }]);
+  });
+
+  it("ends a step the outpost reported failed as failed when its report is taken back, since that much is known", async () => {
+    const s = await shop();
+    await addSignIn(s.tenant);
+    const mac = await outpost(s.tenant);
+    const nam = await attempt(s, "nam");
+    const read = await queued(nam, { kind: "read", outpostId: mac.id });
+    expect(await mac.take()).toHaveLength(1);
+    await consent(s.tenant, false);
+    await refusal(await mac.report(read.stepId, { outcome: "failed", code: "page_unavailable" }), 403, "consent_required");
+    expect(await landed(s, nam.job.attemptId)).toEqual([expect.objectContaining({ type: "toolStarted" }),
+      { type: "toolUpdated", id: read.stepId, update: { status: "failed", output: "page_unavailable" } }]);
   });
 
   it("withholds a read that holds a sign-in's password, and keeps the text nowhere", async () => {

@@ -152,6 +152,7 @@ function taskOf(task: ShopTask) {
       costSatang: a.costSatang,
       tokens: a.tokens,
       model: a.model,
+      skippedAt: a.skippedAt,
     })),
     draft: task.draft && { member: task.draft.member, job: task.draft.job, text: task.draft.text, at: task.draft.at },
   };
@@ -250,11 +251,13 @@ function readAction(v: unknown): ShopAction | null {
 
 function readAttempt(v: unknown): ShopAttempt | null {
   if (!isObj(v)) return null;
-  const { id, executor, status, outcome, reason, claimedAt, finishedAt, deadline, leaseUntil, handedTo, costSatang, tokens, model } = v;
+  const { id, executor, status, outcome, reason, claimedAt, finishedAt, deadline, leaseUntil, handedTo, costSatang, tokens, model, skippedAt } = v;
   if (!isId(id) || !isStr(executor) || !isStr(status) || !isStr(outcome) || !isStr(reason) || !isStr(model)) return null;
   if (!numOrNull(claimedAt) || !numOrNull(finishedAt) || !numOrNull(deadline) || !numOrNull(leaseUntil)) return null;
   if (!(handedTo === null || isId(handedTo)) || !intOrNull(costSatang, 0, Number.MAX_SAFE_INTEGER) || !intOrNull(tokens, 0, Number.MAX_SAFE_INTEGER)) return null;
-  return { id, executor, status, outcome, reason, claimedAt, finishedAt, deadline, leaseUntil, handedTo, costSatang, tokens, model };
+  // A file kept before Skip (item 237o2) has no `skippedAt`, which is a run nobody skipped; anything else there is unreadable.
+  if (skippedAt !== undefined && !numOrNull(skippedAt)) return null;
+  return { id, executor, status, outcome, reason, claimedAt, finishedAt, deadline, leaseUntil, handedTo, costSatang, tokens, model, skippedAt: skippedAt ?? null };
 }
 
 function readDraft(v: unknown): ShopDraft | null | undefined {
