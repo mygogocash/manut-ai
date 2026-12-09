@@ -22,14 +22,11 @@ import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../.
 import { askDisplay } from "../../windows/askDisplay";
 import { questionParts } from "../../windows/questionParts";
 import { personAnswered } from "../../measures/dial";
+import { ALLOW_LABEL } from "./answerButtons";
 
-/** The words of a settled approval's line, by the choice that settled it. */
-export const ALLOW_LABEL: Record<ApprovalChoice, Key> = {
-  once: "card.allowedOnce",
-  session: "card.allowedSession",
-  always: "card.allowedAlways",
-  deny: "card.denied",
-};
+// The card's buttons and the words of its settled line are data a lane's own window draws too, which must not reach this module (item
+// 221c): they live in answerButtons.ts and are named here as before.
+export { ALLOW_LABEL, ANSWER_BUTTONS, buttonId, type CardButton } from "./answerButtons";
 
 /** The words of a line for an ask that stopped waiting with no answer from this app. */
 export const EXPIRED_LABEL: Record<AskExpiry, Key> = {
@@ -38,28 +35,6 @@ export const EXPIRED_LABEL: Record<AskExpiry, Key> = {
   cancelled: "card.notAnswered",
 };
 
-/** Buttons in display order; only those the request offers are shown. Deny comes first so the left-most, first-tabbed
- *  answer is the safe one, and no answer is ever the card's default: Enter on the card does nothing, and a number key
- *  answers only while the card has focus. The design canvas draws Allow once as the card's one black button and the
- *  others quiet (cards.css); that is the look only, the order and the keys are these. `key` is its number while the card
- *  has focus. A lane's own window offers the same buttons as the card (item 265, `cardButtons`). */
-export const ANSWER_BUTTONS: CardButton[] = [
-  { choice: "deny", label: "card.deny", key: "1" },
-  { choice: "once", label: "card.allowOnce", key: "2" },
-  { choice: "session", label: "card.allowSession", key: "3" },
-];
-
-/** One button of an ask's card. `keep` is Always allow in this project (a coding session's card, code/KitCardParts.tsx): it settles the
- *  ask as Allow once, and keeps the project's rule only once the runtime took that. */
-export interface CardButton {
-  readonly choice: ApprovalChoice;
-  readonly label: Key;
-  readonly key: string;
-  readonly keep?: true;
-}
-
-/** The name a button goes by outside the card: in its `data-choice`, and as the choice a lane's window answers with (item 265). */
-export const buttonId = (b: Pick<CardButton, "choice" | "keep">): string => (b.keep ? "always" : b.choice);
 
 /** Runs a respond action. The store marks a card answered only after the runtime said ok, so a card that is still
  *  open afterwards was not answered; then this returns the store's error text, or a plain fallback when the store

@@ -28,6 +28,9 @@ const RECEIPTS: usize = 512;
 /// The longest `by` the core keeps: a device id or `local:owner`, never a sentence.
 const BY_MAX: usize = 128;
 
+/// Who decided, for a press made on this Mac (the card, Home, a notification, a lane's own window): its owner.
+pub const LOCAL_OWNER: &str = "local:owner";
+
 /// One answer from a page (`core_answer`): which ask, which option, the revision the surface saw, and who decided.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Answer {

@@ -712,4 +712,18 @@ describe("the Anthropic provider", () => {
       .catch((caught: unknown) => caught);
     expect(error).toMatchObject({ code: "provider_error", status: 503, retryable: true, billed: false, upstreamStatus: 529 });
   });
+
+  it("a caller's disconnect while the open is in flight is billed, a network failure with the caller there is not (CodeRabbit on #934)", async () => {
+    const caller = new AbortController();
+    const hung = (_url: string | URL | Request, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")), { once: true });
+    });
+    const opening = anthropicProvider("fixture-anthropic-key", hung as typeof fetch).stream!(thai, caller.signal)
+      .catch((caught: unknown) => caught);
+    caller.abort();
+    expect(await opening).toMatchObject({ code: "provider_error", status: 503, retryable: true, billed: true });
+    const down = await anthropicProvider("fixture-anthropic-key", (() => Promise.reject(new TypeError("network down"))) as typeof fetch)
+      .stream!(thai, new AbortController().signal).catch((caught: unknown) => caught);
+    expect(down).toMatchObject({ status: 503, billed: false });
+  });
 });
