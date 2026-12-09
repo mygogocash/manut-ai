@@ -3150,7 +3150,7 @@ pub fn run() {
             // One set of simulators for the Code page's band and for a paired phone's acts, which the shell answers itself
             // (item 206i, remote_sim_acts.rs), so both see the same starts and stops.
             let sims = Arc::new(simulators::Simulators::real());
-            remote_sim_acts::install(sims.clone());
+            remote_sim_acts::install(sims.clone(), app.handle().clone());
             app.manage(sims);
             // Item 206k: a pairing cut off between its keychain write and its last word left its phone pending; that phone was
             // never told it paired, so it is cleared here, off the main thread. A sweep that fails leaves it pending (never
@@ -3770,6 +3770,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         simulators::simulators_erase,
         simulators::simulators_picture,
         simulators::simulators_input,
+        remote_sim_acts::views::remote_sim_holds,
         local_door::local_door_on,
         local_door::local_door_off,
         local_door::local_door_devices,

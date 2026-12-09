@@ -13,7 +13,7 @@ import { Button } from "@manut/ui-kit";
 import { type Key, t } from "../i18n";
 import { simTakesInput } from "@manut/machine-client";
 import { type Device, type Found, type Listing, type SimulatorShell, refusal, simulatorShell, typingRefusal } from "./shell";
-import { simulatorHolds } from "./holds";
+import { followAppShellHolds, simulatorHolds } from "./holds";
 import "./sims.css";
 
 const LIST_EVERY_MS = 5000;
@@ -45,6 +45,8 @@ function Band({ shell }: { shell: SimulatorShell }) {
   const [notes, setNotes] = useState<Readonly<Record<string, Key>>>({});
   // Draws again when a phone takes or lets go of control of one of these simulators.
   useSyncExternalStore((run) => simulatorHolds.subscribe(run), () => simulatorHolds.version, () => 0);
+  // The shell says which simulators a phone holds since item 206j, when it answers the phone's view itself.
+  useEffect(() => { followAppShellHolds(); }, []);
   const here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
 
