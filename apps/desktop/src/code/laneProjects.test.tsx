@@ -56,4 +56,12 @@ describe("the lanes' projects, read by more than one place", () => {
     expect(answers.length).toBe(2);
     expect(seen.terminal).toEqual({ projects: ["/code/p"], read: true });
   });
+
+  it("drops an answer that comes after its reader was unmounted, so a later reader does not start from it (CodeRabbit on #888)", async () => {
+    draw("panel");
+    draw();
+    await act(async () => answers[0]!(["/code/removed"]));
+    draw("later");
+    expect(seen.later).toEqual({ projects: [], read: false });
+  });
 });

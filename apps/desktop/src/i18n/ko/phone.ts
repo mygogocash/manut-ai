@@ -124,6 +124,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.pinned": "고정됨",
   "phone.seeAll": "모두 보기",
   "phone.chats": "대화",
+  "phone.chatsPartial": "이 Mac에서 Manut AI 창이 닫혀 있어 일부 대화만 여기에 표시됩니다. 창을 열면 나머지도 다시 표시됩니다.",
   "phone.pinChat": "고정",
   "phone.unpinChat": "고정 해제",
   "phone.chatActions": "{title} 작업",

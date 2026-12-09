@@ -124,6 +124,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.pinned": "ピン留め",
   "phone.seeAll": "すべて見る",
   "phone.chats": "チャット",
+  "phone.chatsPartial": "この Mac で Manut AI のウィンドウが閉じているため、ここには一部のチャットだけが表示されます。ウィンドウを開くと残りも表示されます。",
   "phone.pinChat": "ピン留め",
   "phone.unpinChat": "ピン留めを外す",
   "phone.chatActions": "{title} の操作",

@@ -85,13 +85,19 @@ pub trait Reply: Send + Sync {
     fn send(&self, message: &[u8]) -> bool;
     /// Whether that session is still the one open on the stream.
     fn alive(&self) -> bool;
+    /// Whether a page is attached to the road now (item 222b). While one is, the page answers a phone's chat requests, so
+    /// the shell's own answers to them (`remote_chat_acts.rs`, `remote_live.rs`) stand down. A road that cannot tell says
+    /// yes, so the shell never answers beside a page it could not see.
+    fn page_attached(&self) -> bool;
 }
 
 /// This Mac's simulators, as the acts reach them. The real one is the app's `simulators::Simulators`; a test's records
 /// what it was asked.
 pub trait Tools: Send + Sync {
     fn list(&self) -> Result<Value, String>;
-    fn power(&self, id: &str, action: Action) -> Result<(), String>;
+    /// Starts or shuts down the device. `still` is called once the device has been looked up and any wait is over, right
+    /// before the command or process action that changes its power, and its refusal begins nothing.
+    fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String>;
     /// The device's screen now: a PNG's bytes, its width and its height (item 206j).
     fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String>;
     /// A tap or typing on the device (item 206j).
@@ -103,10 +109,10 @@ impl Tools for crate::simulators::Simulators {
         serde_json::to_value(crate::simulators::Simulators::list(self)).map_err(|_| "not_taken".to_string())
     }
 
-    fn power(&self, id: &str, action: Action) -> Result<(), String> {
+    fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         match action {
-            Action::Boot => self.start(id),
-            Action::Shutdown => self.stop(id),
+            Action::Boot => self.start_if(id, still),
+            Action::Shutdown => self.stop_if(id, still),
         }
     }
 
@@ -248,8 +254,11 @@ pub struct Acts {
 /// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::VIEW_PREFIX`). Anything else, a
 /// preview's view included, goes to the page as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
-    // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here.
-    if !message.windows(4).any(|w| w == b"sim_") && !message.windows(5).any(|w| w == b"view_") {
+    // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here. A message holding any JSON
+    // escape of the form backslash-u is parsed whatever it seems to name, since the escape can spell either name, and a
+    // name that reached the page that way would skip the shell's checks and limits (CodeRabbit on #908).
+    let escaped = message.windows(2).any(|w| w == [b'\\', b'u']);
+    if !escaped && !message.windows(4).any(|w| w == b"sim_") && !message.windows(5).any(|w| w == b"view_") {
         return None;
     }
     let value: Value = serde_json::from_slice(message).ok()?;
@@ -288,7 +297,13 @@ pub fn answer_option(simulator: &str, action: Action) -> String {
 
 /// `answerOption(request)` for a request's JSON text as the phone's `JSON.stringify` writes it.
 pub(crate) fn option_of(request: &str) -> String {
-    let json = serde_json::to_string(&("text", request)).unwrap_or_default();
+    option_of_json(&serde_json::to_string(&("text", request)).unwrap_or_default())
+}
+
+/// `answerOption`'s id of an answer already written as its JSON (`["text", ...]` or `["answers", ...]`), as decision.ts
+/// hashes it: the label, a zero byte and the JSON's UTF-8. A question's answers from a phone (item 222b,
+/// `remote_chat_acts.rs`) are written so, an interview's as `["answers", [[id, text or null], ...]]`.
+pub(crate) fn option_of_json(json: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(ANSWER_LABEL);
     hash.update([0u8]);
@@ -307,7 +322,7 @@ fn bytes(value: &Value) -> Vec<u8> {
 }
 
 /// The challenge id a passkey answer names, when it names one a refusal can spend.
-fn challenge_id(passkey: Option<&Value>) -> Option<String> {
+pub(crate) fn challenge_id(passkey: Option<&Value>) -> Option<String> {
     let id = passkey?.get("challengeId")?.as_str()?;
     (!id.is_empty() && id.len() <= CHALLENGE_ID_MAX).then(|| id.to_owned())
 }
@@ -316,6 +331,12 @@ fn challenge_id(passkey: Option<&Value>) -> Option<String> {
 /// the request, revision and option this shell bound, never ones the phone says. `malformed` for a field missing, not a
 /// string, or past its limit.
 fn read_answer(passkey: &Value, request_id: &str, option_id: &str) -> Result<Answer, &'static str> {
+    read_answer_at(passkey, request_id, 1, option_id)
+}
+
+/// [`read_answer`] at `revision`: an ask's answer from a phone (item 222b, `remote_chat_acts.rs`) binds the ask's generation
+/// there, which this shell chose, never one the phone says.
+pub(crate) fn read_answer_at(passkey: &Value, request_id: &str, revision: u32, option_id: &str) -> Result<Answer, &'static str> {
     let body = passkey.as_object().ok_or("malformed")?;
     let field = |name: &str| -> Result<String, &'static str> {
         let text = body.get(name).and_then(Value::as_str).ok_or("malformed")?;
@@ -328,7 +349,7 @@ fn read_answer(passkey: &Value, request_id: &str, option_id: &str) -> Result<Ans
     Ok(Answer {
         challenge_id: challenge,
         request_id: request_id.to_owned(),
-        revision: 1,
+        revision,
         option_id: option_id.to_owned(),
         credential_id: field("credentialId")?,
         client_data_json: field("clientDataJSON")?,
@@ -424,8 +445,12 @@ impl Acts {
         };
         let power = !matches!(act, Act::List);
         let name = if power { SIM_POWER } else { SIM_LIST };
+        // A listing accepted while one of this channel's is on its way is bound to that one here, under the state's lock,
+        // and not when its thread happens to run, by which time that one may have ended and a fresh lookup would begin
+        // (CodeRabbit on #908). One accepted after it ended still looks afresh.
+        let joined = if power { None } else { self.state.lock_or_recover().channels.get(&key).and_then(|c| c.listing.clone()) };
         let acts = self.clone();
-        self.run(key, id, name, power, reply, refuse_now, move |key, reply| acts.answer(key, id, &act, reply.as_ref()))
+        self.run(key, id, name, power, reply, refuse_now, move |key, reply| acts.answer(key, id, &act, reply.as_ref(), joined))
     }
 
     /// Takes a place for one request read whole and answers it on a thread of its own: refused `busy` at once past
@@ -473,9 +498,9 @@ impl Acts {
     }
 
     /// The answer to one request, and a refused passkey answer's challenge spent (serve.ts `#spendUnchecked`).
-    fn answer(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply) -> Value {
+    fn answer(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply, joined: Option<Arc<Listing>>) -> Value {
         let name = if matches!(act, Act::List) { SIM_LIST } else { SIM_POWER };
-        match self.decide(key, id, act, reply) {
+        match self.decide(key, id, act, reply, joined) {
             Ok(answer) => answer,
             Err(reason) => {
                 if let Act::Power { passkey, .. } = act {
@@ -511,12 +536,12 @@ impl Acts {
         Ok((gate.epoch(), passkey))
     }
 
-    fn decide(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply) -> Result<Value, &'static str> {
+    fn decide(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply, joined: Option<Arc<Listing>>) -> Result<Value, &'static str> {
         let tools = self.env.tools().ok_or("not_offered")?;
         match act {
             Act::List => {
                 self.may(key, SIM_LIST, reply)?;
-                let listing = self.listing(key, tools.as_ref())?;
+                let listing = self.listing(key, tools.as_ref(), joined)?;
                 self.may(key, SIM_LIST, reply)?;
                 Ok(json!({"t": "simulators", "id": id, "simulators": listing}))
             }
@@ -531,7 +556,7 @@ impl Acts {
                 if self.in_grace(key, needs) {
                     return self.power(key, id, simulator, *action, epoch, tools.as_ref(), reply);
                 }
-                self.challenge(key, id, request_id, option_id)
+                self.challenge(key, id, SIM_POWER, request_id, option_id, reply)
             }
         }
     }
@@ -553,12 +578,23 @@ impl Acts {
     }
 
     /// A challenge from the gate, bound to this channel and `option_id`.
-    fn challenge(&self, key: &Key, id: u64, request_id: String, option_id: String) -> Result<Value, &'static str> {
+    /// The switch, the session and the phone's grant are read again after the nonce is made, the grant under the same gate
+    /// lock that issues the challenge (CodeRabbit on #908): `Gate::issue` checks only that the phone is kept, so a phone
+    /// narrowed to Answer since `may` would otherwise be handed a passkey prompt whose answer is refused anyway.
+    fn challenge(&self, key: &Key, id: u64, name: &str, request_id: String, option_id: String, reply: &dyn Reply) -> Result<Value, &'static str> {
         let nonce = self.env.nonce().ok_or("busy")?;
+        if !self.env.switch_on() {
+            return Err("not_offered");
+        }
+        if !reply.alive() {
+            return Err("unknown_device");
+        }
         let binding = Binding { device_id: key.device.clone(), request_id: request_id.clone(), revision: 1, option_id: option_id.clone() };
         let issued = {
             let mut gate = self.env.gate().lock_or_recover();
-            gate.get_or_insert_with(Gate::new).issue(binding, nonce, Instant::now(), self.env.wall_ms())
+            let gate = gate.get_or_insert_with(Gate::new);
+            gate.admit(&key.device, name, Form::Full)?;
+            gate.issue(binding, nonce, Instant::now(), self.env.wall_ms())
         }
         .map_err(|why| if why == "busy" || why == "unknown_device" { why } else { "not_taken" })?;
         Ok(json!({"t": "challenge", "id": id, "binding": request_id, "revision": 1, "option": option_id, "nonce": issued.id, "expiresAt": issued.expires_at}))
@@ -571,7 +607,20 @@ impl Acts {
     #[allow(clippy::too_many_arguments)]
     fn power(&self, key: &Key, id: u64, simulator: &str, action: Action, epoch: u64, tools: &dyn Tools, reply: &dyn Reply) -> Result<Value, &'static str> {
         self.may(key, SIM_POWER, reply)?;
-        let done = tools.power(simulator, action);
+        // Checked again inside the simulators module, after its own listing and any wait for an Android device's console,
+        // right before the act (CodeRabbit on #908): a phone narrowed during `simctl list` begins nothing. Its refusal is
+        // kept here so the phone hears it, and not the module's word.
+        let refused: std::cell::Cell<Option<&'static str>> = std::cell::Cell::new(None);
+        let still = || {
+            self.may(key, SIM_POWER, reply).map(|_| ()).map_err(|why| {
+                refused.set(Some(why));
+                why.to_string()
+            })
+        };
+        let done = tools.power(simulator, action, &still);
+        if let Some(why) = refused.get() {
+            return Err(why);
+        }
         // Whatever its answer, a listing of this channel that looked while it ran may have seen the device before it.
         if let Some(listing) = self.state.lock_or_recover().channels.get(key).and_then(|c| c.listing.clone()) {
             listing.acted.lock_or_recover().insert(simulator.to_owned());
@@ -588,11 +637,11 @@ impl Acts {
     /// The simulators as this channel's listing finds them: one at a time for each channel, a listing asked while one is on
     /// its way given that one's answer (it never waits for the next, which could outlast the phone's 90 seconds), with each
     /// device an act of this channel ended on meanwhile said busy, and at most `LISTING_DEVICES_MAX` devices.
-    fn listing(&self, key: &Key, tools: &dyn Tools) -> Result<Value, &'static str> {
+    fn listing(&self, key: &Key, tools: &dyn Tools, joined: Option<Arc<Listing>>) -> Result<Value, &'static str> {
         let (shared, mine) = {
             let mut state = self.state.lock_or_recover();
             let channel = state.channels.entry(key.clone()).or_default();
-            match &channel.listing {
+            match joined.as_ref().or(channel.listing.as_ref()) {
                 Some(shared) => (shared.clone(), false),
                 None => {
                     let shared = Arc::new(Listing { answer: Mutex::new(None), ready: Condvar::new(), acted: Mutex::new(HashSet::new()) });

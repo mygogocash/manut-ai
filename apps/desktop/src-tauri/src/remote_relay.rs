@@ -973,6 +973,11 @@ impl Reply for RelayReply {
     fn alive(&self) -> bool {
         self.link.upgrade().is_some_and(|link| link.lock_or_recover().streams.session_of(self.stream) == Some(self.session))
     }
+
+    fn page_attached(&self) -> bool {
+        // A link that is gone carries nothing either way; it says yes, so nothing is answered beside a page it cannot see.
+        self.link.upgrade().is_none_or(|link| link.lock_or_recover().streams.page_attached())
+    }
 }
 
 /// The first of `addrs` that takes a connection, tried in order within `total` between them: a name that resolves to an

@@ -148,11 +148,11 @@ async function screens(rt: HttpRuntime, events: BridgeEvent[]) {
   for (const row of threads) notes[row.thread] = (await req("thread.open", { bot: "buddy", thread: row.thread })).messages.map((m: { text: string; ts: number }) => [m.text, m.ts]);
   const { jobs } = await req("jobs.list");
   const pages: Record<string, unknown> = {};
-  // Who a job's question goes to and whether it can be done again (item 238g) say what the page offers, not what the read showed,
-  // so they are left out here; redo.test.ts holds them. The export also predates a job's `draft` (item 325: the words a draft
-  // canvas shows), so it is read without it too; owned.test.ts holds that field.
+  // Who a job's question goes to, whether it can be done again (item 238g) and what it offers next (item 237o2) say what the page
+  // offers, not what the read showed, so they are left out here; redo.test.ts and next.test.ts hold them. The export also predates a
+  // job's `draft` (item 325: the words a draft canvas shows), so it is read without it too; owned.test.ts holds that field.
   for (const job of jobs) {
-    const { askTo: _askTo, redo: _redo, draft: _draft, ...page } = await req("jobs.get", { job: job.id });
+    const { askTo: _askTo, redo: _redo, draft: _draft, next: _next, ...page } = await req("jobs.get", { job: job.id });
     pages[job.id] = page;
   }
   // History lists a task that is also a job once, as the job (HistoryPage.tsx `threadsNotJobs`); its chips are the kinds

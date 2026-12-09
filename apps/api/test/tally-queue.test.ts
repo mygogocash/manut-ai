@@ -34,6 +34,20 @@ describe("the queue of tally reports", () => {
     expect(kv.keys().filter((k) => k.startsWith("tally:"))).toEqual([]);
   });
 
+  it("lets a second drain leave while the first is waiting on a send, so no report is sent twice", async () => {
+    const kv = memoryKv();
+    for (const id of ["a1", "a2"]) enqueueTally(kv, report(id));
+    const sent: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const first = drainTallies(kv, async (r) => (sent.push(r.requestId), r.requestId === "a1" ? (await gate, "done") : "done"));
+    await drainTallies(kv, async (r) => (sent.push(`second:${r.requestId}`), "done"));
+    release();
+    await first;
+    expect(sent).toEqual(["a1", "a2"]);
+    expect(kv.keys().filter((k) => k.startsWith("tally:"))).toEqual([]);
+  });
+
   it("treats a thrown send as not delivered", async () => {
     const kv = memoryKv();
     enqueueTally(kv, report("a1"));

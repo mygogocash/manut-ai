@@ -124,6 +124,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.pinned": "已固定",
   "phone.seeAll": "查看全部",
   "phone.chats": "对话",
+  "phone.chatsPartial": "这台 Mac 上的 Manut AI 主界面已关闭，所以这里只显示部分对话。打开主界面后，其余对话会重新显示。",
   "phone.pinChat": "固定",
   "phone.unpinChat": "取消固定",
   "phone.chatActions": "{title} 的操作",

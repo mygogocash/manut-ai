@@ -90,6 +90,8 @@ mod remote_passkey;
 mod remote_pairing;
 mod remote_sim_acts;
 mod remote_reads;
+mod remote_chat_acts;
+mod remote_live;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -2627,20 +2629,40 @@ fn core_outbox_settle(webview: tauri::Webview, shell: State<'_, Shell>, id: Stri
 /// for `core_subscribe`. A page that remembers another run's `started` reads its sessions with `journal_read` rather than
 /// subscribing after an old cursor.
 #[tauri::command]
-fn core_hello(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<session_core::journal::Hello, String> {
-    main_only(&webview)?;
+fn core_hello(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>) -> Result<session_core::journal::Hello, String> {
+    journal_reader(webview.label(), &windows)?;
     Ok(shell.journal.hello(webview.label()))
 }
 
-/// Window main subscribes to the journal after cursor `after` of run `started`: what this run kept after it comes first on
+/// Who may read the journal (item 221b): main, every session (`None`); the registered second window, only the one session its lane
+/// is, under the display generation it shows it in; anyone else, nothing.
+fn journal_reader(label: &str, windows: &windows::Windows) -> Result<Option<(String, u64)>, String> {
+    if label == MAIN {
+        return Ok(None);
+    }
+    windows.shown_lane(label).map(Some).ok_or_else(|| "only the main window, or a window showing a lane, reads the journal".into())
+}
+
+/// A window subscribes to the journal after cursor `after` of run `started`: what this run kept after it comes first on
 /// `on_event`, marked `replay`, then every entry as it is kept, until the page starts loading another (`chat_pages`). `page` is
-/// the token from `core_hello`: a request of a page the window has left is refused, however long it waited to run.
+/// the token from `core_hello`: a request of a page the window has left is refused, however long it waited to run. Main hears every
+/// session; the second window hears only the lane it shows (item 221b), and nothing more once the registry says it shows another
+/// or none, which is read again before every entry is sent.
 #[tauri::command]
-async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, page: u64, after: u64, started: Option<String>, on_event: Channel<session_core::journal::Delivered>) -> Result<session_core::journal::Subscribed, String> {
-    main_only(&webview)?;
+async fn core_subscribe(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, page: u64, after: u64, started: Option<String>, on_event: Channel<session_core::journal::Delivered>) -> Result<session_core::journal::Subscribed, String> {
+    let shown = journal_reader(webview.label(), &windows)?;
     let journal = shell.journal.clone();
     let label = webview.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || journal.subscribe(&label, page, after, started.as_deref(), move |d| {
+    let scope = shown.map(|(session, generation)| {
+        let app = webview.app_handle().clone();
+        let who = label.clone();
+        let wanted = (session.clone(), generation);
+        session_core::journal::Scope {
+            session,
+            shows: Box::new(move || app.try_state::<windows::Windows>().is_some_and(|w| w.shown_lane(&who).as_ref() == Some(&wanted))),
+        }
+    });
+    tauri::async_runtime::spawn_blocking(move || journal.subscribe_scoped(&label, page, after, started.as_deref(), scope, move |d| {
         let _ = on_event.send(d.clone());
     }))
     .await
@@ -2685,8 +2707,7 @@ async fn core_sessions_save(webview: tauri::Webview, shell: State<'_, Shell>, at
     tauri::async_runtime::spawn_blocking(move || table.save(at, list)).await.map_err(|e| e.to_string())?
 }
 
-/// The journal's commands answer main's page only: the second window shows sessions main owns, and reads them through main
-/// until row 221 lets it read the core for the sessions it shows.
+/// The journal's commands, but for `core_hello` and `core_subscribe` (item 221b, `journal_reader`), answer main's page only.
 /// Item 355: a mode of `agent` that skips every ask (`agent_chat::skips_every_ask`) is taken only from the main window, whose own
 /// approval menu confirms it once per lane. Any other webview (the second window, the outpost, the preview, a forged label) is
 /// refused with the reason. An empty `agent` checks the mode as either lane agent's (`chat_input`, which names no agent).
@@ -3397,11 +3418,13 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 }
                 // Item 206d: the relay's socket and its phones' sessions outlive the page, and queue for the next one.
                 remote_relay::detach_page();
-                // Item 206h: the page that showed the code is going, so the pairing ends with it.
-                remote_pairing::end_now();
-                // Item 206g: so do the doors' streams, the tailnet's and the local network's. The page is counted first, so a
-                // door command the old page sent that is still waiting on Tailscale or a road change attaches nothing.
+                // Item 206g: the doors' streams go with the page, the tailnet's and the local network's. The page is counted
+                // first, so a door command the old page sent that is still waiting on Tailscale or a road change attaches
+                // nothing, and a pairing the old page asked for that is still reading the keychain does not open.
                 remote_door_link::page_loading();
+                // Item 206h: the page that showed the code is going, so the pairing ends with it. After the count, so a
+                // pairing either opened before this reads it, and is ended, or sees the new count, and never opens.
+                remote_pairing::end_now();
                 remote_door::detach_page();
                 local_door::detach_page();
             }
@@ -4092,6 +4115,10 @@ mod tests {
         let mut bridge = super::windows::BRIDGE_COMMANDS.to_vec();
         bridge.sort();
         assert_eq!(bridge, reaches);
+        // and since item 221b the core's two reads, which `core_subscribe` narrows to the lane the window shows; nothing that writes
+        assert_eq!(super::windows::CORE_READ_COMMANDS, ["core_hello", "core_subscribe"]);
+        reaches.extend(["core_hello", "core_subscribe"]);
+        reaches.sort();
         let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
         // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants
         let plugins = [
@@ -4479,13 +4506,15 @@ mod tests {
                     url: "tauri://localhost".parse().unwrap(), body: InvokeBody::Json(serde_json::json!({"label":"main", "owner":true})),
                     headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
                 });
-                let expected = label == "main" || (label == "secondary" && super::windows::BRIDGE_COMMANDS.contains(&name));
+                // the bridge, and since item 221b the core's two reads, which the command narrows to the lane the window shows
+                let secondary_may = super::windows::BRIDGE_COMMANDS.contains(&name) || super::windows::CORE_READ_COMMANDS.contains(&name);
+                let expected = label == "main" || (label == "secondary" && secondary_may);
                 assert_eq!(response.is_ok(), expected, "{label}: {name}");
             }
         }
-        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len();
+        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len() + super::windows::CORE_READ_COMMANDS.len();
         assert_eq!(ran.lock().unwrap().len(), expected);
-        for name in super::windows::BRIDGE_COMMANDS { assert!(names.iter().any(|n| n == name), "unwired bridge command {name}"); }
+        for name in super::windows::BRIDGE_COMMANDS.iter().chain(super::windows::CORE_READ_COMMANDS) { assert!(names.iter().any(|n| n == name), "unwired command {name}"); }
     }
 
     #[test]
