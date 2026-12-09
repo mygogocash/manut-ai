@@ -1020,7 +1020,14 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     moved. An ask that left is sent closed with nothing offered. A channel is let go when its stream closes, the switch
     goes off, its phone is removed or narrowed past reading, or a page attaches to its road. Limits: 64 channels (the
     oldest let go), 64 changes a chat a tick and none past 1 MiB (one not sent leaves a gap, and the phone takes the
-    whole chat). Only the chat in front is pushed; the other rows move when the phone next reads its list.
+    whole chat). Since item 222c (`remote_rows.rs`, `docs/decisions/222c-phone-list-live.md`) every other row of the
+    list moves live too: a channel that was answered a list is sent, every second, a `state` event (the page's shape:
+    title masked, state, no step) for each listed row whose title or state moved since it was sent the row, under a
+    journal of the channel's own. Its own chat in front is left to the projection. Only the newest 200 rows that have
+    said anything are looked at, and a chat new to the list waits for the next list read. Limits: 64 channels listing
+    (the oldest let go) and 64 row changes a channel a tick (one not sent takes its number and is carried by the next
+    list read, at most 5 seconds later). Stopping is as for the chat in front, read at the tick's start and before each
+    send.
   - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
     when the request is taken and again after the journal read, right before the answer (`not_offered`,
     `unknown_device`; a closed session is sent nothing). An unknown chat is `no_chat`, and a journal that could not be

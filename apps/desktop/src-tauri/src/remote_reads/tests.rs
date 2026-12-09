@@ -56,6 +56,8 @@ pub(crate) struct FakeCore {
     pub newest: Mutex<HashMap<String, u64>>,
     /// Run inside each journal read, so a test can change the world while a read is under way.
     pub on_read: Mutex<Option<OnRead>>,
+    /// Run once, after the next read of the chats' list, so a test can change the world between a tick's rows and its sends.
+    pub on_chats: Mutex<Option<OnRead>>,
     /// Each journal read waits here when armed, and says it began.
     pub hold: Mutex<Option<(mpsc::Sender<()>, Arc<Mutex<mpsc::Receiver<()>>>)>>,
     /// The core's real asks: a chat with an id is answered through them, under approval-core's rules.
@@ -83,12 +85,18 @@ impl Core for FakeCore {
     }
     fn chats(&self) -> Vec<CoreChat> {
         // A chat with an id holds the asks the real core holds open for it.
-        self.chats.lock().unwrap().iter().cloned().map(|mut c| {
+        let chats = self.chats.lock().unwrap().iter().cloned().map(|mut c| {
             if c.id != 0 {
                 c.open_asks = self.asks.open_asks(c.id);
             }
             c
-        }).collect()
+        }).collect();
+        // Taken before it runs, so a hook that reads the chats again does not wait on itself.
+        let hook = self.on_chats.lock().unwrap().take();
+        if let Some(f) = hook {
+            f();
+        }
+        chats
     }
     fn newest_at(&self, session: &str) -> Option<u64> {
         self.newest.lock().unwrap().get(session).copied()
