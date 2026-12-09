@@ -97,7 +97,7 @@ import { chatLinkHandlers } from "./chatLinks";
 import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
-import { MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
+import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import { proposeThroughAllowance } from "./routineWords";
 import type { ApiSession, SignInState } from "./session";
 import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
@@ -193,7 +193,7 @@ const ownerOnly = (shop: ShopRow) => new OpError("owner_only", t("rt.ownerOnly",
  *  (MAX_NOTE_LENGTH); the API checks it again. */
 const MAX_NOTE = 500;
 /** The most unanswered `jobs.next` presses the host remembers (`nextSent`). A press is pressed again within moments of a lost answer,
- *  and a person presses a handful at most, so the oldest dropped past this is long settled. */
+ *  and one is kept per job, of the newest `LISTED_TASKS` a shop lists, so this is a backstop that a read this size cannot reach. */
 const NEXT_SENT_MAX = 100;
 const PASS_ON_PATH = (requestId: string) => `/v1/approvals/${encodeURIComponent(requestId)}/pass-on`;
 /** The team's routines: `POST` makes one (`GET` lists them, with the shop's read), and `/remove` takes one away. */
@@ -207,11 +207,17 @@ const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
 /** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
 const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
-/** Run it again (item 237t): the owner's route, with exactly `{ routineId, press }`. */
+/** Run it again (item 237t): the owner's route, with exactly `{ routineId, press, pressedAt }`. */
 const RUN_ROUTINE_PATH = "/v1/routines/run";
 /** What the API's refusals of Run it again say: still running, or the hold that kept it from starting. */
 const runWords = (code: string): string | null => {
   if (code === "running") return t("routines.run.running");
+  // The press's own refusals (crpress): taken already, too old, dated ahead of the API's clock, or one too many this hour. Each is
+  // said plainly and none is sent again by itself: the page drops the press, and only the person's next press is sent.
+  if (code === "already_pressed") return t("routines.run.alreadyPressed");
+  if (code === "press_expired") return t("routines.run.expired");
+  if (code === "press_clock") return t("routines.run.clock");
+  if (code === "too_many_presses") return t("routines.run.tooMany");
   const why = runReasonWords(code);
   return why === null ? null : t("routines.run.refused", { why });
 };
@@ -361,7 +367,7 @@ export class HttpHost {
   private offSession: (() => void) | null = null;
   /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
   private redoing = new Set<string>();
-  /** Each `jobs.next` press this host sent and has no answer for, by shop and press id, with exactly what it sent (item 237o2). A press the
+  /** Each `jobs.next` press this host sent and has no answer for, by shop and job, with exactly what it sent (item 237o2). A press the
    *  screen sends again after a lost answer goes again as it first went, so the API answers what it did with it (`already`), even though
    *  the job has moved since; a press answered or refused is forgotten. At most `NEXT_SENT_MAX`, the oldest dropped first. */
   private nextSent = new Map<string, NextBody>();
@@ -1428,7 +1434,9 @@ export class HttpHost {
     // A kept read is not the live shop: a run must not start from a job only a kept read shows.
     if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
     const { shop, snapshot } = this.ownedTeam(this.snapshot?.viewing);
-    const key = `${shop.id}\u0000${typeof p.id === "string" ? p.id : ""}`;
+    // Kept by the job, not by the press id: a screen closed and opened again makes a new id, and the press the first one sent
+    // (which may have started a run) must still be the one that goes, so the API answers it with `already`.
+    const key = `${shop.id}\u0000${typeof p.job === "string" ? p.job : ""}`;
     let body = this.nextSent.get(key);
     if (!body) {
       const made = nextBody(snapshot, p);
@@ -1441,8 +1449,10 @@ export class HttpHost {
     try {
       json = await this.change(shop, JOBS_NEXT_PATH, body, nextWords);
     } catch (e) {
-      // No answer came: the press may have started. It is kept, and the screen says it could not confirm.
-      if (e instanceof OpError && e.code === "unavailable") throw new OpError("unknown", t("job.next.unknown"));
+      // No answer came: the press may have started. It is kept, and the screen says it could not confirm. A dropped connection
+      // or a timeout after the request went out reads `offline` too (the shell's exit codes, api_link.rs), so it is no refusal.
+      // The kept read was refused before anything was sent, above.
+      if (e instanceof OpError && (e.code === "unavailable" || e.code === "offline")) throw new OpError("unknown", t("job.next.unknown"));
       this.nextSent.delete(key);
       throw e;
     }
@@ -1594,8 +1604,9 @@ export class HttpHost {
     return teamRoutineRow(routine);
   }
 
-  /** Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press }`, for a routine the read lists for `shop`.
-   *  The press is the idempotency key, so sending it again after a lost answer is the same run. The answer is the run as it ended,
+  /** Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press, pressedAt }`, for a routine the read lists for
+   *  `shop`. The press is the idempotency key and `pressedAt` its time, both sent unchanged again after a lost answer, so that is the
+   *  same run; a press older than the API's hour is refused `press_expired` (docs/decisions/crpress-press-expiry.md). The answer is the run as it ended,
    *  put on the routine in the kept read so the list shows it at once; anything else is refused in words, a hold by its reason. */
   private async runRoutineNow(p: OpMap["routine.run"]["params"]): Promise<{ run: RoutineLastRun }> {
     this.noTeam(p.shop);
@@ -1605,8 +1616,8 @@ export class HttpHost {
       throw new OpError("not_yet", t("rt.notRoutine"));
     }
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
-    if (typeof p.press !== "string" || !RUN_PRESS.test(p.press)) throw new OpError("bad_request", t("rt.change.refused"));
-    const json = (await this.change(shop, RUN_ROUTINE_PATH, { routineId, press: p.press }, runWords)) as { run?: unknown } | null;
+    if (typeof p.press !== "string" || !RUN_PRESS.test(p.press) || !isPressTime(p.pressedAt)) throw new OpError("bad_request", t("rt.change.refused"));
+    const json = (await this.change(shop, RUN_ROUTINE_PATH, { routineId, press: p.press, pressedAt: p.pressedAt }, runWords)) as { run?: unknown } | null;
     const run = decodeRun(json?.run);
     // An answer that is no run is never shown as one: the read that follows says what the API holds.
     if (run === null || run === "unknown") throw new OpError("unavailable", t("rt.change.unreadable"));

@@ -223,13 +223,18 @@ export interface RoutineOps {
    *  was lost (the call may have been made), and `needs_model` only from an API with no model to ask. */
   "routine.propose": { params: { shop: string | null; words: string; request: string }; result: { proposal: RoutineProposal } };
   /** Runs one routine now, for the owner (item 237t): Run it again. `press` is the id of the one press, so the same press sent twice
-   *  is one run. Refused `running` while its run is still running, and with the hold's reason (`routine_paused`, `team_paused`, ...)
-   *  when it would not start. Whatever the run drafts that replies, sends, posts, pays or deletes asks the owner as any run's does. */
-  "routine.run": { params: { shop: string | null; routine: string; press: string }; result: { run: RoutineLastRun } };
+   *  is one run, and `pressedAt` the time it was made (epoch milliseconds), sent unchanged with every retry of that press: the API binds
+   *  it to the id and refuses `press_expired` a press older than an hour (docs/decisions/crpress-press-expiry.md). Refused `running`
+   *  while its run is still running, and with the hold's reason (`routine_paused`, `team_paused`, ...) when it would not start.
+   *  Whatever the run drafts that replies, sends, posts, pays or deletes asks the owner as any run's does. */
+  "routine.run": { params: { shop: string | null; routine: string; press: string; pressedAt: number }; result: { run: RoutineLastRun } };
 }
 
 /** The id of one press of Run it again (`PRESS_ID` in apps/api/src/routine-store.ts). */
 export const RUN_PRESS = /^[a-zA-Z0-9._-]{1,64}$/;
+
+/** Whether `value` is a press's time as the API takes it: whole epoch milliseconds above zero. */
+export const isPressTime = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 
 /** The reasons a run gives, or a refusal of Run it again gives, that have words of their own: the codes `RoutineRun.reason` lists in
  *  apps/api/src/routine-store.ts and the switches' (`routines_off`, `cloud_off`). */

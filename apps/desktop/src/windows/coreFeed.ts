@@ -4,9 +4,12 @@
 // main's projection uses (`laneWords.ts`, `askRows.ts`). So while main's page reloads, and main's snapshot is not answering, the window
 // still shows the conversation as it goes on, and an ask in it can be answered.
 //
-// An answer is the one thing it does, and only through the core's one answer path (`core_lane_answer`, which goes where main's
-// `core_answer` goes): bound to the session and the display the window was shown the lane under, and to the ask's generation as this
-// fold drew it, so a press on an ask the agent replaced, or one already settled elsewhere, is refused there and said here. The fold runs
+// It does three things, each only through the core's one path for it and bound to the session and the display the window was shown the
+// lane under: it answers an ask (`core_lane_answer`, which goes where main's `core_answer` goes), bound to the ask's generation as this fold
+// drew it, so a press on an ask the agent replaced, or one already settled elsewhere, is refused there and said here; and since item 221d it
+// sends a message and stops a turn (`core_lane_send`, `core_lane_stop`, which go where main's `chat_input` goes). A send names a command id
+// the core records before it sends, and a lost answer is said as unconfirmed and never sent again by itself. An ask the core decided, from
+// any surface, reads settled once the core's `ask.decided` line comes. The fold runs
 // no dial, watcher, title or notification, so an entry heard twice, or a turn's end replayed in a catch-up, changes no more than what is
 // drawn (rule 3).
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -18,6 +21,7 @@ import { approvalWords, askRow, clarifyWords, questionRow, type AskStamper } fro
 import { clip, wellFormed, wordRow } from "./laneWords";
 import { byteLength, LIMITS, type ViewItem } from "./protocol";
 import { questionAnswer } from "./questionParts";
+import { t } from "../i18n";
 
 /** The most entries the window keeps of its session: the core sends at most this many in one catch-up (`WINDOW_CATCH_UP` in
  *  `session_core/journal.rs`), and past it, live, the oldest goes and the view says it shows only the latest part. */
@@ -35,6 +39,17 @@ export type CoreReceipt =
   | { readonly status: "accepted" }
   | { readonly status: "refused"; readonly code: string; readonly decided_by?: string; readonly option?: string }
   | { readonly status: "undelivered"; readonly why: string };
+
+/** What the core answered a window's send or stop with (`session_core/lane_commands.rs`, `LaneReceipt`). */
+export type LaneReceipt = { readonly status: "sent" } | { readonly status: "stopped" } | { readonly status: "refused"; readonly code: string };
+
+/** What became of a send through the core, as the window says it: `sent`; `busy` (a turn runs, and nothing was sent); `not_sent` (refused,
+ *  nothing sent); `unconfirmed` (it went and no answer came back, so it may have been sent, and it is never sent again by itself); and
+ *  `unavailable` (the window could not ask: the feed has ended, or it has no display to name). */
+export type CoreSendOutcome = "sent" | "busy" | "not_sent" | "unconfirmed" | "unavailable";
+/** What became of a Stop through the core: `stopped`; `nothing_to_stop` (no turn ran, and nothing was done); `not_stopped` (refused);
+ *  `unconfirmed`; `unavailable`. */
+export type CoreStopOutcome = "stopped" | "nothing_to_stop" | "not_stopped" | "unconfirmed" | "unavailable";
 
 /** One press as the core reads it (`agent_asks::Answer`). Who decided is the shell's to say, not the page's. */
 export interface CoreAnswer {
@@ -54,6 +69,9 @@ export interface CoreReader {
   subscribe(page: number, after: number, started: string, onEvent: (d: Delivered) => void): Promise<Subscribed>;
   read(session: string, before: number | undefined): Promise<Read>;
   answer(session: string, display: number, command: CoreAnswer): Promise<CoreReceipt>;
+  /** A message to the lane, and a Stop of its turn (item 221d), each through the one input path main's take (`core_lane_send`, `core_lane_stop`). */
+  send(session: string, display: number, commandId: string, text: string): Promise<LaneReceipt>;
+  stop(session: string, display: number): Promise<LaneReceipt>;
 }
 
 export const shellCore: CoreReader = {
@@ -65,6 +83,8 @@ export const shellCore: CoreReader = {
   },
   read: (session, before) => invoke<Read>("journal_read", { session, ...(before === undefined ? {} : { before }) }),
   answer: (session, display, command) => invoke<CoreReceipt>("core_lane_answer", { session, display, command }),
+  send: (session, display, commandId, text) => invoke<LaneReceipt>("core_lane_send", { session, display, commandId, text }),
+  stop: (session, display) => invoke<LaneReceipt>("core_lane_stop", { session, display }),
 };
 
 /** The shell's words when a window names a lane it does not show, or no longer shows (`NOT_SHOWN` in `lib.rs`): nothing was decided. */
@@ -104,6 +124,11 @@ export interface CoreFeed {
   /** Answers ask `itemId` as this feed drew it with choice `choiceId` (and, for a question's own-words option, `text`), through the core.
    *  One at a time for each ask; nothing is sent again by itself. */
   answer(itemId: string, choiceId: string, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
+  /** Sends `text` to the lane through the core (item 221d), under a command id of its own for this one press, which the core records
+   *  before the send, so the call is acted on once. Nothing is sent again by itself; a press again is a new send with a new id. */
+  send(text: string): Promise<CoreSendOutcome>;
+  /** Stops the lane's turn through the core (item 221d). A turn already over is not stopped again, and said so. */
+  stopTurn(): Promise<CoreStopOutcome>;
   /** Ends the feed: nothing it was waiting for, and nothing the core still sends on its channel, changes it after this. */
   stop(): void;
 }
@@ -128,6 +153,16 @@ type Decided = Map<string, { readonly choice?: ApprovalChoice; readonly answer?:
 
 /** The key of one ask's answer state: its item and the generation the core stamped on it. */
 export const askKey = (itemId: string, askGen: number): string => `${itemId}:${askGen}`;
+/** The key of one decision the core journalled: the ask's request id and generation, which the core's line names. */
+const coreKey = (requestId: string, askGen: number): string => `${askGen}:${requestId}`;
+
+/** An ask as it reads once the core decided it with `option`: an approval settled with that choice, a question answered. The window is
+ *  not given a question's words (the core's line keeps none), so its answer reads as shown in main. Null for an approval decided with a
+ *  choice it does not offer, which is then words only. */
+function settledByCore(item: Ask, option: string): Ask | null {
+  if (item.kind === "clarify") return { ...item, answer: t("second.answerInMain") };
+  return item.choices.includes(option as ApprovalChoice) ? { ...item, resolved: option as ApprovalChoice } : null;
+}
 
 // How the window stamps the cards it draws from the core. The stamp names the generation the core gave the ask, which an answer sends back;
 // there is no receipt of main's behind it, since main is not part of this answer. Nothing is "pending": a press on its way is the feed's.
@@ -148,7 +183,7 @@ function askWordsRow(item: Ask): ViewItem | null {
 /** The rows the window draws from the fold's `items`, oldest first, at most `LIMITS.items`, the newest; and the asks among them it can
  *  answer. An ask with no generation from the core (an event no core stamped) is words only, since an answer could not name it. Another
  *  shop's ask is no part of a lane's view, as in main's projection. */
-export function coreRows(items: readonly ChatItem[], decided: Decided = new Map()): { rows: ViewItem[]; asks: Map<string, Ask> } {
+export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, string> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask> } {
   const rows: ViewItem[] = [];
   const asks = new Map<string, Ask>();
   for (const found of items) {
@@ -157,7 +192,21 @@ export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(
       const stamped = typeof found.ask_gen === "number";
       // an ask this window answered reads as main's card reads once its answer was taken: settled, with what was chosen
       const mine = stamped ? decided.get(askKey(found.id, found.ask_gen!)) : undefined;
-      const item: Ask = !mine ? found : found.kind === "approval" ? { ...found, ...(mine.choice ? { resolved: mine.choice } : {}) } : { ...found, answer: mine.answer ?? "" };
+      // an ask the core decided, whoever decided it (main, a phone, this window before it was loaded again), reads settled too (item 221d)
+      const core = stamped && !mine ? byCore.get(coreKey(found.request_id, found.ask_gen!)) : undefined;
+      const item: Ask | null = mine
+        ? found.kind === "approval"
+          ? { ...found, ...(mine.choice ? { resolved: mine.choice } : {}) }
+          : { ...found, answer: mine.answer ?? "" }
+        : core === undefined
+          ? found
+          : settledByCore(found, core);
+      if (!item) {
+        // decided with an option this card does not offer: no card and no buttons, only its words
+        const words = askWordsRow(found);
+        if (words) rows.push(words);
+        continue;
+      }
       // The journal keeps what the agent's adapter sent, and a shape the card's words cannot read (a missing title) is refused as a
       // card and as words: nothing is drawn for it here, and nothing answers it, while the rest of the conversation is still drawn.
       try {
@@ -338,7 +387,13 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     // a decision whose ask left the fold is forgotten, so the map is bounded by the asks this feed draws
     const held = new Set(items.flatMap((i) => (i.kind === "approval" || i.kind === "clarify" ? [askKey(i.id, i.ask_gen ?? 0)] : [])));
     for (const key of [...decided.keys()]) if (!held.has(key)) decided.delete(key);
-    const built = coreRows(items, decided);
+    // what the core decided of this run's asks (item 221d): one `ask.decided` line for each decision, kept before the answer went
+    const byCore = new Map<string, string>();
+    for (const e of all.slice(asksFrom)) {
+      const ev = e.event as { event?: unknown; request_id?: unknown; ask_gen?: unknown; option?: unknown } | null;
+      if (ev?.event === "ask.decided" && typeof ev.request_id === "string" && typeof ev.ask_gen === "number" && typeof ev.option === "string") byCore.set(coreKey(ev.request_id, ev.ask_gen), ev.option);
+    }
+    const built = coreRows(items, decided, byCore);
     asks = built.asks;
     const reachesStart = (all[0]?.seq ?? 1) <= 1;
     return {
@@ -409,6 +464,28 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         setAnswers({ answering, notes: { ...answers.notes, [key]: result } });
       }
       return result;
+    },
+    async send(text) {
+      if (stopped || display === undefined || !text.trim()) return "unavailable";
+      try {
+        const r = await reader.send(session, display, commandId(), text);
+        if (r.status === "sent") return "sent";
+        return r.status === "refused" && r.code === "busy" ? "busy" : "not_sent";
+      } catch (e) {
+        // the shell refused before the core read it (the window no longer shows the lane): nothing was sent. Anything else went and no
+        // reply came back, so it may have been sent: said so, and never sent again by itself (rule 7)
+        return words(e) === NOT_SHOWN ? "not_sent" : "unconfirmed";
+      }
+    },
+    async stopTurn() {
+      if (stopped || display === undefined) return "unavailable";
+      try {
+        const r = await reader.stop(session, display);
+        if (r.status === "stopped") return "stopped";
+        return r.status === "refused" && r.code === "not_running" ? "nothing_to_stop" : "not_stopped";
+      } catch (e) {
+        return words(e) === NOT_SHOWN ? "not_stopped" : "unconfirmed";
+      }
     },
     stop() {
       generation++;
