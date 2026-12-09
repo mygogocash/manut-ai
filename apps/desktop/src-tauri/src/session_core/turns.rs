@@ -55,6 +55,11 @@ impl Turns {
         self.set(chat, false);
     }
 
+    /// Whether chat `chat` is mid-turn now, for a phone's list (item 222).
+    pub fn is_busy(&self, chat: u32) -> bool {
+        self.inner().busy.contains(&chat)
+    }
+
     /// How many chats are mid-turn now.
     #[cfg(test)]
     pub fn busy(&self) -> usize {
@@ -111,6 +116,7 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), [true], "one busy edge for the first turn, none for the second");
         t.observe(1, &end());
         assert_eq!(*seen.lock().unwrap(), [true], "chat 2 still works");
+        assert!(!t.is_busy(1) && t.is_busy(2) && !t.is_busy(3), "each chat's own turn, as a phone's list reads it");
         t.ended(2);
         assert_eq!(*seen.lock().unwrap(), [true, false], "the last busy chat ended: one idle edge");
         assert_eq!(t.busy(), 0);
