@@ -539,13 +539,13 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     };
     // what the page takes from the core is logged by id, never by content, so a spec sees exactly which work each page ran
     this.outboxTake = async (session, again) => {
-      const got = core.outboxTake(session, again);
+      const got = core.takeWork(session, again);
       this.log({ op: "outbox.take", session, keep: got.map((e) => e.id) });
       return got;
     };
     this.outboxDone = async (ids) => {
       this.log({ op: "outbox.done", keep: [...ids] });
-      core.outboxDone(ids);
+      core.doneWork(ids);
     };
     this.journalRead = async (session, before) => core.journalRead(session, before);
     this.journalPrune = async (keep) => core.journalPrune(keep);

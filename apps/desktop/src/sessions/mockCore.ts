@@ -403,7 +403,7 @@ export class MockCore {
 
   /** `core_outbox_take`: what waits for `session`, each marked taken by this page before it is handed over. `again`: the last take got
    *  no answer, so the reading work this page already holds is handed over once more. */
-  outboxTake(session: string, again = false): Effect[] {
+  takeWork(session: string, again = false): Effect[] {
     const out: Effect[] = [];
     for (const x of this.proc.effects) {
       if (x.session !== session) continue;
@@ -418,7 +418,7 @@ export class MockCore {
 
   /** `core_outbox_done`: the effects the page ran are forgotten. Unlike the Rust outbox it keeps no list of what was done: no end is
    *  ever heard twice here (a replay is never journalled or raised again, and there is no daemon to hand an end over twice). */
-  outboxDone(ids: readonly string[]): void {
+  doneWork(ids: readonly string[]): void {
     this.proc.effects = this.proc.effects.filter((x) => !ids.includes(x.id));
     this.save();
   }

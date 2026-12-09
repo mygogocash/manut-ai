@@ -287,10 +287,10 @@ describe("the outbox", () => {
     const e = a.record(id, end("done"));
     const turn = e.chat_seq as number;
     expect(e.outbox).toEqual([`s1:${turn}:finished`, `s1:${turn}:agent_title`, `s1:${turn}:branch`, `s1:${turn}:title_run`]);
-    const taken = a.outboxTake("s1");
+    const taken = a.takeWork("s1");
     expect(kinds(taken)).toEqual(["finished", "agent_title", "branch", "title_run"]);
     expect(taken.every((x) => x.state === "taken" && x.class === "reads")).toBe(true);
-    expect(a.outboxTake("s1")).toEqual([]);
+    expect(a.takeWork("s1")).toEqual([]);
   });
 
   it("raises no title run for an end that did not finish", () => {
@@ -298,7 +298,7 @@ describe("the outbox", () => {
     const a = w.page();
     const id = a.start("claude", "s1", () => undefined);
     a.record(id, end("interrupted"));
-    expect(kinds(a.outboxTake("s1"))).toEqual(["finished", "agent_title", "branch"]);
+    expect(kinds(a.takeWork("s1"))).toEqual(["finished", "agent_title", "branch"]);
   });
 
   it("forgets what is done, and only that", () => {
@@ -306,10 +306,10 @@ describe("the outbox", () => {
     const a = w.page();
     const id = a.start("claude", "s1", () => undefined);
     const e = a.record(id, end("done"));
-    a.outboxTake("s1");
-    a.outboxDone([(e.outbox as string[])[0]!]);
+    a.takeWork("s1");
+    a.doneWork([(e.outbox as string[])[0]!]);
     // a page that went before finishing the rest leaves the rest to the next page; the one done is not handed over again
-    expect(w.page().outboxTake("s1").map((x) => x.kind)).toEqual(["agent_title", "branch", "title_run"]);
+    expect(w.page().takeWork("s1").map((x) => x.kind)).toEqual(["agent_title", "branch", "title_run"]);
   });
 
   it("hands what a page took and never finished to the next page, and the same page's lost take again only on `again`", () => {
@@ -317,11 +317,11 @@ describe("the outbox", () => {
     const a = w.page();
     const id = a.start("claude", "s1", () => undefined);
     a.record(id, end("done"));
-    expect(a.outboxTake("s1")).toHaveLength(4);
-    expect(a.outboxTake("s1")).toEqual([]);
-    expect(a.outboxTake("s1", true)).toHaveLength(4);
+    expect(a.takeWork("s1")).toHaveLength(4);
+    expect(a.takeWork("s1")).toEqual([]);
+    expect(a.takeWork("s1", true)).toHaveLength(4);
     const b = w.page();
-    expect(b.outboxTake("s1")).toHaveLength(4);
+    expect(b.takeWork("s1")).toHaveLength(4);
   });
 
   it("holds the work of an end that happened while no page listened until a page takes it, once", () => {
@@ -330,9 +330,9 @@ describe("the outbox", () => {
     const id = a.start("claude", "s1", () => undefined);
     a.record(id, end("done"), true);
     const b = w.page();
-    expect(b.outboxTake("s1")).toHaveLength(4);
-    b.outboxDone(b.outboxTake("s1", true).map((x) => x.id));
-    expect(w.page().outboxTake("s1")).toEqual([]);
+    expect(b.takeWork("s1")).toHaveLength(4);
+    b.doneWork(b.takeWork("s1", true).map((x) => x.id));
+    expect(w.page().takeWork("s1")).toEqual([]);
   });
 
   it("is gone with the process on a restart", () => {
@@ -340,7 +340,7 @@ describe("the outbox", () => {
     const a = w.page();
     a.record(a.start("claude", "s1", () => undefined), end("done"));
     MockCore.restart(w.process);
-    expect(w.page().outboxTake("s1")).toEqual([]);
+    expect(w.page().takeWork("s1")).toEqual([]);
   });
 
   it("holds MOCK_SESSION_EFFECTS for a session and drops the oldest past it", () => {
@@ -349,7 +349,7 @@ describe("the outbox", () => {
     const id = a.start("claude", "s1", () => undefined);
     // 4 effects an end that finished: 17 ends make 68, 4 past the bound
     for (let i = 0; i < MOCK_SESSION_EFFECTS / 4 + 1; i++) a.record(id, end("done"));
-    const got = a.outboxTake("s1");
+    const got = a.takeWork("s1");
     expect(got).toHaveLength(MOCK_SESSION_EFFECTS);
     expect(got[0]!.kind).toBe("finished");
     expect(got.map((x) => x.turn)).not.toContain(1);
@@ -369,7 +369,7 @@ describe("a pull request's link", () => {
     a.record(id, { ...ran("glab mr create"), ok: false });
     a.record(id, { ...ran("gh pr create"), declined: true });
     const e = a.record(id, end("done"));
-    const link = a.outboxTake("s1").find((x) => x.kind === "pull_link")!;
+    const link = a.takeWork("s1").find((x) => x.kind === "pull_link")!;
     expect(e.outbox).toContain(link.id);
     expect(link.payload).toEqual({ commands: [{ event: "tool.end", command: "cd x && gh pr create --fill", output: "https://github.com/o/r/pull/7\n" }] });
   });
@@ -381,7 +381,7 @@ describe("a pull request's link", () => {
     a.record(id, ran("gh pr create"));
     a.record(id, { event: "turn.start" });
     a.record(id, end("done"));
-    expect(a.outboxTake("s1").map((x) => x.kind)).not.toContain("pull_link");
+    expect(a.takeWork("s1").map((x) => x.kind)).not.toContain("pull_link");
   });
 
   it("carries at most MOCK_PULL_COMMANDS and the last MOCK_PULL_OUTPUT of each output", () => {
@@ -390,7 +390,7 @@ describe("a pull request's link", () => {
     const id = a.start("claude", "s1", () => undefined);
     for (let i = 0; i < MOCK_PULL_COMMANDS + 1; i++) a.record(id, ran(`gh pr create --title ${i}`));
     a.record(id, end("done"));
-    const commands = (a.outboxTake("s1").find((x) => x.kind === "pull_link")!.payload as { commands: { command: string }[] }).commands;
+    const commands = (a.takeWork("s1").find((x) => x.kind === "pull_link")!.payload as { commands: { command: string }[] }).commands;
     expect(commands).toHaveLength(MOCK_PULL_COMMANDS);
     expect(commands[MOCK_PULL_COMMANDS - 1]!.command).toContain(`--title ${MOCK_PULL_COMMANDS - 1}`);
     const long = "a".repeat(MOCK_PULL_OUTPUT + 1);
