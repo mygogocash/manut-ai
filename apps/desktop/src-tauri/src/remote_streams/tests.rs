@@ -280,8 +280,15 @@ fn a_read_with_no_page_attached_is_the_cores_and_with_a_page_it_is_the_pages() {
     assert_eq!(answer["t"], "chats");
     assert_eq!(answer["chats"][0]["chat"], "agent:s1");
     assert_eq!(streams.queued(), 1, "nothing of the read waits for a page");
-    // Anything else still waits for the page.
+    // Since item 222b an Allow is the core's too: this phone is at Watch, and the core refuses it as the page would.
     for f in phone.seal(br#"{"t":"allow","id":2,"chat":"agent:s1","ask":"r1","revision":1}"#) {
+        streams.on_frame(7, &f, &on, &mut road, &table);
+    }
+    let answer = heard.recv_timeout(std::time::Duration::from_secs(5)).expect("the core answered");
+    assert_eq!((answer["t"].as_str(), answer["reason"].as_str()), (Some("refused"), Some("level")));
+    assert_eq!(streams.queued(), 1);
+    // Anything else still waits for the page.
+    for f in phone.seal(br#"{"t":"send","id":4,"chat":"agent:s1","message":"go"}"#) {
         streams.on_frame(7, &f, &on, &mut road, &table);
     }
     assert_eq!(streams.queued(), 2);

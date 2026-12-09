@@ -325,10 +325,13 @@ export interface CloudChats {
   pending?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
 
-export function Drawer({ m, words, chats, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
+export function Drawer({ m, words, chats, partial = false, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
+  /** A paired Mac listed only some of its chats (item 222b, model.ts `listsPartial`): the drawer says the rest come back once
+   *  Manut AI is open on it, so an empty or short list is never read as all there is. */
+  partial?: boolean;
   cloud?: CloudChats | null;
   page: Page | null;
   now: number;
@@ -525,6 +528,11 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           <ul className="pf-rows">{rows.map(item)}</ul>
         </section>
       ))}
+      {partial && (
+        <p className="pf-line" data-testid="phone-chats-partial">
+          {words["phone.chatsPartial"]}
+        </p>
+      )}
       {(cloud?.failed || cloud?.pending) && (
         <div
           className="pf-line"

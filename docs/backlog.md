@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 1, waiting on another item 5, waiting on the owner 24, later 21, parked 4.
+In flight 1, ready to build 3, waiting on another item 5, waiting on the owner 26, later 21, parked 4.
 
 ## In flight (1)
 
@@ -16,13 +16,15 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 221c | `feat/window-acts-core` | What 221b left (`docs/decisions/221b-window-core-rest.md`): the second window's commands sent to the core (an ask answered in the window through `core_answer` and ... | Opus |
 
-## Ready to build (1)
+## Ready to build (3)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 237t2 | What 237t (#874) left: a routine said in the owner's own words on Connected. There `routine.propose` answers `needs_model` once its team checks pass ... | Opus |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
+| 304d | What 304c (#883) left (`docs/decisions/304c-buddy-roads-rest.md`): the shell command that streams a request (a Tauri channel, Stop ending curl, its own limits) so the ... | Opus |
 
 ## Waiting on another item (5)
 
@@ -34,7 +36,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
 
-## Waiting on the owner (24)
+## Waiting on the owner (26)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -46,6 +48,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
 | 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
+| 237p2 | What 237p (#860) left: on a real workspace a routine with no allowance opens no counted asks, so the allowance offer never appears there ... | the owner |
 | 237z | The To review boards no row builds (237d; `docs/decisions/237d-canvas-rest.md`, its first decision): Away, Welcome back, Privacy, Pim's posts calendar, a live page's ... | the owner |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `co.gogocash.gogocode` (team `N66J8AA6TA`, shipping as the ... | the owner |
 | 258c | Whether a scratch folder may be deleted from the disk (`docs/decisions/258-start-sessions.md`, 5 Dec; 258b did not decide it): today Remove from list never touches ... | the owner |
@@ -58,6 +61,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 290 | iPhone simulator taps and keys: the computer-use permission, or Apple's private frameworks (`docs/phone-simulators.md:218-235`; row 110's "Left"). | the owner |
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). ... | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
+| 304e | Which road Connected's Buddy chat takes (304c left it): it stays the workspace's kept conversation on `/v1/chat/messages`, or moves to the allowance's route, which drops ... | the owner |
 | 305d | Turn the free cap and sign-ups on, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
 | 326b | Settings as one window, the owner's calls (#478): whether a restart from Settings comes back to the session behind it or stays as it is and says so in the confirm ... | the owner |
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |

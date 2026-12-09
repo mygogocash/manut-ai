@@ -122,8 +122,9 @@ def table_problems(path, only=None):
     fence = None  # the open code fence's character and length, while inside one
     fence_in = 0  # the content column of the list item the open fence is inside, 0 for one at the margin
     code = False  # inside an indented code block
-    in_list = False  # inside a list item, whose content lines are measured from `list_indent`, not from the margin
-    list_indent = 0  # the column where the current list item's content begins
+    # The content columns of the open list items, outermost first. A line inside an item is measured from the deepest
+    # column it reaches, not from the margin.
+    lists = []
     for i, line in enumerate(lines, 1):
         ws = re.match(r"[ \t]*", line).group(0)
         indent = len(ws.replace("\t", "    "))
@@ -133,7 +134,13 @@ def table_problems(path, only=None):
         # ends the item, and the fence with it (CodeRabbit on #727).
         if fence and fence_in and line.strip() and indent < fence_in:
             fence, fence_in = None, 0
-        base = list_indent if in_list and indent >= list_indent else 0
+        # A line less indented than a nested item's content ends that item, and the item it sits in takes over again, so a
+        # fence under the parent after a child's ends is still seen as one (CodeRabbit on #922). A line back at the margin
+        # ends them all. Inside an open fence the items stay as they are: its lines are code, not the list's.
+        if line.strip() and not fence:
+            while lists and indent < lists[-1]:
+                lists.pop()
+        base = lists[-1] if lists else 0
         m = re.match(r"[ \t]*(`{3,}|~{3,})", line)
         if m and indent - base <= 3:
             mark = m.group(1)
@@ -156,9 +163,7 @@ def table_problems(path, only=None):
             code = False
             if li:
                 # `li` already includes the item's own leading spaces, so adding `indent` again counted them twice (CodeRabbit on #727).
-                in_list, list_indent = True, len(li.group(0).replace("\t", "    "))
-            elif not base:
-                in_list = False
+                lists.append(len(li.group(0).replace("\t", "    ")))
         elif code or (i == 1 or not lines[i - 2].strip()):
             # The start of the file counts as a blank line before it, so a file that opens with an indented block opens
             # with code (CodeRabbit on #727).

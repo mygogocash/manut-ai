@@ -368,7 +368,7 @@ impl Acts {
         if read.act.quiet() == Some(Quiet::Look) {
             return Err("passkey_required");
         }
-        self.challenge(key, read.id, work_binding(&key.device, &key.session_name()), read.option.clone())
+        self.challenge(key, read.id, read.name, work_binding(&key.device, &key.session_name()), read.option.clone(), reply.as_ref())
     }
 
     /// Work's grace renewed for an opening, Take control, a tap and typing: never for a picture, a release or a close.
