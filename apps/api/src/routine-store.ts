@@ -793,10 +793,15 @@ const WRITES: Readonly<Record<string, Write>> = {
       const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run);
       const same = runs.find((run) => run.press === press);
       if (same) return ok({ outcome: "recorded", run: same } satisfies ClaimAnswer);
-      if (runs[0]?.status === "running") return refuse(409, "running");
+      // Any kept run still running holds the press, not only the newest: a clock claim that was skipped while the switch was
+      // off can sit newer than a manual run that is still working, and would hide it.
+      if (runs.some((run) => run.status === "running")) return refuse(409, "running");
     }
     const key = keys.run(tenant, routineId, instant);
     const existing = kv.get<RoutineRun>(key);
+    // A press that finds another run at this very second (a clock's) started nothing: answering that run would report
+    // success for a press that has no run, so it is refused and the person presses again.
+    if (existing && press !== undefined && existing.press !== press) return refuse(409, "try_again");
     if (existing) return ok({ outcome: "recorded", run: existing } satisfies ClaimAnswer);
     // Why the run will not start, in the order a person would ask: was it on, was everyone on, is its member on the
     // team and not paused alone (`heldFor`), has an operator counted in a shop its owner made (shop-waits.ts), did it
