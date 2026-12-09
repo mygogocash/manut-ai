@@ -264,6 +264,20 @@ describe("Mission Control", () => {
     expect(events[0]).toMatchObject({ title: t("rt.ev.draft", { who: "Nam" }), where: t("rt.ev.app"), text: { body: "Thank you! Your parcel left this morning.", private: true } });
   });
 
+  it("logs a page Pim kept as a post and a price list Ton kept as money (item 237q3)", async () => {
+    const { req } = await opened({ tasks: [
+      workerTaskJson({ id: "worker-task-page", member: "pim", job: "page", title: "A page", claimedAt: T0 + 60_000,
+        draft: "The page \"hours\" is kept privately in Artifacts. Nothing was published or sent." }),
+      workerTaskJson({ id: "worker-task-prices", member: "ton", job: "price_sheet", title: "A price list", claimedAt: T0 + 70_000,
+        draft: "The price list \"candles\" is kept privately in Artifacts. Nothing was published or sent." }),
+    ] });
+    const { events } = await req("activity.list", {});
+    expect(events.map((e: { id: string; kind: string; text: { private: boolean } }) => [e.id, e.kind, e.text.private])).toEqual([
+      ["worker-task-prices:draft", "money", false],
+      ["worker-task-page:draft", "post", false],
+    ]);
+  });
+
   it("says the team's state as the API's pause holds it: routines only, the jobs running now going on", async () => {
     const { req } = await opened();
     expect(await req("team.state", {})).toEqual({

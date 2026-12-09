@@ -3,9 +3,8 @@
 /// artifact links, so tenant export reads them and tenant deletion wipes them. Nothing here is public: an item is read only
 /// through the workspace's own session, and sharing one is the artifact links' publish ask, as before.
 ///
-/// Nothing on Connected makes a page or a sheet yet (the four worker jobs are a reply, a post, the daily summary and a books
-/// append to the owner's own Google sheet, none of them a page or a sheet the app keeps). So this is the record ready for the
-/// first producer: `POST /made/keep`, which a job's worker reaches through `keepMade` (made.ts), once per attempt.
+/// Two jobs make them on Connected (item 237q3, workers.ts): Pim's page and Ton's price list. Each worker reaches
+/// `POST /made/keep` through its port's `keepMade` (job-flow.ts) and `keepMade` (made.ts), once per attempt.
 ///
 /// Four kinds of key, each with the tenant in it as every other store here has:
 ///

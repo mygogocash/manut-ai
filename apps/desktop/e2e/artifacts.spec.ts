@@ -86,10 +86,10 @@ test("lists what the team made, filters it, opens one beside the list, copies it
   // the sheet opens beside the list as a table, and Copy puts its rows on the clipboard
   await page.getByTestId("made-item").click();
   await expect(page.getByTestId("made-canvas")).toBeVisible();
-  await expect(page.getByTestId("made-body")).toContainText("INV-0412");
+  await expect(page.getByTestId("made-body")).toContainText("Brand kit");
   await page.getByTestId("made-copy").click();
   await expect(page.getByTestId("made-copy")).toHaveText("Copied");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Invoice\tClient\tAmount (฿)\nINV-0412\tAnn\t18,500");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Package\tWhat it has\tPrice (฿)\nLogo\t3 ideas, 2 rounds of changes\t18,500");
   // Esc closes the canvas and gives focus back to the item's row
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("made-canvas")).toHaveCount(0);

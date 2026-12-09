@@ -696,8 +696,9 @@ export class MockHost {
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. A job
    *  that ended badly lists what Practice can do next for it (item 237o). */
   /** Everything the sample jobs made (item 237q), each with its job's stage and time now: still working with nothing to show is
-   *  `making`; a post or page that went out is `live`; one that went only to the owner or was checked is `done`; anything else
-   *  waits for the owner, `draft`. The chat is the job's member's, with the job beside it. */
+   *  `making`; a post or page that went out is `live`; one that went only to the owner, was checked, or was kept by a job that
+   *  drafted only (Ton's price list, item 237q3, as Connected tags what a job kept) is `done`; anything else waits for the owner,
+   *  `draft`. The chat is the job's member's, with the job beside it. */
   private madeItems(): MadeItem[] {
     const seeds = new Map(JOB_SEED.map((s) => [s.id, s.made ?? []] as const));
     return this.jobs.flatMap((raw) => {
@@ -705,7 +706,7 @@ export class MockHost {
       return (seeds.get(job.id) ?? []).map((m, i): MadeItem => {
         const status: MadeStatus = !m.body
           ? "making"
-          : job.stage === "sent" || job.stage === "checked"
+          : job.stage === "sent" || job.stage === "checked" || job.stage === "drafted"
             ? (m.kind === "post" || m.kind === "page") && job.recipients.length > 0 ? "live" : "done"
             : "draft";
         const id = `${job.id}:${i}`;

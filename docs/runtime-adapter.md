@@ -1219,8 +1219,9 @@ made in the workspace shown, through one op, `made.list` (`src/runtime/made.ts`)
 cursor the page passes back as it is; the page holds at most `MADE_HELD_MAX` (1000) and then says it shows the newest only.
 Practice reads its sample jobs (`made` on a job in `runtime/mock/seed.ts`, only in the sample workspace). The connected runtime
 merges two sources (`runtime/http/made.ts`): the drafts its read of the workspace already holds (a post draft is a post, the daily
-summary a file; a reply's draft is not listed) and the pages and sheets the API keeps (`GET /v1/made`, `docs/pilot-api.md`, "What
-the team made"). One cursor of time and id walks both, and a page stops at the API page's last item while the API has more, so
+summary a file; a reply's draft is not listed, nor the short draft a page or a price list job leaves naming what it kept) and the
+pages and sheets the API keeps (`GET /v1/made`, `docs/pilot-api.md`, "What the team made"), which Pim's page and Ton's price list
+jobs make (item 237q3). Practice's sample has the same two: Pim's sign-up page and Ton's price list, "Design packages". One cursor of time and id walks both, and a page stops at the API page's last item while the API has more, so
 nothing is listed twice or skipped. An API older than the store answers 404, and pages and sheets are then named as `missing`; a
 helper the owner does not let see chats is answered `owner_only`, and lists nothing kept. Share… on an item opens the publish ask
 above with the item's own text (a sheet as a Markdown table, an HTML page as HTML); in Practice that ask is shown with its Yes

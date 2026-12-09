@@ -6,6 +6,9 @@
 /// the rest. The console reads the jobs back through `GET /v1/admin/workers/drafts` (`readJobs`, below): a read of the
 /// tasks the runner made, which writes nothing.
 ///
+/// Pim also writes a page, and Ton a price list as a sheet (item 237q3), each kept privately in the workspace's Artifacts
+/// through the port's `keepMade` once per attempt (made-jobs.ts, made-store.ts), with a short draft on the task naming it.
+///
 /// Every other result is a draft, kept on the job's own task for the owner to read (task-object.ts, `DraftJSON`).
 /// Nothing here sends, posts, pays or refunds by itself: the one external write a job asks for, Ton's append, is asked
 /// through the port as an owner-only approval-core request naming the exact rows (books-sheet.ts), and only the owner's
@@ -50,6 +53,8 @@ import {
   type WorkerPort,
 } from "./job-flow";
 import { readWorkspaceAnswerStyle } from "./answer-style";
+import { madeNameOf, pageFromAnswer, sheetFromAnswer } from "./made-jobs";
+import type { MadeBody } from "./made-store";
 import { usableFacts } from "./memory";
 import { operatorIdentity } from "./pilot";
 import { bangkokDay } from "./pilot-gate";
@@ -72,7 +77,12 @@ export type WorkerJob =
   | { kind: "daily_summary" }
   /// Ton appends one month (`YYYY-MM`) of the shop's books to the owner's Google Sheet, once the owner approves the
   /// exact rows (books-sheet.ts). The job names only the month: the rows are the shop's own.
-  | { kind: "books_sheet"; month: string };
+  | { kind: "books_sheet"; month: string }
+  /// The first jobs that make something Artifacts keeps (item 237q3; docs/decisions/237q3-made-by-members.md): Pim writes a
+  /// page about the topic, and Ton a price list as a sheet from what the person asked and the facts the owner confirmed.
+  /// Each keeps it privately in the workspace through the port's `keepMade`, once per attempt; nothing is published.
+  | { kind: "page"; topic: string }
+  | { kind: "price_sheet"; topic: string };
 
 /// The model every member drafts with: the cheapest the gateway prices, which a draft for a small shop needs, and the
 /// one the Phase 2 stand-in worker uses. Choosing a model per member is a later decision.
@@ -88,6 +98,11 @@ const JOBS: Readonly<Record<WorkerJob["kind"], { capability: string; maxOutputTo
   daily_summary: { capability: "draft_books", maxOutputTokens: 600 },
   // An append calls no model: the rows are the shop's own, and the request's words are the control plane's.
   books_sheet: { capability: "append_books", maxOutputTokens: 0 },
+  // A page is content, so it is Pim's draft_posts, and a price list is Ton's draft_books: both stay inside the app, and the
+  // owner's "never" on either capability stops these too. Each may run longer than a post or a summary, and its answer is
+  // still bounded on the way in (made-jobs.ts).
+  page: { capability: "draft_posts", maxOutputTokens: 4000 },
+  price_sheet: { capability: "draft_books", maxOutputTokens: 4000 },
 };
 
 /// The longest topic an operator may give Pim, in characters (Thai counted the same as English).
@@ -122,9 +137,12 @@ function parseJob(value: unknown): WorkerJob | null {
       return only("kind", "messageId") && typeof messageId === "string" && messageId.length > 0 &&
           messageId.length <= MAX_MESSAGE_ID ? { kind: "reply", messageId } : null;
     }
-    case "post": {
+    case "post":
+    case "page":
+    case "price_sheet": {
       const topic = typeof value.topic === "string" ? value.topic.trim() : "";
-      return only("kind", "topic") && topic.length > 0 && [...topic].length <= MAX_TOPIC ? { kind: "post", topic } : null;
+      return only("kind", "topic") && topic.length > 0 && [...topic].length <= MAX_TOPIC && madeNameOf(topic) !== null
+        ? { kind: value.kind, topic } : null;
     }
     case "daily_summary":
       return only("kind") ? { kind: "daily_summary" } : null;
@@ -333,6 +351,12 @@ async function work(
     case "post":
       promptJob = { member: "pim", topic: job.topic };
       break;
+    case "page":
+      promptJob = { member: "pim", page: job.topic };
+      break;
+    case "price_sheet":
+      promptJob = { member: "ton", priceList: job.topic };
+      break;
     case "daily_summary": {
       about = { date: inputs.day };
       const payments = await readPayments(env, tenant);
@@ -373,7 +397,39 @@ async function work(
   const spent = await port.report([{ type: "spend", tokens: usage.inputTokens + usage.outputTokens,
     model: WORKER_MODEL, costSatang }]);
   if (!spent.ok) return fail(spent.error, spent);
+  if (job.kind === "page" || job.kind === "price_sheet") return keepWhatWasMade(port, job, answered.value, { fail, keep });
   return keep(answered.value.text, { ...(about ? { about } : {}), ...(send ? { send } : {}) });
+}
+
+/// Pim's page or Ton's price list, kept privately in the workspace's Artifacts through the port, once per attempt
+/// (job-flow.ts `keepMade`), then a short draft on the job's task naming it, and the attempt's end. The page is cut to its
+/// limit with a notice; a price list that is not one, or is past its limits, keeps nothing and fails the job with the
+/// reason as a code (made-jobs.ts). The draft is the control plane's own words and the item's name, never the page or the
+/// sheet, so the job list stays small and the item has one home. Should the draft or the end fail after the keep, the item
+/// stays kept (it is the owner's to delete) and the job fails with that code; a job done again keeps a new item.
+async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind: "page" | "price_sheet" }>,
+  answer: { text: string; stopReason: string }, steps: Pick<Steps, "fail" | "keep">): Promise<Worked> {
+  const name = madeNameOf(job.topic);
+  if (name === null) return steps.fail("invalid_job");
+  const cut = answer.stopReason === "max_tokens";
+  let body: MadeBody;
+  if (job.kind === "page") {
+    const page = pageFromAnswer(answer.text, cut);
+    if (!page) return steps.fail("empty_draft");
+    body = page;
+  } else {
+    const sheet = sheetFromAnswer(answer.text);
+    // An answer the model was stopped in the middle of is no JSON, and is too long rather than the wrong shape.
+    if (!sheet.ok) return steps.fail(cut ? "sheet_too_large" : sheet.reason);
+    body = sheet.body;
+  }
+  const kept = await port.keepMade({ kind: job.kind === "page" ? "page" : "sheet", name, body });
+  if (!kept.ok) return steps.fail(kept.error, kept);
+  const what = job.kind === "page" ? "page" : "price list";
+  // A second keep from the same attempt whose item the owner deleted since answers no item: it stays deleted.
+  if (!kept.value.item) return steps.keep(`The ${what} this job made was deleted from Artifacts.`, {});
+  return steps.keep(`The ${what} "${name}" is kept privately in Artifacts. Nothing was published or sent.`,
+    { about: { madeId: kept.value.item.id } });
 }
 
 /// The steps of an attempt an append ends with, shared with `work`.
@@ -518,6 +574,8 @@ const TITLE_REPLY = "A reply to a customer";
 const TITLE_POST = "A post";
 const TITLE_SUMMARY = "Sales summary for ";
 const TITLE_BOOKS = "Books to Google Sheets for ";
+const TITLE_PAGE = "A page";
+const TITLE_PRICES = "A price list";
 
 export function taskTitle(job: WorkerJob, day: string): string {
   switch (job.kind) {
@@ -525,6 +583,10 @@ export function taskTitle(job: WorkerJob, day: string): string {
       return TITLE_REPLY;
     case "post":
       return TITLE_POST;
+    case "page":
+      return TITLE_PAGE;
+    case "price_sheet":
+      return TITLE_PRICES;
     case "daily_summary":
       return `${TITLE_SUMMARY}${day}`;
     case "books_sheet":
@@ -536,6 +598,16 @@ export function taskTitle(job: WorkerJob, day: string): string {
 /// task keeps the topic nowhere else. The same two pieces write it and read it.
 const POST_GOAL_HEAD = "Draft a post about ";
 const POST_GOAL_TAIL = ", for the owner to read.";
+/// A page's and a price list's objectives keep their topic the same way, for a job done again.
+const PAGE_GOAL_HEAD = "Write a page about ";
+const PRICES_GOAL_HEAD = "Make a price list of ";
+const MADE_GOAL_TAIL = ", kept privately in Artifacts.";
+
+/// The topic between an objective's two fixed pieces, or "" when the objective is not exactly that sentence.
+function topicOf(objective: string, head: string, tail: string): string {
+  return objective.startsWith(head) && objective.endsWith(tail) && objective.length >= head.length + tail.length
+    ? objective.slice(head.length, objective.length - tail.length).trim() : "";
+}
 
 /// A reply's objective keeps the id of the message it answers (never its words, which stay a customer's), so a job that failed
 /// before any draft can still be done again (item 238g2): a draft's `about` was the only other place the id lived, and a job
@@ -546,6 +618,8 @@ const REPLY_ID_HEAD = " Message id: ";
 function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
   if (title === TITLE_REPLY) return "reply";
   if (title === TITLE_POST) return "post";
+  if (title === TITLE_PAGE) return "page";
+  if (title === TITLE_PRICES) return "price_sheet";
   if (typeof title === "string" && title.startsWith(TITLE_BOOKS)) return "books_sheet";
   return typeof title === "string" && title.startsWith(TITLE_SUMMARY) ? "daily_summary" : null;
 }
@@ -559,6 +633,8 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
     title: taskTitle(job, day),
     objective: job.kind === "reply" ? `${REPLY_GOAL}${REPLY_ID_HEAD}${job.messageId}`
       : job.kind === "post" ? `${POST_GOAL_HEAD}${job.topic}${POST_GOAL_TAIL}`
+        : job.kind === "page" ? `${PAGE_GOAL_HEAD}${job.topic}${MADE_GOAL_TAIL}`
+        : job.kind === "price_sheet" ? `${PRICES_GOAL_HEAD}${job.topic}${MADE_GOAL_TAIL}`
         : job.kind === "books_sheet"
           ? `Append the books for ${job.month} to the owner's Google Sheet, once the owner approves the rows.`
           : `Write the owner a short summary of the sales recorded on ${day}.`,
@@ -718,10 +794,13 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
       job = named && named.length <= MAX_MESSAGE_ID ? { kind: "reply", messageId: named } : null;
       break;
     }
-    case "post": {
-      const topic = objective.startsWith(POST_GOAL_HEAD) && objective.endsWith(POST_GOAL_TAIL)
-        ? objective.slice(POST_GOAL_HEAD.length, objective.length - POST_GOAL_TAIL.length).trim() : "";
-      job = topic.length > 0 && [...topic].length <= MAX_TOPIC ? { kind: "post", topic } : null;
+    case "post":
+    case "page":
+    case "price_sheet": {
+      const head = entry.job === "post" ? POST_GOAL_HEAD : entry.job === "page" ? PAGE_GOAL_HEAD : PRICES_GOAL_HEAD;
+      const topic = topicOf(objective, head, entry.job === "post" ? POST_GOAL_TAIL : MADE_GOAL_TAIL);
+      job = topic.length > 0 && [...topic].length <= MAX_TOPIC && madeNameOf(topic) !== null
+        ? { kind: entry.job, topic } : null;
       break;
     }
     case "daily_summary":
