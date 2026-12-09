@@ -25,6 +25,7 @@ mod dsh_chat;
 mod fg;
 mod frame_hook;
 mod folder_open;
+mod folder_read;
 mod gh_me;
 mod git_branch;
 mod git_moved;
@@ -3754,6 +3755,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         voice::voice_stop,
         computer::computer_status,
         computer::computer_open,
+        folder_read::folder_probe,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,
