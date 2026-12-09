@@ -515,6 +515,11 @@ exit "\${WAIT_VERDICT:-0}"
       replaced: (w) => [`echo '${JSON.stringify([pullRequest({ number: 42, sha: w.head })])}' > "${w.gh}/open.json"`, /feat\/x's open pull request is now #42, not #41: nothing merged, though #41 is now marked ready for review\n/],
       // A push to the item's branch that GitHub does not show on the pull request yet.
       pushed: (w) => [`git -C "${w.item}" push -q origin "$(git -C "${w.item}" commit-tree "${w.head}^{tree}" -p "${w.head}" -m late):refs/heads/feat/x"`, /feat\/x moved on GitHub: nothing merged, though #41 is now marked ready for review\n/],
+      // The same push once GitHub shows it on the pull request: pr_require sees the head move, which is 75 as well (CodeRabbit on #727).
+      pushedShown: (w) => {
+        const sha = "1".repeat(40);
+        return [`echo '${JSON.stringify([pullRequest({ sha })])}' > "${w.gh}/open.json"`, /#41's head on GitHub is 1{40}, not [0-9a-f]{40}[\s\S]*nothing merged, though #41 is now marked ready for review\n/];
+      },
       // A commit in the item's worktree, which the merge would not hold and the clean-up would remove.
       committed: (w) => [`git -C "${w.item}" commit -q --allow-empty -m late`, /feat\/x moved here: nothing merged, though #41 is now marked ready for review\n/],
     };
@@ -526,7 +531,7 @@ exit "\${WAIT_VERDICT:-0}"
       const { status, out } = w.finish({}, "--ci");
       // The item's own branch moving is 75, which the queue keeps queued for its next pass; every other refusal is held
       // (CodeRabbit on #727).
-      assert.equal(status, name === "pushed" || name === "committed" ? 75 : 1, `${name}: ${out}`);
+      assert.equal(status, name === "pushed" || name === "committed" || name === "pushedShown" ? 75 : 1, `${name}: ${out}`);
       assert.match(out, said, name);
       assert.deepEqual(w.steps(), ["read", "ci-wait", "read", "pr ready 41", "read"], name);
       // Nothing merged anywhere: not on the lead's branch, nor on the branch or detached head its worktree went to, and

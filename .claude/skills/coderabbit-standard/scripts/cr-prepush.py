@@ -120,6 +120,7 @@ def table_problems(path, only=None):
         lines = f.read().split("\n")
     tables, table = [], None  # each table as its (line number, text) rows, the header and delimiter first
     fence = None  # the open code fence's character and length, while inside one
+    fence_in = 0  # the content column of the list item the open fence is inside, 0 for one at the margin
     code = False  # inside an indented code block
     in_list = False  # inside a list item, whose content lines are measured from `list_indent`, not from the margin
     list_indent = 0  # the column where the current list item's content begins
@@ -128,14 +129,19 @@ def table_problems(path, only=None):
         indent = len(ws.replace("\t", "    "))
         # Inside a list item, a line indented to its content is measured from there, so a fence or a code block under an
         # item is recognised at its own depth (CodeRabbit on #727).
+        # An unclosed fence ends where its container does (GFM): a line back at the margin of the list item the fence sits in
+        # ends the item, and the fence with it (CodeRabbit on #727).
+        if fence and fence_in and line.strip() and indent < fence_in:
+            fence, fence_in = None, 0
         base = list_indent if in_list and indent >= list_indent else 0
         m = re.match(r"[ \t]*(`{3,}|~{3,})", line)
         if m and indent - base <= 3:
             mark = m.group(1)
             if fence is None:
                 fence = (mark[0], len(mark))
+                fence_in = base
             elif mark[0] == fence[0] and len(mark) >= fence[1] and not line.strip().strip(mark[0]):
-                fence = None
+                fence, fence_in = None, 0
             table = None
             continue
         if fence:
@@ -149,7 +155,8 @@ def table_problems(path, only=None):
         if rel < 4:
             code = False
             if li:
-                in_list, list_indent = True, indent + len(li.group(0))
+                # `li` already includes the item's own leading spaces, so adding `indent` again counted them twice (CodeRabbit on #727).
+                in_list, list_indent = True, len(li.group(0).replace("\t", "    "))
             elif not base:
                 in_list = False
         elif code or (i == 1 or not lines[i - 2].strip()):

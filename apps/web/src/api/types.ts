@@ -860,8 +860,8 @@ export function defaultRoutineMember(action: RoutineAction): WorkerMember {
 export const MAX_ROUTINES = 50;
 
 /// What a job is: a reply to a customer's message, a post about a topic, yesterday's sales summary, or a month of the books
-/// appended to the owner's Google Sheet once the owner approves its rows.
-type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet";
+/// appended to the owner's Google Sheet once the owner approves its rows; or a page or a price list kept in Artifacts (item 237q3).
+type WorkerJobKind = "reply" | "post" | "daily_summary" | "books_sheet" | "page" | "price_sheet";
 
 /// How a worker's job stands. `failed` carries the code the job ended with, which this console puts in words and shows as it
 /// is when it does not know the code yet. `handed_over` is a job passed on to a member who has not taken it up; a job passed

@@ -291,6 +291,15 @@ describe("the tablet", () => {
     expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
   });
 
+  it("keeps the focus on the title when it changes from a hidden div to the heading, as Back to Home does (CodeRabbit on #889)", () => {
+    const { rerender } = render(crossing(false, { titleHidden: true }));
+    screen.getByTestId("phone-title").focus();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+    rerender(crossing(false, {}));
+    expect(screen.getByTestId("phone-title").tagName).toBe("H1");
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+  });
+
   it("leaves the focus alone when it was somewhere else as the layout changes", () => {
     const inPage = <button type="button" data-testid="in-page">page</button>;
     const { rerender } = render(crossing(false, {}, inPage));

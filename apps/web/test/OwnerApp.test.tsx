@@ -10,6 +10,7 @@ import { outcomeWords } from "../src/app/AskCard";
 import { decodeApprovals, type Outcome } from "../src/app/asks";
 import type { Ask } from "../src/app/needs";
 import { OwnerApp, tabOf } from "../src/app/OwnerApp";
+import { announceSessionEnded, onSessionEnded } from "../src/app/sessionSignal";
 import { appEn as s } from "@manut/mobile-ui";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
@@ -359,11 +360,41 @@ describe("the other tabs", () => {
     expect((await screen.findByLabelText("Email") as HTMLInputElement).value).toBe("");
   });
 
-  it("keeps the person signed in when signing out gets no answer, and says why", async () => {
-    renderWithApi(<OwnerApp />, twoShops({ webSignOut: async () => Promise.reject(new ApiError(0, "network")) }).api);
-    fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect(await screen.findByText(s.signOutOffline)).toBeTruthy();
+  it("keeps the person signed in when signing out gets no answer, and says why, and tells no other tab", async () => {
+    const heard = vi.fn();
+    const stop = onSessionEnded(heard);
+    try {
+      renderWithApi(<OwnerApp />, twoShops({ webSignOut: async () => Promise.reject(new ApiError(0, "network")) }).api);
+      fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+      expect(await screen.findByText(s.signOutOffline)).toBeTruthy();
+      // A word sent would have arrived by the time a second, later word does.
+      const after = vi.fn();
+      const stopAfter = onSessionEnded(after);
+      announceSessionEnded();
+      await waitFor(() => expect(after).toHaveBeenCalledTimes(1));
+      stopAfter();
+      expect(heard).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
+
+  // A receipt open in another tab reads under the same session (receipt/ReceiptPage.tsx), so a sign-out tells it, once
+  // (CodeRabbit on #867).
+  it("tells the browser's other tabs once that the sign-in has ended", async () => {
+    const heard = vi.fn();
+    const stop = onSessionEnded(heard);
+    try {
+      renderWithApi(<OwnerApp />, twoShops({ webSignOut: vi.fn(async () => undefined) }).api);
+      fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
+      expect(heard).not.toHaveBeenCalled();
+      fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+      expect(await screen.findByRole("heading", { name: s.signInTitle })).toBeTruthy();
+      await waitFor(() => expect(heard).toHaveBeenCalledTimes(1));
+    } finally {
+      stop();
+    }
   });
 
   it("reads the tab from the address, Today by default", () => {
