@@ -46,7 +46,7 @@ import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/type
 import type { MemoryFact, MemorySource } from "../memory";
 import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
-import { MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, type NewRoutineRefusal, type RoutineLastRun, type RoutineRow } from "../routines";
+import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, type NewRoutineRefusal, type RoutineLastRun, type RoutineRow } from "../routines";
 import { proposeFromWords, type WordsRefusal } from "./routineWords";
 import {
   ACTIVITY_KEPT_MONTHS,
@@ -317,7 +317,8 @@ export class MockHost {
   private consumedRemovals = new Set<string>();
   /** The team's routines, in the order they were made. */
   private routines: StoredRoutine[] = [];
-  private runPresses = new Map<string, RoutineLastRun>();
+  /** Each remembered press's run, with the time the press was made, which a retry must send unchanged as the API's must. */
+  private runPresses = new Map<string, { run: RoutineLastRun; at: number }>();
   /** Practice's sample shops (shops.ts): the one every page shows, and their requests still waiting, by request id. */
   private shop = OWN_SHOP;
   private shopAsks = new Map<string, WaitingAsk>();
@@ -1074,15 +1075,18 @@ export class MockHost {
    *  payment, a delete) puts its ask in Needs you through the same Practice ask a job's send raises, and nothing goes until the
    *  owner answers it; a brief or a draft is drafted at once. A press already done answers its run again and starts nothing; a
    *  routine that is off, or whose member a pause holds, is refused with nothing written. */
-  private runRoutine(id: unknown, press: unknown): { run: RoutineLastRun } {
+  private runRoutine(id: unknown, press: unknown, pressedAt: unknown): { run: RoutineLastRun } {
     const key = this.needText(id, "routine");
     const pressed = this.needText(press, "press");
+    if (!isPressTime(pressedAt)) throw new OpError("bad_request", "pressedAt must be whole milliseconds above zero.");
     const stored = this.routines.find((r) => r.routine.id === key);
     if (!stored) throw new OpError("not_found", "No such routine.");
     // A press is remembered with its routine, as the API looks it up: the same id sent for another routine is its own press.
     const memory = `${key}\u0000${pressed}`;
     const done = this.runPresses.get(memory);
-    if (done) return { run: { ...done } };
+    // The id and its time are one press: the same id with another time is refused, as the API refuses it (`press_mismatch`).
+    if (done && done.at !== pressedAt) throw new OpError("press_mismatch", t("routines.run.refused", { why: t("routines.run.why.other") }));
+    if (done) return { run: { ...done.run } };
     if (!stored.enabled) throw new OpError("routine_paused", t("routines.run.refused", { why: t("routines.run.why.routine_paused") }));
     const { routine } = stored;
     const bot = RUN_MEMBER[routine.action];
@@ -1108,7 +1112,7 @@ export class MockHost {
     else this.moveJob(job, "drafted", at);
     const run: RoutineLastRun = { status: "done", at, reason: null, job: job.id };
     stored.lastRun = run;
-    this.runPresses.set(memory, run);
+    this.runPresses.set(memory, { run, at: pressedAt });
     if (this.runPresses.size > RUN_PRESSES_MAX) this.runPresses.delete(this.runPresses.keys().next().value!);
     return { run: { ...run } };
   }
@@ -2215,7 +2219,7 @@ export class MockHost {
         if (!read.ok) throw new OpError(read.reason, t(WORDS_REFUSAL[read.reason], { max: MAX_WORDS }));
         return { proposal: read.proposal };
       }),
-    "routine.run": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => this.runRoutine(p.routine, p.press)),
+    "routine.run": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => this.runRoutine(p.routine, p.press, p.pressedAt)),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
     // Removing a routine takes the same exact ask as the connected runtime's (item 238b): opened by Customize's Remove question,

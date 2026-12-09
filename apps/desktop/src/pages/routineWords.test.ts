@@ -7,6 +7,8 @@ import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
 import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
 
 const BOOT = Date.UTC(2026, 10, 22, 3, 0) / 1000;
+/** A press's time, sent unchanged with every retry of that press, as the page sends it. */
+const PRESSED = BOOT * 1000;
 const ZONE = "Asia/Bangkok";
 
 async function demo() {
@@ -168,25 +170,51 @@ describe("Run it again", () => {
     expect(await pressed).toBe("dropped");
   });
 
-  it("keeps the press after a lost answer, so pressing again is the same press, and forgets it once answered", async () => {
+  it("keeps the press and its time after a lost answer, so pressing again is the same press, and forgets both once answered", async () => {
     let n = 0;
-    const presses = new RunPresses(() => `p${++n}`);
-    const sent: string[] = [];
+    let clock = 1_000;
+    const presses = new RunPresses(() => `p${++n}`, () => (clock += 1_000));
+    const sent: [string, number][] = [];
     const lost = Object.assign(new Error("no reply"), { code: "unavailable" });
-    const outcome = await presses.press(null, "rt-1", async (press) => {
-      sent.push(press);
+    const outcome = await presses.press(null, "rt-1", async (press, at) => {
+      sent.push([press, at]);
       throw lost;
     });
     expect(outcome).toEqual({ kind: "lost", message: "We could not confirm it started. Press again to check: the same press never runs it twice." });
-    await presses.press(null, "rt-1", async (press) => {
-      sent.push(press);
+    await presses.press(null, "rt-1", async (press, at) => {
+      sent.push([press, at]);
       return { run: { status: "done", at: BOOT, reason: null, job: null } };
     });
-    await presses.press(null, "rt-1", async (press) => {
-      sent.push(press);
+    await presses.press(null, "rt-1", async (press, at) => {
+      sent.push([press, at]);
       return { run: { status: "done", at: BOOT, reason: null, job: null } };
     });
-    expect(sent).toEqual(["p1", "p1", "p2"]);
+    // The retry sends the first press's own time, not the time of the second press: the API refuses an id sent with another time.
+    expect(sent).toEqual([["p1", 2_000], ["p1", 2_000], ["p2", 3_000]]);
+  });
+
+  it("drops an expired press after its refusal, sends nothing by itself, and makes the next press a new one", async () => {
+    let n = 0;
+    let clock = 1_000;
+    const presses = new RunPresses(() => `p${++n}`, () => (clock += 1_000));
+    const sent: [string, number][] = [];
+    const lost = Object.assign(new Error("no reply"), { code: "unavailable" });
+    await presses.press(null, "rt-1", async (press, at) => {
+      sent.push([press, at]);
+      throw lost;
+    });
+    const expired = Object.assign(new Error("This press is too old to start it."), { code: "press_expired" });
+    const outcome = await presses.press(null, "rt-1", async (press, at) => {
+      sent.push([press, at]);
+      throw expired;
+    });
+    expect(outcome).toEqual({ kind: "refused", code: "press_expired", message: "This press is too old to start it." });
+    expect(sent).toEqual([["p1", 2_000], ["p1", 2_000]]);
+    await presses.press(null, "rt-1", async (press, at) => {
+      sent.push([press, at]);
+      return { run: { status: "done", at: BOOT, reason: null, job: null } };
+    });
+    expect(sent).toEqual([["p1", 2_000], ["p1", 2_000], ["p2", 3_000]]);
   });
 
   it("in Practice: the same press is one run, a routine that sends puts its ask in Needs you, and a paused one is refused with nothing run", async () => {
@@ -198,8 +226,8 @@ describe("Run it again", () => {
     });
     const { routine } = await rt.request("routine.create", { shop, name: "Every day post the menu", action: "send", trigger: { kind: "daily", at: "09:00" } });
     const jobsBefore = (await rt.request("jobs.list", {})).jobs.length;
-    const first = await rt.request("routine.run", { shop, routine: routine.id, press: "press-1" });
-    const again = await rt.request("routine.run", { shop, routine: routine.id, press: "press-1" });
+    const first = await rt.request("routine.run", { shop, routine: routine.id, press: "press-1", pressedAt: PRESSED });
+    const again = await rt.request("routine.run", { shop, routine: routine.id, press: "press-1", pressedAt: PRESSED });
     expect(again).toEqual(first);
     expect((await rt.request("jobs.list", {})).jobs.length).toBe(jobsBefore + 1);
     // The run's send waits for the owner: one ask, and the job stays proposed until it is answered.
@@ -209,7 +237,7 @@ describe("Run it again", () => {
     expect((await rt.request("routine.list", {})).routines.find((r) => r.id === routine.id)?.lastRun).toEqual(first.run);
 
     await rt.request("routine.pause", { shop, routine: routine.id });
-    await expect(rt.request("routine.run", { shop, routine: routine.id, press: "press-2" })).rejects.toMatchObject({ code: "routine_paused", message: "Not started: the routine is off." });
+    await expect(rt.request("routine.run", { shop, routine: routine.id, press: "press-2", pressedAt: PRESSED })).rejects.toMatchObject({ code: "routine_paused", message: "Not started: the routine is off." });
     expect((await rt.request("jobs.list", {})).jobs.length).toBe(jobsBefore + 1);
   });
 
@@ -218,8 +246,8 @@ describe("Run it again", () => {
     const { shop } = await rt.request("routine.list", {});
     const one = (await rt.request("routine.create", { shop, name: "Morning summary", action: "brief", trigger: { kind: "daily", at: "08:00" } })).routine;
     const two = (await rt.request("routine.create", { shop, name: "Evening summary", action: "brief", trigger: { kind: "daily", at: "18:00" } })).routine;
-    const a = await rt.request("routine.run", { shop, routine: one.id, press: "shared" });
-    const b = await rt.request("routine.run", { shop, routine: two.id, press: "shared" });
+    const a = await rt.request("routine.run", { shop, routine: one.id, press: "shared", pressedAt: PRESSED });
+    const b = await rt.request("routine.run", { shop, routine: two.id, press: "shared", pressedAt: PRESSED });
     expect(b.run.job).not.toBe(a.run.job);
   });
 
@@ -231,7 +259,7 @@ describe("Run it again", () => {
       if ((ev as { event?: string }).event === "approval.request") asks.push(ev);
     });
     const { routine } = await rt.request("routine.create", { shop, name: "Morning summary", action: "brief", trigger: { kind: "daily", at: "08:00" } });
-    const { run } = await rt.request("routine.run", { shop, routine: routine.id, press: "press-3" });
+    const { run } = await rt.request("routine.run", { shop, routine: routine.id, press: "press-3", pressedAt: PRESSED });
     expect(run).toMatchObject({ status: "done", reason: null });
     expect(await rt.request("jobs.get", { job: run.job! })).toMatchObject({ stage: "drafted" });
     expect(asks).toEqual([]);

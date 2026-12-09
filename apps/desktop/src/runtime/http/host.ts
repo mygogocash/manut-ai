@@ -97,7 +97,7 @@ import { chatLinkHandlers } from "./chatLinks";
 import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
-import { MAX_ROUTINES, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
+import { isPressTime, MAX_ROUTINES, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
 import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
@@ -206,11 +206,17 @@ const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
 /** The owner's night-replies allowance on a routine (item 237j): turned on, and taken back. */
 const ALLOW_ROUTINE_PATH = "/v1/routines/allowance";
-/** Run it again (item 237t): the owner's route, with exactly `{ routineId, press }`. */
+/** Run it again (item 237t): the owner's route, with exactly `{ routineId, press, pressedAt }`. */
 const RUN_ROUTINE_PATH = "/v1/routines/run";
 /** What the API's refusals of Run it again say: still running, or the hold that kept it from starting. */
 const runWords = (code: string): string | null => {
   if (code === "running") return t("routines.run.running");
+  // The press's own refusals (crpress): taken already, too old, dated ahead of the API's clock, or one too many this hour. Each is
+  // said plainly and none is sent again by itself: the page drops the press, and only the person's next press is sent.
+  if (code === "already_pressed") return t("routines.run.alreadyPressed");
+  if (code === "press_expired") return t("routines.run.expired");
+  if (code === "press_clock") return t("routines.run.clock");
+  if (code === "too_many_presses") return t("routines.run.tooMany");
   const why = runReasonWords(code);
   return why === null ? null : t("routines.run.refused", { why });
 };
@@ -1593,8 +1599,9 @@ export class HttpHost {
     return teamRoutineRow(routine);
   }
 
-  /** Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press }`, for a routine the read lists for `shop`.
-   *  The press is the idempotency key, so sending it again after a lost answer is the same run. The answer is the run as it ended,
+  /** Run it again (item 237t): `POST /v1/routines/run` with exactly `{ routineId, press, pressedAt }`, for a routine the read lists for
+   *  `shop`. The press is the idempotency key and `pressedAt` its time, both sent unchanged again after a lost answer, so that is the
+   *  same run; a press older than the API's hour is refused `press_expired` (docs/decisions/crpress-press-expiry.md). The answer is the run as it ended,
    *  put on the routine in the kept read so the list shows it at once; anything else is refused in words, a hold by its reason. */
   private async runRoutineNow(p: OpMap["routine.run"]["params"]): Promise<{ run: RoutineLastRun }> {
     this.noTeam(p.shop);
@@ -1604,8 +1611,8 @@ export class HttpHost {
       throw new OpError("not_yet", t("rt.notRoutine"));
     }
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
-    if (typeof p.press !== "string" || !RUN_PRESS.test(p.press)) throw new OpError("bad_request", t("rt.change.refused"));
-    const json = (await this.change(shop, RUN_ROUTINE_PATH, { routineId, press: p.press }, runWords)) as { run?: unknown } | null;
+    if (typeof p.press !== "string" || !RUN_PRESS.test(p.press) || !isPressTime(p.pressedAt)) throw new OpError("bad_request", t("rt.change.refused"));
+    const json = (await this.change(shop, RUN_ROUTINE_PATH, { routineId, press: p.press, pressedAt: p.pressedAt }, runWords)) as { run?: unknown } | null;
     const run = decodeRun(json?.run);
     // An answer that is no run is never shown as one: the read that follows says what the API holds.
     if (run === null || run === "unknown") throw new OpError("unavailable", t("rt.change.unreadable"));

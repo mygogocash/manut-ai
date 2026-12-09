@@ -1425,22 +1425,27 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       return { status: 200, json: { routine } };
     }),
   );
-  // Run it again (apps/api, item 237t): exactly `{ routineId, press }`, the same press answering the run it started, a paused routine
-  // refused with its reason, and the run as it ended, put on the routine as its last run.
+  // Run it again (apps/api, item 237t): exactly `{ routineId, press, pressedAt }`, the same press with its own time answering the run it
+  // started, the same id with another time refused `press_mismatch` (crpress), a paused routine refused with its reason, and the run as
+  // it ended, put on the routine as its last run.
   const pressed = new Map<string, Record<string, unknown>>();
+  const pressedAt = new Map<string, number>();
   api.on("POST", "/v1/routines/run", (req) =>
     owned(req, (shop, w) => {
       const body = req.body;
-      if (!exactly(body, ["routineId", "press"]) || typeof body.routineId !== "string" || typeof body.press !== "string") return { status: 400, json: { error: "invalid_request" } };
+      if (exactly(body, ["routineId", "press"])) return { status: 400, json: { error: "update_required" } };
+      if (!exactly(body, ["routineId", "press", "pressedAt"]) || typeof body.routineId !== "string" || typeof body.press !== "string" || typeof body.pressedAt !== "number") return { status: 400, json: { error: "invalid_request" } };
       const routine = w.routines.find((r) => r.id === body.routineId);
       if (!routine) return { status: 404, json: { error: "not_found" } };
       // As the real API searches: under the shop and the routine, so one press id on another routine is its own press.
       const memory = `${shop}\u0000${body.routineId}\u0000${body.press}`;
       const done = pressed.get(memory);
+      if (done && pressedAt.get(memory) !== body.pressedAt) return { status: 409, json: { error: "press_mismatch" } };
       if (done) return { status: 200, json: { run: done } };
       if (routine.paused) return { status: 409, json: { error: "routine_paused" } };
       const run = { routineId: routine.id, instant: iso(now()), status: "done", member: routine.member, taskId: `task-run-${pressed.size + 1}`, at: iso(now()), press: body.press };
       pressed.set(memory, run);
+      pressedAt.set(memory, body.pressedAt);
       routine.lastRun = run;
       return { status: 200, json: { run } };
     }),
