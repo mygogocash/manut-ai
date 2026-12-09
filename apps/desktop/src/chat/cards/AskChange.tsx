@@ -17,10 +17,13 @@ import { askAgainOutcome, changeAndSettle } from "./respond";
 
 /** The editor Change opens. `onClose` is called on Cancel, Esc and a refusal the person dismisses; the card gives focus back to its
  *  Change button. On a taken answer the card settles and this unmounts. */
-export function ChangeEditor({ bot, item, onClose }: { bot: string; item: ApprovalItem; onClose: () => void }) {
+export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClose }: { bot: string; item: ApprovalItem; draft: string; setDraft: (words: string) => void; ended?: boolean; onClose: () => void }) {
   // What the card showed when Change opened: the revision the edit is made from, checked again right before the revise.
-  const [opened] = useState(() => ({ revision: item.revision ?? 1, words: item.words ?? "" }));
-  const [text, setText] = useState(opened.words);
+  const [opened] = useState(() => ({ revision: item.revision ?? 1 }));
+  // The words live in the card, not here: when the ask ends the card swaps this editor into a different place in its tree, which
+  // remounts it, and the person's edits must survive that (CodeRabbit on #846).
+  const text = draft;
+  const setText = setDraft;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   // A late answer changes nothing (CodeRabbit rule 1): a press made before this editor closed or unmounted is dropped on return.
@@ -33,7 +36,8 @@ export function ChangeEditor({ bot, item, onClose }: { bot: string; item: Approv
   }, []);
   const box = useRef<HTMLTextAreaElement>(null);
   const save = async () => {
-    if (busy) return;
+    // an ask that has ended cannot be answered: the words stay for the person to copy, and nothing is sent
+    if (busy || ended) return;
     const mine = ++gen.current;
     // The buttons are disabled while the save is on its way, so the focus moves to the box first, which stays read-only and keeps it:
     // after a refusal the person is back in their words with the reason beside them.
@@ -90,7 +94,7 @@ export function ChangeEditor({ bot, item, onClose }: { bot: string; item: Approv
         data-testid="card-change-words"
       />
       <div className="card-acts">
-        <button type="submit" className="card-btn soft once" disabled={busy || !text.trim()} data-testid="card-change-save">
+        <button type="submit" className="card-btn soft once" disabled={busy || ended || !text.trim()} data-testid="card-change-save">
           {t("card.change.save")}
         </button>
         <button type="button" className="card-btn soft" disabled={busy} onClick={cancel} data-testid="card-change-cancel">
