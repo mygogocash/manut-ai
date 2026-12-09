@@ -429,8 +429,12 @@ impl Acts {
         };
         let power = !matches!(act, Act::List);
         let name = if power { SIM_POWER } else { SIM_LIST };
+        // A listing accepted while one of this channel's is on its way is bound to that one here, under the state's lock,
+        // and not when its thread happens to run, by which time that one may have ended and a fresh lookup would begin
+        // (CodeRabbit on #908). One accepted after it ended still looks afresh.
+        let joined = if power { None } else { self.state.lock_or_recover().channels.get(&key).and_then(|c| c.listing.clone()) };
         let acts = self.clone();
-        self.run(key, id, name, power, reply, refuse_now, move |key, reply| acts.answer(key, id, &act, reply.as_ref()))
+        self.run(key, id, name, power, reply, refuse_now, move |key, reply| acts.answer(key, id, &act, reply.as_ref(), joined))
     }
 
     /// Takes a place for one request read whole and answers it on a thread of its own: refused `busy` at once past
@@ -478,9 +482,9 @@ impl Acts {
     }
 
     /// The answer to one request, and a refused passkey answer's challenge spent (serve.ts `#spendUnchecked`).
-    fn answer(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply) -> Value {
+    fn answer(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply, joined: Option<Arc<Listing>>) -> Value {
         let name = if matches!(act, Act::List) { SIM_LIST } else { SIM_POWER };
-        match self.decide(key, id, act, reply) {
+        match self.decide(key, id, act, reply, joined) {
             Ok(answer) => answer,
             Err(reason) => {
                 if let Act::Power { passkey, .. } = act {
@@ -516,12 +520,12 @@ impl Acts {
         Ok((gate.epoch(), passkey))
     }
 
-    fn decide(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply) -> Result<Value, &'static str> {
+    fn decide(&self, key: &Key, id: u64, act: &Act, reply: &dyn Reply, joined: Option<Arc<Listing>>) -> Result<Value, &'static str> {
         let tools = self.env.tools().ok_or("not_offered")?;
         match act {
             Act::List => {
                 self.may(key, SIM_LIST, reply)?;
-                let listing = self.listing(key, tools.as_ref())?;
+                let listing = self.listing(key, tools.as_ref(), joined)?;
                 self.may(key, SIM_LIST, reply)?;
                 Ok(json!({"t": "simulators", "id": id, "simulators": listing}))
             }
@@ -617,11 +621,11 @@ impl Acts {
     /// The simulators as this channel's listing finds them: one at a time for each channel, a listing asked while one is on
     /// its way given that one's answer (it never waits for the next, which could outlast the phone's 90 seconds), with each
     /// device an act of this channel ended on meanwhile said busy, and at most `LISTING_DEVICES_MAX` devices.
-    fn listing(&self, key: &Key, tools: &dyn Tools) -> Result<Value, &'static str> {
+    fn listing(&self, key: &Key, tools: &dyn Tools, joined: Option<Arc<Listing>>) -> Result<Value, &'static str> {
         let (shared, mine) = {
             let mut state = self.state.lock_or_recover();
             let channel = state.channels.entry(key.clone()).or_default();
-            match &channel.listing {
+            match joined.as_ref().or(channel.listing.as_ref()) {
                 Some(shared) => (shared.clone(), false),
                 None => {
                     let shared = Arc::new(Listing { answer: Mutex::new(None), ready: Condvar::new(), acted: Mutex::new(HashSet::new()) });

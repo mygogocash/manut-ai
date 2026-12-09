@@ -413,6 +413,32 @@ fn listings_on_one_channel_share_the_one_on_its_way_and_say_busy_what_an_act_end
     assert_eq!(s.tools.asked().iter().filter(|a| *a == "list").count(), 1, "one listing ran for both");
 }
 
+/// A listing accepted while another is on its way is given that one's answer even when its own thread runs only after
+/// that one has ended, and one accepted after it ended looks afresh (CodeRabbit on #908).
+#[test]
+fn a_listing_is_bound_to_the_one_on_its_way_when_it_is_accepted() {
+    let s = setup(Level::Work);
+    in_grace(&s, 7);
+    let (release, began) = s.tools.list_hold.arm();
+    let (first, first_rx) = reply();
+    assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 1}), first).is_none());
+    began.recv_timeout(WAIT).unwrap();
+    // The second's thread is held at its first look at the session until the first has answered.
+    let (go, wait) = mpsc::channel::<()>();
+    let (second, second_rx) = reply();
+    *second.at_alive.lock().unwrap() = Some(Box::new(move || {
+        let _ = wait.recv_timeout(WAIT);
+    }));
+    assert!(s.acts.take(PHONE, 7, 1, &json!({"t": "sim_list", "id": 2}), second).is_none());
+    release.send(()).unwrap();
+    assert_eq!(first_rx.recv_timeout(WAIT).unwrap()["id"], 1);
+    go.send(()).unwrap();
+    assert_eq!(second_rx.recv_timeout(WAIT).unwrap()["id"], 2);
+    assert_eq!(s.tools.asked().iter().filter(|a| *a == "list").count(), 1, "the second was given the first's answer");
+    assert_eq!(ask(&s, json!({"t": "sim_list", "id": 3}))["id"], 3);
+    assert_eq!(s.tools.asked().iter().filter(|a| *a == "list").count(), 2, "one accepted after it ended looks afresh");
+}
+
 // --- Refusals ------------------------------------------------------------------------------------------------------------
 
 #[test]
