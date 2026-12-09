@@ -1,15 +1,23 @@
-// The second window's own reading of the core (item 221b): it subscribes to the journal for the one session its lane is, folds what
-// comes with the same fold main's restore uses (`sessions/journalFold.ts`, the store's reducer on a chat of its own), and turns the rows
-// into the view's words with the same functions main's projection uses (`laneWords.ts`). So while main's page reloads, and main's
-// snapshot is not answering, the window still shows the conversation as it goes on.
+// The second window's own reading of the core (items 221b and 221c): it subscribes to the journal for the one session its lane is, reads
+// one page of what came before this run of the app, folds it all with the same fold main's restore uses (`sessions/journalFold.ts`, the
+// store's reducer on a chat of its own), and turns the rows into the view's words, and this run's asks into cards, with the same functions
+// main's projection uses (`laneWords.ts`, `askRows.ts`). So while main's page reloads, and main's snapshot is not answering, the window
+// still shows the conversation as it goes on, and an ask in it can be answered.
 //
-// It acts on nothing. The fold runs no dial, watcher, title or notification, and nothing here calls anything but the core's two reads,
-// so an entry heard twice, or a turn's end replayed in a catch-up, changes no more than what is drawn (rule 3).
+// An answer is the one thing it does, and only through the core's one answer path (`core_lane_answer`, which goes where main's
+// `core_answer` goes): bound to the session and the display the window was shown the lane under, and to the ask's generation as this
+// fold drew it, so a press on an ask the agent replaced, or one already settled elsewhere, is refused there and said here. The fold runs
+// no dial, watcher, title or notification, so an entry heard twice, or a turn's end replayed in a catch-up, changes no more than what is
+// drawn (rule 3).
 import { Channel, invoke } from "@tauri-apps/api/core";
+import type { ApprovalChoice } from "../lib/protocol";
 import { foldJournalItems } from "../sessions/journalFold";
-import type { Delivered, Entry, Hello, Subscribed } from "../sessions/journalProtocol.gen";
-import { wordRow } from "./laneWords";
-import { LIMITS, type ViewItem } from "./protocol";
+import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
+import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
+import { approvalWords, askRow, clarifyWords, questionRow, type AskStamper } from "./askRows";
+import { clip, wellFormed, wordRow } from "./laneWords";
+import { byteLength, LIMITS, type ViewItem } from "./protocol";
+import { questionAnswer } from "./questionParts";
 
 /** The most entries the window keeps of its session: the core sends at most this many in one catch-up (`WINDOW_CATCH_UP` in
  *  `session_core/journal.rs`), and past it, live, the oldest goes and the view says it shows only the latest part. */
@@ -18,11 +26,34 @@ export const FEED_ENTRIES = 2_000;
  *  before the shell registered it is refused at first, and the next try is answered. */
 export const START_TRIES = 5;
 export const RETRY_MS = 1_000;
+/** Pages of the journal from before this run that the window reads: one, of at most `journal::READ_MAX` bytes. Older than that, the window
+ *  says the main window shows it (item 221c). */
+export const OLDER_PAGES = 1;
 
-/** The core's two reads a window may make (`core_hello`, `core_subscribe`); the shell narrows the second to the window's own lane. */
+/** What the core answered a press with (`session_core/agent_asks.rs`, `Receipt`). */
+export type CoreReceipt =
+  | { readonly status: "accepted" }
+  | { readonly status: "refused"; readonly code: string; readonly decided_by?: string; readonly option?: string }
+  | { readonly status: "undelivered"; readonly why: string };
+
+/** One press as the core reads it (`agent_asks::Answer`). Who decided is the shell's to say, not the page's. */
+export interface CoreAnswer {
+  readonly command_id: string;
+  readonly request_id: string;
+  readonly option: string;
+  readonly answer?: string;
+  readonly seen_revision: 1;
+  readonly ask_gen: number;
+  readonly by: "local:owner";
+}
+
+/** What a window may ask of the core: its two reads and the older pages of its session, and an answer to one of that session's asks. The
+ *  shell narrows each to the lane the window shows (`CORE_WINDOW_COMMANDS` in `windows.rs`). */
 export interface CoreReader {
   hello(): Promise<Hello>;
   subscribe(page: number, after: number, started: string, onEvent: (d: Delivered) => void): Promise<Subscribed>;
+  read(session: string, before: number | undefined): Promise<Read>;
+  answer(session: string, display: number, command: CoreAnswer): Promise<CoreReceipt>;
 }
 
 export const shellCore: CoreReader = {
@@ -32,56 +63,171 @@ export const shellCore: CoreReader = {
     channel.onmessage = onEvent;
     return invoke<Subscribed>("core_subscribe", { page, after, started, onEvent: channel });
   },
+  read: (session, before) => invoke<Read>("journal_read", { session, ...(before === undefined ? {} : { before }) }),
+  answer: (session, display, command) => invoke<CoreReceipt>("core_lane_answer", { session, display, command }),
 };
 
+/** The shell's words when a window names a lane it does not show, or no longer shows (`NOT_SHOWN` in `lib.rs`): nothing was decided. */
+export const NOT_SHOWN = "this window does not show that lane";
+/** The shell's words when the lane's session has no running chat: its asks are gone with it. */
+const NO_SESSION = "no such session";
+
+/** What the window says under an ask it answered through the core, by what the core said. `elsewhere`, `gone` and `undelivered` close
+ *  the card: it was decided by someone else, it is over, or it was decided and never reached the agent. `not_taken` (nothing changed)
+ *  and `unconfirmed` (the answer went and no reply came back) leave its buttons, since the core decides an ask once whatever is sent. */
+export type CoreAskNote = "elsewhere" | "gone" | "undelivered" | "not_taken" | "unconfirmed";
+export const CLOSING_NOTES: ReadonlySet<CoreAskNote> = new Set(["elsewhere", "gone", "undelivered"]);
+
+/** Where an answer is: going, or what became of it. Keyed by `askKey`, so an ask the agent opened again under the same request id starts
+ *  with nothing. */
+export interface CoreAskState {
+  readonly answering: readonly string[];
+  readonly notes: Readonly<Record<string, CoreAskNote>>;
+}
+
 /** What the feed holds: `reading` until the core answered, `live` after, `failed` once every try was refused. `rows` is the newest
- *  `LIMITS.items` rows of words; `cut` says older entries of this run were left out. */
+ *  `LIMITS.items` rows of words and cards. `cut` says entries between the first row and the last are missing (a limit was hit, or the
+ *  core's sequence has a gap); `older` says what came before the first row: nothing (`none`), or more than this window read, which the
+ *  main window shows (`in_main`). `asks` are the ask cards this window can answer, by item id. */
 export interface FeedState {
   readonly status: "reading" | "live" | "failed";
   readonly rows: readonly ViewItem[];
   readonly cut: boolean;
+  readonly older: "none" | "in_main";
+  readonly asks: ReadonlySet<string>;
+  readonly answers: CoreAskState;
 }
 
 export interface CoreFeed {
   getSnapshot(): FeedState;
   subscribe(listener: () => void): () => void;
+  /** Answers ask `itemId` as this feed drew it with choice `choiceId` (and, for a question's own-words option, `text`), through the core.
+   *  One at a time for each ask; nothing is sent again by itself. */
+  answer(itemId: string, choiceId: string, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
   /** Ends the feed: nothing it was waiting for, and nothing the core still sends on its channel, changes it after this. */
   stop(): void;
 }
 
-const READING: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false });
+const NO_ASKS: ReadonlySet<string> = Object.freeze(new Set<string>());
+const NO_ANSWERS: CoreAskState = Object.freeze({ answering: Object.freeze([]), notes: Object.freeze({}) });
+const READING: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: NO_ASKS, answers: NO_ANSWERS });
 
 export interface FeedOptions {
   readonly retryMs?: number;
   /** When to tell listeners that entries came, once for a burst; a test tells them at once. */
   readonly later?: (tell: () => void) => void;
+  /** The display generation the shell showed this window the lane under; an answer names it, and the shell refuses it once it changed. */
+  readonly display?: number;
+  /** A command id for one press. */
+  readonly commandId?: () => string;
 }
 
-/** The rows the window draws from `entries` of one session, oldest first: at most `LIMITS.items`, the newest. */
-export function rowsOf(entries: readonly Entry[]): ViewItem[] {
+type Ask = ApprovalItem | ClarifyItem;
+/** What this window's own answers chose, by `askKey`: an approval's choice or a question's answer. */
+type Decided = Map<string, { readonly choice?: ApprovalChoice; readonly answer?: string }>;
+
+/** The key of one ask's answer state: its item and the generation the core stamped on it. */
+export const askKey = (itemId: string, askGen: number): string => `${itemId}:${askGen}`;
+
+// How the window stamps the cards it draws from the core. The stamp names the generation the core gave the ask, which an answer sends back;
+// there is no receipt of main's behind it, since main is not part of this answer. Nothing is "pending": a press on its way is the feed's.
+const STAMP: AskStamper = {
+  live: (item) => ({ renderReceipt: `core-${item.ask_gen ?? 0}`, presentationVersion: item.ask_gen ?? 0 }),
+  settled: (item) => ({ renderReceipt: "settled", presentationVersion: item.ask_gen ?? 0 }),
+  pending: () => false,
+  questions: true,
+};
+
+/** An ask the window cannot draw as a card, as words: whole when they fit a row, else cut with a mark. It has no buttons, so nothing is
+ *  answered from words that were cut. */
+function askWordsRow(item: Ask): ViewItem | null {
+  const text = wellFormed(item.kind === "approval" ? approvalWords(item) : clarifyWords(item));
+  return text && item.id && byteLength(item.id) <= LIMITS.idBytes ? { kind: "text", itemId: item.id, text: clip(text, LIMITS.textBytes) } : null;
+}
+
+/** The rows the window draws from the fold's `items`, oldest first, at most `LIMITS.items`, the newest; and the asks among them it can
+ *  answer. An ask with no generation from the core (an event no core stamped) is words only, since an answer could not name it. Another
+ *  shop's ask is no part of a lane's view, as in main's projection. */
+export function coreRows(items: readonly ChatItem[], decided: Decided = new Map()): { rows: ViewItem[]; asks: Map<string, Ask> } {
   const rows: ViewItem[] = [];
-  for (const item of foldJournalItems(entries)) {
-    const row = wordRow(item);
+  const asks = new Map<string, Ask>();
+  for (const found of items) {
+    if (found.kind === "approval" || found.kind === "clarify") {
+      if (found.kind === "approval" && found.shop) continue;
+      const stamped = typeof found.ask_gen === "number";
+      // an ask this window answered reads as main's card reads once its answer was taken: settled, with what was chosen
+      const mine = stamped ? decided.get(askKey(found.id, found.ask_gen!)) : undefined;
+      const item: Ask = !mine ? found : found.kind === "approval" ? { ...found, ...(mine.choice ? { resolved: mine.choice } : {}) } : { ...found, answer: mine.answer ?? "" };
+      // The journal keeps what the agent's adapter sent, and a shape the card's words cannot read (a missing title) is refused as a
+      // card and as words: nothing is drawn for it here, and nothing answers it, while the rest of the conversation is still drawn.
+      try {
+        const card = stamped ? (item.kind === "approval" ? askRow(item, null, items, STAMP) : questionRow(item, null, items, STAMP)) : null;
+        const row = card ?? askWordsRow(item);
+        if (card && card.kind === "ask" && card.state === "open") asks.set(item.id, item);
+        if (row) rows.push(row);
+      } catch {
+        // an ask this window cannot read is no card of it
+      }
+      continue;
+    }
+    const row = wordRow(found);
     if (row) rows.push(row);
   }
-  return rows.slice(-LIMITS.items);
+  return { rows: rows.slice(-LIMITS.items), asks };
+}
+
+/** The rows the window draws from `entries` of one session, oldest first: at most `LIMITS.items`, the newest. Asks are folded from position
+ *  `asksFrom` on (this run's entries), as `foldJournalItems` says. */
+export function rowsOf(entries: readonly Entry[], asksFrom: number = Infinity): ViewItem[] {
+  return coreRows(foldJournalItems(entries, asksFrom)).rows;
+}
+
+let made = 0;
+const newCommandId = (): string => {
+  const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
+  return c?.randomUUID ? `window-${c.randomUUID()}` : `window-${Date.now()}-${++made}`;
+};
+
+const words = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : "");
+
+/** What the window says of a receipt that was not `accepted`. */
+export function noteOf(r: Exclude<CoreReceipt, { status: "accepted" }>): CoreAskNote {
+  if (r.status === "undelivered") return "undelivered";
+  if (r.code === "already_decided") return "elsewhere";
+  if (r.code === "superseded" || r.code === "not_found" || r.code === "expired") return "gone";
+  return "not_taken";
 }
 
 export function createCoreFeed(session: string, reader: CoreReader = shellCore, options: FeedOptions = {}): CoreFeed {
   const retryMs = options.retryMs ?? RETRY_MS;
   const later = options.later ?? queueMicrotask;
+  const display = options.display;
+  const commandId = options.commandId ?? newCommandId;
   let state = READING;
   let status: FeedState["status"] = "reading";
+  // this run's entries, as the subscription delivered them, and the page of older ones read once for this run
   let entries: Entry[] = [];
+  let older: Entry[] = [];
+  let olderMore = false;
+  // whether the older page was read for this run (or could not be): read once per run
+  let olderAsked = false;
   // the newest cursor folded, of run `started`: an entry at or before it was had already and is passed over
   let last = 0;
   let started: string | null = null;
-  let cut = false;
+  // a limit dropped entries, or the core said it could not send them all
+  let dropped = false;
+  let missing = false;
+  let asks = new Map<string, Ask>();
+  let answers: CoreAskState = NO_ANSWERS;
+  // What this window answered and the core accepted, by `askKey`: the card is drawn settled with it, as main's card is once its answer
+  // was taken, since the journal keeps no line of a decision and the ask would otherwise read open until its turn moved on.
+  const decided: Decided = new Map();
   // Entries came since the rows were last folded. The fold runs when the rows are read, and the lane reads them only while main's
   // snapshot is not answering, so a window whose main answers folds nothing (a fold of a long session takes milliseconds).
   let dirty = false;
   // Each start, and the stop, takes the next generation; whatever answers for an older one is dropped (rule 1).
   let generation = 0;
+  let stopped = false;
   let telling = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<() => void>();
@@ -104,10 +250,27 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     entries.push({ cursor: d.cursor, session: d.session, seq: d.seq, at: d.at, event: d.event });
     if (entries.length > FEED_ENTRIES) {
       entries = entries.slice(-FEED_ENTRIES);
-      cut = true;
+      dropped = true;
     }
     dirty = true;
     changed(mine);
+  };
+  // One page of what the journal holds before this run's first entry, read once for each run. A read that fails is said as more that
+  // main shows, never as nothing (rule 2).
+  const readOlder = async (mine: number) => {
+    olderAsked = true;
+    try {
+      const page = await reader.read(session, entries[0]?.seq);
+      if (mine !== generation) return;
+      older = page.entries.filter((e) => e.session === session);
+      olderMore = page.more;
+    } catch {
+      if (mine !== generation) return;
+      older = [];
+      olderMore = true;
+    }
+    dirty = true;
+    tell();
   };
   const start = async (tries: number) => {
     const mine = ++generation;
@@ -117,17 +280,22 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       // another run of the app's process numbers its cursors anew: what this feed held is folded again from that run's catch-up
       if (started !== null && hello.started !== started) {
         entries = [];
+        older = [];
+        olderMore = false;
+        olderAsked = false;
         last = 0;
-        cut = false;
+        dropped = false;
+        missing = false;
         dirty = true;
       }
       started = hello.started;
       const sub = await reader.subscribe(hello.page, last, hello.started, heard(mine));
       if (mine !== generation) return;
-      if (sub.missing.includes(session)) cut = true;
+      if (sub.missing.includes(session)) missing = true;
       status = "live";
       dirty = true;
       tell();
+      if (!olderAsked) void readOlder(mine);
     } catch {
       if (mine !== generation) return;
       if (tries + 1 >= START_TRIES) {
@@ -144,12 +312,51 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
   };
   void start(0);
 
+  const setAnswers = (next: CoreAskState) => {
+    answers = next;
+    dirty = true;
+    tell();
+  };
+
+  const fold = (): FeedState => {
+    // the older page holds only what is before this run's first entry; one it shares is this run's (the subscription's)
+    const first = entries[0]?.seq ?? Infinity;
+    const before = older.filter((e) => e.seq < first);
+    let all = [...before, ...entries];
+    // past the limit the oldest go, which is older history that main shows; entries of this run that went are a part cut out (`dropped`)
+    let trimmed = false;
+    if (all.length > FEED_ENTRIES) {
+      all = all.slice(-FEED_ENTRIES);
+      trimmed = true;
+    }
+    const asksFrom = Math.max(0, all.length - entries.length);
+    // a gap in the core's sequence between two entries the window holds is a part it was not sent, never silence
+    const gap = all.some((e, i) => i > 0 && e.seq !== all[i - 1]!.seq + 1);
+    // the core could not send all of this run, and the older page did not reach back to where this run's entries begin
+    const unfilled = missing && (before.length === 0 || before[before.length - 1]!.seq + 1 !== entries[0]?.seq);
+    const items = foldJournalItems(all, asksFrom);
+    // a decision whose ask left the fold is forgotten, so the map is bounded by the asks this feed draws
+    const held = new Set(items.flatMap((i) => (i.kind === "approval" || i.kind === "clarify" ? [askKey(i.id, i.ask_gen ?? 0)] : [])));
+    for (const key of [...decided.keys()]) if (!held.has(key)) decided.delete(key);
+    const built = coreRows(items, decided);
+    asks = built.asks;
+    const reachesStart = (all[0]?.seq ?? 1) <= 1;
+    return {
+      status,
+      rows: built.rows,
+      cut: dropped || gap || (unfilled && entries.length > 0),
+      older: olderAsked && !olderMore && reachesStart && !trimmed && !dropped ? "none" : "in_main",
+      asks: new Set(asks.keys()),
+      answers,
+    };
+  };
+
   return {
     getSnapshot() {
       if (dirty) {
         dirty = false;
         // a feed that could not read the core keeps the rows it had read before, never an empty list in their place (rule 2)
-        state = { status, rows: status === "failed" ? state.rows : rowsOf(entries), cut };
+        state = status === "failed" ? { ...state, status, answers } : fold();
       }
       return state;
     },
@@ -159,8 +366,53 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         listeners.delete(listener);
       };
     },
+    async answer(itemId, choiceId, text = "") {
+      // the ask as this feed last drew it: the one the person was shown, with the generation the core gave it
+      if (dirty) this.getSnapshot();
+      const ask = asks.get(itemId);
+      if (stopped || display === undefined || !ask || typeof ask.ask_gen !== "number") return "unavailable";
+      const askGen = ask.ask_gen;
+      const key = askKey(itemId, askGen);
+      // one answer at a time for each ask: a second press while one is going is no second answer (rule 3)
+      if (answers.answering.includes(key)) return "unavailable";
+      let option: string;
+      let answer: string | undefined;
+      if (ask.kind === "approval") {
+        if (!ask.choices.includes(choiceId as ApprovalChoice)) return "unavailable";
+        option = choiceId;
+      } else {
+        const said = questionAnswer(ask, choiceId, text);
+        if (said === null) return "unavailable";
+        option = "answer";
+        answer = said;
+      }
+      const { [key]: _gone, ...rest } = answers.notes;
+      setAnswers({ answering: [...answers.answering, key], notes: rest });
+      const command: CoreAnswer = { command_id: commandId(), request_id: ask.request_id, option, ...(answer === undefined ? {} : { answer }), seen_revision: 1, ask_gen: askGen, by: "local:owner" };
+      let result: CoreAskNote | "accepted";
+      try {
+        const receipt = await reader.answer(session, display, command);
+        result = receipt.status === "accepted" ? "accepted" : noteOf(receipt);
+      } catch (e) {
+        // the shell refused before the core read it: the window no longer shows the lane, or its chat has ended. Anything else went and
+        // no reply came back, so it may have been decided: it is said so, and never sent again by itself (rule 7)
+        const said = words(e);
+        result = said === NOT_SHOWN ? "not_taken" : said === NO_SESSION ? "gone" : "unconfirmed";
+      }
+      // a feed stopped meanwhile (the page went) changes nothing (rule 1)
+      if (stopped) return result;
+      const answering = answers.answering.filter((k) => k !== key);
+      if (result === "accepted") {
+        decided.set(key, ask.kind === "approval" ? { choice: option as ApprovalChoice } : { answer: answer ?? "" });
+        setAnswers({ answering, notes: answers.notes });
+      } else {
+        setAnswers({ answering, notes: { ...answers.notes, [key]: result } });
+      }
+      return result;
+    },
     stop() {
       generation++;
+      stopped = true;
       if (timer) clearTimeout(timer);
       timer = null;
       listeners.clear();

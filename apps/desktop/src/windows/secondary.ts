@@ -30,7 +30,8 @@ export async function startSecondary(role: Registration, bridge: WindowBridge = 
       // A lane's window reads its session from the core itself (item 221b), so the conversation goes on while main's page reloads. The
       // feed lasts as long as the page: the core ends its subscription when the page goes, or when the window stops showing the lane.
       const laneId = role.target?.kind === "lane" ? role.target.laneId : null;
-      mountSecondary(root, client, bridge, laneId && SESSION_ID.test(laneId) ? createCoreFeed(laneId, core) : null);
+      // Its answers (item 221c) name the display the shell showed it the lane under, which the shell checks before and right before each.
+      mountSecondary(root, client, bridge, laneId && SESSION_ID.test(laneId) ? createCoreFeed(laneId, core, { display: role.displayGeneration }) : null);
     }
   }
   await client.connect();

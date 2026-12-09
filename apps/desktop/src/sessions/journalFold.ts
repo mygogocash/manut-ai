@@ -21,7 +21,9 @@ const KEY = "agent:journal";
 
 /** The kinds the fold leaves out. An ask of a run that is over can never be answered, and the fold keeps no card in any case; an
  *  exit or the session's own notes say nothing a message shows. */
-const SKIPPED = new Set(["approval.request", "clarify.request", "exit"]);
+const SKIPPED = new Set(["exit"]);
+/** An ask's kinds: left out, but for the asks of this run of the app that a lane's own window folds (`asksFrom`, item 221c). */
+const ASKS = new Set(["approval.request", "clarify.request"]);
 
 /** The positions of the `user.message` entries a later `message.dropped` of the same id threw away: the core journals a send once the
  *  chat queued it, before the agent accepts it, and the agent may refuse it afterwards. Each drop takes the nearest message before it
@@ -78,12 +80,14 @@ export function foldJournal(entries: readonly Entry[]): FoldedMsg[] {
 }
 
 /** The rows of the chat `entries` (one session's, oldest first) come to, as the store's own chat holds them: what the second window
- *  draws of its lane from the core (item 221b). An ask is not among them; the fold keeps no card. */
-export function foldJournalItems(entries: readonly Entry[]): ChatItem[] {
-  return foldChat(entries)?.items ?? [];
+ *  draws of its lane from the core (item 221b). An ask is among them only from position `asksFrom` on (item 221c): the window passes
+ *  where this run of the app's entries begin, since an ask of an earlier run can never be answered, and the core numbers its asks
+ *  afresh in each run, so an old ask under a reused request id and generation would be read as the new one. None by default. */
+export function foldJournalItems(entries: readonly Entry[], asksFrom: number = Infinity): ChatItem[] {
+  return foldChat(entries, asksFrom)?.items ?? [];
 }
 
-function foldChat(entries: readonly Entry[]): Chat | undefined {
+function foldChat(entries: readonly Entry[], asksFrom: number = Infinity): Chat | undefined {
   const renamed = earlierRunsRenamed(entries);
   let s: AppState = reduce(blankState(), {
     type: "chat.opened",
@@ -94,7 +98,7 @@ function foldChat(entries: readonly Entry[]): Chat | undefined {
   const refused = refusedSends(entries);
   for (const [at, e] of entries.entries()) {
     const ev = e.event;
-    if (typeof ev?.event !== "string" || SKIPPED.has(ev.event) || ev.event.startsWith("session.")) continue;
+    if (typeof ev?.event !== "string" || SKIPPED.has(ev.event) || ev.event.startsWith("session.") || (ASKS.has(ev.event) && at < asksFrom)) continue;
     if (ev.event === "user.message") {
       // a send the agent refused afterwards was never part of the conversation it kept
       if (refused.has(at)) continue;

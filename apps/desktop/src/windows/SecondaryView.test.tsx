@@ -8,7 +8,7 @@ import type { WindowBridge } from "./bridge";
 import { LaneView, type LaneClient } from "./LaneView";
 import type { LaneActions, LaneState } from "./laneActions";
 import { PROTOCOL_VERSION, type Snapshot, type ViewItem } from "./protocol";
-import type { CoreFeed } from "./coreFeed";
+import type { CoreFeed, FeedState } from "./coreFeed";
 import { SecondaryView } from "./SecondaryView";
 import type { Screen, SecondaryModel } from "./secondaryModel";
 import type { ViewState } from "./viewClient";
@@ -289,9 +289,10 @@ describe("the words", () => {
 
 // Item 221b: the lane's window reads the core itself, and draws what it folded only while main's snapshot is not answering.
 describe("the lane while main is not answering", () => {
-  const feedOf = (rows: ViewItem[]) => {
+  const feedOf = (rows: ViewItem[], more: Partial<FeedState> = {}) => {
     let reads = 0;
-    const feed: CoreFeed = { getSnapshot: () => (reads++, { status: "live", rows, cut: false }), subscribe: () => () => {}, stop() {} };
+    const state: FeedState = { status: "live", rows, cut: false, older: "none", asks: new Set(), answers: { answering: [], notes: {} }, ...more };
+    const feed: CoreFeed = { getSnapshot: () => (reads++, state), subscribe: () => () => {}, answer: async () => "unavailable", stop() {} };
     return { feed, reads: () => reads };
   };
   const page = lanePage([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { kind: "text", itemId: "act-1", text: "Working" }]);
@@ -313,5 +314,48 @@ describe("the lane while main is not answering", () => {
     expect(markup).not.toContain("four");
     expect(markup.match(/data-testid="second-row"/g)).toHaveLength(2);
     expect(reads()).toBe(0);
+  });
+
+  // Item 221c: a card drawn from the core is answered through it, so its buttons do not wait for main; main's own card still does.
+  const card = (itemId: string, gen: number): ViewItem => ({
+    kind: "ask", askKind: "approval", itemId, requestId: itemId.replace("approval-", ""), renderReceipt: `core-${gen}`, presentationVersion: gen,
+    title: "Run a command on this Mac?", exactAction: "rm -rf ./build", options: [{ id: "deny", label: "Deny" }, { id: "once", label: "Approve" }], state: "open",
+  });
+  const buttons = (markup: string, item: string) => {
+    const at = markup.indexOf(`data-item="${item}"`);
+    const li = markup.slice(at, markup.indexOf("</li>", at));
+    return [...li.matchAll(/<button[^>]*data-testid="second-ask-(\w+)"[^>]*>/g)].map((m) => `${m[1]}${/ disabled=""/.test(m[0]) ? " off" : ""}`);
+  };
+
+  it("offers a card the core drew while main is away, and keeps main's own card waiting for main", () => {
+    const withMainsAsk = lanePage([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { ...card("approval-old", 1), renderReceipt: "main-1" } as ViewItem]);
+    const { feed } = feedOf([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, card("approval-r1", 4)], { asks: new Set(["approval-r1"]) });
+    const markup = renderToStaticMarkup(<SecondaryView model={modelOf({ kind: "ready", title: "Fix the cart", stale: true })} client={clientOf(withMainsAsk)} bridge={bridge} feed={feed} />);
+    expect(buttons(markup, "approval-r1")).toEqual(["deny", "once"]);
+    expect(buttons(markup, "approval-old")).toEqual(["deny off", "once off"]);
+  });
+
+  it("says under a card what the core answered, and takes its buttons away once the core said it is over", () => {
+    const notes = { "approval-r1:4": "elsewhere", "approval-r2:5": "unconfirmed" } as const;
+    const { feed } = feedOf([card("approval-r1", 4), card("approval-r2", 5)], { asks: new Set(["approval-r1", "approval-r2"]), answers: { answering: [], notes } });
+    const markup = drawWith(true, feed);
+    expect(buttons(markup, "approval-r1")).toEqual([]);
+    expect(markup).toContain("Answered elsewhere");
+    // an answer that went and was lost may be pressed again: the core decides the ask once whatever is sent
+    expect(buttons(markup, "approval-r2")).toEqual(["deny", "once"]);
+    expect(markup).toContain(DICT.en["second.askCoreUnconfirmed"]);
+  });
+
+  it("says when older messages show in main, and when part of the conversation could not be shown, and neither while main answers", () => {
+    const { feed } = feedOf([{ kind: "text", itemId: "m1", text: "four" }], { older: "in_main", cut: true });
+    const markup = drawWith(true, feed);
+    expect(markup).toContain(DICT.en["second.olderInMain"]);
+    expect(markup).toContain(DICT.en["second.feedCut"]);
+    const quiet = drawWith(true, feedOf([{ kind: "text", itemId: "m1", text: "four" }]).feed);
+    expect(quiet).not.toContain('data-testid="second-older-in-main"');
+    expect(quiet).not.toContain('data-testid="second-feed-cut"');
+    const answering = drawWith(false, feed);
+    expect(answering).not.toContain(DICT.en["second.olderInMain"]);
+    expect(answering).not.toContain(DICT.en["second.feedCut"]);
   });
 });

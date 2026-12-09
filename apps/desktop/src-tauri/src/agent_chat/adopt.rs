@@ -1125,6 +1125,65 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 221c: a lane's own window answers through the one answer path, bound to the exact ask it showed. A press with no generation,
+    /// one on an older generation, one after the window stopped showing the lane, and one for a session with no running chat decide
+    /// nothing; the window's press is decided once however often it is sent, a card's press after it hears who decided, and one answer
+    /// reaches the agent. A window's press counts as the person at this Mac's, whatever it says.
+    #[cfg(unix)]
+    #[test]
+    fn a_lane_windows_answer_is_bound_to_its_ask_and_settles_once_in_the_core() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        use crate::session_core::agent_asks::{Answer, Receipt};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let base = std::env::temp_dir().join(format!("manut-lane-answer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let project = dir.join("project");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let note = dir.join("agent.note");
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = Arc::new(ChatSessions::default());
+        let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+        let s2 = seen.clone();
+        let id = c.start_recorded_mine("claude", &project, "s21", &mine, CHAT_RECORD, move |o| if let ChatOut::Event(e) = o { s2.lock().unwrap().push(e) }).unwrap();
+        assert_eq!(c.lane_chat("s21"), Some(id));
+        assert_eq!(c.lane_chat("s22"), None, "no chat of another row");
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(wait_for(|| seen.lock().unwrap().iter().any(|e| s(e, "event") == "approval.request"), 10));
+        let ask = seen.lock().unwrap().iter().find(|e| s(e, "event") == "approval.request").cloned().unwrap();
+        let rid = s(&ask, "request_id");
+        let generation = ask["ask_gen"].as_u64().expect("stamped before any page hears it");
+        let press = |cmd: &str, ask_gen: Option<u64>, by: &str| Answer { command_id: cmd.into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen, by: by.into() };
+        let shown = AtomicBool::new(true);
+        let shows = || shown.load(Ordering::SeqCst);
+        let invalid = Receipt::Refused { code: "invalid".into(), decided_by: None, option: None };
+        assert_eq!(c.lane_answer("s21", &press("w-0", None, "local:owner"), &shows).unwrap(), invalid, "no generation, no answer");
+        assert_eq!(c.lane_answer("s21", &press("w-1", Some(generation + 1), "local:owner"), &shows).unwrap(), Receipt::Refused { code: "superseded".into(), decided_by: None, option: None });
+        assert_eq!(c.lane_answer("s22", &press("w-2", Some(generation), "local:owner"), &shows).unwrap_err(), "no such session");
+        shown.store(false, Ordering::SeqCst);
+        assert_eq!(c.lane_answer("s21", &press("w-3", Some(generation), "local:owner"), &shows).unwrap(), Receipt::Refused { code: "not_shown".into(), decided_by: None, option: None });
+        assert_eq!(c.asks.open_ids(id), [rid.clone()], "nothing refused above decided the ask");
+        shown.store(true, Ordering::SeqCst);
+        // the window's press, sent twice: one decision, and the same receipt for the second
+        let first = c.lane_answer("s21", &press("w-4", Some(generation), "phone:forged"), &shows).unwrap();
+        assert_eq!(first, Receipt::Accepted);
+        assert_eq!(c.lane_answer("s21", &press("w-4", Some(generation), "phone:forged"), &shows).unwrap(), Receipt::Accepted);
+        // the main window's card, late: refused, and told it was the person at this Mac who decided
+        let late = c.answer(id, &press("card-1", Some(generation), "local:owner")).unwrap();
+        assert_eq!(late, Receipt::Refused { code: "already_decided".into(), decided_by: Some("local:owner".into()), option: Some("once".into()) });
+        assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count() == 1, 10));
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(std::fs::read_to_string(&note).unwrap().lines().filter(|l| l.contains(" answered standin-ask-")).count(), 1, "one answer reached the agent");
+        c.close(id);
+        assert_eq!(c.lane_chat("s21"), None, "a closed chat is no lane's to answer through");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn seq_of(e: &Event) -> u64 {
         e["chat_seq"].as_u64().unwrap()
     }
