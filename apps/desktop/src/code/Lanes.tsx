@@ -39,6 +39,7 @@ import { openFolderInEditor, useEditorChoice } from "./editor";
 import { getSessions, useSessions, type AgentLive } from "../sessions/sessions";
 import { effortTitle } from "../chat/box/effort";
 import type { SessionsState } from "../sessions/sessionTypes";
+import { skipsEveryAsk } from "../sessions/controls";
 import { pickTitle } from "../sessions/titles";
 import { askText, getStore, selectAsks, useStore, type AppState } from "../state/store";
 import { failedNames, laneFactsOf, laneLine, laneStatus, passedOf, testState, type LaneRecord, type LaneStatus } from "./lane";
@@ -149,15 +150,19 @@ export interface LaneRow {
   /** A helper lane (item 102h): its lead's session, its number (Helper 1 is 1) and its lead's title. The band draws it indented under
    *  its lead's row while that row is listed. */
   helper?: { lead: string; n: number; leadTitle: string };
+  /** The mode in force while it skips every ask (Bypass, Full access; item 355b), read as the open lane's header reads it: what the
+   *  agent reported (`live.mode`), else what the lane was started with, and only while the agent runs. None when the mode is
+   *  another, or unknown: the row never guesses a mark. */
+  skipMode?: string;
   /** The agent's id and the lane's title as a job's row names them are `agentId` and `title`. */
 }
 
 export interface LaneRowInput {
-  rec: Pick<SessionRec, "id" | "agent" | "cwd" | "status"> & Partial<Pick<SessionRec, "title" | "modelTitle" | "agentTitle" | "promptTitle" | "error" | "effort" | "lane" | "linkId" | "startedAt" | "job" | "helperOf">>;
+  rec: Pick<SessionRec, "id" | "agent" | "cwd" | "status"> & Partial<Pick<SessionRec, "title" | "modelTitle" | "agentTitle" | "promptTitle" | "error" | "effort" | "mode" | "lane" | "linkId" | "startedAt" | "job" | "helperOf">>;
   agent: string;
   /** A helper lane's lead's title, as its row names it (item 102h). */
   leadTitle?: string;
-  live?: Pick<AgentLive, "branch"> & Partial<Pick<AgentLive, "effort">>;
+  live?: Pick<AgentLive, "branch"> & Partial<Pick<AgentLive, "effort" | "mode">>;
   lane: LaneRecord;
   /** How many files the lane's chat changed (`changedFiles`), which the line of a Checked lane says ("Edited 3 files and ran 14 tests").
    *  Read only for a lane whose last run passed; none counts as no file. */
@@ -228,6 +233,8 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
   // when the turn ended, as the lane saw it; else the last message's time, which an end the lane never saw (a program that ended) is near
   const finishedAt = lane.endedAt ?? lastAt;
   const error = rec.error ?? "";
+  const modeNow = i.live?.mode ?? rec.mode;
+  const skipMode = rec.status === "running" && skipsEveryAsk(rec.agent, modeNow) ? modeNow : undefined;
   // when the turn was rewound, or its files brought back
   const at = lane.revertedAt ?? lane.backAt;
   return {
@@ -263,6 +270,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     ...(lane.endedInterrupted ? { endedInterrupted: true } : {}),
     ...(lane.endedAtLimit ? { atLimit: true } : {}),
     ...(rec.job ? { job: rec.job } : {}),
+    ...(skipMode ? { skipMode } : {}),
     ...(rec.helperOf ? { helper: { lead: rec.helperOf.lead, n: rec.helperOf.index + 1, leadTitle: i.leadTitle ?? "" } } : {}),
     ...(rec.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
     ...(lastAt !== undefined ? { lastAt } : {}),

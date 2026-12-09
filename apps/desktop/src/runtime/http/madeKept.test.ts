@@ -217,6 +217,19 @@ describe("renaming and the removal ask", () => {
     ]);
   });
 
+  it("settles the ask from the recorded yes when a repeat of a lost yes hears already_decided, and not from a recorded no", async () => {
+    const { api, req } = await opened();
+    serveRemoval(api);
+    const approval = await req("made.removal", { shop: SHOP_A.id, id: ID(1), name: "Page 1" });
+    const recorded = (optionId: string) => ({ requestId: approval.id, optionId, seenRevision: 1, decidedBy: "owner-account", role: "owner", decidedAt: NOW });
+    api.on("POST", "/v1/made/removal/decision", { status: 409, json: { error: "already_decided", decision: recorded("keep") } });
+    expect((await refusal(req("made.removalDecision", { approval, approve: true })))?.code).toBe("already_decided");
+    expect((await refusal(req("made.remove", { ask: approval.id })))?.code).toBe("not_settled");
+    api.on("POST", "/v1/made/removal/decision", { status: 409, json: { error: "already_decided", decision: recorded("remove") } });
+    expect(await req("made.removalDecision", { approval, approve: true })).toEqual({});
+    expect(await req("made.remove", { ask: approval.id })).toEqual({ id: ID(1) });
+  });
+
   it("refuses an ask that names another item, name or workspace, a no, and a helper's workspace with nothing sent", async () => {
     const { api, req } = await opened();
     for (const detail of [{ madeId: ID(2) }, { name: "Other" }, { tenant: SHOP_B.id }, { action: "artifact.remove" }]) {

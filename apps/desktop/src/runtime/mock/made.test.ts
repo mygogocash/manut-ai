@@ -87,4 +87,22 @@ describe("Practice's Rename and Delete (item 237q2)", () => {
     await expect(rt.request("made.remove", { ask: no.id })).rejects.toMatchObject({ code: "not_settled" });
     expect((await rt.request("made.list", {})).items).toHaveLength(after.length);
   });
+
+  it("brings every item back as seeded when the same host resets, and refuses an ask opened before", async () => {
+    const agent = new StandInBuddyHost();
+    const host = new MockHost({ now: () => T0, buddy: new AgentBuddy(() => agent) });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+    const seeded = (await rt.request("made.list", {})).items;
+    const [renamed, gone, asked] = seeded;
+    await rt.request("made.rename", { shop: OWN_SHOP, id: renamed.id, name: "Renamed", was: renamed.title });
+    const approval = await rt.request("made.removal", { shop: OWN_SHOP, id: gone.id, name: gone.title });
+    await rt.request("made.removalDecision", { approval, approve: true });
+    await rt.request("made.remove", { ask: approval.id });
+    const open = await rt.request("made.removal", { shop: OWN_SHOP, id: asked.id, name: asked.title });
+    await rt.request("made.removalDecision", { approval: open, approve: true });
+    host.reset();
+    expect((await rt.request("made.list", {})).items.map((i) => [i.id, i.title])).toEqual(seeded.map((i) => [i.id, i.title]));
+    await expect(rt.request("made.remove", { ask: open.id })).rejects.toMatchObject({ code: "not_settled" });
+  });
 });
