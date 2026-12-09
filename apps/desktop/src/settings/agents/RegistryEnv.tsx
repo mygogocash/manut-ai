@@ -67,14 +67,20 @@ export function useEnvKept(entry: string, on: boolean): { read: EnvRead; retry: 
   // The writes of this row, counted here and not in the card, so a write still on its way when the card closed and opened
   // again is still known as older. Only the latest write's answer is applied; when an older one answered after it started,
   // or the latest failed, what the row shows may no longer be the keychain's, so the names are read again.
+  // `pending` counts the writes still out, so the reread also follows when the latest write answered first and an older one
+  // answers last: what the keychain holds is known only once every write has answered.
   const latest = useRef(0);
+  const pending = useRef(0);
   const stale = useRef(false);
-  const begin = useCallback(() => ++latest.current, []);
+  const begin = useCallback(() => {
+    pending.current += 1;
+    return ++latest.current;
+  }, []);
   const settle = useCallback((token: number, kept: string[] | null) => {
-    if (token !== latest.current) {
-      stale.current = true;
-      return;
-    }
+    pending.current = Math.max(0, pending.current - 1);
+    // an older write answering, or the latest answering while an older one is still out, leaves the row unsure of the keychain
+    if (token !== latest.current || pending.current > 0) stale.current = true;
+    if (pending.current > 0) return;
     if (!stale.current) {
       // a write that settled is newer than any read still on its way; a failed one changed nothing
       if (kept) {

@@ -8,7 +8,7 @@ use crate::remote_pairing::tests::{page as pairing_page, registered, FakePair, P
 use crate::remote_pairing::GrantLevel;
 use crate::remote_passkey::testing::{authenticator, Shape};
 use crate::remote_door::{local_hello, DeviceEntry, Door, Hellos};
-use crate::remote_sim_acts::tests::{road_acts, road_listing};
+use crate::remote_sim_acts::tests::{road_acts, road_grace, road_listing, road_views};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::net::{SocketAddr, TcpStream};
@@ -267,6 +267,46 @@ fn over_the_tailnet_door_a_phones_simulator_requests_are_answered_by_the_shell_a
 #[test]
 fn over_the_local_door_a_phones_simulator_requests_are_answered_by_the_shell_and_never_reach_the_page() {
     a_phones_simulator_requests_are_answered_by_the_shell(true);
+}
+
+/// A phone's view of a simulator is the shell's (item 206j): the opening and its frame reach the phone alone, the page hears
+/// nothing of either, and the phone leaving ends the view.
+fn a_phones_simulator_view_is_the_shells_and_ends_with_its_stream(local_road: bool) {
+    let env = FakeEnv::new();
+    let (door, _hub, page) = if local_road { local(&env) } else { tailnet(&env) };
+    let mut ws = dial(&door, DEVICE, 1, local_road);
+    let (mut phone, stream, _session) = handshake(&mut ws, &page);
+    road_grace(&env.acts, DEVICE, stream);
+    // `road_listing()` lists the iPhone as on.
+    for f in phone.seal(br#"{"t":"view_open","id":1,"simulator":"ios:0A1B2C3D-0000-4000-8000-00000000ABCD"}"#) {
+        ws.send(Message::Binary(f.into())).unwrap();
+    }
+    let opened: Value = serde_json::from_slice(&phone.open(&binary(&mut ws)).unwrap().unwrap()).unwrap();
+    assert_eq!(opened["t"], "done", "{opened}");
+    let view = opened["view"].as_str().unwrap().to_owned();
+    let poll = json!({"t": "view_input", "id": 2, "view": view, "action": {"kind": "picture", "frame": null, "offset": 0}}).to_string();
+    for f in phone.seal(poll.as_bytes()) {
+        ws.send(Message::Binary(f.into())).unwrap();
+    }
+    let frame: Value = serde_json::from_slice(&phone.open(&binary(&mut ws)).unwrap().unwrap()).unwrap();
+    assert!(frame["picture"]["data"].is_string(), "{frame}");
+    assert!(page.quiet(), "the page heard nothing of the view or its frame");
+    assert_eq!(road_views(&env.acts), 1);
+    // The stream table ends the session's views before it tells the page the stream closed, so by the time the page hears
+    // it the view is gone, without waiting for the sweep's next look.
+    drop(ws);
+    assert_eq!(page.next()["t"], "close");
+    assert_eq!(road_views(&env.acts), 0);
+}
+
+#[test]
+fn over_the_tailnet_door_a_phones_simulator_view_is_the_shells_and_ends_with_its_stream() {
+    a_phones_simulator_view_is_the_shells_and_ends_with_its_stream(false);
+}
+
+#[test]
+fn over_the_local_door_a_phones_simulator_view_is_the_shells_and_ends_with_its_stream() {
+    a_phones_simulator_view_is_the_shells_and_ends_with_its_stream(true);
 }
 
 fn a_session_outlives_the_page_reloading(local_road: bool) {

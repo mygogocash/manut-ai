@@ -698,6 +698,17 @@ describe("a routine's last run, Run it again, and the owner's words (item 237t)"
     expect(await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" })).toEqual(first);
   });
 
+  it("keeps a newer latest run when a press answers an older run", async () => {
+    // The kept read already holds a run another device finished after the run this press started (the API answers a retried
+    // press with its own run, whatever has happened since).
+    const newerAt = new Date(NOW + 600_000).toISOString();
+    const newer = { ...ran, status: "done", reason: undefined, instant: newerAt, at: newerAt, taskId: "task-newer" };
+    const { req } = await opened({ routines: [routineJson({ lastRun: newer })], schedules: [] });
+    const answered = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-1" });
+    expect(answered.run.job).toBe("task-run-1");
+    expect((await req("routine.list", {})).routines[0].lastRun).toMatchObject({ job: "task-newer" });
+  });
+
   it("starts a run for each routine when two are pressed with the same press id", async () => {
     const { req } = await opened({ routines: [routineJson(), routineJson({ id: "rt-0002-post", name: "Weekly post", member: "pim" })], schedules: [] });
     const a = await req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "same" });
@@ -785,6 +796,9 @@ describe("reading an owned shop's work", () => {
     // a change to the team needs the live shop
     const before = writes(api).length;
     expect(await refusal(req("team.pause", {}))).toEqual({ code: "offline", message: t("rt.offline") });
+    // and so does Run it again: a press from a saved read would start a run the owner never saw the live state of
+    expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "press-offline" })))
+      .toEqual({ code: "offline", message: t("rt.offline") });
     expect(writes(api).slice(before)).toEqual([]);
   });
 });

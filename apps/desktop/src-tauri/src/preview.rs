@@ -763,7 +763,7 @@ pub struct Previews {
     next: AtomicU32,
     /// Monotonic page-reload generation bumped by [`Previews::detach_pages`] so stale adoptions fail closed.
     page_gen: AtomicU64,
-    /// Monotonic reset counter bumped by [`Previews::close_except`] and [`Previews::close_all`].
+    /// Monotonic reset counter bumped by a close-except reset (the ticketed form, `close_except_at`) and by [`Previews::close_all`].
     resets: AtomicU64,
     /// Starts one at a time, so two at once never both find the lane's folder free.
     starting: Mutex<()>,
@@ -786,7 +786,7 @@ impl Previews {
         self.start_for(home, cwd, argv, package, secrets, None, None, sink)
     }
 
-    /// [`Previews::start`] with an optional validated page `session_key` stored for reload re-adoption.
+    /// Starts a preview with an optional validated page `session_key` stored for reload re-adoption.
     #[allow(clippy::too_many_arguments)]
     pub fn start_for<F>(
         &self,
@@ -815,7 +815,7 @@ impl Previews {
         self.start_with_meta(&dir, &program, script, path, package, secrets, &label, session_key, expected_gen, sink)
     }
 
-    /// [`Previews::start`] once the folder is checked and the program found: `program run <script>` in `dir`.
+    /// Starts a preview once the folder is checked and the program found: `program run <script>` in `dir`.
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     fn start_with<F>(&self, dir: &Path, program: &Path, script: &str, path: OsString, package: &str, secrets: &[(String, String)], sink: F) -> Result<u32, String>
@@ -866,7 +866,7 @@ impl Previews {
         self.start_scripts_for(home, cwd, hash, secrets, None, None, sink)
     }
 
-    /// [`Previews::start_scripts`] with an optional validated page `session_key` stored for reload re-adoption.
+    /// Starts a project's scripts preview with an optional validated page `session_key` stored for reload re-adoption.
     pub fn start_scripts_for<F>(
         &self,
         home: &Path,
@@ -1109,9 +1109,9 @@ impl Previews {
         self.list_detached_for(home, &[])
     }
 
-    /// [`Previews::list_detached`] with the caller's open lane folder spellings: resolves each through [`lane_folder`]
+    /// Lists the previews no page holds, with the caller's open lane folder spellings: resolves each through [`lane_folder`]
     /// so symlinked paths (for example `/var/...` vs `/private/var/...`) match the canonical `folder` identically to
-    /// [`Previews::close_except`].
+    /// the close-except reset.
     pub fn list_detached_for(&self, home: &Path, folders: &[PathBuf]) -> Vec<ListedPreview> {
         let mut requested_by_canonical: HashMap<PathBuf, String> = HashMap::new();
         for raw in folders {
@@ -1256,13 +1256,13 @@ impl Previews {
     }
 
     /// Takes the next reset ticket. A caller that queues its close work on a blocking worker takes the ticket when the
-    /// request is dispatched and passes it to [`Previews::close_except_at`], so a request queued before a reload cannot run
+    /// request is dispatched and passes it to the ticketed close-except, so a request queued before a reload cannot run
     /// after the replacement page's reset holding the newest ticket and stop what that page kept.
     pub fn reserve_reset(&self) -> u64 {
         self.resets.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// [`Previews::close_except`] with a ticket taken earlier by [`Previews::reserve_reset`]. A newer reset makes it stop at
+    /// Closes the previews outside `keep`, with a ticket taken earlier by [`Previews::reserve_reset`]. A newer reset makes it stop at
     /// its first ticket check, before it stops or detaches anything.
     pub fn close_except_at(&self, home: &Path, keep: &[PathBuf], ticket: u64) {
         if keep.is_empty() {

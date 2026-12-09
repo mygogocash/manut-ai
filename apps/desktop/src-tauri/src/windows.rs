@@ -3865,10 +3865,11 @@ mod tests {
     #[test]
     fn every_app_event_the_shell_emits_is_known_and_classed() {
         // (file, the event as its emit names it, what it carries)
-        let classed: [(&str, &str, &str); 10] = [
+        let classed: [(&str, &str, &str); 11] = [
             ("chat_link.rs", "\"chat-link\"", "data: the workspace and chat ids a `manut://chat/` link named, sent to main"),
             ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
             ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
+            ("remote_sim_acts.rs", "HOLDS_EVENT", "nothing (`remote-sim-holds`): main's hint to read which simulators a phone holds"),
             ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
             ("term_link.rs", "\"term-link\"", "data: the terminal id a `manut://` link named, sent to main"),
             ("tray.rs", "HIDDEN_EVENT", "nothing (`window-hidden`)"),
@@ -3879,6 +3880,7 @@ mod tests {
         ];
         assert_eq!(crate::disk::EVENT, "disk-level");
         assert_eq!(crate::tray::HIDDEN_EVENT, "window-hidden");
+        assert_eq!(crate::remote_sim_acts::HOLDS_EVENT, "remote-sim-holds");
         assert_eq!(focus::MENU_HINT, "menu-close");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
@@ -3905,7 +3907,7 @@ mod tests {
             }
         }
         emitting.sort();
-        assert_eq!(emitting, ["chat_link.rs", "disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
+        assert_eq!(emitting, ["chat_link.rs", "disk.rs", "lib.rs", "remote_sim_acts.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
         found.sort();
         let mut expected: Vec<(String, String)> = classed.iter().map(|(file, event, _)| (file.to_string(), event.to_string())).collect();
         expected.sort();

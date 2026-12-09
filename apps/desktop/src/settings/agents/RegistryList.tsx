@@ -16,6 +16,10 @@ import { EnvCard, missingNames, useEnvKept } from "./RegistryEnv";
 function RegistryRow({ o, busy, onAdd }: { o: RegistryOffer; busy: boolean; onAdd: (o: RegistryOffer) => void }) {
   const needsEnv = o.env.length > 0 && (o.state === "offered" || o.state === "yours");
   const { read, retry, writes } = useEnvKept(o.id, needsEnv);
+  // The names the last answered read gave. The open card keeps drawing over a later read that failed, so a draft being typed and
+  // the focused field are not lost; the row says the read failed beside it and offers no Add… until the names are confirmed.
+  const lastKept = useRef<string[] | null>(null);
+  if (read.status === "read") lastKept.current = read.kept;
   const [open, setOpen] = useState(false);
   const keys = useRef<HTMLButtonElement | null>(null);
   const wasOpen = useRef(false);
@@ -103,7 +107,7 @@ function RegistryRow({ o, busy, onAdd }: { o: RegistryOffer; busy: boolean; onAd
         {o.description && <span className="areg-data areg-d">{o.description}</span>}
       </div>
       <div className="st-v areg-acts">{action}</div>
-      {open && read.status === "read" && <EnvCard o={o} kept={read.kept} writes={writes} onClose={() => setOpen(false)} />}
+      {open && lastKept.current !== null && <EnvCard o={o} kept={read.status === "read" ? read.kept : lastKept.current} writes={writes} onClose={() => setOpen(false)} />}
     </div>
   );
 }

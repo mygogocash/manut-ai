@@ -101,8 +101,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.next.skipped": "已跳过。这一步没有做，所以这个工作现在显示为部分完成。",
   "job.next.restarted": "已作为新的一次运行重新开始。这次运行按原样保留。",
   "job.next.openRun": "查看新的运行",
-  "job.next.refused": "无法开始（{reason}）。这个工作没有变化。请检查后再试。",
-  "job.next.unknown": "没有收到回复，无法确认是否已开始。上方正在重新读取这个工作；再试之前请先查看。再按一次最多只会执行一次。",
+  "job.next.refused": "无法开始（{reason}）。这次尝试没有开始。请检查这个工作后再试。",
+  "job.next.unknown": "没有收到回复，无法确认是否已开始。上方正在重新读取这个工作；读取成功后，再试之前请先查看；如果没有读取成功，仍然无法确认。再按一次最多只会执行一次。",
   "job.next.none": "这一步暂时还不能在这里重试。",
   "job.next.noneRedo": "暂时还不能只重试这一步。“再做一次”会把整个工作重新做一遍。",
   // Something was wrong's quick picks (item 237o)

@@ -211,6 +211,15 @@ phone says it is in use) rather than waiting for a place. A listing still takes 
 share the one on its way. `serve.ts` answers both, as described above, only in the web build's preview and in tests that
 hand in no shell.
 
+**And a simulator's screen** (item 206j, `src-tauri/src/remote_sim_acts/views.rs`; docs/remote-access.md, "A simulator's
+screen in the core"). A phone's `view_open` of a simulator, and its `view_input` and `view_close` of that view, never reach
+the page either: the shell names the view (`sim-` and 32 hex digits), reads its pictures and taps and types through the
+same `Simulators`, and hands each frame to that phone's session alone. The rules under "On a phone" hold there, with two
+changes: a second tap or typing while one is under way on the view is refused `busy` (the hold stands) rather than waiting
+behind it, and a phone holds at most four views over all its channels. The band learns which simulators a phone holds from
+the shell (`remote_sim_holds`), never a frame. `MachineViews` serves a simulator's view, as described above, only in the
+web build's preview and in tests that hand in no shell.
+
 ## What asks and what does not
 
 The one promise holds: anything public, costly or irreversible asks first, through `packages/approval-core`.

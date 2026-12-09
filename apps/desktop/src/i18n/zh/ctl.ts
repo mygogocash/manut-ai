@@ -44,5 +44,5 @@ export const ctl: Record<keyof typeof en, string> = {
   "ctl.skip.busy": "Bypass 会重新启动通道：请等这一轮结束或停止它，然后再开启。",
   "ctl.skip.kept": "在后台持续运行的通道不提供 Bypass。",
   "ctl.skip.fresh": "请先发送第一条消息，再开启 Bypass：它会接着对话重新启动通道。",
-  "ctl.skip.notStarted": "未能开启 Bypass：{error} 你可以再试一次。",
+  "ctl.skip.notStarted": "未能开启 Bypass。你可以再试一次。原因：{error}",
 };
