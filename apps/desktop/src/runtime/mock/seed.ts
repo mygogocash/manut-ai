@@ -138,6 +138,9 @@ export interface JobSeed {
   trace: readonly TraceStep[];
   /** the words the member wrote for the owner to read, when the job drafted something (`Job.draft`) */
   draft?: string;
+  /** the steps a still-working job will take next, in plain words (`Job.plannedSteps`, item 325c); Practice takes them one at a
+   *  time and each becomes a real trace step as it is reached */
+  planned?: readonly string[];
   /** what the job made that the Artifacts page lists (item 237q): each post, page, sheet or file, with what it holds, or no body
    *  while the job is still making it. Its status and time are the job's own, read when listed. */
   made?: readonly MadeSeed[];
@@ -228,6 +231,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     costSatang: 31,
     tookSeconds: null,
     trace: [step("draft_post", "first draft, 2 captions", 14_000, { costSatang: 31, tokens: 640, result: "running" })],
+    planned: ["Pick the best caption for each photo", "Check the captions against your tone", "Put the captions in a draft for you"],
     made: [{ kind: "page", title: "Portfolio page captions" }],
   },
   {
