@@ -358,9 +358,14 @@ impl Acts {
     /// request, an unknown name, no room for another act) is handed back for the table to send, and anything else runs on
     /// a thread of its own, which answers through `reply` once done.
     pub fn take(self: &Arc<Self>, device: &str, stream: u32, session: u64, request: &Value, reply: Arc<dyn Reply>) -> Option<Vec<u8>> {
+        // A request refused here spends the challenge its passkey answer names, as one refused later does (`answer`).
+        let refuse_now = |refusal: Value| {
+            self.spend(device, request.get("passkey"));
+            Some(bytes(&refusal))
+        };
         let (id, act) = match read(request) {
             Ok(read) => read,
-            Err(refusal) => return Some(bytes(&refusal)),
+            Err(refusal) => return refuse_now(refusal),
         };
         let power = !matches!(act, Act::List);
         let name = if power { SIM_POWER } else { SIM_LIST };
@@ -369,7 +374,8 @@ impl Acts {
             let mut state = self.state.lock_or_recover();
             let powers = state.channels.get(&key).map_or(0, |c| c.powers);
             if state.running >= ACTS_MAX || (power && powers >= ACTS_AT_ONCE) {
-                return Some(bytes(&refused(Some(id), Some(name), "busy")));
+                drop(state);
+                return refuse_now(refused(Some(id), Some(name), "busy"));
             }
             state.running += 1;
             let channel = state.channels.entry(key.clone()).or_default();
@@ -390,7 +396,7 @@ impl Acts {
         });
         if spawned.is_err() {
             drop(Slot { acts: self, key, power });
-            return Some(bytes(&refused(Some(id), Some(name), "busy")));
+            return refuse_now(refused(Some(id), Some(name), "busy"));
         }
         None
     }
@@ -402,13 +408,19 @@ impl Acts {
             Ok(answer) => answer,
             Err(reason) => {
                 if let Act::Power { passkey, .. } = act {
-                    if let Some(challenge) = challenge_id(passkey.as_ref()) {
-                        let mut gate = self.env.gate().lock_or_recover();
-                        gate.get_or_insert_with(Gate::new).spend(&challenge, &key.device);
-                    }
+                    self.spend(&key.device, passkey.as_ref());
                 }
                 refused(Some(id), Some(name), reason)
             }
+        }
+    }
+
+    /// Spends, unchecked, the challenge a refused request's passkey answer names, when it waits for `device` (serve.ts
+    /// `#spendUnchecked`), so it does not hold one of the phone's four places for its whole minute.
+    fn spend(&self, device: &str, passkey: Option<&Value>) {
+        if let Some(challenge) = challenge_id(passkey) {
+            let mut gate = self.env.gate().lock_or_recover();
+            gate.get_or_insert_with(Gate::new).spend(&challenge, device);
         }
     }
 

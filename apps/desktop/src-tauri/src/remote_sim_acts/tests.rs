@@ -492,6 +492,14 @@ fn an_answer_refused_before_its_check_still_spends_its_challenge() {
     let mut late = power(3, PIXEL, "boot");
     late["passkey"] = answer_to(&s, &challenge, &Shape::default());
     assert_eq!(reason(&ask(&s, late)), "unknown", "its challenge is gone");
+    // Refused at once, before any thread (an action no phone may ask), it is spent all the same.
+    let challenge = ask(&s, power(4, PIXEL, "boot"));
+    let mut erase = power(5, PIXEL, "erase");
+    erase["passkey"] = answer_to(&s, &challenge, &Shape::default());
+    assert_eq!(reason(&ask(&s, erase)), "malformed");
+    let mut late = power(6, PIXEL, "boot");
+    late["passkey"] = answer_to(&s, &challenge, &Shape::default());
+    assert_eq!(reason(&ask(&s, late)), "unknown", "its challenge is gone");
     assert!(s.tools.asked().is_empty());
 }
 
