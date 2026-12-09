@@ -212,6 +212,9 @@ const keys = {
   /// 30 newer runs have pushed that run out of the list. Each is kept until its press has expired (`PRESS_TTL_MS`).
   presses: (tenant: string, routineId: string) => `routine-press:${enc(tenant)}:${routineId}:`,
   press: (tenant: string, routineId: string, press: string) => `routine-press:${enc(tenant)}:${routineId}:${press}`,
+  /// The latest `nowMs` any press claim of the routine has carried. It is under its own prefix, so listing the presses
+  /// never reads it.
+  pressClock: (tenant: string, routineId: string) => `routine-pressclock:${enc(tenant)}:${routineId}`,
   allPresses: (tenant: string) => `routine-press:${enc(tenant)}:`,
   face: (tenant: string, member: WorkerMember) => `team-face:${enc(tenant)}:${member}`,
   allFaces: (tenant: string) => `team-face:${enc(tenant)}:`,
@@ -473,6 +476,7 @@ function deleteRoutine(kv: SyncKvStorage, tenant: string, routineId: string, act
   kv.put(keys.state(tenant), state);
   for (const [key] of [...kv.list({ prefix: keys.runs(tenant, routineId) })]) kv.delete(key);
   for (const [key] of [...kv.list({ prefix: keys.presses(tenant, routineId) })]) kv.delete(key);
+  kv.delete(keys.pressClock(tenant, routineId));
   audit(kv, tenant, actor, { action: "routine.removed", subject: { routineId }, outcome: "ok" });
   return ok({ removed: routineId });
 }
@@ -839,11 +843,19 @@ const WRITES: Readonly<Record<string, Write>> = {
         (press === undefined ? pressedAt !== undefined : !isTime(pressedAt))) {
       return refuse(400, "invalid_request");
     }
+    // A press claim is judged at the latest time any press claim of this routine has carried, never at its own sample
+    // alone: the Worker samples `nowMs` before the claim reaches the store, so a delayed claim can carry a time from before
+    // a later claim pruned the press's record. Judged at its own earlier time it would pass the expiry check, find no
+    // record, and start the job a second time. The high-water mark is read and written in this one synchronous call.
+    const clockKey = keys.pressClock(tenant, routineId);
+    const judgedAt = press === undefined ? nowMs : Math.max(nowMs, kv.get<number>(clockKey) ?? 0);
     // Refused before admission: an expired press cannot be told from a new one once its record has gone, so it is never
     // taken as either. The clock check bounds how long a record must outlive its press (`PRESS_SKEW_MS`).
     if (press !== undefined && isTime(pressedAt)) {
-      if (pressedAt - nowMs > PRESS_SKEW_MS) return refuse(409, "press_clock");
-      if (nowMs - pressedAt > PRESS_TTL_MS) return refuse(409, "press_expired");
+      if (pressedAt - judgedAt > PRESS_SKEW_MS) return refuse(409, "press_clock");
+      if (judgedAt - pressedAt > PRESS_TTL_MS) return refuse(409, "press_expired");
+      // Written only after the checks, so a refused claim cannot move the clock forward.
+      if (judgedAt > (kv.get<number>(clockKey) ?? 0)) kv.put(clockKey, judgedAt);
     }
     const state = readState(kv, tenant);
     const routine = state.routines.find((candidate) => candidate.id === routineId);
@@ -882,7 +894,7 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (press !== undefined && (held || gate)) return refuse(409, (held ?? gate) as string);
     // At the cap a new press is refused, never admitted by pushing out a record whose press could still be retried: that
     // record's retry would then be taken as new and start the job twice. Only expired records are deleted on the way.
-    if (press !== undefined && prunePresses(kv, tenant, routineId, nowMs) >= PRESSES_KEPT) return refuse(429, "too_many_presses");
+    if (press !== undefined && prunePresses(kv, tenant, routineId, judgedAt) >= PRESSES_KEPT) return refuse(429, "too_many_presses");
     const status: RunStatus = held ? "skipped" : late ? "missed" : gate ? "skipped" : "running";
     const reason = held ?? (late ? null : gate);
     const run: RoutineRun = { routineId, instant: iso(instant), status, ...(reason ? { reason } : {}),

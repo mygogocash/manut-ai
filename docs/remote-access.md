@@ -909,7 +909,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     the pairing and the record again once the write is back, and only then tells the phone `paired`; a move the keychain
     refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`, except when the move had already written the
     phone among the paired phones and the keychain then refuses its removal too: that phone stays paired (the pending
-    item's sweeps never reach the paired document) and shows in the paired list, where Unpair removes it. A quit between the two
+    item's sweeps never reach the paired document) and shows in the paired list, where Unpair removes it when the keychain permits the removal (while it keeps refusing, Unpair fails too and the phone stays paired). A quit between the two
     words leaves the phone pending, never paired, and the app's start sweeps what is pending (sparing an open pairing's
     own); so does each new pairing, which is refused (`invalid`) when its sweep cannot read or write the pending item.
     A sweep that fails leaves the phone pending, and the next start or pairing tries again. Unpair
@@ -1033,7 +1033,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     journal of the channel's own. Its own chat in front is left to the projection. Only the newest 200 rows that have
     said anything are looked at, and a chat new to the list waits for the next list read. Limits: 64 channels listing
     (the oldest let go) and 64 row changes a channel a tick (one not sent takes its number and is carried by the next
-    list read, at most 5 seconds later). Stopping is as for the chat in front, read at the tick's start and before each
+    list read, which the phone polls every 5 seconds while it is visible and connected, so the row is restored by the next successful list read and a slow or failed read delays it). Stopping is as for the chat in front, read at the tick's start and before each
     send.
   - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
     when the request is taken and again after the journal read, right before the answer (`not_offered`,

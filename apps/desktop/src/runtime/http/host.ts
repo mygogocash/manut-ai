@@ -1452,13 +1452,15 @@ export class HttpHost {
       // or a timeout after the request went out reads `offline` too (the shell's exit codes, api_link.rs), so it is no refusal.
       // The kept read was refused before anything was sent, above.
       if (e instanceof OpError && (e.code === "unavailable" || e.code === "offline")) throw new OpError("unknown", t("job.next.unknown"));
-      this.nextSent.delete(key);
+      // Only this press's own entry: two calls can share a press after a canvas is reopened, and a later press kept under the
+      // same job key must survive this reply, or its retry would go out as a new press and could start a second run.
+      if (this.nextSent.get(key) === body) this.nextSent.delete(key);
       throw e;
     }
     await this.refresh().catch(() => undefined);
     const answered = decodeNext(json);
     if (!answered) throw new OpError("unknown", t("job.next.unknown"));
-    this.nextSent.delete(key);
+    if (this.nextSent.get(key) === body) this.nextSent.delete(key);
     return answered;
   }
 
