@@ -45,7 +45,8 @@ use tungstenite::{Message, WebSocket};
 use crate::lock::LockOrRecover;
 use crate::remote_channel::{word, Sessions, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES};
 use crate::remote_pairing::{PairWire, Pairing};
-use crate::remote_streams::{PairingHook, Road, Streams};
+use crate::remote_sim_acts::{Acts, Reply};
+use crate::remote_streams::{ActsHook, PairingHook, Road, Streams};
 use crate::remote_keys::{b64url, from_b64url, is_b64url, is_device_id};
 
 /// A ping every 50 seconds, which the relay answers without waking (section 11).
@@ -208,6 +209,10 @@ pub trait Env: Send + Sync + 'static {
     /// The pairing a stream for an unknown device may belong to (item 206h): the app's one, or a test's.
     fn pairing(&self) -> Arc<Pairing> {
         crate::remote_pairing::PAIRING.clone()
+    }
+    /// Where a phone's simulator requests are answered (item 206i): the app's acts, or a test's.
+    fn acts(&self) -> Arc<Acts> {
+        crate::remote_sim_acts::ACTS.clone()
     }
 }
 
@@ -583,7 +588,14 @@ impl Link {
     fn set_pairing(&mut self, me: Weak<Mutex<Link>>, env: Arc<dyn Env>) {
         self.streams.set_pairing(PairingHook {
             pairing: env.pairing(),
-            wire: Box::new(move |stream, token| Arc::new(RelayWire { link: me.clone(), stream, token, env: env.clone() })),
+            wire: {
+                let (me, env) = (me.clone(), env.clone());
+                Box::new(move |stream, token| Arc::new(RelayWire { link: me.clone(), stream, token, env: env.clone() }))
+            },
+        });
+        self.streams.set_acts(ActsHook {
+            acts: env.acts(),
+            reply: Box::new(move |stream, session| Arc::new(RelayReply { link: me.clone(), stream, session, env: env.clone() })),
         });
     }
 
@@ -863,6 +875,26 @@ impl PairWire for RelayWire {
             let Link { streams, out, .. } = &mut *l;
             streams.pairing_close(self.stream, self.token, out, self.env.sessions());
         }
+    }
+}
+
+/// How a simulator act's answer reaches the session it came on over the relay (item 206i): sealed for exactly that session
+/// and queued on the link's outbox, under the link's lock. A link that is gone, or a stream that now holds another
+/// session, takes nothing.
+struct RelayReply {
+    link: Weak<Mutex<Link>>,
+    stream: u32,
+    session: u64,
+    env: Arc<dyn Env>,
+}
+
+impl Reply for RelayReply {
+    fn send(&self, message: &[u8]) -> bool {
+        self.link.upgrade().is_some_and(|link| link.lock_or_recover().page_message(self.stream, self.session, message, self.env.sessions()).is_ok())
+    }
+
+    fn alive(&self) -> bool {
+        self.link.upgrade().is_some_and(|link| link.lock_or_recover().streams.session_of(self.stream) == Some(self.session))
     }
 }
 

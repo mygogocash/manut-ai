@@ -27,6 +27,7 @@ use serde_json::{json, Value};
 use crate::lock::LockOrRecover;
 use crate::remote_channel::{word, Sessions};
 use crate::remote_pairing::{PairWire, Pairing};
+use crate::remote_sim_acts::{Acts, Reply};
 
 /// What waits for a page that is reloading: at most this many events, and this many bytes of them. An event that does not
 /// fit is dropped; if it was a phone's message its stream ends, so the phone redials rather than wait for an answer that
@@ -102,6 +103,16 @@ pub struct Streams {
     /// The pairing a stream for an unknown device may belong to, and how the pairing reaches this road outside a frame.
     /// With none (a road made before its owner set it), every such stream is closed.
     pairing: Option<PairingHook>,
+    /// Where a phone's simulator requests go (item 206i), and how their answers reach this road. With none (a road made
+    /// before its owner set it, and the tests of the table alone), they reach the page as every other message does.
+    acts: Option<ActsHook>,
+}
+
+/// What a road hands its streams so a phone's simulator requests are answered in the shell (item 206i): the acts, and a
+/// maker of the reply bound to stream `stream` and session `session` on this road.
+pub struct ActsHook {
+    pub acts: Arc<Acts>,
+    pub reply: Box<dyn Fn(u32, u64) -> Arc<dyn Reply> + Send>,
 }
 
 /// What a road hands its streams so a pairing's stream can be bound (item 206h): the pairing, and a maker of the wire that
@@ -123,7 +134,12 @@ impl Default for Streams {
 
 impl Streams {
     pub fn new() -> Self {
-        Streams { streams: HashMap::new(), page: None, queue: VecDeque::new(), queue_bytes: 0, stopped: false, pairing: None }
+        Streams { streams: HashMap::new(), page: None, queue: VecDeque::new(), queue_bytes: 0, stopped: false, pairing: None, acts: None }
+    }
+
+    /// Lets this road answer its phones' simulator requests in the shell.
+    pub fn set_acts(&mut self, hook: ActsHook) {
+        self.acts = Some(hook);
     }
 
     /// Lets this road carry the pairing's door.
@@ -309,10 +325,23 @@ impl Streams {
             }
             Stream::Open { id, device } => {
                 let opened = sessions.lock_or_recover().open(id, payload);
+                let proved = device.clone();
                 self.streams.insert(stream, Stream::Open { id, device });
                 match opened {
                     Ok(Some(message)) => {
                         let message = zeroize::Zeroizing::new(message);
+                        // A simulator request is the shell's to answer (item 206i), and the page never sees it. What the acts
+                        // answer at once is sent here; anything else they answer later through the reply, which takes this
+                        // lock again, so they never send from inside it.
+                        if let Some(hook) = &self.acts {
+                            if let Some(request) = crate::remote_sim_acts::claim(&message) {
+                                let reply = (hook.reply)(stream, id);
+                                if let Some(answer) = hook.acts.take(&proved, stream, id, &request, reply) {
+                                    let _ = self.page_message(stream, id, &answer, road, sessions);
+                                }
+                                return;
+                            }
+                        }
                         if !self.emit(json!({"t": "message", "stream": stream, "message": b64(&message)}), Some((stream, id))) {
                             self.end_stream(stream, road, sessions);
                         }
@@ -438,8 +467,7 @@ impl Streams {
         !self.streams.is_empty()
     }
 
-    /// The session open on `stream`, for the tests.
-    #[cfg(test)]
+    /// The session open on `stream`: what a simulator act's reply checks before it answers.
     pub fn session_of(&self, stream: u32) -> Option<u64> {
         match self.streams.get(&stream) {
             Some(Stream::Open { id, .. }) => Some(*id),

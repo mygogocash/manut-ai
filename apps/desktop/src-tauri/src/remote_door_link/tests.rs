@@ -8,6 +8,7 @@ use crate::remote_pairing::tests::{page as pairing_page, registered, FakePair, P
 use crate::remote_pairing::GrantLevel;
 use crate::remote_passkey::testing::{authenticator, Shape};
 use crate::remote_door::{local_hello, DeviceEntry, Door, Hellos};
+use crate::remote_sim_acts::tests::{road_acts, road_listing};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::net::{SocketAddr, TcpStream};
@@ -31,6 +32,7 @@ struct FakeEnv {
     sessions: Mutex<Sessions>,
     pair: Arc<FakePair>,
     pairing: Arc<Pairing>,
+    acts: Arc<Acts>,
 }
 
 impl FakeEnv {
@@ -40,7 +42,7 @@ impl FakeEnv {
         sessions.begin(true);
         let pair = FakePair::new();
         let pairing = Arc::new(Pairing::new(pair.clone()));
-        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing })
+        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing, acts: road_acts(DEVICE) })
     }
 }
 
@@ -53,6 +55,9 @@ impl Env for FakeEnv {
     }
     fn pairing(&self) -> Arc<Pairing> {
         self.pairing.clone()
+    }
+    fn acts(&self) -> Arc<Acts> {
+        self.acts.clone()
     }
 }
 
@@ -212,6 +217,41 @@ fn over_the_tailnet_door_a_kept_phones_session_is_answered_in_the_shell_and_the_
 #[test]
 fn over_the_local_door_a_kept_desktops_session_is_answered_in_the_shell_and_the_page_sees_only_whole_messages() {
     a_kept_phones_session_is_answered_in_the_shell(true);
+}
+
+/// A phone's simulator requests are the shell's (item 206i): the page is told nothing of them, and the phone reads the
+/// shell's answer, sealed for its session, whether it is answered later (a listing) or at once (a name that stays on the
+/// Mac). Every other message still reaches the page.
+fn a_phones_simulator_requests_are_answered_by_the_shell(local_road: bool) {
+    let env = FakeEnv::new();
+    let (door, _hub, page) = if local_road { local(&env) } else { tailnet(&env) };
+    let mut ws = dial(&door, DEVICE, 1, local_road);
+    let (mut phone, _stream, _session) = handshake(&mut ws, &page);
+    for f in phone.seal(br#"{"t":"sim_list","id":1}"#) {
+        ws.send(Message::Binary(f.into())).unwrap();
+    }
+    let answer: Value = serde_json::from_slice(&phone.open(&binary(&mut ws)).unwrap().unwrap()).unwrap();
+    assert_eq!(answer, json!({"t": "simulators", "id": 1, "simulators": road_listing()}));
+    for f in phone.seal(br#"{"t":"sim_erase","id":2,"simulator":"android:Pixel_8_API_35"}"#) {
+        ws.send(Message::Binary(f.into())).unwrap();
+    }
+    let answer: Value = serde_json::from_slice(&phone.open(&binary(&mut ws)).unwrap().unwrap()).unwrap();
+    assert_eq!(answer, json!({"t": "refused", "id": 2, "request": "sim_erase", "reason": "stays_on_mac"}));
+    assert!(page.quiet(), "the page heard nothing of either");
+    for f in phone.seal(br#"{"t":"status","id":3}"#) {
+        ws.send(Message::Binary(f.into())).unwrap();
+    }
+    assert_eq!(unb64(&page.next()["message"]), br#"{"t":"status","id":3}"#);
+}
+
+#[test]
+fn over_the_tailnet_door_a_phones_simulator_requests_are_answered_by_the_shell_and_never_reach_the_page() {
+    a_phones_simulator_requests_are_answered_by_the_shell(false);
+}
+
+#[test]
+fn over_the_local_door_a_phones_simulator_requests_are_answered_by_the_shell_and_never_reach_the_page() {
+    a_phones_simulator_requests_are_answered_by_the_shell(true);
 }
 
 fn a_session_outlives_the_page_reloading(local_road: bool) {

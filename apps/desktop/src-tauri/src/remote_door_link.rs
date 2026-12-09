@@ -28,7 +28,8 @@ use crate::lock::LockOrRecover;
 use crate::remote_channel::Sessions;
 use crate::remote_door::{DoorEvents, DoorWire};
 use crate::remote_pairing::{PairWire, Pairing};
-use crate::remote_streams::{PairingHook, Road, Sink, Snapshot, Streams};
+use crate::remote_sim_acts::{Acts, Reply};
+use crate::remote_streams::{ActsHook, PairingHook, Road, Sink, Snapshot, Streams};
 
 /// What the hub reads from the shell at the moment of use. The real one reads the switch and the process's session table;
 /// a test's hands in its own.
@@ -38,6 +39,10 @@ pub trait Env: Send + Sync + 'static {
     /// The pairing a door's unknown device may belong to (item 206h): the app's one, or a test's.
     fn pairing(&self) -> Arc<Pairing> {
         crate::remote_pairing::PAIRING.clone()
+    }
+    /// Where a phone's simulator requests are answered (item 206i): the app's acts, or a test's.
+    fn acts(&self) -> Arc<Acts> {
+        crate::remote_sim_acts::ACTS.clone()
     }
 }
 
@@ -95,10 +100,15 @@ impl Hub {
     pub fn new(env: Arc<dyn Env>) -> Arc<Hub> {
         Arc::new_cyclic(|me: &Weak<Hub>| {
             let mut streams = Streams::new();
-            let me = me.clone();
+            let wire_to = me.clone();
             streams.set_pairing(PairingHook {
                 pairing: env.pairing(),
-                wire: Box::new(move |stream, token| Arc::new(HubWire { hub: me.clone(), stream, token })),
+                wire: Box::new(move |stream, token| Arc::new(HubWire { hub: wire_to.clone(), stream, token })),
+            });
+            let reply_to = me.clone();
+            streams.set_acts(ActsHook {
+                acts: env.acts(),
+                reply: Box::new(move |stream, session| Arc::new(HubReply { hub: reply_to.clone(), stream, session })),
             });
             Hub { streams: Mutex::new(streams), wire: Mutex::new(None), env }
         })
@@ -213,6 +223,25 @@ impl PairWire for HubWire {
         if let Some(hub) = self.hub.upgrade() {
             hub.with(|s, out, sessions| s.pairing_close(self.stream, self.token, out, sessions));
         }
+    }
+}
+
+/// How a simulator act's answer reaches the session it came on over this door (item 206i): sealed under the hub's lock and
+/// handed to the door after, as the page's messages are. A hub that is gone, or a stream that now holds another session,
+/// takes nothing.
+struct HubReply {
+    hub: Weak<Hub>,
+    stream: u32,
+    session: u64,
+}
+
+impl Reply for HubReply {
+    fn send(&self, message: &[u8]) -> bool {
+        self.hub.upgrade().is_some_and(|hub| hub.page_message(self.stream, self.session, message).is_ok())
+    }
+
+    fn alive(&self) -> bool {
+        self.hub.upgrade().is_some_and(|hub| hub.streams.lock_or_recover().session_of(self.stream) == Some(self.session))
     }
 }
 
