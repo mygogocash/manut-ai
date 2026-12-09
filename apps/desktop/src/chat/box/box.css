@@ -9,7 +9,10 @@
   display: inline-flex;
   min-width: 0;
 }
-.bx-w:has(> .bx-pick),
+/* Only the menus whose Popover has `fit` (this box's model menu and the approval menu) anchor to their own chip. The older picker
+   (`chat/model/ModelPicker.slot.tsx` with `inBox`) also has a `.bx-pick` child but a 320px popover without `fit`, which would run past
+   the window's edge from a chip's right edge, so it keeps the composer as its anchor. */
+.bx-w.bx-fit,
 .ss-pick-w:has(> .bx-approval) {
   position: relative;
 }
