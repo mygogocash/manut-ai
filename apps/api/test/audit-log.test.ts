@@ -155,7 +155,8 @@ describe("appending to a shop's audit log", () => {
     const tenant = freshTenant("refusals");
     expect((await append(tenant, shopCreated(), {})).status).toBe(403);
     for (const record of [
-      { ...shopCreated(), action: "shop.renamed" },
+      // An action the log does not know. `shop.renamed` was this example until item 237u made it one.
+      { ...shopCreated(), action: "shop.repainted" },
       { ...shopCreated(), outcome: "maybe" },
       { ...shopCreated(), subject: { note: "anything" } },
       { ...shopCreated(), subject: { messageId: "ส่งของให้ด้วยนะคะ" } },

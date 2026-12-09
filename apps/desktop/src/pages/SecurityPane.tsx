@@ -7,7 +7,7 @@
 // Only the owner reads or changes this. The page is listed only while the switcher shows a shop the person owns, and the API answers a
 // helper's session 403 `owner_only` whatever is asked. Like People, the page has its own client of the runtime, and the helpers' names
 // pass through its own state only.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
 import { createRuntime, type RuntimeAdapter } from "../runtime";
@@ -17,6 +17,7 @@ import { formKeys } from "./formKeys";
 import { Loading } from "./Loading";
 import { LOADING, load, unavailable, type Load } from "./load";
 import { deviceLines, deviceName, MOVED_ON, nameOrHelper, refusalText } from "./people";
+import { OwnDevicesView, useOwnDevices } from "./OwnDevices";
 import { peopleOffered } from "./PeoplePane";
 import "./people.css";
 
@@ -87,13 +88,15 @@ function DeviceRow({ helper, name, d, p }: { helper: string; name: string; d: He
 }
 
 /** The page: its name and what it does, then each helper with their devices, or why the devices could not be read. */
-export function SecurityView({ p }: { p: SecurityProps }) {
+export function SecurityView({ p, own }: { p: SecurityProps; own?: ReactNode }) {
   const { state, ui } = p;
   return (
     <div className="st-page st-wide people" data-testid="security" aria-busy={state.kind === "loading" || undefined}>
       <div className="phead">
         <h1 className="ph1">{t("people.sec.nav")}</h1>
       </div>
+      {/* The owner's own devices come first (item 237u), then each helper's. */}
+      {own}
       <p className="hint">{t("people.sec.intro")}</p>
       {ui.error && (
         <p className="msg err" role="alert" data-testid="security-error">
@@ -344,5 +347,6 @@ export function useSecurity(shop: string | null, settled = true): SecurityProps 
 /** Settings › Security, for the shop the switcher shows. */
 export function SecurityPage() {
   const s = useStore();
-  return <SecurityView p={useSecurity(s.shops.current, s.shops.switching === null)} />;
+  const settled = s.shops.switching === null;
+  return <SecurityView p={useSecurity(s.shops.current, settled)} own={<OwnDevicesView p={useOwnDevices(s.shops.current, settled)} />} />;
 }

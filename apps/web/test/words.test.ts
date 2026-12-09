@@ -1096,6 +1096,16 @@ describe("the audit log's words for the owner's linked account", () => {
       .toBe("Fon (linked account owner-1) signed Mint out on one device.");
   });
 
+  it("says the owner renamed the workspace and signed their own other devices out, never a name (item 237u)", () => {
+    const of = { subject: { ownerAccountId: "owner-1" } };
+    expect(said({ actor: owner, action: "shop.renamed", subject: {} }))
+      .toBe("Fon (linked account owner-1) renamed the workspace.");
+    expect(said({ actor: owner, action: "owner.device_signed_out", ...of }))
+      .toBe("Fon (linked account owner-1) signed out of the workspace on one of their other devices.");
+    expect(said({ actor: owner, action: "owner.devices_signed_out", ...of }))
+      .toBe("Fon (linked account owner-1) signed out of the workspace on every other device.");
+  });
+
   it("says how a workspace its owner made came to be, by the owner's linked account, never by an operator", () => {
     const made = { subject: { ownerAccountId: "owner-1" } };
     expect(said({ actor: owner, action: "shop.created" })).toBe("Fon (linked account owner-1) created the workspace.");

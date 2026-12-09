@@ -13,7 +13,8 @@
 //! - A stream the relay opens for a phone the record keeps is answered here, through `remote_channel.rs`: the hello, the
 //!   welcome, the finish and every record. The page is handed each whole message and hands back each message to send, and
 //!   never sees a frame of a phone's session, its K, or the session's keys. A stream for any other device is the pairing
-//!   door's, whose frames the page still reads (pairing makes K in the page until row 206d's second part).
+//!   door's, whose frames the page still reads (pairing makes K in the page until row 206h). The streams and the reload
+//!   queue below are the table the doors share since item 206g (`remote_streams.rs`).
 //! - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept here and said
 //!   again at every `ready`, as `link.ts` did; the relay's other messages (webhook addresses, deliveries, Live Activity
 //!   refusals) are handed to the page as they come.
@@ -30,7 +31,7 @@
 //! relay is switched off or out of today's budget (a 503 or 429 on the upgrade, which the shell, unlike a page, can read,
 //! or a close with 4503 or 4429).
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,6 +44,7 @@ use tungstenite::{Message, WebSocket};
 
 use crate::lock::LockOrRecover;
 use crate::remote_channel::{word, Sessions, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES};
+use crate::remote_streams::{Road, Streams};
 use crate::remote_keys::{b64url, from_b64url, is_b64url, is_device_id};
 
 /// A ping every 50 seconds, which the relay answers without waking (section 11).
@@ -73,15 +75,11 @@ const WRITE_BUFFER_MAX: usize = 8 * 1024 * 1024;
 /// What the page and the sessions may have waiting to go to the relay: two whole 4 MiB messages in frames. Past it a new
 /// message is refused (`busy`), and the page ends that stream.
 pub const OUTBOX_BYTES_MAX: usize = 2 * (MAX_MESSAGE_BYTES + MAX_MESSAGE_BYTES / MAX_FRAME_BYTES * 22 + 1024);
-/// Streams the relay may hold open on this socket at once. The relay holds eight devices a Mac and gives each one stream at
-/// a time, with room for redials whose old stream has not closed. Past it a new stream is closed at once.
-pub const STREAMS_MAX: usize = 64;
-/// What waits for a page that is reloading: at most this many events, and this many bytes of them. An event that does not
-/// fit is dropped; if it was a phone's message its stream ends, so the phone redials rather than wait for an answer that
-/// cannot come. A relay message that does not fit (a webhook delivery) is dropped; the relay hands a delivery again after
-/// the next `ready` until it is taken.
-pub const PAGE_QUEUE_MAX: usize = 512;
-pub const PAGE_QUEUE_BYTES: usize = 8 * 1024 * 1024;
+/// The streams' limits (`STREAMS_MAX` open at once, and the reload queue's `PAGE_QUEUE_MAX` events and `PAGE_QUEUE_BYTES`
+/// bytes) are the shared stream table's, the same for the relay and the doors (`remote_streams.rs`).
+pub use crate::remote_streams::Sink;
+#[cfg(test)]
+use crate::remote_streams::{PAGE_QUEUE_BYTES, PAGE_QUEUE_MAX, STREAMS_MAX};
 /// The largest message the page may ask the relay to carry (a `hook` with its secret is the largest, far below this).
 pub const PAGE_MESSAGE_MAX: usize = 16 * 1024;
 
@@ -267,39 +265,6 @@ impl LinkState {
     }
 }
 
-/// One stream on the socket. A kept phone's goes from its hello to its finish to open; any other is the pairing door's.
-#[derive(Debug)]
-enum Stream {
-    Door { device: String },
-    Hello { device: String },
-    Finish { id: u64, device: String },
-    Open { id: u64, device: String },
-}
-
-impl Stream {
-    /// Whether the page was told of this stream, and so must be told when it ends.
-    fn page_knows(&self) -> bool {
-        matches!(self, Stream::Door { .. } | Stream::Open { .. })
-    }
-
-    fn session(&self) -> Option<u64> {
-        match self {
-            Stream::Finish { id, .. } | Stream::Open { id, .. } => Some(*id),
-            _ => None,
-        }
-    }
-}
-
-/// Where the page's events go: the page's channel, or a test's list. False when the page cannot be reached.
-pub type Sink = Box<dyn Fn(&Value) -> bool + Send>;
-
-struct Queued {
-    event: Value,
-    /// The stream and session a phone's message belongs to, so the attaching page is handed it only if that session is
-    /// still the stream's.
-    session: Option<(u32, u64)>,
-}
-
 /// What the attaching page is handed: where the socket stands, the phones' sessions still open, and what was queued.
 #[derive(serde::Serialize, Debug)]
 pub struct Attached {
@@ -308,11 +273,60 @@ pub struct Attached {
     pub queued: Vec<Value>,
 }
 
+/// What waits to go to the relay, in order, and whether the socket is past its `ready` and so may carry it. It is the
+/// relay's side of the streams' `Road`.
+struct Outbox {
+    messages: VecDeque<Message>,
+    bytes: usize,
+    ready: bool,
+}
+
+impl Outbox {
+    /// Queues one message for the relay; false (nothing queued) past `OUTBOX_BYTES_MAX`.
+    fn push(&mut self, message: Message) -> bool {
+        let len = text_len(&message);
+        if self.bytes + len > OUTBOX_BYTES_MAX {
+            return false;
+        }
+        self.bytes += len;
+        self.messages.push_back(message);
+        true
+    }
+
+    fn json(&mut self, value: Value) -> bool {
+        self.push(Message::Text(value.to_string().into()))
+    }
+
+    fn clear(&mut self) {
+        self.messages.clear();
+        self.bytes = 0;
+    }
+}
+
+impl Road for Outbox {
+    fn frame(&mut self, stream: u32, payload: &[u8]) -> bool {
+        self.push(frame(stream, payload))
+    }
+
+    fn room(&self, frames: &[Vec<u8>]) -> bool {
+        let total: usize = frames.iter().map(|f| f.len() + STREAM_HEADER_BYTES).sum();
+        self.bytes + total <= OUTBOX_BYTES_MAX
+    }
+
+    fn close(&mut self, stream: u32) {
+        if self.ready {
+            self.json(json!({"t": "close", "v": 1, "stream": stream}));
+        }
+    }
+
+    fn up(&self) -> bool {
+        self.ready
+    }
+}
+
 pub struct Link {
     mode: Mode,
     state: LinkState,
-    ready: bool,
-    stopped: bool,
     /// Every device the relay should let in, with its token hash: the paired phones and an open pairing door.
     wanted: BTreeMap<String, String>,
     /// Each paired phone's push address (item 78d), and each iPhone's `pushToken` message (item 241), said again at every
@@ -320,12 +334,9 @@ pub struct Link {
     webpush: BTreeMap<String, Value>,
     apns: BTreeMap<String, Value>,
     presence: Option<Value>,
-    streams: HashMap<u32, Stream>,
-    outbox: VecDeque<Message>,
-    outbox_bytes: usize,
-    page: Option<Sink>,
-    queue: VecDeque<Queued>,
-    queue_bytes: usize,
+    /// The phones' streams and the page that reads them (`remote_streams.rs`, shared with the doors).
+    streams: Streams,
+    out: Outbox,
 }
 
 fn text_len(message: &Message) -> usize {
@@ -337,10 +348,6 @@ fn frame(stream: u32, payload: &[u8]) -> Message {
     bytes.extend_from_slice(&stream.to_be_bytes());
     bytes.extend_from_slice(payload);
     Message::Binary(bytes.into())
-}
-
-fn b64(bytes: &[u8]) -> String {
-    data_encoding::BASE64.encode(bytes)
 }
 
 fn is_digest(value: &Value) -> bool {
@@ -355,68 +362,33 @@ fn device_field(message: &Map<String, Value>) -> Option<String> {
     message.get("id").filter(|v| is_device(v)).and_then(Value::as_str).map(str::to_owned)
 }
 
+/// The queued events not of a session that a reloaded page is handed again: the relay's own messages and its `ready`.
+fn relay_kept(event: &Value) -> bool {
+    matches!(event.get("t").and_then(Value::as_str), Some("relay" | "ready"))
+}
+
 impl Link {
     pub fn new(mode: Mode) -> Self {
         Link {
             mode,
             state: LinkState::Connecting,
-            ready: false,
-            stopped: false,
             wanted: BTreeMap::new(),
             webpush: BTreeMap::new(),
             apns: BTreeMap::new(),
             presence: None,
-            streams: HashMap::new(),
-            outbox: VecDeque::new(),
-            outbox_bytes: 0,
-            page: None,
-            queue: VecDeque::new(),
-            queue_bytes: 0,
+            streams: Streams::new("payload"),
+            out: Outbox { messages: VecDeque::new(), bytes: 0, ready: false },
         }
-    }
-
-    /// Queues one message for the relay; false (nothing queued) past `OUTBOX_BYTES_MAX`.
-    fn to_relay(&mut self, message: Message) -> bool {
-        let len = text_len(&message);
-        if self.outbox_bytes + len > OUTBOX_BYTES_MAX {
-            return false;
-        }
-        self.outbox_bytes += len;
-        self.outbox.push_back(message);
-        true
     }
 
     fn json(&mut self, value: Value) -> bool {
-        self.to_relay(Message::Text(value.to_string().into()))
+        self.out.json(value)
     }
 
     /// Takes what waits for the relay, in order.
     fn take_outbox(&mut self) -> Vec<Message> {
-        self.outbox_bytes = 0;
-        self.outbox.drain(..).collect()
-    }
-
-    /// Hands `event` to the page, or queues it while no page is attached (see `PAGE_QUEUE_MAX`).
-    fn emit(&mut self, event: Value, session: Option<(u32, u64)>, sessions: &Mutex<Sessions>) {
-        if self.stopped {
-            return;
-        }
-        if let Some(page) = &self.page {
-            if page(&event) {
-                return;
-            }
-            // The page cannot be reached: it is reloading, so what follows waits for the next one.
-            self.page = None;
-        }
-        let bytes = event.to_string().len();
-        if self.queue.len() >= PAGE_QUEUE_MAX || self.queue_bytes + bytes > PAGE_QUEUE_BYTES {
-            if let Some((stream, _)) = session {
-                self.end_stream(stream, sessions);
-            }
-            return;
-        }
-        self.queue_bytes += bytes;
-        self.queue.push_back(Queued { event, session });
+        self.out.bytes = 0;
+        self.out.messages.drain(..).collect()
     }
 
     fn set_state(&mut self, state: LinkState) {
@@ -425,68 +397,31 @@ impl Link {
         }
         self.state = state;
         // Only to a page that is attached: the next one is handed the state as it then is.
-        if let Some(page) = &self.page {
-            if !page(&json!({"t": "state", "state": state.word()})) {
-                self.page = None;
-            }
-        }
-    }
-
-    /// Ends one stream on the Mac's side: its session ends, and the relay is asked to close it. The page is not told; the
-    /// caller says whether it must be.
-    fn end_stream(&mut self, stream: u32, sessions: &Mutex<Sessions>) -> Option<Stream> {
-        let gone = self.streams.remove(&stream)?;
-        if let Some(id) = gone.session() {
-            sessions.lock_or_recover().close(id);
-        }
-        if self.ready {
-            self.json(json!({"t": "close", "v": 1, "stream": stream}));
-        }
-        Some(gone)
-    }
-
-    /// A stream ended that the page may know of: told when it does.
-    fn end_and_tell(&mut self, stream: u32, reason: &str, sessions: &Mutex<Sessions>) {
-        if let Some(gone) = self.end_stream(stream, sessions) {
-            if gone.page_knows() {
-                self.emit(json!({"t": "close", "stream": stream, "reason": reason}), None, sessions);
-            }
-        }
+        self.streams.tell_attached(&json!({"t": "state", "state": state.word()}));
     }
 
     /// A new socket is being dialled.
     fn dialling(&mut self) {
-        self.ready = false;
+        self.out.ready = false;
         self.set_state(LinkState::Connecting);
     }
 
     /// The socket is gone: every stream on it ends, and the page hears of those it knew.
     fn socket_down(&mut self, reason: &str, sessions: &Mutex<Sessions>) {
-        self.ready = false;
-        self.outbox.clear();
-        self.outbox_bytes = 0;
-        let streams: Vec<u32> = self.streams.keys().copied().collect();
-        for stream in streams {
-            if let Some(gone) = self.streams.remove(&stream) {
-                if let Some(id) = gone.session() {
-                    sessions.lock_or_recover().close(id);
-                }
-                if gone.page_knows() {
-                    self.emit(json!({"t": "close", "stream": stream, "reason": reason}), None, sessions);
-                }
-            }
-        }
+        self.out.ready = false;
+        self.out.clear();
+        self.streams.road_down(reason, sessions);
     }
 
     /// The relay accepted the hello: the devices, push addresses, tokens and presence go again, and the page hears the
     /// relay's webhook addresses. False for a `ready` that is not one.
-    fn on_ready(&mut self, text: &str, sessions: &Mutex<Sessions>) -> bool {
+    fn on_ready(&mut self, text: &str, _sessions: &Mutex<Sessions>) -> bool {
         let Ok(Value::Object(message)) = serde_json::from_str::<Value>(text) else { return false };
         let Some(listed) = message.get("devices").and_then(Value::as_array) else { return false };
         if message.get("t").and_then(Value::as_str) != Some("ready") || message.get("v") != Some(&json!(1)) {
             return false;
         }
-        self.ready = true;
+        self.out.ready = true;
         let wanted: Vec<(String, String)> = self.wanted.iter().map(|(a, b)| (a.clone(), b.clone())).collect();
         for (id, token_hash) in wanted {
             self.json(json!({"t": "device", "v": 1, "id": id, "tokenHash": token_hash}));
@@ -512,7 +447,7 @@ impl Link {
                 ready.insert(key.into(), value.clone());
             }
         }
-        self.emit(Value::Object(ready), None, sessions);
+        self.streams.emit(Value::Object(ready), None);
         true
     }
 
@@ -529,19 +464,14 @@ impl Link {
         match (message.get("t").and_then(Value::as_str), stream) {
             (Some("open"), Some(stream)) => {
                 if let Some(device) = message.get("device").and_then(Value::as_str).filter(|d| is_device_id(d)) {
-                    self.on_open(stream, device.to_owned(), env);
+                    // Item 274: the webhook-only link serves no phone, whatever a relay that ignored the revokes opens.
+                    let allow = self.mode == Mode::Phones;
+                    self.streams.on_open(stream, device.to_owned(), allow, &mut self.out, env.sessions());
                 }
             }
             (Some("close"), Some(stream)) => {
                 let reason = message.get("reason").and_then(Value::as_str).unwrap_or("closed").to_owned();
-                if let Some(gone) = self.streams.remove(&stream) {
-                    if let Some(id) = gone.session() {
-                        env.sessions().lock_or_recover().close(id);
-                    }
-                    if gone.page_knows() {
-                        self.emit(json!({"t": "close", "stream": stream, "reason": reason}), None, env.sessions());
-                    }
-                }
+                self.streams.closed_by_road(stream, &reason, env.sessions());
             }
             (Some(kind @ ("webpush" | "pushToken")), _) => {
                 // The relay forgot an address its push service said is gone, or a token APNs said is no longer active:
@@ -549,28 +479,12 @@ impl Link {
                 let gone = if kind == "webpush" { message.get("endpoint") } else { message.get("token") };
                 if let (Some(Value::Null), Some(id)) = (gone, device_field(&message)) {
                     if kind == "webpush" { self.webpush.remove(&id) } else { self.apns.remove(&id) };
-                    self.emit(json!({"t": "relay", "message": Value::Object(message)}), None, env.sessions());
+                    self.streams.emit(json!({"t": "relay", "message": Value::Object(message)}), None);
                 }
             }
-            _ => self.emit(json!({"t": "relay", "message": Value::Object(message)}), None, env.sessions()),
-        }
-    }
-
-    fn on_open(&mut self, stream: u32, device: String, env: &dyn Env) {
-        // A number already open is a stream the relay replaced: the old one is gone, as a replaced socket's is.
-        self.end_and_tell(stream, "closed", env.sessions());
-        // Item 274: the webhook-only link serves no phone, whatever a relay that ignored the revokes opens.
-        if self.mode == Mode::Hooks || self.streams.len() >= STREAMS_MAX {
-            if self.ready {
-                self.json(json!({"t": "close", "v": 1, "stream": stream}));
+            _ => {
+                self.streams.emit(json!({"t": "relay", "message": Value::Object(message)}), None);
             }
-            return;
-        }
-        if env.sessions().lock_or_recover().knows(&device) {
-            self.streams.insert(stream, Stream::Hello { device });
-        } else {
-            self.emit(json!({"t": "open", "stream": stream, "device": device}), None, env.sessions());
-            self.streams.insert(stream, Stream::Door { device });
         }
     }
 
@@ -580,64 +494,8 @@ impl Link {
             return;
         }
         let stream = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-        let payload = &bytes[STREAM_HEADER_BYTES..];
-        let Some(state) = self.streams.remove(&stream) else { return };
-        let sessions = env.sessions();
-        match state {
-            Stream::Door { device } => {
-                self.streams.insert(stream, Stream::Door { device });
-                self.emit(json!({"t": "frame", "stream": stream, "payload": b64(payload)}), None, sessions);
-            }
-            Stream::Hello { device } => {
-                // The switch is read inside the table's lock, as the page's hello reads it, so no reset falls between.
-                let answered = {
-                    let mut table = sessions.lock_or_recover();
-                    let on = env.switch_on();
-                    table.hello_for_relay(on, payload, &device, Instant::now())
-                };
-                match answered {
-                    Ok((id, welcome)) => {
-                        self.streams.insert(stream, Stream::Finish { id, device });
-                        if !self.to_relay(frame(stream, &welcome)) {
-                            self.end_stream(stream, sessions);
-                        }
-                    }
-                    // Refused: the phone's stream ends, and the page never knew it.
-                    Err(_) => {
-                        self.streams.insert(stream, Stream::Hello { device });
-                        self.end_stream(stream, sessions);
-                    }
-                }
-            }
-            Stream::Finish { id, device } => {
-                let finished = sessions.lock_or_recover().finish(id, payload, Instant::now());
-                match finished {
-                    Ok(proved) if proved == device => {
-                        self.streams.insert(stream, Stream::Open { id, device: proved.clone() });
-                        // The session's id is not a secret (the page's own commands refuse it), but naming it in every
-                        // message the page sends binds that message to this session exactly, not to a later one on the
-                        // same stream number.
-                        self.emit(json!({"t": "session", "stream": stream, "device": proved, "session": id}), None, sessions);
-                    }
-                    _ => {
-                        self.streams.insert(stream, Stream::Finish { id, device });
-                        self.end_stream(stream, sessions);
-                    }
-                }
-            }
-            Stream::Open { id, device } => {
-                let opened = sessions.lock_or_recover().open(id, payload);
-                self.streams.insert(stream, Stream::Open { id, device });
-                match opened {
-                    Ok(Some(message)) => {
-                        let message = zeroize::Zeroizing::new(message);
-                        self.emit(json!({"t": "message", "stream": stream, "message": b64(&message)}), Some((stream, id)), sessions);
-                    }
-                    Ok(None) => {}
-                    Err(_) => self.end_and_tell(stream, "closed", sessions),
-                }
-            }
-        }
+        let switch_on = || env.switch_on();
+        self.streams.on_frame(stream, &bytes[STREAM_HEADER_BYTES..], &switch_on, &mut self.out, env.sessions());
     }
 
     /// One message the page asks the relay to carry. Only the Mac's own messages are taken, each in its shape; what the
@@ -704,115 +562,49 @@ impl Link {
             Some("push" | "activity" | "hook" | "unhook" | "confirm" | "revert" | "taken") => {}
             _ => return Err(word::INVALID),
         }
-        if !self.ready {
+        if !self.out.ready {
             return Ok(false);
         }
         Ok(self.json(message))
     }
 
-    /// One whole message for the phone on `stream`, sealed in its session and queued as frames. Refused (`closed`) unless
-    /// `session` is the session open on that stream now, so a message meant for a stream that closed never reaches the
-    /// phone, or the redial, that took its number next; `busy` past `OUTBOX_BYTES_MAX`, which sends nothing.
+    /// One whole message for the phone on `stream` (`Streams::page_message`): refused (`closed`) unless `session` is the
+    /// session open on that stream now, and `busy` past `OUTBOX_BYTES_MAX`, which sends nothing.
     pub fn page_message(&mut self, stream: u32, session: u64, message: &[u8], sessions: &Mutex<Sessions>) -> Result<(), &'static str> {
-        let id = match self.streams.get(&stream) {
-            Some(Stream::Open { id, .. }) if *id == session => *id,
-            _ => return Err(word::CLOSED),
-        };
-        if !self.ready {
-            return Err(word::CLOSED);
-        }
-        let frames = sessions.lock_or_recover().seal(id, message);
-        let frames = match frames {
-            Ok(frames) => frames,
-            Err(refusal) => {
-                if refusal == word::CLOSED {
-                    self.end_stream(stream, sessions);
-                }
-                return Err(refusal);
-            }
-        };
-        let total: usize = frames.iter().map(|f| f.len() + STREAM_HEADER_BYTES).sum();
-        if self.outbox_bytes + total > OUTBOX_BYTES_MAX {
-            // Its records were sealed and cannot be sent in their place, so the session cannot go on.
-            self.end_stream(stream, sessions);
-            return Err(word::BUSY);
-        }
-        for f in frames {
-            self.to_relay(frame(stream, &f));
-        }
-        Ok(())
+        self.streams.page_message(stream, session, message, &mut self.out, sessions)
     }
 
     /// One frame of the pairing door's stream, which the page still answers. Refused for a phone's session.
     pub fn page_frame(&mut self, stream: u32, payload: &[u8]) -> Result<bool, &'static str> {
-        if payload.len() > MAX_FRAME_BYTES {
-            return Err(word::TOO_LARGE);
-        }
-        if !matches!(self.streams.get(&stream), Some(Stream::Door { .. })) {
-            return Err(word::CLOSED);
-        }
-        Ok(self.ready && self.to_relay(frame(stream, payload)))
+        self.streams.page_frame(stream, payload, &mut self.out)
     }
 
     /// The page ends a stream; nothing comes back for it.
     pub fn page_close(&mut self, stream: u32, sessions: &Mutex<Sessions>) {
-        self.end_stream(stream, sessions);
+        self.streams.page_close(stream, &mut self.out, sessions);
     }
 
     /// A page attaches: the pairing door's streams end (the page that read them is gone), and it is handed the state, the
     /// phones' sessions still open, and what was queued for those sessions and from the relay.
     pub fn attach(&mut self, page: Sink, sessions: &Mutex<Sessions>) -> Attached {
-        let doors: Vec<u32> = self.streams.iter().filter(|(_, s)| matches!(s, Stream::Door { .. })).map(|(k, _)| *k).collect();
-        for stream in doors {
-            self.end_stream(stream, sessions);
-        }
-        let mut open: Vec<(u32, String, u64)> =
-            self.streams.iter().filter_map(|(k, s)| if let Stream::Open { device, id } = s { Some((*k, device.clone(), *id)) } else { None }).collect();
-        open.sort();
-        let live = |stream: u32, id: u64, streams: &HashMap<u32, Stream>| matches!(streams.get(&stream), Some(Stream::Open { id: i, .. }) if *i == id);
-        let queued: Vec<Value> = self
-            .queue
-            .drain(..)
-            .filter(|q| match (q.session, q.event.get("t").and_then(Value::as_str)) {
-                (Some((stream, id)), _) => live(stream, id, &self.streams),
-                // What the snapshot already says (the streams open and closed) is not handed again.
-                (None, Some("relay" | "ready")) => true,
-                _ => false,
-            })
-            .map(|q| q.event)
-            .collect();
-        self.queue_bytes = 0;
-        self.page = Some(page);
-        Attached {
-            state: self.state.word(),
-            sessions: open.into_iter().map(|(stream, device, session)| json!({"stream": stream, "device": device, "session": session})).collect(),
-            queued,
-        }
+        let snapshot = self.streams.attach(page, &relay_kept, &mut self.out, sessions);
+        Attached { state: self.state.word(), sessions: snapshot.sessions, queued: snapshot.queued }
     }
 
     /// The page is going: what arrives now waits for the next.
     pub fn detach(&mut self) {
-        self.page = None;
+        self.streams.detach();
     }
 
     /// The link ends for good: every session it held ends, and nothing more reaches any page.
     fn stop(&mut self, sessions: &Mutex<Sessions>) {
-        self.stopped = true;
-        self.page = None;
-        self.queue.clear();
-        self.queue_bytes = 0;
-        let mut table = sessions.lock_or_recover();
-        for (_, s) in self.streams.drain() {
-            if let Some(id) = s.session() {
-                table.close(id);
-            }
-        }
-        self.ready = false;
+        self.streams.stop(sessions);
+        self.out.ready = false;
         self.state = LinkState::Stopped;
     }
 
     fn has_streams(&self) -> bool {
-        !self.streams.is_empty()
+        self.streams.has_streams()
     }
 }
 
@@ -1098,7 +890,7 @@ fn with_link<T>(f: impl FnOnce(&mut Link) -> Result<T, &'static str>) -> Result<
 }
 
 /// Every command here answers main's page only: no other window speaks for the Mac to the relay.
-pub(crate) fn main_only(webview: &tauri::Webview) -> Result<(), String> {
+pub(crate) fn main_only<R: tauri::Runtime>(webview: &tauri::Webview<R>) -> Result<(), String> {
     if webview.label() == crate::MAIN {
         Ok(())
     } else {

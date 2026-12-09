@@ -139,9 +139,18 @@ describe("the deck", () => {
     expect(screen.getByRole("list", { name: f["phone.deck"] })).toBe(deck);
   });
 
-  it("scrolls sideways and can be reached by the keyboard", () => {
-    home(machinesOf(view({ chats: [row("w", "working", 2)] })));
+  it("scrolls sideways and can be reached by the keyboard when there is more than one card", () => {
+    home(machinesOf(view({ chats: [row("w", "working", 2), row("x", "working", 3)] })));
+    expect(within(screen.getByTestId("home-deck")).getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByTestId("home-deck").getAttribute("tabindex")).toBe("0");
+  });
+
+  it("is no tab stop of its own for a lone card, which has nothing to scroll; the card's own buttons stay reachable", () => {
+    home(machinesOf(view({ chats: [row("w", "working", 2, "Writing the menu")] })));
+    const deck = screen.getByTestId("home-deck");
+    expect(within(deck).getAllByRole("listitem")).toHaveLength(1);
+    expect(deck.hasAttribute("tabindex")).toBe(false);
+    expect(within(deck).getAllByRole("button").every((b) => b.tabIndex >= 0)).toBe(true);
   });
 
   it("opens a chat from its card, with Back, as the old cards did", () => {

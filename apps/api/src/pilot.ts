@@ -50,7 +50,7 @@ import {
 } from "./connectors/line";
 import { readConnectionSecret } from "./cred-broker";
 import type { FeatureFlags } from "./index";
-import type { OwnerAccount, PeopleView } from "./people-store";
+import type { DeviceKind, OwnerAccount, PeopleView } from "./people-store";
 import { pilotGate, type GateShopInput } from "./pilot-gate";
 import {
   approvedDeletion,
@@ -755,11 +755,19 @@ async function decideDeletionByLink(request: Request, env: PilotEnv, claim: Dele
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   if (!isRecord(parsed.value) || typeof parsed.value.approve !== "boolean") return json({ error: "invalid_request" }, 400);
   const approve = parsed.value.approve;
+  // A confirmation the owner asked for from their own app (item 237u, `openOwnerDeletionLink`) names their account, and the
+  // link went to the address their sign-in verified. Its yes holds only while that account is still the one linked: an
+  // operator may have unlinked it since, or linked someone else, and the link must not delete a workspace that is no longer
+  // theirs. So the account is read again and claims the workspace for this confirmation, in the workspace's own object,
+  // before the decision is settled, as the owner's own account deletion does (`claimDeletion`, item 169); from then on an
+  // unlink must withdraw this confirmation first, which fails once the yes is recorded.
+  const askedBy = approve ? await ownerBoundTo(env, claim) : null;
+  if (askedBy instanceof Response) return askedBy;
   const response = await authCall(env, "/pilot-deletions/decide", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
     body: JSON.stringify({ tenant: claim.tenant, id: claim.confirmationId, approve, role: "owner",
-      decidedBy: "owner-link" }),
+      decidedBy: askedBy ?? "owner-link" }),
   });
   if (!response.ok) return json({ error: "decision_unavailable" }, 503);
   const decided = (await response.json()) as DecidedConfirmation;
@@ -776,13 +784,32 @@ async function decideDeletionByLink(request: Request, env: PilotEnv, claim: Dele
   }
   // The owner's answer, settled in AuthObject above, goes to the shop's log before any wipe; a yes then takes the
   // log with the rest of the shop, and the deletion record in AuthObject keeps who asked and when.
-  await appendAudit(env, claim.tenant, { actor: { kind: "owner" }, action: "deletion.decided",
+  await appendAudit(env, claim.tenant, { actor: askedBy ? { kind: "owner", id: askedBy } : { kind: "owner" },
+    action: "deletion.decided",
     subject: { confirmationId: claim.confirmationId }, outcome: approve ? "approved" : "declined" });
   if (approve && loaded.deletion) {
     const wiped = await wipeShop(env, loaded.deletion);
     return json(await deletionView(env, { ...loaded, deletion: wiped.record }));
   }
   return json(await deletionView(env, loaded));
+}
+
+/// The account a yes by link must still be the owner of, claimed for this confirmation, or null when the confirmation names
+/// none (an operator asked, and the link is the owner's capability as it always was). A confirmation that is not the
+/// workspace's current one names nobody here: the decision refuses it on its own. The refusal to send when the account is no
+/// longer the one linked (404 `link_invalid`, as a link this backend cannot honour answers) or a read failed (503).
+async function ownerBoundTo(env: PilotEnv, claim: DeletionClaim): Promise<string | null | Response> {
+  const stored = await readDeletionState(env, claim.tenant);
+  if (!stored) return json({ error: "unavailable" }, 503);
+  const askedBy = stored.deletion?.confirmationId === claim.confirmationId ? stored.deletion.askedBy : undefined;
+  if (askedBy === undefined) return null;
+  const owner = await linkedOwnerOf(env, claim.tenant);
+  if (owner === undefined) return json({ error: "unavailable" }, 503);
+  if (owner?.id !== askedBy) return json({ error: "link_invalid" }, 404);
+  const claimed = await claimDeletion(env, claim.tenant, askedBy, claim.confirmationId);
+  if (claimed === null) return json({ error: "unavailable" }, 503);
+  if (claimed !== "claimed") return json({ error: "link_invalid" }, 404);
+  return askedBy;
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,6 +1183,53 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   return wiped(env, record);
 }
 
+/// What opening the owner's own confirmation for a mailed link came to (item 237u, workspace-deletion.ts): the confirmation
+/// that waits, opened now or already open for this same account, with when it ends; or why there is none to mail.
+export type OwnerDeletionLink =
+  | { ok: true; outcome: "opened" | "open"; confirmationId: string; expiresAtMs: number; shopName: string }
+  | { ok: false; error: "already_confirmed" | "deletion_waiting" | "shop_unavailable" | "audit_unavailable" };
+
+/// Opens the owner's confirmation of deleting their workspace, asked from their own app, for a link mailed to them (item
+/// 237u). It deletes nothing and decides nothing: the confirmation is the one the operator's request opens
+/// (`/pilot-deletions/open`), with `askedBy` set to the owner's linked account and a shorter life (`ttlMs`), and the web's
+/// deletion page decides it once the owner opens the link (`decideDeletionByLink`, which checks this account again).
+///
+/// - A confirmation already waiting for this same account is answered as it is (`open`), so asking again mails nothing new
+///   unless its mail was never sent (workspace-deletion.ts reads the mail's claim).
+/// - One waiting that an operator asked, or another account, is `deletion_waiting`: its link went to whoever it went to, and
+///   this request neither replaces it nor mails a link to a confirmation it did not open.
+/// - One the owner already said yes to is `already_confirmed`: the deletion is under way, and nothing is opened.
+///
+/// The caller has already read that `accountId` is the account linked to the workspace now.
+export async function openOwnerDeletionLink(env: PilotEnv, tenant: string, accountId: string, ttlMs: number):
+  Promise<OwnerDeletionLink> {
+  const shop = await shopRecord(env, tenant).catch(() => undefined);
+  if (!shop) return { ok: false, error: "shop_unavailable" };
+  const goes = await liveGoes(env, tenant).catch(() => null);
+  if (!goes) return { ok: false, error: "shop_unavailable" };
+  const detail: DeletionDetail = { tenant, shopName: shop.name, goes };
+  const opening = await authCall(env, "/pilot-deletions/open", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-admin": "1" },
+    body: JSON.stringify({ tenant, name: shop.name, deletedBy: null, askedBy: accountId, detail, ttlMs }),
+  }).catch(() => null);
+  if (!opening?.ok) {
+    await opening?.body?.cancel();
+    return { ok: false, error: "audit_unavailable" };
+  }
+  const opened = (await opening.json()) as OpenedConfirmation;
+  if (opened.outcome === "approved") return { ok: false, error: "already_confirmed" };
+  if (opened.outcome === "open" && opened.deletion.askedBy !== accountId) return { ok: false, error: "deletion_waiting" };
+  const confirmationId = opened.confirmation.request.id;
+  if (opened.outcome === "opened") {
+    await appendAudit(env, tenant, { actor: { kind: "owner", id: accountId }, action: "deletion.requested",
+      subject: { confirmationId }, outcome: "awaiting_owner" });
+  }
+  const shown = isDeletionDetail(opened.confirmation.request.detail) ? opened.confirmation.request.detail.shopName : shop.name;
+  return { ok: true, outcome: opened.outcome, confirmationId, expiresAtMs: opened.confirmation.request.expiresAt ?? 0,
+    shopName: shown };
+}
+
 /// A shop whose own record is gone: a stopped wipe took it, people and all, so nobody is left to own it. A deletion of it
 /// that started is finished while the shop is still on the registry, whose row the wipe takes last; anything else is done.
 async function finishGoneShop(env: PilotEnv, tenant: string, stored: StoredDeletion): Promise<OwnerShopDeletion> {
@@ -1310,7 +1384,9 @@ export function newShopTenant(): string {
 
 /// The owner a shop is made with when its owner makes it (self-serve.ts): the account's link id and verified subject, and
 /// the hash, id and end of their device's first owner session, whose token only the Worker ever holds.
-export type NewShopOwner = { accountId: string; subject: string; sessionId: string; tokenHash: string; expiresAt: number };
+/// `device`: the kind of device the first owner session is opened on, for the owner's own devices (item 237u).
+export type NewShopOwner = { accountId: string; subject: string; sessionId: string; tokenHash: string; expiresAt: number;
+  device?: DeviceKind };
 
 /// Writes a new shop's own records, as the operator's route and the owner's own both make one: the shop with its
 /// `shop.created` entry, the template's setup with its entries (routine-setup.ts, the one way it is applied) and, for a

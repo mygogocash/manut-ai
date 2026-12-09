@@ -2779,8 +2779,13 @@ type Devices = { devices: { id: string; helperId: string; name: string; openedAt
   ```ts
   type Security = { helpers: { id: string; name: string; devices: { id: string;
     kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null;
-    signedInAt: string; lastSeenAt: string }[] }[] };
+    signedInAt: string; lastSeenAt: string }[] }[];
+    owner: { devices: { id: string; kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null; signedInAt: string; lastSeenAt: string; current: boolean }[] } | null };
   ```
+
+  `owner` (item 237u) is the asking owner's own sessions of this workspace, the one asking first with `current: true`, then
+  the rest last seen first; null when the asking session is the workspace's own lifted session, which has no owner session
+  to list. See "The owner's workspace" below.
 
   `id` is the session's id, as `GET /v1/people/devices` names it: no credential. `kind` is read from the User-Agent of the
   request that opened the session (`app` for none, and for `ManutAI-App`, which is what the desktop's shell sends), null for a session opened
@@ -3701,6 +3706,64 @@ type OwnerAccountView = { id: string; linkedAt: string; devices: number };   // 
   deletes their own data keeps their links, which are their shops' records, and loses a code they had not used yet. A
   person who deletes their account deletes their shops with it ("Deleting your own account", below).
 
+## The owner's workspace
+
+Item 237u: renaming the workspace, asking for the link that deletes it, and the owner's own signed-in devices. Settings ›
+General and Settings › Security on the desktop use these (docs/decisions/237u-settings-workspace.md).
+
+### Renaming
+
+**`POST /v1/shops/rename`** with an owner session and exactly `{ name }`. The workspace is the session's, never one named in
+the body or the query (a query naming a session is 400 `invalid_request`, any other field 400 `invalid_request`). `name`
+is kept NFC with outer spaces off, 1 to `MAX_NAME` (80) Unicode code points with no control characters; anything else,
+the limit plus one included, is 400 `invalid_name`. The answer is `{ shop: { id, name } }`. The same name again writes and
+logs nothing; otherwise the log has `shop.renamed` by the owner, never the names. A helper's session is 403 `owner_only`,
+no session 401 `unauthorized`, another method 405, and a store that does not answer 503 `shop_unavailable`.
+
+### Asking for the deletion link
+
+**`POST /v1/shops/deletion`** with the person's sign-in (the lifted auth's session, whose `email` is the verified address)
+and exactly `{ shop }`. It deletes nothing: it opens the workspace's deletion confirmation (the one `GET /v1/pilot/deletions/{token}`
+and its decision answer, the web's deletion page) with a life of `MAILED_DELETION_TTL_MS` (one hour), and mails its link to
+that address. The link's token is single use (approval-core settles the confirmation once), expires with the confirmation,
+and is bound to the workspace and to the account that asked: deciding it checks that account is still the workspace's
+linked owner (`claimDeletion`), and is 404 `link_invalid` otherwise. The link never appears in an answer, a log or a URL
+the API logs; the mail is sent with the idempotency key `workspace-deletion/<confirmation>/<nonce>`.
+
+| Answer | When |
+| --- | --- |
+| 202 `{ status: "sent", expiresAt }` | The provider took the mail |
+| 200 `{ status: "already_sent", expiresAt }` | A mail for the open confirmation was already claimed: nothing is sent again |
+| 401 `unauthorized` | No sign-in |
+| 404 `not_found` | Not a workspace, or the sign-in is not its linked owner (a helper and a stranger alike) |
+| 409 `no_email` | The sign-in has no verified address |
+| 409 `deletion_waiting` | Another account's deletion of it waits |
+| 409 `already_confirmed` | Its deletion is confirmed already |
+| 409 `deletion_closed` | The confirmation closed between opening and the claim |
+| 429 `rate_limited` | `TENANT_DELETE_LIMITER`, counted before the session is read |
+| 503 `send_refused` | The provider refused it: the claim is let go, and a new ask may mail |
+| 503 `not_configured`, `email_not_configured`, `shop_unavailable`, `audit_unavailable` | Nothing was mailed |
+| 502 `send_unconfirmed` | The provider's answer was lost: the mail may have gone, the claim is kept, and asking again answers `already_sent` |
+
+The mail is claimed in the store before it is sent, so two asks at once, or a retry, mail once. The log has
+`deletion.requested` by the owner when the confirmation is opened.
+
+### The owner's own devices
+
+The devices are the owner's sessions of the workspace (`mos1.`), each kept with its kind, when it opened and when it was
+last seen. `GET /v1/people/security` lists them under `owner` (above).
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/people/devices/mine/sign-out` | `{ deviceId }` | `{ signedOut }`; 409 `this_device` for the asking session; 404 `unknown_device` for a session that is not this account's or no longer signed in |
+| `POST /v1/people/devices/mine/sign-out-others` | `{}` | `{ signedOut: number }`: every other session of the owner ends, and the asking one stays |
+
+- **Who.** An owner session only. The workspace's own lifted session is 403 `owner_session_only`, a helper's 403
+  `owner_only`, and the operator has no route for either.
+- A session id of another account, a helper's included, is refused exactly as one that does not exist: 404 `unknown_device`.
+- The log has `owner.device_signed_out` for one, and one `owner.devices_signed_out` for the rest; signing out the others
+  when there are none answers `{ signedOut: 0 }` and logs nothing.
+
 ## Deleting your own account
 
 Item 124, 26 Nov 2026 (`apps/api/src/account-deletion.ts`, `account-store.ts`, `apple-tokens.ts`). The Mac App Store asks
@@ -4413,8 +4476,14 @@ Worker never stores it.
 its links off. The tenant wipe removes every link, copy and way in. The export applies expiry and retention first, and carries at most 4,000,000
 characters of copies, newest link first; a link past that has `snapshot: []` and `snapshotOmitted: true`, its record and the chat itself still there.
 
-**Not built yet.** Sharing an artifact's or a chat's link from the phone's share sheet; a helper sharing a chat they made
-(they make none of Buddy's today); and a way for someone who is not the owner to report a link.
+**The phone (item 331d).** The phone's share sheet (`packages/mobile-ui/src/frame/ShareChatSheet.tsx`, opened from an open
+cloud chat's Share and from Share in a cloud chat's row menu) uses only `chatLinkAsk` and `chatLinkDecide`, and reads
+`chatLinks` only to learn what a lost decision did. It shares with details hidden, and shows the address with Copy, not the
+system share sheet yet. Only an owner is shown Share; a helper is refused `not_yours` by the routes as well.
+
+**Not built yet.** Sharing an artifact's link from the phone; the phone's details choice and its system share sheet; a
+helper sharing a chat they made (they make none of Buddy's today, so the routes refuse a helper every ask and decision);
+and a way for someone who is not the owner to report a link.
 
 ## Chat
 
@@ -4775,7 +4844,8 @@ answers the smaller of the shop's cap and the allowance, and the shop's spend th
 **`POST /v1/buddy/hosted/chat`** with `{ system, messages: [{ role: "user" | "assistant", text }] }`: `system` and each text
 are non-empty (at most 16,000 and 20,000 characters), at most 100 messages, the first from the user, no other keys, the body
 at most 256 KB; anything else is 400 `invalid_request`. Off, it answers 404 `{ "error": "not_enabled" }` before the session,
-the body or any store is read. On, it answers `{ "text": "..." }` in one piece: this slice does not stream. The call is one
+the body or any store is read. On, it answers `{ "text": "..." }` in one piece (the streamed answer is the next section's
+route). The call is one
 call through the model gateway (`docs/model-gateway.md`) on `claude-haiku-5-5` with at most 1,024 output tokens, so the
 gateway holds the worst case before the provider is asked and settles at the provider's own counts. It needs the shop's consent to cloud work, as the shop's own chat does: 403 `consent_required` before the meter is read or the provider asked. Answers: 402
 `{ "error": "allowance_used" }` (the allowance, or the shop's cap, would be passed; nothing is held or sent), 403
@@ -4787,3 +4857,27 @@ within the allowance, else 402 before anything is held. The gateway's hold then 
 racing past the check can overshoot the allowance (never the cap) by one call's worst case, a fraction of a satang. The
 allowance counts all of the shop's model spend this month, the team's calls included, since the meter keeps no per-feature
 total. While on, every try counts in `CHAT_LIMITER`; while off nothing does.
+
+### Buddy's hosted allowance, streamed (item 304c)
+
+**`POST /v1/buddy/hosted/stream`** with `{ requestId, system, messages }`: `system` and `messages` exactly as for
+`/v1/buddy/hosted/chat`, and `requestId` the caller's own name for this one message, 16 to 64 letters, digits, `-` or `_`,
+made once and never reused. Everything before the provider is asked is the same as for the whole answer, in the same order
+and with the same answers (404 `not_enabled` while off; 401; 403 `owner_only` for a helper, with nothing sent; 400;
+403 `consent_required`; 402 `allowance_used`), plus 409 `{ "error": "already_sent" }` when the meter already holds or has
+settled a call for this `requestId` (this month or within the last day), with nothing held or sent. A provider that refuses
+before it begins to answer is 502 or 503 `provider_error` with `retryable`, its hold released, as for the whole answer.
+
+Once the provider begins, the answer is 200 `application/x-ndjson; charset=utf-8` with `cache-control: no-store`, one JSON
+object a line: `{ "type": "text", "text": "..." }` for each piece as the provider gives it, then exactly one
+`{ "type": "end", "outcome": "done" | "cut" | "broken" }`. `cut`: the answer passed 256 KB of text
+(`MAX_STREAM_TEXT_BYTES`) and was stopped there. `broken`: the provider's stream broke, sent nothing for 30 seconds
+(`STREAM_IDLE_MS`), or ended without its usage; what was used could not be confirmed.
+
+**One hold, one settlement.** The gateway holds the worst case before the provider is asked, as for the whole answer, and
+settles it exactly once however the stream ends: at the provider's own counts when it said both (a whole stream, or a break
+after its last usage), and otherwise at the hold's worst case (`unreadable`), as a whole answer whose usage cannot be read
+is settled, because a provider that had begun to answer may have billed. Closing the connection (the person's Stop) stops the
+provider's stream and settles the same way; the settlement runs on after the connection closes (`ctx.waitUntil`). A
+settlement that is lost leaves the hold to expire and be charged its worst case, as for every call. The same rate limit
+(`CHAT_LIMITER`) counts every try while on.

@@ -119,7 +119,9 @@ eligible() {
     why="#$pr does not merge into alpha ${alpha:0:8} without a conflict"; return 1
   fi
   # CodeRabbit last, since cr_clear asks it for a review once a head and moves an entry with findings to cr-wait.txt.
-  ready=$e; ready_pr=$pr
+  # cr_clear, from pipeline-q.sh sourced above, reads these three; ready_head pins the review to the head checked here.
+  # shellcheck disable=SC2034
+  ready=$e ready_pr=$pr ready_head=$head
   cr_clear || { why="#$pr is not clean with CodeRabbit"; return 1; }
   clean="$work/$pr.clean"
   git stripspace < "$msg" > "$clean" || { why="could not read #$pr's merge message"; return 1; }

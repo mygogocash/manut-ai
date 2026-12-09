@@ -273,6 +273,17 @@ describe("the tablet", () => {
     expect(document.activeElement).toBe(screen.getByTestId("own-heading"));
   });
 
+  it("leaves one level-one heading: the page's own when it has one, the title's when it has none", () => {
+    const { rerender } = render(crossing(false, { titleHidden: true }, <h1>Needs you</h1>));
+    expect(screen.getAllByRole("heading", { level: 1, hidden: true })).toHaveLength(1);
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    expect(screen.getByTestId("phone-title").tagName).not.toBe("H1");
+    expect(screen.getByTestId("phone-title").textContent).toBe("Home");
+    rerender(crossing(false, {}));
+    expect(document.querySelectorAll("h1")).toHaveLength(1);
+    expect(screen.getByTestId("phone-title").tagName).toBe("H1");
+  });
+
   it("falls back to the title when the page has no heading of its own, hidden title or not", () => {
     const { rerender } = render(crossing(false, { titleHidden: true }));
     screen.getByTestId("shell-tab-manut").focus();

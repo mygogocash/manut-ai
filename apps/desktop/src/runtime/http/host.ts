@@ -76,6 +76,7 @@ import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { budgetHandlers } from "./budget";
+import { workspaceHandlers } from "./workspace";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
@@ -2264,6 +2265,9 @@ export class HttpHost {
       ...updateHandlers(this.ownerLink()),
       // The side menu's budget pill (item 247b): the month's AI spend and cap of the shop the switcher shows, with its own session.
       ...budgetHandlers(this.ownerLink()),
+      // Settings › General's workspace and Security's own devices (item 237u, workspace.ts): a rename reads the person's
+      // workspaces again so the switcher shows the new name.
+      ...workspaceHandlers(this.ownerLink(), { renamed: () => this.refresh() }),
     };
   })();
 }
