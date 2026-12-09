@@ -1337,6 +1337,7 @@ describe("the drafts page's words", () => {
   it("names each kind of job, and shows a kind it does not know as it is", () => {
     expect([jobKindText("reply"), jobKindText("post"), jobKindText("daily_summary")]).toEqual([
       "Reply to a customer", "Post", "Sales summary"]);
+    expect([jobKindText("page"), jobKindText("price_sheet")]).toEqual(["Page", "Price list"]);
     expect(jobKindText("refund")).toBe("refund");
   });
 

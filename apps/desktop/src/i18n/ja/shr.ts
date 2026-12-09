@@ -47,7 +47,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.stopAsk": "「{title}」の共有を停止しますか？ページは削除され、リンクはすぐに使えなくなります。元に戻せません。",
   "shr.keep": "残す",
   "shr.err.create": "リンクを作成できませんでした。",
-  "shr.err.unconfirmed": "リンクが作成されたかどうかを Manut AI で確認できませんでした。設定 › 共有 で共有中のリンクを確認し、不要なら停止してください。",
+  "shr.err.unconfirmed": "リンクが作成されたかどうかを Manut AI で確認できませんでした。設定 › 共有 で共有中のリンクを確認し、不要なら停止してください。チャットのリンクは、設定 › 成果物 でチャットの共有がオンのときだけ一覧に表示されます。",
   "shr.err.list": "共有中のものを読み込めませんでした。",
   "shr.err.stop": "共有を停止できませんでした。もう一度お試しください。",
   "shr.err.unavailable": "Manut AI に接続できず、チャットのリンクを読み込めませんでした。",

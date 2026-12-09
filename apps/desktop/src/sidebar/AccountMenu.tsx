@@ -101,7 +101,9 @@ function AccountItems({ p, close }: { p: AccountMenuProps; close: (back?: boolea
               lang={l}
               onClick={() => {
                 close(true);
-                if (l !== p.lang) p.onLanguage(l);
+                // Every pick goes through, the one already in use too: `switchLang` lets the newest pick win, so choosing the shown
+                // language while an earlier pick is still loading cancels that pick (CodeRabbit on #733).
+                p.onLanguage(l);
               }}
               data-testid={`acct-lang-${l}`}
             >

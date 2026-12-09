@@ -170,10 +170,24 @@ describe("when the answer to the decision is lost", () => {
       const err = await refusal(ops["chatLinks.create"]({ ask: await settled(plan()) }));
       expect(err).toEqual({ code: "unconfirmed", message: t("shr.err.unconfirmed") });
       expect(err?.message).toContain("Settings › Sharing");
+      // The list shows chat links only while sharing chats is on, so the words say so (CodeRabbit on #847).
+      expect(err?.message).toContain("only while sharing chats is on in Settings › Artifacts");
       expect(err?.message).not.toBe(t("shr.err.create"));
       expect(calls.at(-1)).toMatchObject({ path: "/v1/chat-links/ask/decision", body: { approve: true } });
     });
   }
+
+  // The API refuses with this before it reads the ask, so even the yes's answer is a known refusal (CodeRabbit on #847), while a
+  // 503 with any other code, or none, stays unknown (the cases above).
+  it("keeps the web-origin refusal's own words when the yes gets it, since nothing was made", async () => {
+    for (const code of ["web_origin_not_configured", "chat_links_unavailable"]) {
+      const { link } = fakeLink("owner", (c) => (c.path === "/v1/chat-links/ask" ? api()(c) : { kind: "unavailable", status: 503, code }));
+      const err = await refusal(chatLinkHandlers(link, target, () => true)["chatLinks.create"]({ ask: await settled(plan()) }));
+      expect(err).toEqual(code === "web_origin_not_configured"
+        ? { code, message: t("shr.err.featureOff") }
+        : { code: "unconfirmed", message: t("shr.err.unconfirmed") });
+    }
+  });
 
   it("keeps a known refusal's own words, and the plain failure when the ask could not be opened", async () => {
     const { link } = fakeLink("owner", (c) => (c.path === "/v1/chat-links/ask" ? api()(c) : { kind: "refused", status: 409, code: "too_many", json: {} }));

@@ -37,7 +37,7 @@ async function openSheet(page: Page) {
   await expect(page.getByTestId("made-list")).toBeVisible();
   await page.locator('[data-testid="made-item"][data-kind="sheet"]').focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("made-canvas")).toContainText("Yesterday's invoices");
+  await expect(page.getByTestId("made-canvas")).toContainText("Design packages");
 }
 
 /** Opens the menu from its button by keyboard and picks `line`, reached with the arrow keys. */
@@ -75,22 +75,22 @@ test("Rename, Download and Delete… on an item, by keyboard, through the remova
   await pick(page, "rename");
   const name = page.getByTestId("made-rename-name");
   await expect(name).toBeFocused();
-  await expect(name).toHaveValue("Yesterday's invoices");
+  await expect(name).toHaveValue("Design packages");
   await name.fill("");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("made-rename-err")).toHaveText("Give it a name.");
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("made-rename")).toHaveCount(0);
   await expect(page.getByTestId("made-menu-btn")).toBeFocused();
-  await expect(page.locator('[data-testid="made-item"][data-kind="sheet"]')).toContainText("Yesterday's invoices");
+  await expect(page.locator('[data-testid="made-item"][data-kind="sheet"]')).toContainText("Design packages");
 
   // Rename again, saved with Enter: the row and the canvas show the new name, and focus is back on the menu button.
   await pick(page, "rename");
-  await page.getByTestId("made-rename-name").fill("  June invoices ");
+  await page.getByTestId("made-rename-name").fill("  Studio packages ");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("made-change-note")).toHaveText("Renamed.");
-  await expect(page.locator('[data-testid="made-item"][data-kind="sheet"]')).toContainText("June invoices");
-  await expect(page.getByTestId("made-canvas").getByRole("heading")).toHaveText("June invoices");
+  await expect(page.locator('[data-testid="made-item"][data-kind="sheet"]')).toContainText("Studio packages");
+  await expect(page.getByTestId("made-canvas").getByRole("heading")).toHaveText("Studio packages");
   await expect(page.getByTestId("made-menu-btn")).toBeFocused();
 
   // Download in a plain browser says where it works, and saves nothing.
@@ -101,7 +101,7 @@ test("Rename, Download and Delete… on an item, by keyboard, through the remova
   await pick(page, "delete");
   const ask = page.getByTestId("made-ask");
   await expect(ask).toHaveAttribute("role", "alertdialog");
-  await expect(ask).toContainText("Delete “June invoices”?");
+  await expect(ask).toContainText("Delete “Studio packages”?");
   await expect(page.getByTestId("made-ask-what")).toHaveText("This deletes it from Manut AI. It can't be undone.");
   await expect(page.getByTestId("made-ask-practice")).toHaveText("This is Practice, so only the sample is deleted.");
   await expect(page.getByTestId("made-ask-no")).toBeFocused();
