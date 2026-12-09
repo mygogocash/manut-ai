@@ -115,7 +115,7 @@ impl Core for FakeCore {
     }
     fn answer(&self, chat: u32, answer: &crate::session_core::agent_asks::Answer) -> Result<crate::session_core::agent_asks::Receipt, String> {
         self.answer_hold.pass();
-        let (receipt, _) = self.asks.answer_once(chat, answer, || {
+        let (receipt, _) = self.asks.answer_once(chat, answer, |_| {
             self.delivered.lock().unwrap().push((answer.request_id.clone(), answer.option.clone()));
             Ok(())
         });

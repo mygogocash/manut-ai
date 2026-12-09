@@ -2713,6 +2713,47 @@ async fn core_lane_answer(webview: tauri::Webview, shell: State<'_, Shell>, wind
     .map_err(|e| e.to_string())?
 }
 
+/// Whether the registered second window `label` still shows `wanted` (its lane's session and display generation), read from the
+/// registry at the moment it is asked: what a window's act reads again right before it acts (rule 4).
+fn still_shows(app: &tauri::AppHandle, label: &str, wanted: &(String, u64)) -> bool {
+    app.try_state::<windows::Windows>().is_some_and(|w| w.shown_lane(label).as_ref() == Some(wanted))
+}
+
+/// Send `text` to the lane a second window shows (item 221d), from that window, while main's page may be reloading. As
+/// `core_lane_answer`: the window names the session and the display generation it was shown the lane under, which are checked
+/// before and again right before the send, and a command id of its own, which the core records before the send so the same id
+/// sends once ([`agent_chat::ChatSessions::lane_send`], through the one input path main's messages take). Only the words: no
+/// picture, mode or model. Main sends through `chat_input`.
+#[tauri::command]
+async fn core_lane_send(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64, command_id: String, text: String) -> Result<session_core::lane_commands::LaneReceipt, String> {
+    let wanted = (session.clone(), display);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    let chats = shell.chats.clone();
+    let app = webview.app_handle().clone();
+    let label = webview.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || chats.lane_send(&session, &command_id, &text, &|| still_shows(&app, &label, &wanted)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stop the turn of the lane a second window shows (item 221d), from that window, checked as `core_lane_send` is. A turn that is
+/// not running is not stopped, and the window is told so ([`agent_chat::ChatSessions::lane_stop`]).
+#[tauri::command]
+async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64) -> Result<session_core::lane_commands::LaneReceipt, String> {
+    let wanted = (session.clone(), display);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    let chats = shell.chats.clone();
+    let app = webview.app_handle().clone();
+    let label = webview.label().to_string();
+    tauri::async_runtime::spawn_blocking(move || chats.lane_stop(&session, &|| still_shows(&app, &label, &wanted)))
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
 /// files: a closed row's chat is not kept on disk after it.
 #[tauri::command]
@@ -3660,6 +3701,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         chat_notice,
         core_answer,
         core_lane_answer,
+        core_lane_send,
+        core_lane_stop,
         buddy_start,
         buddy_input,
         buddy_file_save,
@@ -4152,9 +4195,10 @@ mod tests {
         bridge.sort();
         assert_eq!(bridge, reaches);
         // and since item 221b the core's two reads, which `core_subscribe` narrows to the lane the window shows; since item 221c the
-        // journal's older pages of that lane alone and the answer to its asks, bound to it, its display and the ask's generation
-        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer"]);
-        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer"]);
+        // journal's older pages of that lane alone and the answer to its asks, bound to it, its display and the ask's generation; since
+        // item 221d a send and a stop of that lane, bound to it and its display
+        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"]);
+        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"]);
         reaches.sort();
         let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
         // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants
