@@ -4465,3 +4465,5 @@ mod tests {
         assert_eq!(discord_app_url("https://t.me/x"), None);
     }
 }
+// planted to show -D warnings fails Linux; removed in the next commit
+fn planted_unused_function() {}
