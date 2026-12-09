@@ -37,7 +37,7 @@ export interface PlainAsk {
 }
 
 /** The shell's fixed words (src/code/ask.ts reads the same ones for Kit's dial). */
-const RUN = /^Run (?:this |a |shell )?command\b/i;
+const RUN = /^Run (?:this |a |shell )?command\??$/i;
 const CHANGE = /^Allow (.+?) to change (.+)\?$/s;
 const TOOL = /^Allow ([A-Za-z][\w.-]*)\?$/;
 const READS = /^(?:Read|NotebookRead|View|Grep|Glob|LS)$/;

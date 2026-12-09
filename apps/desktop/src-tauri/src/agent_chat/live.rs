@@ -47,10 +47,14 @@ struct ChatLive {
 pub struct PhoneChat {
     /// Its SESSIONS id.
     pub session: String,
+    /// The chat's id in this process: what an answer or a Stop from the phone names (item 222b).
+    pub id: u32,
     /// A turn of it runs now.
     pub working: bool,
-    /// The request ids of its asks the core holds open.
-    pub open_asks: Vec<String>,
+    /// Its asks the core holds open: each request id with the generation of its record ([`AgentAsks::open_asks`]).
+    ///
+    /// [`AgentAsks::open_asks`]: crate::session_core::agent_asks::AgentAsks::open_asks
+    pub open_asks: Vec<(String, u64)>,
 }
 
 /// Every running chat session of this app. [`ChatSessions::close_all`] runs on exit.
@@ -617,7 +621,7 @@ impl ChatSessions {
         }
         let mut v: Vec<PhoneChat> = newest
             .into_iter()
-            .map(|(session, id)| PhoneChat { session, working: self.turns.is_busy(id), open_asks: self.asks.open_ids(id) })
+            .map(|(session, id)| PhoneChat { session, id, working: self.turns.is_busy(id), open_asks: self.asks.open_asks(id) })
             .collect();
         v.sort_by(|a, b| a.session.cmp(&b.session));
         v

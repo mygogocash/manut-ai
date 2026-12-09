@@ -277,8 +277,11 @@ export function useLaneProjectsRead(): { projects: string[]; read: boolean } {
     const read = () =>
       void host.laneProjects!().then(
         (p) => {
+          // A read that finished after its effect was cleaned up must not seed the shared cache with a list a newer read has replaced
+          // (CodeRabbit on #888).
+          if (!live) return;
           laneProjectsSeen = p;
-          if (live) setGot((was) => (was !== null && was.join("\n") === p.join("\n") ? was : p));
+          setGot((was) => (was !== null && was.join("\n") === p.join("\n") ? was : p));
         },
         () => undefined,
       );

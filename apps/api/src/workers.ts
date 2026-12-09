@@ -59,7 +59,7 @@ import { usableFacts } from "./memory";
 import { operatorIdentity } from "./pilot";
 import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
-import type { AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
+import type { ActionProposalJSON, AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
@@ -161,8 +161,12 @@ export type WorkerRunInput = {
   startedBy: AuditActor;
   /// The job done again on its own task (item 238g, jobs-redo.ts): the task, the day its job is about (Ton's summary is of
   /// the day it first ran for, not of yesterday again), and the owner's note, which the model reads as the owner's words.
-  /// No new task is made: the run is a new attempt on this one.
-  again?: { taskId: string; day: string; note: string };
+  /// No new task is made: the run is a new attempt on this one. With no note it is the owner's Try this step again (item
+  /// 237o2, jobs-next.ts), whose first claim is made only `after` the attempt the owner pressed it on (`startAttempt`).
+  again?: { taskId: string; day: string; note?: string; after?: { attemptId: string; press: string } };
+  /// The owner's Start it again (item 237o2, jobs-next.ts): the job as a new run on a new task, with the id the press recorded
+  /// and the day the stopped job was about, so the stopped one is kept as it was.
+  fresh?: { taskId: string; day: string };
   /// The routine runner's own job: its routine's run posts how it ended to Manut's feed (routine-store.ts), so the job does
   /// not post a second line about the same work.
   quiet?: true;
@@ -213,10 +217,10 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOption
     if (read === null) return { ok: false, status: 404, error: "message_not_found" };
     message = read;
   }
-  const { again } = input;
-  const inputs: Inputs = { shop, message, day: again ? again.day : bangkokYesterday(Date.now()),
-    ...(again ? { note: again.note } : {}) };
-  const taskId = again ? again.taskId : `worker-task-${crypto.randomUUID()}`;
+  const { again, fresh } = input;
+  const inputs: Inputs = { shop, message, day: again ? again.day : fresh ? fresh.day : bangkokYesterday(Date.now()),
+    ...(again?.note !== undefined ? { note: again.note } : {}) };
+  const taskId = again ? again.taskId : fresh ? fresh.taskId : `worker-task-${crypto.randomUUID()}`;
   if (!again && !(await createTask(env, tenant, taskId, job, inputs.day))) {
     return { ok: false, status: 503, error: "task_unavailable" };
   }
@@ -224,8 +228,12 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOption
   let member = input.member;
   let passedFrom: WorkerMember | undefined;
   let startedBy = input.startedBy;
+  // Only the job's first claim waits on the attempt the owner pressed Try again on; a member it is passed to claims after it.
+  let after = again?.after;
   for (;;) {
-    const started = await startAttempt(env, { tenant, taskId, executorId: member, startedBy }, options);
+    const started = await startAttempt(env, { tenant, taskId, executorId: member, startedBy, ...(after ? { after } : {}) },
+      options);
+    after = undefined;
     const by = passedFrom !== undefined ? { passedFrom } : {};
     if (!started.ok) {
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
@@ -419,8 +427,9 @@ async function keepWhatWasMade(port: WorkerPort, job: Extract<WorkerJob, { kind:
     body = page;
   } else {
     const sheet = sheetFromAnswer(answer.text);
-    // An answer the model was stopped in the middle of is no JSON, and is too long rather than the wrong shape.
-    if (!sheet.ok) return steps.fail(cut ? "sheet_too_large" : sheet.reason);
+    // An answer the model was stopped in the middle of is no JSON, and is too long rather than the wrong shape. One that still parses
+    // is refused too: rows may be missing after the stop, and a price list missing rows would be wrong, not short (CodeRabbit on #929).
+    if (cut || !sheet.ok) return steps.fail(cut ? "sheet_too_large" : (sheet as { reason: string }).reason);
     body = sheet.body;
   }
   const kept = await port.keepMade({ kind: job.kind === "page" ? "page" : "sheet", name, body });
@@ -726,7 +735,8 @@ export async function readIndex(env: Pick<TenantDataEnv, "TENANT">, tenant: stri
 }
 
 /// What one task's export holds that a job is made of: the task, its log, its attempts and the drafts kept on it.
-type TaskExport = { task?: TaskDocJSON; events?: TaskEventJSON[]; attempts?: AttemptJSON[]; drafts?: DraftJSON[] };
+type TaskExport = { task?: TaskDocJSON; events?: TaskEventJSON[]; attempts?: AttemptJSON[]; drafts?: DraftJSON[];
+  actions?: ActionProposalJSON[] };
 
 /// One job read from its task, null when the task is not a job the runner made (there is no such task, or none of this
 /// shop's, since the task object answers another tenant's task as missing; it has no attempt, which a refused start can
@@ -754,7 +764,11 @@ async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId:
 /// rebuilt from its own task, with the day it is about. `job` is null when the task no longer holds enough to rebuild it: a
 /// reply whose attempts never kept a draft naming the customer's message. Null for no job of this shop, undefined when the
 /// task cannot be read.
-export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string };
+///
+/// `newest` is the attempt that has the job now, as it is kept (its fence left out), and `actions` the states of the exact actions
+/// the task asked for: what the owner's next step reads (item 237o2, `nextOffers`).
+export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string;
+  newest: Omit<AttemptJSON, "fence">; actions: ActionProposalJSON["state"][] };
 
 export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
   Promise<JobToRedo | null | undefined> {
@@ -811,7 +825,23 @@ export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string
         : null;
       break;
   }
-  return { entry, job, day };
+  const last = claimOrder(exported.events ?? [], exported.attempts ?? []).ordered.at(-1);
+  if (!last) return null;
+  const { fence: _fence, ...newest } = last;
+  return { entry, job, day, newest, actions: (exported.actions ?? []).map((action) => action.state) };
+}
+
+/// A task's attempts in the order they were claimed, with each claim's place and time. The task keeps them by random id, and
+/// its log noted each claim; an attempt whose claim the log no longer holds goes last, by its deadline.
+function claimOrder(events: readonly TaskEventJSON[], attempts: readonly AttemptJSON[]):
+  { claims: Map<string, { seq: number; at: string }>; ordered: AttemptJSON[] } {
+  const claims = new Map<string, { seq: number; at: string }>();
+  for (const event of events) {
+    const claimed = /^attempt:claim:(.+)$/.exec(event.via ?? "")?.[1];
+    if (claimed) claims.set(claimed, { seq: event.seq, at: event.at });
+  }
+  const claimedAt = (attempt: AttemptJSON) => claims.get(attempt.id)?.seq ?? Number.MAX_SAFE_INTEGER;
+  return { claims, ordered: [...attempts].sort((a, b) => claimedAt(a) - claimedAt(b) || a.deadline - b.deadline) };
 }
 
 function jobOf(taskId: string, exported: TaskExport, nowMs: number): WorkerJobEntry | null {
@@ -819,15 +849,9 @@ function jobOf(taskId: string, exported: TaskExport, nowMs: number): WorkerJobEn
   const kind = kindOfTitle(task?.title);
   if (!task || !kind || attempts.length === 0) return null;
 
-  // The attempts in the order they were claimed. The task keeps them by random id, and its log noted each claim.
-  const claims = new Map<string, { seq: number; at: string }>();
-  for (const event of events) {
-    const claimed = /^attempt:claim:(.+)$/.exec(event.via ?? "")?.[1];
-    if (claimed) claims.set(claimed, { seq: event.seq, at: event.at });
-  }
-  const claimedAt = (attempt: AttemptJSON) => claims.get(attempt.id)?.seq ?? Number.MAX_SAFE_INTEGER;
+  const { claims, ordered } = claimOrder(events, attempts);
   const runs: { attempt: AttemptJSON; member: WorkerMember }[] = [];
-  for (const attempt of [...attempts].sort((a, b) => claimedAt(a) - claimedAt(b) || a.deadline - b.deadline)) {
+  for (const attempt of ordered) {
     if (!isWorkerMember(attempt.executorId)) return null;
     runs.push({ attempt, member: attempt.executorId });
   }

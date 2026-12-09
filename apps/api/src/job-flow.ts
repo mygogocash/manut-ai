@@ -309,7 +309,10 @@ async function remainingSatang(env: JobFlowEnv, tenant: string, nowMs: number): 
 /// `startedBy` as the one who started it: an operator through the console, or Manut AI's system (the default).
 export async function startAttempt(
   env: JobFlowEnv,
-  input: { tenant: string; taskId: string; executorId: string; maxActiveSeconds?: number; startedBy?: AuditActor },
+  input: { tenant: string; taskId: string; executorId: string; maxActiveSeconds?: number; startedBy?: AuditActor;
+    /// The owner's Try this step again (item 237o2): the claim is made only while `attemptId` is still the task's newest and
+    /// taken by `press`, which the task object checks in the claim itself, and refuses `moved` otherwise.
+    after?: { attemptId: string; press: string } },
   options: JobOptions,
 ): Promise<{ ok: true; job: Job } | Refused> {
   const { tenant, taskId } = input;
@@ -331,6 +334,7 @@ export async function startAttempt(
     executorId: input.executorId,
     inputRevision: `rev:${doc.rev}`,
     ...(input.maxActiveSeconds !== undefined ? { maxActiveSeconds: input.maxActiveSeconds } : {}),
+    ...(input.after ? { after: input.after.attemptId, press: input.after.press } : {}),
   } });
   if (!claimed.ok) return { ok: false, status: claimed.status, error: await errorOf(claimed, "attempt_unavailable") };
   const attempt = (await claimed.json()) as AttemptJSON;

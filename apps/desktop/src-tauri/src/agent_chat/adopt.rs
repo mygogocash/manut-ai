@@ -940,7 +940,7 @@ mod tests {
         assert!(wait_for(|| named(&first, "approval.request").len() == 1, 10));
         let rid = s(&named(&first, "approval.request")[0], "request_id");
         let phone = c.phone_chats();
-        assert_eq!(phone[0].open_asks, vec![rid.clone()], "the ask the core holds open is the phone's to see");
+        assert_eq!(phone[0].open_asks.iter().map(|(r, _)| r.clone()).collect::<Vec<_>>(), vec![rid.clone()], "the ask the core holds open is the phone's to see");
         assert!(phone[0].working, "the turn that asked runs");
         assert!(c.adopt(id, "s42", |_| {}).is_err(), "only the page's own session takes its chat up");
         assert!(c.adopt(id, "s41", |_| {}).is_err(), "the first page still listens: nothing takes the chat from it");

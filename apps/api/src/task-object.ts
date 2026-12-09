@@ -122,6 +122,15 @@ const LOOKUP_GONE = "lookup-gone";
 /// The most ids that note keeps, newest last. It grows only while reports fail, prune after prune; 2,000 UUIDs stay far
 /// inside what one stored value may hold. An id it drops is the old case: its entry stays until a read reaches it.
 const MAX_LOOKUP_GONE = 2_000;
+/// The most presses of the owner's next step one task remembers (`POST /next`), oldest forgotten first. A press is
+/// delivered again within moments of its first delivery, and a job is pressed a handful of times, so this is far past any
+/// real use; it keeps one task's storage bounded however often a client presses.
+export const MAX_NEXT_PRESSES = 100;
+/// A press's id: what the desktop makes (`crypto.randomUUID()`), or any id of the same alphabet and size.
+const PRESS_ID = /^[A-Za-z0-9_-]{8,64}$/;
+/// How long a Try this step again holds the attempt it was pressed on before its run claims a new one. The route claims within
+/// moments (a few reads), so a hold this old belongs to a route that stopped part way, and a new press may take the attempt.
+export const NEXT_HOLD_SECONDS = 60;
 
 /// One execution of a task by one executor. The fencing token plus the lease
 /// decide who may publish: a stale or fenced-out executor's steps and finish
@@ -159,7 +168,21 @@ export type AttemptJSON = {
   /// therefore never prunes.
   finishedAt?: number;
   steps: StepJSON[];
+  /// Epoch seconds when the owner chose Skip for this failed attempt (item 237o2, `POST /next`): its step was not done, and
+  /// the job reads Partly done. Absent on every attempt nobody skipped, so an older reader still reads it as failed.
+  skippedAt?: number;
+  /// The owner's press that took this failed attempt on (Try this step again or Skip) and when, so a second press made on the
+  /// same view, with another id, is refused `moved` rather than run beside it. Cleared when that press is forgotten; a Try again
+  /// whose run has not claimed within `NEXT_HOLD_SECONDS` holds it no longer (its route stopped), and only a claim by the press
+  /// that holds it can start the run (`claimAttempt`).
+  nextPress?: { id: string; at: number };
 };
+
+/// One press of the owner's next step for a job (item 237o2; jobs-next.ts), as the task keeps it under `next:<press id>`:
+/// what was pressed, on which attempt, and the task to show next (this one, or a restart's new task). A second delivery of the
+/// same press answers this and does nothing more.
+/// `claimed` is the attempt a Try again's run claimed for it, written in that claim: once set, the press started.
+export type NextPressJSON = { act: "retry" | "skip" | "restart"; attemptId: string; job: string; at: number; claimed?: string };
 
 export type StepJSON = {
   id: string;
@@ -629,6 +652,55 @@ const MAX_OUTPOST_EVENTS = 10;
 /// Why an attempt ended, as a code a person never writes free text into.
 const REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
+/// An outpost's row: a browser step's tool call in the log, started as its outpost was handed it, and ended once,
+/// whoever gets there first (item 275b, docs/browser-control.md, "Every step's row ends"): its report, a report taken
+/// back, the attempt's end, or the step's own time running out. Kept per call id under `outpostRow:`, so a second end
+/// for a row already ended is found and refused, and the log never says two things about one call.
+type OutpostRowJSON = {
+  attemptId: string;
+  /// When the row is closed if nothing ended it first, in epoch ms: the step's own expiry, after which the vault takes
+  /// no report for it.
+  closeAt: number;
+  /// When it ended, in epoch ms, or null while it runs.
+  endedAt: number | null;
+};
+const OUTPOST_ROW = "outpostRow:";
+/// A row's close time when the control plane names none: a browser step's own time in the vault (`STEP_TTL_MS`).
+const DEFAULT_OUTPOST_ROW_OPEN_MS = 120_000;
+/// The latest close time a row may be given, so no value keeps a row running for long.
+const MAX_OUTPOST_ROW_OPEN_MS = 10 * 60_000;
+/// How long an ended row's record is kept past its close time, so a report that the vault held just in time and that
+/// lands after the close still finds the row ended. A report lands in the request that holds it, so this is ample.
+const OUTPOST_ROW_KEEP_MS = 10 * 60_000;
+/// Row records one task keeps at once, running or ended within their keep time. A batch that would open more is
+/// refused whole (`too_many_rows`); the step is handed out all the same, and its report lands its row whole.
+export const MAX_OUTPOST_ROWS = 100;
+/// The longest call id a row is kept under.
+const MAX_ROW_ID = 128;
+
+/// The call id of a tool event, or null for any other event or an id no row is kept under.
+function toolEventId(event: unknown): string | null {
+  const { type, id } = event as { type?: unknown; id?: unknown };
+  if (type !== "toolStarted" && type !== "toolUpdated") return null;
+  return typeof id === "string" && id.length > 0 && id.length <= MAX_ROW_ID ? id : null;
+}
+
+/// Whether a tool event ends its call: an update, or a start, that carries a status other than running. A start or an
+/// update with no status, or a running one, leaves the call as it is.
+function endsCall(event: unknown): boolean {
+  const { type, update, call } = event as { type?: unknown; update?: { status?: unknown }; call?: { status?: unknown } };
+  const status = type === "toolUpdated" ? update?.status : type === "toolStarted" ? call?.status : undefined;
+  return status !== undefined && status !== "running";
+}
+
+/// The end the control plane gives a row whose report did not land: failed, cut off (`packages/agent-events`, a call
+/// whose outcome is unknown, which readers show as unconfirmed rather than as a failure), with why as a code. Nothing the
+/// step read or typed is in it. A step the outpost itself reported failed, whose report was taken back, ends failed
+/// with the outpost's code and no cut-off mark: that much is known.
+function closingEnd(id: string, code: string, known: "failed" | "unknown"): Record<string, unknown> {
+  return { type: "toolUpdated", id, update: { status: "failed", output: code, ...(known === "unknown" ? { cutOff: true } : {}) } };
+}
+
 /// An agent event the log can keep: one object with a `type` naming its kind (packages/agent-events), small enough to
 /// store whole. The kind is not checked against any list, so a kind this build does not know is kept, as the
 /// contract asks; a reader decodes it as `unknown` and still shows that something arrived.
@@ -863,6 +935,8 @@ export class TaskObject extends DurableObject {
         return Response.json({ wiped: false, notOwned: true });
       }
       await this.ctx.storage.deleteAll();
+      // The alarm closes outpost rows, and a wiped task has none; one that fired anyway would find no task and stop.
+      await this.ctx.storage.deleteAlarm();
       return Response.json({ wiped: true });
     }
     if (request.method === "POST" && url.pathname === "/prune") {
@@ -1053,12 +1127,13 @@ export class TaskObject extends DurableObject {
       return this.sweepAttempts(request);
     }
     const attemptJob = url.pathname.match(
-      /^\/attempts\/([^/]+)\/(events|ask|ask-submit|ask-books|draft|end|outpost-events)$/);
+      /^\/attempts\/([^/]+)\/(events|ask|ask-submit|ask-books|draft|end|outpost-events|outpost-close)$/);
     if (request.method === "POST" && attemptJob) {
       const attemptId = attemptJob[1];
       if (!attemptId) return Response.json({ error: "invalid_request" }, { status: 400 });
       if (attemptJob[2] === "events") return this.reportEvents(request, attemptId);
       if (attemptJob[2] === "outpost-events") return this.outpostEvents(request, attemptId);
+      if (attemptJob[2] === "outpost-close") return this.outpostClose(request, attemptId);
       if (attemptJob[2] === "ask") return this.askApproval(request, attemptId);
       if (attemptJob[2] === "ask-submit") return this.askSubmit(request, attemptId);
       if (attemptJob[2] === "ask-books") return this.askBooks(request, attemptId);
@@ -1066,6 +1141,11 @@ export class TaskObject extends DurableObject {
       return this.endAttempt(request, attemptId);
     }
     if (request.method === "GET" && url.pathname === "/attempts/current") return this.currentAttempt(request);
+    // The owner's next step for a job that ended badly (item 237o2, jobs-next.ts): control plane only.
+    if (request.method === "POST" && url.pathname === "/next") return this.takeNext(request);
+    if (request.method === "POST" && url.pathname === "/next/forget") return this.forgetNext(request);
+    const nextRead = url.pathname.match(/^\/next\/([^/]+)$/);
+    if (request.method === "GET" && nextRead) return this.readNext(request, nextRead[1] ?? "");
     if (request.method === "GET" && url.pathname === "/requests") return this.listRequests(request, url);
     const requestItem = url.pathname.match(/^\/requests\/([^/]+)(\/decision|\/allowance)?$/);
     if (requestItem) {
@@ -1218,33 +1298,163 @@ export class TaskObject extends DurableObject {
   /// outpost's behalf. Only while the attempt still runs: active, neither its lease nor its deadline passed, its task not
   /// settled. It needs no fence, since an outpost never holds one, and unlike the worker's own report it never extends
   /// the lease, so an outpost can never keep a silent worker's attempt alive.
+  ///
+  /// `closeAt`, in epoch ms, is when a row these events start is closed if nothing ends it first (the step's expiry; at
+  /// most ten minutes ahead, two when absent). Each tool call is one row, ended once (`OutpostRowJSON`): a batch that
+  /// would end a row already ended is refused whole, 409 `row_ended`, and lands nothing, so a late report after the
+  /// row's close changes nothing in the log.
   private async outpostEvents(request: Request, attemptId: string): Promise<Response> {
     if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
-    const parsed = await readJsonBody<{ events?: unknown }>(request, MAX_BODY_BYTES);
+    const parsed = await readJsonBody<{ events?: unknown; closeAt?: unknown }>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-    const { events } = parsed.value;
+    const { events, closeAt } = parsed.value;
     if (!Array.isArray(events) || events.length === 0 || events.length > MAX_OUTPOST_EVENTS ||
-        !events.every(isAgentEvent)) {
+        !events.every(isAgentEvent) || (closeAt !== undefined && (typeof closeAt !== "number" || !Number.isFinite(closeAt)))) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
     if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
-    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+    const answer = this.ctx.storage.transactionSync((): SyncAnswer => {
       const kv = this.ctx.storage.kv;
       const doc = this.writableDocSync(kv, request);
       if ("status" in doc) return doc;
-      const nowS = Date.now() / 1000;
+      const nowMs = Date.now();
+      const nowS = nowMs / 1000;
       const attempt = kv.get<AttemptJSON>(`attempt:${attemptId}`);
       if (!attempt) return { status: 404, body: { error: "not_found" } };
       if (attempt.status !== "active") return { status: 409, body: { error: "stale_attempt" } };
       if (attempt.leaseUntil <= nowS || attempt.deadline <= nowS) return { status: 409, body: { error: "lease_expired" } };
       if (isSettled(doc)) return { status: 409, body: { error: "task_settled" } };
+      const closing = Math.min(Math.max(closeAt ?? nowMs + DEFAULT_OUTPOST_ROW_OPEN_MS, nowMs), nowMs + MAX_OUTPOST_ROW_OPEN_MS);
+      const rows = this.planOutpostRowsSync(kv, attemptId, events, closing, nowMs);
+      if ("status" in rows) return rows;
       const stamps = this.takeWriteStampSync(kv);
       if (stamps === null) return { status: 429, body: { error: "rate_limited" } };
       kv.put("writeStamps", stamps);
+      for (const [id, row] of rows) kv.put(`${OUTPOST_ROW}${id}`, row);
       const tip = this.appendEventsSync(kv, doc, events.map((event) => ({ kind: "agent" as const,
         via: `attempt:outpost:${attemptId}`, attemptId, event })));
       return { status: 200, body: { stored: events.length, tip } };
-    }));
+    });
+    if (answer.status === 200) await this.armOutpostRows();
+    return this.respond(answer);
+  }
+
+  /// The rows a batch of an outpost's events starts and ends, in the order given, as they are to be stored; or the
+  /// refusal: `row_ended` when an event ends a row already ended, `wrong_attempt` when a call id is another attempt's
+  /// row, `too_many_rows` when the task would keep more than MAX_OUTPOST_ROWS. A second start of a row changes nothing,
+  /// as readers keep one row per call id. Ended rows past their keep time are pruned first.
+  private planOutpostRowsSync(kv: SyncKvStorage, attemptId: string, events: unknown[], closeAt: number, nowMs: number):
+    Map<string, OutpostRowJSON> | SyncAnswer {
+    const changed = new Map<string, OutpostRowJSON>();
+    let added = 0;
+    for (const event of events) {
+      const id = toolEventId(event);
+      if (id === null) continue;
+      const row = changed.get(id) ?? kv.get<OutpostRowJSON>(`${OUTPOST_ROW}${id}`);
+      if (row && row.attemptId !== attemptId) return { status: 409, body: { error: "wrong_attempt" } };
+      if (row?.endedAt != null) {
+        if (endsCall(event)) return { status: 409, body: { error: "row_ended" } };
+        continue;
+      }
+      if (!row) added += 1;
+      if (endsCall(event)) changed.set(id, { attemptId, closeAt: row?.closeAt ?? nowMs, endedAt: nowMs });
+      else if (!row) changed.set(id, { attemptId, closeAt, endedAt: null });
+    }
+    if (added === 0) return changed;
+    this.pruneOutpostRowsSync(kv, nowMs);
+    const kept = [...kv.list<OutpostRowJSON>({ prefix: OUTPOST_ROW })].length;
+    if (kept + added > MAX_OUTPOST_ROWS) return { status: 409, body: { error: "too_many_rows" } };
+    return changed;
+  }
+
+  /// Deletes the records of rows that ended and whose keep time has passed.
+  private pruneOutpostRowsSync(kv: SyncKvStorage, nowMs: number): void {
+    for (const [key, row] of [...kv.list<OutpostRowJSON>({ prefix: OUTPOST_ROW })]) {
+      if (row.endedAt !== null && row.closeAt + OUTPOST_ROW_KEEP_MS < nowMs) kv.delete(key);
+    }
+  }
+
+  /// Ends every running row `pick` names with the end it answers, in one append, and marks each ended. Answers how many
+  /// it ended. The attempt need not run: these ends are the control plane's own word that a step's report did not land,
+  /// and carry only a code.
+  private closeOutpostRowsSync(kv: SyncKvStorage, doc: TaskDocJSON, nowMs: number,
+    pick: (row: OutpostRowJSON, id: string) => Record<string, unknown> | null): number {
+    const entries: { kind: "agent"; via: string; attemptId: string; event: Record<string, unknown> }[] = [];
+    for (const [key, row] of [...kv.list<OutpostRowJSON>({ prefix: OUTPOST_ROW })]) {
+      if (row.endedAt !== null) continue;
+      const event = pick(row, key.slice(OUTPOST_ROW.length));
+      if (!event) continue;
+      kv.put(key, { ...row, endedAt: nowMs } satisfies OutpostRowJSON);
+      entries.push({ kind: "agent", via: `attempt:outpost:${row.attemptId}`, attemptId: row.attemptId, event });
+    }
+    if (entries.length > 0) this.appendEventsSync(kv, doc, entries);
+    return entries.length;
+  }
+
+  /// Whether an attempt still runs, by the rules `outpostEvents` lands by.
+  private attemptRunsSync(kv: SyncKvStorage, doc: TaskDocJSON, attemptId: string, nowS: number): boolean {
+    const attempt = kv.get<AttemptJSON>(`attempt:${attemptId}`);
+    return attempt !== undefined && attempt.status === "active" && attempt.leaseUntil > nowS && attempt.deadline > nowS &&
+      !isSettled(doc);
+  }
+
+  /// Sets the object's alarm to the earliest close time of a running row, or clears it when none runs. Rows are the only
+  /// thing this object's alarm is for.
+  private async armOutpostRows(): Promise<void> {
+    let earliest: number | null = null;
+    for (const [, row] of [...this.ctx.storage.kv.list<OutpostRowJSON>({ prefix: OUTPOST_ROW })]) {
+      if (row.endedAt === null && (earliest === null || row.closeAt < earliest)) earliest = row.closeAt;
+    }
+    if (earliest === null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(earliest);
+  }
+
+  /// The alarm: every running row whose close time has passed ends now, as the step's report can no longer come (the
+  /// vault takes none after the step's expiry): `attempt_ended` when its attempt no longer runs, `step_expired` when it
+  /// does. Both are cut off, as the outcome is unknown: the outpost may have done the step and died before it said so.
+  /// A task wiped meanwhile has nothing to close.
+  override async alarm(): Promise<void> {
+    if (!(await this.load())) return;
+    this.ctx.storage.transactionSync(() => {
+      const kv = this.ctx.storage.kv;
+      const doc = kv.get<TaskDocJSON>("task");
+      if (!doc) return;
+      const nowMs = Date.now();
+      this.closeOutpostRowsSync(kv, doc, nowMs, (row, id) => row.closeAt > nowMs ? null
+        : closingEnd(id, this.attemptRunsSync(kv, doc, row.attemptId, nowMs / 1000) ? "step_expired" : "attempt_ended",
+          "unknown"));
+      this.pruneOutpostRowsSync(kv, nowMs);
+    });
+    await this.armOutpostRows();
+  }
+
+  /// `POST /attempts/:id/outpost-close` with `{ stepId, code, outcome? }` and `x-control`: the control plane took back a
+  /// step's report (browser-control.ts, `takeReport`), so the step's row ends now rather than at its close time. It ends
+  /// cut off with `code`, or, with `outcome: "failed"`, failed with `code` as the outpost's own failure. Only a running
+  /// row of this attempt is ended; any other answers `{ closed: false }` and changes nothing, so the end lands once
+  /// whoever gets there first. Open whether or not the attempt still runs, and never rate limited: a row must always be
+  /// able to end. It never extends the lease.
+  private async outpostClose(request: Request, attemptId: string): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<{ stepId?: unknown; code?: unknown; outcome?: unknown }>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { stepId, code, outcome } = parsed.value;
+    if (typeof stepId !== "string" || stepId.length === 0 || stepId.length > MAX_ROW_ID || typeof code !== "string" ||
+        !REASON_CODE.test(code) || (outcome !== undefined && outcome !== "failed")) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    const answer = this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.writableDocSync(kv, request);
+      if ("status" in doc) return doc;
+      if (!kv.get<AttemptJSON>(`attempt:${attemptId}`)) return { status: 404, body: { error: "not_found" } };
+      const closed = this.closeOutpostRowsSync(kv, doc, Date.now(), (row, id) => id === stepId && row.attemptId === attemptId
+        ? closingEnd(id, code, outcome === "failed" ? "failed" : "unknown") : null);
+      return { status: 200, body: { closed: closed > 0 } };
+    });
+    if (answer.status === 200) await this.armOutpostRows();
+    return this.respond(answer);
   }
 
   /// `POST /attempts/:id/draft` with `{ fence, draft }`: what the worker wrote, kept on the task under its attempt for
@@ -1774,6 +1984,10 @@ export class TaskObject extends DurableObject {
     const ended: AttemptJSON = { ...attempt, status: "done", outcome, ...(reason ? { reason } : {}), finishedAt: nowS };
     kv.put(`attempt:${attempt.id}`, ended);
     this.appendEventsSync(kv, doc, [{ kind: "updated", via }]);
+    // Its outposts' steps can land nothing from here, so each row still running ends now, cut off: whether the step was
+    // done is unknown. An attempt that ends some other way (its lease lapsing unseen) has its rows closed by the alarm.
+    this.closeOutpostRowsSync(kv, doc, nowS * 1000, (row, id) => row.attemptId !== attempt.id ? null
+      : closingEnd(id, outcome === "cancelled" ? "cancelled" : "attempt_ended", "unknown"));
     const superseded = outcome === "awaiting_owner" ? [] : this.pendingRequestsSync(kv, attempt.id);
     return { attempt: ended, superseded };
   }
@@ -1852,6 +2066,136 @@ export class TaskObject extends DurableObject {
     const { fence: _fence, ...shown } = attempt;
     return Response.json({ attempt: shown,
       running: attempt.status === "active" && attempt.leaseUntil > nowS && attempt.deadline > nowS });
+  }
+
+  /// The task's own shop asking with `x-control`, or the refusal: another shop's task, or one with no tenant (the operator's),
+  /// answers 404, as a task that is not there does.
+  private nextDocSync(kv: SyncKvStorage, request: Request): TaskDocJSON | SyncAnswer {
+    const doc = kv.get<TaskDocJSON>("task");
+    const tenant = request.headers.get("x-tenant") ?? "";
+    if (!doc || !tenant || doc.tenantId !== tenant) return { status: 404, body: { error: "not_found" } };
+    return doc;
+  }
+
+  /// `GET /next/:press` with `x-control`: the press as the task keeps it, or `press: null` when it never took one by that id.
+  private async readNext(request: Request, pressId: string): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    if (!PRESS_ID.test(pressId)) return Response.json({ error: "invalid_request" }, { status: 400 });
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.nextDocSync(kv, request);
+      if ("status" in doc) return doc;
+      return { status: 200, body: { press: kv.get<NextPressJSON>(`next:${pressId}`) ?? null } };
+    }));
+  }
+
+  /// `POST /next` with `x-control` and `{ pressId, act, attemptId, job? }` (item 237o2, jobs-next.ts): takes the owner's press
+  /// of Try this step again, Skip or Start it again, once, in one transaction with every check it rests on, read here and not
+  /// only at the route (rule 4: the route's read is from before its awaits).
+  ///
+  /// The press's id comes first: a press this task already took answers `already` with what it answered, whatever moved since,
+  /// so a second delivery does nothing more. Then the view it was made on: `attemptId` must still be the task's newest claim,
+  /// with no Skip and no other press on it since, or it is refused `moved`. Then what that claim offers: a failed one (or an
+  /// active one whose lease or deadline lapsed, which can no longer act) offers Try again and Skip; a stopped one, or one that
+  /// asked and whose every request was declined or ran out, offers Start it again; anything else is refused `not_offered`.
+  ///
+  /// Skip is done here, whole: the attempt is closed (if it had only lapsed) and marked skipped, and nothing is sent. Try again
+  /// marks the attempt with the press, and the route's claim of the new attempt is refused unless this attempt is still the
+  /// newest (`claimAttempt`'s `after`). Start it again records `job`, the new task the route makes, so a second delivery shows
+  /// the same new run. The task keeps the newest `MAX_NEXT_PRESSES` presses.
+  private async takeNext(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<{ pressId?: unknown; act?: unknown; attemptId?: unknown; job?: unknown }>(request,
+      MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { pressId, act, attemptId, job } = parsed.value;
+    if (typeof pressId !== "string" || !PRESS_ID.test(pressId) || (act !== "retry" && act !== "skip" && act !== "restart") ||
+        typeof attemptId !== "string" || attemptId.length === 0 || attemptId.length > 128 ||
+        (act === "restart") !== (typeof job === "string" && job.length > 0 && job.length <= 128)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.nextDocSync(kv, request);
+      if ("status" in doc) return doc;
+      const done = kv.get<NextPressJSON>(`next:${pressId}`);
+      if (done) return { status: 200, body: { already: true, press: done } };
+      const attempt = kv.get<AttemptJSON>(`attempt:${attemptId}`);
+      const nowS = Date.now() / 1000;
+      const held = attempt?.nextPress !== undefined && attempt.nextPress.id !== pressId &&
+        attempt.nextPress.at > nowS - NEXT_HOLD_SECONDS;
+      if (!attempt || kv.get<string>("current-attempt") !== attemptId || attempt.skippedAt !== undefined || held) {
+        return { status: 409, body: { error: "moved" } };
+      }
+      const lapsed = attempt.status === "active" && (attempt.leaseUntil <= nowS || attempt.deadline <= nowS);
+      const failed = attempt.outcome === "failed" || lapsed;
+      if (act === "restart" ? !this.restartableSync(kv, attempt) : !failed) {
+        return { status: 409, body: { error: "not_offered" } };
+      }
+      const press: NextPressJSON = { act, attemptId, job: act === "restart" ? (job as string) : doc.id, at: nowS };
+      if (act === "skip") {
+        // A lapsed attempt is closed as the sweep would close it, so it reads failed and skipped, and can never act again.
+        const closed = lapsed
+          ? this.closeAttemptSync(kv, doc, attempt, "failed", attempt.deadline <= nowS ? "deadline" : "silent", nowS,
+            `attempt:sweep:${attempt.id}`).attempt
+          : attempt;
+        kv.put(`attempt:${attempt.id}`, { ...closed, skippedAt: nowS, nextPress: { id: pressId, at: nowS } });
+        this.appendEventsSync(kv, doc, [{ kind: "updated", via: `next:skip:${attempt.id}` }]);
+      } else if (act === "retry") {
+        kv.put(`attempt:${attempt.id}`, { ...attempt, nextPress: { id: pressId, at: nowS } });
+      }
+      kv.put(`next:${pressId}`, press);
+      const kept = [...(kv.get<string[]>("next-presses") ?? []), pressId];
+      while (kept.length > MAX_NEXT_PRESSES) kv.delete(`next:${kept.shift()}`);
+      kv.put("next-presses", kept);
+      return { status: 200, body: { already: false, press } };
+    }));
+  }
+
+  /// Whether a claim that is the newest may be started again as a new run: it was stopped, or it asked and stopped for the
+  /// owner and every request the task holds was since declined or ran out of time, so nothing waits, nothing is on its way and
+  /// nothing went. A claim that still runs, or one whose send went or may have gone, is not.
+  private restartableSync(kv: SyncKvStorage, attempt: AttemptJSON): boolean {
+    if (attempt.status === "active") return false;
+    if (attempt.outcome === "cancelled") return true;
+    if (attempt.outcome !== "awaiting_owner") return false;
+    const actions = [...kv.list<ActionProposalJSON>({ prefix: "action:" })].map(([, action]) => action.state);
+    return actions.length > 0 && actions.every((state) => state === "rejected" || state === "expired");
+  }
+
+  /// `POST /next/forget` with `x-control` and `{ pressId }`: lets go of a press of Try this step again or Start it again whose run
+  /// the route knows never started (a refusal before any attempt was claimed), so the owner's next press of the same id is a new
+  /// try, and the attempt it marked can be pressed again. Refused `started` once the press's own claim was made (`claimed`, written
+  /// in `claimAttempt`): the run began, and the press stays done. A Skip is never forgotten: it was done whole in `takeNext`.
+  private async forgetNext(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const parsed = await readJsonBody<{ pressId?: unknown }>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { pressId } = parsed.value;
+    if (typeof pressId !== "string" || !PRESS_ID.test(pressId)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const doc = this.nextDocSync(kv, request);
+      if ("status" in doc) return doc;
+      const press = kv.get<NextPressJSON>(`next:${pressId}`);
+      if (!press) return { status: 200, body: { forgot: false } };
+      if (press.act === "skip" || press.claimed !== undefined) {
+        return { status: 409, body: { error: "started" } };
+      }
+      const attempt = kv.get<AttemptJSON>(`attempt:${press.attemptId}`);
+      if (attempt?.nextPress?.id === pressId) {
+        const { nextPress: _press, ...rest } = attempt;
+        kv.put(`attempt:${attempt.id}`, rest);
+      }
+      kv.delete(`next:${pressId}`);
+      kv.put("next-presses", (kv.get<string[]>("next-presses") ?? []).filter((id) => id !== pressId));
+      return { status: 200, body: { forgot: true } };
+    }));
   }
 
   /// `POST /attempts/sweep` with `x-control`: ends every active attempt that stopped reporting (its lease lapsed:
@@ -1994,6 +2338,8 @@ export class TaskObject extends DurableObject {
       model?: unknown;
       maxSteps?: unknown;
       maxActiveSeconds?: unknown;
+      after?: unknown;
+      press?: unknown;
     };
     const claimed = await readJsonBody<typeof body>(request, MAX_BODY_BYTES);
     if (!claimed.ok) return Response.json({ error: claimed.error }, { status: claimed.status });
@@ -2017,12 +2363,32 @@ export class TaskObject extends DurableObject {
     if (!Number.isInteger(maxActiveSeconds) || maxActiveSeconds < 60 || maxActiveSeconds > 7200) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
+    // The owner's Try this step again (item 237o2, jobs-next.ts) claims only after the attempt it was pressed on, and only for
+    // that press: `after` names the attempt and `press` the press `POST /next` took on it. Both or neither.
+    const after = body.after;
+    const press = body.press;
+    if ((after === undefined) !== (press === undefined) || (after !== undefined &&
+        (typeof after !== "string" || !after || after.length > 128 || typeof press !== "string" || !PRESS_ID.test(press)))) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
     // Claims mint fresh attempts by design: a retried claim after a lost
     // response leaves an orphan that lease expiry fences off, and the
     // executor continues with the new attempt.
     const stamps = await this.takeWriteStamp();
     if (stamps === null) {
       return Response.json({ error: "rate_limited" }, { status: 429, headers: { "retry-after": "60" } });
+    }
+    // Read again here, after the last await and right before the write, with nothing between them that lets another request
+    // in (rule 4): the attempt pressed on must still be the newest claim, still taken by this press and not skipped since, or
+    // the job moved and this claim is refused `moved`, starting nothing.
+    let pressRecord: NextPressJSON | undefined;
+    if (typeof after === "string") {
+      const pressed = this.ctx.storage.kv.get<AttemptJSON>(`attempt:${after}`);
+      pressRecord = this.ctx.storage.kv.get<NextPressJSON>(`next:${String(press)}`);
+      if (this.ctx.storage.kv.get<string>("current-attempt") !== after || !pressed || pressed.nextPress?.id !== press ||
+          pressed.skippedAt !== undefined || !pressRecord || pressRecord.claimed !== undefined) {
+        return Response.json({ error: "moved" }, { status: 409 });
+      }
     }
     const now = Date.now() / 1000;
     const fence = [...crypto.getRandomValues(new Uint8Array(16))]
@@ -2045,6 +2411,8 @@ export class TaskObject extends DurableObject {
       [`attempt:${attempt.id}`]: attempt,
       "current-attempt": attempt.id,
       writeStamps: stamps,
+      // The press this claim is for now started, in the same write: forgetting it is refused from here on.
+      ...(pressRecord ? { [`next:${String(press)}`]: { ...pressRecord, claimed: attempt.id } } : {}),
     });
     await this.appendEvent(doc, {
       kind: "updated",

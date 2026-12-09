@@ -143,8 +143,10 @@ function stepsAnswer(steps: OutpostStep[]): Response {
 /// 6. Each step handed out shows in the attempt's events as a running tool call (`toolStarted`, through the task
 ///    object's control path, as the outcome lands), so the person sees what the outpost is doing while it does it, and
 ///    the report later ends that row. A row that could not land holds nothing back: the step is handed out all the same,
-///    and its report lands the row whole. A report taken back lands no end, since nothing may land then; the step's own
-///    state says how it ended.
+///    and its report lands the row whole. Every row that landed ends once, whoever gets there first: its report; a
+///    report taken back (`closeRow`); the attempt's end; or, at the step's expiry, the task object's alarm. Only a
+///    landed report ends it done; the others end it failed and cut off, as the outcome is unknown (task-object.ts,
+///    `OutpostRowJSON`).
 ///
 /// Each step handed out or refused writes `browser_step.fetched`, by the outpost, with ids only.
 async function fetchSteps(request: Request, env: RedeemEnv, flags: JobFlags): Promise<Response> {
@@ -196,14 +198,14 @@ async function fetchSteps(request: Request, env: RedeemEnv, flags: JobFlags): Pr
       // A write's row shows only once the gate began it: a step the gate refused never ran.
       const begun = await handOutSubmit(env, tenant, outpostId, entry);
       if (begun) {
-        await landEvents(env, tenant, entry.binding, [startedEvent(entry.row)]);
+        await landEvents(env, tenant, entry.binding, [startedEvent(entry.row)], closeAtOf(entry.step));
         out.push(begun);
       }
       continue;
     }
     await appendAudit(env, tenant, { actor, action: "browser_step.fetched", subject: { ...entry.binding, outpostId },
       outcome: "ok" });
-    await landEvents(env, tenant, entry.binding, [startedEvent(entry.row)]);
+    await landEvents(env, tenant, entry.binding, [startedEvent(entry.row)], closeAtOf(entry.step));
     out.push(entry.step);
   }
   for (const { code, binding } of handed.body.refused as { code: string; binding: StepBinding }[]) {
@@ -228,7 +230,9 @@ async function fetchSteps(request: Request, env: RedeemEnv, flags: JobFlags): Pr
 ///    runs and without extending its lease, so an outpost can never keep a silent worker's attempt alive. Then the
 ///    vault lets it stand, and the worker can read it.
 ///
-/// A refusal at 3 or 4 takes the report back: the step reads refused, with that code, and what it read is dropped.
+/// A refusal at 3 or 4 takes the report back: the step reads refused, with that code, what it read is dropped, and its
+/// row ends with the code (`closeRow`). A row whose close came first (its step expired, or its attempt ended) refuses
+/// the outcome, 409 `step_closed`, so a late report changes nothing in the log either.
 /// A write step's report settles its write first, once the vault holds it (browser-writes.ts, `settleSubmitReport`):
 /// what was done on the site stands, whatever can still land in the attempt.
 /// Every answer after the vault's credential check writes `browser_step.reported`, by the outpost, with ids only.
@@ -257,13 +261,16 @@ async function takeReport(request: Request, env: RedeemEnv, flags: JobFlags): Pr
   if (step.kind === "submit") await settleSubmitReport(env, tenant, binding, step, outpostId);
   const takeBack = async (status: number, error: string, extra: Record<string, unknown> = {}) => {
     await askVault(env, tenant, "/browser-steps/settle", { stepId: step.stepId, code: error });
+    await closeRow(env, tenant, binding, step, error);
     await record("refused", error);
     return json({ error, ...extra }, status);
   };
   const gated = await workGate(env, tenant, flags, false);
   if (gated) return takeBack(gated.status, gated.error, gated.feature ? { feature: gated.feature } : {});
   const landed = await landOutcome(env, tenant, binding, step);
-  if (landed !== "landed") return takeBack(landed === "attempt_ended" ? 409 : 503, landed);
+  if (landed !== "landed") {
+    return takeBack(landed === "task_unavailable" ? 503 : 409, landed === "row_ended" ? "step_closed" : landed);
+  }
   const settled = await askVault(env, tenant, "/browser-steps/settle", { stepId: step.stepId });
   if (!settled || settled.status !== 200) {
     await record("refused", "vault_unavailable");
@@ -284,30 +291,61 @@ function startedEvent(row: StepRow): Record<string, unknown> {
 /// a failure's code). Every reader of the timeline shows it with no new kind of event. The start went in once already as
 /// the step was handed out (`fetchSteps`), and goes again here: a reader keeps one row per call id and a start that
 /// arrives a second time changes nothing in it, while one that never landed is made whole now. Answers whether it landed,
-/// the attempt no longer runs, or the task could not be written.
-async function landOutcome(env: RedeemEnv, tenant: string, binding: StepBinding, step: ReportedStep):
-  Promise<"landed" | "attempt_ended" | "task_unavailable"> {
+/// the attempt no longer runs, the row already ended (its close came first: the report changes nothing), or the task
+/// could not be written.
+async function landOutcome(env: RedeemEnv, tenant: string, binding: StepBinding, step: ReportedStep): Promise<Landed> {
   return landEvents(env, tenant, binding, [startedEvent(step),
     { type: "toolUpdated", id: step.stepId, update: { status: step.outcome === "done" ? "completed" : "failed",
       output: step.text ?? step.code ?? "" } }]);
 }
 
+type Landed = "landed" | "attempt_ended" | "row_ended" | "task_unavailable";
+
+/// When a handed-out step's row is closed if its report has not ended it by then: the step's own expiry, after which
+/// the vault takes no report for it. Undefined, and the task object's own two minutes, for one that cannot be read.
+function closeAtOf(step: OutpostStep): number | undefined {
+  const at = Date.parse(step.expiresAt);
+  return Number.isFinite(at) ? at : undefined;
+}
+
 /// Appends events to a step's attempt through the task object's control path: only while the attempt runs, never
-/// extending its lease. Answers whether they landed, the attempt no longer runs, or the task could not be written.
-async function landEvents(env: RedeemEnv, tenant: string, binding: StepBinding, events: Record<string, unknown>[]):
-  Promise<"landed" | "attempt_ended" | "task_unavailable"> {
+/// extending its lease, and never a second end for one row. A row these events start is closed at `closeAt` if nothing
+/// ends it first. Answers whether they landed, the attempt no longer runs, the row already ended, or the task could not
+/// be written.
+async function landEvents(env: RedeemEnv, tenant: string, binding: StepBinding, events: Record<string, unknown>[],
+  closeAt?: number): Promise<Landed> {
   try {
     const response = await env.TASK.get(env.TASK.idFromName(binding.taskId)).fetch(new Request(
       `https://task/attempts/${encodeURIComponent(binding.attemptId)}/outpost-events`, { method: "POST",
         headers: { "content-type": "application/json", "x-tenant": tenant, "x-control": "1" },
-        body: JSON.stringify({ events }) }));
+        body: JSON.stringify({ events, ...(closeAt !== undefined ? { closeAt } : {}) }) }));
     const answer = (await response.json().catch(() => null)) as { error?: unknown } | null;
     if (response.ok) return "landed";
+    if (response.status === 409 && answer?.error === "row_ended") return "row_ended";
     const ended = response.status === 404 || (response.status === 409 &&
       ["stale_attempt", "lease_expired", "task_settled"].includes(String(answer?.error)));
     return ended ? "attempt_ended" : "task_unavailable";
   } catch {
     return "task_unavailable";
+  }
+}
+
+/// Ends a step's row now that its report was taken back, through the task object's control path, which ends only a row
+/// still running, once. A step the outpost reported failed ends failed with the outpost's code, which is known; one it
+/// reported done ends cut off with why the report was taken back, since a report that did not stand is never "done".
+/// Best effort: a row this cannot end is closed at its step's expiry by the task object's alarm.
+async function closeRow(env: RedeemEnv, tenant: string, binding: StepBinding, step: ReportedStep, code: string):
+  Promise<void> {
+  const failed = step.outcome === "failed" && step.code !== null;
+  try {
+    const response = await env.TASK.get(env.TASK.idFromName(binding.taskId)).fetch(new Request(
+      `https://task/attempts/${encodeURIComponent(binding.attemptId)}/outpost-close`, { method: "POST",
+        headers: { "content-type": "application/json", "x-tenant": tenant, "x-control": "1" },
+        body: JSON.stringify({ stepId: step.stepId, code: failed ? step.code : code,
+          ...(failed ? { outcome: "failed" } : {}) }) }));
+    await response.body?.cancel();
+  } catch {
+    // The alarm closes it.
   }
 }
 

@@ -402,6 +402,19 @@ describe("cr-prepush.py", () => {
     assert.match(c.out, /docs\/a\.md:6: 1 cells/);
   });
 
+  it("gives a parent item its column back when a nested item ends, so a fence under the parent is still code (CodeRabbit on #922)", () => {
+    const r = repo("tables-fence-parent");
+    const fenced = "- parent\n  - child\n\n      ```\n      child sample\n\n  parent continuation\n\n    ```\n  | a | b |\n  | --- | --- |\n  | bad |\n    ```\n";
+    r.change({ "docs/a.md": fenced });
+    let c = r.check();
+    assert.equal(c.status, 0, "the parent's fence at column 4 holds the rows, so none is a table: " + c.out);
+    // The same rows with the parent's fence taken away are a table under the parent item, and its short row is found.
+    r.change({ "docs/a.md": fenced.replace("    ```\n  | a", "  | a").replace("  | bad |\n    ```\n", "  | bad |\n") });
+    c = r.check();
+    assert.equal(c.status, 1, "without the fence the rows are a table under the parent: " + c.out);
+    assert.match(c.out, /docs\/a\.md:11: 1 cells/);
+  });
+
   it("reads a changed file whose name has a space", () => {
     const r = repo("spaces");
     r.change({ "docs/my plan.md": "| a | b |\n| --- | --- |\n| one |\n" });

@@ -354,6 +354,9 @@ impl Run {
         let pairing = Arc::new(Pairing::new(env.clone()));
         let (sink, rx) = page();
         let t0 = Instant::now();
+        // The code's clock starts once the keychain read is back (`PairEnv::now`): held at `t0` unless the test set it, so
+        // each step's second is counted from `t0` exactly.
+        env.clock.lock().unwrap().get_or_insert(t0);
         let started = pairing.start(None, sink, t0).expect("a code");
         let phone = PairPhone::scan(&started.link);
         let wire = Arc::new(FakeWire::default());
@@ -535,6 +538,58 @@ fn a_commit_or_a_proof_past_the_codes_two_minutes_is_expired() {
     let proof = run.phone.proof(&key);
     assert!(run.pairing.on_frame(run.token, &proof, run.at(120)).close);
     assert_eq!(told(&run.rx).last().unwrap()["reason"], "expired");
+}
+
+/// The code's two minutes start once the keychain read is back, as the countdown the page is shown does: a read that took
+/// 30 seconds leaves the code its whole two minutes in the shell too (CodeRabbit on #908).
+#[test]
+fn the_codes_two_minutes_start_once_the_keychain_read_is_back() {
+    let env = FakePair::new();
+    let pairing = Arc::new(Pairing::new(env.clone()));
+    let t0 = Instant::now();
+    *env.clock.lock().unwrap() = Some(t0 + Duration::from_secs(30));
+    let started = pairing.start(None, page().0, t0).unwrap();
+    assert_eq!(started.expires_at, 1_000_000 + 120_000);
+    let mut phone = PairPhone::scan(&started.link);
+    let wire = Arc::new(FakeWire::default());
+    let w = wire.clone();
+    let token = pairing.bind(&phone.door_id, move |_| w).unwrap();
+    let commit = phone.commit();
+    assert!(!pairing.on_frame(token, &commit, t0 + Duration::from_secs(149)).close, "within two minutes of the read");
+    assert!(pairing.tick(started.pairing, t0 + Duration::from_secs(149)));
+    assert!(!pairing.tick(started.pairing, t0 + Duration::from_secs(150)), "and not past them");
+}
+
+/// A pairing asked for by a page that main has since replaced never opens, so the new page's own Pair is not `busy`
+/// (CodeRabbit on #908).
+#[test]
+fn a_pairing_for_a_page_that_has_gone_never_opens() {
+    let env = FakePair::new();
+    let pairing = Arc::new(Pairing::new(env.clone()));
+    assert_eq!(pairing.start_for(None, page().0, Instant::now(), &|| false).unwrap_err(), "closed");
+    assert_eq!(pairing.step(), None);
+    assert!(!*env.window.lock().unwrap(), "the keychain's window stays shut");
+    assert!(pairing.start_for(None, page().0, Instant::now(), &|| true).is_ok(), "the page that is main's pairs");
+}
+
+/// The passkey's two minutes hold even when its last frame comes before the clock's next tick: that frame is refused as
+/// expired, and the pairing ends (CodeRabbit on #908).
+#[test]
+fn a_registration_whose_last_frame_comes_past_its_two_minutes_is_expired() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    let (_id, _k, challenge) = run.to_registration(GrantLevel::default());
+    let frames = run.phone.seal(&registered(&a, &challenge, "Phone", &Shape::default()));
+    let (last, rest) = frames.split_last().unwrap();
+    for f in rest {
+        assert_eq!(run.pairing.on_frame(run.token, f, run.at(4)), Out::default());
+    }
+    // The digits were taken at second 3, so the passkey's two minutes end at second 123.
+    let out = run.pairing.on_frame(run.token, last, run.at(123));
+    assert!(out.close);
+    assert_eq!(told(&run.rx).last().unwrap()["reason"], "expired");
+    assert_eq!(run.pairing.step(), None);
+    assert!(run.env.kept().is_empty());
 }
 
 #[test]
