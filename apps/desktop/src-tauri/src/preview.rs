@@ -778,6 +778,7 @@ impl Previews {
     /// page chose from; `changed` otherwise, and the page reads it again) and no preview runs there (`running`). `secrets` are
     /// the variables set over the few the preview needs ([`preview_env`]). Its lines and its end go to `sink`. The id it
     /// answers names it to [`Previews::stop`] and to what keeps running.
+    #[cfg(test)]
     pub fn start<F>(&self, home: &Path, cwd: &Path, argv: &[String], package: &str, secrets: &[(String, String)], sink: F) -> Result<u32, String>
     where
         F: FnMut(PreviewOut) + Send + 'static,
@@ -857,6 +858,7 @@ impl Previews {
     }
 
     /// A repository's Run list uses the same process tree, sample environment, output and Stop as an ordinary preview.
+    #[cfg(test)]
     pub fn start_scripts<F>(&self, home: &Path, cwd: &Path, hash: &str, secrets: &[(String, String)], sink: F) -> Result<u32, String>
     where
         F: FnMut(PreviewOut) + Send + 'static,
@@ -1102,6 +1104,7 @@ impl Previews {
 
     /// Lists every detached preview whose lane folder still exists and passes [`lane_folder`] so a reloaded page can
     /// adopt matching previews and reap any orphans. Never returns environment variables or secrets.
+    #[cfg(test)]
     pub fn list_detached(&self, home: &Path) -> Vec<ListedPreview> {
         self.list_detached_for(home, &[])
     }
@@ -1242,6 +1245,7 @@ impl Previews {
 
     /// Stops every preview whose folder is not in `keep` (or whose worktree is no longer a valid lane folder), while
     /// preserving live previews belonging to kept lanes across a webview reload. An empty `keep` list stops everything.
+    #[cfg(test)]
     pub fn close_except(&self, home: &Path, keep: &[PathBuf]) {
         if keep.is_empty() {
             self.close_all();

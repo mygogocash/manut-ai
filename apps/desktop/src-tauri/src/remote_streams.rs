@@ -7,25 +7,26 @@
 //!   welcome, the finish and every record. The page is handed the session once it is open (`session`, with its id) and
 //!   each whole message (`message`), and hands back each whole message to send (`page_message`). It never sees a frame of
 //!   a phone's session, its K or the session's keys.
-//! - A stream for any other device is the pairing door's, whose raw frames the page still reads and answers
-//!   (`page_frame`), because pairing makes a new phone's K in the page until row 206h.
+//! - A stream for the door of the pairing open now is that pairing's (item 206h, `remote_pairing.rs`): its frames are
+//!   answered in the shell, under this table's lock, and the page never sees one. A stream for any other device is
+//!   closed at once.
 //! - While no page is attached (main's page began loading another), events wait here, at most `PAGE_QUEUE_MAX` of them
 //!   and `PAGE_QUEUE_BYTES` bytes. A phone's message that does not fit is dropped and its stream ended, so the phone
 //!   redials rather than wait for an answer that cannot come. The page that attaches next is handed the sessions still
-//!   open and only the queued messages whose session is still the stream's; the pairing door's streams end at the attach,
-//!   since the page that read them is gone.
+//!   open and only the queued messages whose session is still the stream's.
 //!
 //! What a road does with a frame or a close is behind `Road`: the relay queues it on its socket's outbox, a door hands it
 //! to the phone's own thread. Nothing here is logged, and no error names a key, a token, a frame or a message.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use serde_json::{json, Value};
 
 use crate::lock::LockOrRecover;
-use crate::remote_channel::{word, Sessions, MAX_FRAME_BYTES};
+use crate::remote_channel::{word, Sessions};
+use crate::remote_pairing::{PairWire, Pairing};
 
 /// What waits for a page that is reloading: at most this many events, and this many bytes of them. An event that does not
 /// fit is dropped; if it was a phone's message its stream ends, so the phone redials rather than wait for an answer that
@@ -54,10 +55,11 @@ pub trait Road {
     fn up(&self) -> bool;
 }
 
-/// One stream. A kept phone's goes from its hello to its finish to open; any other is the pairing door's.
+/// One stream. A kept phone's goes from its hello to its finish to open; the pairing door's is bound to the pairing open
+/// now by the token the pairing gave it.
 #[derive(Debug)]
 enum Stream {
-    Door,
+    Pairing { token: u64 },
     Hello { device: String },
     Finish { id: u64, device: String },
     Open { id: u64, device: String },
@@ -66,7 +68,7 @@ enum Stream {
 impl Stream {
     /// Whether the page was told of this stream, and so must be told when it ends.
     fn page_knows(&self) -> bool {
-        matches!(self, Stream::Door | Stream::Open { .. })
+        matches!(self, Stream::Open { .. })
     }
 
     fn session(&self) -> Option<u64> {
@@ -97,18 +99,43 @@ pub struct Streams {
     queue: VecDeque<Queued>,
     queue_bytes: usize,
     stopped: bool,
-    /// The field a pairing frame's bytes go in: `payload` on the relay's channel, `data` on the doors' (as each has said
-    /// since it was made, so the page reads each road as before).
-    frame_key: &'static str,
+    /// The pairing a stream for an unknown device may belong to, and how the pairing reaches this road outside a frame.
+    /// With none (a road made before its owner set it), every such stream is closed.
+    pairing: Option<PairingHook>,
+}
+
+/// What a road hands its streams so a pairing's stream can be bound (item 206h): the pairing, and a maker of the wire that
+/// reaches stream `stream` (bound as `token`) on this road.
+pub struct PairingHook {
+    pub pairing: Arc<Pairing>,
+    pub wire: Box<dyn Fn(u32, u64) -> Arc<dyn PairWire> + Send>,
 }
 
 fn b64(bytes: &[u8]) -> String {
     data_encoding::BASE64.encode(bytes)
 }
 
+impl Default for Streams {
+    fn default() -> Self {
+        Streams::new()
+    }
+}
+
 impl Streams {
-    pub fn new(frame_key: &'static str) -> Self {
-        Streams { streams: HashMap::new(), page: None, queue: VecDeque::new(), queue_bytes: 0, stopped: false, frame_key }
+    pub fn new() -> Self {
+        Streams { streams: HashMap::new(), page: None, queue: VecDeque::new(), queue_bytes: 0, stopped: false, pairing: None }
+    }
+
+    /// Lets this road carry the pairing's door.
+    pub fn set_pairing(&mut self, hook: PairingHook) {
+        self.pairing = Some(hook);
+    }
+
+    /// Tells the pairing its stream ended, when `gone` was one.
+    fn pairing_gone(&self, gone: &Stream) {
+        if let (Stream::Pairing { token }, Some(hook)) = (gone, &self.pairing) {
+            hook.pairing.stream_closed(*token);
+        }
     }
 
     /// Hands `event` to the page, or queues it while no page is attached. False when it was dropped: the queue is full,
@@ -149,6 +176,7 @@ impl Streams {
         if let Some(id) = gone.session() {
             sessions.lock_or_recover().close(id);
         }
+        self.pairing_gone(&gone);
         road.close(stream);
         Some(gone)
     }
@@ -169,6 +197,7 @@ impl Streams {
             if let Some(id) = gone.session() {
                 sessions.lock_or_recover().close(id);
             }
+            self.pairing_gone(&gone);
             if gone.page_knows() {
                 self.emit(json!({"t": "close", "stream": stream, "reason": reason}), None);
             }
@@ -184,7 +213,8 @@ impl Streams {
     }
 
     /// A road opened `stream` for `device`. Closed at once when `allow` is false (a mode that serves no phone) or past
-    /// `STREAMS_MAX`. A phone the record keeps is answered here; any other device's stream is the pairing door's.
+    /// `STREAMS_MAX`. A phone the record keeps is answered here; a stream for the open pairing's door is bound to that
+    /// pairing (item 206h); any other device's is closed, and the page is told of neither.
     pub fn on_open(&mut self, stream: u32, device: String, allow: bool, road: &mut dyn Road, sessions: &Mutex<Sessions>) {
         // A number already open is a stream the road replaced: the old one is gone, as a replaced socket's is.
         self.end_and_tell(stream, "closed", road, sessions);
@@ -194,9 +224,34 @@ impl Streams {
         }
         if sessions.lock_or_recover().knows(&device) {
             self.streams.insert(stream, Stream::Hello { device });
-        } else {
-            self.emit(json!({"t": "open", "stream": stream, "device": device}), None);
-            self.streams.insert(stream, Stream::Door);
+            return;
+        }
+        let bound = self.pairing.as_ref().and_then(|hook| hook.pairing.bind(&device, |token| (hook.wire)(stream, token)));
+        match bound {
+            Some(token) => {
+                self.streams.insert(stream, Stream::Pairing { token });
+            }
+            None => road.close(stream),
+        }
+    }
+
+    /// Frames the pairing bound as `token` sends on `stream` from outside a frame (its `PairWire`); false when that stream
+    /// is no longer the pairing's or the road cannot take them, in which case the stream ends.
+    pub fn pairing_send(&mut self, stream: u32, token: u64, frames: &[Vec<u8>], road: &mut dyn Road, sessions: &Mutex<Sessions>) -> bool {
+        if !matches!(self.streams.get(&stream), Some(Stream::Pairing { token: t }) if *t == token) {
+            return false;
+        }
+        if road.up() && road.room(frames) && frames.iter().all(|f| road.frame(stream, f)) {
+            return true;
+        }
+        self.end_stream(stream, road, sessions);
+        false
+    }
+
+    /// The pairing bound as `token` ends its stream; a stream it no longer holds is left alone.
+    pub fn pairing_close(&mut self, stream: u32, token: u64, road: &mut dyn Road, sessions: &Mutex<Sessions>) {
+        if matches!(self.streams.get(&stream), Some(Stream::Pairing { token: t }) if *t == token) {
+            self.end_stream(stream, road, sessions);
         }
     }
 
@@ -205,9 +260,16 @@ impl Streams {
     pub fn on_frame(&mut self, stream: u32, payload: &[u8], switch_on: &dyn Fn() -> bool, road: &mut dyn Road, sessions: &Mutex<Sessions>) {
         let Some(state) = self.streams.remove(&stream) else { return };
         match state {
-            Stream::Door => {
-                self.streams.insert(stream, Stream::Door);
-                self.emit(json!({"t": "frame", "stream": stream, self.frame_key: b64(payload)}), None);
+            Stream::Pairing { token } => {
+                self.streams.insert(stream, Stream::Pairing { token });
+                let out = match &self.pairing {
+                    Some(hook) => hook.pairing.on_frame(token, payload, Instant::now()),
+                    None => crate::remote_pairing::Out { frames: Vec::new(), close: true },
+                };
+                let sent = out.frames.iter().all(|f| road.frame(stream, f));
+                if out.close || !sent {
+                    self.end_stream(stream, road, sessions);
+                }
             }
             Stream::Hello { device } => {
                 let answered = {
@@ -298,32 +360,20 @@ impl Streams {
         Ok(())
     }
 
-    /// One frame of the pairing door's stream, which the page still answers. Refused (`closed`) for a phone's session and
-    /// for a stream this road did not open; `too_large` past one frame.
-    pub fn page_frame(&mut self, stream: u32, payload: &[u8], road: &mut dyn Road) -> Result<bool, &'static str> {
-        if payload.len() > MAX_FRAME_BYTES {
-            return Err(word::TOO_LARGE);
-        }
-        if !matches!(self.streams.get(&stream), Some(Stream::Door)) {
-            return Err(word::CLOSED);
-        }
-        Ok(road.up() && road.frame(stream, payload))
-    }
-
-    /// The page ends a stream; nothing comes back for it. A number this road does not hold is left alone, so the page can
-    /// never close a stream it was not handed.
+    /// The page ends a stream it was handed; nothing comes back for it. A number this road does not hold, or the pairing's
+    /// stream, which the page was never handed, is left alone.
     pub fn page_close(&mut self, stream: u32, road: &mut dyn Road, sessions: &Mutex<Sessions>) -> bool {
+        if !self.streams.get(&stream).is_some_and(Stream::page_knows) {
+            return false;
+        }
         self.end_stream(stream, road, sessions).is_some()
     }
 
-    /// A page attaches: the pairing door's streams end (the page that read them is gone), and it is handed the phones'
-    /// sessions still open and what was queued for those sessions. `keep` says which queued events not of a session are
-    /// handed again (the relay's own messages); what the snapshot already says (the streams open and closed) is not.
-    pub fn attach(&mut self, page: Sink, keep: &dyn Fn(&Value) -> bool, road: &mut dyn Road, sessions: &Mutex<Sessions>) -> Snapshot {
-        let doors: Vec<u32> = self.streams.iter().filter(|(_, s)| matches!(s, Stream::Door)).map(|(k, _)| *k).collect();
-        for stream in doors {
-            self.end_stream(stream, road, sessions);
-        }
+    /// A page attaches, and it is handed the phones' sessions still open and what was queued for those sessions. `keep`
+    /// says which queued events not of a session are handed again (the relay's own messages); what the snapshot already says
+    /// (the streams open and closed) is not. A pairing's stream is the shell's and goes on; the pairing itself ended when
+    /// the page that showed its code went (`remote_pairing::end_now`).
+    pub fn attach(&mut self, page: Sink, keep: &dyn Fn(&Value) -> bool, _road: &mut dyn Road, _sessions: &Mutex<Sessions>) -> Snapshot {
         let mut open: Vec<(u32, String, u64)> =
             self.streams.iter().filter_map(|(k, s)| if let Stream::Open { device, id } = s { Some((*k, device.clone(), *id)) } else { None }).collect();
         open.sort();
@@ -366,11 +416,22 @@ impl Streams {
         self.queue.clear();
         self.queue_bytes = 0;
         let mut table = sessions.lock_or_recover();
-        for (_, s) in self.streams.drain() {
+        let gone: Vec<Stream> = self.streams.drain().map(|(_, s)| s).collect();
+        for s in &gone {
             if let Some(id) = s.session() {
                 table.close(id);
             }
         }
+        drop(table);
+        for s in &gone {
+            self.pairing_gone(s);
+        }
+    }
+
+    /// Whether `stream` is bound to a pairing, for the tests.
+    #[cfg(test)]
+    pub fn is_pairing(&self, stream: u32) -> bool {
+        matches!(self.streams.get(&stream), Some(Stream::Pairing { .. }))
     }
 
     pub fn has_streams(&self) -> bool {

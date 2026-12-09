@@ -4,6 +4,9 @@
 
 use super::*;
 use crate::remote_channel::tests::{test_doc, TestPhone};
+use crate::remote_pairing::tests::{page as pairing_page, registered, FakePair, PairPhone};
+use crate::remote_pairing::GrantLevel;
+use crate::remote_passkey::testing::{authenticator, Shape};
 use crate::remote_door::{local_hello, DeviceEntry, Door, Hellos};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -26,6 +29,8 @@ const WAIT: Duration = Duration::from_secs(5);
 struct FakeEnv {
     on: AtomicBool,
     sessions: Mutex<Sessions>,
+    pair: Arc<FakePair>,
+    pairing: Arc<Pairing>,
 }
 
 impl FakeEnv {
@@ -33,7 +38,9 @@ impl FakeEnv {
         let mut sessions = Sessions::default();
         sessions.learn(&test_doc(&[(DEVICE, 1)]));
         sessions.begin(true);
-        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions) })
+        let pair = FakePair::new();
+        let pairing = Arc::new(Pairing::new(pair.clone()));
+        Arc::new(FakeEnv { on: AtomicBool::new(true), sessions: Mutex::new(sessions), pair, pairing })
     }
 }
 
@@ -43,6 +50,9 @@ impl Env for FakeEnv {
     }
     fn sessions(&self) -> &Mutex<Sessions> {
         &self.sessions
+    }
+    fn pairing(&self) -> Arc<Pairing> {
+        self.pairing.clone()
     }
 }
 
@@ -113,6 +123,11 @@ type Client = WebSocket<TcpStream>;
 
 /// A phone through the door's front: the tailnet's hello carries the token, the local road's a proof made with its hash.
 fn dial(door: &Door, device: &str, n: u8, local_road: bool) -> Client {
+    dial_with(door, device, [n; 32], local_road)
+}
+
+/// A device through the door's front with the door token `raw`.
+fn dial_with(door: &Door, device: &str, raw: [u8; 32], local_road: bool) -> Client {
     let mut req = format!("ws://{}/relay/v1/hosts/{HOST}/phone", door.addr()).into_client_request().unwrap();
     if !local_road {
         req.headers_mut().insert("Origin", ORIGIN.parse().unwrap());
@@ -120,7 +135,8 @@ fn dial(door: &Door, device: &str, n: u8, local_road: bool) -> Client {
     let tcp = TcpStream::connect(door.addr()).unwrap();
     tcp.set_read_timeout(Some(WAIT)).unwrap();
     let (mut ws, _) = tungstenite::client(req, tcp).unwrap();
-    let (_, token, hash, _) = token(n);
+    let token = data_encoding::BASE64URL_NOPAD.encode(&raw);
+    let hash: [u8; 32] = Sha256::digest(raw).into();
     let hello = if local_road {
         local_hello(HOST, device, &hash, crate::remote_door::now_secs(), &crate::remote_door::random32().unwrap())
     } else {
@@ -184,8 +200,6 @@ fn a_kept_phones_session_is_answered_in_the_shell(local_road: bool) {
     assert_eq!(phone.open(&binary(&mut ws)).unwrap().as_deref(), Some(&b"{\"t\":\"ok\"}"[..]));
     // A message named for another session on that stream is refused, and sends nothing.
     assert_eq!(hub.page_message(stream, session + 1, b"x"), Err("closed"));
-    // A raw frame on a phone's session is refused: the page may send whole messages only.
-    assert_eq!(hub.page_frame(stream, b"raw"), Err("closed"));
     assert!(page.quiet(), "nothing else reached the page");
     assert!(env.sessions.lock().unwrap().is_shells(session), "the session is the shell's, which the page's commands cannot name");
 }
@@ -205,9 +219,6 @@ fn a_session_outlives_the_page_reloading(local_road: bool) {
     let (door, hub, first) = if local_road { local(&env) } else { tailnet(&env) };
     let mut ws = dial(&door, DEVICE, 1, local_road);
     let (mut phone, stream, session) = handshake(&mut ws, &first);
-    // A newcomer's pairing stream is open too; its page goes with the reload.
-    let mut pairing = dial(&door, NEWCOMER, 2, local_road);
-    assert_eq!(first.next()["t"], "open");
     // Main's page begins loading another: what the phone sends meanwhile waits in the shell.
     hub.detach();
     first.gone.store(true, Ordering::SeqCst);
@@ -217,13 +228,12 @@ fn a_session_outlives_the_page_reloading(local_road: bool) {
     // The phone's frame crosses a socket and a thread: the next page attaches once the hub holds it, which the test waits
     // for on the hub's own record.
     wait_until(|| hub.queued() == 1);
-    // The next page attaches to the same door: it is handed the session and what waited, and the pairing stream ends.
+    // The next page attaches to the same door: it is handed the session and what waited.
     let second = Page::new();
     let attached = hub.attach(second.sink());
     assert_eq!(attached.sessions, vec![json!({"stream": stream, "device": DEVICE, "session": session})]);
     assert_eq!(attached.queued.len(), 1);
     assert_eq!(unb64(&attached.queued[0]["message"]), b"while reloading");
-    assert!(closed(&mut pairing), "the pairing stream ends with the page that read it");
     // No new handshake: the second page answers on the same session, and the phone reads it.
     hub.page_message(stream, session, b"after").unwrap();
     assert_eq!(phone.open(&binary(&mut ws)).unwrap().as_deref(), Some(&b"after"[..]));
@@ -248,30 +258,68 @@ fn over_the_local_door_a_session_outlives_the_page_reloading_with_no_new_handsha
     a_session_outlives_the_page_reloading(true);
 }
 
+/// Item 206h: a phone pairs through the door, its every frame answered by the shell's pairing, and the page that reads the
+/// door hears nothing of it: no open, no frame, no close.
+fn a_phone_pairs_through_the_door_and_the_page_sees_no_frame(local_road: bool) {
+    let env = FakeEnv::new();
+    let (door, _hub, page) = if local_road { local(&env) } else { tailnet(&env) };
+    let (sink, told) = pairing_page();
+    let started = env.pairing.start(None, sink, std::time::Instant::now()).unwrap();
+    let mut phone = PairPhone::scan(&started.link);
+    let mut devices = entries();
+    devices.push(DeviceEntry { id: phone.door_id.clone(), token_hash: started.token_hash.clone() });
+    door.set_devices(&devices);
+    let mut ws = dial_with(&door, &phone.door_id, phone.token, local_road);
+    ws.send(Message::Binary(phone.commit().into())).unwrap();
+    let proof = phone.proof(&binary(&mut ws));
+    ws.send(Message::Binary(proof.into())).unwrap();
+    let code = phone.confirm(&binary(&mut ws));
+    env.pairing.allow(started.pairing, &code, GrantLevel::default(), std::time::Instant::now()).unwrap();
+    let grant = vec![binary(&mut ws), binary(&mut ws)];
+    let (id, _token, k, challenge, _) = phone.read_grant(&grant);
+    let a = authenticator(0xc1, 0);
+    for f in phone.seal(&registered(&a, &challenge, "Phone", &Shape::default())) {
+        ws.send(Message::Binary(f.into())).unwrap();
+    }
+    // The passkey crosses a socket and a thread: the test waits for the pairing's own word to the page.
+    let registered = std::iter::from_fn(|| told.recv_timeout(WAIT).ok()).find(|e| e["phase"] == "registered");
+    assert!(registered.is_some(), "the passkey checked out");
+    let kept = env.pairing.keep(started.pairing, std::time::Instant::now()).unwrap();
+    env.pairing.finish(started.pairing, true, std::time::Instant::now()).unwrap();
+    let paired: Value = serde_json::from_slice(&phone.read(&binary(&mut ws))).unwrap();
+    assert_eq!(paired, json!({"t": "paired"}));
+    assert!(closed(&mut ws), "the pairing's stream ends once the phone is told");
+    assert_eq!(kept.id, id);
+    let record = env.pair.kept();
+    assert_eq!(record[0].k, data_encoding::HEXLOWER.encode(&k));
+    assert!(page.quiet(), "the door's page heard nothing of the pairing");
+}
+
 #[test]
-fn the_pairing_doors_stream_reaches_the_page_raw_and_the_page_may_answer_only_it() {
+fn over_the_tailnet_door_a_phone_pairs_in_the_shell_and_the_page_sees_no_frame() {
+    a_phone_pairs_through_the_door_and_the_page_sees_no_frame(false);
+}
+
+#[test]
+fn over_the_local_door_a_desktop_pairs_in_the_shell_and_the_page_sees_no_frame() {
+    a_phone_pairs_through_the_door_and_the_page_sees_no_frame(true);
+}
+
+#[test]
+fn a_stream_for_a_device_neither_kept_nor_pairing_is_closed_at_once_and_the_page_never_hears_of_it() {
     let env = FakeEnv::new();
     let (door, hub, page) = tailnet(&env);
+    // No pairing open: the newcomer the door lets in is no one's.
     let mut ws = dial(&door, NEWCOMER, 2, false);
-    let open = page.next();
-    assert_eq!((open["t"].as_str(), open["device"].as_str()), (Some("open"), Some(NEWCOMER)));
-    let stream = open["stream"].as_u64().unwrap() as u32;
-    ws.send(Message::Binary(b"pairing bytes".to_vec().into())).unwrap();
-    let frame = page.next();
-    assert_eq!(frame["t"], "frame");
-    assert_eq!(unb64(&frame["data"]), b"pairing bytes", "the doors' channel keeps its `data` field");
-    assert_eq!(hub.page_frame(stream, b"answer"), Ok(true));
-    assert_eq!(binary(&mut ws), b"answer");
-    // A whole message is for a phone's session only, and a stream the door did not open is refused.
-    assert_eq!(hub.page_message(stream, 1, b"x"), Err("closed"));
-    assert_eq!(hub.page_frame(stream ^ 1, b"x"), Err("closed"));
-    assert!(!hub.page_close(stream ^ 1), "a number the page was not handed is left alone");
-    // Past one frame, refused before it reaches the door.
-    assert_eq!(hub.page_frame(stream, &vec![0; crate::remote_channel::MAX_FRAME_BYTES + 1]), Err("too_large"));
-    assert_eq!(hub.page_frame(stream, &vec![0; crate::remote_channel::MAX_FRAME_BYTES]), Ok(true));
-    assert_eq!(binary(&mut ws).len(), crate::remote_channel::MAX_FRAME_BYTES);
-    assert!(hub.page_close(stream));
     assert!(closed(&mut ws));
+    assert!(page.quiet());
+    // A pairing open for another door changes nothing for it.
+    let started = env.pairing.start(None, pairing_page().0, std::time::Instant::now()).unwrap();
+    assert_ne!(PairPhone::scan(&started.link).door_id, NEWCOMER);
+    let mut again = dial(&door, NEWCOMER, 2, false);
+    assert!(closed(&mut again));
+    assert!(page.quiet());
+    assert!(!hub.page_close(0), "a number the page was not handed is left alone");
 }
 
 #[test]
@@ -338,12 +386,12 @@ fn the_switch_going_off_ends_every_stream_and_the_door_stopping_ends_every_sessi
 fn a_door_that_is_gone_takes_nothing_from_its_hub() {
     let env = FakeEnv::new();
     let (door, hub, page) = tailnet(&env);
-    let mut ws = dial(&door, NEWCOMER, 2, false);
-    let stream = page.next()["stream"].as_u64().unwrap() as u32;
+    let mut ws = dial(&door, DEVICE, 1, false);
+    let (_phone, stream, session) = handshake(&mut ws, &page);
     drop(door);
     assert!(closed(&mut ws));
     // The hub was stopped with its door: nothing is handed on, and nothing panics.
-    assert!(hub.page_frame(stream, b"late").is_err());
+    assert!(hub.page_message(stream, session, b"late").is_err());
 }
 
 #[test]
@@ -371,11 +419,9 @@ fn the_door_commands_answer_main_only() {
         .invoke_handler(tauri::generate_handler![
             crate::remote_door::door_devices,
             crate::remote_door::door_status,
-            crate::remote_door::door_send,
             crate::remote_door::door_close,
             crate::local_door::local_door_devices,
             crate::local_door::local_door_status,
-            crate::local_door::local_door_send,
             crate::local_door::local_door_close,
         ])
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -396,20 +442,14 @@ fn the_door_commands_answer_main_only() {
     let calls = [
         ("door_devices", json!({"devices": []})),
         ("door_status", json!({"state": "available"})),
-        ("door_send", json!({"stream": 1, "data": ""})),
         ("door_close", json!({"stream": 1})),
         ("local_door_devices", json!({"devices": []})),
         ("local_door_status", json!({"state": "available"})),
-        ("local_door_send", json!({"stream": 1, "data": ""})),
         ("local_door_close", json!({"stream": 1})),
     ];
     for (cmd, body) in calls {
         assert_eq!(call(&other, cmd, body.clone()).unwrap_err(), json!("off"), "{cmd} from another window");
-        // From main the handler runs: with no door, a send is `closed` and the rest say nothing was there.
-        let from_main = call(&main, cmd, body);
-        match cmd {
-            "door_send" | "local_door_send" => assert_eq!(from_main.unwrap_err(), json!("closed"), "{cmd} from main"),
-            _ => assert!(from_main.is_ok(), "{cmd} from main"),
-        }
+        // From main the handler runs: with no door, each says nothing was there.
+        assert!(call(&main, cmd, body).is_ok(), "{cmd} from main");
     }
 }

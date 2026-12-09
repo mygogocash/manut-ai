@@ -155,6 +155,19 @@ describe("a door whose sessions the shell holds", () => {
     expect(d.s.calls.at(-1)).toBe("close 4");
   });
 
+  it("hands the page no raw stream, the pairing door's included, and sends no frame through the shell (item 206h)", async () => {
+    const d = shellDoor();
+    // The shell's door has no command for a raw frame.
+    delete d.s.shell.send;
+    await d.door.open();
+    d.s.emit({ t: "open", stream: 6, device: "0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D" });
+    d.s.emit({ t: "frame", stream: 6, data: toBase64(encode("pairing")) });
+    expect(d.heard).toEqual([]);
+    expect(d.door.sendFrame(6, encode("reply"))).toBe(false);
+    await tick();
+    expect(d.s.calls.filter((c) => c.startsWith("send"))).toEqual([]);
+  });
+
   it("sends no whole message through a shell that holds no sessions, the page-session path", async () => {
     const s = stand();
     const door = new DoorLink({ shell: s.shell, hostId: "H", origin: "https://dev.manut.xyz", events: { onOpen: () => {}, onFrame: () => {}, onClose: () => {} } });
