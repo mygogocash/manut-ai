@@ -255,6 +255,10 @@ pub async fn local_door_on(webview: tauri::Webview, host_id: String, consent: u3
         // A page that has gone since makes no door either: the page that replaced it asks for its own.
         let attached = hub.attach_from(page, page_sink(on_event, page)).ok_or(crate::remote_channel::word::CLOSED)?;
         let addresses = ROAD.on(consent, |hellos| {
+            // Read again under the door's lock: a switch turned off since the command began opens nothing.
+            if !crate::remote_keys::gate().is_on() {
+                return Err(crate::remote_channel::word::OFF.into());
+            }
             let addresses = bind_set(&assigned());
             let door = Door::start_local(&addresses, &host_id, hub.clone(), hellos)?.with_hub(hub.clone());
             Ok((door, addresses.iter().map(ToString::to_string).collect()))
