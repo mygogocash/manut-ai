@@ -23,6 +23,7 @@ function attempt(over: Partial<ShopAttempt> = {}): ShopAttempt {
     costSatang: 38,
     tokens: 640,
     model: "claude-haiku-5-5",
+    skippedAt: null,
     ...over,
   };
 }
@@ -92,6 +93,40 @@ describe("where a job stands", () => {
     const job = jobOf(snap([task({ attempts: [attempt({ id: "a0", claimedAt: T - 20_000 }), attempt({ outcome: "cancelled" })] })]), "t1");
     expect(job?.stage).toBe("cancelled");
     expect(job?.trace.map((s) => s.result)).toEqual(["pass", "stopped"]);
+  });
+});
+
+describe("what a member's job offers next (item 237o2)", () => {
+  const job = (attempts: ShopAttempt[], over: Partial<ShopTask> = {}) =>
+    jobOf(snap([task({ id: "worker-task-1", attempts, ...over })]), "worker-task-1");
+
+  it("offers Try again and Skip for a failed run, Start it again for a stopped one, and nothing while it runs or once it is done", () => {
+    expect(job([attempt({ outcome: "failed", reason: "budget" })])?.next).toEqual(["retry", "skip"]);
+    // a run that can no longer act reads failed, and offers the same
+    expect(job([attempt({ status: "active", outcome: "", finishedAt: null, leaseUntil: T - 1 })])?.next).toEqual(["retry", "skip"]);
+    expect(job([attempt({ outcome: "cancelled" })])?.next).toEqual(["restart"]);
+    expect(job([attempt({ status: "active", outcome: "", finishedAt: null })])?.next).toEqual([]);
+    expect(job([attempt()])?.next).toEqual([]);
+  });
+
+  it("offers Start it again for a run whose every request was declined or ran out, and nothing for one whose send went or may have", () => {
+    const asked = attempt({ outcome: "awaiting_owner" });
+    const action = { id: "x1", taskId: "worker-task-1", operationType: "google.sheets.append", targetResourceId: "sheet", recipients: [], payload: {}, state: "rejected", proposedAt: T - 9_000, expiresAt: T + 60_000, approvedAt: null, approvedBy: "", dispatchedAt: null, raw: null };
+    expect(job([asked], { actions: [action, { ...action, id: "x2", state: "expired" }] })?.next).toEqual(["restart"]);
+    for (const state of ["confirmed", "unknown", "failed", "dispatching", "proposed"]) {
+      expect(job([asked], { actions: [{ ...action, state }] })?.next, state).toEqual([]);
+    }
+  });
+
+  it("reads a skipped run as Partly done, its step struck as skipped, with nothing left to offer, and moves the job's time", () => {
+    const skipped = job([attempt({ outcome: "failed", reason: "budget", skippedAt: T - 1_000 })]);
+    expect(skipped).toMatchObject({ stage: "partly", next: [], at: (T - 1_000) / 1000 });
+    expect(skipped?.trace.map((s) => s.result)).toEqual(["skipped"]);
+  });
+
+  it("has no road for a task that is not a member's job, so the canvas says it cannot be tried again from here", () => {
+    expect(jobOf(snap([task({ attempts: [attempt({ outcome: "failed" })] })]), "t1")).not.toHaveProperty("next");
+    expect(job([attempt({ executor: "stand-in", outcome: "failed" })])).not.toHaveProperty("next");
   });
 });
 

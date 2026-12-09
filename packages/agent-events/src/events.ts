@@ -105,6 +105,10 @@ export interface ToolUpdate {
   readonly exitCode?: number;
   readonly edits?: readonly FileEdit[];
   readonly kind?: ToolCallKind;
+  /// With a `failed` status: the call ended without anyone learning how it went, so it is cut off (`isOutcomeUnknown`)
+  /// rather than failed. The control plane ends a browser step's row this way when its report did not land (item 275b).
+  /// A reader that does not know the key reads a failure, as it always did. Ignored with any other status.
+  readonly cutOff?: boolean;
 }
 
 export function decodeToolUpdate(json: unknown): ToolUpdate | undefined {
@@ -121,6 +125,7 @@ export function decodeToolUpdate(json: unknown): ToolUpdate | undefined {
     exitCode: readInt(json, "exitCode"),
     edits: readList(json, "edits", decodeFileEdit),
     kind,
+    cutOff: readBool(json, "cutOff"),
   });
 }
 

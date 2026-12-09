@@ -39,7 +39,7 @@ import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity } from "./pilot";
-import { keptIdentity, keptName, type DeviceKind, type OwnerDevice, type OwnerSessionCheck, type PeopleView, type SessionCheck,
+import { keptIdentity, keptName, OWN_SIGN_OUT_ROUNDS, type DeviceKind, type OwnerDevice, type OwnerSessionCheck, type PeopleView, type SessionCheck,
   type UsualHours } from "./people-store";
 export { OWNER_SESSION };
 import type { PilotShopRecord } from "./pilot-store";
@@ -67,9 +67,6 @@ const HELPER_TOKEN = /^mhs1\.([A-Za-z0-9_-]{1,512})\.([0-9a-f]{64})$/;
 const OWNER_TOKEN = /^mos1\.([A-Za-z0-9_-]{1,512})\.([0-9a-f]{64})$/;
 /// A sign-in's id as AuthObject writes it (`SessionRec.chain`).
 const SIGN_IN_ID = /^[0-9a-f]{64}$/;
-/// How many times a sign-out of the owner's own devices reads its plan again when the devices changed between the plan
-/// and the write that ends them (`ownSignOut`): a device opening a session at that moment, twice running, is all it meets.
-const OWN_SIGN_OUT_ROUNDS = 3;
 /// What the shop's object answers to a change it understood: the change, or a refusal of the rules'. Anything else is
 /// the object failing, and is not passed on as if it were an answer.
 const ANSWERED = new Set([200, 400, 403, 404, 409, 410]);
@@ -600,9 +597,11 @@ async function answeredOrSignedOut(response: Response): Promise<Response> {
 /// its access token and its refresh token, so it must sign in again. Three steps, since the sign-ins live in AuthObject
 /// and the sessions in the shop's object, and no transaction holds both:
 ///
-/// 1. The plan (`owner-sign-out-plan`): what would end, checked as the write checks it, changing nothing.
+/// 1. The plan (`owner-sign-out-plan`): what would end, checked as the write checks it, and claimed, so a device this
+///    sign-out will end, signing this one out at the same moment, is refused 409 `sign_out_busy` before it ends any
+///    sign-in (CodeRabbit on #921). The claim changes no session and lapses within `SIGN_OUT_CLAIM_MS`.
 /// 2. Its account sign-ins end in AuthObject (`/end-sign-ins`), only under the linked account's own tenant. If that does
-///    not answer that it is done, nothing has been written in the shop and the answer is 503 `sign_out_unavailable`: the
+///    not answer that it is done, no session has been ended in the shop and the answer is 503 `sign_out_unavailable`: the
 ///    devices are signed in here as they were, and the page says it could not sign them out. The sign-ins may or may not
 ///    have ended; asking again ends them, or finds them gone.
 /// 3. The write (`end-owner-device`, `end-owner-others`) checks the asking session, the device and the plan again and
@@ -618,25 +617,46 @@ async function ownSignOut(env: PeopleEnv, tenant: string, tokenHash: string, act
   Promise<Response> {
   const one = deviceId === null ? {} : { sessionId: deviceId };
   const ended = new Set<string>();
+  // Once a sign-in has ended, a call to the shop that throws is not "unavailable, nothing changed" but unconfirmed, since
+  // the account was changed (CodeRabbit on #921). Before that, the throw goes on to `ownerRoute`, which answers 503
+  // `people_unavailable` as every route does.
+  const shopCall = async (path: string, body: Record<string, unknown>): Promise<Response | null> => {
+    try {
+      return await peopleCall(env, tenant, path, body);
+    } catch (error) {
+      if (ended.size > 0) return null;
+      throw error;
+    }
+  };
   for (let round = 0; round < OWN_SIGN_OUT_ROUNDS; round++) {
-    const planned = await peopleCall(env, tenant, "/people/owner-sign-out-plan", { tokenHash, ...one });
-    if (planned.status !== 200) return ended.size > 0 && !ANSWERED.has(planned.status) && planned.status !== 401
+    const planned = await shopCall("/people/owner-sign-out-plan", { tokenHash, ...one });
+    if (!planned) return json({ error: "sign_out_unconfirmed" }, 503);
+    // The device named closed after its sign-in ended (it signed out on its own, or ran out): the write still ends its
+    // other sessions opened with that sign-in and keeps it as ended, so nothing it opened with it stays working
+    // (CodeRabbit on #921). The plan's 404 is only for a device never valid when no sign-in has ended yet.
+    const closed = planned.status === 404 && deviceId !== null && ended.size > 0;
+    if (planned.status !== 200 && !closed) return ended.size > 0 && !ANSWERED.has(planned.status) && planned.status !== 401
       ? signOutUnconfirmed(planned) : answeredOrSignedOut(planned);
-    const plan = (await planned.json().catch(() => null)) as { subject?: unknown; signIns?: unknown } | null;
-    const signIns = Array.isArray(plan?.signIns) && plan.signIns.every((one) => typeof one === "string")
-      ? plan.signIns as string[] : null;
-    if (typeof plan?.subject !== "string" || !signIns) {
-      return ended.size > 0 ? json({ error: "sign_out_unconfirmed" }, 503) : json({ error: "sign_out_unavailable" }, 503);
-    }
-    const fresh = signIns.filter((signIn) => !ended.has(signIn));
-    if (fresh.length > 0) {
-      if (!(await endSignIns(env, plan.subject, fresh))) {
-        return json({ error: ended.size > 0 ? "sign_out_unconfirmed" : "sign_out_unavailable" }, 503);
+    if (closed) {
+      await planned.body?.cancel();
+    } else {
+      const plan = (await planned.json().catch(() => null)) as { subject?: unknown; signIns?: unknown } | null;
+      const named = Array.isArray(plan?.signIns) && plan.signIns.every((one) => typeof one === "string")
+        ? plan.signIns as string[] : null;
+      if (typeof plan?.subject !== "string" || !named) {
+        return ended.size > 0 ? json({ error: "sign_out_unconfirmed" }, 503) : json({ error: "sign_out_unavailable" }, 503);
       }
-      for (const signIn of fresh) ended.add(signIn);
+      const fresh = named.filter((signIn) => !ended.has(signIn));
+      if (fresh.length > 0) {
+        if (!(await endSignIns(env, plan.subject, fresh))) {
+          return json({ error: ended.size > 0 ? "sign_out_unconfirmed" : "sign_out_unavailable" }, 503);
+        }
+        for (const signIn of fresh) ended.add(signIn);
+      }
     }
-    const response = await peopleCall(env, tenant, deviceId === null ? "/people/end-owner-others" : "/people/end-owner-device",
+    const response = await shopCall(deviceId === null ? "/people/end-owner-others" : "/people/end-owner-device",
       { tokenHash, ...one, signIns: [...ended], actor });
+    if (!response) return json({ error: "sign_out_unconfirmed" }, 503);
     if (response.status === 409) {
       const refusal = (await response.clone().json().catch(() => null)) as { error?: unknown } | null;
       if (refusal?.error === "devices_changed") {

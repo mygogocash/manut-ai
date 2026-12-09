@@ -25,6 +25,8 @@ import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Sco
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
+import { FolderPermission } from "../../computer/FolderPermission";
+import { folderLabel, probeFolder } from "../../computer/folderRead";
 import { getSessions } from "../../sessions/sessions";
 import { runtimeKind } from "../../runtime";
 import { useBoxVoice } from "../box/Voice";
@@ -269,6 +271,17 @@ export function Composer({
   const toasts = useToasts();
   /** Folders named for the next message (Add context › Folder), by path. */
   const [folders, setFolders] = useState<string[]>([]);
+  /** The folder just chosen that macOS refused (item 324c): the folder-permission page shows for it until the next pick reads. The
+   *  page grants nothing and this is not a folder named for the message. */
+  const [refused, setRefused] = useState<string | null>(null);
+  const pickGen = useRef(0);
+  // another chat's box, or this one going away, ends a pick still waiting
+  useEffect(() => {
+    return () => {
+      pickGen.current += 1;
+      setRefused(null);
+    };
+  }, [bot.name]);
   /** Actions from the + over text already typed: the `/` menu is open for it, and a pick goes in front of the text. */
   const [forced, setForced] = useState(false);
   const [sending, setSending] = useState(false);
@@ -570,9 +583,24 @@ export function Composer({
   const addFolder = async () => {
     if (!onFolder) return;
     setErr(null);
+    // A late answer changes nothing: a newer pick, a switch to another chat and unmount each bump this, and the read's result is
+    // dropped unless it is still the latest.
+    const pick = ++pickGen.current;
     try {
       const f = await onFolder();
-      if (f) setFolders((cur) => (cur.includes(f) ? cur : [...cur, f]));
+      if (pick !== pickGen.current) return;
+      if (f) {
+        // Item 324c: the first read of the folder just chosen. macOS refusing it is its own outcome and shows the folder-permission
+        // page, not a chip for a folder the agent could not open; every other outcome keeps the folder as it was before the probe.
+        const read = await probeFolder(f);
+        if (pick !== pickGen.current) return;
+        if (read === "folderRefused") {
+          setRefused(f);
+        } else {
+          setRefused(null);
+          setFolders((cur) => (cur.includes(f) ? cur : [...cur, f]));
+        }
+      }
     } catch (e) {
       setErr(t("box.folderFailed", { error: e instanceof Error ? e.message : String(e) }));
     }
@@ -1379,6 +1407,7 @@ export function Composer({
         )}
         <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
+        {refused && <FolderPermission folder={folderLabel(refused)} />}
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
         {runtimeKind() === "http" && holdsPictureOrPdf(chips) && (
           // Buddy's one masker reads text: a key or a card number written in a picture or a PDF is not hidden (docs/buddy-files.md)

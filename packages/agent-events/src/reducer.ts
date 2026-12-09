@@ -467,7 +467,9 @@ function applyToolUpdate(
   if (update.output !== undefined) call = setToolOutput(call, update.output);
   if (update.exitCode !== undefined) call = { ...call, exitCode: update.exitCode };
   if (update.status !== undefined) {
-    call = update.status === "running" ? { ...call, status: "running" } : finishToolCall(call, update.status, at);
+    call = update.status === "running" ? { ...call, status: "running" }
+      : update.status === "failed" && update.cutOff === true ? cutOffToolCall(call, at)
+      : finishToolCall(call, update.status, at);
   }
   return withContent(next, index, { type: "tool", call });
 }

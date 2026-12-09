@@ -43,6 +43,7 @@ import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
 import { jobsStopRoute } from "./jobs-stop";
 import { jobsRedoRoute } from "./jobs-redo";
+import { jobsNextRoute } from "./jobs-next";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
@@ -1117,6 +1118,10 @@ export default {
     // no approval is asked; what would leave the app still asks through approval-core.
     const redone = await jobsRedoRoute(request, url, env, { flags: () => featureFlags(env) });
     if (redone) return redone;
+    // The owner's next step for a job that ended badly (jobs-next.ts): try the failed step again or skip it, or start a stopped job
+    // again as a new run. Each press is taken once; nothing sends from here, and a step that sends asks again through approval-core.
+    const nexted = await jobsNextRoute(request, url, env, { flags: () => featureFlags(env) });
+    if (nexted) return nexted;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.
