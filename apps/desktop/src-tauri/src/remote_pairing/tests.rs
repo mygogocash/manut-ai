@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::remote_channel::tests::phone_channel;
-use crate::remote_keys::HostKey;
+use crate::remote_keys::{HostKey, PendingDoc};
 use crate::remote_passkey::testing::{authenticator, registration, Authenticator, Shape, ORIGIN};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -23,6 +23,14 @@ pub(crate) struct FakePair {
     pub phones: AtomicBool,
     pub origin: Mutex<Option<String>>,
     pub doc: Mutex<Doc>,
+    /// The pending item (item 206k), by the keychain's own rules (`remote_keys::with_pending`, `promoted`).
+    pub pending: Mutex<PendingDoc>,
+    /// Refuses the move among the paired phones, as a keychain that will not write.
+    pub refuse_promote: AtomicBool,
+    /// Refuses the sweep, as a keychain that will not read or write the pending item.
+    pub refuse_sweep: AtomicBool,
+    /// Run inside the move among the paired phones, to stand for what happens while it waits.
+    pub during_promote: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     pub window: Mutex<bool>,
     pub removed: Mutex<Vec<String>>,
     /// Run inside the keychain write, to stand for what happens while it waits.
@@ -44,6 +52,10 @@ impl FakePair {
             phones: AtomicBool::new(true),
             origin: Mutex::new(Some(ORIGIN.into())),
             doc: Mutex::new(Doc { v: 1, host: Some(host_key()), devices: Vec::new() }),
+            pending: Mutex::new(PendingDoc::default()),
+            refuse_promote: AtomicBool::new(false),
+            refuse_sweep: AtomicBool::new(false),
+            during_promote: Mutex::new(None),
             window: Mutex::new(false),
             removed: Mutex::new(Vec::new()),
             during_add: Mutex::new(None),
@@ -52,8 +64,14 @@ impl FakePair {
         })
     }
 
+    /// The paired phones.
     pub(crate) fn kept(&self) -> Vec<Device> {
         self.doc.lock().unwrap().devices.clone()
+    }
+
+    /// The pending phones.
+    pub(crate) fn pending(&self) -> Vec<Device> {
+        self.pending.lock().unwrap().devices.clone()
     }
 }
 
@@ -85,8 +103,9 @@ impl PairEnv for FakePair {
                 return Err("no_pairing".into());
             }
             *window = false;
-            let mut doc = self.doc.lock().unwrap();
-            *doc = crate::remote_keys::with_device(doc.clone(), device)?;
+            let doc = self.doc.lock().unwrap();
+            let mut pending = self.pending.lock().unwrap();
+            *pending = crate::remote_keys::with_pending(&doc, pending.clone(), device)?;
         }
         // What happens after the write took, before its answer is back.
         if let Some(during) = self.during_add.lock().unwrap().take() {
@@ -94,10 +113,38 @@ impl PairEnv for FakePair {
         }
         Ok(())
     }
+    fn promote(&self, id: &str) -> Result<(), String> {
+        if self.refuse_promote.load(Ordering::SeqCst) {
+            return Err("keychain".into());
+        }
+        {
+            let mut doc = self.doc.lock().unwrap();
+            let mut pending = self.pending.lock().unwrap();
+            let (next, left) = crate::remote_keys::promoted(doc.clone(), pending.clone(), id)?;
+            (*doc, *pending) = (next, left);
+        }
+        if let Some(during) = self.during_promote.lock().unwrap().take() {
+            during();
+        }
+        Ok(())
+    }
+    fn is_paired(&self, id: &str) -> Result<bool, String> {
+        let paired = self.doc.lock().unwrap().devices.iter().any(|d| d.id == id);
+        Ok(paired && !self.pending().iter().any(|d| d.id == id))
+    }
+    fn sweep(&self, spare: Option<&str>) -> Result<(), String> {
+        if self.refuse_sweep.load(Ordering::SeqCst) {
+            return Err("keychain".into());
+        }
+        self.pending.lock().unwrap().devices.retain(|d| spare == Some(d.id.as_str()));
+        Ok(())
+    }
     fn remove(&self, id: &str) {
         self.removed.lock().unwrap().push(id.into());
         let mut doc = self.doc.lock().unwrap();
         *doc = crate::remote_keys::without_device(doc.clone(), id);
+        let mut pending = self.pending.lock().unwrap();
+        *pending = crate::remote_keys::without_pending(pending.clone(), id).0;
     }
     fn fill(&self, out: &mut [u8]) -> Result<(), &'static str> {
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), out).map_err(|_| "invalid")
@@ -376,7 +423,10 @@ fn a_whole_pairing_keeps_the_phone_with_the_k_the_phone_was_given_and_the_page_s
     assert!(run.env.kept().is_empty(), "nothing is kept before the page's word");
     let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
     assert_eq!(kept, Kept { id: id.clone(), name: "Kim's iPhone".into(), token_hash: kept.token_hash.clone() });
-    let record = run.env.kept();
+    // Item 206k: kept pending, never among the paired phones, until the page's last word.
+    assert!(run.env.kept().is_empty(), "nothing is paired before the last word");
+    assert_eq!(run.pairing.read_back_id().as_deref(), Some(id.as_str()), "the page may read back the open pairing's own phone");
+    let record = run.env.pending();
     assert_eq!(record.len(), 1);
     let d = &record[0];
     assert_eq!(d.k, data_encoding::HEXLOWER.encode(&k), "the keychain holds the K the phone was given");
@@ -386,6 +436,9 @@ fn a_whole_pairing_keeps_the_phone_with_the_k_the_phone_was_given_and_the_page_s
     assert_eq!((d.paired_at, d.last_seen), (1_000_000, Some(1_000_000)));
     assert!(!*run.env.window.lock().unwrap(), "the window is spent");
     run.pairing.finish(run.started.pairing, true, run.at(6)).unwrap();
+    assert_eq!(run.env.kept().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![id.clone()], "paired at the last word");
+    assert!(run.env.pending().is_empty(), "and no longer pending");
+    assert_eq!(run.pairing.read_back_id(), None);
     assert_eq!(run.phone_heard(), vec![json!({"t": "paired"})]);
     assert!(run.wire.closed.load(Ordering::SeqCst), "the stream closes once the phone is told");
     let events = told(&run.rx);
@@ -989,4 +1042,146 @@ fn a_road_that_refuses_the_outcome_leaves_the_phone_forgotten_and_the_page_told_
     assert_eq!(*run.env.removed.lock().unwrap(), vec![kept.id]);
     assert!(told(&run.rx).iter().all(|e| e["phase"] != "paired"));
     assert_eq!(run.pairing.step(), None);
+}
+
+// --- Item 206k: a phone is pending from the keychain write until the last word ----------------------------------------
+
+/// A pairing cut off between `keep` and `finish` (the app quits) leaves its phone pending, never paired, and the next
+/// start of the app, or the next pairing, sweeps it.
+#[test]
+fn a_pairing_cut_off_before_its_last_word_leaves_no_phone_paired_and_the_next_start_sweeps_it() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    let (id, _k) = run.to_registered(&a, GrantLevel::default());
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    // The app quits here: the pairing's state goes with the process, and only the keychain stays.
+    let env = run.env.clone();
+    drop(run);
+    assert!(env.kept().is_empty(), "no phone is paired");
+    assert_eq!(env.pending().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![id]);
+    let next = Pairing::new(env.clone());
+    next.sweep_stale().unwrap();
+    assert!(env.pending().is_empty(), "the app's start sweeps it");
+    assert!(env.kept().is_empty(), "and never pairs it");
+
+    // The same, swept by the next pairing's start instead.
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    let env = run.env.clone();
+    drop(run);
+    let next = Pairing::new(env.clone());
+    next.start(None, page().0, Instant::now()).unwrap();
+    assert!(env.pending().is_empty() && env.kept().is_empty());
+}
+
+/// A sweep the keychain refuses leaves the phone pending (never paired) and refuses the new pairing; the next sweep that
+/// works clears it.
+#[test]
+fn a_sweep_that_fails_leaves_the_phone_pending_and_refuses_the_new_pairing() {
+    let env = FakePair::new();
+    env.pending.lock().unwrap().devices.push(kept_phone(1, &[1; 16]));
+    env.refuse_sweep.store(true, Ordering::SeqCst);
+    let pairing = Pairing::new(env.clone());
+    assert!(pairing.sweep_stale().is_err());
+    assert_eq!(pairing.start(None, page().0, Instant::now()).unwrap_err(), "invalid");
+    assert_eq!(env.pending().len(), 1, "still pending");
+    assert!(env.kept().is_empty(), "never paired");
+    assert!(!*env.window.lock().unwrap(), "no window opened");
+    env.refuse_sweep.store(false, Ordering::SeqCst);
+    assert!(pairing.start(None, page().0, Instant::now()).is_ok());
+    assert!(env.pending().is_empty());
+}
+
+/// The sweep at the app's start spares the open pairing's own pending phone, which then pairs.
+#[test]
+fn a_sweep_spares_the_open_pairings_own_phone() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    let (id, _k) = run.to_registered(&a, GrantLevel::default());
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    run.env.pending.lock().unwrap().devices.push(kept_phone(2, &[2; 16]));
+    run.pairing.sweep_stale().unwrap();
+    assert_eq!(run.env.pending().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![id.clone()]);
+    run.pairing.finish(run.started.pairing, true, run.at(6)).unwrap();
+    assert_eq!(run.env.kept().iter().map(|d| d.id.clone()).collect::<Vec<_>>(), vec![id]);
+}
+
+/// A move among the paired phones that the keychain refuses tells the phone nothing but a refusal, and pairs nothing.
+#[test]
+fn a_finish_whose_keychain_move_is_refused_pairs_nothing() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    run.env.refuse_promote.store(true, Ordering::SeqCst);
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("refused"));
+    assert!(run.env.kept().is_empty() && run.env.pending().is_empty());
+    assert_eq!(*run.env.removed.lock().unwrap(), vec![kept.id]);
+    assert_eq!(run.phone_heard(), vec![json!({"t": "refused", "reason": "refused"})]);
+    assert!(told(&run.rx).iter().all(|e| e["phase"] != "paired"));
+}
+
+/// Rule 4: the switch going off, or a cancel, while the keychain moved the phone is read after the write, and the phone
+/// is forgotten again and never told it paired.
+#[test]
+fn the_switch_or_a_cancel_during_the_finishs_write_is_read_after_it() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    let env = run.env.clone();
+    *run.env.during_promote.lock().unwrap() = Some(Box::new(move || env.on.store(false, Ordering::SeqCst)));
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("refused"));
+    assert!(run.env.kept().is_empty(), "paired by the write, forgotten after it");
+    assert_eq!(run.phone_heard(), vec![json!({"t": "refused", "reason": "refused"})]);
+
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    let (pairing, generation) = (run.pairing.clone(), run.started.pairing);
+    *run.env.during_promote.lock().unwrap() = Some(Box::new(move || pairing.cancel(Some(generation))));
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("closed"));
+    assert!(run.env.kept().is_empty() && run.env.pending().is_empty());
+    assert!(run.phone_heard().iter().all(|m| m["t"] != "paired"));
+
+    // An Unpair that lands just after the move is read before the phone is told: it is never told it paired.
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    let (env, gone) = (run.env.clone(), kept.id.clone());
+    *run.env.during_promote.lock().unwrap() = Some(Box::new(move || {
+        let mut doc = env.doc.lock().unwrap();
+        *doc = crate::remote_keys::without_device(doc.clone(), &gone);
+    }));
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("refused"));
+    assert!(run.phone_heard().iter().all(|m| m["t"] != "paired"));
+
+    // A phone that a removal took from the pending item before the move is not found, so nothing is paired.
+    let mut run = Run::new();
+    run.to_registered(&a, GrantLevel::default());
+    let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    run.env.pending.lock().unwrap().devices.retain(|d| d.id != kept.id);
+    assert_eq!(run.pairing.finish(run.started.pairing, true, run.at(6)), Err("refused"));
+    assert!(run.env.kept().is_empty());
+}
+
+/// The clock never cuts the move among the paired phones short, and only the open pairing's kept phone, at its last word,
+/// is the page's to read back.
+#[test]
+fn the_read_back_is_the_kept_phone_only_while_its_last_word_is_awaited() {
+    let a = authenticator(0xc1, 0);
+    let mut run = Run::new();
+    assert_eq!(run.pairing.read_back_id(), None);
+    run.to_registered(&a, GrantLevel::default());
+    assert_eq!(run.pairing.read_back_id(), None, "nothing is kept yet");
+    let (pairing, generation, seen) = (run.pairing.clone(), run.started.pairing, Arc::new(Mutex::new(None)));
+    let (seen_in, late) = (seen.clone(), run.at(5) + KEEP_WAIT * 4);
+    let kept = run.pairing.keep(run.started.pairing, run.at(5)).unwrap();
+    *run.env.during_promote.lock().unwrap() = Some(Box::new(move || {
+        *seen_in.lock().unwrap() = Some((pairing.read_back_id(), pairing.tick(generation, late)));
+    }));
+    run.pairing.finish(run.started.pairing, true, run.at(6)).unwrap();
+    assert_eq!(*seen.lock().unwrap(), Some((None, true)), "no read-back while it is moved, and the clock waits for it");
+    assert_eq!(run.env.kept()[0].id, kept.id);
 }

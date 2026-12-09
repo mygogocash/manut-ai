@@ -808,7 +808,13 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The doors are the same
     since item 206g (the next entry).
   - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept in the shell
-    and said again at every `ready`. The page may ask the relay to carry only the Mac's own messages, each checked for
+    and said again at every `ready`. Since item 206k the page names every device it holds when it starts the socket
+    (`remote_relay_start`'s `devices`, at most 8, each id and token hash in the relay's form, and an empty list in the
+    webhook-only mode, which refuses any other), and a socket made then wants them from its first `ready`, so a link made
+    anew (a page start after a mode switch) revokes none of the saved phones before the page's own `device` messages reach
+    it. A phone the relay lists that the page no longer holds is still revoked there, and one the page revoked before the
+    start's answer is revoked again once the shell has it. A page that attaches to the socket already running leaves what
+    it wants as it is. The page may ask the relay to carry only the Mac's own messages, each checked for
     its shape (the webhook and push messages in the relay's own, since a message the relay cannot read closes the whole
     socket) and at most 16 KiB; the dial tries up to 8 resolved addresses within its 10 seconds; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
     every stream the relay opens.
@@ -891,10 +897,22 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     the step before (the second from when the keychain write is back). A No, a late word, a cancel or the switch going
     off while the keychain wrote forgets the phone again and tells it `refused`. A yes is told to the phone first, and the
     page hears `paired` only once the road took it; a phone whose stream ended meanwhile, or a road that refused it, is
-    forgotten and the page hears `failed`. Still open (CodeRabbit on #902): a quit between the two words, or a removal
-    the keychain refuses, leaves the record kept (row 206h2). Main's page beginning to load another ends the open pairing,
-    and a start the old page asked for that is still reading the keychain does not open one; the page waits for its own
-    last Cancel to reach the shell before it asks for a new code.
+    forgotten and the page hears `failed`. Main's page beginning to load another ends the open pairing, and a start the
+    old page asked for that is still reading the keychain does not open one; the page waits for its own last Cancel to
+    reach the shell before it asks for a new code.
+  - Pending until the last word (item 206k). `remote_pairing_keep` writes the new phone to a keychain item of its own
+    (account `remote-pending`, at most one phone), never to the paired phones' document, so the shell's gate, its
+    sessions and the page's read (`remote_keys_read`) leave it out: every request from it is refused as an unknown device.
+    The one exception is the page's read while the open pairing waits for its last word, which also shows that pairing's
+    own phone (without K), so the page can register its door. At `remote_pairing_finish` the shell moves the phone among
+    the paired phones (the pending item is written first without it, then the paired document with it), reads the switch,
+    the pairing and the record again once the write is back, and only then tells the phone `paired`; a move the keychain
+    refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`. A quit between the two
+    words leaves the phone pending, never paired, and the app's start sweeps what is pending (sparing an open pairing's
+    own); so does each new pairing, which is refused (`invalid`) when its sweep cannot read or write the pending item.
+    A sweep that fails leaves the phone pending, and the next start or pairing tries again. Unpair
+    (`remote_keys_remove_device`) removes a phone from both items. The paired document's form is unchanged, so a build
+    from before the item still reads every paired phone and never sees a pending one.
   - Limits: a registration of at most 96 KiB, each of its base64url fields at most 24,000 characters, a name cut to 64
     characters; a stream for a device that is neither kept nor this pairing's door is closed at once. Every
     `remote_pairing_*` command checks in its own handler that its caller is the main window, and the shell reads its
@@ -962,6 +980,28 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     control of (`remote_sim_holds`, main only), so the band can say so; never a frame, a phone's id or a tap.
   - The web build's preview, and tests that hand in no shell, answer a simulator's view in the page as before
     (`MachineViews`, `simulatorViewHost`). In the desktop app the page has no simulator view host any more.
+- **The phone's reads in the core** (item 222, first slice, `src-tauri/src/remote_reads.rs`,
+  `docs/decisions/222-phone-reads-core.md`). In the desktop app, while no page is attached (main's page is loading
+  another, or main has no page), a paired phone's `list`, `open` and `catchup` are answered in the shell from the core
+  instead of waiting in the reload queue past the phone's deadline. With a page attached the page answers them, as before.
+  - The list is the chats the core records (Claude Code and Codex chats this process runs with a SESSIONS id), named
+    `agent:<id>` as the page names them, titled from the core's session list, `needs_you` while the core holds an ask of
+    theirs open, `working` while a turn of theirs runs, else `done`. Other chats come back with the page.
+  - `open` and `catchup` answer the whole chat, folded from the core's journal (already masked there): the person's
+    sends, the agent's answers, rewinds and dropped sends taken back, and the asks the core holds open, every text masked
+    again with hidden characters as visible marks. An answer of a turn whose blocks the app reads itself (helpers, reach,
+    share) is left out, and no step is said. The cursor names the core's journal run (`core:<run>`), so a catch-up from
+    either answerer's cursor at the other is the whole chat: nothing is lost or doubled.
+  - Nothing is answerable from this view: no approval offers anything, and a phone's `allow`, `reply` and `stop` still
+    wait for the page, whose passkey check and `core_answer` settle them (row 222b moves them).
+  - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
+    when the request is taken and again after the journal read, right before the answer (`not_offered`,
+    `unknown_device`; a closed session is sent nothing). An unknown chat is `no_chat`, and a journal that could not be
+    read is `not_taken`, never an empty chat.
+  - Limits: 200 rows a list, 100 messages and 20 open asks a view, 4 MiB of journal read a view, 1 MiB an answer (the
+    oldest messages, then the oldest asks, left out until it fits), a command cut at 20,000 characters and marked `long`,
+    and 16 reads under way in the shell (`busy` past it, not queued). Nothing is logged, and the page is told nothing of
+    these reads.
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:

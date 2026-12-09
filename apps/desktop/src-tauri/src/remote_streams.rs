@@ -114,6 +114,9 @@ pub struct Streams {
 /// maker of the reply bound to stream `stream` and session `session` on this road.
 pub struct ActsHook {
     pub acts: Arc<Acts>,
+    /// Where a phone's `list`, `open` and `catchup` go while no page is attached (item 222): the core's reads, or none (a
+    /// test's road), when they wait for the page as before.
+    pub reads: Option<Arc<crate::remote_reads::Reads>>,
     pub reply: Box<dyn Fn(u32, u64) -> Arc<dyn Reply> + Send>,
 }
 
@@ -374,6 +377,19 @@ impl Streams {
                         // answer at once is sent here; anything else they answer later through the reply, which takes this
                         // lock again, so they never send from inside it.
                         if let Some(hook) = &self.acts {
+                            // A read while no page is attached is the core's to answer (item 222), rather than wait in the
+                            // reload queue past the phone's deadline. With a page attached the page answers it, as before.
+                            if self.page.is_none() {
+                                if let Some(reads) = hook.reads.as_ref().filter(|r| r.ready()) {
+                                    if let Some(request) = crate::remote_reads::claim(&message) {
+                                        let reply = (hook.reply)(stream, id);
+                                        if let Some(answer) = reads.take(&proved, &request, reply) {
+                                            let _ = self.page_message(stream, id, &answer, road, sessions);
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
                             if let Some(request) = crate::remote_sim_acts::claim(&message) {
                                 let reply = (hook.reply)(stream, id);
                                 if let Some(answer) = hook.acts.take(&proved, stream, id, &request, reply) {

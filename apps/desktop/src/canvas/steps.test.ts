@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { JobStage, TraceStep } from "../runtime/mission";
-import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, jobEnded, liveStep, PLANNED_STEPS_MAX, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
+import { canvasSteps, canvasTag, foldSteps, FOLD_OVER, jobEnded, liveStep, PLANNED_STEPS_MAX, PLANNED_STEP_CHARS_MAX, replaySteps, SLOW_MS, stepSaid, type CanvasStep } from "./steps";
 
 const step = (found: string, more: Partial<TraceStep> = {}): TraceStep => ({ tool: "tool", found, ms: 1_000, costSatang: null, tokens: null, result: null, ...more });
 
@@ -120,7 +120,7 @@ describe("a long job", () => {
 });
 
 describe("planned upcoming steps and replay steps (item 325b)", () => {
-  it("appends non-empty plannedSteps as hollow planned rows while going, caps at PLANNED_STEPS_MAX, and strikes them when cancelled", () => {
+  it("appends non-empty plannedSteps as hollow planned rows while going, caps at PLANNED_STEPS_MAX, and omits them once ended", () => {
     const working = canvasSteps({
       stage: "working",
       trace: [step("read"), step("drafting", { result: "running" })],
@@ -143,13 +143,15 @@ describe("planned upcoming steps and replay steps (item 325b)", () => {
       plannedSteps: Array.from({ length: PLANNED_STEPS_MAX + 1 }, (_, i) => `later ${i}`),
     });
     expect(capped).toHaveLength(PLANNED_STEPS_MAX);
-    // Cancelled jobs strike remaining planned steps; finished jobs omit them.
+    // Planned steps never outlive the job's end: a stopped job draws none either (item 325c).
     expect(
       canvasSteps({ stage: "cancelled", trace: [step("read")], plannedSteps: ["Send summary"] }).map((s) => [s.words, s.state]),
-    ).toEqual([
-      ["read", "done"],
-      ["Send summary", "stopped"],
-    ]);
+    ).toEqual([["read", "done"]]);
+    // A step's text is cut at PLANNED_STEP_CHARS_MAX; one at the limit is kept whole.
+    const exact = "a".repeat(PLANNED_STEP_CHARS_MAX);
+    const long = canvasSteps({ stage: "working", trace: [], plannedSteps: [exact, exact + "b"] });
+    expect(long[0].words).toBe(exact);
+    expect(long[1].words).toBe("a".repeat(PLANNED_STEP_CHARS_MAX - 1) + "…");
     expect(canvasSteps({ stage: "checked", trace: [step("read")], plannedSteps: ["Send summary"] })).toHaveLength(1);
     // A proposed job with upcoming plannedSteps places the explicit approval wait row at trace.length followed by planned rows.
     const proposed = canvasSteps({

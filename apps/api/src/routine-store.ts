@@ -51,6 +51,15 @@ const MAX_BODY_BYTES = 64 * 1024;
 export const MAX_ROUTINES = 50;
 /// Runs kept per routine. The list shows the newest; the audit log keeps every run's outcome for longer.
 const RUNS_KEPT = 30;
+/// Press records kept per routine, the newest by instant. A retry arrives within seconds or minutes of its press, so 200 is
+/// far beyond any real retry, and it keeps the records bounded. A press older than that is refused `already_pressed` when
+/// its run is no longer in the list, never started again.
+const PRESSES_KEPT = 200;
+/// How long a run may stay `running` and still hold the owner's next press. A job ends within one Worker request, so a run
+/// still `running` after this long lost its finish write (the shop's object could not be reached after the job ended): its
+/// outcome is unknown, not "still working", and refusing every later press for ever would be saying more than is known.
+/// The run itself is left as it is, `running`, because nothing here knows how it ended.
+export const RUN_HOLDS_PRESS_MS = 30 * 60 * 1000;
 const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
 /// The name each member goes by, as the removal approval names the member the owner was asked about.
 const MEMBER_NAMES: Readonly<Record<WorkerMember, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
@@ -188,6 +197,11 @@ const keys = {
   state: (tenant: string) => `routines:${enc(tenant)}`,
   allRuns: (tenant: string) => `routine-run:${enc(tenant)}:`,
   runs: (tenant: string, routineId: string) => `routine-run:${enc(tenant)}:${routineId}:`,
+  /// The record of an owner's press, kept apart from the routine's 30 kept runs so a retried press still finds its run after
+  /// 30 newer runs have pushed that run out of the list.
+  presses: (tenant: string, routineId: string) => `routine-press:${enc(tenant)}:${routineId}:`,
+  press: (tenant: string, routineId: string, press: string) => `routine-press:${enc(tenant)}:${routineId}:${press}`,
+  allPresses: (tenant: string) => `routine-press:${enc(tenant)}:`,
   face: (tenant: string, member: WorkerMember) => `team-face:${enc(tenant)}:${member}`,
   allFaces: (tenant: string) => `team-face:${enc(tenant)}:`,
   /// Whole seconds, base 36 and fixed width, so a routine's runs list in the order of their instants.
@@ -416,6 +430,14 @@ function pruneRuns(kv: SyncKvStorage, tenant: string, routineId: string): void {
   for (const key of all.slice(0, Math.max(0, all.length - RUNS_KEPT))) kv.delete(key);
 }
 
+/// Deletes a routine's press records beyond the newest `PRESSES_KEPT` by instant.
+function prunePresses(kv: SyncKvStorage, tenant: string, routineId: string): void {
+  const all = [...kv.list<{ instant: number }>({ prefix: keys.presses(tenant, routineId) })];
+  if (all.length <= PRESSES_KEPT) return;
+  all.sort((a, b) => a[1].instant - b[1].instant);
+  for (const [key] of all.slice(0, all.length - PRESSES_KEPT)) kv.delete(key);
+}
+
 /// The routine and its runs go, with the audit entry, inside the caller's transaction. Its clock goes after, from the
 /// Worker (routine-setup.ts, the module note).
 function deleteRoutine(kv: SyncKvStorage, tenant: string, routineId: string, actor: AuditActor | undefined): Answer {
@@ -424,6 +446,7 @@ function deleteRoutine(kv: SyncKvStorage, tenant: string, routineId: string, act
   state.routines = state.routines.filter((routine) => routine.id !== routineId);
   kv.put(keys.state(tenant), state);
   for (const [key] of [...kv.list({ prefix: keys.runs(tenant, routineId) })]) kv.delete(key);
+  for (const [key] of [...kv.list({ prefix: keys.presses(tenant, routineId) })]) kv.delete(key);
   audit(kv, tenant, actor, { action: "routine.removed", subject: { routineId }, outcome: "ok" });
   return ok({ removed: routineId });
 }
@@ -793,10 +816,20 @@ const WRITES: Readonly<Record<string, Write>> = {
       const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run);
       const same = runs.find((run) => run.press === press);
       if (same) return ok({ outcome: "recorded", run: same } satisfies ClaimAnswer);
-      if (runs[0]?.status === "running") return refuse(409, "running");
+      // A press whose run has left the 30 kept is still the same press: answering it with a new run would start the job twice.
+      if (kv.get(keys.press(tenant, routineId, press)) !== undefined) return refuse(409, "already_pressed");
+      // Any kept run still running holds the press, not only the newest: a clock claim that was skipped while the switch was
+      // off can sit newer than a manual run that is still working, and would hide it.
+      // A run that has been running longer than RUN_HOLDS_PRESS_MS lost its finish write and holds nothing.
+      if (runs.some((run) => run.status === "running" && nowMs - Date.parse(run.at) < RUN_HOLDS_PRESS_MS)) {
+        return refuse(409, "running");
+      }
     }
     const key = keys.run(tenant, routineId, instant);
     const existing = kv.get<RoutineRun>(key);
+    // A press that finds another run at this very second (a clock's) started nothing: answering that run would report
+    // success for a press that has no run, so it is refused and the person presses again.
+    if (existing && press !== undefined && existing.press !== press) return refuse(409, "try_again");
     if (existing) return ok({ outcome: "recorded", run: existing } satisfies ClaimAnswer);
     // Why the run will not start, in the order a person would ask: was it on, was everyone on, is its member on the
     // team and not paused alone (`heldFor`), has an operator counted in a shop its owner made (shop-waits.ts), did it
@@ -813,6 +846,10 @@ const WRITES: Readonly<Record<string, Write>> = {
       .map(([, earlier]) => earlier).find((earlier) => earlier.status === "done" && Date.parse(earlier.instant) < instant);
     kv.put(key, run);
     pruneRuns(kv, tenant, routineId);
+    if (press !== undefined) {
+      kv.put(keys.press(tenant, routineId, press), { instant });
+      prunePresses(kv, tenant, routineId);
+    }
     if (status === "running") {
       return ok({ outcome: "claimed", run, routine, since: previous?.instant ?? null } satisfies ClaimAnswer);
     }
@@ -901,6 +938,7 @@ function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null,
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
     ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys(),
+    ...(await storage.list({ prefix: keys.allPresses(tenant) })).keys(),
     ...(await storage.list({ prefix: `routine-removal:${enc(tenant)}:` })).keys(),
     ...(await storage.list({ prefix: `member-removal:${enc(tenant)}:` })).keys()];
   for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
