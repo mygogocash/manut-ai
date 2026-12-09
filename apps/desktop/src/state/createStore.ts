@@ -955,7 +955,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const { roster } = state.ui;
     if (!bots.length || (roster !== null && selectSidebarBots(state).length > 0)) return;
     const seed = seedRoster(bots, resumeBot, state.ui.pinned, roster === null ? (opts.hiddenBots?.() ?? []) : [], opts.firstRoster === "all");
+    // Choosing the roster replaces `state.ui`, which is not the person going anywhere: a press on Manut that was waiting on this very
+    // page keeps waiting, on the page as the roster left it. Only a navigation makes the press stale.
+    const waiting = manutWait !== null && manutWait.ui === state.ui;
     setRoster([...(roster ?? []), ...seed.filter((n) => !roster?.includes(n))]);
+    if (waiting && manutWait) manutWait = { ...manutWait, ui: state.ui };
   };
 
   const selectBot = async (bot: string, behind = false, remember = true) => {
@@ -991,8 +995,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
 
   const reloadBots = async () => {
+    const at = shopMoves;
     try {
-      const at = shopMoves;
       const before = new Set(state.bots.map((b) => b.name));
       const r = await bridge.request("bots.list", {});
       // Drop a slow bots.list from an earlier workspace so it never overwrites the newly viewed workspace's roster.
@@ -1010,6 +1014,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         selectUnlisted(state).filter((b) => !before.has(b.name) && !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
       );
     } catch (e) {
+      // A failure of a read made in the workspace left behind says nothing about the one shown now: its press and its read state stay.
+      if (shopMoves !== at) return;
       listFailed(e);
     }
   };
@@ -1383,7 +1389,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // Home is where the app starts: on a first run, after a restart that left Home open, and when the member saved
         // before the restart is gone. The first member is still chosen above, so its chat, lists and drafts load behind
         // Home. A chat or a terminal session the person left open comes back instead (resume.ts).
-        if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" }, false);
+        // A press that waited and found no lead goes to Home, even from a page the person had opened before it (the press was the last thing
+        // they did there, and `lead` null is "no team", not "go nowhere").
+        if (pressed && !lead) dispatch({ type: "ui.page", page: "home" }, false);
+        else if (!moved && state.ui.view === "chat" && (!back?.bot || back.view === "home")) dispatch({ type: "ui.page", page: "home" }, false);
         await loading;
         // Load the other listed chats too, so the sidebar can show previews and unread counts. A profile outside
         // the list is not opened as a chat (that would make its Bot Chat, and list it): it is only asked for the
