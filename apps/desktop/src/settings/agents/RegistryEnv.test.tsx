@@ -259,6 +259,49 @@ describe("a registry entry that names variables", () => {
     expect(q(`acpreg-env-state-${NAME}`)?.textContent).toBe("No value kept");
   });
 
+  it("reads the names again when the latest write failed first and an older one answers last (#909)", async () => {
+    await render();
+    await answer(h.reads[0], [NAME]);
+    await click("acpreg-keys-auggie");
+    await click(`acpreg-env-remove-${NAME}`);
+    await act(async () => {
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await click("acpreg-keys-auggie");
+    await type("made-up-value");
+    await click(`acpreg-env-save-${NAME}`);
+    // the latest fails while the older removal is still out: nothing is known yet, so nothing is read
+    await fail(h.saves[0].p, "keychain");
+    expect(h.reads).toHaveLength(1);
+    await answer(h.removes[0].p, undefined);
+    // the removal answered last: the keychain's names are read again, and the row shows what it says
+    expect(h.reads).toHaveLength(2);
+    await answer(h.reads[1], []);
+    expect(q(`acpreg-env-state-${NAME}`)?.textContent).toBe("No value kept");
+  });
+
+  it("keeps the open card and its draft when the quiet reread fails (#909)", async () => {
+    await render();
+    await answer(h.reads[0], [NAME]);
+    await click("acpreg-keys-auggie");
+    await click(`acpreg-env-remove-${NAME}`);
+    await act(async () => {
+      input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    await click("acpreg-keys-auggie");
+    await type("made-up-value");
+    await click(`acpreg-env-save-${NAME}`);
+    await answer(h.removes[0].p, undefined);
+    await fail(h.saves[0].p, "keychain");
+    expect(h.reads).toHaveLength(2);
+    await fail(h.reads[1], "keychain");
+    // the read failed: the row says so and offers a retry, no Add…, and the card is still there with what was typed
+    expect(q("acpreg-env-unread-auggie")).not.toBeNull();
+    expect(q("acpreg-add-auggie")).toBeNull();
+    expect(q("acpreg-env-auggie")).not.toBeNull();
+    expect(input().value).toBe("made-up-value");
+  });
+
   it("an agent added by hand that runs the entry's program gets no Variables…, and says how to link it (#875)", async () => {
     await render({ ...auggie, state: "yours", note: "Auggie CLI", hand: true, env: [] });
     expect(h.reads).toHaveLength(0);

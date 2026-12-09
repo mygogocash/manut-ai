@@ -189,6 +189,8 @@ describe("the model button", () => {
     // the level by GoSpark's title for it (item 132), as the effort card names it
     expect(html).toMatch(/data-testid="reasoning-label"[^>]*>High</);
     expect(html).toContain("bx-pick");
+    // its wrapper is the one box.css anchors the fit menu to; the older picker's `bx-w` wrapper is not marked, so it stays put
+    expect(html).toContain('class="bx-w bx-fit"');
     // no effort shown when the agent offers none
     expect(renderToString(createElement(ModelMenu, { label: "Claude Code", mark: { model: "", provider: "claude" }, live: false, options: [], isOn: () => false, onPick: async () => {}, canPick: false, efforts: [], effort: "", onEffort: vi.fn(), empty: "", foot: "" }))).not.toContain("reasoning-label");
   });

@@ -518,7 +518,11 @@ pub fn offer(e: &Entry, pin: &Pin, target: &str, os: Os, rows: &[Row], mine: &[C
         o.note = r.2.to_string();
         return o;
     }
-    if let Some(c) = mine.iter().find(|c| progs.contains(&custom_agents::program_base(&c.program))) {
+    // Every record that runs this entry's program is a candidate, and one linked to this entry (it was added from it) wins over a
+    // hand-added one that comes first in the file: only the linked one is ever given the kept values, so it decides the card.
+    let runs_it = |c: &&CustomAgent| progs.contains(&custom_agents::program_base(&c.program));
+    let found = mine.iter().filter(runs_it).find(|c| c.registry == e.id).or_else(|| mine.iter().find(runs_it));
+    if let Some(c) = found {
         o.state = State::Yours;
         o.note = c.label.clone();
         // the card stays reachable for the person's own one added from this entry, to replace or remove what is kept for
@@ -1062,7 +1066,12 @@ mod tests {
         let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[hand]);
         let o = state_of(&row, "auggie");
         assert_eq!((o.state, o.hand, o.env.len()), (State::Yours, true, 0));
-        let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[linked]);
+        let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[linked.clone()]);
+        let o = state_of(&row, "auggie");
+        assert_eq!((o.state, o.hand, o.env.len()), (State::Yours, false, 1));
+        // a hand-added record that comes first in the file does not hide the card of the linked one that follows it
+        let hand_first = CustomAgent { id: "auggie-by-hand".into(), registry: String::new(), ..linked.clone() };
+        let row = list_for(REGISTRY, &pin, MAC, Os::Unix, &rows(), &[hand_first, linked.clone()]);
         let o = state_of(&row, "auggie");
         assert_eq!((o.state, o.hand, o.env.len()), (State::Yours, false, 1));
         // an entry that names no variables is the person's own however it was added: nothing to link
