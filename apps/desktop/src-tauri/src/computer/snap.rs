@@ -26,6 +26,7 @@
 //!   window comes only when the person turned it on and Screen capture is already allowed.
 
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
@@ -33,8 +34,11 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
 
+#[cfg(any(target_os = "macos", test))]
 use super::room::{self, clean, hide_links, own_window, role_words, App, Desk, Node, Room, MAX_DEPTH, MAX_NODES};
+#[cfg(any(target_os = "macos", test))]
 use crate::mask::mask_mark;
+#[cfg(any(target_os = "macos", test))]
 use crate::tasks::mask_secrets;
 
 /// The key Settings suggests, which the person can take or change. It is only shown until they turn the snapshot on.
@@ -42,10 +46,14 @@ use crate::tasks::mask_secrets;
 pub const SUGGESTED: &str = "Control+Option+Command+M";
 
 /// The most characters of a window's lines a snapshot takes, a value's own cap, and a name's.
+#[cfg(any(target_os = "macos", test))]
 pub const TEXT_MAX: usize = 8_000;
+#[cfg(any(target_os = "macos", test))]
 pub const VALUE_MAX: usize = 2_000;
+#[cfg(any(target_os = "macos", test))]
 pub const NAME_MAX: usize = 200;
 /// The deepest a line is indented: a deeper element is still read, at this indent.
+#[cfg(any(target_os = "macos", test))]
 const INDENT_MAX: usize = 12;
 
 /// The shortcuts macOS answers itself, or every app's own menus hold, that two modifiers and a letter or digit would
@@ -336,6 +344,7 @@ pub struct Snap {
     here: bool,
     inner: Mutex<Inner>,
     /// A snapshot is being read: a second press meanwhile does nothing.
+    #[cfg(any(target_os = "macos", test))]
     busy: AtomicBool,
     /// Where what a press took is handed over: the channel main's page gave `snapshot_listen`. Never an app event (item 163p): an event
     /// reaches every window whose page listens for its name, and the second window may listen, while a snapshot holds the words of whatever
@@ -362,12 +371,21 @@ impl Snap {
     /// holds.
     pub fn start(home: Option<PathBuf>, hot: Box<dyn Hotkeys>, here: bool) -> Snap {
         let setting = home.as_deref().map(load).unwrap_or_default();
-        let snap = Snap { home, hot, here, inner: Mutex::new(Inner { setting: Setting::default(), status: Status::Off, why: None, registered: None }), busy: AtomicBool::new(false), page: Mutex::new(Handover::default()) };
+        let snap = Snap {
+            home,
+            hot,
+            here,
+            inner: Mutex::new(Inner { setting: Setting::default(), status: Status::Off, why: None, registered: None }),
+            #[cfg(any(target_os = "macos", test))]
+            busy: AtomicBool::new(false),
+            page: Mutex::new(Handover::default()),
+        };
         snap.apply(setting);
         snap
     }
 
     /// What the person chose.
+    #[cfg(any(target_os = "macos", test))]
     pub fn setting(&self) -> Setting {
         self.inner.lock().unwrap().setting.clone()
     }
@@ -432,11 +450,13 @@ impl Snap {
     }
 
     /// Starts reading a snapshot, unless one is being read: true when this press may go on.
+    #[cfg(any(target_os = "macos", test))]
     pub fn begin(&self) -> bool {
         !self.busy.swap(true, Ordering::SeqCst)
     }
 
     /// The snapshot was read and handed to the page.
+    #[cfg(any(target_os = "macos", test))]
     pub fn end(&self) {
         self.busy.store(false, Ordering::SeqCst);
     }
@@ -468,10 +488,12 @@ impl Snap {
 
     /// Hands what a press took to the page that listens: true when it was handed over. With no page listening, or one whose channel
     /// cannot be sent on (its page is gone), it is kept for the next page that listens, the newest press only (item 163n), and false.
+    #[cfg(any(target_os = "macos", test))]
     pub fn hand_over(&self, taken: Taken) -> bool {
         self.hand_over_at(taken, std::time::Instant::now())
     }
 
+    #[cfg(any(target_os = "macos", test))]
     fn hand_over_at(&self, taken: Taken, now: std::time::Instant) -> bool {
         let Ok(mut held) = self.page.lock() else { return false };
         if let Some(channel) = held.channel.as_ref() {
@@ -486,6 +508,7 @@ impl Snap {
 }
 
 /// What a press of the key took, for the page.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Taken {
@@ -502,7 +525,12 @@ pub enum Taken {
     Nothing { why: &'static str },
 }
 
+#[cfg(not(any(target_os = "macos", test)))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub enum Taken {}
+
 /// A window as a snapshot took it.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
@@ -530,6 +558,7 @@ pub struct Snapshot {
 }
 
 /// What was hidden from a snapshot, counted.
+#[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct Hidden {
     masked: usize,
@@ -538,6 +567,7 @@ struct Hidden {
 
 /// `t` made safe to put in a draft: line ends as `\n`, no control character but a line break or a tab, no invisible
 /// format character, a link that answers an ask without its token, and token-like text masked, each counted.
+#[cfg(any(target_os = "macos", test))]
 fn safe(t: &str, h: &mut Hidden) -> String {
     let t = t.replace("\r\n", "\n").replace('\r', "\n");
     let t: String = clean(&t).chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
@@ -550,12 +580,14 @@ fn safe(t: &str, h: &mut Hidden) -> String {
 }
 
 /// `t` on one line, cut to `n` characters with a mark.
+#[cfg(any(target_os = "macos", test))]
 fn one_line(t: &str, n: usize) -> String {
     let one = t.split_whitespace().collect::<Vec<_>>().join(" ");
     if one.chars().count() <= n { one } else { format!("{}…", one.chars().take(n - 1).collect::<String>()) }
 }
 
 /// `t` cut to `n` characters with a mark, its lines kept, each without trailing blanks, and no empty line.
+#[cfg(any(target_os = "macos", test))]
 fn lines_cut(t: &str, n: usize) -> Vec<String> {
     let cut: String = if t.chars().count() <= n { t.to_string() } else { format!("{}…", t.chars().take(n - 1).collect::<String>()) };
     cut.lines().map(str::trim_end).filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
@@ -563,6 +595,7 @@ fn lines_cut(t: &str, n: usize) -> Vec<String> {
 
 /// The lines of `nodes` (a window's tree, the window itself first), masked and cut, with what was hidden and whether the
 /// cap cut them.
+#[cfg(any(target_os = "macos", test))]
 fn lines(nodes: &[Node], h: &mut Hidden) -> (String, usize, usize, bool) {
     let mut out: Vec<String> = Vec::new();
     let (mut size, mut elements, mut secure) = (0usize, 0usize, 0usize);
@@ -617,6 +650,7 @@ fn lines(nodes: &[Node], h: &mut Hidden) -> (String, usize, usize, bool) {
 /// The app that has the keyboard, and its frontmost window, read as a look reads it and made safe for a draft; or why
 /// nothing was read. `picture`: the person asked for a picture of the window too. Nothing here changes anything on the
 /// Mac or asks it for a permission.
+#[cfg(any(target_os = "macos", test))]
 pub fn take(desk: &dyn Desk, picture: bool) -> Taken {
     if !desk.accessibility() {
         return Taken::Needs { what: "accessibility" };

@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { approvalIndexRoute, forgetIndexed, readyOnFirstTask, stepBackfill, wipeApprovalIndex } from "./approval-index";
 import { artifactTenantRoute, wipeArtifactsTenant } from "./artifact-store";
+import { madeTenantRoute, wipeMadeTenant } from "./made-store";
 import { actorOr, auditPut, auditTenantRoute, wipeAuditTenant } from "./audit-log";
 import { readJsonBody } from "./body";
 import { chatTenantRoute, wipeChatTenant } from "./chat-store";
@@ -331,6 +332,10 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/artifacts" || url.pathname.startsWith("/artifacts/")) {
       return artifactTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
     }
+    // What the team made and the app keeps: a member's pages and sheets, and their removal asks (made-store.ts, item 237q2).
+    if (url.pathname === "/made" || url.pathname.startsWith("/made/")) {
+      return madeTenantRoute(this.ctx.storage, request, url);
+    }
     // The shop's chat links: read-only copies of its conversations, which anyone with the link can read for seven days, and
     // the public read's lookup (chat-link-store.ts). A link names this object by its own id, as an artifact link does.
     if (url.pathname === "/chat-links" || url.pathname.startsWith("/chat-links/")) {
@@ -623,6 +628,7 @@ export class TenantObject extends DurableObject {
     await wipeMemoryTenant(this.ctx.storage, body.tenant);
     await wipePeopleTenant(this.ctx.storage, body.tenant);
     await wipeArtifactsTenant(this.ctx.storage, body.tenant);
+    await wipeMadeTenant(this.ctx.storage, body.tenant);
     await wipeChatTenant(this.ctx.storage, body.tenant);
     await wipeChatLinksTenant(this.ctx.storage, body.tenant);
     // The audit wipe runs after the chat and link wipes: a link create that was still waiting on its digest and commits before

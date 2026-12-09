@@ -70,6 +70,7 @@ impl Held {
 
 /// What the page is told the helper holds: its terminals only. A lane (item 153h) is an agent the chat takes up again through its
 /// own adapter, never a terminal to Open or Stop from What keeps running (`Client::attach_page` refuses one as well).
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn held_for_page(
     records: &[SessionRecord],
     local: &std::collections::HashMap<String, u32>,

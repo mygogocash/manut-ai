@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dayOffset, formatClock, formatDate, formatDayMonth, formatMoney, formatSignedMoney, formatTime, parseMoney, plainBaht, splitVat, whenText, type WhenWords } from "../src/index";
+import { dayOffset, formatClock, formatDate, formatDayMonth, formatMoney, formatSignedMoney, formatTime, MAX_SPLIT_SATANG, parseMoney, plainBaht, splitVat, whenText, type WhenWords } from "../src/index";
 
 describe("formatMoney", () => {
   it.each([
@@ -81,6 +81,13 @@ describe("splitVat", () => {
     expect(() => splitVat(-100)).toThrow(RangeError);
     expect(() => splitVat(10.5)).toThrow(RangeError);
     expect(() => splitVat(Number.MAX_SAFE_INTEGER)).toThrow(RangeError);
+  });
+
+  it("takes every total up to MAX_SPLIT_SATANG and refuses the next one", () => {
+    expect(MAX_SPLIT_SATANG).toBe(45035996273704);
+    const { beforeVat, vat } = splitVat(MAX_SPLIT_SATANG);
+    expect(beforeVat + vat).toBe(MAX_SPLIT_SATANG);
+    expect(() => splitVat(MAX_SPLIT_SATANG + 1)).toThrow(RangeError);
   });
 });
 

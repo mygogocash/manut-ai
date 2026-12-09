@@ -41,8 +41,11 @@ export type ReceiptStrings = {
   signIn: string;
   /// The line of a live receipt for what a receipt is made for so far: the workspace's own subscription to Manut AI.
   subscriptionLine: string;
-  /// Who was paid, and the payment's own reference, each a whole string so a language can order its words.
-  fromLine: (business: string) => string;
+  /// Who the receipt is made out to, and the payment's own reference, each a whole string so a language can order its words.
+  /// `business` is the workspace that paid Manut AI (the API's `business`), never the payee: a subscription is always paid
+  /// to Manut AI, which the subscription line already names, so the workspace is written as the one billed (CodeRabbit on
+  /// #867, where "From" read as if the workspace had been paid).
+  billedToLine: (business: string) => string;
   referenceLine: (reference: string) => string;
   /// What a receipt that cannot be opened says, the same for every reason (it does not exist, it is not this person's, the
   /// link is wrong), so the page never confirms that one exists.
@@ -75,7 +78,7 @@ const en: ReceiptStrings = {
   signInBody: "Receipts are not public.",
   signIn: "Sign in",
   subscriptionLine: "Manut AI subscription",
-  fromLine: (business) => `From ${business}`,
+  billedToLine: (business) => `Billed to ${business}`,
   referenceLine: (reference) => `Payment reference: ${reference}`,
   notFoundTitle: "This receipt can't be opened",
   notFoundBody: "It may not exist, or it may belong to a workspace you do not own. Sign in as that workspace's owner to see it.",

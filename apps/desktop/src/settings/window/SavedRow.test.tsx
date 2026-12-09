@@ -10,7 +10,7 @@ import { Row } from "../DevRow";
 import { Modes, Toggle } from "./controls";
 import { SavedRow } from "./SavedRow";
 import { useRowSave } from "./rowSave";
-import { NO_CHANGE, SAVED_MS } from "./save";
+import { doneOrFail, NO_CHANGE, SAVED_MS } from "./save";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -113,6 +113,19 @@ describe("a row that saves, with the controls inside it", () => {
     show(<Local run={() => Promise.reject(new Error(""))} />);
     await click("toggle");
     expect(why()?.textContent).toBe("Couldn’t save. Try again.");
+  });
+
+  it("says Couldn't save, not Saved, when the writer answers false (a language whose dictionary could not be read)", async () => {
+    show(<Local run={() => doneOrFail(Promise.resolve(false))} />);
+    await click("toggle");
+    expect(mark()?.dataset.phase).not.toBe("saved");
+    expect(why()?.textContent).toMatch(/^Couldn’t save/);
+  });
+
+  it("says Saved when the writer answers true", async () => {
+    show(<Local run={() => doneOrFail(Promise.resolve(true))} />);
+    await click("toggle");
+    expect(mark()?.dataset.phase).toBe("saved");
   });
 
   it("puts the old value back when a control that keeps its own value undoes its change on a refusal", async () => {

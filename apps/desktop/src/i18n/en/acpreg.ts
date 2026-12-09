@@ -8,6 +8,7 @@ export const acpreg = {
   "acpreg.addOf": "Add {name}…",
   "acpreg.there": "In Providers as {name}",
   "acpreg.yours": "Added as {name}",
+  "acpreg.yoursByHand": "Added by hand as {name}, so it gets no values kept here. To give it values, remove it from your agents and add it from this list.",
   "acpreg.quarantine": "Set aside by the registry's own checks: {why}",
   "acpreg.platform": "Not for this computer",
   "acpreg.env": "Needs {names}, which Manut AI never sets for an agent",

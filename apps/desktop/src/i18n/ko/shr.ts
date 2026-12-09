@@ -47,7 +47,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.stopAsk": "“{title}” 공유를 중지할까요? 페이지가 삭제되고 링크는 바로 멈춰요. 되돌릴 수 없어요.",
   "shr.keep": "유지",
   "shr.err.create": "링크를 만들지 못했어요.",
-  "shr.err.unconfirmed": "링크가 만들어졌는지 Manut AI가 확인하지 못했어요. 설정 › 공유에서 열린 링크를 확인하고, 필요 없으면 중지하세요.",
+  "shr.err.unconfirmed": "링크가 만들어졌는지 Manut AI가 확인하지 못했어요. 설정 › 공유에서 열린 링크를 확인하고, 필요 없으면 중지하세요. 채팅 링크는 설정 › 결과물에서 채팅 공유가 켜져 있을 때만 목록에 표시돼요.",
   "shr.err.list": "공유 중인 것을 읽지 못했어요.",
   "shr.err.stop": "공유를 중지하지 못했어요. 다시 시도하세요.",
   "shr.err.unavailable": "Manut AI에 연결하지 못해 채팅 링크를 읽지 못했어요.",

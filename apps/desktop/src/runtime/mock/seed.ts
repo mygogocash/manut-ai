@@ -255,19 +255,38 @@ export const JOB_SEED: readonly JobSeed[] = [
         title: "Yesterday's invoice summary",
         body: { format: "markdown", text: "# Yesterday's invoices\n\n6 invoices, ฿84,200 in all. Two are for the Riverside project.\n\nNothing is overdue." },
       },
+    ],
+  },
+  // Item 237q3: Ton's price list, as Connected's `price_sheet` job makes one (apps/api/src/workers.ts): a sheet kept privately in
+  // Artifacts, with the job's short draft naming it, so the Artifacts page shows on Practice what a member's job makes there.
+  {
+    id: "price-list",
+    title: "A price list",
+    goal: "Make a price list of the design packages, kept privately in Artifacts.",
+    again: null,
+    bot: "ton",
+    steps: [
+      ["working", 22 * HOUR + 2 * MIN],
+      ["drafted", 22 * HOUR],
+    ],
+    summary: "Ton made a price list of the design packages from the prices you confirmed. It is kept privately in Artifacts; nothing was published or sent.",
+    recipients: [],
+    costSatang: 22,
+    tookSeconds: 14,
+    trace: [step("write_price_list", `${CAREFUL}, 402 tokens`, 13_000, { costSatang: 22, tokens: 402 })],
+    draft: "The price list \"design packages\" is kept privately in Artifacts. Nothing was published or sent.",
+    made: [
       {
         kind: "sheet",
-        title: "Yesterday's invoices",
+        title: "Design packages",
         body: {
           format: "rows",
           rows: [
-            ["Invoice", "Client", "Amount (฿)"],
-            ["INV-0412", "Ann", "18,500"],
-            ["INV-0413", "Bee", "9,200"],
-            ["INV-0414", "Chai", "21,000"],
-            ["INV-0415", "Dao", "12,000"],
-            ["INV-0416", "Riverside", "15,500"],
-            ["INV-0417", "Riverside", "8,000"],
+            ["Package", "What it has", "Price (฿)"],
+            ["Logo", "3 ideas, 2 rounds of changes", "18,500"],
+            ["Brand kit", "Logo, colours, type and a one-page guide", "42,000"],
+            ["Social pack", "12 post templates", "9,200"],
+            ["Website page", "One page, written and laid out", "21,000"],
           ],
         },
       },

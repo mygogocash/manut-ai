@@ -1,12 +1,12 @@
 // A lane as one row of one line in the list (item 353): the row's parts for a lane with and without counts, checks, main moved and
 // the need for the person, the menu's entries for each state, and the row's size. Drawn with react-dom/server from props; the menu's
 // own handlers and the keyboard are walked in a browser (e2e/lane-rows.spec.ts).
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { emptyLane } from "./lane";
 import { laneRowOf, type LaneRow, type LaneRowInput } from "./Lanes";
-import { LANE_ROW_PX, LaneRowView, laneMenuEntries, rowParts } from "./LaneRowLine";
+import { LANE_ROW_PX, LaneRowView, laneMenuEntries, mergeOnlyLead, rowParts } from "./LaneRowLine";
 
 const input = (over: Partial<LaneRowInput> = {}): LaneRowInput => ({
   rec: { id: "s1", agent: "claude", cwd: "/x", status: "running", promptTitle: "PromptPay QR at checkout", lane: { name: "kit/promptpay-qr", base: "main" } },
@@ -108,5 +108,21 @@ describe("the row's menu entries", () => {
   it("offer no Remove while the agent works or waits, and nothing at all for a lane with no folder of its own", () => {
     expect(laneMenuEntries({ ...all, removable: false })).toEqual(["merge-main", "review-start", "review-merge"]);
     expect(laneMenuEntries({ moved: false, offer: false, mergeable: false, removable: false })).toEqual([]);
+  });
+
+  // A lane whose folder Kit switched to another branch has no review or Remove on its row, but main can still have moved under its
+  // own branch, and its card offered Let Kit merge for that (CodeRabbit on #829).
+  it("keep Let Kit merge for a lane whose folder is on another branch now, and never for a helper lane", () => {
+    const moved = { branch: "kit/promptpay-qr", base: "main", files: ["a.ts"] };
+    const switched = row({ live: { branch: "fix/other" } });
+    expect(switched.branch?.kind).toBe("moved");
+    const lead = mergeOnlyLead(switched, "/repo", moved);
+    expect(lead).toBeTypeOf("function");
+    const html = renderToString(createElement(Fragment, null, lead!(() => undefined)));
+    expect(html).toMatch(/role="menuitem"[^>]*data-testid="lane-merge-main"/);
+    expect(html).toContain("Let Kit merge");
+    expect(mergeOnlyLead(switched, "/repo", null)).toBeUndefined();
+    expect(mergeOnlyLead({ ...switched, helper: { lead: "s0", n: 1, leadTitle: "Checkout" } }, "/repo", moved)).toBeUndefined();
+    expect(mergeOnlyLead(switched, undefined, moved)).toBeUndefined();
   });
 });

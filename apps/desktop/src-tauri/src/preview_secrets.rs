@@ -21,6 +21,7 @@
 //! on 1 Dec 2026); the parts here that decide which item and which value are pure and tested on their own.
 
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "macos", test))]
 use zeroize::Zeroizing;
 
 // Only the macOS keychain uses this so far, as for api_link's items.
@@ -32,6 +33,7 @@ const VALUE_MAX: usize = 4096;
 
 /// The keychain account of secret `name` for the project at `project` (a real path): a hash of the folder, so a folder's
 /// name with a `/` in it cannot reach another project's items, and the item says nothing of where the project is.
+#[cfg(any(target_os = "macos", test))]
 pub fn account(project: &Path, name: &str) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
@@ -81,6 +83,7 @@ pub fn project_of(home: &Path, lane_dir: &Path) -> Option<PathBuf> {
 
 /// The preview's secrets with each kept value over its sample: `read` answers a name's kept value, or none. The order and the
 /// names are the page's; a name with no kept value keeps the page's sample.
+#[cfg(any(target_os = "macos", test))]
 pub fn kept_over(secrets: &[(String, String)], read: impl Fn(&str) -> Option<Zeroizing<String>>) -> Vec<(String, String)> {
     secrets.iter().map(|(name, sample)| match read(name) {
         Some(value) if check_value(&value).is_ok() => (name.clone(), value.as_str().to_owned()),

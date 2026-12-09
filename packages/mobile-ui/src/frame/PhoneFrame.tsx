@@ -990,9 +990,11 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
+  // An approval waits while another sheet (removing or sharing a chat) is open: two modals would fight over focus and Tab,
+  // and the later-drawn one would cover the ask. It opens once that sheet closes.
   useEffect(() => {
-    if (!sheetOn && !removeOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, removeOn, candidateId, chatHost, chatId, drawerOpen, top]);
+    if (!sheetOn && !removeOn && !shareOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null && topNow.current === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, removeOn, shareOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or

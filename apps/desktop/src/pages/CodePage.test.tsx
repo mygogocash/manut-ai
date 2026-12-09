@@ -197,7 +197,7 @@ describe("the Code page in the developer's view", () => {
     expect(html).toContain("Going live always asks, at every level.");
   });
 
-  it("is one workspace (item 351): a tab list with one tab chosen, Tasks at its end, and only the chosen tab's body drawn", () => {
+  it("is one workspace (item 351): a tab list with one tab chosen, Tasks at its end, and only the chosen tab's body shown", () => {
     const html = devPage("terminals");
     const tabs = [...html.matchAll(/<button[^>]*role="tab"[^>]*data-testid="dev-tab-([a-z]+)"[^>]*>/g)];
     expect(tabs.map((m) => m[1])).toEqual(["lanes", "terminals", "phones", "plans"]);
@@ -205,9 +205,15 @@ describe("the Code page in the developer's view", () => {
     // one Tab stop for the list: the chosen tab
     expect(tabs.map((m) => /tabindex="0"/.test(m[0]))).toEqual([false, true, false, false]);
     expect(html).toMatch(/role="tabpanel" aria-labelledby="dev-tab-terminals"/);
-    expect(has(html, "side-sessions", "tasks-bar", "kit-panel", "simulators-band", "code-plans")).toEqual([true, true, false, false, false]);
-    expect(has(devPage("phones"), "simulators-band", "side-sessions")).toEqual([true, false]);
-    expect(has(devPage("plans"), "code-plans", "usage-stand-in", "side-sessions")).toEqual([true, true, false]);
+    // The Lanes tab's body stays mounted, hidden, behind every other tab: it owns the project's automatic jobs and the review drafts
+    // under its rows, which must go on and must not be lost while another tab is in front (CodeRabbit on #830). The rest are drawn
+    // only while shown.
+    expect(has(html, "side-sessions", "tasks-bar", "kit-panel", "simulators-band", "code-plans")).toEqual([true, true, true, false, false]);
+    expect(html).toMatch(/<div class="dev-ws-tabbody" data-tab-body="lanes" hidden="">/);
+    expect(html).toMatch(/<div class="dev-ws-tabbody" data-tab-body="terminals">/);
+    expect(devPage("lanes")).not.toMatch(/data-tab-body="lanes" hidden/);
+    expect(has(devPage("phones"), "simulators-band", "side-sessions", "kit-panel")).toEqual([true, false, true]);
+    expect(has(devPage("plans"), "code-plans", "usage-stand-in", "side-sessions", "kit-panel")).toEqual([true, true, false, true]);
     // the page comes back on the tab it was left on, and a damaged choice is the Lanes tab
     forgetWorkspaceSizes();
     expect(has(page("developer"), "code-plans")).toEqual([true]);

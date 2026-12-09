@@ -6,7 +6,7 @@ export const alwoffer: Record<keyof typeof en, string> = {
   "alwoffer.covers": "対象はその時間帯の、プロジェクトの状況を伝える返信だけです。お金、返金、投稿、削除はこれまでどおり先に確認します。",
   "alwoffer.allow": "このルーティンで許可",
   "alwoffer.notNow": "今はしない",
-  "alwoffer.checkFailed": "このご提案を確認できませんでした。何もオンになっていません。もう一度お試しください。",
+  "alwoffer.checkFailed": "このご提案を確認できませんでした。この操作では何もオンにしていません。もう一度お試しください。",
   "alwoffer.declineFailed": "「今はしない」を確認できませんでした。もう一度お試しください。",
-  "alwoffer.gone": "このご提案は終了しました。何もオンになっていません。",
+  "alwoffer.gone": "このご提案は終了しました。この操作では何もオンにしていません。",
 };

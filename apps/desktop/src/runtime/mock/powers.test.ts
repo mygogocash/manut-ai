@@ -188,4 +188,28 @@ describe("an ask waiting when its power is set to Never", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(here.events.filter((e) => e.event === "turn.end").at(-1)).toMatchObject({ outcome: "interrupted" });
   });
+
+  it("keeps an ask withdrawn by a Never in another window withdrawn after Asks first is chosen again, and still brings new asks (CodeRabbit on #852)", async () => {
+    const store = memoryStore();
+    const here = await open(store);
+    const there = await open(store);
+    await here.rt.request("chat.send", { bot: "nam", text: "/approve" });
+    await vi.advanceTimersByTimeAsync(400);
+    const [ask] = asks(here.events);
+    if (ask?.event !== "approval.request") throw new Error("no ask");
+    // the other window sets Never and then Asks first again, before this window's ask is answered
+    await there.rt.request("team.setPower", { member: "nam", power: "reply_customers", answer: "never" });
+    await there.rt.request("team.setPower", { member: "nam", power: "reply_customers", answer: "ask" });
+    await expect(here.rt.request("approval.respond", { bot: "nam", request_id: ask.request_id, choice: "once" })).rejects.toMatchObject({ code: "never" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(here.events.some((e) => e.event === "tool.start")).toBe(false);
+    // Asks first lets a new ask be made, and that one can be approved
+    await here.rt.request("chat.send", { bot: "nam", text: "/approve" });
+    await vi.advanceTimersByTimeAsync(400);
+    const fresh = asks(here.events)[1];
+    if (fresh?.event !== "approval.request") throw new Error("no new ask");
+    await here.rt.request("approval.respond", { bot: "nam", request_id: fresh.request_id, choice: "once" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(here.events.some((e) => e.event === "tool.start")).toBe(true);
+  });
 });

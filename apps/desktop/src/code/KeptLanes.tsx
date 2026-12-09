@@ -251,15 +251,35 @@ export function KeptLanesView(p: KeptLanesProps) {
  *  folder kept after its project's last session closed is never out of sight. Read when the page opens, when a folder was kept
  *  or removed, and when the window is looked at again. */
 export function useLaneProjects(): string[] {
+  return useLaneProjectsRead().projects;
+}
+
+/** The last answer this window had to `laneProjects`, whichever reader asked: a reader that mounts later (the terminal panel's scope,
+ *  workspaceScope.ts) starts from what Kit's panel already read, not from an empty list, so the two never name different projects
+ *  while its own read is out (CodeRabbit on #830). The list is this Mac's, not a workspace's: the shell answers for every lane here.
+ *  Null until the first answer. */
+let laneProjectsSeen: string[] | null = null;
+
+/** For tests: as a window that has read nothing yet. */
+export function forgetLaneProjects(): void {
+  laneProjectsSeen = null;
+}
+
+/** The lane projects with whether they are known: `read` is false until this window has had an answer (or the shell keeps no lanes),
+ *  so a caller that would write under the project it shows can wait for it. */
+export function useLaneProjectsRead(): { projects: string[]; read: boolean } {
   const version = useKeptLanesVersion();
-  const [got, setGot] = useState<string[]>([]);
+  const host = getHost();
+  const [got, setGot] = useState<string[] | null>(() => laneProjectsSeen);
   useEffect(() => {
-    const host = getHost();
     if (!host.laneProjects) return;
     let live = true;
     const read = () =>
       void host.laneProjects!().then(
-        (p) => live && setGot((was) => (was.join("\n") === p.join("\n") ? was : p)),
+        (p) => {
+          laneProjectsSeen = p;
+          if (live) setGot((was) => (was !== null && was.join("\n") === p.join("\n") ? was : p));
+        },
         () => undefined,
       );
     read();
@@ -268,8 +288,10 @@ export function useLaneProjects(): string[] {
       live = false;
       window.removeEventListener("focus", read);
     };
-  }, [version]);
-  return got;
+  }, [version, host]);
+  // another reader's newer answer, taken on the next draw
+  const now = got ?? laneProjectsSeen;
+  return { projects: now ?? [], read: now !== null || !host.laneProjects };
 }
 
 /** The ask the press sends: the numbers the person saw. */

@@ -6,7 +6,7 @@ export const alwoffer: Record<keyof typeof en, string> = {
   "alwoffer.covers": "그 시간 동안 프로젝트가 어디쯤인지 알려 주는 답장만 해당됩니다. 돈, 환불, 게시물, 삭제는 지금처럼 먼저 묻습니다.",
   "alwoffer.allow": "이 루틴에 허용",
   "alwoffer.notNow": "나중에",
-  "alwoffer.checkFailed": "이 제안을 확인하지 못했습니다. 아무것도 켜지지 않았습니다. 다시 시도해 주세요.",
+  "alwoffer.checkFailed": "이 제안을 확인하지 못했습니다. 이 작업으로 켜진 것은 없습니다. 다시 시도해 주세요.",
   "alwoffer.declineFailed": "‘나중에’를 확인하지 못했습니다. 다시 시도해 주세요.",
-  "alwoffer.gone": "이 제안은 닫혔습니다. 아무것도 켜지지 않았습니다.",
+  "alwoffer.gone": "이 제안은 닫혔습니다. 이 작업으로 켜진 것은 없습니다.",
 };

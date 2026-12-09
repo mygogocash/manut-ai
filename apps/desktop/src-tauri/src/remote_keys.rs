@@ -191,6 +191,7 @@ pub fn is_hex64(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
+#[cfg(any(target_os = "macos", test))]
 pub fn valid_host(host: &HostKey) -> bool {
     is_b64url(&host.d, 43, 43) && is_b64url(&host.x, 43, 43) && is_b64url(&host.y, 43, 43)
 }
@@ -213,6 +214,7 @@ pub fn valid_device(device: &Device) -> bool {
 }
 
 /// The whole document, checked: version 1, a valid key if any, at most seven valid phones, no id or passkey twice.
+#[cfg(any(target_os = "macos", test))]
 pub fn valid_doc(doc: &Doc) -> bool {
     doc.v == 1
         && doc.host.as_ref().is_none_or(valid_host)
@@ -553,11 +555,13 @@ pub fn gate() -> MutexGuard<'static, Gate> {
 
 /// The document an item holds, or `None` for an item that is missing or that this build cannot read: a damaged item
 /// is never half read, and the next key the page keeps replaces it.
+#[cfg(any(target_os = "macos", test))]
 pub fn parse(text: &str) -> Option<Doc> {
     serde_json::from_str::<Doc>(text).ok().filter(valid_doc)
 }
 
 /// The document as the item keeps it, in a buffer wiped when dropped.
+#[cfg(any(target_os = "macos", test))]
 pub fn write_text(doc: &Doc) -> Result<Zeroizing<String>, &'static str> {
     if !valid_doc(doc) {
         return Err("invalid");
@@ -566,6 +570,7 @@ pub fn write_text(doc: &Doc) -> Result<Zeroizing<String>, &'static str> {
 }
 
 /// Adds the relay key. Refused when one is held.
+#[cfg(any(target_os = "macos", test))]
 pub fn with_host(mut doc: Doc, host: HostKey) -> Result<Doc, &'static str> {
     if !valid_host(&host) {
         return Err("invalid");
@@ -882,6 +887,7 @@ pub mod relay_key {
 
 /// Passes a keychain read through, and when it failed makes the shell's gate forget every phone first: an item that cannot
 /// be read must not leave the last grant it held in force (item 206). A later read that works teaches the gate again.
+#[cfg(any(target_os = "macos", test))]
 pub fn forget_on_failure<T>(read: Result<T, &'static str>) -> Result<T, &'static str> {
     if read.is_err() {
         crate::remote_gate::learn(None);

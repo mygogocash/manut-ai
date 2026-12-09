@@ -47,7 +47,7 @@ export const shr: Record<keyof typeof en, string> = {
   "shr.stopAsk": "停止分享“{title}”？页面会被删除，链接立即失效。此操作无法撤销。",
   "shr.keep": "保留",
   "shr.err.create": "无法创建链接。",
-  "shr.err.unconfirmed": "Manut AI 无法确认链接是否已创建。请在 设置 › 分享 中查看已打开的链接，如不需要请在那里停止分享。",
+  "shr.err.unconfirmed": "Manut AI 无法确认链接是否已创建。请在 设置 › 分享 中查看已打开的链接，如不需要请在那里停止分享。只有在 设置 › 成果 中开启聊天分享时，列表才会显示聊天链接。",
   "shr.err.list": "无法读取分享的内容。",
   "shr.err.stop": "无法停止分享，请重试。",
   "shr.err.unavailable": "无法连接 Manut AI，未能读取聊天链接。",

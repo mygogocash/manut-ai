@@ -122,7 +122,14 @@ if [ "$pr_draft" = "true" ]; then
   gh pr ready "$pr_number" --repo "$pr_repo" || { echo "could not mark #$pr_number ready for review: nothing merged. Mark it ready on GitHub, or wait for GitHub's GraphQL limit, and run this again"; exit 1; }
   readied=$pr_number
   after=", though #$readied is now marked ready for review"
-  pr_require "$branch" "$head" || { echo "nothing merged$after"; exit 1; }
+  # A pull request whose head is no longer the checked commit means the item's branch moved during gh pr ready: 75, as recheck
+  # returns for the same cause, so the queue keeps the entry for its next pass (CodeRabbit on #727). Any other refusal is 1.
+  if ! pr_require "$branch" "$head"; then
+    rc=1
+    [ -n "$pr_head" ] && [ "$pr_head" != "$head" ] && rc=75
+    echo "nothing merged$after"
+    exit "$rc"
+  fi
   [ "$pr_number" = "$readied" ] || { echo "$branch's open pull request is now #$pr_number, not #$readied: nothing merged$after"; exit 1; }
   recheck "$after" || exit $?
 fi

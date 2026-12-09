@@ -28,6 +28,9 @@ interface PageIndex {
 
 interface Built {
   readonly lang: Lang;
+  /** Which rows with a `when` were shown when it was built (`shownNow`): a switch to a workspace the person owns, or away from
+   *  one, changes it, and the index is built again. */
+  readonly shown: string;
   readonly pages: ReadonlyMap<string, PageIndex>;
 }
 
@@ -44,10 +47,17 @@ function lineOf(page: string, e: Entry): Line {
 
 let built: Built | null = null;
 
-/** The index read in the language shown now: built once for each language, since the words are looked up from keys. */
+/** What each row with a `when` says now, in the index's order: the part of the index that is not the words. */
+function shownNow(): string {
+  return SEARCH_PAGE_IDS.map((id) => SEARCH_PAGES[id]!.rows().map((e) => (e.when ? (e.when() ? "1" : "0") : "")).join("")).join("|");
+}
+
+/** The index read in the language shown now and for the rows shown now: built once for each language and each set of shown
+ *  rows, since the words are looked up from keys and a row such as the owner's workspace is shown only at some workspaces. */
 function index(): Built {
   const l = lang();
-  if (built && built.lang === l) return built;
+  const shown = shownNow();
+  if (built && built.lang === l && built.shown === shown) return built;
   const pages = new Map<string, PageIndex>();
   for (const id of SEARCH_PAGE_IDS) {
     const p = SEARCH_PAGES[id]!;
@@ -56,7 +66,7 @@ function index(): Built {
     for (const line of lines) byId.set(line.id, [...(byId.get(line.id) ?? []), line]);
     pages.set(id, { name: t(p.label), words: [t(p.label), ...(p.words ?? []).map(words)].join(" "), lines, byId });
   }
-  built = { lang: l, pages };
+  built = { lang: l, shown, pages };
   return built;
 }
 

@@ -275,6 +275,7 @@ impl Waiting {
         self.sent.retain(|(_, busy)| *busy);
     }
     /// Nothing sent still waits for the agent to take it: a message that does is work the agent runs next.
+    #[cfg(any(target_os = "macos", test))]
     fn is_empty(&self) -> bool {
         self.sent.is_empty()
     }
@@ -372,6 +373,7 @@ pub trait Adapter: Send {
         Vec::new()
     }
     /// An idle turn alone does not prove that a background command or helper is finished.
+    #[cfg(any(target_os = "macos", test))]
     fn safe_idle(&self) -> bool { false }
     /// The MCP servers to hand the agent at the next conversation it opens, read by the app now (item 268b): a kept ACP lane's
     /// adapter is made from its seed, which holds no server, so its start and each reopening hand them in memory this way. Only
@@ -458,6 +460,7 @@ impl Adapter for Unrecognized {
     fn pending_requests(&self) -> Vec<String> {
         self.inner.pending_requests()
     }
+    #[cfg(any(target_os = "macos", test))]
     fn safe_idle(&self) -> bool {
         self.inner.safe_idle()
     }
@@ -520,6 +523,7 @@ impl Adapter for UsageTap {
     fn pending_requests(&self) -> Vec<String> {
         self.inner.pending_requests()
     }
+    #[cfg(any(target_os = "macos", test))]
     fn safe_idle(&self) -> bool {
         self.inner.safe_idle()
     }

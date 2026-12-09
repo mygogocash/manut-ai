@@ -15,7 +15,7 @@ import { EnvCard, missingNames, useEnvKept } from "./RegistryEnv";
 
 function RegistryRow({ o, busy, onAdd }: { o: RegistryOffer; busy: boolean; onAdd: (o: RegistryOffer) => void }) {
   const needsEnv = o.env.length > 0 && (o.state === "offered" || o.state === "yours");
-  const { read, retry, set } = useEnvKept(o.id, needsEnv);
+  const { read, retry, writes } = useEnvKept(o.id, needsEnv);
   const [open, setOpen] = useState(false);
   const keys = useRef<HTMLButtonElement | null>(null);
   const wasOpen = useRef(false);
@@ -103,7 +103,7 @@ function RegistryRow({ o, busy, onAdd }: { o: RegistryOffer; busy: boolean; onAd
         {o.description && <span className="areg-data areg-d">{o.description}</span>}
       </div>
       <div className="st-v areg-acts">{action}</div>
-      {open && read.status === "read" && <EnvCard o={o} kept={read.kept} onKept={set} onClose={() => setOpen(false)} />}
+      {open && read.status === "read" && <EnvCard o={o} kept={read.kept} writes={writes} onClose={() => setOpen(false)} />}
     </div>
   );
 }

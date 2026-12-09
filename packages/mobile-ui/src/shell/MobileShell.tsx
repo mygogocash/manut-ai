@@ -188,6 +188,22 @@ export function MobileShell(props: MobileShellProps) {
   // replaces a focused control inside either, which drops the focus to the top of the page. Where the focus was is read while the old
   // tree is still on the page (in the draw that changes the layout) and handed on once the new one is there: the pill's Exit to the
   // new Exit, and a tab, whose bar is gone, to the page's title (the sidebar's own controls are the host's to focus).
+  // The title is a div where the page draws its own heading and an h1 elsewhere, so a change of that replaces the element. When it
+  // held focus (the shell's own handoff puts it there on Back), the new one takes it (CodeRabbit on #889). Read in the draw, while
+  // the old element is still the active one, as above.
+  const titleRow = useRef<HTMLDivElement>(null);
+  const lastHidden = useRef(props.titleHidden === true);
+  const titleHeld = useRef(false);
+  if ((props.titleHidden === true) !== lastHidden.current) {
+    titleHeld.current = typeof document !== "undefined" && document.activeElement instanceof HTMLElement && document.activeElement.classList.contains("ps-title") && titleRow.current?.contains(document.activeElement) === true;
+  }
+  useLayoutEffect(() => {
+    if ((props.titleHidden === true) === lastHidden.current) return;
+    lastHidden.current = props.titleHidden === true;
+    if (!titleHeld.current) return;
+    titleHeld.current = false;
+    titleRow.current?.querySelector<HTMLElement>(".ps-title")?.focus({ preventScroll: true });
+  });
   const lastSide = useRef(sideShown);
   const lostFocus = useRef<string | null>(null);
   if (sideShown !== lastSide.current) {
@@ -247,7 +263,7 @@ export function MobileShell(props: MobileShellProps) {
         {/* The one blur the page scrolls under: a picture of a surface, for nobody to read or press. */}
         {float && <div className="ps-blur" aria-hidden="true" data-testid="shell-blur" />}
         <header ref={measured.top} className="ps-top">
-          <div className="ps-row">
+          <div ref={titleRow} className="ps-row">
             <div className="ps-slot">{lead}</div>
             {/* One level-one heading a page: where the page draws its own, the title stays in the bar for the eye and the focus
                 handoff but is no heading at all (a div), so the document's heading list has the page's alone. */}

@@ -103,8 +103,7 @@ import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, read
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
-import { CONNECTED_MISSING, madeOf } from "./made";
-import { pageOf } from "../made";
+import { madeHandlers, madePage } from "./made";
 import { decodeRedo, JOBS_REDO_PATH, redoNote, redoWords } from "./redo";
 
 /** A read of the shop while open, every minute. */
@@ -1136,6 +1135,17 @@ export class HttpHost {
     return r.snapshot;
   }
 
+  /** A read made after this call, for a check that must not rest on a kept one: the 15-second snapshot, the kept read shown offline and
+   *  the snapshot a failed read falls back to are all refused, so a read that cannot be made fails with its reason (item 237p, the
+   *  Allow check). A read already on its way started earlier, so it is waited out and a new one is made. */
+  private async currentFresh(): Promise<ShopSnapshot> {
+    const before = this.reading;
+    if (before) await before;
+    const r = await this.read();
+    if (!r.ok) throw new OpError(r.failure, t(FAILURE_TEXT[r.failure]));
+    return r.snapshot;
+  }
+
   /** The asks still waiting, and Buddy's questions not yet answered, sent again after `chat.open` answered, as a runtime replays them
    *  (store.ts dedupes). */
   private replayAsks(snapshot: ShopSnapshot): void {
@@ -1409,6 +1419,16 @@ export class HttpHost {
     this.showTeam(shop, (w) => ({ ...w, team: answered }));
   }
 
+  /** Shows the routine a change answered, unless the answer of a change sent after it is already shown: the API answers each with the
+   *  routine as it stood when it made that change, so a Not now answered late must not put back a routine without the allowance or
+   *  the pause a later change made (CodeRabbit on #860). The follow-up read of the change that is shown settles the rest. */
+  private showRoutineAnswer(shop: string, ticket: number, routine: TeamRoutine): void {
+    const at = this.teamWrites.get(shop);
+    if (at && ticket < at.applied) return;
+    if (at) at.applied = ticket;
+    this.showTeam(shop, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+  }
+
   /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
   private showMembers(shop: ShopRow, json: unknown, ticket: number): TeamState {
     const answered = decodeTeam(json);
@@ -1489,10 +1509,11 @@ export class HttpHost {
   private async switchRoutine(named: unknown, routineId: unknown, on: boolean): Promise<RoutineRow> {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    const ticket = this.teamTicket(shop.id);
     const json = (await this.change(shop, on ? "/v1/routines/resume" : "/v1/routines/pause", { routineId })) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+    this.showRoutineAnswer(shop.id, ticket, routine);
     return teamRoutineRow(routine);
   }
 
@@ -1505,10 +1526,11 @@ export class HttpHost {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
     const body = on ? { routineId, scope: "order_status_reply" } : { routineId };
+    const ticket = this.teamTicket(shop.id);
     const json = (await this.change(shop, on ? ALLOW_ROUTINE_PATH : REVOKE_ROUTINE_PATH, body, allowanceWords)) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+    this.showRoutineAnswer(shop.id, ticket, routine);
     return teamRoutineRow(routine);
   }
 
@@ -1538,10 +1560,11 @@ export class HttpHost {
   private async declineOffer(named: unknown, routineId: unknown): Promise<RoutineRow> {
     const { shop, work } = this.ownedTeam(named);
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    const ticket = this.teamTicket(shop.id);
     const json = (await this.change(shop, DECLINE_OFFER_PATH, { routineId })) as { routine?: unknown } | null;
     const [routine] = decodeTeamRoutines({ routines: [json?.routine ?? null] }, []);
     if (!routine || routine.id !== routineId) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routine.id ? routine : r)) }));
+    this.showRoutineAnswer(shop.id, ticket, routine);
     return teamRoutineRow(routine);
   }
 
@@ -2210,13 +2233,15 @@ export class HttpHost {
       // a job's view here lists no `next`, so the canvas offers none of these and says so, and Do it again with a note
       // (`jobs.redo`) stays the way to run a member's job again. An op sent anyway is refused in words, never pretended.
       "jobs.next": notYet,
-      // What the team made (item 237q): the drafts the read of the viewed workspace holds (made.ts), a page at a time.
+      // What the team made (items 237q, 237q2): the drafts the read of the viewed workspace holds and the pages and sheets the API
+      // keeps for it (made.ts), merged a page at a time; an item the API keeps is renamed and deleted through `madeHandlers`.
       "made.list": async (p) => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
-        const page = pageOf(madeOf(snapshot, this.now()), typeof p?.after === "string" ? p.after : null);
-        return { shop: snapshot.viewing ?? null, ...page, missing: [...CONNECTED_MISSING], ...(older ? { older } : {}) };
+        const page = await madePage(snapshot, this.now(), this.ownerLink(), typeof p?.after === "string" ? p.after : null);
+        return { shop: snapshot.viewing ?? null, ...page, ...(older ? { older } : {}) };
       },
+      ...madeHandlers(this.ownerLink()),
       "activity.list": async () => {
         const snapshot = await this.current();
         const older = olderOf(snapshot);
@@ -2251,8 +2276,8 @@ export class HttpHost {
       // The team's routines, then the shop's other schedules, for the shop viewed (its owner's to see: a shop the person helps at
       // is refused). The owner makes, pauses, resumes and removes a routine through the API's routines routes, for the shop its list
       // was read for; a schedule no session may change.
-      "routine.list": async () => {
-        const snapshot = await this.current();
+      "routine.list": async (p) => {
+        const snapshot = p.fresh === true ? await this.currentFresh() : await this.current();
         const viewed = snapshot.viewing ? partOf(snapshot, snapshot.viewing) : undefined;
         if (viewed && viewed.shop.role !== "owner") throw ownerOnly(viewed.shop);
         return { shop: viewed?.shop.id ?? null, routines: shopRoutines(snapshot) };
