@@ -6,16 +6,15 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 3, waiting on another item 5, waiting on the owner 26, later 21, parked 4.
+In flight 1, ready to build 3, waiting on another item 5, waiting on the owner 26, later 21, parked 4.
 
-## In flight (2)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 221d | `feat/window-send-core` | What 221c left (`docs/decisions/221c-window-acts-core.md`, its first row): a lane's second window sends, stops and keeps its draft through the core while main's page is ... | Opus |
-| 222c | `feat/phone-list-live` | What 222b left (`docs/decisions/222b-phone-acts-core.md`): while no page is attached, every chat's row on a paired phone's list moves live (its title, its turn running ... | Opus |
+| 237t2 | `feat/routine-words-model` | What 237t (#874) left: a routine said in the owner's own words on Connected. There `routine.propose` answers `needs_model` once its team checks pass ... | Opus |
 
 ## Ready to build (3)
 
@@ -23,7 +22,7 @@ Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 237t2 | What 237t (#874) left: a routine said in the owner's own words on Connected. There `routine.propose` answers `needs_model` once its team checks pass ... | Opus |
+| 221e | What 221d left (`docs/decisions/221d-window-send-core.md`, its "Left" row): a Stop bound to one turn (the core keeps a turn number the window names, and a Stop that ... | Opus |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 304d | What 304c (#883) left (`docs/decisions/304c-buddy-roads-rest.md`): the shell command that streams a request (a Tauri channel, Stop ending curl, its own limits) so the ... | Opus |
 

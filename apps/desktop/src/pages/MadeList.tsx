@@ -15,7 +15,7 @@ import { t, type Key } from "../i18n";
 import { MADE_HELD_MAX, MADE_KINDS, type MadeItem } from "../runtime/made";
 import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
-import { filterMade, type MadeChip, type MadeState } from "./made";
+import { filterMade, latestEvent, type MadeChip, type MadeState } from "./made";
 import type { ChangeNote, ChangeState } from "./madeChanges";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
@@ -150,14 +150,17 @@ function RenameForm({ s, c }: { s: Extract<ChangeState, { kind: "renaming" }>; c
   useFocusAfterBusy(s.busy, field);
   // A name refused here, before any request, never goes busy, so the focus the submit moved to the form would stay there and typing
   // would edit nothing: the field takes it back when an error appears with no request running (CodeRabbit on #943).
+  // The same refusal twice changes neither the error nor busy, so each submit counts too, and the effect runs again for it (CodeRabbit on #962).
+  const [submits, setSubmits] = useState(0);
   useEffect(() => {
     if (s.error && !s.busy) field.current?.focus();
-  }, [s.error, s.busy]);
+  }, [s.error, s.busy, submits]);
   return (
     <form ref={form} tabIndex={-1} className="made-rename" data-testid="made-rename" noValidate
       onSubmit={(e) => {
         e.preventDefault();
         form.current?.focus();
+        setSubmits((n) => n + 1);
         c.onSave();
       }}
       onKeyDown={(e) => {
@@ -377,6 +380,17 @@ function Rows({ items, p }: { items: MadeItem[]; p: MadeViewProps }) {
   );
 }
 
+/** The live region's text from the latest event (`latestEvent`). The refs are written while rendering, which is safe because a second
+ *  render of the same events changes nothing: the events are then equal to the last ones. */
+function useSaid(events: Record<string, string | null>): string | null {
+  const prev = useRef<Record<string, string | null> | null>(null);
+  const latest = useRef<string | null>(null);
+  const said = latestEvent(prev.current ?? events, events, latest.current, ["list", "note", "copied"]);
+  prev.current = events;
+  latest.current = said.key;
+  return said.text;
+}
+
 export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   const s = p.state;
   const items = s.kind === "ready" ? filterMade(s.items, p.chip) : [];
@@ -384,9 +398,15 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   // One polite live region for what happens on this list, so a change is said once and never as an interruption: a copy that worked or
   // failed, why Share… cannot be used, a read or a next page that failed. The visible messages stay where they are with no alert role
   // of their own, so none is said twice (CodeRabbit on #863).
-  // A failed read comes before an older note, so a Show more that fails after a Copy that failed is still said: the live region's text must
+  // The latest event is said (`latestEvent`), so a Show more that fails after a Copy that failed is still said, and so is a Copy that
+  // fails after a Show more that failed: the live region's text must
   // change for it to be announced (CodeRabbit on #915).
-  const said = (s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : null) ?? (s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null) ?? p.note ?? (p.copied ? t("made.copied") : null);
+  const events = {
+    list: s.kind === "ready" && s.more === "failed" ? t("made.moreFailed") : s.kind === "failed" ? [t("made.err.read"), s.message !== t("made.err.read") ? s.message : ""].filter(Boolean).join(" ") : null,
+    note: p.note ?? null,
+    copied: p.copied ? t("made.copied") : null,
+  };
+  const said = useSaid(events);
   // A rename or delete whose item the list no longer holds (it was deleted or renamed elsewhere, or its delete went through and the answer
   // was lost, and the list was read again) keeps its form or ask on screen, so an unconfirmed outcome and its Keep stay reachable.
   const c = p.changes;

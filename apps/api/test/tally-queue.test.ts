@@ -48,6 +48,22 @@ describe("the queue of tally reports", () => {
     expect(kv.keys().filter((k) => k.startsWith("tally:"))).toEqual([]);
   });
 
+  it("sends a report queued while the active drain waits on a send, in the same run and in order", async () => {
+    const kv = memoryKv();
+    enqueueTally(kv, report("a1"));
+    const sent: string[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const first = drainTallies(kv, async (r) => (sent.push(r.requestId), r.requestId === "a1" ? (await gate, "done") : "done"));
+    // the second decision lands while a1 is on its way; its own drain leaves because one is running
+    enqueueTally(kv, report("a2"));
+    await drainTallies(kv, async () => "done");
+    release();
+    await first;
+    expect(sent).toEqual(["a1", "a2"]);
+    expect(kv.keys().filter((k) => k.startsWith("tally:"))).toEqual([]);
+  });
+
   it("treats a thrown send as not delivered", async () => {
     const kv = memoryKv();
     enqueueTally(kv, report("a1"));
