@@ -103,6 +103,9 @@ export const job: Record<keyof typeof en, string> = {
   "job.next.openRun": "新しい実行を見る",
   "job.next.refused": "開始できませんでした（{reason}）。今回の操作は始まっていません。仕事を確認してから、もう一度お試しください。",
   "job.next.unknown": "応答がなく、始まったかどうか確認できませんでした。上の仕事を読み直しています。読み直せたら、もう一度試す前に確認してください。読み直せない場合は、確認できないままです。もう一度押しても実行は最大1回です。",
+  "job.next.moved": "開いた後にこの仕事が変わりました。もう一度見てから選んでください。",
+  "job.next.notOffered": "この仕事では今それはできません。",
+  "job.next.notRedoable": "この仕事はここから再実行できません。何についての仕事だったかが残っていないためです。この手順をスキップするか、仕事をもう一度頼んでください。",
   "job.next.none": "この手順はまだここからやり直せません。",
   "job.next.noneRedo": "この手順だけをやり直すことはまだできません。「もう一度やる」で仕事全体をもう一度行います。",
   // Something was wrong's quick picks (item 237o)

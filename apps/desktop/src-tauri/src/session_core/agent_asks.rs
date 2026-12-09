@@ -232,6 +232,21 @@ impl AgentAsks {
         v
     }
 
+    /// Chat `chat`'s asks still open in the core, each with the generation of its record (the `ask_gen` stamped on its event),
+    /// sorted by request id (item 222b). A phone answering with no page binds its press to this exact generation, so a later
+    /// ask that reused the request id is never settled by a press on the earlier one.
+    pub fn open_asks(&self, chat: u32) -> Vec<(String, u64)> {
+        let ix = self.index();
+        let mut v: Vec<(String, u64)> = ix
+            .current
+            .iter()
+            .filter(|((c, _), o)| *c == chat && matches!(self.store.get(&o.key), Some(ApprovalRecord::Pending { .. })))
+            .map(|((_, rid), o)| (rid.clone(), o.generation))
+            .collect();
+        v.sort();
+        v
+    }
+
     /// What the adapter of chat `chat` still holds, read under its lock (an adoption): an open ask it no longer holds is
     /// withdrawn, and the asks both hold are returned, the ones a page that takes the chat up is put. An ask the core decided
     /// whose delivery failed is not among them: it is decided, and no page may answer it again.
@@ -351,6 +366,31 @@ mod tests {
         assert_eq!(asks.answer(1, &phone, || { sent.fetch_add(1, Ordering::SeqCst); Ok(()) }), Receipt::Refused { code: "already_decided".into(), decided_by: Some("local:owner".into()), option: Some("once".into()) });
         assert_eq!(sent.load(Ordering::SeqCst), 1, "one answer reached the agent");
         assert!(asks.open_ids(1).is_empty());
+    }
+
+    /// Item 222b: a phone with no page binds its press to the generation `open_asks` names, which is the one stamped on the ask's
+    /// event, and a request id used again opens a new one; a decided ask is no longer listed.
+    #[test]
+    fn open_asks_name_each_open_ask_with_the_generation_stamped_on_its_event() {
+        let asks = AgentAsks::default();
+        let mut first = approval("r1");
+        asks.observe(1, &first);
+        asks.stamp(1, &mut first);
+        let mut other = question("q1");
+        asks.observe(2, &other);
+        asks.stamp(2, &mut other);
+        assert_eq!(asks.open_asks(1), vec![("r1".to_string(), first["ask_gen"].as_u64().unwrap())]);
+        asks.observe(1, &json!({"event": "approval.resolved", "request_id": "r1"}));
+        assert!(asks.open_asks(1).is_empty());
+        let mut again = approval("r1");
+        asks.observe(1, &again);
+        asks.stamp(1, &mut again);
+        let open = asks.open_asks(1);
+        assert_eq!(open, vec![("r1".to_string(), again["ask_gen"].as_u64().unwrap())]);
+        assert_ne!(again["ask_gen"], first["ask_gen"], "a new generation for the reused id");
+        assert_eq!(asks.answer(1, &press("c1", "r1", "deny"), ok), Receipt::Accepted);
+        assert!(asks.open_asks(1).is_empty(), "a decided ask is not open");
+        assert_eq!(asks.open_asks(2).len(), 1, "another chat's ask is its own");
     }
 
     #[test]

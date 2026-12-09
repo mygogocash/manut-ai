@@ -8,6 +8,7 @@ import type { WindowBridge } from "./bridge";
 import { LaneView, type LaneClient } from "./LaneView";
 import type { LaneActions, LaneState } from "./laneActions";
 import { PROTOCOL_VERSION, type Snapshot, type ViewItem } from "./protocol";
+import type { CoreFeed } from "./coreFeed";
 import { SecondaryView } from "./SecondaryView";
 import type { Screen, SecondaryModel } from "./secondaryModel";
 import type { ViewState } from "./viewClient";
@@ -283,5 +284,34 @@ describe("the words", () => {
         expect(slots(DICT[lang][key]), `${lang} ${key}`).toEqual(slots(DICT.en[key]));
       }
     }
+  });
+});
+
+// Item 221b: the lane's window reads the core itself, and draws what it folded only while main's snapshot is not answering.
+describe("the lane while main is not answering", () => {
+  const feedOf = (rows: ViewItem[]) => {
+    let reads = 0;
+    const feed: CoreFeed = { getSnapshot: () => (reads++, { status: "live", rows, cut: false }), subscribe: () => () => {}, stop() {} };
+    return { feed, reads: () => reads };
+  };
+  const page = lanePage([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { kind: "text", itemId: "act-1", text: "Working" }]);
+  const drawWith = (stale: boolean, feed: CoreFeed) =>
+    renderToStaticMarkup(<SecondaryView model={modelOf({ kind: "ready", title: "Fix the cart", stale })} client={clientOf(page)} bridge={bridge} feed={feed} />);
+
+  it("goes on with the core's words, and draws none of main's rows twice", () => {
+    const { feed } = feedOf([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { kind: "text", itemId: "act-2", text: "Worked for 3s" }, { kind: "text", itemId: "m1", text: "four" }]);
+    const markup = drawWith(true, feed);
+    expect(markup.match(/data-testid="second-row"/g)).toHaveLength(3);
+    expect(markup.match(/what is 2\+2\?/g)).toHaveLength(1);
+    expect(markup).toContain("four");
+    expect(markup).not.toContain(">Working<");
+  });
+
+  it("draws main's snapshot alone, and never reads the feed, while main answers", () => {
+    const { feed, reads } = feedOf([{ kind: "text", itemId: "m1", text: "four" }]);
+    const markup = drawWith(false, feed);
+    expect(markup).not.toContain("four");
+    expect(markup.match(/data-testid="second-row"/g)).toHaveLength(2);
+    expect(reads()).toBe(0);
   });
 });

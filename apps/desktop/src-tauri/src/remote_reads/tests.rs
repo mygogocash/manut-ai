@@ -5,30 +5,70 @@
 
 use super::*;
 use crate::remote_keys::{Device, Doc, Level};
-use crate::remote_passkey::testing::{authenticator, rp};
+use crate::remote_passkey::testing::{authenticator, rp, Authenticator};
+use crate::session_core::agent_asks::AgentAsks;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-const PHONE: &str = "D1E2F3A4-B5C6-4D7E-8F90-A1B2C3D4E5F6";
-const OTHER: &str = "0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D";
+pub(crate) const PHONE: &str = "D1E2F3A4-B5C6-4D7E-8F90-A1B2C3D4E5F6";
+pub(crate) const OTHER: &str = "0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D";
 /// How long a test waits for a signal before it fails.
-const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const WAIT: Duration = Duration::from_secs(5);
 
 type OnRead = Box<dyn Fn() + Send + Sync>;
 
+/// A point a call waits at when armed, saying first that it got there: how a test holds one side of a race while it runs
+/// the other.
 #[derive(Default)]
-struct FakeCore {
-    on: AtomicBool,
-    gate: Mutex<Option<Gate>>,
-    chats: Mutex<Vec<CoreChat>>,
-    entries: Mutex<HashMap<String, Result<Vec<Entry>, String>>>,
-    newest: Mutex<HashMap<String, u64>>,
+pub(crate) struct Hold {
+    held: Mutex<Option<mpsc::Receiver<()>>>,
+    entered: Mutex<Option<mpsc::Sender<()>>>,
+}
+
+impl Hold {
+    pub(crate) fn arm(&self) -> (mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let (release, held) = mpsc::channel();
+        let (entered, began) = mpsc::channel();
+        *self.held.lock().unwrap() = Some(held);
+        *self.entered.lock().unwrap() = Some(entered);
+        (release, began)
+    }
+
+    fn pass(&self) {
+        let held = self.held.lock().unwrap().take();
+        if let Some(entered) = self.entered.lock().unwrap().take() {
+            let _ = entered.send(());
+        }
+        if let Some(held) = held {
+            let _ = held.recv_timeout(WAIT);
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct FakeCore {
+    pub on: AtomicBool,
+    pub gate: Mutex<Option<Gate>>,
+    pub chats: Mutex<Vec<CoreChat>>,
+    pub entries: Mutex<HashMap<String, Result<Vec<Entry>, String>>>,
+    pub newest: Mutex<HashMap<String, u64>>,
     /// Run inside each journal read, so a test can change the world while a read is under way.
-    on_read: Mutex<Option<OnRead>>,
+    pub on_read: Mutex<Option<OnRead>>,
     /// Each journal read waits here when armed, and says it began.
-    hold: Mutex<Option<(mpsc::Sender<()>, Arc<Mutex<mpsc::Receiver<()>>>)>>,
+    pub hold: Mutex<Option<(mpsc::Sender<()>, Arc<Mutex<mpsc::Receiver<()>>>)>>,
+    /// The core's real asks: a chat with an id is answered through them, under approval-core's rules.
+    pub asks: AgentAsks,
+    /// What reached the agent: each delivered answer's request id and option.
+    pub delivered: Mutex<Vec<(String, String)>>,
+    /// The chats a Stop reached.
+    pub stopped: Mutex<Vec<u32>>,
+    /// The counters stored, and a point each store waits at.
+    pub counts: Mutex<Vec<u32>>,
+    pub store_hold: Hold,
+    /// A point each answer waits at before the core decides it.
+    pub answer_hold: Hold,
 }
 
 impl Core for FakeCore {
@@ -42,10 +82,22 @@ impl Core for FakeCore {
         true
     }
     fn chats(&self) -> Vec<CoreChat> {
-        self.chats.lock().unwrap().clone()
+        // A chat with an id holds the asks the real core holds open for it.
+        self.chats.lock().unwrap().iter().cloned().map(|mut c| {
+            if c.id != 0 {
+                c.open_asks = self.asks.open_asks(c.id);
+            }
+            c
+        }).collect()
     }
     fn newest_at(&self, session: &str) -> Option<u64> {
         self.newest.lock().unwrap().get(session).copied()
+    }
+    fn newest_seq(&self, session: &str) -> Option<u64> {
+        match self.entries.lock().unwrap().get(session) {
+            Some(Ok(entries)) => entries.last().map(|e| e.seq),
+            _ => None,
+        }
     }
     fn entries(&self, session: &str, _max: usize) -> Result<Vec<Entry>, String> {
         let hold = self.hold.lock().unwrap().clone();
@@ -61,10 +113,30 @@ impl Core for FakeCore {
     fn run(&self) -> String {
         "1700000000000-42".into()
     }
+    fn answer(&self, chat: u32, answer: &crate::session_core::agent_asks::Answer) -> Result<crate::session_core::agent_asks::Receipt, String> {
+        self.answer_hold.pass();
+        let (receipt, _) = self.asks.answer_once(chat, answer, || {
+            self.delivered.lock().unwrap().push((answer.request_id.clone(), answer.option.clone()));
+            Ok(())
+        });
+        Ok(receipt)
+    }
+    fn stop(&self, chat: u32) -> Result<(), String> {
+        self.stopped.lock().unwrap().push(chat);
+        Ok(())
+    }
+    fn store_count(&self, _device: &str, count: u32) -> Result<(), String> {
+        self.store_hold.pass();
+        self.counts.lock().unwrap().push(count);
+        Ok(())
+    }
 }
 
-fn device(id: &str, level: Level) -> Device {
-    let a = authenticator(0xc1, 0);
+pub(crate) fn device(id: &str, level: Level) -> Device {
+    device_with(id, level, &authenticator(0xc1, 0))
+}
+
+pub(crate) fn device_with(id: &str, level: Level, a: &Authenticator) -> Device {
     Device {
         id: id.into(),
         name: "Phone".into(),
@@ -81,7 +153,7 @@ fn device(id: &str, level: Level) -> Device {
     }
 }
 
-fn gate_keeping(devices: Vec<Device>) -> Gate {
+pub(crate) fn gate_keeping(devices: Vec<Device>) -> Gate {
     let mut gate = Gate::new();
     gate.learn(&Doc { v: 1, host: None, devices });
     gate.begin(rp());
@@ -91,15 +163,15 @@ fn gate_keeping(devices: Vec<Device>) -> Gate {
 /// The core with `PHONE` kept at Watch, the lowest level, and the switch on.
 fn setup() -> (Arc<FakeCore>, Arc<Reads>) {
     let core = Arc::new(FakeCore { on: AtomicBool::new(true), gate: Mutex::new(Some(gate_keeping(vec![device(PHONE, Level::Watch)]))), ..FakeCore::default() });
-    let reads = Reads::new(core.clone());
+    let reads = Reads::made(core.clone(), false);
     (core, reads)
 }
 
-fn entry(seq: u64, at: u64, event: Value) -> Entry {
+pub(crate) fn entry(seq: u64, at: u64, event: Value) -> Entry {
     Entry { cursor: seq, session: "s1".into(), seq, at, event }
 }
 
-fn chat(core: &FakeCore, session: &str, title: &str, entries: Vec<Entry>) {
+pub(crate) fn chat(core: &FakeCore, session: &str, title: &str, entries: Vec<Entry>) {
     core.chats.lock().unwrap().push(CoreChat { session: session.into(), title: title.into(), ..CoreChat::default() });
     if let Some(last) = entries.last() {
         core.newest.lock().unwrap().insert(session.into(), last.at);
@@ -107,8 +179,10 @@ fn chat(core: &FakeCore, session: &str, title: &str, entries: Vec<Entry>) {
     core.entries.lock().unwrap().insert(session.into(), Ok(entries));
 }
 
-struct FakeReply {
-    alive: AtomicBool,
+pub(crate) struct FakeReply {
+    pub alive: AtomicBool,
+    /// A page attached to the road.
+    pub page: AtomicBool,
     tx: Mutex<mpsc::Sender<Value>>,
 }
 
@@ -119,26 +193,32 @@ impl Reply for FakeReply {
     fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
     }
+    fn page_attached(&self) -> bool {
+        self.page.load(Ordering::SeqCst)
+    }
 }
 
-fn reply() -> (Arc<FakeReply>, mpsc::Receiver<Value>) {
+pub(crate) fn reply() -> (Arc<FakeReply>, mpsc::Receiver<Value>) {
     let (tx, rx) = mpsc::channel();
-    (Arc::new(FakeReply { alive: AtomicBool::new(true), tx: Mutex::new(tx) }), rx)
+    (Arc::new(FakeReply { alive: AtomicBool::new(true), page: AtomicBool::new(false), tx: Mutex::new(tx) }), rx)
 }
 
-fn ask_as(reads: &Arc<Reads>, device: &str, request: Value) -> Value {
+/// The session id every test's channel has, unless it names another.
+pub(crate) const SESSION: u64 = 7;
+
+pub(crate) fn ask_as(reads: &Arc<Reads>, device: &str, request: Value) -> Value {
     let (reply, rx) = reply();
-    match reads.take(device, &request, reply) {
+    match reads.take(device, SESSION, &request, reply) {
         Some(now) => serde_json::from_slice(&now).unwrap(),
         None => rx.recv_timeout(WAIT).expect("the phone heard nothing"),
     }
 }
 
-fn ask(reads: &Arc<Reads>, request: Value) -> Value {
+pub(crate) fn ask(reads: &Arc<Reads>, request: Value) -> Value {
     ask_as(reads, PHONE, request)
 }
 
-fn refusal(id: u64, request: &str, reason: &str) -> Value {
+pub(crate) fn refusal(id: u64, request: &str, reason: &str) -> Value {
     json!({"t": "refused", "id": id, "request": request, "reason": reason})
 }
 
@@ -150,7 +230,7 @@ fn the_list_is_the_recorded_chats_newest_first_each_with_its_state_and_a_masked_
     chat(&core, "s3", "Quiet", vec![entry(1, 2_000, json!({"event": "user.message", "id": "u1", "text": "go"}))]);
     // A chat that has said nothing is not listed, as the page lists none.
     chat(&core, "s4", "Empty", vec![]);
-    core.chats.lock().unwrap()[1].open_asks = vec!["r1".into()];
+    core.chats.lock().unwrap()[1].open_asks = vec![("r1".into(), 1)];
     core.chats.lock().unwrap()[2].working = true;
     let answer = ask(&reads, json!({"t": "list", "id": 3}));
     assert_eq!(answer["t"], "chats");
@@ -211,7 +291,8 @@ fn open_folds_the_journal_into_the_chats_messages_with_nothing_lost_or_doubled()
     let answer = ask(&reads, json!({"t": "open", "id": 4, "chat": "agent:s1"}));
     assert_eq!(answer["t"], "chat");
     assert_eq!(answer["id"], 4);
-    assert_eq!(answer["cursor"], json!({"journal": "core:1700000000000-42", "seq": 20}));
+    // The core's own cursor: this run's journal and the chat's projection, at its start.
+    assert_eq!(answer["cursor"], json!({"journal": "core:1700000000000-42:1", "seq": 0}));
     let view = &answer["view"];
     assert_eq!(view["chat"], "agent:s1");
     assert_eq!(view["state"], "done");
@@ -242,7 +323,7 @@ fn a_catchup_sends_the_whole_chat_and_the_same_again_after_a_reload() {
         assert_eq!(caught["cursor"], opened["cursor"]);
     }
     // A reload of the page changes nothing the core holds: a new set of reads (as after the page's reset) answers the same.
-    let again = Reads::new(core.clone());
+    let again = Reads::made(core.clone(), false);
     assert_eq!(ask(&again, json!({"t": "catchup", "id": 5, "chat": "agent:s1"}))["view"], opened["view"]);
 }
 
@@ -258,7 +339,7 @@ fn a_view_carries_the_newest_messages_up_to_its_limit() {
 }
 
 #[test]
-fn a_views_asks_are_the_open_ones_none_answerable_here_with_hidden_marks_and_a_long_command_cut() {
+fn a_views_asks_are_the_open_ones_at_their_generation_with_hidden_marks_a_long_command_cut_and_offers_as_the_page_gives() {
     let (core, reads) = setup();
     let long = "a".repeat(PHONE_COMMAND_CHARS + 1);
     let fits = "b".repeat(PHONE_COMMAND_CHARS);
@@ -267,36 +348,48 @@ fn a_views_asks_are_the_open_ones_none_answerable_here_with_hidden_marks_and_a_l
         "s1",
         "Asks",
         vec![
-            entry(1, 1_000, json!({"event": "approval.request", "request_id": "r1", "title": "Run", "command": "echo hi\u{202E}x", "cwd": "/tmp/p", "choices": ["once", "deny"]})),
-            entry(2, 2_000, json!({"event": "approval.request", "request_id": "r2", "title": "Settled", "command": "ls"})),
-            entry(3, 3_000, json!({"event": "approval.request", "request_id": "r3", "title": "Long", "command": long})),
-            entry(4, 3_500, json!({"event": "approval.request", "request_id": "r5", "title": "Fits", "command": fits})),
-            entry(5, 4_000, json!({"event": "clarify.request", "request_id": "r4", "question": "Which?", "questions": [{"qid": "q1", "question": "Colour?", "choices": ["red", "blue"], "multi_select": true}]})),
+            entry(1, 1_000, json!({"event": "approval.request", "request_id": "r1", "title": "Run", "command": "echo hi\u{202E}x", "cwd": "/tmp/p", "choices": ["once", "deny", "session"], "ask_gen": 3})),
+            entry(2, 2_000, json!({"event": "approval.request", "request_id": "r2", "title": "Settled", "command": "ls", "ask_gen": 4})),
+            entry(3, 3_000, json!({"event": "approval.request", "request_id": "r3", "title": "Long", "command": long, "choices": ["once", "deny"], "ask_gen": 5})),
+            entry(4, 3_500, json!({"event": "approval.request", "request_id": "r5", "title": "Fits", "command": fits, "choices": ["once", "deny"], "ask_gen": 6})),
+            entry(5, 4_000, json!({"event": "clarify.request", "request_id": "r4", "question": "Which?", "questions": [{"qid": "q1", "question": "Colour?", "choices": ["red", "blue"], "multi_select": true}], "ask_gen": 7})),
+            // The journal masked a key in this command: what it holds is not what runs, so it is not sent and offers only No.
+            entry(6, 5_000, json!({"event": "approval.request", "request_id": "r6", "title": "Keyed", "command": format!("deploy {}", crate::mask::mask_mark()), "cwd": "/srv", "choices": ["once", "deny"], "ask_gen": 8})),
+            // An ask the core opened again under a reused id: the journal's event is of the old one, so it is not shown.
+            entry(7, 6_000, json!({"event": "approval.request", "request_id": "r7", "title": "Old", "command": "rm x", "choices": ["once", "deny"], "ask_gen": 9})),
         ],
     );
-    core.chats.lock().unwrap()[0].open_asks = vec!["r1".into(), "r3".into(), "r4".into(), "r5".into()];
+    core.chats.lock().unwrap()[0].open_asks = vec![("r1".into(), 3), ("r3".into(), 5), ("r4".into(), 7), ("r5".into(), 6), ("r6".into(), 8), ("r7".into(), 10)];
     let view = ask(&reads, json!({"t": "open", "id": 1, "chat": "agent:s1"}))["view"].clone();
     assert_eq!(view["state"], "needs_you");
     let asks = view["asks"].as_array().unwrap();
     let ids: Vec<&str> = asks.iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["r1", "r3", "r5", "r4"], "the settled ask is not shown");
-    assert!(asks.iter().filter(|a| a["kind"] == "approval").all(|a| a["offers"] == json!([])), "nothing is answerable from the core's view");
+    assert_eq!(ids, ["r1", "r3", "r5", "r4", "r6"], "the settled ask, and one whose journal event is of an earlier generation, are not shown");
+    let revisions: Vec<u64> = asks.iter().map(|a| a["revision"].as_u64().unwrap()).collect();
+    assert_eq!(revisions, [3, 5, 6, 7, 8], "each at its record's generation");
+    assert_eq!(asks[0]["offers"], json!(["once", "deny"]), "Allow for the session stays on the Mac");
     assert_eq!(asks[0]["hidden"], true);
     assert_eq!(asks[0]["command"], "echo hi⟨U+202E⟩x");
     assert_eq!(asks[0]["cwd"], "/tmp/p");
     assert_eq!(asks[1]["long"], true);
+    assert_eq!(asks[1]["offers"], json!(["deny"]), "a command cut short is not allowed from a phone");
     assert_eq!(asks[1]["command"].as_str().unwrap().len(), PHONE_COMMAND_CHARS);
     assert_eq!(asks[2].get("long"), None, "a command of exactly the limit is whole");
+    assert_eq!(asks[2]["offers"], json!(["once", "deny"]));
     assert_eq!(asks[3]["kind"], "question");
     assert_eq!(asks[3]["questions"], json!([{"id": "q1", "question": "Colour?", "choices": ["red", "blue"], "multi": true}]));
+    assert_eq!(asks[4]["keyed"], true);
+    assert_eq!(asks[4]["command"], "");
+    assert_eq!(asks[4].get("cwd"), None);
+    assert_eq!(asks[4]["offers"], json!(["deny"]));
 }
 
 #[test]
 fn a_view_carries_the_newest_open_asks_up_to_its_limit() {
     let (core, reads) = setup();
-    let entries = (1..=ASKS_MAX as u64 + 1).map(|n| entry(n, n * 1_000, json!({"event": "clarify.request", "request_id": format!("r{n}"), "question": "?"}))).collect();
+    let entries = (1..=ASKS_MAX as u64 + 1).map(|n| entry(n, n * 1_000, json!({"event": "clarify.request", "request_id": format!("r{n}"), "question": "?", "ask_gen": n}))).collect();
     chat(&core, "s1", "Asks", entries);
-    core.chats.lock().unwrap()[0].open_asks = (1..=ASKS_MAX + 1).map(|n| format!("r{n}")).collect();
+    core.chats.lock().unwrap()[0].open_asks = (1..=ASKS_MAX as u64 + 1).map(|n| (format!("r{n}"), n)).collect();
     let asks = ask(&reads, json!({"t": "open", "id": 1, "chat": "agent:s1"}))["view"]["asks"].as_array().unwrap().clone();
     assert_eq!(asks.len(), ASKS_MAX);
     assert_eq!(asks[0]["id"], "r2");
@@ -345,7 +438,7 @@ fn the_switch_off_and_a_phone_the_gate_does_not_keep_are_refused_and_a_closed_st
     // A session that closed before its read began is sent nothing.
     let (closed, rx) = reply();
     closed.alive.store(false, Ordering::SeqCst);
-    assert!(reads.take(PHONE, &json!({"t": "list", "id": 4}), closed).is_none());
+    assert!(reads.take(PHONE, SESSION, &json!({"t": "list", "id": 4}), closed).is_none());
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
 }
 
@@ -367,7 +460,7 @@ fn what_changes_during_the_read_is_checked_again_before_the_answer_goes() {
     let (reply, rx) = reply();
     let closing = reply.clone();
     *core.on_read.lock().unwrap() = Some(Box::new(move || closing.alive.store(false, Ordering::SeqCst)));
-    assert!(reads.take(PHONE, &json!({"t": "open", "id": 3, "chat": "agent:s1"}), reply).is_none());
+    assert!(reads.take(PHONE, SESSION, &json!({"t": "open", "id": 3, "chat": "agent:s1"}), reply).is_none());
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "a closed session hears nothing");
 }
 
@@ -390,14 +483,14 @@ fn reads_past_their_limit_are_refused_busy_at_once() {
     let mut waiting = Vec::new();
     for n in 0..READS_AT_ONCE {
         let (r, rx) = reply();
-        assert!(reads.take(PHONE, &json!({"t": "open", "id": n, "chat": "agent:s1"}), r).is_none());
+        assert!(reads.take(PHONE, SESSION, &json!({"t": "open", "id": n, "chat": "agent:s1"}), r).is_none());
         waiting.push(rx);
     }
     for _ in 0..READS_AT_ONCE {
         began.recv_timeout(WAIT).expect("each read began");
     }
     let (r, _) = reply();
-    let past = reads.take(PHONE, &json!({"t": "open", "id": 99, "chat": "agent:s1"}), r).expect("answered at once");
+    let past = reads.take(PHONE, SESSION, &json!({"t": "open", "id": 99, "chat": "agent:s1"}), r).expect("answered at once");
     assert_eq!(serde_json::from_slice::<Value>(&past).unwrap(), refusal(99, "open", "busy"));
     *core.hold.lock().unwrap() = None;
     for _ in 0..READS_AT_ONCE {
@@ -411,14 +504,17 @@ fn reads_past_their_limit_are_refused_busy_at_once() {
 }
 
 #[test]
-fn only_the_three_reads_are_claimed() {
+fn only_the_chat_requests_are_claimed() {
     for (message, claimed) in [
         (json!({"t": "list", "id": 1}), true),
         (json!({"t": "open", "id": 1, "chat": "agent:s1"}), true),
         (json!({"t": "catchup", "id": 1, "chat": "agent:s1"}), true),
         (json!({"t": "sim_list", "id": 1}), false),
-        (json!({"t": "allow", "id": 1, "chat": "agent:s1", "ask": "open"}), false),
-        (json!({"t": "reply", "id": 1, "chat": "list"}), false),
+        (json!({"t": "allow", "id": 1, "chat": "agent:s1", "ask": "open"}), true),
+        (json!({"t": "reply", "id": 1, "chat": "agent:s1"}), true),
+        (json!({"t": "stop", "id": 1, "chat": "agent:s1"}), true),
+        (json!({"t": "search", "id": 1, "words": "list"}), false),
+        (json!({"t": "send", "id": 1, "chat": "agent:s1", "message": "stop"}), false),
         (json!({"t": "status", "id": 1}), false),
     ] {
         assert_eq!(claim(&serde_json::to_vec(&message).unwrap()).is_some(), claimed, "{message}");
@@ -431,7 +527,7 @@ fn only_the_three_reads_are_claimed() {
 pub(crate) fn road_reads(device_id: &str) -> Arc<Reads> {
     let core = Arc::new(FakeCore { on: AtomicBool::new(true), gate: Mutex::new(Some(gate_keeping(vec![device(device_id, Level::Watch)]))), ..FakeCore::default() });
     chat(&core, "s1", "Build", a_session());
-    Reads::new(core)
+    Reads::made(core, false)
 }
 
 /// A session's reply for the stream table's tests, and what it hears.

@@ -249,6 +249,42 @@ describe("pairing a phone in the shell, from the page", () => {
     expect(h.allowed).toEqual([]);
   });
 
+  it("waits for a cancel to reach the shell before it asks for a new code (CodeRabbit on #908)", async () => {
+    let cancelled: () => void = () => {};
+    let open = false;
+    const h = await harness({
+      // The shell's pairing stays open until its cancel is done, and a start meanwhile is `busy`, as the shell's own is.
+      remote_pairing_start: () => {
+        if (open) throw "busy";
+        open = true;
+        return { pairing: 4, doorId: DOOR, tokenHash: HASH, link: LINK, expiresAt: 120_000 };
+      },
+      remote_pairing_cancel: () => new Promise<void>((resolve) => { cancelled = () => { open = false; resolve(); }; }),
+    });
+    expect(await h.pairing.start()).toBe(true);
+    h.pairing.cancel();
+    const again = h.pairing.start();
+    await settle();
+    expect(h.cmds().filter((c) => c === "remote_pairing_start")).toHaveLength(1);
+    cancelled();
+    expect(await again).toBe(true);
+    expect(h.views.at(-1)).toEqual({ phase: "showing", link: LINK, expiresAt: 120_000 });
+  });
+
+  it("asks nothing when cancelled again while it waited for the last cancel", async () => {
+    let cancelled: () => void = () => {};
+    const h = await harness({ remote_pairing_cancel: () => new Promise<void>((resolve) => { cancelled = resolve; }) });
+    expect(await h.pairing.start()).toBe(true);
+    h.pairing.cancel();
+    const again = h.pairing.start();
+    await settle();
+    h.pairing.cancel();
+    cancelled();
+    expect(await again).toBe(false);
+    expect(h.cmds().filter((c) => c === "remote_pairing_start")).toHaveLength(1);
+    expect(h.views.at(-1)).toEqual({ phase: "idle" });
+  });
+
   it("ends at a wrong code, and takes no digits before the shell asks for them", async () => {
     const early = await harness();
     await early.pairing.start();

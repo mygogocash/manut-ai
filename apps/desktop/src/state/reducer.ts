@@ -73,7 +73,7 @@ import {
   answerSlot,
   applyOpened,
 } from "./helpers";
-import { folderKey, isSessionChat } from "./chatRoutes";
+import { folderKey, isSessionChat } from "./chatKeys";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
 import { addUsage, readUsage } from "./usage";

@@ -734,7 +734,7 @@ pub fn sweep_pending(spare: Option<&str>) -> Result<usize, String> {
 /// The whole document, K and all, for the shell's own pairing (item 206h); `None` when nothing is kept. Never the page's.
 pub fn read_doc() -> Result<Option<Doc>, String> {
     #[cfg(target_os = "macos")]
-    return mac::read_doc(&crate::api_link::mac::default_keychain()?).map_err(String::from);
+    return mac::read_doc_with(crate::api_link::mac::default_keychain);
     #[cfg(not(target_os = "macos"))]
     return Err("unavailable".into());
 }
@@ -786,7 +786,7 @@ pub fn set_level(id: &str, level: Level, terminal: bool, manage: bool) -> Result
 /// Runs one change on the held document and writes it back.
 pub fn change(edit: impl FnOnce(Doc) -> Result<Doc, &'static str>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    return mac::change(&crate::api_link::mac::default_keychain()?, edit).map_err(String::from);
+    return mac::change_with(crate::api_link::mac::default_keychain, edit);
     #[cfg(not(target_os = "macos"))]
     return {
         let _ = edit;
@@ -920,9 +920,20 @@ pub mod mac {
         with_k: bool,
         read_back: Option<&str>,
     ) -> Result<Option<Zeroizing<String>>, String> {
+        under_lock(lookup, |keychain| read_locked(keychain, with_k, read_back))
+    }
+
+    /// Takes the lock, looks the keychain up and runs `f` on it, all under the lock. A lookup that fails drops what the gate
+    /// and the sessions learned, inside the lock, for every caller: the page's read, the shell's pairing read and every
+    /// change (CodeRabbit on #908). Before, only the page's read dropped them, so a phone learned earlier stayed admitted
+    /// after the shell's own read had found no keychain at all.
+    fn under_lock<T>(
+        lookup: impl FnOnce() -> Result<SecKeychain, String>,
+        f: impl FnOnce(&SecKeychain) -> Result<T, &'static str>,
+    ) -> Result<T, String> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         match lookup() {
-            Ok(keychain) => read_locked(&keychain, with_k, read_back).map_err(String::from),
+            Ok(keychain) => f(&keychain).map_err(String::from),
             Err(error) => {
                 crate::remote_gate::learn(None);
                 crate::remote_channel::learn(None);
@@ -1050,8 +1061,11 @@ pub mod mac {
 
     /// The whole document, for the shell's own pairing (item 206h, remote_pairing.rs), which needs the host id and how many
     /// phones are kept; never handed to the page. The gate and the sessions learn from it as from every read.
-    pub fn read_doc(keychain: &SecKeychain) -> Result<Option<Doc>, &'static str> {
-        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    pub fn read_doc_with(lookup: impl FnOnce() -> Result<SecKeychain, String>) -> Result<Option<Doc>, String> {
+        under_lock(lookup, read_doc_locked)
+    }
+
+    fn read_doc_locked(keychain: &SecKeychain) -> Result<Option<Doc>, &'static str> {
         let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
             crate::remote_gate::learn(None);
             crate::remote_channel::learn(None);
@@ -1075,8 +1089,21 @@ pub mod mac {
         relay_key::sign(host, message.as_bytes()).map(|raw| b64url(&raw))
     }
 
+    /// `change` on a keychain already looked up: Unpair's removal from both items (`remove_device`) and the tests.
     pub fn change(keychain: &SecKeychain, edit: impl FnOnce(Doc) -> Result<Doc, &'static str>) -> Result<(), &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        change_locked(keychain, edit)
+    }
+
+    /// `change` with the keychain looked up under the lock, as `read_with` does.
+    pub fn change_with(
+        lookup: impl FnOnce() -> Result<SecKeychain, String>,
+        edit: impl FnOnce(Doc) -> Result<Doc, &'static str>,
+    ) -> Result<(), String> {
+        under_lock(lookup, |keychain| change_locked(keychain, edit))
+    }
+
+    fn change_locked(keychain: &SecKeychain, edit: impl FnOnce(Doc) -> Result<Doc, &'static str>) -> Result<(), &'static str> {
         let doc = super::forget_on_failure(read_item(keychain, ACCOUNT))?.and_then(|held| parse(&held)).unwrap_or_default();
         let next = edit(doc)?;
         write_item(keychain, ACCOUNT, &write_text(&next)?)?;
@@ -1147,6 +1174,29 @@ mod tests {
         assert_eq!(result.err().as_deref(), Some("keychain"));
         let gate = crate::remote_gate::gate();
         assert_eq!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full), Err("unknown_device"));
+    }
+
+    /// The shell's own pairing read and every change drop the learned grants on a failed lookup as the page's read does, so
+    /// a phone learned earlier is not admitted after the shell found no keychain (CodeRabbit on #908).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn every_failed_lookup_clears_the_tables() {
+        // A phone no other test teaches, so another test's grant cannot stand in for this one between the drop and the check.
+        let mut phone = device(31);
+        phone.level = Level::Work;
+        let id = phone.id.clone();
+        let teach = |phone: Device| {
+            move || {
+                assert!(super::mac::LOCK.try_lock().is_err(), "the lookup must run while the lock is held");
+                crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
+                Err::<security_framework::os::macos::keychain::SecKeychain, _>("keychain".to_string())
+            }
+        };
+        let admitted = || crate::remote_gate::gate().as_ref().unwrap().admit(&id, "list", crate::remote_gate::Form::Full);
+        assert_eq!(super::mac::read_doc_with(teach(phone.clone())).err().as_deref(), Some("keychain"));
+        assert_eq!(admitted(), Err("unknown_device"));
+        assert_eq!(super::mac::change_with(teach(phone), Ok).err().as_deref(), Some("keychain"));
+        assert_eq!(admitted(), Err("unknown_device"));
     }
 
     const D: &str = "ND3D5rH1njNLwBqTX5kqQnpFLNKx73U6tRrpFvS5o1g";

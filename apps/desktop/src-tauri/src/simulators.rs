@@ -799,11 +799,18 @@ impl Simulators {
     }
 
     pub fn start(&self, id: &str) -> Result<(), String> {
+        self.start_if(id, &|| Ok(()))
+    }
+
+    /// `start`, with `still` asked once the device has been listed, right before it is booted or launched: a phone's
+    /// Start checks its grant again there, since the listing can take seconds (remote_sim_acts.rs).
+    pub fn start_if(&self, id: &str, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         let _turn = self.turn(id)?;
         let (tools, target, state) = self.listed(id)?;
         if state != Power::Off {
             return Err("not_off".into());
         }
+        still()?;
         match target {
             Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["boot", &udid], BOOT_LIMIT, SMALL_CAP), "not_started"),
             Target::Android(name) => self.start_android(tools.android.as_ref().ok_or("unknown_device")?, &name, false),
@@ -868,16 +875,24 @@ impl Simulators {
     }
 
     pub fn stop(&self, id: &str) -> Result<(), String> {
+        self.stop_if(id, &|| Ok(()))
+    }
+
+    /// `stop`, with `still` asked right before the device is told to shut down or its process to end: after the listing
+    /// for either, and for Android after the wait for its console, which can last a minute (`to_stop`).
+    pub fn stop_if(&self, id: &str, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         let _turn = self.turn(id)?;
         let (tools, target, state) = self.listed(id)?;
         if !matches!(state, Power::On | Power::Starting) {
             return Err("not_on".into());
         }
         match target {
-            Target::Ios(udid) => Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["shutdown", &udid], STEP_LIMIT, SMALL_CAP), "not_stopped"),
+            Target::Ios(udid) => still().and_then(|()| Self::ok(self.simctl(tools.xcode.as_ref().ok_or("unknown_device")?, &["shutdown", &udid], STEP_LIMIT, SMALL_CAP), "not_stopped")),
             Target::Android(name) => {
                 let android = tools.android.as_ref().ok_or("unknown_device")?;
-                match self.to_stop(android, &name)? {
+                let stopping = self.to_stop(android, &name)?;
+                still()?;
+                match stopping {
                     Stopping::Console(serial) => Self::ok(self.adb(android, &["-s", &serial, "emu", "kill"], STEP_LIMIT, SMALL_CAP), "not_stopped")?,
                     Stopping::Process(pid) => self.run.terminate(pid)?,
                 }
@@ -1427,6 +1442,37 @@ mod tests {
         r.sims.erase(&format!("ios:{UDID_A}")).unwrap();
         assert_eq!(r.stand.argvs().last().unwrap(), &format!("simctl erase {UDID_A}"));
         assert!(r.stand.calls().iter().all(|c| c.exe == "/X/Developer/usr/bin/simctl" && !c.spawned));
+    }
+
+    /// A phone's Start or Shut down checks its grant again once the device is listed, and for Android once its console is
+    /// found, right before the act: a refusal there boots, launches, kills and ends nothing (CodeRabbit on #908).
+    #[test]
+    fn a_refused_check_before_the_act_begins_nothing() {
+        let no = || Err::<(), String>("level".into());
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let counted = || {
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        };
+        let r = rig(true, false);
+        r.stand.answer(&format!("simctl shutdown {UDID_B}"), 0, "");
+        assert_eq!(r.sims.start_if(&format!("ios:{UDID_A}"), &no), Err("level".into()));
+        assert_eq!(r.sims.stop_if(&format!("ios:{UDID_B}"), &no), Err("level".into()));
+        assert!(!r.stand.argvs().iter().any(|a| a.contains("boot") || a.contains("shutdown")));
+        r.sims.stop_if(&format!("ios:{UDID_B}"), &counted).unwrap();
+        assert_eq!(r.stand.argvs().last().unwrap(), &format!("simctl shutdown {UDID_B}"));
+
+        let r = rig(false, true);
+        let id = format!("android:{AVD}");
+        assert_eq!(r.sims.start_if(&id, &no), Err("level".into()));
+        assert!(!r.stand.calls().iter().any(|c| c.spawned));
+        r.sims.start_if(&id, &counted).unwrap();
+        running(&r, "device");
+        r.stand.answer("adb -s emulator-5554 emu kill", 0, "OK\r\n");
+        assert_eq!(r.sims.stop_if(&id, &no), Err("level".into()));
+        assert!(!r.stand.argvs().iter().any(|a| a.contains("emu kill")));
+        assert_eq!(state_of(&r, &id), Some(Power::On), "still on, and not marked stopping");
+        assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[test]
