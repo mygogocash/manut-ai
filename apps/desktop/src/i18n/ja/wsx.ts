@@ -72,6 +72,7 @@ export const wsx: Record<keyof typeof en, string> = {
   "wsx.dev.everywhereDone": "サインアウトしたほかの端末: {count}。この端末はサインインしたままです。",
   "wsx.dev.failedChange": "サインアウトできませんでした。何も変わっていません。",
   "wsx.dev.unknownChange": "サインアウトを確認できなかったため、一覧を読み直しました。",
+  "wsx.dev.notSignedOut": "サインアウトできませんでした。一覧のデバイスはこのワークスペースにサインインしたままです。もう一度お試しください。",
   "wsx.dev.thisDevice": "この端末をサインアウトするには、アカウントメニューのサインアウトを使ってください。",
   "wsx.dev.gone": "その端末はすでにサインアウトしています。",
   "wsx.dev.noOwn": "このワークスペース自体のサインインには、表示する端末がありません。",

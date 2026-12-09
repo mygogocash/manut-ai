@@ -70,6 +70,7 @@ export const wsx = {
   "wsx.dev.everywhereDone": "Other devices signed out: {count}. This device stays signed in.",
   "wsx.dev.failedChange": "Couldn't sign out. Nothing changed.",
   "wsx.dev.unknownChange": "We could not confirm the sign-out, so the list was read again.",
+  "wsx.dev.notSignedOut": "Couldn't sign out. The devices listed are still signed in to this workspace. Try again.",
   "wsx.dev.thisDevice": "To sign out this device, use Sign out in the account menu.",
   "wsx.dev.gone": "That device was already signed out.",
   "wsx.dev.noOwn": "This workspace's own sign-in has no devices to list.",

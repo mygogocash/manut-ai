@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 1, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
+In flight 3, ready to build 1, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
 
-## In flight (2)
+## In flight (3)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,6 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 206i | `feat/sim-acts-shell` | What 206h left: `sim_list` and `sim_power` decided in the shell behind the switch, each reading the switch at the moment of use and checking in its own handler that the ... | Opus |
 | 237q2 | `feat/artifacts-rest` | What 237q (#863) left: the pages and sheets a member made on Connected, which the API must keep first (it keeps none today, `docs/decisions/237q-artifacts-all.md`); and ... | Opus |
+| 237u2 | `feat/device-signout-ends-signin` | Signing out one of the owner's devices from Settings ends that device's account sign-in too (left by #909, CodeRabbit on #880): today `end-owner-device` and ... | Opus |
 
 ## Ready to build (1)
 
