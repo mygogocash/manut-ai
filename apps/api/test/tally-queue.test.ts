@@ -61,7 +61,7 @@ describe("the queue of tally reports", () => {
   it("holds at most the limit, dropping the oldest, and the limit plus one is the case", () => {
     const kv = memoryKv();
     for (let i = 0; i < MAX_PENDING_TALLIES + 1; i++) enqueueTally(kv, report(`r${i}`));
-    const waiting = kv.list<TallyReport>({ prefix: "tally:" });
+    const waiting = [...kv.list<TallyReport>({ prefix: "tally:" })];
     expect(waiting).toHaveLength(MAX_PENDING_TALLIES);
     expect(waiting[0]![1].requestId).toBe("r1");
   });
