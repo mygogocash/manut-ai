@@ -33,7 +33,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -62,6 +62,8 @@ pub const HELLO_TIMEOUT: Duration = Duration::from_secs(15);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long one write may wait on a relay that stopped reading before the socket is dropped.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
+/// At most this many of the relay's resolved addresses are tried at each dial.
+const ADDRESSES_MAX: usize = 8;
 /// How long the socket's thread waits for the relay between looks at what the page asked it to send: short while a stream
 /// is open, so a phone's answer is not held, and longer while none is, so an idle Mac wakes rarely.
 const POLL_BUSY: Duration = Duration::from_millis(20);
@@ -758,8 +760,8 @@ fn connect(url: &str) -> Result<WebSocket<Conn>, Ended> {
     let host = parsed.host_str().ok_or(Ended::Dropped { ready: false })?.to_owned();
     let tls = parsed.scheme() == "wss";
     let port = parsed.port_or_known_default().ok_or(Ended::Dropped { ready: false })?;
-    let addr = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next()).ok_or(Ended::Dropped { ready: false })?;
-    let tcp = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|_| Ended::Dropped { ready: false })?;
+    let addrs: Vec<SocketAddr> = (host.as_str(), port).to_socket_addrs().map_err(|_| Ended::Dropped { ready: false })?.take(ADDRESSES_MAX).collect();
+    let tcp = connect_any(&addrs, CONNECT_TIMEOUT).ok_or(Ended::Dropped { ready: false })?;
     let _ = tcp.set_nodelay(true);
     tcp.set_read_timeout(Some(CONNECT_TIMEOUT)).map_err(|_| Ended::Dropped { ready: false })?;
     tcp.set_write_timeout(Some(WRITE_TIMEOUT)).map_err(|_| Ended::Dropped { ready: false })?;
@@ -956,6 +958,20 @@ impl Reply for RelayReply {
     fn alive(&self) -> bool {
         self.link.upgrade().is_some_and(|link| link.lock_or_recover().streams.session_of(self.stream) == Some(self.session))
     }
+}
+
+/// The first of `addrs` that takes a connection, tried in order within `total` between them: a name that resolves to an
+/// address nothing answers on first (`localhost` as `::1` while `wrangler dev` listens on `127.0.0.1`, or a relay with one
+/// address down) still reaches the one that does. None when none did in time.
+fn connect_any(addrs: &[SocketAddr], total: Duration) -> Option<TcpStream> {
+    let deadline = Instant::now() + total;
+    for addr in addrs {
+        let left = deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero())?;
+        if let Ok(tcp) = TcpStream::connect_timeout(addr, left) {
+            return Some(tcp);
+        }
+    }
+    None
 }
 
 // --- The one running link, and the page's commands -------------------------------------------------------------------

@@ -833,3 +833,14 @@ fn a_control_message_the_relay_could_not_read_is_refused_alone_and_never_closes_
     }
     assert!(drain(&mut link).0.is_empty(), "nothing malformed reached the relay");
 }
+
+#[test]
+fn a_dial_tries_the_next_address_when_the_first_takes_no_connection() {
+    // A port nothing listens on: bound, then let go, so a connection to it is refused at once.
+    let gone = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let live = TcpListener::bind("127.0.0.1:0").unwrap();
+    let tcp = connect_any(&[gone, live.local_addr().unwrap()], Duration::from_secs(5)).expect("the second address answers");
+    assert_eq!(tcp.peer_addr().unwrap(), live.local_addr().unwrap());
+    assert!(connect_any(&[gone], Duration::from_secs(5)).is_none());
+    assert!(connect_any(&[], Duration::from_secs(5)).is_none());
+}
