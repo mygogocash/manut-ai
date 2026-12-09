@@ -71,9 +71,9 @@ type Opened = { response: Response; settled: () => Promise<void> };
 
 /// The route called directly, with the Worker's `waitUntil` collected so a test can wait for every settlement.
 async function post(headers: Record<string, string>, payload: unknown, provider: ModelProvider, extra: { idleMs?: number } = {},
-  env = hosted()): Promise<Opened> {
+  env = hosted(), signal?: AbortSignal): Promise<Opened> {
   const request = new Request(`https://api.manut.test${BUDDY_HOSTED_STREAM_PATH}`, { method: "POST",
-    headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(payload) });
+    headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify(payload), ...(signal ? { signal } : {}) });
   const pending: Promise<unknown>[] = [];
   const response = await buddyHostedRoute(request, new URL(request.url), env,
     { provider, waitUntil: (work) => pending.push(work), ...extra });
@@ -273,6 +273,59 @@ describe("the gateway's stream, stopped before a single read", () => {
     expect(await opened.stream.ended).toMatchObject({ outcome: "stopped", charged: "worst_case" });
     expect(provider.aborted).toBe(true);
     expect(await settledOnce(shop.tenant)).toMatchObject({ outcome: "unreadable" });
+  });
+});
+
+describe("CodeRabbit's findings on merged #883", () => {
+  it("stops the provider's open when the person's connection closes before its first answer, and releases the hold", async () => {
+    const { shop, headers } = await ownedShop();
+    const gone = new AbortController();
+    let opening!: () => void;
+    const asked = new Promise<void>((resolve) => (opening = resolve));
+    // A provider that answers nothing until its signal aborts, then fails as fetch does when aborted.
+    const provider = {
+      id: "slow",
+      missing: null,
+      aborted: false,
+      async complete(): Promise<ChatResult> {
+        throw new Error("unused");
+      },
+      async stream(_request: unknown, signal: AbortSignal): Promise<AsyncIterable<StreamPiece>> {
+        opening();
+        await aborted(signal);
+        provider.aborted = true;
+        throw new DOMException("aborted", "AbortError");
+      },
+    } satisfies ModelProvider;
+    const pending = post(headers, body(), provider, {}, hosted(), gone.signal);
+    await asked;
+    expect((await usage(shop.tenant)).holds).toHaveLength(1);
+    gone.abort();
+    const opened = await pending;
+    expect(opened.response.status).toBe(502);
+    expect(provider.aborted).toBe(true);
+    expect(await settledOnce(shop.tenant)).toMatchObject({ outcome: "failed", millisatang: 0 });
+  });
+
+  it("settles once on stop() after one piece was read, though the reader never reads again", async () => {
+    const { shop } = await ownedShop();
+    const provider = streaming(async function* (signal) {
+      yield { type: "usage", inputTokens: 40, outputTokens: 1 };
+      yield { type: "text", text: "สวัส" };
+      await aborted(signal);
+      yield { type: "text", text: "never read" };
+    });
+    const opened = await streamModel(bindings, shop.tenant,
+      { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
+      { provider });
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    const reader = opened.stream.text[Symbol.asyncIterator]();
+    expect(await reader.next()).toEqual({ done: false, value: "สวัส" });
+    opened.stream.stop();
+    expect(await opened.stream.ended).toMatchObject({ outcome: "stopped", charged: "counted" });
+    expect(provider.aborted).toBe(true);
+    expect(await settledOnce(shop.tenant)).toMatchObject({ outcome: "ok", inputTokens: 40, outputTokens: 1 });
   });
 });
 

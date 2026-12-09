@@ -253,6 +253,9 @@ async function stream(request: Request, env: BuddyHostedEnv, shop: string, provi
   const opened: StreamOpenResult = await streamModel(env, shop, ready.built, {
     provider,
     requestKey: ready.requestId!,
+    // The person's closed connection stops the call even before the provider's first answer, when the body's cancel hook
+    // below does not exist yet.
+    signal: request.signal,
     ...(options.now ? { now: options.now } : {}),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
   });
