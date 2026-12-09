@@ -993,10 +993,13 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     nothing needs the person (item 222b, `listsPartial` and `allClear` in `packages/mobile-ui`).
   - `open` and `catchup` answer the whole chat, folded from the core's journal (already masked there): the person's
     sends, the agent's answers, rewinds and dropped sends taken back, and the asks the core holds open, every text masked
-    again with hidden characters as visible marks. An answer of a turn whose blocks the app reads itself (helpers, reach,
-    share) is left out, and no step is said. Since item 222b the cursor names the chat's projection in this run
-    (`core:<run>:<n>`), so a catch-up from either answerer's cursor at the other is the whole chat: nothing is lost or
-    doubled.
+    again with hidden characters as visible marks. An answer that opens a block the app reads itself (a fence of `manut-helpers`,
+    `helpers`, `manut-read`, `manut-send`, `manut-open` or `manut-share`, quoted or not) is left out whatever its turn's
+    marks, since the page marks a turn only after the core journalled its start; no step is said. Since item 222b the
+    cursor names the chat's projection in this run (`core:<run>:<n>`), so a catch-up from either answerer's cursor at the
+    other is the whole chat and nothing is doubled; but the phone replaces what it showed with that chat, so an answer the
+    page showed and the core leaves out (one with such a block, or one past the answer's byte limit) leaves the phone's
+    view until the page answers again. The journal itself keeps it.
   - Each open ask is at revision its core record's generation (the `ask_gen` stamped on its event); an ask whose newest
     journal event is of another generation is not shown. An approval offers Allow once and No as the page's
     `approvalView` does: only those its `choices` hold, and only No for a command cut at the limit or one the journal
