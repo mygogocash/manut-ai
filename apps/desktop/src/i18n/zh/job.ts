@@ -103,6 +103,9 @@ export const job: Record<keyof typeof en, string> = {
   "job.next.openRun": "查看新的运行",
   "job.next.refused": "无法开始（{reason}）。这个工作没有变化。请检查后再试。",
   "job.next.unknown": "没有收到回复，无法确认是否已开始。上方正在重新读取这个工作；再试之前请先查看。再按一次最多只会执行一次。",
+  "job.next.moved": "打开后这个工作有了变化。请重新查看后再选择。",
+  "job.next.notOffered": "这个工作现在不能这样做。",
+  "job.next.notRedoable": "这个工作无法从这里重新执行：它原本针对的内容已不再保存。请跳过这一步，或重新请求这个工作。",
   "job.next.none": "这一步暂时还不能在这里重试。",
   "job.next.noneRedo": "暂时还不能只重试这一步。“再做一次”会把整个工作重新做一遍。",
   // Something was wrong's quick picks (item 237o)
