@@ -1019,10 +1019,12 @@ export class MockHost {
   private runRoutine(id: unknown, press: unknown): { run: RoutineLastRun } {
     const key = this.needText(id, "routine");
     const pressed = this.needText(press, "press");
-    const done = this.runPresses.get(pressed);
-    if (done) return { run: { ...done } };
     const stored = this.routines.find((r) => r.routine.id === key);
     if (!stored) throw new OpError("not_found", "No such routine.");
+    // A press is remembered with its routine, as the API looks it up: the same id sent for another routine is its own press.
+    const memory = `${key}\u0000${pressed}`;
+    const done = this.runPresses.get(memory);
+    if (done) return { run: { ...done } };
     if (!stored.enabled) throw new OpError("routine_paused", t("routines.run.refused", { why: t("routines.run.why.routine_paused") }));
     const { routine } = stored;
     const bot = RUN_MEMBER[routine.action];
@@ -1048,7 +1050,7 @@ export class MockHost {
     else this.moveJob(job, "drafted", at);
     const run: RoutineLastRun = { status: "done", at, reason: null, job: job.id };
     stored.lastRun = run;
-    this.runPresses.set(pressed, run);
+    this.runPresses.set(memory, run);
     if (this.runPresses.size > RUN_PRESSES_MAX) this.runPresses.delete(this.runPresses.keys().next().value!);
     return { run: { ...run } };
   }

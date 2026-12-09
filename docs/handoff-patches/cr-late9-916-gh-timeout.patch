@@ -1,0 +1,49 @@
+--- a/.claude/skills/lead-merge/scripts/pipeline-q.sh
++++ b/.claude/skills/lead-merge/scripts/pipeline-q.sh
+@@ -86,9 +86,16 @@
+ # call now ends after GH_CALL_SECONDS with timeout's status 124, which the callers already take as a failed call: a read
+ # that fails is "no answer" (a held or skipped entry, tried again next pass), never "nothing there".
+ GH_CALL_SECONDS=${GH_CALL_SECONDS:-120}
+-case "$GH_CALL_SECONDS" in ''|*[!0-9]*|0) echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1 ;; esac
+-# `timeout` runs the gh first on PATH, never this function, so the tests' stand-in gh is the one timed.
++case "$GH_CALL_SECONDS" in ''|*[!0-9]*) echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1 ;; esac
++# 00 is zero too, and `timeout 0` means no limit: the value is read as a decimal number, so every spelling of zero is refused.
++[ "$((10#$GH_CALL_SECONDS))" -ge 1 ] || { echo "GH_CALL_SECONDS must be a whole number of seconds, at least 1"; exit 1; }
++GH_CALL_SECONDS=$((10#$GH_CALL_SECONDS))
++export GH_CALL_SECONDS
++# `timeout` runs the gh first on PATH, never this function, so the tests' stand-in gh is the one timed. The function is
++# exported, so the bash processes the queue starts (cr-state.sh through cr_clear, finish-item.sh) run their gh calls
++# under the same limit and a stall in one of them cannot stop the queue.
+ gh() { timeout "$GH_CALL_SECONDS" gh "$@"; }
++export -f gh
+ hold() { locked drop "$1"; printf '%s\t%s\n' "$1" "$2" >> "$held"; log "HELD #$(cut -d: -f2 <<<"$1"): $2"; }
+ 
+ # The newest CI run (push or workflow_dispatch, as ci-wait.sh counts them) of <branch> at <sha>: "<state> <id> <attempt>",
+--- a/.claude/skills/lead-merge/scripts/merge-queue.test.mjs
++++ b/.claude/skills/lead-merge/scripts/merge-queue.test.mjs
+@@ -197,10 +197,24 @@
+     assert.equal(hung.state, "none 0 0");
+     assert.ok(hung.ms < 10_000, `a hung gh held the call for ${hung.ms} ms`);
+     assert.equal(ciOf(1, false).state, "green 21 1");
++  });
++
++  it("keeps a positive GH_CALL_SECONDS with a leading zero, and hands the limit to the scripts the queue starts", () => {
++    const w = world("child-limit");
++    mkdirSync(join(w.dir, "hang"), { recursive: true });
++    writeFileSync(join(w.dir, "hang", "gh"), "#!/bin/bash\nsleep 30\n");
++    chmodSync(join(w.dir, "hang", "gh"), 0o755);
++    const started = Date.now();
++    const out = spawnSync("bash", ["-c", `. "$0"; bash -c 'gh api x; echo "status=$?"'`, queue], {
++      env: { ...w.env, GH_CALL_SECONDS: "01", PATH: `${join(w.dir, "hang")}:${process.env.PATH}` }, encoding: "utf8", timeout: 20_000,
++    });
++    assert.equal(out.status, 0, out.stderr);
++    assert.match(out.stdout, /status=124/);
++    assert.ok(Date.now() - started < 10_000);
+   });
+ 
+   it("refuses a GH_CALL_SECONDS that is not a whole number of at least 1", () => {
+-    for (const bad of ["0", "1.5", "soon", "-3"]) {
++    for (const bad of ["0", "00", "000", "1.5", "soon", "-3"]) {
+       const out = spawnSync("bash", ["-c", `. "$0"`, queue], { env: { ...world(`bad-limit-${bad}`).env, GH_CALL_SECONDS: bad }, encoding: "utf8" });
+       assert.notEqual(out.status, 0, `GH_CALL_SECONDS=${JSON.stringify(bad)} was taken`);
+       assert.match(out.stdout, /GH_CALL_SECONDS must be a whole number/);
