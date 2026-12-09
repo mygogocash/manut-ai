@@ -179,6 +179,9 @@ export function OwnDevicesView({ p }: { p: OwnDevicesProps }) {
 const KNOWN: Record<string, { key: "wsx.dev.failedChange" | "wsx.dev.gone" | "wsx.dev.thisDevice" | "wsx.dev.notSignedOut"; reread: boolean }> = {
   // The account sign-in could not be ended, so the API wrote nothing in the workspace (item 237u2): the list stands as it is.
   sign_out_unavailable: { key: "wsx.dev.notSignedOut", reread: false },
+  // Another device of the owner's is signing this one out at this moment (CodeRabbit on #921): the API refused before it
+  // ended any sign-in, so nothing changed, and the list is read again, since this device may be signed out by it.
+  sign_out_busy: { key: "wsx.dev.failedChange", reread: true },
   unknown_device: { key: "wsx.dev.gone", reread: true },
   this_device: { key: "wsx.dev.thisDevice", reread: true },
   owner_only: { key: "wsx.dev.failedChange", reread: false },

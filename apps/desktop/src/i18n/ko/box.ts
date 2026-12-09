@@ -37,7 +37,7 @@ export const box: Record<keyof typeof en, string> = {
   "box.skip.after": "이 채팅에서는 한 번만 물어봅니다. 새 채팅과 앱을 다시 시작한 뒤의 이 채팅은 Ask로 시작합니다.",
   "box.skip.refused": "Bypass는 이 채팅의 승인 메뉴에서 카드로 확인했을 때만 켜집니다.",
   "box.bypassBusy": "Bypass는 이 채팅을 다시 시작합니다. 답변이 끝날 때까지 기다리거나 멈춘 뒤에 켜 주세요.",
-  "box.bypassNot": "Bypass를 켜지 못했습니다: {error} 다시 시도할 수 있습니다.",
+  "box.bypassNot": "Bypass를 켜지 못했습니다. 다시 시도할 수 있습니다. 이유: {error}",
   "box.notChanged": "바뀌지 않았습니다: {error}",
   "box.group": "채팅 입력창",
   "box.after": "홈에서 보낸 뒤",

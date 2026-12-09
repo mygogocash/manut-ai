@@ -99,7 +99,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } 
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
-import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
+import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
 import { activityOf, jobOf, jobRows, redoRefusal, teamStateOf } from "./work";
@@ -306,7 +306,12 @@ const memberWords = (code: string): string | null =>
     : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
+/** Whether the routine's kept latest run is newer than `run`, so a replayed press's older run does not replace it. */
+function newerRun(kept: TeamRun | null | "unknown" | undefined, run: TeamRun): boolean {
+  return kept !== undefined && kept !== null && kept !== "unknown" && kept.instant > run.instant;
+}
+
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.run", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1593,7 +1598,9 @@ export class HttpHost {
     const run = decodeRun(json?.run);
     // An answer that is no run is never shown as one: the read that follows says what the API holds.
     if (run === null || run === "unknown") throw new OpError("unavailable", t("rt.change.unreadable"));
-    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routineId ? { ...r, lastRun: run } : r)) }));
+    // A replayed press answers its own, older run: another device may have finished a newer one since, and the routine's latest run
+    // is the newer. The press's answer is returned to the caller either way; only the kept read's latest-run state is guarded.
+    this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.map((r) => (r.id === routineId && !newerRun(r.lastRun, run) ? { ...r, lastRun: run } : r)) }));
     return { run: lastRunRow(run) as RoutineLastRun };
   }
 

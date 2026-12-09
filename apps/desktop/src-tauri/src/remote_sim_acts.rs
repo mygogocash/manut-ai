@@ -92,6 +92,10 @@ pub trait Reply: Send + Sync {
 pub trait Tools: Send + Sync {
     fn list(&self) -> Result<Value, String>;
     fn power(&self, id: &str, action: Action) -> Result<(), String>;
+    /// The device's screen now: a PNG's bytes, its width and its height (item 206j).
+    fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String>;
+    /// A tap or typing on the device (item 206j).
+    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String>;
 }
 
 impl Tools for crate::simulators::Simulators {
@@ -104,6 +108,21 @@ impl Tools for crate::simulators::Simulators {
             Action::Boot => self.start(id),
             Action::Shutdown => self.stop(id),
         }
+    }
+
+    fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String> {
+        let picture = crate::simulators::Simulators::picture(self, id)?;
+        // Bounded before decoding: the simulators module fits a picture within the frame's limit, and this is the check
+        // that does not rest on it.
+        if picture.data.len() > views::FRAME_MAX_BYTES.div_ceil(3) * 4 {
+            return Err("no_picture".into());
+        }
+        let bytes = BASE64URL_NOPAD.decode(picture.data.as_bytes()).map_err(|_| "no_picture".to_string())?;
+        Ok((bytes, picture.width, picture.height))
+    }
+
+    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String> {
+        crate::simulators::Simulators::input(self, id, input)
     }
 }
 
@@ -122,14 +141,23 @@ pub trait Env: Send + Sync + 'static {
     fn wall_ms(&self) -> u64 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
     }
+    /// Which simulators a phone holds Take control of changed (item 206j): main's page is woken to read them again
+    /// (`remote_sim_holds`). Nothing but the wake crosses here.
+    fn holds_changed(&self) {}
 }
 
 /// The app's simulators, given once they are made (lib.rs `setup`).
 static TOOLS: std::sync::OnceLock<Arc<crate::simulators::Simulators>> = std::sync::OnceLock::new();
+/// The app, so a change of the phones' holds can wake main's page (item 206j).
+static APP: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
 
-pub fn install(tools: Arc<crate::simulators::Simulators>) {
+pub fn install(tools: Arc<crate::simulators::Simulators>, app: tauri::AppHandle) {
     let _ = TOOLS.set(tools);
+    let _ = APP.set(app);
 }
+
+/// The event that wakes main's page to read the holds again. It carries nothing.
+pub const HOLDS_EVENT: &str = "remote-sim-holds";
 
 pub struct ShellEnv;
 
@@ -148,6 +176,13 @@ impl Env for ShellEnv {
 
     fn store_count(&self, device: &str, count: u32) -> Result<(), String> {
         crate::remote_keys::store_answer_count(device, self.wall_ms(), count)
+    }
+
+    fn holds_changed(&self) {
+        use tauri::Emitter;
+        if let Some(app) = APP.get() {
+            let _ = app.emit_to(crate::MAIN, HOLDS_EVENT, ());
+        }
     }
 }
 
@@ -204,17 +239,22 @@ struct State {
 pub struct Acts {
     env: Arc<dyn Env>,
     state: Mutex<State>,
+    /// The simulators' views the phones have open (item 206j).
+    views: views::Views,
 }
 
 /// Reads the name of a message a road opened, and whether it is a simulator request this module answers: an object whose
-/// `t` is a string beginning `sim_`. Anything else goes to the page as before.
+/// `t` is a string beginning `sim_`, or a simulator's view (item 206j, `views::claims`): a `view_open` that names a
+/// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::VIEW_PREFIX`). Anything else, a
+/// preview's view included, goes to the page as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
-    // Cheap first: a message that does not name `sim_` anywhere is never parsed here.
-    if !message.windows(4).any(|w| w == b"sim_") {
+    // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here.
+    if !message.windows(4).any(|w| w == b"sim_") && !message.windows(5).any(|w| w == b"view_") {
         return None;
     }
     let value: Value = serde_json::from_slice(message).ok()?;
-    value.get("t").and_then(Value::as_str).is_some_and(|t| t.starts_with("sim_")).then_some(value)
+    let name = value.get("t").and_then(Value::as_str)?;
+    (name.starts_with("sim_") || views::claims(&value)).then_some(value)
 }
 
 /// The id of a phone's simulator (machine-client's `SIM_ID`): `ios:` and an upper-case UUID, or `android:` and a virtual
@@ -243,8 +283,12 @@ pub fn answer_option(simulator: &str, action: Action) -> String {
         simulator: &'a str,
         action: Action,
     }
-    let request = serde_json::to_string(&(SIM_POWER, Payload { simulator, action })).unwrap_or_default();
-    let json = serde_json::to_string(&("text", request.as_str())).unwrap_or_default();
+    option_of(&serde_json::to_string(&(SIM_POWER, Payload { simulator, action })).unwrap_or_default())
+}
+
+/// `answerOption(request)` for a request's JSON text as the phone's `JSON.stringify` writes it.
+pub(crate) fn option_of(request: &str) -> String {
+    let json = serde_json::to_string(&("text", request)).unwrap_or_default();
     let mut hash = Sha256::new();
     hash.update(ANSWER_LABEL);
     hash.update([0u8]);
@@ -350,7 +394,7 @@ impl Drop for Slot<'_> {
 
 impl Acts {
     pub fn new(env: Arc<dyn Env>) -> Arc<Acts> {
-        Arc::new(Acts { env, state: Mutex::new(State::default()) })
+        Arc::new(Acts { env, state: Mutex::new(State::default()), views: views::Views::default() })
     }
 
     /// Takes one simulator request that arrived on `stream`, in the session `session` of `device`. Called by the stream
@@ -363,13 +407,40 @@ impl Acts {
             self.spend(device, request.get("passkey"));
             Some(bytes(&refusal))
         };
+        let key = Key { device: device.to_owned(), stream, session };
+        // A simulator's view (item 206j) is read whole here too, and answered on a thread of its own under the same limits.
+        if request.get("t").and_then(Value::as_str).is_some_and(|t| t.starts_with("view_")) {
+            let read = match views::read(request) {
+                Ok(read) => read,
+                Err(refusal) => return refuse_now(refusal),
+            };
+            let (id, name) = (read.id, read.name);
+            let acts = self.clone();
+            return self.run(key, id, name, false, reply, refuse_now, move |key, reply| acts.view_answer(key, &read, reply));
+        }
         let (id, act) = match read(request) {
             Ok(read) => read,
             Err(refusal) => return refuse_now(refusal),
         };
         let power = !matches!(act, Act::List);
         let name = if power { SIM_POWER } else { SIM_LIST };
-        let key = Key { device: device.to_owned(), stream, session };
+        let acts = self.clone();
+        self.run(key, id, name, power, reply, refuse_now, move |key, reply| acts.answer(key, id, &act, reply.as_ref()))
+    }
+
+    /// Takes a place for one request read whole and answers it on a thread of its own: refused `busy` at once past
+    /// `ACTS_MAX`, or past `ACTS_AT_ONCE` for a Start or a Shut down.
+    #[allow(clippy::too_many_arguments)]
+    fn run(
+        self: &Arc<Self>,
+        key: Key,
+        id: u64,
+        name: &str,
+        power: bool,
+        reply: Arc<dyn Reply>,
+        refuse_now: impl FnOnce(Value) -> Option<Vec<u8>>,
+        answer: impl FnOnce(&Key, &Arc<dyn Reply>) -> Value + Send + 'static,
+    ) -> Option<Vec<u8>> {
         {
             let mut state = self.state.lock_or_recover();
             let powers = state.channels.get(&key).map_or(0, |c| c.powers);
@@ -388,7 +459,7 @@ impl Acts {
         let call_key = key.clone();
         let spawned = std::thread::Builder::new().name("remote-sim-act".into()).spawn(move || {
             let _slot = Slot { acts: &acts, key: call_key.clone(), power };
-            let answer = acts.answer(&call_key, id, &act, reply.as_ref());
+            let answer = answer(&call_key, &reply);
             // A session that closed meanwhile is sent nothing; `send` checks it again under the road's lock.
             if reply.alive() {
                 reply.send(&bytes(&answer));
@@ -451,33 +522,46 @@ impl Acts {
             }
             Act::Power { simulator, action, passkey } => {
                 let (epoch, needs) = self.may(key, SIM_POWER, reply)?;
-                let session = key.session_name();
-                let request_id = work_binding(&key.device, &session);
+                let request_id = work_binding(&key.device, &key.session_name());
                 let option_id = answer_option(simulator, *action);
                 if let Some(passkey) = passkey {
-                    let answer = read_answer(passkey, &request_id, &option_id)?;
-                    let checked = crate::remote_gate::check_answer(self.env.gate(), &key.device, &answer)?;
-                    crate::remote_gate::finish_answer(self.env.gate(), checked, |count| self.env.store_count(&key.device, count))?;
+                    self.check(key, passkey, &option_id)?;
                     return self.power(key, id, simulator, *action, epoch, tools.as_ref(), reply);
                 }
-                let in_grace = match needs {
-                    Passkey::None => true,
-                    Passkey::Session => self.env.gate().lock_or_recover().get_or_insert_with(Gate::new).in_grace(&key.device, &session, Instant::now()),
-                    Passkey::Each => false,
-                };
-                if in_grace {
+                if self.in_grace(key, needs) {
                     return self.power(key, id, simulator, *action, epoch, tools.as_ref(), reply);
                 }
-                let nonce = self.env.nonce().ok_or("busy")?;
-                let binding = Binding { device_id: key.device.clone(), request_id: request_id.clone(), revision: 1, option_id: option_id.clone() };
-                let issued = {
-                    let mut gate = self.env.gate().lock_or_recover();
-                    gate.get_or_insert_with(Gate::new).issue(binding, nonce, Instant::now(), self.env.wall_ms())
-                }
-                .map_err(|why| if why == "busy" || why == "unknown_device" { why } else { "not_taken" })?;
-                Ok(json!({"t": "challenge", "id": id, "binding": request_id, "revision": 1, "option": option_id, "nonce": issued.id, "expiresAt": issued.expires_at}))
+                self.challenge(key, id, request_id, option_id)
             }
         }
+    }
+
+    /// Whether this channel needs no passkey for a request that needs `needs`: none, or Work's grace on the shell's clock.
+    fn in_grace(&self, key: &Key, needs: Passkey) -> bool {
+        match needs {
+            Passkey::None => true,
+            Passkey::Session => self.env.gate().lock_or_recover().get_or_insert_with(Gate::new).in_grace(&key.device, &key.session_name(), Instant::now()),
+            Passkey::Each => false,
+        }
+    }
+
+    /// Checks a passkey answer bound to this channel and `option_id` by the gate's own two halves, which begins the grace.
+    fn check(&self, key: &Key, passkey: &Value, option_id: &str) -> Result<(), &'static str> {
+        let answer = read_answer(passkey, &work_binding(&key.device, &key.session_name()), option_id)?;
+        let checked = crate::remote_gate::check_answer(self.env.gate(), &key.device, &answer)?;
+        crate::remote_gate::finish_answer(self.env.gate(), checked, |count| self.env.store_count(&key.device, count)).map(|_| ())
+    }
+
+    /// A challenge from the gate, bound to this channel and `option_id`.
+    fn challenge(&self, key: &Key, id: u64, request_id: String, option_id: String) -> Result<Value, &'static str> {
+        let nonce = self.env.nonce().ok_or("busy")?;
+        let binding = Binding { device_id: key.device.clone(), request_id: request_id.clone(), revision: 1, option_id: option_id.clone() };
+        let issued = {
+            let mut gate = self.env.gate().lock_or_recover();
+            gate.get_or_insert_with(Gate::new).issue(binding, nonce, Instant::now(), self.env.wall_ms())
+        }
+        .map_err(|why| if why == "busy" || why == "unknown_device" { why } else { "not_taken" })?;
+        Ok(json!({"t": "challenge", "id": id, "binding": request_id, "revision": 1, "option": option_id, "nonce": issued.id, "expiresAt": issued.expires_at}))
     }
 
     /// Starts or shuts down one simulator, once the passkey or the grace allowed it. Checked again right before the act,
@@ -554,6 +638,8 @@ impl Acts {
         self.state.lock_or_recover().running
     }
 }
+
+pub mod views;
 
 #[cfg(test)]
 pub(crate) mod tests;

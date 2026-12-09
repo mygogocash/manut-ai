@@ -750,14 +750,27 @@ async function claim(env: RoutineEnv, tenant: string, body: Record<string, unkno
   return (await response.json().catch(() => null)) as ClaimAnswer | null;
 }
 
-/// Writes how a claimed run ended. If that write cannot be made, the run stays `running` in the shop's records, and the
-/// answer still says how it ended, so the clock records it.
+/// How many times the finish write is tried. The store's finish answers a run that already ended as it is, so trying again
+/// after a lost answer changes nothing and never runs the job again: the job is done, only its record is being written.
+const FINISH_ATTEMPTS = 3;
+
+/// Writes how a claimed run ended, trying again a bounded number of times. If no attempt is confirmed, the run stays
+/// `running` in the shop's records (its outcome there is unknown, and after RUN_HOLDS_PRESS_MS it stops holding the owner's
+/// next press), and the answer still says how it ended, so the clock records it.
 async function finish(env: RoutineEnv, tenant: string, routineId: string, instant: number,
   ended: { status: "done" | "failed" | "skipped"; reason?: string; taskId?: string }): Promise<OccurrenceOutcome> {
-  const response = await routineWrite(env, tenant, "/routines/finish", { routineId, instant, ...ended, nowMs: Date.now() });
-  const answer = response?.ok ? ((await response.json().catch(() => null)) as { run: RoutineRun } | null) : null;
-  if (!answer) await response?.body?.cancel();
-  return answer ? outcomeOf(answer.run) : ended;
+  for (let attempt = 0; attempt < FINISH_ATTEMPTS; attempt += 1) {
+    const response = await routineWrite(env, tenant, "/routines/finish", { routineId, instant, ...ended, nowMs: Date.now() });
+    // A refusal (the run is gone, the body was refused) will not change by asking again.
+    if (response && response.status >= 400 && response.status < 500) {
+      await response.body?.cancel();
+      break;
+    }
+    const answer = response?.ok ? ((await response.json().catch(() => null)) as { run: RoutineRun } | null) : null;
+    if (!answer) await response?.body?.cancel();
+    if (answer) return outcomeOf(answer.run);
+  }
+  return ended;
 }
 
 function outcomeOf(run: RoutineRun): OccurrenceOutcome {

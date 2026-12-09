@@ -157,7 +157,7 @@ describe("the job canvas, mounted, with its offers", () => {
     act(() => q("job-next-retry")!.click());
     await settle();
     expect(next.mock.calls[1][2]).toBe(next.mock.calls[0][2]);
-    expect(q("job-next-error")!.textContent).toBe("We couldn't start this (This job changed since you opened it.). The job is unchanged. Check it, then try again.");
+    expect(q("job-next-error")!.textContent).toBe("We couldn't start this (This job changed since you opened it.). This attempt did not start. Check the job, then try again.");
     act(() => q("job-next-retry")!.click());
     await settle();
     expect(next.mock.calls[2][2]).not.toBe(next.mock.calls[1][2]);

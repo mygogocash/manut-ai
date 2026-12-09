@@ -184,7 +184,7 @@ export function ModelMenu(p: ModelMenuProps) {
   };
   const ut = p.ultrathink && draft ? ultrathinkRow(draft.text, true, p.efforts.length > 0) : null;
   return (
-    <span className="bx-w">
+    <span className="bx-w bx-fit">
       <button
         ref={pillRef}
         type="button"
