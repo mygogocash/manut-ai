@@ -21,8 +21,8 @@ const noop = () => {};
 
 let host: HTMLDivElement;
 let root: Root;
-const draw = (state: ChangeState) => {
-  const changes: ChangeProps = { state, note: null, onRename: noop, onType: noop, onSave: noop, onCancel: noop, onDownload: noop, onDelete: noop, onConfirm: noop };
+const draw = (state: ChangeState, onSave: () => void = noop) => {
+  const changes: ChangeProps = { state, note: null, onRename: noop, onType: noop, onSave, onCancel: noop, onDownload: noop, onDelete: noop, onConfirm: noop };
   const props: MadeViewProps = { state: ready, chip: "all", open: null, nowMs: NOW, copied: false, note: null, canShare: true, nameOf: (b) => b,
     onChip: noop, onOpen: noop, onRetry: noop, onMore: noop, onChat: noop, onCopy: noop, onShare: noop, onAsk: noop, changes };
   return act(async () => root.render(<MadeView {...props} />));
@@ -70,6 +70,17 @@ describe("focus in the list when a change has no row", () => {
     byId("made-rename")!.focus();
     expect(document.activeElement).toBe(byId("made-rename"));
     await draw({ ...orphan, error: "Give it a name." });
+    expect(document.activeElement).toBe(byId("made-rename-name"));
+  });
+
+  it("gives the field its focus back after the same refusal a second time (CodeRabbit on #962)", async () => {
+    const refused = { kind: "renaming" as const, shop: "ws-a", id: "gone", was: "Price list", draft: "", busy: false, error: "Give it a name." };
+    // a save that is refused again leaves the same state: neither the error nor busy changes
+    await draw(refused, noop);
+    expect(document.activeElement).toBe(byId("made-rename-name"));
+    await act(async () => {
+      byId("made-rename")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
     expect(document.activeElement).toBe(byId("made-rename-name"));
   });
 });

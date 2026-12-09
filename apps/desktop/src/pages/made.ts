@@ -135,3 +135,14 @@ function held(items: readonly MadeItem[], r: Answer): { items: MadeItem[]; next:
 export type MadeChip = "all" | MadeKind;
 
 export const filterMade = (items: readonly MadeItem[], chip: MadeChip): MadeItem[] => (chip === "all" ? [...items] : items.filter((i) => i.kind === chip));
+
+/** What the list's one live region says: each event is a line of text or null, listed in the order that settles a tie (a failed read
+ *  before a copy's outcome). The event that changed most recently is said, so a Copy that fails or works after a Show more that failed
+ *  is said too, and a persistent failure does not keep the region's words from changing (CodeRabbit on #953). `prev` is the events of
+ *  the last render and `latest` the key said then. With no change since, the first line there is wins, as before any event. */
+export function latestEvent(prev: Record<string, string | null>, now: Record<string, string | null>, latest: string | null, order: readonly string[]): { key: string | null; text: string | null } {
+  let key = latest;
+  for (const k of order) if (now[k] != null && now[k] !== prev[k]) key = k;
+  if (key === null || now[key] == null) key = order.find((k) => now[k] != null) ?? null;
+  return { key, text: key === null ? null : (now[key] ?? null) };
+}

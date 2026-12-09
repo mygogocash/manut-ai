@@ -180,6 +180,9 @@ export type RoutinesAction =
   | { type: "keep" }
   /** open the confirm for turning night replies on, in this routine's card */
   | { type: "nightAsk"; routine: string }
+  /** the same confirm, opened by the Manut page's handoff after a delayed check: it never replaces a form, a Remove question or a
+   *  confirm the owner opened while the check was on its way */
+  | { type: "nightOffer"; routine: string }
   /** the answer that leaves night replies off */
   | { type: "nightKeep" }
   | { type: "begin"; what: "save" }
@@ -216,6 +219,9 @@ export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
       return busy(s) ? s : { ...s, ask: null, error: null };
     case "nightAsk":
       return busy(s) ? s : { ...s, night: a.routine, ask: null, form: null, problem: null, error: null };
+    // A late answer changes nothing the owner has since started (CodeRabbit on #962): a draft in the form is theirs, so the offer waits.
+    case "nightOffer":
+      return busy(s) || s.form || s.ask !== null || s.night !== null ? s : { ...s, night: a.routine, problem: null, error: null };
     case "nightKeep":
       return busy(s) ? s : { ...s, night: null, error: null };
     case "begin":
