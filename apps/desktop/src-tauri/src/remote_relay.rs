@@ -12,9 +12,9 @@
 //!   the socket is dropped and dialled again later.
 //! - A stream the relay opens for a phone the record keeps is answered here, through `remote_channel.rs`: the hello, the
 //!   welcome, the finish and every record. The page is handed each whole message and hands back each message to send, and
-//!   never sees a frame of a phone's session, its K, or the session's keys. A stream for any other device is the pairing
-//!   door's, whose frames the page still reads (pairing makes K in the page until row 206h). The streams and the reload
-//!   queue below are the table the doors share since item 206g (`remote_streams.rs`).
+//!   never sees a frame of a phone's session, its K, or the session's keys. A stream for the open pairing's door is
+//!   answered by the pairing in the shell (item 206h, `remote_pairing.rs`), and one for any other device is closed. The
+//!   streams and the reload queue below are the table the doors share since item 206g (`remote_streams.rs`).
 //! - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept here and said
 //!   again at every `ready`, as `link.ts` did; the relay's other messages (webhook addresses, deliveries, Live Activity
 //!   refusals) are handed to the page as they come.
@@ -35,7 +35,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
@@ -44,7 +44,8 @@ use tungstenite::{Message, WebSocket};
 
 use crate::lock::LockOrRecover;
 use crate::remote_channel::{word, Sessions, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES};
-use crate::remote_streams::{Road, Streams};
+use crate::remote_pairing::{PairWire, Pairing};
+use crate::remote_streams::{PairingHook, Road, Streams};
 use crate::remote_keys::{b64url, from_b64url, is_b64url, is_device_id};
 
 /// A ping every 50 seconds, which the relay answers without waking (section 11).
@@ -204,6 +205,10 @@ pub trait Env: Send + Sync + 'static {
     /// The relay's challenge signed with the relay key (raw `r || s`, base64url).
     fn sign(&self, message: &str) -> Result<String, String>;
     fn sessions(&self) -> &Mutex<Sessions>;
+    /// The pairing a stream for an unknown device may belong to (item 206h): the app's one, or a test's.
+    fn pairing(&self) -> Arc<Pairing> {
+        crate::remote_pairing::PAIRING.clone()
+    }
 }
 
 struct ShellEnv;
@@ -376,7 +381,7 @@ impl Link {
             webpush: BTreeMap::new(),
             apns: BTreeMap::new(),
             presence: None,
-            streams: Streams::new("payload"),
+            streams: Streams::new(),
             out: Outbox { messages: VecDeque::new(), bytes: 0, ready: false },
         }
     }
@@ -574,9 +579,12 @@ impl Link {
         self.streams.page_message(stream, session, message, &mut self.out, sessions)
     }
 
-    /// One frame of the pairing door's stream, which the page still answers. Refused for a phone's session.
-    pub fn page_frame(&mut self, stream: u32, payload: &[u8]) -> Result<bool, &'static str> {
-        self.streams.page_frame(stream, payload, &mut self.out)
+    /// Lets this link carry the pairing's door (item 206h), reaching it through `me` outside a frame.
+    fn set_pairing(&mut self, me: Weak<Mutex<Link>>, env: Arc<dyn Env>) {
+        self.streams.set_pairing(PairingHook {
+            pairing: env.pairing(),
+            wire: Box::new(move |stream, token| Arc::new(RelayWire { link: me.clone(), stream, token, env: env.clone() })),
+        });
     }
 
     /// The page ends a stream; nothing comes back for it.
@@ -831,6 +839,33 @@ fn run(link: Arc<Mutex<Link>>, env: Arc<dyn Env>, stop: Arc<AtomicBool>) {
     }
 }
 
+/// How the pairing reaches its stream on the relay outside a frame (item 206h): through the link's outbox, which the
+/// socket's thread drains, under the link's lock. A link that is gone takes nothing.
+struct RelayWire {
+    link: Weak<Mutex<Link>>,
+    stream: u32,
+    token: u64,
+    env: Arc<dyn Env>,
+}
+
+impl PairWire for RelayWire {
+    fn send(&self, frames: Vec<Vec<u8>>) -> bool {
+        self.link.upgrade().is_some_and(|link| {
+            let mut l = link.lock_or_recover();
+            let Link { streams, out, .. } = &mut *l;
+            streams.pairing_send(self.stream, self.token, &frames, out, self.env.sessions())
+        })
+    }
+
+    fn close(&self) {
+        if let Some(link) = self.link.upgrade() {
+            let mut l = link.lock_or_recover();
+            let Link { streams, out, .. } = &mut *l;
+            streams.pairing_close(self.stream, self.token, out, self.env.sessions());
+        }
+    }
+}
+
 // --- The one running link, and the page's commands -------------------------------------------------------------------
 
 struct Running {
@@ -860,6 +895,7 @@ fn start_with(mode: Mode, page: Sink, env: Arc<dyn Env>) -> Result<Attached, &'s
         old.link.lock_or_recover().stop(env.sessions());
     }
     let link = Arc::new(Mutex::new(Link::new(mode)));
+    link.lock_or_recover().set_pairing(Arc::downgrade(&link), env.clone());
     let stop = Arc::new(AtomicBool::new(false));
     let attached = link.lock_or_recover().attach(page, env.sessions());
     let (l, s, e) = (link.clone(), stop.clone(), env.clone());
@@ -940,14 +976,6 @@ pub async fn remote_relay_message(webview: tauri::Webview, stream: u32, session:
     })
     .await
     .map_err(|_| word::INVALID.to_string())?
-}
-
-/// One frame (base64) of the pairing door's stream.
-#[tauri::command]
-pub fn remote_relay_frame(webview: tauri::Webview, stream: u32, payload: String) -> Result<bool, String> {
-    main_only(&webview)?;
-    let bytes = from_b64(&payload, MAX_FRAME_BYTES)?;
-    with_link(|l| l.page_frame(stream, &bytes)).map_err(String::from)
 }
 
 /// Ends one stream; nothing comes back for it.

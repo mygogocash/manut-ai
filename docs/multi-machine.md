@@ -321,7 +321,7 @@ Every road learns its address inside the channel, never from the network.
 The local road, desktop to machine, off until a person turns it on under its own sheet. The browser page has no part in it.
 
 - **The door, in the shell.** `src-tauri/src/local_door.rs` holds the switch, the address list and six commands
-  (`local_door_on`, `local_door_off`, `local_door_devices`, `local_door_status`, `local_door_send`, `local_door_close`),
+  (`local_door_on`, `local_door_off`, `local_door_devices`, `local_door_status`, `local_door_send` (gone since item 206h), `local_door_close`),
   in the one guarded handler beside the other doors'. The door is 78f's (`remote_door.rs`), started by `Door::start_local`
   with a stricter front, so the token hash, the frames, the close codes and the idle close are the same code and not a
   copy; only the hello is its own (below). Nothing is made until the page asks, and the page asks only after the person's
