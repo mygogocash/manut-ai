@@ -907,7 +907,9 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     own phone (without K), so the page can register its door. At `remote_pairing_finish` the shell moves the phone among
     the paired phones (the pending item is written first without it, then the paired document with it), reads the switch,
     the pairing and the record again once the write is back, and only then tells the phone `paired`; a move the keychain
-    refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`. A quit between the two
+    refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`, except when the move had already written the
+    phone among the paired phones and the keychain then refuses its removal too: that phone stays paired (the pending
+    item's sweeps never reach the paired document) and shows in the paired list, where Unpair removes it. A quit between the two
     words leaves the phone pending, never paired, and the app's start sweeps what is pending (sparing an open pairing's
     own); so does each new pairing, which is refused (`invalid`) when its sweep cannot read or write the pending item.
     A sweep that fails leaves the phone pending, and the next start or pairing tries again. Unpair
@@ -954,8 +956,10 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   `docs/decisions/206j-sim-screen-shell.md`). In the desktop app a paired phone's view of a simulator is answered in the
   shell too, beside 206i's acts:
   - The stream table hands the shell a `view_open` that names a `simulator`, and a `view_input` or `view_close` of a view
-    whose name begins `sim-`, which is how the shell names its views (`sim-` and 32 hex digits). A preview's view (108g)
-    keeps the page's UUID and is the page's, as before. A view the shell closed is refused there as `not_taken`.
+    whose name is a lower-case UUID of version 8, which is how the shell names its views (`is_shell_view`). A preview's
+    view (108g) keeps the page's UUID, of version 4 (`crypto.randomUUID()`), and is the page's, as before. Both are UUIDs,
+    and so is a frame's id, because the phone takes no other (machine-client's `PREVIEW_ID`); an upper-case spelling of a
+    shell view's name is not the shell's and goes to the page. A view the shell closed is refused there as `not_taken`.
   - Each request is admitted as 206i's are: the gate's table and the phone's keychain record, the switch, and the session
     still the stream's, read when it is taken, after every wait and right before the act. When any of them refuses, every
     view of that channel ends. Opening, Take control, a tap and typing ask for the passkey once in Work's grace, bound to
@@ -991,10 +995,13 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     nothing needs the person (item 222b, `listsPartial` and `allClear` in `packages/mobile-ui`).
   - `open` and `catchup` answer the whole chat, folded from the core's journal (already masked there): the person's
     sends, the agent's answers, rewinds and dropped sends taken back, and the asks the core holds open, every text masked
-    again with hidden characters as visible marks. An answer of a turn whose blocks the app reads itself (helpers, reach,
-    share) is left out, and no step is said. Since item 222b the cursor names the chat's projection in this run
-    (`core:<run>:<n>`), so a catch-up from either answerer's cursor at the other is the whole chat: nothing is lost or
-    doubled.
+    again with hidden characters as visible marks. An answer that opens a block the app reads itself (a fence of `manut-helpers`,
+    `helpers`, `manut-read`, `manut-send`, `manut-open` or `manut-share`, quoted or not) is left out whatever its turn's
+    marks, since the page marks a turn only after the core journalled its start; no step is said. Since item 222b the
+    cursor names the chat's projection in this run (`core:<run>:<n>`), so a catch-up from either answerer's cursor at the
+    other is the whole chat and nothing is doubled; but the phone replaces what it showed with that chat, so an answer the
+    page showed and the core leaves out (one with such a block, or one past the answer's byte limit) leaves the phone's
+    view until the page answers again. The journal itself keeps it.
   - Each open ask is at revision its core record's generation (the `ask_gen` stamped on its event); an ask whose newest
     journal event is of another generation is not shown. An approval offers Allow once and No as the page's
     `approvalView` does: only those its `choices` hold, and only No for a command cut at the limit or one the journal
@@ -1020,7 +1027,14 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     moved. An ask that left is sent closed with nothing offered. A channel is let go when its stream closes, the switch
     goes off, its phone is removed or narrowed past reading, or a page attaches to its road. Limits: 64 channels (the
     oldest let go), 64 changes a chat a tick and none past 1 MiB (one not sent leaves a gap, and the phone takes the
-    whole chat). Only the chat in front is pushed; the other rows move when the phone next reads its list.
+    whole chat). Since item 222c (`remote_rows.rs`, `docs/decisions/222c-phone-list-live.md`) every other row of the
+    list moves live too: a channel that was answered a list is sent, every second, a `state` event (the page's shape:
+    title masked, state, no step) for each listed row whose title or state moved since it was sent the row, under a
+    journal of the channel's own. Its own chat in front is left to the projection. Only the newest 200 rows that have
+    said anything are looked at, and a chat new to the list waits for the next list read. Limits: 64 channels listing
+    (the oldest let go) and 64 row changes a channel a tick (one not sent takes its number and is carried by the next
+    list read, at most 5 seconds later). Stopping is as for the chat in front, read at the tick's start and before each
+    send.
   - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
     when the request is taken and again after the journal read, right before the answer (`not_offered`,
     `unknown_device`; a closed session is sent nothing). An unknown chat is `no_chat`, and a journal that could not be

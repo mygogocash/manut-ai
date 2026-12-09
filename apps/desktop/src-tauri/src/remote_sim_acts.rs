@@ -100,8 +100,9 @@ pub trait Tools: Send + Sync {
     fn power(&self, id: &str, action: Action, still: &dyn Fn() -> Result<(), String>) -> Result<(), String>;
     /// The device's screen now: a PNG's bytes, its width and its height (item 206j).
     fn picture(&self, id: &str) -> Result<(Vec<u8>, u32, u32), String>;
-    /// A tap or typing on the device (item 206j).
-    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String>;
+    /// A tap or typing on the device (item 206j). `still` is called once the device has been looked up and any wait is over,
+    /// right before the tap or the typing is sent, and its refusal sends nothing.
+    fn input(&self, id: &str, input: &crate::simulators::Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String>;
 }
 
 impl Tools for crate::simulators::Simulators {
@@ -127,8 +128,8 @@ impl Tools for crate::simulators::Simulators {
         Ok((bytes, picture.width, picture.height))
     }
 
-    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String> {
-        crate::simulators::Simulators::input(self, id, input)
+    fn input(&self, id: &str, input: &crate::simulators::Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
+        crate::simulators::Simulators::input_if(self, id, input, still)
     }
 }
 
@@ -251,7 +252,7 @@ pub struct Acts {
 
 /// Reads the name of a message a road opened, and whether it is a simulator request this module answers: an object whose
 /// `t` is a string beginning `sim_`, or a simulator's view (item 206j, `views::claims`): a `view_open` that names a
-/// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::VIEW_PREFIX`). Anything else, a
+/// `simulator`, and a `view_input` or `view_close` of a view this shell names (`views::is_shell_view`). Anything else, a
 /// preview's view included, goes to the page as before.
 pub fn claim(message: &[u8]) -> Option<Value> {
     // Cheap first: a message that names neither `sim_` nor `view_` anywhere is never parsed here. A message holding any JSON

@@ -314,6 +314,19 @@ pub fn promoted(doc: Doc, mut pending: PendingDoc, id: &str) -> Result<(Doc, Pen
     Ok((with_device(doc, device)?, pending))
 }
 
+/// The pending item a sweep leaves: every phone but `spare` (the open pairing's own) gone, and a pending item that fails
+/// `valid_pending` (as one holding more than `MAX_PENDING` phones) cleared whole, the open pairing's phone with it, since a
+/// damaged item holds no phone anyone can use. The keychain's sweep reads by `parse_pending`, which drops such an item the
+/// same way, and the pairing's tests sweep by this so they never keep what the keychain would clear.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn swept(mut pending: PendingDoc, spare: Option<&str>) -> PendingDoc {
+    if !valid_pending(&pending) {
+        return PendingDoc::default();
+    }
+    pending.devices.retain(|d| spare == Some(d.id.as_str()));
+    pending
+}
+
 /// The pending item without `id`, and whether it held it.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn without_pending(mut pending: PendingDoc, id: &str) -> (PendingDoc, bool) {
@@ -1050,8 +1063,7 @@ pub mod mac {
             return Ok(0);
         };
         let before = pending.devices.len();
-        let mut left = pending;
-        left.devices.retain(|d| spare == Some(d.id.as_str()));
+        let left = super::swept(pending, spare);
         let gone = before - left.devices.len();
         if gone > 0 {
             write_pending(keychain, &left)?;

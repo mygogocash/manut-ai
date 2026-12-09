@@ -960,6 +960,12 @@ impl Simulators {
     /// A tap or typing, on an Android device only: `simctl` has no command for either. One at a time for each device, and
     /// none while it starts, shuts down or is erased, so two typings never interleave their letters.
     pub fn input(&self, id: &str, input: &Input) -> Result<(), String> {
+        self.input_if(id, input, &|| Ok(()))
+    }
+
+    /// `input`, with `still` called once the device has been looked up and its turn taken, right before the tap or the
+    /// typing is sent: its refusal sends nothing (a phone's view, item 206j, whose hold may have gone meanwhile).
+    pub fn input_if(&self, id: &str, input: &Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         let target = target(id).ok_or("unknown_device")?;
         let Target::Android(name) = target else { return Err("unsupported".into()) };
         let device_shell: Vec<String> = match input {
@@ -1003,6 +1009,7 @@ impl Simulators {
         // The whole input is bounded as one, its check included, so the answer comes inside a phone's 20 seconds; with too
         // little time left nothing is sent.
         let left = INPUT_LIMIT.checked_sub((self.now)().duration_since(began)).filter(|left| *left >= INPUT_LEAST).ok_or("not_delivered")?;
+        still()?;
         let mut argv = strings(&["-s", &serial, "shell", "-n", "-T"]);
         argv.extend(device_shell);
         match self.run.run(&android.adb, &argv, &[], left, SMALL_CAP) {
@@ -1642,6 +1649,16 @@ mod tests {
         for (x, y) in [(1.0, 0.5), (-0.1, 0.5), (f64::NAN, 0.5), (0.5, f64::INFINITY)] {
             assert_eq!(r.sims.input(&id, &Input::Click { x, y }), Err("malformed".into()));
         }
+        // A phone's view reads its hold again once the device was looked up: refused then, nothing is sent to the device.
+        let sent = r.stand.argvs().len();
+        let looked = std::sync::atomic::AtomicBool::new(false);
+        let still = || {
+            looked.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err("not_taken".to_string())
+        };
+        assert_eq!(r.sims.input_if(&id, &Input::Click { x: 0.5, y: 0.25 }, &still), Err("not_taken".into()));
+        assert!(looked.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(r.stand.argvs()[sent..].iter().all(|a| !a.contains("input tap")), "{:?}", &r.stand.argvs()[sent..]);
     }
 
     #[test]

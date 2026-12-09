@@ -105,13 +105,16 @@ impl Tools for FakeTools {
         self.picture.lock().unwrap().clone().unwrap_or_else(|| Ok((png(1), 4, 8)))
     }
 
-    fn input(&self, id: &str, input: &crate::simulators::Input) -> Result<(), String> {
+    fn input(&self, id: &str, input: &crate::simulators::Input, still: &dyn Fn() -> Result<(), String>) -> Result<(), String> {
         let what = match input {
             crate::simulators::Input::Click { x, y } => format!("tap {x} {y}"),
             crate::simulators::Input::Text { text } => format!("type {text}"),
         };
-        self.asked.lock().unwrap().push(format!("{what} {id}"));
+        // As the simulators module does: the device looked up first (held here), then the hold read again just before the
+        // tap or the typing is sent, which is when it counts as asked.
         self.input_hold.pass();
+        still()?;
+        self.asked.lock().unwrap().push(format!("{what} {id}"));
         match self.input_word.lock().unwrap().clone() {
             Some(word) => Err(word),
             None => Ok(()),
@@ -368,8 +371,8 @@ fn a_name_spelled_with_escapes_is_claimed_as_the_plain_one() {
     for escaped in [
         escape(r#"{"t":"%u0073im_list","id":1}"#),
         escape(r#"{"t":"sim%u005fpower","id":1}"#),
-        escape(r#"{"t":"%u0076iew_close","id":1,"view":"sim-1"}"#),
-        escape(r#"{"t":"%u0076iew%u005fclose","id":1,"view":"%u0073im-1"}"#),
+        escape(r#"{"t":"%u0076iew_close","id":1,"view":"00000000-0000-8000-8000-000000000000"}"#),
+        escape(r#"{"t":"%u0076iew%u005fclose","id":1,"view":"00000000-0000-%u0038000-8000-000000000000"}"#),
     ] {
         let plain: Value = serde_json::from_slice(&escaped).unwrap();
         assert_eq!(claim(&escaped), claim(&serde_json::to_vec(&plain).unwrap()), "{}", String::from_utf8_lossy(&escaped));
