@@ -6,6 +6,7 @@ import { rankFiles } from "../code/fileRead";
 // `Palette` keeps the typing and the cursor and acts. Picking a row closes the palette, gives the focus back to where it
 // was, and then does the one thing the row says: open a page, or press what a button elsewhere presses. A row whose action has
 // a key shows it at its tail, the person's own (item 167d), and the foot says what Return and Esc do and which key opens this box.
+import { useKeepFocus } from "./keepFocus";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import "./palette.css";
 import { t, type Key } from "../i18n";
@@ -68,6 +69,8 @@ export interface PaletteViewProps {
   onKeyDown: (e: ReactKeyboardEvent<HTMLElement>) => void;
   onBackdrop: () => void;
   inputRef?: RefObject<HTMLInputElement | null>;
+  /** The dialog, so the overlay can keep the focus inside it while it is open (keepFocus.ts). */
+  dialogRef?: RefObject<HTMLDivElement | null>;
   /** Closed and fading out (ui/leave.ts): drawn inert, so nothing in it takes a key or a press. */
   leaving?: boolean;
 }
@@ -95,7 +98,7 @@ export function PaletteView(p: PaletteViewProps) {
       data-testid="palette-backdrop"
       {...(p.leaving ? { "data-leaving": "", inert: true, "aria-hidden": true } : {})}
     >
-      <div className="pal" role="dialog" aria-modal="true" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} onKeyDown={p.onKeyDown} data-testid="palette">
+      <div ref={p.dialogRef} className="pal" role="dialog" aria-modal="true" aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")} onKeyDown={p.onKeyDown} data-testid="palette">
         {/* The canvas's Search board: the magnifier, the field, and Esc to say how it closes. */}
         <div className="pal-s">
         <Icon name="search" />
@@ -214,6 +217,9 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
   const [cursor, setCursor] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
+  // a control that takes the focus late (the chat box) must not leave Escape with nobody to hear it
+  const dialog = useRef<HTMLDivElement>(null);
+  useKeepFocus(dialog, input, !leaving);
 
   const scripts = useScripts();
   const { groups, searched } = useMemo((): { groups: Group[]; searched: number } => {
@@ -330,6 +336,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       onHover={setCursor}
       onBackdrop={() => closePalette()}
       inputRef={input}
+      dialogRef={dialog}
       leaving={leaving}
       onKeyDown={(e) => {
         if (e.key === "Tab") {
