@@ -192,7 +192,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
-    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false }), subscribe: () => () => {}, stop: vi.fn() };
+    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false, older: "none" as const, asks: new Set<string>(), answers: { answering: [], notes: {} } }), subscribe: () => () => {}, answer: async () => "unavailable" as const, stop: vi.fn() };
     const stop = mountSecondary(
       root as unknown as HTMLElement,
       {
@@ -389,6 +389,13 @@ describe("what a window's entry can reach", () => {
       "app/time.ts",
       "chat/activity/turnLine.ts",
       "chat/box/quote.ts",
+      // since item 221c the window draws its lane's asks from its own fold of the core as main's card draws them (`windows/askRows.ts`):
+      // the card's buttons and words as data, the plain sentence of a step, and the reading of a computer use card's fields. None of them
+      // answers, reads a store or calls the shell; respond.ts, which answers through the store, and computer.ts, which calls the shell's
+      // computer commands, are not here.
+      "chat/cards/answerButtons.ts",
+      "chat/cards/computerCard.ts",
+      "chat/cards/plain.ts",
       "code/designFrame.tsx",
       "code/designPick.ts",
       "code/fileRead.ts",
@@ -398,6 +405,7 @@ describe("what a window's entry can reach", () => {
       // the choice of view (item 251b): its key, its two values and the one question the lane's view asks of them. The window reads the
       // choice that main keeps and never writes it, so nothing of `code/codeView.ts`, which decides a default from the app's stores, is here.
       "code/viewChoice.ts",
+      "computer/computerAsk.ts",
       "jobs/helperBlocks.ts",
       "jobs/reachBlocks.ts",
       "jobs/shareBlocks.ts",
@@ -438,6 +446,7 @@ describe("what a window's entry can reach", () => {
       "windows/PaneView.tsx",
       "windows/SecondaryView.tsx",
       "windows/TerminalView.tsx",
+      "windows/askRows.ts",
       "windows/bridge.ts",
       "windows/codeViewRead.ts",
       "windows/coreFeed.ts",
@@ -448,6 +457,7 @@ describe("what a window's entry can reach", () => {
       "windows/menuRequest.ts",
       "windows/paneActions.ts",
       "windows/protocol.ts",
+      "windows/questionParts.ts",
       // the one place a page hears an event of the shell: main's, since item 266 (the second window hears on a channel, hearHints.ts, and its
       // capability grants nothing), and what the second window falls back to only if the shell gave it no channel
       "windows/quietListen.ts",
@@ -511,7 +521,7 @@ describe("what a window's entry can reach", () => {
     // window cannot show a second notification, bring a window forward or decide where a lane is (item 163l)
     // and since item 221b, when the window folds with the reducer: the route map that sends a chat's answers, main's first state read from
     // storage, the store, main's own fold of the store, and the hosts that start and answer chats
-    for (const owner of ["state/chatRoutes.ts", "state/prefs.ts", "state/createStore.ts", "windows/laneProjection.ts", "sessions/host.ts", "sessions/host.tauri.ts", "sessions/host.mock.ts", "sessions/sessionCli.ts", "chat/cards/respond.ts", "sessions/coreAnswer.ts", "sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx", "lib/notify.ts", "windows/holder.ts", "windows/display.ts", "windows/displayState.ts", "windows/askDisplay.ts", "app/menuClose.ts"]) {
+    for (const owner of ["state/chatRoutes.ts", "state/prefs.ts", "state/createStore.ts", "windows/laneProjection.ts", "sessions/host.ts", "sessions/host.tauri.ts", "sessions/host.mock.ts", "sessions/sessionCli.ts", "chat/cards/respond.ts", "sessions/coreAnswer.ts", "sessions/termOwner.ts", "sessions/terminals.ts", "sessions/sessions.ts", "sessions/term/engine.ts", "state/store.ts", "windows/terminalBinding.ts", "windows/terminalMove.ts", "windows/owner.ts", "windows/laneOwner.ts", "windows/paneOwner.ts", "windows/displayShell.ts", "windows/main.tsx", "lib/notify.ts", "windows/holder.ts", "windows/display.ts", "windows/displayState.ts", "windows/askDisplay.ts", "app/menuClose.ts", "computer/computer.ts"]) {
       expect(files, owner).not.toContain(owner);
     }
   });

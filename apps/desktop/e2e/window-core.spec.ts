@@ -1,0 +1,253 @@
+// A lane's own window through a reload of main and a reload of itself, with a chat running and an ask open, reading the core itself (items
+// 221b and 221c). Main's page runs the mock core (item 218c, `src/sessions/mockCore.ts`), which keeps the journal in local storage; the
+// window's page, in the same browser, stands in for the shell as e2e/lane-pane-window.spec.ts does, and answers the core's commands a
+// window may make (`core_hello`, `core_subscribe`, `journal_read`, `core_lane_answer`) from that same journal, as the Rust shell answers
+// them from the app's. What is read: the window draws the conversation and the open ask from the core while main is away, answers the ask
+// through the core bound to the exact ask it drew, once however often it is pressed, says what became of it, shows what came before this
+// run of the app, and says when part of the conversation could not be shown. The shell's own checks (the lane shown, its display, the ask's
+// generation, the one answer path) are held by the Rust tests (`agent_chat/adopt.rs`, `windows.rs`, `lib.rs`).
+import { expect, test, type Page } from "@playwright/test";
+import { mock } from "./term-find-helpers";
+
+const DISK_KEY = "__manutMockCoreJournal";
+const FOLDER = "/home/you/code/web-app";
+/** The display generation the stood-in shell showed the window the lane under. */
+const DISPLAY = 2;
+
+type JournalEntry = { cursor: number; session: string; seq: number; at: number; event: Record<string, unknown> };
+type Answered = { session: string; display: number; command: Record<string, unknown> };
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+});
+
+/** Main's page, with the mock core on and nothing kept from an earlier test. */
+async function openMain(page: Page) {
+  await page.addInitScript((diskKey) => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__manutMockCore = true;
+    w.__manutMockAgents = ["claude", "codex", "omh"];
+    w.__manutPickFolder = "/home/you/code/web-app";
+    if (!sessionStorage.getItem("__mockCoreKept")) {
+      sessionStorage.setItem("__mockCoreKept", "1");
+      localStorage.removeItem("manut.resume");
+      localStorage.removeItem("manut.sessions.recent");
+      localStorage.removeItem(diskKey);
+    }
+  }, DISK_KEY);
+  await page.goto("/");
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+}
+
+const journal = (page: Page, session: string): Promise<JournalEntry[]> =>
+  page.evaluate(([k, s]) => (JSON.parse(localStorage.getItem(k!) || "{}") as Record<string, { entries: JournalEntry[] }>)[s!]?.entries ?? [], [DISK_KEY, session]);
+
+/** A Claude Code chat started for a new session with `first`, through the page's own path. Returns the session's id. */
+async function startChat(page: Page, first: string): Promise<string> {
+  return page.evaluate(
+    async ([cwd, text]) => {
+      const s = (window as unknown as { __manutSessions: { draftChat(agent: string, cwd?: string): string; start(id: string, first: string): Promise<boolean> } }).__manutSessions;
+      const id = s.draftChat("claude", cwd);
+      await s.start(id, text!);
+      return id;
+    },
+    [FOLDER, first],
+  );
+}
+async function sendIn(page: Page, id: string, text: string) {
+  await page.evaluate(
+    async ([i, t]) => {
+      await (window as unknown as { __manutSessions: { send(id: string, text: string): Promise<boolean> } }).__manutSessions.send(i!, t!);
+    },
+    [id, text],
+  );
+}
+/** The journal holds an open approval of `id`'s chat, stamped by the core: its request id and generation. */
+async function askOpen(page: Page, id: string): Promise<{ rid: string; gen: number }> {
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "approval.request")).toBe(true);
+  const ask = (await journal(page, id)).filter((e) => e.event.event === "approval.request").at(-1)!;
+  expect(typeof ask.event.ask_gen).toBe("number");
+  return { rid: String(ask.event.request_id), gen: ask.event.ask_gen as number };
+}
+
+/** The window's page: the shell stood in as a second window showing lane `session` sees it, with the core's four window commands answered
+ *  from the journal main's mock core keeps. `runFrom` is the seq this run of the app began at: entries before it come only from
+ *  `journal_read`, as an earlier run's do. `skip` is a seq the subscription leaves out, as a core that could not send it. */
+async function openWindow(page: Page, session: string, opts: { runFrom?: number; skip?: number } = {}) {
+  await page.addInitScript(
+    ([lane, diskKey, display, runFrom, skip]) => {
+      const w = window as unknown as Record<string, any>;
+      w.__MANUT_IN_PROCESS__ = true;
+      let n = 0;
+      const target = { kind: "lane", laneId: lane };
+      const secondary = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: display };
+      const state = { sequence: 0, snapshot: null as unknown, away: false, commands: [] as string[], answers: [] as unknown[], receipt: { status: "accepted" } as unknown, handlers: [] as number[] };
+      w.__shell = state;
+      // the shell's hints come down the channel the page gave `windows_hear` (item 266), each message written with its index
+      let hinted = 0;
+      const hint = () => state.handlers.forEach((h) => w[`_${h}`]?.({ message: "changed", index: hinted++ }));
+      w.__shellPublish = (view: unknown) => {
+        state.sequence += 1;
+        state.snapshot = { kind: "snapshot", identity: { version: 1, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: display, target, sequence: state.sequence }, view };
+        state.away = false;
+        hint();
+      };
+      // main's page is reloading: the shell has nothing from it for now
+      w.__shellAway = () => {
+        state.away = true;
+        hint();
+      };
+      const entries = (): any[] => (JSON.parse(localStorage.getItem(diskKey) || "{}")[lane]?.entries ?? []);
+      w.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "secondary" }, currentWebview: { label: "secondary", windowLabel: "secondary" } },
+        transformCallback: (callback: unknown) => {
+          const id = ++n;
+          w[`_${id}`] = callback;
+          return id;
+        },
+        unregisterCallback: () => {},
+        invoke: async (cmd: string, args: any) => {
+          state.commands.push(cmd);
+          switch (cmd) {
+            case "windows_bootstrap":
+              return secondary;
+            case "windows_snapshot":
+              if (state.away) throw "not_available";
+              if (!state.snapshot) throw "snapshot_required";
+              return state.snapshot;
+            case "windows_hear":
+              state.handlers.push(args.onHint.id);
+              return null;
+            case "core_hello":
+              return { protocol: 1, started: "spec-run", cursor: Math.max(0, ...entries().map((e) => e.cursor)), page: 1 };
+            case "core_subscribe": {
+              // this run's entries after the cursor, then each as the core keeps it, on the page's channel in order
+              let index = 0;
+              let last = args.after;
+              const send = (replay: boolean) => {
+                for (const e of entries()) {
+                  if (e.cursor <= last || e.seq < runFrom || e.seq === skip) continue;
+                  last = e.cursor;
+                  w[`_${args.onEvent.id}`]?.({ message: { ...e, replay }, index: index++ });
+                }
+              };
+              send(true);
+              setInterval(() => send(false), 50);
+              return { subscription: 1, from: args.after, missing: [] };
+            }
+            case "journal_read": {
+              if (args.session !== lane) throw "this window does not show that lane";
+              const older = entries().filter((e) => args.before === undefined || e.seq < args.before);
+              const page = older.slice(-50);
+              return { entries: page, more: page.length > 0 && page[0].seq > 1 };
+            }
+            case "core_lane_answer":
+              if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
+              state.answers.push({ session: args.session, display: args.display, command: args.command });
+              return state.receipt;
+            default:
+              return null;
+          }
+        },
+      };
+    },
+    [session, DISK_KEY, DISPLAY, opts.runFrom ?? 0, opts.skip ?? -1] as const,
+  );
+  await page.goto("/");
+  await expect(page.getByTestId("second-window")).toHaveAttribute("data-screen", "loading");
+}
+
+/** What main publishes of the lane before it goes away: its title and the person's first message, as main's projection drew it. */
+const publishLane = (page: Page, words: string) =>
+  page.evaluate((w) => (window as any).__shellPublish({ kind: "lane", title: "Clean the build", draft: "", offset: 0, hasMore: false, items: [{ kind: "text", itemId: "local-s1", text: w }] }), words);
+const away = (page: Page) => page.evaluate(() => (window as any).__shellAway());
+const answers = (page: Page): Promise<Answered[]> => page.evaluate(() => (window as any).__shell.answers);
+const commands = (page: Page): Promise<string[]> => page.evaluate(() => [...new Set((window as any).__shell.commands as string[])].sort());
+/** Everything a lane's window may ask of the shell: its bridge and the core's four window commands (`CORE_WINDOW_COMMANDS`). */
+const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer"]);
+const card = (page: Page) => page.getByTestId("second-ask");
+
+test("main reloads with a chat running and an ask open: the window goes on from the core and answers the ask through it, once", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "/approve clean the build");
+  const ask = await askOpen(page, id);
+  const win = await context.newPage();
+  await openWindow(win, id);
+  await publishLane(win, "/approve clean the build");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+
+  // main's page reloads: the shell has nothing from it, and the window draws the conversation and the open ask from the core
+  await away(win);
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  await expect(win.getByTestId("second-waiting")).toBeVisible();
+  await expect(card(win)).toHaveCount(1);
+  await expect(card(win)).toHaveAttribute("data-state", "open");
+  await expect(card(win).locator("h2")).toHaveText("Run a command on this Mac?");
+  await expect(win.getByTestId("second-ask-action")).toContainText("rm -rf ./build");
+  // the person's message is drawn once: main's row and the core's are the same row
+  await expect(win.getByTestId("second-row").filter({ hasText: "/approve clean the build" })).toHaveCount(1);
+  await expect(win.getByTestId("second-older-in-main")).toHaveCount(0);
+  await expect(win.getByTestId("second-feed-cut")).toHaveCount(0);
+
+  // its buttons do not wait for main: pressed twice, the core is asked once, for the exact ask the window drew
+  const approve = win.getByTestId("second-ask-once");
+  await expect(approve).toBeEnabled();
+  await approve.dblclick();
+  await expect(win.getByTestId("second-ask-settled")).toContainText("Approved");
+  await expect(win.getByTestId("second-ask-once")).toHaveCount(0);
+  const sent = await answers(win);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toEqual({ session: id, display: DISPLAY, command: { command_id: expect.stringMatching(/^window-/), request_id: ask.rid, option: "once", seen_revision: 1, ask_gen: ask.gen, by: "local:owner" } });
+  // and it asked the shell for nothing past what a lane's window may
+  for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+});
+
+test("the window reloads with a chat running and an ask open: it reads the core again, shows what came before this run, and says an ask settled elsewhere", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "first");
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
+  const runFrom = (await journal(page, id)).length + 1;
+  await sendIn(page, id, "/approve clean the build");
+  await askOpen(page, id);
+  // the first turn is an earlier run's here: the window reads it from the journal's file, not its subscription
+  const win = await context.newPage();
+  await openWindow(win, id, { runFrom });
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+
+  // the window's page reloads, main answers it again, then main goes away
+  await win.reload();
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await expect(win.getByTestId("second-waiting")).toBeVisible();
+  await expect(card(win)).toHaveCount(1);
+  // what came before this run is drawn once, above this run's, and the journal reached the session's start, so nothing is said of older
+  await expect(win.getByTestId("second-row").filter({ hasText: /^first$/ })).toHaveCount(1);
+  await expect(win.getByTestId("second-row").filter({ hasText: "You said: first" })).toHaveCount(1);
+  await expect(win.getByTestId("second-row").filter({ hasText: "/approve clean the build" })).toHaveCount(1);
+  await expect(win.getByTestId("second-older-in-main")).toHaveCount(0);
+  expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).filter((c) => c === "journal_read").length)).toBe(1);
+
+  // someone else decided first (main, a phone): the core refuses the window's late answer, and the window says so and offers nothing more
+  await win.evaluate(() => ((window as any).__shell.receipt = { status: "refused", code: "already_decided", decided_by: "phone:dev-7", option: "deny" }));
+  await win.getByTestId("second-ask-deny").click();
+  await expect(win.getByTestId("second-ask-note")).toHaveText("Answered elsewhere");
+  await expect(win.getByTestId("second-ask-deny")).toHaveCount(0);
+  expect(await answers(win)).toHaveLength(1);
+});
+
+test("the window says when part of the conversation could not be shown, never a silent gap", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "/approve clean the build");
+  await askOpen(page, id);
+  const win = await context.newPage();
+  // the core could not send the turn's start: the window holds the message before it and the ask after it
+  const skip = (await journal(page, id)).find((e) => e.event.event === "turn.start")!.seq;
+  await openWindow(win, id, { skip });
+  await publishLane(win, "/approve clean the build");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await expect(win.getByTestId("second-feed-cut")).toHaveText("Part of this conversation could not be shown here. The main window shows all of it.");
+});

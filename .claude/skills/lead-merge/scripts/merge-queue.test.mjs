@@ -403,6 +403,20 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.ok(!existsSync(l.wt(1)), "the item's worktree is removed, as finish-item.sh removes it");
   });
 
+  it("merges nothing and keeps the entry when marking the pull request ready fails (CodeRabbit on #934)", () => {
+    const l = lane("ready-fails");
+    const head = l.item(1);
+    const before = l.alpha({ "b.txt": "b changed on alpha\n" });
+    l.queue(1);
+    l.runs([ghRun({ id: 13, branch: "feat/1", sha: head })]);
+    writeFileSync(join(l.bin, "ready.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /could not mark #41 ready on GitHub: nothing merged/);
+    assert.equal(l.remote("alpha"), before, "alpha is as it was");
+    assert.equal(l.file("merge-merged.txt"), "", "nothing is recorded as merged");
+  });
+
   it("logs the reason a disjoint merge was refused, not gh's hint about waiting on a pull request", () => {
     const l = lane("overlap-hint");
     const head = l.item(1, { "a.txt": TEN_LINES.replace("line 1\n", "line one\n") });

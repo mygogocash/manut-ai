@@ -627,6 +627,33 @@ impl ChatSessions {
         v
     }
 
+    /// The newest chat started for SESSIONS id `session` that the core records and that still runs: the chat a lane's own window
+    /// answers through (item 221c). None when every chat of it has ended, or none was ever recorded.
+    pub fn lane_chat(&self, session: &str) -> Option<u32> {
+        let ids: Vec<u32> = self.pages.lock().unwrap().iter().filter(|(_, p)| p.recorded_session().as_deref() == Some(session)).map(|(id, _)| *id).collect();
+        let live = self.live.lock().unwrap();
+        // ids only grow, so the highest is the newest
+        ids.into_iter().filter(|id| live.contains_key(id)).max()
+    }
+
+    /// An answer from a lane's own window (item 221c, `core_lane_answer`) to an ask of SESSIONS row `session`, through the one answer
+    /// path, [`ChatSessions::answer`]. The window must name the generation of the exact ask it showed (a press with none is refused
+    /// `invalid`, so it can never stand for a newer ask under the same request id), and `shows` must still say the window holds the
+    /// lane under the display it was shown, read here right before the answer (rule 4): a window given back meanwhile is refused
+    /// `not_shown` with nothing decided. Who decided is always the person at this Mac, whatever the page says.
+    pub fn lane_answer(&self, session: &str, a: &crate::session_core::agent_asks::Answer, shows: &dyn Fn() -> bool) -> Result<crate::session_core::agent_asks::Receipt, String> {
+        use crate::session_core::agent_asks::Receipt;
+        if a.ask_gen.is_none() {
+            return Ok(Receipt::Refused { code: "invalid".into(), decided_by: None, option: None });
+        }
+        let id = self.lane_chat(session).ok_or_else(|| "no such session".to_string())?;
+        if !shows() {
+            return Ok(Receipt::Refused { code: "not_shown".into(), decided_by: None, option: None });
+        }
+        let mine = crate::session_core::agent_asks::Answer { by: crate::session_core::agent_asks::LOCAL_OWNER.into(), ..a.clone() };
+        self.answer(id, &mine)
+    }
+
     /// A page that loaded takes up chat `id`, which was started for its SESSIONS id `session`: `out` becomes its channel, after the
     /// replay of what it sent ([`super::adopt::Page::adopt`]). The adapter's lock is held from reading the asks it still holds until
     /// the replay is out, so no ask can arrive or settle in between: what the page is put is exactly what the agent waits on.

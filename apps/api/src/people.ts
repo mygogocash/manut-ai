@@ -635,8 +635,10 @@ async function ownSignOut(env: PeopleEnv, tenant: string, tokenHash: string, act
     // other sessions opened with that sign-in and keeps it as ended, so nothing it opened with it stays working
     // (CodeRabbit on #921). The plan's 404 is only for a device never valid when no sign-in has ended yet.
     const closed = planned.status === 404 && deviceId !== null && ended.size > 0;
-    if (planned.status !== 200 && !closed) return ended.size > 0 && !ANSWERED.has(planned.status) && planned.status !== 401
-      ? signOutUnconfirmed(planned) : answeredOrSignedOut(planned);
+    // A plan that refuses busy on a retry (another device claimed meanwhile) after a sign-in ended is no "nothing changed"
+    // either (CodeRabbit on #956): that sign-in is gone, so it is unconfirmed, as any other failure after one ended.
+    if (planned.status !== 200 && !closed) return ended.size > 0 && planned.status !== 401 &&
+      (!ANSWERED.has(planned.status) || planned.status === 409) ? signOutUnconfirmed(planned) : answeredOrSignedOut(planned);
     if (closed) {
       await planned.body?.cancel();
     } else {
