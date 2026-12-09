@@ -344,7 +344,11 @@ export function routineSchedule(r: TeamRoutine): string {
 }
 
 function teamRoutineOf(r: TeamRoutine): Routine {
-  return { id: r.id, name: r.name || t("rt.untitled"), schedule: routineSchedule(r), next_run_at: r.next === null ? null : sec(r.next), last_run_at: null, last_status: null, enabled: !r.paused, time_zone: r.timeZone };
+  // The newest run the API listed (item 237t), so the member's Schedule tab and the Automations page say when it last ran and how,
+  // rather than dropping it; a run never made, or one this build cannot read, says nothing there. Only a run that ended done or failed
+  // goes over: those pages read any status but a done one as a failure, and a skipped, missed or running run is neither.
+  const run = r.lastRun && r.lastRun !== "unknown" && (r.lastRun.status === "done" || r.lastRun.status === "failed") ? r.lastRun : null;
+  return { id: r.id, name: r.name || t("rt.untitled"), schedule: routineSchedule(r), next_run_at: r.next === null ? null : sec(r.next), last_run_at: run ? sec(run.instant) : null, last_status: run ? run.status : null, enabled: !r.paused, time_zone: r.timeZone };
 }
 
 /** A member's Schedule tab: Buddy's are the shop's schedules, and each member's are the team's routines that start their

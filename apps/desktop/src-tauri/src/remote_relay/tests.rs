@@ -1,5 +1,8 @@
 use super::*;
 use crate::remote_channel::tests::{test_doc, TestPhone};
+use crate::remote_pairing::tests::{page as pairing_page, registered, FakePair, PairPhone};
+use crate::remote_pairing::GrantLevel;
+use crate::remote_passkey::testing::{authenticator, Shape};
 use ring::rand::SystemRandom;
 use ring::signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING};
 use std::net::TcpListener;
@@ -45,6 +48,8 @@ struct FakeEnv {
     signer: Mutex<Signer>,
     signed: AtomicUsize,
     sessions: Mutex<Sessions>,
+    pair: Arc<FakePair>,
+    pairing: Arc<Pairing>,
 }
 
 impl FakeEnv {
@@ -52,6 +57,7 @@ impl FakeEnv {
         let mut sessions = Sessions::default();
         sessions.learn(&test_doc(&[(DEVICE, 1)]));
         sessions.begin(true);
+        let pair = FakePair::new();
         FakeEnv {
             on: AtomicBool::new(true),
             origin: Mutex::new(Some("https://manut.xyz".into())),
@@ -60,6 +66,8 @@ impl FakeEnv {
             signer: Mutex::new(Signer::Right),
             signed: AtomicUsize::new(0),
             sessions: Mutex::new(sessions),
+            pair: pair.clone(),
+            pairing: Arc::new(Pairing::new(pair)),
         }
     }
 }
@@ -84,6 +92,9 @@ impl Env for FakeEnv {
     }
     fn sessions(&self) -> &Mutex<Sessions> {
         &self.sessions
+    }
+    fn pairing(&self) -> Arc<Pairing> {
+        self.pairing.clone()
     }
 }
 
@@ -270,8 +281,6 @@ fn a_kept_phones_session_is_answered_in_the_shell_and_the_page_sees_only_whole_m
     assert_eq!(link.page_message(7, session + 1, b"x", env.sessions()), Err(word::CLOSED));
     assert_eq!(link.page_message(7, session - 1, b"x", env.sessions()), Err(word::CLOSED));
     assert_eq!(link.page_message(8, session, b"x", env.sessions()), Err(word::CLOSED));
-    // A raw frame on a phone's session is refused: only the pairing door's stream takes one.
-    assert_eq!(link.page_frame(7, b"x"), Err(word::CLOSED));
     // The page held the session by its stream: the session itself is the relay's, which the page's commands refuse.
     assert_eq!(env.sessions.lock().unwrap().len(), 1);
     // A frame that does not open ends the session, and the page hears the stream close.
@@ -306,22 +315,61 @@ fn a_hello_refused_by_the_switch_or_a_wrong_finish_ends_the_stream_without_telli
     assert_eq!(env.sessions.lock().unwrap().len(), 0);
 }
 
+/// Item 206h: a phone pairs over the relay, its every frame answered by the shell's pairing; the page that reads the link
+/// hears nothing of it, and a stream for a device that is neither kept nor the pairing's door is closed at once.
 #[test]
-fn the_pairing_doors_stream_reaches_the_page_raw_and_the_webhook_link_serves_no_phone() {
-    let env = FakeEnv::new();
-    let (mut link, page) = up(&env, Mode::Phones);
-    // A device the record does not keep is the pairing door's.
-    link.on_text(&open_text(9, STRANGER), &env);
-    link.on_binary(&bin(9, b"door bytes"), &env);
-    assert_eq!(
-        page.take(),
-        vec![json!({"t": "open", "stream": 9, "device": STRANGER}), json!({"t": "frame", "stream": 9, "payload": b64(b"door bytes")})]
-    );
-    assert_eq!(link.page_frame(9, b"reply"), Ok(true));
-    assert_eq!(drain(&mut link).1, vec![(9, b"reply".to_vec())]);
-    assert_eq!(link.page_frame(9, &vec![0; MAX_FRAME_BYTES + 1]), Err(word::TOO_LARGE));
-    assert_eq!(link.page_message(9, 0, b"x", env.sessions()), Err(word::CLOSED));
+fn a_phone_pairs_over_the_relay_in_the_shell_and_the_page_sees_no_frame() {
+    let env = Arc::new(FakeEnv::new());
+    let link = Arc::new(Mutex::new(Link::new(Mode::Phones)));
+    link.lock().unwrap().set_pairing(Arc::downgrade(&link), env.clone());
+    let page = Page::default();
+    {
+        let mut l = link.lock().unwrap();
+        l.attach(page.sink(), env.sessions());
+        assert!(l.on_ready(&ready_text(&[]), env.sessions()));
+        drain(&mut l);
+    }
+    page.take();
+    // No pairing open: a device the record does not keep is no one's.
+    link.lock().unwrap().on_text(&open_text(8, STRANGER), &*env);
+    assert_eq!(drain(&mut link.lock().unwrap()).0, vec![json!({"t": "close", "v": 1, "stream": 8})]);
+    let (sink, told) = pairing_page();
+    let started = env.pairing.start(None, sink, Instant::now()).unwrap();
+    let mut phone = PairPhone::scan(&started.link);
+    link.lock().unwrap().on_text(&open_text(9, &phone.door_id), &*env);
+    let send = |payload: &[u8]| -> Vec<Vec<u8>> {
+        let mut l = link.lock().unwrap();
+        l.on_binary(&bin(9, payload), &*env);
+        drain(&mut l).1.into_iter().map(|(s, f)| {
+            assert_eq!(s, 9);
+            f
+        }).collect()
+    };
+    let key = send(&phone.commit()).remove(0);
+    let confirm = send(&phone.proof(&key)).remove(0);
+    let code = phone.confirm(&confirm);
+    env.pairing.allow(started.pairing, &code, GrantLevel::default(), Instant::now()).unwrap();
+    let grant: Vec<Vec<u8>> = drain(&mut link.lock().unwrap()).1.into_iter().map(|(_, f)| f).collect();
+    let (id, _token, k, challenge, _) = phone.read_grant(&grant);
+    for f in phone.seal(&registered(&authenticator(0xc1, 0), &challenge, "Phone", &Shape::default())) {
+        assert!(send(&f).is_empty());
+    }
+    assert_eq!(told.try_iter().last().unwrap()["phase"], "registered");
+    assert_eq!(env.pairing.keep(started.pairing, Instant::now()).unwrap().id, id);
+    env.pairing.finish(started.pairing, true, Instant::now()).unwrap();
+    let (texts, frames) = drain(&mut link.lock().unwrap());
+    assert_eq!(serde_json::from_slice::<Value>(&phone.read(&frames[0].1)).unwrap(), json!({"t": "paired"}));
+    assert_eq!(texts, vec![json!({"t": "close", "v": 1, "stream": 9})], "the stream ends once the phone is told");
+    assert_eq!(env.pair.kept()[0].k, data_encoding::HEXLOWER.encode(&k));
+    assert!(page.take().is_empty(), "the page heard nothing of the pairing");
+    // The page can neither send a whole message on the pairing's stream nor close it: it was never handed it.
+    link.lock().unwrap().on_text(&open_text(10, &phone.door_id), &*env);
+    assert_eq!(link.lock().unwrap().page_message(10, 0, b"x", env.sessions()), Err(word::CLOSED));
+}
 
+#[test]
+fn the_webhook_link_serves_no_phone() {
+    let env = FakeEnv::new();
     let (mut hooks, page) = up(&env, Mode::Hooks);
     hooks.on_text(&open_text(5, DEVICE), &env);
     hooks.on_text(&open_text(6, STRANGER), &env);
@@ -337,12 +385,13 @@ fn the_pairing_doors_stream_reaches_the_page_raw_and_the_webhook_link_serves_no_
 fn the_streams_past_their_limit_are_closed_at_once() {
     let env = FakeEnv::new();
     let (mut link, page) = up(&env, Mode::Phones);
+    // A kept phone's streams, waiting for their hellos: the page is told of none of them.
     for stream in 0..STREAMS_MAX as u32 {
-        link.on_text(&open_text(stream, STRANGER), &env);
+        link.on_text(&open_text(stream, DEVICE), &env);
     }
-    assert_eq!(page.take().len(), STREAMS_MAX);
-    drain(&mut link);
-    link.on_text(&open_text(STREAMS_MAX as u32, STRANGER), &env);
+    assert!(page.take().is_empty());
+    assert!(drain(&mut link).0.is_empty(), "none was closed");
+    link.on_text(&open_text(STREAMS_MAX as u32, DEVICE), &env);
     assert!(page.take().is_empty());
     assert_eq!(drain(&mut link).0, vec![json!({"t": "close", "v": 1, "stream": STREAMS_MAX})]);
 }
@@ -495,7 +544,7 @@ fn the_socket_going_down_ends_every_session_and_the_page_hears_each_stream_close
     let env = FakeEnv::new();
     let (mut link, page) = up(&env, Mode::Phones);
     let _ = handshake(&mut link, &env, 7);
-    link.on_text(&open_text(9, STRANGER), &env);
+    let _ = handshake(&mut link, &env, 9);
     page.take();
     link.socket_down("closed", env.sessions());
     let mut events = page.take();
