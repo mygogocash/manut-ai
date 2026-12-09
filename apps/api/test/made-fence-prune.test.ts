@@ -91,6 +91,15 @@ describe("fences are pruned by the next write", () => {
     expect(await s.read("b1")).toEqual([409, "stopped_before_kept"]);
     expect(await s.read("over")).toEqual([409, "stopped_before_kept"]);
   }, 60_000);
+
+  it("keeps the fence just written when its key sorts first at the cap (same clock, smaller attempt id)", async () => {
+    const s = await store();
+    for (let i = 0; i < MAX_FENCES; i++) await s.fence(`b${i}`);
+    expect(await s.fence("a")).toEqual({ fenced: true });
+    expect(await s.read("a")).toEqual([409, "stopped_before_kept"]);
+    // The oldest other fence went instead, so the store still holds MAX_FENCES.
+    expect(await s.read("b0")).toEqual([404, "not_kept"]);
+  }, 60_000);
 });
 
 describe("an attempt Stop ended keeps nothing once its fence is pruned", () => {
