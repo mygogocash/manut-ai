@@ -4496,13 +4496,15 @@ mod tests {
                     url: "tauri://localhost".parse().unwrap(), body: InvokeBody::Json(serde_json::json!({"label":"main", "owner":true})),
                     headers: Default::default(), invoke_key: tauri::test::INVOKE_KEY.into(),
                 });
-                let expected = label == "main" || (label == "secondary" && super::windows::BRIDGE_COMMANDS.contains(&name));
+                // the bridge, and since item 221b the core's two reads, which the command narrows to the lane the window shows
+                let secondary_may = super::windows::BRIDGE_COMMANDS.contains(&name) || super::windows::CORE_READ_COMMANDS.contains(&name);
+                let expected = label == "main" || (label == "secondary" && secondary_may);
                 assert_eq!(response.is_ok(), expected, "{label}: {name}");
             }
         }
-        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len();
+        let expected = names.len() + 1 + super::windows::BRIDGE_COMMANDS.len() + super::windows::CORE_READ_COMMANDS.len();
         assert_eq!(ran.lock().unwrap().len(), expected);
-        for name in super::windows::BRIDGE_COMMANDS { assert!(names.iter().any(|n| n == name), "unwired bridge command {name}"); }
+        for name in super::windows::BRIDGE_COMMANDS.iter().chain(super::windows::CORE_READ_COMMANDS) { assert!(names.iter().any(|n| n == name), "unwired command {name}"); }
     }
 
     #[test]

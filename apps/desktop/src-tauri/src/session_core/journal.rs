@@ -1385,6 +1385,15 @@ mod tests {
         j.append("s2", msg("other again"));
         j.append("s1", msg("two"));
         assert_eq!(sessions_of(&seen), [("s1".into(), 1, true), ("s1".into(), 4, false)], "s2's entries never reach it, caught up or live");
+        // main's page reloads: its own subscriptions go, and the window's goes on hearing, once each
+        j.drop_webview("main");
+        j.append("s1", msg("during main's reload"));
+        assert_eq!(sessions_of(&seen).last(), Some(&("s1".into(), 5, false)));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        // and the window's own reload ends it
+        j.drop_webview("secondary");
+        j.append("s1", msg("after the window's reload"));
+        assert_eq!(seen.lock().unwrap().len(), 3);
     }
 
     #[test]
