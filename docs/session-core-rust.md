@@ -732,7 +732,18 @@ applies.
 
 | Build | Cold or warm | First paint | Session list | Continuing chats' first events |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| Release build of `e02a76ac4` (`pnpm tauri build --bundles app`, no updater files), no row's move built yet beyond 218b; Apple M5 Max, 36 GiB, macOS 27.2.1; a fresh throw-away home folder; launch 1 of 3 | First launch of a new home, the app not run since the build; not a cold start after a login | 148 ms (the load began 869 ms after the process started, so 1,017 ms from the process's start) | Not read: the app opens on Home, and the list is told only when the Code page draws it | None: a new home has no chat to continue |
+| Same build and home; launch 2 of 3 | Warm: started again 21 s after the first | 157 ms (load began at 197 ms, so 354 ms) | Not read | None |
+| Same build and home; launch 3 of 3 | Warm | 147 ms (load began at 220 ms, so 367 ms) | Not read | None |
+
+How the three were taken (item 218c, 9 Dec 2026): the app was built from `apps/desktop` and started from its bundle's own binary three
+times, each with `HOME` set to an empty folder made for it, so its counters and its sessions never touched the
+owner's `~/.manut/measures.json` (a changed `HOME` does not move the macOS keychain, which the app did not need to read to paint; it was not checked), and each run was ended after 18 s. The numbers are read from that folder's `.manut/measures.json`, the file
+Settings, Report a problem reads (`measures_read`), whose `firstPaintMs` is from the load beginning and `beganMs` from the process's start.
+The session list's number and each continuing chat's are `null` and empty, and can be read only with a person at the window: the list is
+told when the Code page draws it, which takes a press, and a continuing chat needs a chat the earlier run left (a kept lane or a chat of
+the app's own process) and an agent signed in, which a helper does not set up on the owner's Mac (the helper's rules: no clicking in
+another app, no spending the owner's plan). What would read them is step 3 above on the owner's Mac, or on the Paradev Mac with the owner's go.
 
 *A phone with the window hidden* (step 4; paste the printed table)
 
