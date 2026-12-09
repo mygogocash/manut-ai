@@ -48,7 +48,7 @@ describe("Bypass's card in a chat with Buddy", () => {
     await draw({ ...BOX, servers: { names: ["github", "notion"], more: false } });
     expect(card().textContent).toContain("Turn on Bypass for this chat?");
     expect(text("skip-card-folder")).toBe("It works in /Users/you/.manut/buddy/chat, and can reach your other files from there.");
-    expect(text("skip-card-servers")).toBe("Your MCP servers connected to this chat: github and notion. Their tools then run without asking too, including any that send messages, post or pay.");
+    expect(text("skip-card-servers")).toBe("Services connected to this chat through MCP: github and notion. They also act without asking, including to send messages, post or pay.");
     expect(card().textContent).toContain("Manut's computer use is turned off while Bypass is on.");
     expect(card().textContent).toContain("Manut's own approvals still ask: sending, posting, paying and deleting.");
     expect(card().textContent).toContain("Asked once for this chat. A new chat, and this chat after the app restarts, start in Ask.");
@@ -56,11 +56,11 @@ describe("Bypass's card in a chat with Buddy", () => {
 
   it("says when there are more servers than it names, none at all, or none known yet", async () => {
     await draw({ ...BOX, servers: { names: ["a"], more: true } });
-    expect(text("skip-card-servers")).toMatch(/: a, and others\. Their tools/);
+    expect(text("skip-card-servers")).toMatch(/: a, and others\. They also act/);
     await draw({ ...BOX, servers: { names: [], more: false } });
-    expect(text("skip-card-servers")).toBe("No MCP server of yours is connected to this chat.");
+    expect(text("skip-card-servers")).toBe("No service of yours is connected to this chat through MCP.");
     await draw({ ...BOX, servers: null });
-    expect(text("skip-card-servers")).toMatch(/^Manut has not seen yet which MCP servers this chat connects\. Any you set up in Claude Code then run their tools without asking too/);
+    expect(text("skip-card-servers")).toMatch(/^Manut has not seen yet which services this chat connects to through MCP\. Any you set up in Claude Code also act without asking, including to send/);
     await draw(BOX, "");
     expect(text("skip-card-folder")).toMatch(/a folder of Manut's own in your home folder/);
   });

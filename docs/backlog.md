@@ -6,48 +6,43 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 12, ready to build 1, waiting on another item 9, waiting on the owner 23, later 23, parked 4.
+In flight 8, ready to build 2, waiting on another item 7, waiting on the owner 23, later 23, parked 4.
 
-## In flight (12)
+## In flight (8)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 206d | `feat/phone-roads-rust` | The phone's roads, the API origin and the simulator acts in the desktop's Rust core (after 206c): the relay's socket (its hello signed by the relay key the shell already ... | Opus |
-| 237m | `feat/member-never` | A member's power set to Never, and back to Asks first (237d; the canvas's Member board, `docs/design/redesign/flows/team.md:61`): the other answers are drawn and cannot ... | Opus |
 | 237p | `feat/allowance-offer` | A member's allowance offer on the Manut page (237d; the canvas's "earned trust" on Team, KitApproval and Map; `docs/design/redesign/flows/approvals.md:163-181`, "An ... | Opus |
-| 237q | `feat/artifacts-all` | Artifacts as everything the team made (237d; the canvas's Artifacts board, `docs/design/redesign/flows/more.md:31`): the page lists only the public links today ... | Opus |
+| 237q2 | `feat/artifacts-rest` | What 237q (#863) left: the pages and sheets a member made on Connected, which the API must keep first (it keeps none today, `docs/decisions/237q-artifacts-all.md`); and ... | Opus |
 | 237t | `feat/routine-words` | A routine said in the owner's own words, and each routine's last run (237d; the canvas's Brain and StatesCustomize boards, `docs/design/redesign/flows/more.md:255-264`) ... | Opus |
 | 237u | `feat/settings-workspace` | Settings: the owner's workspace and their own devices (237d; the canvas's Settings and Security boards, `docs/design/redesign/flows/account.md:50`, `:410` ... | Opus |
-| 263 | `feat/acp-env` | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | Opus |
 | 304c | `feat/buddy-roads-rest` | The rest of Buddy's roads (304b): where the allowance answers in Connected, whose Buddy chat is the workspace's kept conversation on `/v1/chat/messages` (the owner's ... | Opus |
-| 309c | `feat/mac-plain-titles` | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
 | 331d | `feat/phone-share-sheet` | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 331k | `feat/phone-share-sheet` | The phone's share entry in a chat's row menu (#550): opens the same ask as the share sheet (`chatLinkAsk`, `chatLinkDecide` in `packages/mobile-ui`), from a row of the ... | Sonnet |
 | 342d | `feat/phone-pass-on` | Pass on in the phone's `CloudAsk` (the part of 342 left over): the web's `ManutThread.tsx` offers `pass-on` when a helper cannot decide an ask, but the phone's ... | Sonnet |
 
-## Ready to build (1)
+## Ready to build (2)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 206g | What 206d (#868) left: the tailnet's and the local network's doors' streams ending in the shell; pairing's creation of K moving from the page into the shell; `sim_list` ... | Opus |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 
-## Waiting on another item (9)
+## Waiting on another item (7)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 206g | What 206d (#868) left: the tailnet's and the local network's doors' streams ending in the shell; pairing's creation of K moving from the page into the shell; `sim_list` ... | 206d | Opus |
 | 206h | What 206g left: pairing's creation of K moving from the page into the shell, so the pairing door's stream no longer reaches the page raw on any road; `sim_list` and ... | 206g | Opus |
 | 206i | What 206h left: `sim_list` and `sim_power` decided in the shell behind the switch, each reading the switch at the moment of use and checking in its own handler that the ... | 206h | Opus |
-| 237q2 | What 237q (#863) left: the pages and sheets a member made on Connected, which the API must keep first (it keeps none today, `docs/decisions/237q-artifacts-all.md`); and ... | 237q | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
-| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 206d, 244 | Opus |
+| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
 
 ## Waiting on the owner (23)
 

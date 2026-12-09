@@ -18,7 +18,9 @@ one add the rules for the user interface, Rust, the API, scripts and docs, and e
    one because a read failed: "the read failed" and "there is nothing" are two states, shown differently. 267 findings.
 3. **A second delivery does nothing.** Every effect, message and request has a stable id, recorded before the effect
    runs. A replay, retry or reload checks the record and skips what is done, and a handler run twice gives the same state
-   and no second send, notice or count. Replayed history never reaches a callback that acts. 222 findings.
+   and no second send, notice or count. Replayed history never reaches a callback that acts, except a turn-end notice that no
+   page has taken yet: the core gives that notice once (`takeNotice` in `sessions.ts`), and the turn end's outbox work stays
+   with the live page. 222 findings.
 4. **Check again after you wait.** A grant, an ownership, an admission or a scope checked before an `await` is checked
    again after it, right before the action. Capture the workspace, chat or ask generation before the first `await` and
    compare it after the last. Bind a decision to the exact thing it covered: the head commit, the ask generation, the
@@ -42,7 +44,7 @@ one add the rules for the user interface, Rust, the API, scripts and docs, and e
     in the same commit; grep the docs for the old value. Write a guarantee with its exceptions, and check the code before
     writing "every", "never" or "all". 153 findings.
 
-Security, which is fewer findings but most of the Major ones:
+Security, which is fewer findings (147 of 2,230) and 103 of the 593 Major ones, 17 percent:
 
 - **Private text stays private.** A secret or a person's private text never reaches a log, a URL, history, a test's
   output or another person's screen. Redact before truncating. A masker carries its state across every chunk, line and
