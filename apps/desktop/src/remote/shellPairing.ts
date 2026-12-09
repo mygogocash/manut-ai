@@ -24,7 +24,8 @@ type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 /** What the shell's pairing needs of the rest of the page. */
 export interface ShellPairingDeps {
   readonly invoke: Invoke;
-  /** A Tauri channel whose messages go to `onEvent`. */
+  /** A Tauri channel whose messages go to `onEvent`, or a promise of one: the app's imports Tauri's `Channel` only when it
+   *  is first needed (state.ts), and Tauri cannot send a promise to the shell, so `start` awaits it before the call. */
   channel(onEvent: (event: unknown) => void): unknown;
   readonly vault: RemoteVault;
   allowDevice(id: string, tokenHash: string): void;
@@ -83,11 +84,11 @@ export class ShellPairing implements PairingRole {
     const turn = ++this.#turn;
     let started: { pairing?: unknown; doorId?: unknown; tokenHash?: unknown; link?: unknown; expiresAt?: unknown };
     try {
-      started = await this.#deps.invoke("remote_pairing_start", {
-        tailnet: this.#deps.tailnet?.() ?? null,
-        // Events of any other pairing, an older one included, are dropped by their number.
-        events: this.#deps.channel((event) => this.#event(event)),
-      });
+      // Events of any other pairing, an older one included, are dropped by their number.
+      const events: unknown = await this.#deps.channel((event) => this.#event(event));
+      // Cancelled or started again while the channel was made: nothing was asked of the shell, so nothing is ended.
+      if (turn !== this.#turn) return false;
+      started = await this.#deps.invoke("remote_pairing_start", { tailnet: this.#deps.tailnet?.() ?? null, events });
     } catch (error) {
       if (turn === this.#turn && error === "full") this.#show({ phase: "failed", reason: "full" });
       return false;

@@ -323,12 +323,14 @@ export type StreamOpenResult = { ok: true; stream: ModelStream } | Exclude<Model
 /// One streamed chat call for `tenant`, held and settled as `callModel` holds and settles one (item 304c). It resolves when
 /// the provider has begun to answer, or with the refusal or failure that came first, with the hold released or settled
 /// exactly as `callModel` would. `requestKey` names the caller's request, so the meter refuses a second delivery of it
-/// (model-meter.ts, `already_sent`). `idleMs` exists for tests.
+/// (model-meter.ts, `already_sent`). `signal` is the caller's connection: once it aborts, the call stops however far it has
+/// got, the wait for the provider's first answer included, and the hold is released or settled as any stop is. `idleMs`
+/// exists for tests.
 export async function streamModel(
   env: ModelGatewayEnv,
   tenant: string,
   request: ChatRequest,
-  options: { provider?: ModelProvider; now?: () => number; idleMs?: number; requestKey?: string } = {},
+  options: { provider?: ModelProvider; now?: () => number; idleMs?: number; requestKey?: string; signal?: AbortSignal } = {},
 ): Promise<StreamOpenResult> {
   if (!isValidTenant(tenant) || !sendable(request)) return { ok: false, status: 400, error: "invalid_request" };
   const price = priceOf(request.model);
@@ -348,10 +350,17 @@ export async function streamModel(
   const { callId } = held;
 
   const abort = new AbortController();
+  // Before the provider answers, the caller's closed connection aborts the open itself; after, it is a Stop (`stopNow`).
+  let stopNow: (() => void) | null = null;
+  const onCallerGone = () => (stopNow ? stopNow() : abort.abort());
+  options.signal?.addEventListener("abort", onCallerGone, { once: true });
+  if (options.signal?.aborted) abort.abort();
   let pieces: AsyncIterable<StreamPiece>;
   try {
+    if (abort.signal.aborted) throw new ProviderError({ status: 502, retryable: false });
     pieces = await provider.stream(request, abort.signal);
   } catch (caught) {
+    options.signal?.removeEventListener("abort", onCallerGone);
     const failure = caught instanceof ProviderError ? caught : new ProviderError({ status: 502, retryable: false });
     if (failure.billed) await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
     else await closeCall(env, tenant, "/model/release", { callId, nowMs: now() });
@@ -429,24 +438,20 @@ export async function streamModel(
     }
   }
 
-  return {
-    ok: true,
-    stream: {
-      callId,
-      text: text(),
-      ended,
-      stop() {
-        stopped = true;
-        abort.abort();
-        // A generator that never started never runs its `finally`, so a Stop before the first read settles here. Once it has
-        // started, its own way out settles, through the same `settleOnce`.
-        if (!started) {
-          void iterator.return?.().catch(() => undefined);
-          void settleOnce("stopped").then(resolveEnded);
-        }
-      },
-    },
+  // A Stop settles here in every state: a generator that never started never runs its `finally`, and one suspended at a
+  // `yield` runs it only if its reader calls `next()` or `return()` again, which a caller that only stops never does. When
+  // the generator does finish, its own way out gets the same `settleOnce` promise back, so the settlement is written once.
+  const stop = () => {
+    stopped = true;
+    abort.abort();
+    if (!started) void iterator.return?.().catch(() => undefined);
+    void settleOnce("stopped").then(resolveEnded);
   };
+  stopNow = stop;
+  if (options.signal?.aborted) stop();
+  void ended.then(() => options.signal?.removeEventListener("abort", onCallerGone));
+
+  return { ok: true, stream: { callId, text: text(), ended, stop } };
 }
 
 function readCount(value: number): boolean {

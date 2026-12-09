@@ -412,6 +412,43 @@ describe("the Tailscale road (item 78f-2b)", () => {
     expect(h.remote.snapshot()).toMatchObject({ tailscale: { state: "off" }, link: "ready" });
   });
 
+  it("a start that an off and a newer start overtook settles nothing, whichever way it ends", async () => {
+    const d = door();
+    const answers: { resolve: (v: { name: string; port: number }) => void; reject: (e: Error) => void }[] = [];
+    const shell: DoorShell = {
+      ...d.shell,
+      on: () => new Promise((resolve, reject) => answers.push({ resolve, reject })),
+    };
+    const h = macHarness({ door: shell });
+    await turnOn(h);
+    const first = h.remote.turnTailscaleOn();
+    await settle();
+    h.remote.turnTailscaleOff();
+    const second = h.remote.turnTailscaleOn();
+    await settle();
+    expect(answers).toHaveLength(2);
+    // The first start fails late: the newer start's door stays, and its state with it.
+    answers[0]!.reject(new Error("Tailscale is not ready on this Mac"));
+    expect(await first).toBe(false);
+    expect(h.remote.snapshot().tailscale).toEqual({ state: "starting" });
+    answers[1]!.resolve({ name: "mac.tail1234.ts.net", port: 47100 });
+    expect(await second).toBe(true);
+    expect(h.remote.snapshot().tailscale).toEqual({ state: "on", name: "mac.tail1234.ts.net", port: 47100 });
+
+    // And a late success of an overtaken start does not say the newer one is on.
+    h.remote.turnTailscaleOff();
+    const third = h.remote.turnTailscaleOn();
+    await settle();
+    h.remote.turnTailscaleOff();
+    const fourth = h.remote.turnTailscaleOn();
+    await settle();
+    answers[2]!.resolve({ name: "old.tail1234.ts.net", port: 47100 });
+    expect(await third).toBe(false);
+    expect(h.remote.snapshot().tailscale).toEqual({ state: "starting" });
+    answers[3]!.resolve({ name: "mac.tail1234.ts.net", port: 47100 });
+    expect(await fourth).toBe(true);
+  });
+
   it("says why when the door did not start, and the whole switch going off takes the road with it", async () => {
     const failing = door("Tailscale is not ready on this Mac");
     const h = macHarness({ door: failing.shell });

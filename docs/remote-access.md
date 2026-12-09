@@ -751,7 +751,8 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: every act
   is still in the page. Since item 206c the channel's keys are the shell's, and since item 206d the relay's socket and
   the sessions on it are too, and since item 206g the doors' streams, so a paired phone's session on any road survives the
-  page reloading, and since item 206h pairing makes K in the shell; the acts are still the page's (see "The relay's
+  page reloading while its road's socket stays up and the phones mode stays on (the webhook-only mode and the switch
+  turning off end it), and since item 206h pairing makes K in the shell; the acts are still the page's (see "The relay's
   socket in the core", "The doors' streams in the core" and "Pairing in the core").
 - **The passkey check in the core** (item 206b, `src-tauri/src/remote_passkey.rs`, asked through `shellChallenges` in
   `src/remote/coreGate.ts`). In the desktop app the shell issues every one-use challenge a phone signs: for Allow, for
@@ -780,8 +781,10 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   most 4 for one device, handshakes included (`busy` past either), refuses the finish of a handshake after 10 seconds (`closed`) and drops it from its table when the next hello or finish
   arrives, refuses a hello that names another device than the one the road opened
   its stream for (`unauthenticated`), refuses a hello while the switch is off (read under the table's lock), and ends
-  a phone's sessions when the record no longer keeps it or keeps it with another K; every session ends with the
-  switch, when the page's host stops, and with each new server (item 206e). The device id travels in clear in every
+  a phone's sessions when the record no longer keeps it or keeps it with another K. The sessions the page holds end with
+  the switch, when the page's host stops, and with each new server (item 206e); the shell's own (the relay's and, since
+  item 206g, the doors') end with the switch turning off, a new origin, the webhook-only mode's reset and their road
+  stopping, and outlive a new server in the phones mode while their socket stays up. The device id travels in clear in every
   hello, so the per-device limit is what keeps someone who saw one from taking every other phone's places. Since item
   206h pairing makes K in the shell, which keeps it in the keychain itself. Since item 206d the relay's sessions are the shell's own (next
   entry), and since item 206g the doors' too: the page's commands refuse their ids (`closed`), and the page's reset at each
@@ -800,18 +803,23 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   - A stream the relay opens for a phone the record keeps is answered in the shell, from the hello to every record, through
     `remote_channel.rs`. What the page sees, road by road: of a phone's session on the relay, that it opened (its stream,
     its device and the session's id, which the page's own commands refuse) and each whole message, never a frame, K or a
-    session key; of the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The
-    doors are the same since item 206g (the next entry).
+    session key, and since item 206i never a simulator request or its answer (see "The simulator acts in the core"); of
+    the pairing door's stream on the relay, nothing since item 206h (see "Pairing in the core"). The doors are the same
+    since item 206g (the next entry).
   - The devices the relay lets in, each phone's push address and APNs token and the Mac's presence are kept in the shell
     and said again at every `ready`. The page may ask the relay to carry only the Mac's own messages, each checked for
-    its shape and at most 16 KiB; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
+    its shape (the webhook and push messages in the relay's own, since a message the relay cannot read closes the whole
+    socket) and at most 16 KiB; the dial tries up to 8 resolved addresses within its 10 seconds; the webhook-only mode refuses a device, a push and a Live Activity count, and closes
     every stream the relay opens.
   - Main's page beginning to load another lets go of the socket's event channel (`detach_page`), and what arrives meanwhile
     waits, at most 512 events and 8 MiB. Past either, a phone's message is dropped and its stream ended, so the phone
-    redials rather than wait for an answer that cannot come; a relay message is dropped (a webhook delivery is handed
+    redials rather than wait for an answer that cannot come, and a stream that ends gives back what waited for its session;
+    a relay message is dropped (a webhook delivery is handed
     again after the next `ready` until it is taken; a hook's answer is not, and the card's wait times out). The page that
     starts next attaches and is handed the sessions still open and what waited, so the phone's session goes on with no
-    new handshake. Main's page beginning to load another also ends the open pairing (item 206h), and with it the pairing
+    new handshake. The relay's `ready` (its webhook addresses and those it could not read) is never queued: the shell keeps
+    the one of the socket that is up, and hands it first to a page that attaches while that socket is ready, and none once
+    it dropped. Main's page beginning to load another also ends the open pairing (item 206h), and with it the pairing
     door's stream, since the page that showed its code is gone.
   - Limits: at most 64 streams on the socket (a new one past it is closed at once), a little over 8 MiB (two whole messages in frames) waiting to go to the relay (a
     message past it is refused with `busy` and its stream ends), 1 MiB for any message from the relay, and 8 MiB in the
@@ -838,15 +846,26 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     is dropped and its stream ended). The next page's `tailscale_door_on` for the same host id and origin, or
     `local_door_on` for the same host id and consent version, attaches to the running door instead of making a new one,
     and is handed the sessions still open and what waited; the open pairing, and its stream, ended as the page began to
-    load (item 206h). A different host
+    load (item 206h). Main's page is counted as it begins to load another (`remote_door_link::page_loading`): an `on` the
+    old page sent that finishes after the reload attaches nothing and makes no door, checked inside the streams' lock,
+    and a page's channel lets go by itself once the count moves. A reused tailnet door is served again first
+    (`serve_on_with` under the door's lock): an entry removed meanwhile is put back, and a port someone else now serves is
+    refused, the door and its sessions staying. A turn on that an off overtook binds nothing (the road counts each off).
+    A different host
     or origin makes the door anew, which ends every session on the old one. The host puts the door in its roads before it
     opens, so a session handed back with the door's answer has its road at once.
   - The switch going off, or a different origin kept, ends every stream on both doors (`end_sessions`); the doors stay
     listening until the page turns each off, and refuse every hello meanwhile. Turning a door off stops it and ends every
     session it held. A door the page never attaches to again after a reload (its road's choice turned off in another way
-    than the switch) keeps listening, with no session, until the switch goes off, its road is turned off or the app quits.
+    than the switch) keeps listening until the switch goes off, its road is turned off or the app quits. Its sessions stay open meanwhile,
+    under the usual close conditions, and what their phones send waits in the bounded reload queue for a page that
+    attaches.
+  - Records reach the door in the order they were sealed, whichever caller sealed them (an order lock spans the seal and
+    the hand-over), and a message the door refuses (its phone left, or it has `OUT_BYTES_MAX` waiting) ends that stream,
+    and the page is answered `closed`: `Ok` from `door_message` means the door took every frame, not that the phone read
+    it.
   - Every door command checks that its caller is the main window in its own handler, and `tailscale_door_on` and
-    `local_door_on` refuse (`off`) while the switch is off. A door's limits are its own as before (8 waiting for a hello,
+    `local_door_on` refuse (`off`) while the switch is off, and read it again under the door's lock before binding. A door's limits are its own as before (8 waiting for a hello,
     8 phones, `OUT_BYTES_MAX` waiting for each phone, past which its socket is shut), with at most 64 streams in the table.
 - **Pairing in the core** (item 206h, `src-tauri/src/remote_pairing.rs`, driven through `ShellPairing` in
   `src/remote/shellPairing.ts`). In the desktop app the shell pairs a phone, not the page:
@@ -867,13 +886,45 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     keychain without K, as it reads every phone.
   - The page keeps its own two checks (the switch, and the person still on the page that asked) and says them to the shell
     as `remote_pairing_keep`, before the keychain write, and `remote_pairing_finish`, after it, each within 15 seconds of
-    the step before. A No, a late word, a cancel or the switch going off while the keychain wrote forgets the phone again
-    and tells it `refused`. Main's page beginning to load another ends the open pairing.
+    the step before (the second from when the keychain write is back). A No, a late word, a cancel or the switch going
+    off while the keychain wrote forgets the phone again and tells it `refused`. A yes is told to the phone first, and the
+    page hears `paired` only once the road took it; a phone whose stream ended meanwhile, or a road that refused it, is
+    forgotten and the page hears `failed`. Still open (CodeRabbit on #902): a quit between the two words, or a removal
+    the keychain refuses, leaves the record kept. Main's page beginning to load another ends the open pairing.
   - Limits: a registration of at most 96 KiB, each of its base64url fields at most 24,000 characters, a name cut to 64
     characters; a stream for a device that is neither kept nor this pairing's door is closed at once. Every
     `remote_pairing_*` command checks in its own handler that its caller is the main window, and the shell reads its
     switch at each step. The web build's preview, and tests that hand in no shell, pair in the page as before
     (`PairingDoor`).
+- **The simulator acts in the core** (item 206i, `src-tauri/src/remote_sim_acts.rs`). In the desktop app a paired phone's
+  `sim_list` and `sim_power` are answered in the shell, not the page:
+  - The stream table hands every message named `sim_...` on an open phone session to the shell's acts instead of to the
+    page, on all three roads. The page is told nothing of it. `sim_erase` is refused there by name (`stays_on_mac`), and
+    any other `sim_` name is `unknown_request`.
+  - Each request is decided from what the shell holds: the gate's table and the level in the phone's keychain record
+    (`level` below Work, `unknown_device` for a phone the record does not keep or before the shell has read the record).
+    The switch is read when the request is taken, after every wait and right before the act (`not_offered` while off),
+    and so are the phone's level and its session: a session the stream no longer holds is answered nothing and has
+    nothing done for it.
+  - `sim_power` asks for the passkey as the page did: once in Work's 15 minutes on that channel, kept on the shell's
+    clock. The shell issues the challenge, bound to exactly the simulator, the action and the channel, checks the phone's
+    answer against its record and stores its counter, and only then acts. Inside the grace, or after a checked answer,
+    it starts or shuts down the simulator, checks the level again after the act (an act done for a phone narrowed
+    meanwhile stands but says `level` and renews nothing), and renews the grace only for a session still open.
+  - A channel's listings share the one on its way, and a device a Start or a Shut down of that channel ended on
+    meanwhile is listed busy, as `#simList` did. A listing hands at most 200 devices.
+  - Limits: at most 4 Starts and Shut downs under way on one channel, and 32 simulator requests of any kind in the whole
+    shell, each on a thread of its own; past either the request is refused `busy` and not queued. A listing takes no
+    place among a channel's 4. A passkey field is at most 24,000 characters and a challenge id 64, checked before
+    anything is decoded.
+  - What the page sees, road by road, now the same on all three: of a kept phone's session, that it opened and each whole
+    message in and out, except its simulator requests and their answers, of which it sees nothing. Of a pairing, what
+    "Pairing in the core" says.
+  - What crosses to the phone is a fixed word, the listing (each device's id, name, system and state), a challenge or
+    `done`. A word of the simulators module that is not one of its fixed words is `not_taken`. Nothing is logged.
+  - The `simulators_*` commands, which the Code page's band calls, now check in their own handlers that the caller is
+    the main window, as well as lib.rs's caller guard. The web build's preview, and tests that hand in no shell, answer
+    in the page as before (`serve.ts`).
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:

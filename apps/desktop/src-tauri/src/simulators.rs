@@ -32,6 +32,7 @@ use tauri::State;
 
 /// A picture's longer side at most, in pixels: sharp in the band at twice its size, and a phone screen near half a
 /// megabyte, about fifteen of the relay's 32 KiB parts.
+#[cfg(any(target_os = "macos", test))]
 pub const MAX_SIDE: u32 = 1280;
 /// 108g's caps for any picture that leaves the machine (`preview_view.rs`, `remote/views.ts`).
 const MAX_BYTES: usize = 4 * 1024 * 1024;
@@ -1000,53 +1001,61 @@ impl Simulators {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Commands for the main page (the caller guard in lib.rs refuses every other window)
+// Commands for the main page. lib.rs's caller guard refuses every other window, and since item 206i each handler checks
+// its caller itself too (`main_only`): starting, stopping and erasing a simulator are acts, and a paired phone's acts no
+// longer come this way at all (remote_sim_acts.rs answers them in the shell), so no window but main has a reason to call
+// one.
 
-async fn blocking<T: Send + 'static>(sims: &Arc<Simulators>, work: impl FnOnce(&Simulators) -> Result<T, String> + Send + 'static) -> Result<T, String> {
+async fn blocking<R: tauri::Runtime, T: Send + 'static>(
+    webview: &tauri::Webview<R>,
+    sims: &Arc<Simulators>,
+    work: impl FnOnce(&Simulators) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    crate::remote_relay::main_only(webview)?;
     let sims = sims.clone();
     tauri::async_runtime::spawn_blocking(move || work(&sims)).await.map_err(|_| "not_taken".to_string())?
 }
 
 /// Which tools are on this Mac, by their files alone: nothing is run.
 #[tauri::command]
-pub async fn simulators_found(sims: State<'_, Arc<Simulators>>) -> Result<Found, String> {
-    blocking(&sims, |s| Ok(s.found())).await
+pub async fn simulators_found<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>) -> Result<Found, String> {
+    blocking(&webview, &sims, |s| Ok(s.found())).await
 }
 
 /// The versions of those tools, from their files: nothing is run.
 #[tauri::command]
-pub async fn simulators_versions(sims: State<'_, Arc<Simulators>>) -> Result<Versions, String> {
-    blocking(&sims, |s| Ok(s.versions())).await
+pub async fn simulators_versions<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>) -> Result<Versions, String> {
+    blocking(&webview, &sims, |s| Ok(s.versions())).await
 }
 
 #[tauri::command]
-pub async fn simulators_list(sims: State<'_, Arc<Simulators>>) -> Result<Listing, String> {
-    blocking(&sims, |s| Ok(s.list())).await
+pub async fn simulators_list<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>) -> Result<Listing, String> {
+    blocking(&webview, &sims, |s| Ok(s.list())).await
 }
 
 #[tauri::command]
-pub async fn simulators_start(sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
-    blocking(&sims, move |s| s.start(&id)).await
+pub async fn simulators_start<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
+    blocking(&webview, &sims, move |s| s.start(&id)).await
 }
 
 #[tauri::command]
-pub async fn simulators_stop(sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
-    blocking(&sims, move |s| s.stop(&id)).await
+pub async fn simulators_stop<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
+    blocking(&webview, &sims, move |s| s.stop(&id)).await
 }
 
 #[tauri::command]
-pub async fn simulators_erase(sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
-    blocking(&sims, move |s| s.erase(&id)).await
+pub async fn simulators_erase<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>, id: String) -> Result<(), String> {
+    blocking(&webview, &sims, move |s| s.erase(&id)).await
 }
 
 #[tauri::command]
-pub async fn simulators_picture(sims: State<'_, Arc<Simulators>>, id: String) -> Result<Picture, String> {
-    blocking(&sims, move |s| s.picture(&id)).await
+pub async fn simulators_picture<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>, id: String) -> Result<Picture, String> {
+    blocking(&webview, &sims, move |s| s.picture(&id)).await
 }
 
 #[tauri::command]
-pub async fn simulators_input(sims: State<'_, Arc<Simulators>>, id: String, input: Input) -> Result<(), String> {
-    blocking(&sims, move |s| s.input(&id, &input)).await
+pub async fn simulators_input<R: tauri::Runtime>(webview: tauri::Webview<R>, sims: State<'_, Arc<Simulators>>, id: String, input: Input) -> Result<(), String> {
+    blocking(&webview, &sims, move |s| s.input(&id, &input)).await
 }
 
 #[cfg(test)]
@@ -1984,5 +1993,58 @@ mod tests {
         assert_eq!(read_capped(&small).and_then(|b| revision_version(&b)).as_deref(), Some("35.4.9"));
         assert!(read_capped(&dir.join("missing")).is_none());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Every simulator command answers main's page only, checked in its own handler (item 206i): from another window none
+    /// runs a tool, and from main the same calls reach the handler and get its answer.
+    #[test]
+    fn the_simulator_commands_answer_main_only_and_run_nothing_for_another_window() {
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::webview::InvokeRequest;
+        let r = rig(true, true);
+        let stand = r.stand.clone();
+        let app = tauri::test::mock_builder()
+            .invoke_handler(tauri::generate_handler![
+                simulators_found,
+                simulators_versions,
+                simulators_list,
+                simulators_start,
+                simulators_stop,
+                simulators_erase,
+                simulators_picture,
+                simulators_input,
+            ])
+            .manage(Arc::new(r.sims))
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let other = tauri::WebviewWindowBuilder::new(&app, "other", Default::default()).build().unwrap();
+        let main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default()).build().unwrap();
+        let call = |window: &tauri::WebviewWindow<tauri::test::MockRuntime>, cmd: &str, body: serde_json::Value| {
+            tauri::test::get_ipc_response(window, InvokeRequest {
+                cmd: cmd.into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: "tauri://localhost".parse().unwrap(),
+                body: InvokeBody::Json(body),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.into(),
+            })
+        };
+        let calls = [
+            ("simulators_found", json!({})),
+            ("simulators_versions", json!({})),
+            ("simulators_list", json!({})),
+            ("simulators_start", json!({"id": format!("android:{AVD}")})),
+            ("simulators_stop", json!({"id": format!("android:{AVD}")})),
+            ("simulators_erase", json!({"id": format!("android:{AVD}")})),
+            ("simulators_picture", json!({"id": format!("android:{AVD}")})),
+            ("simulators_input", json!({"id": format!("android:{AVD}"), "input": {"kind": "click", "x": 1, "y": 1}})),
+        ];
+        for (cmd, body) in &calls {
+            assert_eq!(call(&other, cmd, body.clone()).unwrap_err(), json!("off"), "{cmd} from another window");
+        }
+        assert!(stand.calls.lock().unwrap().is_empty(), "no tool ran for another window");
+        assert!(call(&main, "simulators_list", json!({})).is_ok(), "from main the handler runs");
+        assert!(!stand.calls.lock().unwrap().is_empty());
     }
 }

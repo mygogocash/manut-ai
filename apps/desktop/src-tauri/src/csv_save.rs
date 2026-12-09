@@ -1,5 +1,6 @@
-//! Saving the activity log's CSV (item 237b): one command opens the system's save dialog and writes the text only to the path
-//! the person picked there.
+//! Saving the activity log's CSV (item 237b), and what the team made (item 237q2): one command each opens the system's save
+//! dialog and writes the text only to the path the person picked there. A made item is saved as the words Copy gives, as a
+//! plain-text file of one of `TEXT_EXTS`; nothing is drawn or run to make it.
 //!
 //! The page never names a path. It sends a suggested file name and the text; the dialog is opened here, in the shell, so the
 //! page needs no `dialog:allow-save` permission (capabilities/default.json still grants `dialog:allow-open` only), and the
@@ -50,6 +51,18 @@ pub fn save_with(name: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathB
 /// `save_with` for the workspace's export (item 237u): a `.json` name, the same limit and the same guarded write.
 pub fn save_json_with(name: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
     save_named(&suggested_name_as(name, "json", "manut-workspace"), text, pick)
+}
+
+/// The kinds of file `save_text_with` writes: plain text, Markdown, a page's HTML as written, and a sheet's tab-separated rows.
+/// The page names one of these; anything else is refused before the dialog opens.
+pub const TEXT_EXTS: [&str; 4] = ["txt", "md", "html", "tsv"];
+
+/// Save one of what the team made: `ext` must be one of `TEXT_EXTS`, then as `save_with`, the dialog suggesting `name.ext`.
+pub fn save_text_with(name: &str, ext: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
+    if !TEXT_EXTS.contains(&ext) {
+        return Err("bad_kind".into());
+    }
+    save_named(&suggested_name_as(name, ext, "manut"), text, pick)
 }
 
 fn save_named(suggested: &str, text: &str, pick: impl FnOnce(&str) -> Option<PathBuf>) -> Result<Saved, String> {
@@ -221,6 +234,42 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&picked).unwrap(), "{\"a\":1}");
         let big = "x".repeat(MAX_BYTES + 1);
         assert_eq!(save_json_with("x", &big, |_| panic!("the dialog must not open")), Err("too_large".into()));
+    }
+
+    #[test]
+    fn saves_what_the_team_made_as_one_of_the_text_kinds_only() {
+        let dir = scratch("made");
+        let picked = dir.join("menu.html");
+        let asked = RefCell::new(String::new());
+        let got = save_text_with("Menu", "html", "<h1>Somtam</h1>", |n| {
+            *asked.borrow_mut() = n.to_string();
+            Some(picked.clone())
+        });
+        assert_eq!(got, Ok(Saved::Saved));
+        assert_eq!(asked.into_inner(), "Menu.html");
+        assert_eq!(std::fs::read_to_string(&picked).unwrap(), "<h1>Somtam</h1>");
+        let opened = RefCell::new(false);
+        for bad in ["exe", "csv", "HTML", "", "html/../x", "command"] {
+            let got = save_text_with("x", bad, "a", |_| {
+                *opened.borrow_mut() = true;
+                None
+            });
+            assert_eq!(got, Err("bad_kind".into()), "{bad}");
+        }
+        assert!(!opened.into_inner(), "the dialog never opens for a kind it does not write");
+        let big = "x".repeat(MAX_BYTES + 1);
+        assert_eq!(save_text_with("x", "txt", &big, |_| None), Err("too_large".into()));
+        assert_eq!(save_text_with("x", "tsv", "a\tb", |_| None), Ok(Saved::Cancelled));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn suggests_a_plain_file_name_of_the_kind_asked() {
+        assert_eq!(suggested_name_as("Prices", "tsv", "manut"), "Prices.tsv");
+        assert_eq!(suggested_name_as("notes.md", "md", "manut"), "notes.md");
+        assert_eq!(suggested_name_as("../../etc/passwd", "txt", "manut"), "passwd.txt");
+        assert_eq!(suggested_name_as("", "html", "manut"), "manut.html");
+        assert_eq!(suggested_name_as(".md", "md", "manut"), "manut.md");
     }
 
     #[test]

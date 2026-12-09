@@ -537,6 +537,8 @@ impl Adapter for Codex {
         true
     }
 
+    #[cfg(any(target_os = "macos", test))]
+
     fn safe_idle(&self) -> bool {
         !self.turn && self.pending.is_empty() && self.helpers.open().is_empty() && self.queued.is_empty()
     }

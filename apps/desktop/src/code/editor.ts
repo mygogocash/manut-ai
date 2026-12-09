@@ -106,10 +106,6 @@ export function setProjectEditor(project: string, id: string | null): boolean {
   return projectEditor(project) === id;
 }
 
-/** Forgets project `project`'s editor, as when its folder is removed from the list: a choice kept by the path would go to whatever
- *  is checked out there next. */
-export const forgetProjectEditor = (project: string): boolean => setProjectEditor(project, null);
-
 /** A row of the sessions list, as far as finding a folder's project goes. */
 export interface FolderRow {
   cwd: string;

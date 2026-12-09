@@ -60,7 +60,7 @@ if [ -n "$q" ]; then jq -r "$q" < "$f"; else cat "$f"; fi
   const jobs = (id, list) => writeFileSync(join(dir, `run-${id}.json`), JSON.stringify({ jobs: list.map((conclusion) => ({ conclusion })) }));
   const calls = () => (existsSync(join(dir, "calls")) ? readFileSync(join(dir, "calls"), "utf8").trim().split("\n") : []);
   const file = (name) => (existsSync(join(dir, "q", name)) ? readFileSync(join(dir, "q", name), "utf8") : "");
-  return { dir, step, runs, jobs, calls, file };
+  return { dir, env, step, runs, jobs, calls, file };
 }
 const run = (id, event, status, conclusion, attempt = 1) => ({ databaseId: id, attempt, event, status, conclusion });
 const dispatches = (w) => w.calls().filter((c) => c.startsWith("workflow run ci.yml")).length;
@@ -173,6 +173,38 @@ describe("the merge queue's CI step (item 299b)", () => {
     rmSync(join(w.dir, "dispatch.fail"));
     w.step(1);
     assert.equal(w.file("merge-dispatched.txt"), `${HEAD}\n`);
+  });
+
+  // On 9 Dec 2026 a `gh api` read hung for 17 minutes and the queue stood still with it. A gh that never answers now
+  // ends at GH_CALL_SECONDS and reads as no answer; one that answers in time is unchanged.
+  it("ends a gh call that hangs past GH_CALL_SECONDS and takes it as no answer", () => {
+    const w = world("hung");
+    w.runs([run(21, "workflow_dispatch", "completed", "success")]);
+    const ciOf = (seconds, hang) => {
+      const started = Date.now();
+      const out = spawnSync("bash", ["-c", `. "$0"; ci_of feat/x "$1"`, queue, HEAD], {
+        env: { ...w.env, GH_CALL_SECONDS: String(seconds), PATH: `${hang ? join(w.dir, "hang") : w.dir}:${process.env.PATH}` },
+        encoding: "utf8",
+        timeout: 20_000,
+      });
+      assert.equal(out.status, 0, out.stderr);
+      return { state: out.stdout.trim().split("\n").at(-1), ms: Date.now() - started };
+    };
+    mkdirSync(join(w.dir, "hang"), { recursive: true });
+    writeFileSync(join(w.dir, "hang", "gh"), "#!/bin/bash\nsleep 30\n");
+    chmodSync(join(w.dir, "hang", "gh"), 0o755);
+    const hung = ciOf(1, true);
+    assert.equal(hung.state, "none 0 0");
+    assert.ok(hung.ms < 10_000, `a hung gh held the call for ${hung.ms} ms`);
+    assert.equal(ciOf(1, false).state, "green 21 1");
+  });
+
+  it("refuses a GH_CALL_SECONDS that is not a whole number of at least 1", () => {
+    for (const bad of ["0", "1.5", "soon", "-3"]) {
+      const out = spawnSync("bash", ["-c", `. "$0"`, queue], { env: { ...world(`bad-limit-${bad}`).env, GH_CALL_SECONDS: bad }, encoding: "utf8" });
+      assert.notEqual(out.status, 0, `GH_CALL_SECONDS=${JSON.stringify(bad)} was taken`);
+      assert.match(out.stdout, /GH_CALL_SECONDS must be a whole number/);
+    }
   });
 });
 

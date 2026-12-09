@@ -1,6 +1,6 @@
 /// Operator console wording barrel, split by view under `./words/` (Perf Plan #10) so each view holds its own words
 /// without a single 2,700-line file while preserving every existing import path (`OpsConsole`, `OneShop`, tests).
-export { isAuthError, memberName, memberRole, moneyText, monthName, monthsBack, stateAdvice, stateTag } from "./words/helpers";
+export { isAuthError, memberName, memberRole, moneyText, monthName, monthsBack } from "./words/helpers";
 export { switchesWords } from "./words/switches";
 export { errorText, switchesErrorText } from "./words/errors";
 export {

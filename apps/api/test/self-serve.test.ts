@@ -191,6 +191,12 @@ describe("making a shop of one's own", () => {
     const sessions = Object.values(people?.ownerSessions ?? {});
     expect(sessions).toHaveLength(1);
     expect(sessions[0]).toMatchObject({ accountId: made.body.account.id, expiresAt: Date.parse(made.body.session.expiresAt) });
+    // It keeps the device's account sign-in, so signing this device out from Settings ends that too (item 237u2).
+    const verified = await bindings.AUTH.get(bindings.AUTH.idFromName("auth")).fetch(new Request("https://auth/verify", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: person.accessToken }) }));
+    const { chain } = (await verified.json()) as { chain?: string };
+    expect(chain).toMatch(/^[0-9a-f]{64}$/);
+    expect(sessions[0]!.signIn).toBe(chain);
     expect(people?.state.helpers).toEqual([]);
     expect(people?.sessions).toEqual({});
 

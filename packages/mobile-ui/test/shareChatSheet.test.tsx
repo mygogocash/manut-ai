@@ -411,6 +411,60 @@ describe("ShareChatSheet", () => {
   });
 });
 
+describe("CodeRabbit's findings on merged #884", () => {
+  it("reads the open links again before a yes when the first read failed, and sends the yes only with that baseline", async () => {
+    const reads: ShareDone<readonly string[]>[] = [{ ok: false, kind: "failed" }, { ok: true, value: ["old"] }, { ok: true, value: ["old", "new"] }];
+    const { api, calls } = fakeApi({ decide: async () => ({ ok: false, kind: "unknown" }), links: async () => reads.shift()! });
+    sheet(api);
+    fireEvent.click(await screen.findByTestId("phone-share-confirm"));
+    // The retried baseline ("old") is what the lost answer's re-read compares with, so the new link is found.
+    await waitFor(() => expect(status()).toBe(w.earlierLink));
+    expect(calls.links).toBe(3);
+    expect(calls.decide).toHaveLength(1);
+  });
+
+  it("sends no yes when the open links cannot be read before it, says so, and keeps the ask to try again", async () => {
+    const reads: ShareDone<readonly string[]>[] = [{ ok: false, kind: "failed" }, { ok: false, kind: "failed" }, { ok: true, value: [] }];
+    const { api, calls } = fakeApi({ links: async () => reads.shift()! });
+    sheet(api);
+    fireEvent.click(await screen.findByTestId("phone-share-confirm"));
+    await waitFor(() => expect(status()).toBe(w.noBaseline));
+    expect(calls.decide).toHaveLength(0);
+    expect(phase()).toBe("shown");
+    fireEvent.click(screen.getByTestId("phone-share-confirm"));
+    await waitFor(() => expect(phase()).toBe("made"));
+    expect(calls.decide).toHaveLength(1);
+  });
+
+  it("hands focus to the sheet when going offline disables the focused Make link, and the same for Ask again", async () => {
+    const { api } = fakeApi();
+    const view = sheet(api);
+    const yes = await screen.findByTestId("phone-share-confirm");
+    yes.focus();
+    view.rerender(<ShareChatSheet chat={{ id: "cht-1", title: "Restock jasmine rice" }} workspace="t_1" api={api} online={false} close={vi.fn()} />);
+    expect((screen.getByTestId("phone-share-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(document.activeElement).toBe(screen.getByTestId("phone-share-sheet"));
+    view.unmount();
+
+    const { api: changed } = fakeApi({ decide: async () => ({ ok: false, kind: "refused", code: "thread_changed" }) });
+    const again = sheet(changed);
+    fireEvent.click(await screen.findByTestId("phone-share-confirm"));
+    const askAgain = await screen.findByTestId("phone-share-ask-again");
+    askAgain.focus();
+    again.rerender(<ShareChatSheet chat={{ id: "cht-1", title: "Restock jasmine rice" }} workspace="t_1" api={changed} online={false} close={vi.fn()} />);
+    expect(document.activeElement).toBe(screen.getByTestId("phone-share-sheet"));
+  });
+
+  it("says before the yes that a name written on its own may still show with details hidden", async () => {
+    const { api } = fakeApi();
+    sheet(api);
+    await screen.findByTestId("phone-share-confirm");
+    expect(screen.getByTestId("phone-share-details").textContent).toBe(
+      "Amounts, email addresses, phone numbers and account numbers are hidden. A name written on its own may still show.",
+    );
+  });
+});
+
 describe("Share in the drawer's row menu and an open chat (item 331k)", () => {
   function drawDrawer(cloud: CloudChats) {
     const host: MobileHost = { YourMac: NoMac, prefs: createMemoryPrefsStore() };
