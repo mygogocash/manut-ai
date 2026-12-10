@@ -6,7 +6,7 @@ import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn } from "./coreFeed";
+import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
 import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
 import { type ViewItem } from "./protocol";
@@ -34,6 +34,9 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
     sends: [] as string[],
     sent: (_id: string): Promise<LaneReceipt> | LaneReceipt => ({ status: "held" }),
     stopped: (): Promise<LaneReceipt> | LaneReceipt => ({ status: "stopped" }),
+    /** Item 221j: what `core_lane_stream` answers now, and how many times it was asked (apart from `calls`, whose order other tests hold). */
+    streamNow: (): Promise<Streamed | null> | Streamed | null => null,
+    streamReads: [] as string[],
     /** An entry the core keeps now, sent to every live subscription. */
     keep(session: string, event: Record<string, unknown>) {
       const d: Delivered = { cursor: ++cursor, session, seq: cursor, at: T0 + cursor, event: event as Delivered["event"], replay: false };
@@ -83,6 +86,10 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
       },
       async unsend(): Promise<HeldView | null> {
         return null;
+      },
+      async stream(session: string, display: number): Promise<Streamed | null> {
+        core.streamReads.push(`${session}:${display}`);
+        return core.streamNow();
       },
     } satisfies CoreReader,
   };
@@ -913,5 +920,162 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     // the words it chose are its own to show; the core's line, which keeps none, does not replace them
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "hello" }] });
     expect(feed.getSnapshot().answers.notes).toEqual({});
+  });
+});
+
+// Item 221j: a running turn's streamed words, which the journal never keeps, read from the core beside it and drawn where the core heard them.
+describe("the running turn's words in the window", () => {
+  const ID = "ct-00000000000000aa-1";
+  const running = (): Record<string, unknown>[] => [
+    { event: "user.message", id: "local-1", text: "clean the build" },
+    { event: "turn.start", turn: 1, turn_id: ID },
+  ];
+  const words = (text: string, after = 0, cut = false): Streamed => ({ turn_id: ID, after, text, cut });
+  /** The rows that hold `text`, each by its id. */
+  const holding = (rows: readonly ViewItem[], text: string) => rows.filter((r) => r.kind === "text" && r.text.includes(text)).map((r) => r.itemId);
+  const entries = (events: Record<string, unknown>[]): Entry[] => events.map((e, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + i + 1, event: e as Entry["event"] }));
+
+  it("draws them on the turn's row as main does, a whole line at a time, and nothing for another turn or a point not reached", () => {
+    const all = entries(running());
+    const rows = rowsOf(withStream(all, words("Reading the files.\nFound the script.\nNow runn")));
+    expect(holding(rows, "Reading the files.\nFound the script.")).toEqual([ID]);
+    // the line still being written is not shown, as in main's chat
+    expect(holding(rows, "Now runn")).toEqual([]);
+    // another turn's words, or words after a point the window has not heard yet, go nowhere
+    expect(withStream(all, { ...words("x\n"), turn_id: "ct-00000000000000aa-9" })).toBe(all);
+    expect(withStream(all, words("x\n", 1))).toBe(all);
+    expect(withStream(all, null)).toBe(all);
+    // past the core's limit the newest come with the mark above them
+    const cut = rowsOf(withStream(all, words("newest line\nnext\n", 0, true)));
+    expect(holding(cut, "…\nnewest line\nnext")).toEqual([ID]);
+  });
+
+  it("goes in after the point the core counted, so words after a tool call are not drawn before it", () => {
+    const all = entries([...running(), { event: "tool.start", tool_id: "t1", name: "read", detail: "build.sh" }, { event: "tool.end", tool_id: "t1", ok: true }]);
+    const shown = withStream(all, words("It is the cache.\n", 1));
+    expect(shown.map((e) => (e.event as { event: string }).event)).toEqual(["user.message", "turn.start", "tool.start", "tool.end", "delta"]);
+    expect(holding(rowsOf(shown), "It is the cache.")).toEqual([ID]);
+  });
+
+  it("reads them while the lane is drawn from the core and a turn runs, and stops reading when either ends", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("Reading the files.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    await vi.advanceTimersByTimeAsync(0);
+    // no one draws the feed (main answers): nothing is read
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toEqual([]);
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.streamReads).toEqual(["s1:3"]);
+    expect(holding(feed.getSnapshot().rows, "Reading the files.")).toEqual([ID]);
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.streamReads).toHaveLength(2);
+    // main answers again: the reads stop
+    off();
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toHaveLength(2);
+    // drawn again, and the turn ends: one read in flight at most, then none
+    feed.subscribe(() => {});
+    core.keep("s1", { event: "turn.end", outcome: "done", turn: 1, turn_id: ID });
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toHaveLength(2);
+    feed.stop();
+  });
+
+  it("reads nothing with no display to name", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toEqual([]);
+    feed.stop();
+  });
+
+  it("gives way to the final words with no blink and no row drawn twice", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("Reading the files.\nFound it.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual([ID]);
+    // the core moved the words into the message, and the window reads before its subscription brings the message: the words stay
+    core.streamNow = () => null;
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual([ID]);
+    // the message comes: its row holds the words, and the turn's row no longer does
+    core.keep("s1", { event: "message", id: "m1", text: "Reading the files.\nFound it." });
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual(["m1"]);
+    core.keep("s1", { event: "turn.end", outcome: "done", turn: 1, turn_id: ID });
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual(["m1"]);
+    feed.stop();
+  });
+
+  it("keeps a stopped turn's words as main's kept answer, under the row id main's store gives it, drawn once beside main's snapshot", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("First step done.\nSecond half");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    core.streamNow = () => null;
+    core.keep("s1", { event: "turn.end", outcome: "interrupted", turn: 1, turn_id: ID });
+    const rows = feed.getSnapshot().rows;
+    expect(holding(rows, "First step done.")).toEqual([`${ID}-a`]);
+    // main's snapshot from before it went holds the same kept answer: one row, the fold's
+    const mainRows: ViewItem[] = [{ kind: "text", itemId: "local-1", text: "clean the build" }, { kind: "text", itemId: `${ID}-a`, text: "First step done." }];
+    expect(holding(withCore(mainRows, rows), "First step done.")).toEqual([`${ID}-a`]);
+    feed.stop();
+  });
+
+  it("drops a late answer from before the feed stopped, or from a read that was let go", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    let release: (s: Streamed | null) => void = () => {};
+    core.streamNow = () => new Promise<Streamed | null>((done) => (release = done));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.streamReads).toHaveLength(1);
+    const late = release;
+    // main answered again (no one draws the feed), then went once more: a new read goes out, and answers first
+    off();
+    feed.subscribe(() => {});
+    core.streamNow = () => words("newer words\n");
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "newer words")).toEqual([ID]);
+    // the read that was let go answers last, with older words: they change nothing
+    late(words("older words\n"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(holding(feed.getSnapshot().rows, "older words")).toEqual([]);
+    expect(holding(feed.getSnapshot().rows, "newer words")).toEqual([ID]);
+    // and an answer that comes after the feed stopped changes nothing either
+    core.streamNow = () => new Promise<Streamed | null>((done) => (release = done));
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    const before = feed.getSnapshot();
+    feed.stop();
+    release(words("after the stop\n"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(feed.getSnapshot()).toBe(before);
+  });
+
+  it("keeps the words it had when a read fails", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("Kept words.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    core.streamNow = () => Promise.reject(new Error(NOT_SHOWN));
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Kept words.")).toEqual([ID]);
+    // and reads again after it
+    core.streamNow = () => words("Kept words.\nMore.\n");
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Kept words.\nMore.")).toEqual([ID]);
+    feed.stop();
   });
 });

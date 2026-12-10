@@ -186,6 +186,13 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
               if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
               state.stops.push(args.turn);
               return state.stopReceipt;
+            // item 221j: the running turn's words main's mock core keeps beside the journal, masked (`CORE_STREAM_KEY`), refused for any
+            // other lane or display as the shell refuses them
+            case "core_lane_stream": {
+              if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
+              const kept = JSON.parse(localStorage.getItem("__manutMockCoreStream") || "{}")[lane];
+              return kept ?? null;
+            }
             default:
               return null;
           }
@@ -205,7 +212,7 @@ const away = (page: Page) => page.evaluate(() => (window as any).__shellAway());
 const answers = (page: Page): Promise<Answered[]> => page.evaluate(() => (window as any).__shell.answers);
 const commands = (page: Page): Promise<string[]> => page.evaluate(() => [...new Set((window as any).__shell.commands as string[])].sort());
 /** Everything a lane's window may ask of the shell: its bridge and the core's four window commands (`CORE_WINDOW_COMMANDS`). */
-const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
+const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend", "core_lane_stream"]);
 const card = (page: Page) => page.getByTestId("second-ask");
 
 test("main reloads with a chat running and an ask open: the window goes on from the core and answers the ask through it, once", async ({ page, context }) => {
@@ -490,4 +497,51 @@ test("the window pages back through a long history by the button and by scrollin
   // one read for the first page and one for each press; the shell was asked for nothing a lane's window may not ask
   expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).filter((c) => c === "journal_read").length)).toBe(3);
   for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+});
+
+// Item 221j: a running turn's words, which the journal never keeps, drawn in the window while main reloads, from what the core keeps beside
+// the journal; and once the turn ends, the final words in their place, drawn once.
+test("main reloads while a turn is writing its answer: the window shows the words as they come, then the final answer once", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "first");
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
+  const win = await context.newPage();
+  await openWindow(win, id);
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+
+  // main's page reloads, and meanwhile the agent starts a turn and writes, as the app's process hears it with no page listening
+  await away(win);
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  const coreAway = (events: unknown[]) => page.evaluate(([s, e]) => (window as any).__manutMockCoreAway(s, e), [id, events] as const);
+  await coreAway([
+    { event: "turn.start" },
+    { event: "delta", text: "Reading the build script.\n" },
+    { event: "delta", text: "The cache key is sk-ant-api03-AbCdEfGhIj" },
+    { event: "delta", text: "KlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl.\nNow clea" },
+  ]);
+  const rows = win.getByTestId("second-row");
+  await expect(rows.filter({ hasText: "Reading the build script." })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "The cache key is" })).toHaveCount(1);
+  // masked before it was kept, and the line still being written is not shown, as in main's chat
+  await expect(win.getByTestId("second-window")).not.toContainText("AbCdEfGhIjKlMn");
+  await expect(win.getByTestId("second-window")).not.toContainText("Now clea");
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221j/streaming.png" });
+
+  // more words come
+  await coreAway([{ event: "delta", text: "ning the folder.\n" }]);
+  await expect(rows.filter({ hasText: "Now cleaning the folder." })).toHaveCount(1);
+
+  // the turn ends: its message holds the words now, drawn once, and the streamed copy is gone
+  await coreAway([
+    { event: "message", id: "m9", text: "Reading the build script.\nNow cleaning the folder.\nDone: the build folder is clean." },
+    { event: "turn.end", outcome: "done" },
+  ]);
+  await expect(rows.filter({ hasText: "Done: the build folder is clean." })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Now cleaning the folder." })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "The cache key is" })).toHaveCount(0);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221j/final.png" });
+  for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+  expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).includes("core_lane_stream"))).toBe(true);
 });

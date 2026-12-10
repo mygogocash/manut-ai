@@ -22,7 +22,7 @@ import { foldJournalItems } from "../sessions/journalFold";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { approvalWords, askRow, clarifyWords, questionRow, type AskStamper } from "./askRows";
-import { clip, wellFormed, wordRow } from "./laneWords";
+import { clip, MARK, wellFormed, wordRow } from "./laneWords";
 import { byteLength, LIMITS, type ViewItem } from "./protocol";
 import { OWN_WORDS, questionAnswer } from "./questionParts";
 import { t } from "../i18n";
@@ -43,6 +43,19 @@ export const OLDER_PAGES_MAX = 20;
  *  main sends, so that paging back can show more than the newest hundred (item 221h). Twice `FEED_ENTRIES` would never be reached, since a
  *  row is made of at least one entry. */
 export const FEED_ROWS = 1_000;
+/** How often the window reads the running turn's streamed words from the core (item 221j, `core_lane_stream`): only while a turn the core
+ *  numbered runs, the window draws the lane from the core (main is away), and the feed is live. The loop ends by itself when any of those
+ *  stops being so. Main's own chat shows the words a whole line at a time, so half a second is no slower than a person sees there. */
+export const STREAM_POLL_MS = 500;
+
+/** The running turn's words as the core keeps them (`agent_chat/stream.rs`, `Streamed`): masked, the newest `STREAM_MAX` bytes, after the
+ *  `after`-th point of turn `turn_id` that started its answer again (a `message`, a `tool.start`, a `clarify.request`). */
+export interface Streamed {
+  readonly turn_id: string;
+  readonly after: number;
+  readonly text: string;
+  readonly cut: boolean;
+}
 
 /** What the core answered a press with (`session_core/agent_asks.rs`, `Receipt`). */
 export type CoreReceipt =
@@ -96,6 +109,8 @@ export interface CoreReader {
   /** Where the window's held messages are, and taking one back before main took it (item 221e, `core_lane_held`, `core_lane_unsend`). */
   held(session: string, display: number): Promise<HeldView[]>;
   unsend(session: string, display: number, commandId: string): Promise<HeldView | null>;
+  /** The running turn's streamed words of the lane (item 221j, `core_lane_stream`), which the journal never keeps; null while none. */
+  stream(session: string, display: number): Promise<Streamed | null>;
 }
 
 export const shellCore: CoreReader = {
@@ -111,6 +126,7 @@ export const shellCore: CoreReader = {
   stop: (session, display, turn) => invoke<LaneReceipt>("core_lane_stop", { session, display, turn }),
   held: (session, display) => invoke<HeldView[]>("core_lane_held", { session, display }),
   unsend: (session, display, commandId) => invoke<HeldView | null>("core_lane_unsend", { session, display, commandId }),
+  stream: (session, display) => invoke<Streamed | null>("core_lane_stream", { session, display }),
 };
 
 /** The shell's words when a window names a lane it does not show, or no longer shows (`NOT_SHOWN` in `lib.rs`): nothing was decided. */
@@ -185,6 +201,8 @@ export interface FeedOptions {
   readonly commandId?: () => string;
   /** The most older pages kept; a test sets a small one to try the limit and one past it. */
   readonly pagesMax?: number;
+  /** How often the running turn's words are read (`STREAM_POLL_MS`); a test sets its own. */
+  readonly streamMs?: number;
 }
 
 type Ask = ApprovalItem | ClarifyItem;
@@ -229,6 +247,67 @@ export function runningTurn(entries: readonly Entry[]): number | null {
     if (ev?.event === "turn.end" || ev?.event === "exit") return null;
   }
   return null;
+}
+
+/** The kinds after which main's reducer starts the answer being written again (`state/reducer.ts`): a message repeats the words whole, a
+ *  tool call makes what came before it commentary, a question's note takes them. The core counts the same kinds (`agent_chat/stream.rs`). */
+const RESTARTS: ReadonlySet<string> = new Set(["message", "tool.start", "clarify.request"]);
+/** The kinds that end the turn a stream belongs to. */
+const ENDS: ReadonlySet<string> = new Set(["turn.end", "exit", "turn.start"]);
+
+/** The row id of the turn this run's entries show running (item 221g's `turn_id` on its `turn.start`), or null. */
+export function runningTurnId(entries: readonly Entry[]): string | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const ev = entries[i]!.event as { event?: unknown; turn_id?: unknown } | null;
+    if (ev?.event === "turn.start") return typeof ev.turn_id === "string" && ev.turn_id ? ev.turn_id : null;
+    if (ev?.event === "turn.end" || ev?.event === "exit") return null;
+  }
+  return null;
+}
+
+/** `entries` with the turn's streamed words put in as one `delta`, exactly where the core heard them (item 221j): after the `after`-th point
+ *  of turn `turn_id` that started its answer again, and before the next one, or before the turn's end, or last. So the fold draws them as
+ *  main's chat draws a running turn's words (a whole line at a time, `answerSoFar`), and once the journal holds the message that repeats
+ *  them, the message comes after them and takes their place, as live, with no row drawn twice; a turn stopped halfway keeps them as main's
+ *  kept answer does, under the same row id. Unchanged when the entries do not hold that turn, or have not reached the point yet (the
+ *  window's subscription is behind the core's read, and the words wait for it). The stream itself is never journalled. */
+export function withStream(entries: readonly Entry[], stream: Streamed | null): readonly Entry[] {
+  const at = streamAt(entries, stream);
+  if (at === -1 || !stream) return entries;
+  const before = entries[at - 1]!;
+  // the words were cut at the core's limit: a line of the mark says so above the newest, as a cut row does
+  const text = stream.cut ? `${MARK}\n${stream.text}` : stream.text;
+  const words = { cursor: before.cursor, session: before.session, seq: before.seq, at: before.at, event: { event: "delta", text } } as unknown as Entry;
+  return [...entries.slice(0, at), words, ...entries.slice(at)];
+}
+
+/** Where `withStream` puts the words in `entries`: the position they go before, or -1 when they go nowhere. */
+export function streamAt(entries: readonly Entry[], stream: Streamed | null): number {
+  if (!stream || !stream.text) return -1;
+  let start = -1;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const ev = entries[i]!.event as { event?: unknown; turn_id?: unknown } | null;
+    if (ev?.event === "turn.start" && ev.turn_id === stream.turn_id) {
+      start = i;
+      break;
+    }
+  }
+  if (start === -1) return -1;
+  let seen = 0;
+  let at = -1;
+  for (let i = start + 1; i < entries.length && at === -1; i++) {
+    const kind = (entries[i]!.event as { event?: unknown } | null)?.event;
+    if (typeof kind !== "string") continue;
+    if (RESTARTS.has(kind)) {
+      if (seen === stream.after) at = i;
+      seen++;
+    } else if (ENDS.has(kind)) {
+      if (seen !== stream.after) return -1;
+      at = i;
+    }
+  }
+  if (at !== -1) return at;
+  return seen === stream.after ? entries.length : -1;
 }
 
 // How the window stamps the cards it draws from the core. The stamp names the generation the core gave the ask, which an answer sends back;
@@ -326,6 +405,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
   const display = options.display;
   const commandId = options.commandId ?? newCommandId;
   const pagesMax = options.pagesMax ?? OLDER_PAGES_MAX;
+  const streamMs = options.streamMs ?? STREAM_POLL_MS;
   let state = READING;
   let status: FeedState["status"] = "reading";
   // this run's entries, as the subscription delivered them, and the older ones read before them, oldest first, by `seq` and each once
@@ -359,6 +439,15 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
   let telling = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   const listeners = new Set<() => void>();
+  // Item 221j: the newest words the core gave of a running turn, kept until another read gives newer ones or another run of the app starts.
+  // A read that answers null (the turn's words went into a message, or it ended) or fails leaves them: the fold puts them before the
+  // message or the end that took their place, which is where main's chat had them, so they never blink out before the journal says what
+  // replaced them (rule 2). One value, so it is bounded by the core's own limit on it.
+  let streamed: Streamed | null = null;
+  let streamTimer: ReturnType<typeof setTimeout> | null = null;
+  // each read takes the next number; an answer to an older one, or one from before a stop or a new start, is dropped (rule 1)
+  let streamAsk = 0;
+  let streamBusy = false;
 
   const tell = () => {
     for (const fn of [...listeners]) fn();
@@ -382,6 +471,42 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     }
     dirty = true;
     changed(mine);
+    watchStream();
+  };
+  // Item 221j: whether the running turn's words are worth reading now: someone draws the feed (the lane reads it only while main is away),
+  // it is live, it can name the display, and this run's entries show a turn the core numbered running.
+  const streamWanted = () => !stopped && listeners.size > 0 && status === "live" && display !== undefined && runningTurnId(entries) !== null;
+  const readStream = async () => {
+    streamTimer = null;
+    if (!streamWanted() || streamBusy || display === undefined) return;
+    const mine = generation;
+    const asked = ++streamAsk;
+    streamBusy = true;
+    try {
+      const got = await reader.stream(session, display);
+      if (mine !== generation || asked !== streamAsk) return;
+      if (got && (got.turn_id !== streamed?.turn_id || got.after !== streamed.after || got.text !== streamed.text || got.cut !== streamed.cut)) {
+        streamed = got;
+        dirty = true;
+        changed(mine);
+      }
+    } catch {
+      // a refusal (the window shows another lane now) or a lost answer changes nothing drawn; the next read tries again while wanted
+    } finally {
+      if (asked === streamAsk) streamBusy = false;
+    }
+    watchStream();
+  };
+  // The read loop: one read at a time, `streamMs` apart, and none once it is not wanted. Started again by an entry, a listener and a start.
+  const watchStream = () => {
+    if (streamTimer !== null || streamBusy || !streamWanted()) return;
+    streamTimer = setTimeout(() => void readStream(), streamMs);
+  };
+  const unwatchStream = () => {
+    if (streamTimer !== null) clearTimeout(streamTimer);
+    streamTimer = null;
+    streamAsk++;
+    streamBusy = false;
   };
   // Whether a page before the oldest entry held can be read now: the core said there is more, no limit is met and none is going. A limit
   // met is said as older history in main (rule 6).
@@ -431,6 +556,9 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         last = 0;
         dropped = false;
         missing = false;
+        // the words of another run's turn are no words of this one's
+        streamed = null;
+        unwatchStream();
         dirty = true;
       }
       started = hello.started;
@@ -440,6 +568,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       status = "live";
       dirty = true;
       tell();
+      watchStream();
       if (!olderAsked) void readOlder(mine);
     } catch {
       if (mine !== generation) return;
@@ -479,7 +608,10 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     const gap = all.some((e, i) => i > 0 && e.seq !== all[i - 1]!.seq + 1);
     // the core could not send all of this run, and the older page did not reach back to where this run's entries begin
     const unfilled = missing && (before.length === 0 || before[before.length - 1]!.seq + 1 !== entries[0]?.seq);
-    const items = foldJournalItems(all, asksFrom);
+    // the running turn's words, which the journal never holds, go in where the core heard them (item 221j); the fold's asks are counted
+    // by position, so the one entry put in before them moves where this run's begin by one
+    const at = streamAt(all, streamed);
+    const items = foldJournalItems(withStream(all, streamed), at !== -1 && at <= asksFrom ? asksFrom + 1 : asksFrom);
     // a decision whose ask left the fold is forgotten, so the map is bounded by the asks this feed draws
     const held = new Set(items.flatMap((i) => (i.kind === "approval" || i.kind === "clarify" ? [askKey(i.id, i.ask_gen ?? 0)] : [])));
     for (const key of [...decided.keys()]) if (!held.has(key)) decided.delete(key);
@@ -519,8 +651,10 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     },
     subscribe(listener) {
       listeners.add(listener);
+      watchStream();
       return () => {
         listeners.delete(listener);
+        if (!listeners.size) unwatchStream();
       };
     },
     async answer(itemId, choiceId, text = "") {
@@ -612,6 +746,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = null;
+      unwatchStream();
       listeners.clear();
     },
   };

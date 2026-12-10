@@ -1781,6 +1781,14 @@ impl ChatSessions {
         Ok(receipt)
     }
 
+    /// The running turn's streamed words of SESSIONS row `session`'s chat (item 221j), as a lane's window reads them beside the journal:
+    /// masked, at most `stream::STREAM_MAX` bytes. Of the newest open chat journalled under the row, since a row's chat started again
+    /// takes a new id and the older one is closed. None when no such chat runs a numbered turn with words.
+    pub(crate) fn streamed(&self, session: &str) -> Option<super::Streamed> {
+        let gate = self.journaled.lock().unwrap().iter().filter(|(_, (s, _))| s == session).max_by_key(|(id, _)| **id).map(|(_, (_, page))| page.journal_gate());
+        gate?.streamed()
+    }
+
     /// The chat's journal gate, for a test that holds it to stand for an input being sent.
     #[cfg(test)]
     pub(crate) fn journal_gate_of(&self, id: u32) -> Option<Arc<super::adopt::JournalGate>> {
