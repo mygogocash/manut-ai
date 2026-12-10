@@ -2577,20 +2577,18 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const row1 = (await within(side).findByText("Restock jasmine rice")).closest("button")!;
     await waitFor(() => expect(document.activeElement).toBe(row1));
 
-    // Watch where focus is at the moment the gone row leaves the document: a move made later, in a timer, would pass a wait but
-    // would have let focus fall to the page body first (CodeRabbit on #918, PhoneFrame.tsx moves it before the row unmounts).
-    const focusWhenRemoved: Array<Element | null> = [];
-    const watch = new MutationObserver(() => {
-      if (!side.contains(row1)) focusWhenRemoved.push(document.activeElement);
-    });
-    watch.observe(side, { childList: true, subtree: true });
+    // Record, at the moment the surviving row receives focus, whether the gone row is still in the document: focus must arrive first, or
+    // it would fall to the page body when the row unmounts. A focus event is delivered synchronously, where a MutationObserver's callback
+    // runs in a microtask after the removal and could not tell the two orders apart (CodeRabbit on #953; on #918, PhoneFrame.tsx moves
+    // focus before the row unmounts).
+    const survivingRow = (await within(side).findByText("Confirm Friday shift")).closest("button")!;
+    const rowConnectedWhenFocused: boolean[] = [];
+    survivingRow.addEventListener("focus", () => rowConnectedWhenFocused.push(row1.isConnected));
     await act(async () => {
       heldCheck.resolve({ status: 404, body: { error: "thread_not_found" } });
     });
-    watch.disconnect();
-    const survivingRow = (await within(side).findByText("Confirm Friday shift")).closest("button")!;
     await waitFor(() => expect(within(side).queryByText("Restock jasmine rice")).toBeNull());
-    expect(focusWhenRemoved[0]).toBe(survivingRow);
+    expect(rowConnectedWhenFocused).toEqual([true]);
     await waitFor(() => expect(document.activeElement).toBe(survivingRow));
   });
 

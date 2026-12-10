@@ -92,6 +92,22 @@ fn a_road_that_refuses_a_frame_halfway_ends_the_stream_rather_than_leave_a_broke
 }
 
 #[test]
+fn a_message_of_the_cores_goes_only_while_no_page_is_attached_and_its_stream_stays_open() {
+    let table = sessions();
+    let mut road = FakeRoad::default();
+    let mut streams = Streams::new();
+    let (_phone, session) = open(&mut streams, &mut road, &table, 7);
+    streams.core_message(7, session, b"{\"t\":\"chats\"}", &mut road, &table).unwrap();
+    assert_eq!(road.frames.len(), 1, "sent while no page is attached");
+    let (sink, _events) = page();
+    streams.attach(sink, &|_| false, &mut road, &table);
+    assert_eq!(streams.core_message(7, session, b"{\"t\":\"chats\"}", &mut road, &table), Err(PAGE));
+    assert_eq!(road.frames.len(), 1, "nothing sent beside the page");
+    assert_eq!(streams.session_of(7), Some(session), "the stream is the page's now, and stays open");
+    streams.page_message(7, session, b"{\"t\":\"ok\"}", &mut road, &table).unwrap();
+}
+
+#[test]
 fn the_page_closes_only_what_it_was_handed_and_the_switch_going_off_ends_every_stream() {
     let table = sessions();
     let mut road = FakeRoad::default();

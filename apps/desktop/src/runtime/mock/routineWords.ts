@@ -67,11 +67,14 @@ function triggerOf(words: string): Trigger | null {
     if (range) return { kind: "window", from: `${two(Number(range[1]))}:${range[2] ?? "00"}`, to: `${two(Number(range[3]))}:${range[4] ?? "00"}` };
     // A time after "until" or "till" is where the night ends, never where it starts ("every night until 6am"): the start is
     // the clock before it, or the default 22:00 when there is none (CodeRabbit on #939).
-    const end = /\b(?:until|till)\s+(\d{1,2}(?::\d{2})?(?:\s*(?:am|pm))?)(?!\d)/.exec(words);
+    // The whole endpoint token is taken and checked, so a malformed one ("until 6:999") is unclear and never read as the "6" it starts
+    // with (CodeRabbit on #964). Only the words before "until" can give the start, so a later "at 9pm" is not the night's start.
+    const end = /\b(?:until|till)\s+(\d[\d:]*(?:\s*(?:am|pm)\b)?)/.exec(words);
     if (end) {
-      const to = timeOf(`at ${end[1]}`);
+      const shape = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/.exec(end[1]!);
+      const to = shape ? timeOf(`at ${end[1]}`) : null;
       if (!to) return null;
-      const before = words.replace(end[0], " ");
+      const before = words.slice(0, end.index);
       return { kind: "window", from: gaveAClock(before) ? timeOf(before) ?? "22:00" : "22:00", to };
     }
     // An explicit time is where the night starts; the default window is only for words that gave none.

@@ -4,7 +4,7 @@
 // opens in Practice, which shows what would be published with its Yes off.
 import { beforeEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import { MADE_HELD_MAX, type MadeItem } from "../runtime/made";
 import { withoutTags } from "../withoutTags";
 import { ArtifactsView, type ArtifactsViewProps } from "./ArtifactsPage";
@@ -75,7 +75,7 @@ describe("the list's states", () => {
       expect(html).not.toContain('role="alert"');
     }
     expect(draw({ note: "Couldn't copy." })).toMatch(/data-testid="made-live">Couldn&#x27;t copy\.</);
-    expect(draw({ state: ready({ items: [POST], more: "failed", next: "x" }) })).toMatch(/data-testid="made-live">[^<]+</);
+    expect(draw({ state: ready({ items: [POST], more: "failed", next: "x" }) })).toContain(`data-testid="made-live">${t("made.moreFailed").replace(/'/g, "&#x27;")}<`);
     // a failed next page is said even while an older note (a failed copy) is still set
     expect(draw({ note: "Couldn't copy.", state: ready({ items: [POST], more: "failed", next: "x" }) })).not.toMatch(/data-testid="made-live">Couldn&#x27;t copy/);
     expect(draw({})).toMatch(/data-testid="made-live"><\/span>/);

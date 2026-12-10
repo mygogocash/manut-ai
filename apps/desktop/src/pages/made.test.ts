@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { MADE_HELD_MAX, MADE_PAGE, type MadeItem, type MadeOps } from "../runtime/made";
-import { filterMade, MadeLoader, type MadeState } from "./made";
+import { filterMade, latestEvent, MadeLoader, type MadeState } from "./made";
 
 type Answer = MadeOps["made.list"]["result"];
 
@@ -225,5 +225,27 @@ describe("a change made in the list (item 237q2)", () => {
     l.removed("ws-a", "i1");
     expect(calls).toHaveLength(1);
     expect(l.state).toMatchObject({ kind: "ready", items: [], next: null });
+  });
+});
+
+describe("the live region's latest event", () => {
+  const order = ["list", "note", "copied"] as const;
+  const none = { list: null, note: null, copied: null };
+  it("says the first line in order when nothing has changed since, as on the first render", () => {
+    const both = { list: "Next page failed.", note: "Couldn't copy.", copied: null };
+    expect(latestEvent(both, both, null, order)).toEqual({ key: "list", text: "Next page failed." });
+  });
+  it("says a copy outcome that comes after a failed next page, and the failed page again when it comes after the copy", () => {
+    const failed = { ...none, list: "Next page failed." };
+    const copyFailed = { ...failed, note: "Couldn't copy." };
+    const first = latestEvent(none, failed, null, order);
+    expect(first.text).toBe("Next page failed.");
+    const second = latestEvent(failed, copyFailed, first.key, order);
+    expect(second).toEqual({ key: "note", text: "Couldn't copy." });
+    const copied = { ...failed, copied: "Copied." };
+    expect(latestEvent(copyFailed, copied, second.key, order)).toEqual({ key: "copied", text: "Copied." });
+    // the copy's line goes away: the persistent failure is said again
+    expect(latestEvent(copied, failed, "copied", order)).toEqual({ key: "list", text: "Next page failed." });
+    expect(latestEvent(failed, none, "list", order)).toEqual({ key: null, text: null });
   });
 });

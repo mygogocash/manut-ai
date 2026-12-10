@@ -257,6 +257,9 @@ impl Reply for FakeReply {
         // The simulator acts are the shell's whether or not a page is attached.
         false
     }
+    fn send_unpaged(&self, message: &[u8]) -> bool {
+        self.send(message)
+    }
 }
 
 fn reply() -> (Arc<FakeReply>, mpsc::Receiver<Value>) {

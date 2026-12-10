@@ -31,6 +31,12 @@ describe("Practice's reading of a routine from the owner's words (item 237t)", (
     expect(read("Every night at 21:00 until 6am reply to orders")).toMatchObject({ ok: true, proposal: {
       trigger: { kind: "window", from: "21:00", to: "06:00" } } });
     expect(read("Every night until 27 reply to orders")).toEqual({ ok: false, reason: "unclear_when" });
+    // The whole endpoint is read: a malformed one is unclear, and valid "6" and "6:00" are accepted (CodeRabbit on #964)
+    expect(read("Every night until 6:999 reply to orders")).toEqual({ ok: false, reason: "unclear_when" });
+    expect(read("Every night until 6 reply to orders")).toMatchObject({ ok: true, proposal: { trigger: { kind: "window", from: "22:00", to: "06:00" } } });
+    expect(read("Every night until 6:00 reply to orders")).toMatchObject({ ok: true, proposal: { trigger: { kind: "window", from: "22:00", to: "06:00" } } });
+    // only a clock before "until" can start the night
+    expect(read("Every night until 6am reply to orders at 9pm")).toMatchObject({ ok: true, proposal: { trigger: { kind: "window", from: "22:00", to: "06:00" } } });
     expect(read("Every Monday and Thursday at 12am answer reviews")).toMatchObject({ ok: true, proposal: {
       trigger: { kind: "weekly", weekdays: [1, 4], at: "00:00" } } });
   });

@@ -89,6 +89,11 @@ pub trait Reply: Send + Sync {
     /// the shell's own answers to them (`remote_chat_acts.rs`, `remote_live.rs`) stand down. A road that cannot tell says
     /// yes, so the shell never answers beside a page it could not see.
     fn page_attached(&self) -> bool;
+    /// `send`, but only while no page is attached, checked under the same road lock as the send itself, so a page that
+    /// attaches just before can never be answered beside: false when a page is attached or the session is no longer open.
+    /// Every chat answer and change the shell sends from the core goes through this; an act's receipt does not, since the act
+    /// it reports is done whoever answers next (item 222b).
+    fn send_unpaged(&self, message: &[u8]) -> bool;
 }
 
 /// This Mac's simulators, as the acts reach them. The real one is the app's `simulators::Simulators`; a test's records
