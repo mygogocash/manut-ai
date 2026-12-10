@@ -2,6 +2,7 @@
 // custom instructions with live sample updates, approval-override refusal, persistence across reopen, and helper read-only.
 import { test, expect } from "@playwright/test";
 import { MOCK_PORT } from "./mockPort";
+import { resetMock } from "./resetMock";
 import { openSettings } from "./start";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
@@ -24,6 +25,9 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<v
 test.beforeEach(async () => {
   await mock("mock.reset");
 });
+
+// The second test makes the bridge's current workspace a helper's, and a worker's bridge outlives the file.
+test.afterEach(resetMock);
 
 test("owner changes tone, length and instructions with live samples, persists them, and refuses approval overrides", async ({ page }) => {
   await page.goto("/");

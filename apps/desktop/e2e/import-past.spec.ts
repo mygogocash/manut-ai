@@ -10,12 +10,17 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { resetMock } from "./resetMock";
 import { codeTab, openCode as openCodePage, openHistory } from "./start";
 /** The Code page on its Terminals tab (item 351), where the terminals' list is since the Developer view became one workspace. */
 async function openCode(page: Page): Promise<void> {
   await openCodePage(page);
   await codeTab(page, "terminals");
 }
+
+// The offer reads the bridge's shops and role, so a file that ran before on this worker (how-answers.spec.ts leaves a helper
+// workspace) must not decide whether it opens.
+test.beforeEach(resetMock);
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const WEB = "/home/you/code/web-app";
