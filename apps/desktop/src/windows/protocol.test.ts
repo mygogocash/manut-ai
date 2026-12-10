@@ -31,6 +31,12 @@ describe("bounded JSON and closed contracts", () => {
     expect(decodeSnapshot(input).ok).toBe(false);
   });
 
+  it("takes the lane's running turn as a whole number from one, or none, and nothing else (item 221f)", () => {
+    const withTurn = (turn: unknown) => ({ ...snapshot(), view: { ...snapshot().view, turn } });
+    expect(value(decodeSnapshot(withTurn(3))).view).toMatchObject({ turn: 3 });
+    for (const turn of [0, null, "3", 2.5, Number.MAX_SAFE_INTEGER + 1]) expect(decodeSnapshot(withTurn(turn)).ok, JSON.stringify(turn)).toBe(false);
+  });
+
   it.each([decodeSnapshot, decodeIntent, decodeReceipt])("never throws, including hostile non-JSON input", (decode) => {
     const cycle: Record<string, unknown> = {}; cycle.self = cycle;
     const accessor = Object.defineProperty({}, "kind", { enumerable: true, get() { throw new Error("must not read"); } });
@@ -72,7 +78,7 @@ describe("bounded JSON and closed contracts", () => {
   });
 
   const actions: [Action, Target][] = [
-    [{ kind: "draft", text: "" }, lane], [{ kind: "send", text: "hello" }, lane], [{ kind: "interrupt" }, lane],
+    [{ kind: "draft", text: "" }, lane], [{ kind: "send", text: "hello" }, lane], [{ kind: "interrupt" }, lane], [{ kind: "interrupt", turn: 7 }, lane],
     [{ kind: "pane-read", pane: "diff", resourceId: "projection-resource", offset: 0 }, lane],
     [{ kind: "file-edit", bufferId: "owner-buffer", bufferVersion: 1, offset: 0, totalBytes: 3, text: "abc" }, lane],
     [{ kind: "file-save", bufferId: "owner-buffer", bufferVersion: 1, conflict: "check" }, lane],
@@ -98,6 +104,8 @@ describe("bounded JSON and closed contracts", () => {
     { kind: "approval-response", ...reference, choiceId: "yes", renderReceipt: "" },
     { kind: "approval-response", ...reference, choiceId: "yes", presentationVersion: 0 },
     { kind: "terminal-resize", generation: 1, columns: 0, rows: 24 }, { kind: "terminal-resize", generation: 1, columns: 80, rows: LIMITS.dimension + 1 },
+    // a Stop names a turn by a whole number from one, or none (item 221f)
+    { kind: "interrupt", turn: 0 }, { kind: "interrupt", turn: null }, { kind: "interrupt", turn: "7" }, { kind: "interrupt", turn: 1.5 },
   ])("refuses arbitrary dispatch, authority and malformed action fields: %j", (action) => {
     expect(decodeIntent({ ...intent(), action }).ok).toBe(false);
   });

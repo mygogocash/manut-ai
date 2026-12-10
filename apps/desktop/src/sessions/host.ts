@@ -252,6 +252,9 @@ export interface SessionHost extends HistoryHost {
    *  nothing beside it when the helper cannot be asked, rejecting with `KEPT_UNREACHABLE`. */
   chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, kept?: boolean): Promise<number>;
   chatInput(id: number, input: ChatInput): Promise<void>;
+  /** Stop turn `turn` of chat `id` and no other (item 221f, `chat_stop_turn`): `stopped`; `ended` when another turn runs now; `not_running`
+   *  with none. A throw is a stop whose end is not known. */
+  chatStopTurn(id: number, turn: number): Promise<"stopped" | "ended" | "not_running">;
   chatClose(id: number): Promise<void>;
   /** Save a file the person attached in session `session` under manut's own folder
    *  (`~/.manut/session-files/<session>/`); the saved copy's absolute path. */

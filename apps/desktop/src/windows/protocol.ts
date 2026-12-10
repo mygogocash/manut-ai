@@ -176,8 +176,10 @@ function view(value: unknown, assigned: Target): void {
     case "lane": {
       // `side` is the pane beside the lane (item 163h): absent when main publishes none, and when there it is a pane page or a file, never
       // another lane view and never null, so a view has one way to say it has no pane
-      const base = ["kind", "title", "draft", "offset", "hasMore", "items"];
-      const o = object(value, (value as ObjectValue | null) && Object.hasOwn(value as object, "side") ? [...base, "side"] : base);
+      // `turn` is the core's number of the turn the lane runs (item 221f): absent when none runs or main knows none, never null
+      const has = (key: string) => !!value && typeof value === "object" && Object.hasOwn(value, key);
+      const o = object(value, ["kind", "title", "draft", "offset", "hasMore", "items", ...(has("side") ? ["side"] : []), ...(has("turn") ? ["turn"] : [])]);
+      if (has("turn")) integer(o.turn);
       text(o.title, LIMITS.labelBytes); text(o.draft, LIMITS.draftBytes); integer(o.offset, 0, LIMITS.viewBytes);
       choice(o.hasMore, [true, false]); array(o.items, LIMITS.items); o.items.forEach(item);
       const ids = o.items.map((i) => (i as ObjectValue).itemId);
@@ -220,7 +222,13 @@ function action(value: unknown, assigned: Target): void {
   if (assigned.kind !== "lane") refuse("wrong_target");
   switch (kind) {
     case "draft": case "send": text(object(value, ["kind", "text"]).text, LIMITS.draftBytes, kind === "send"); break;
-    case "interrupt": object(value, ["kind"]); break;
+    // a Stop names the turn the window was shown running (item 221f), or none for a lane whose runtime numbers no turns
+    case "interrupt": {
+      const named = !!value && typeof value === "object" && Object.hasOwn(value, "turn");
+      const o = object(value, named ? ["kind", "turn"] : ["kind"]);
+      if (named) integer(o.turn);
+      break;
+    }
     case "pane-read": {
       const o = object(value, ["kind", "pane", "resourceId", "offset"]);
       choice(o.pane, panes); id(o.resourceId); integer(o.offset, 0, LIMITS.viewBytes); break;
