@@ -15,7 +15,7 @@ import { createViewClient } from "./viewClient";
 import { createWindowDraft } from "./windowDraft";
 import { MASK } from "../lib/secrets";
 
-type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; choice?: string };
+type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; choice?: string; turn?: number };
 
 const ask: ApprovalItem = { kind: "approval", id: "approval-r1", ts: 1, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"] };
 const question: ClarifyItem = { kind: "clarify", id: "clarify-q1", ts: 2, request_id: "q1", question: "Which colour?", choices: ["Blue", "Green"] };
@@ -26,6 +26,9 @@ interface Options {
   items?: ChatItem[];
   sendResult?: () => Promise<boolean>;
   interruptResult?: boolean;
+  /** The core's number of the turn main shows running (item 221f), and what happens to it while a Stop goes. */
+  turn?: number;
+  onInterrupt?: () => void;
   settle?: () => Promise<"accepted" | "elsewhere">;
   /** What the window passes besides (item 221d): the core it sends and stops through while `away`, and where it keeps its words. */
   extra?: Pick<Parameters<typeof createLaneActions>[0], "core" | "away" | "kept" | "onHeld">;
@@ -37,6 +40,7 @@ let wake: () => void;
 let draftOf: string;
 let items: ChatItem[];
 let requested: number;
+let turnOf: number | undefined;
 const flush = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
 /** Runs the fake clock until `work` has settled, as a person's wait would: an action reads its receipt on a timer. */
 async function drive<T>(work: Promise<T>, limit = 120_000): Promise<T> {
@@ -73,11 +77,12 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
   shell = new FakeShell(assignedTo(lane("lane-1")));
   draftOf = options.draft ?? "";
   items = options.items ?? [said("a1", "hello")];
+  turnOf = options.turn;
   const wakers = new Set<() => void>();
   wake = () => wakers.forEach((w) => w());
   const access: LaneAccess = {
     scope: () => "mock|shop-a",
-    read: () => ({ title: "Fix the totals", draft: draftOf, shop: null, items }),
+    read: () => ({ title: "Fix the totals", draft: draftOf, shop: null, items, ...(turnOf !== undefined ? { turn: turnOf } : {}) }),
     subscribe: (w) => (wakers.add(w), () => void wakers.delete(w)),
     draft: (_t, text) => {
       effects.push({ op: "draft", text });
@@ -90,8 +95,9 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
       if (sent && draftOf === text) draftOf = "";
       return sent;
     },
-    interrupt: async () => {
-      effects.push({ op: "interrupt" });
+    interrupt: async (_t, turn) => {
+      effects.push(turn === undefined ? { op: "interrupt" } : { op: "interrupt", turn });
+      options.onInterrupt?.();
       return options.interruptResult ?? true;
     },
     ask: (_t, id) => (id === ask.id ? { item: ask, shop: null, open: true } : null),
@@ -582,6 +588,23 @@ describe("stopping", () => {
     expect(await drive(quiet.actions.stop())).toEqual({ kind: "refused", reason: "not_available" });
     expect(quiet.actions.getState().note).toBe("nothing_to_stop");
   });
+
+  it("names the turn main showed at the press (item 221f), and says the turn had ended when main stopped nothing", async () => {
+    const { actions } = await rig({ turn: 4 });
+    expect(await drive(actions.stop())).toEqual({ kind: "done" });
+    expect(effects).toEqual([{ op: "interrupt", turn: 4 }]);
+    // the named turn ended and turn 7 began before main checked it: main stops nothing, and the Stop is never sent again for turn 7
+    effects = [];
+    const later = await rig({ turn: 6, interruptResult: false, onInterrupt: () => ((turnOf = 7), wake()) });
+    expect(await drive(later.actions.stop())).toEqual({ kind: "refused", reason: "not_available" });
+    await drive(new Promise((r) => setTimeout(r, 3 * POLL_MS)));
+    expect(effects).toEqual([{ op: "interrupt", turn: 6 }]);
+    expect(later.actions.getState().note).toBe("turn_ended");
+    // a Stop the window was shown no turn for names none, and says there was nothing to stop when main did nothing
+    const none = await rig({ interruptResult: false });
+    await drive(none.actions.stop());
+    expect(none.actions.getState().note).toBe("nothing_to_stop");
+  });
 });
 
 describe("every action is one operation of its own", () => {
@@ -662,6 +685,32 @@ describe("while main is away, Send and Stop go through the core, and the words a
     expect((await drive(actions.send())).kind).toBe("done");
     expect(c.sent).toEqual(["fix the totals"]);
     expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "and this" }]);
+  });
+
+  it("takes the core's path once for a press the shell refused because main's page began loading, and never main's too (item 221f)", async () => {
+    const c = core();
+    // the screen has not drawn main as away yet: the press goes to main, and the shell refuses it before recording anything
+    const { actions, client } = await rig({}, undefined, { core: c.acts, away: () => false });
+    shell.mainLoading = true;
+    types(actions, "fix the totals");
+    expect((await drive(actions.send())).kind).toBe("done");
+    expect(client.getSnapshot().ready).toBe(false);
+    expect(c.sent).toEqual(["fix the totals"]);
+    expect(effects.filter((e) => e.op === "send")).toEqual([]);
+    expect(actions.getState()).toMatchObject({ text: "", note: null });
+    // and a Stop pressed in the same gap is the core's alone
+    await drive(actions.stop());
+    expect(c.stops()).toBe(1);
+    expect(effects.filter((e) => e.op === "interrupt")).toEqual([]);
+  });
+
+  it("keeps main's own refusal a refusal while main answers: nothing goes to the core", async () => {
+    const c = core();
+    const { actions } = await rig({ sendResult: async () => false }, undefined, { core: c.acts, away: () => false });
+    types(actions, "fix the totals");
+    expect(await drive(actions.send())).toEqual({ kind: "refused", reason: "not_available" });
+    expect(c.sent).toEqual([]);
+    expect(actions.getState()).toMatchObject({ text: "fix the totals", note: "not_sent" });
   });
 
   it("tells the held list when a message was held, or may have been, and not when nothing was", async () => {

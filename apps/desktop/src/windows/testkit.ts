@@ -22,6 +22,9 @@ export class FakeShell {
   /** The window is gone and the shell's registry revoked it (windows.rs `revoke_secondary`): main's publishes are refused, nothing is
    *  handed to main, and the window reads and sends nothing. */
   revoked = false;
+  /** Main's page has begun loading another (item 221f, `Registry::main_page_loading`): the window's reads and intents are refused
+   *  `not_available`, and nothing it asks is recorded. */
+  mainLoading = false;
   /** The next calls of these commands fail at the transport, as an IPC that did not answer. */
   failNext = new Map<string, number>();
   private readonly heard: Record<"main" | "secondary", Set<() => void>> = { main: new Set(), secondary: new Set() };
@@ -47,13 +50,13 @@ export class FakeShell {
         throw new Error("the stand-in answers no bootstrap: a test passes the registration it wants");
       },
       snapshot: async (seen: SnapshotIdentity) => {
-        if (owner || this.revoked || this.fails("snapshot")) return this.refuse("not_available");
+        if (owner || this.revoked || this.mainLoading || this.fails("snapshot")) return this.refuse("not_available");
         const wrong = generationRefusal(seen, this.assigned);
         if (wrong) return this.refuse(wrong);
         return this.snapshot ? { ok: true, value: this.snapshot } : this.refuse("snapshot_required");
       },
       enqueue: async (input) => {
-        if (owner || this.revoked || this.fails("enqueue")) return this.refuse("not_available");
+        if (owner || this.revoked || this.mainLoading || this.fails("enqueue")) return this.refuse("not_available");
         if (!this.snapshot) return this.refuse("snapshot_required");
         return this.ledger.enqueue(input, this.snapshot.identity, Date.now());
       },

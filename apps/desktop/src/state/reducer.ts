@@ -411,8 +411,10 @@ function onTurnStart(state: AppState, ev: Ev<"turn.start">, now: number): AppSta
       ...(ev.helpers === true ? { helpers: true as const } : {}),
       ...(ev.reach === true ? { reach: true as const } : {}),
       ...(ev.share === true ? { share: true as const } : {}),
+      // the core's number of the turn (item 221f), which a lane's own window's Stop names; a value that is not a whole number from one is none
+      ...(typeof ev.turn === "number" && Number.isSafeInteger(ev.turn) && ev.turn >= 1 ? { core: ev.turn } : {}),
     };
-    const marked = marks.helpers || marks.reach || marks.share ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
+    const marked = marks.helpers || marks.reach || marks.share || marks.core ? patchTurn(started, (t) => ({ ...t, ...marks })) : started;
     // the work began before the runtime could say a turn had (`since`): the line counts from then. Only a time just
     // behind this one is taken, so a wrong clock can never show a turn that ran for a day or one that ends before it began.
     const since = typeof ev.since === "number" && ev.since < now && now - ev.since <= SINCE_MAX_MS ? ev.since : null;

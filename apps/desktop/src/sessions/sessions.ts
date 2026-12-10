@@ -1635,6 +1635,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     else if (i.kind === "clarify") await a.folderClarify(bot, fid, i.request_id, i.answer);
   };
 
+  /** Stops turn `turn` of session `id` and no other (item 221f): a lane's own window's Stop names the turn the core numbered, and the core
+   *  checks it is still the one running right before it interrupts (`chat_stop_turn`). Only an agent's chat is numbered by the core; any
+   *  other has no such turn running. A kept lane whose history cannot be rebuilt takes no Stop this way, as `input` refuses one. */
+  const stopTurn = async (id: string, turn: number): Promise<"stopped" | "ended" | "not_running"> => {
+    const proc = procs.get(id);
+    const r = rec(id);
+    if (!proc || !r || proc.kind !== "agent" || proc.hostId === undefined) return "not_running";
+    if (proc.replaying || r.historyMissing) throw new Error(tr("resume.historyMissing"));
+    return host.chatStopTurn(proc.hostId, turn);
+  };
+
   // ---- rewind to before a turn ----------------------------------------------------------------
   //
   // A coding session's files are kept as each turn begins and ends (rewind.ts, turnFiles.ts). Rewind to before a turn
@@ -1922,6 +1933,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         await send(id, text);
       },
       interrupt: () => input(id, { kind: "interrupt" }),
+      stopTurn: (turn: number) => stopTurn(id, turn),
       approve: (request_id: string, choice: ApprovalChoice, by?: string, askGen?: number) => input(id, { kind: "approve", request_id, choice }, by, askGen),
       clarify: (request_id: string, answer: string | ClarifyAnswers, askGen?: number) => input(id, { kind: "clarify", request_id, answer }, undefined, askGen),
     });

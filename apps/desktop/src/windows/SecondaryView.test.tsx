@@ -223,14 +223,14 @@ describe("the ready screen is the lane", () => {
     const open = view([], { state: { text: "words" } });
     expect(open.match(/<textarea[^>]*data-testid="second-input"[^>]*>/)![0]).not.toMatch(/readonly/i);
     expect(open).not.toContain("holds a key");
-    expect(view([], { state: { text: "key is ••••", locked: true, note: "nothing_to_stop" } })).toContain("Nothing is running to stop");
+    expect(view([], { state: { text: "key is ••••", locked: true, note: "nothing_to_stop" } })).toContain("Nothing was running when you pressed Stop");
   });
 
   it("says what became of the last action beside the box, and of an answer beside its ask", () => {
     expect(view([], { state: { note: "not_sent" } })).toContain("Not sent. Your words are still in the box.");
     expect(view([], { state: { note: "unconfirmed" } })).toContain("Look in the conversation before sending it again");
     expect(view([], { state: { note: "not_saved" } })).toContain("kept in this box");
-    expect(view([], { state: { note: "nothing_to_stop" } })).toContain("Nothing is running to stop");
+    expect(view([], { state: { note: "nothing_to_stop" } })).toContain("Nothing was running when you pressed Stop");
     expect(view([], { state: { note: "return_failed" } })).toContain("Use Return in the main window");
     expect(view([ask()], { state: { askNotes: { "approval-r1": "not_taken" } } })).toContain("That answer was not taken");
     expect(view([ask()], { state: { askNotes: { "approval-r1": "unconfirmed" } } })).toContain("Could not confirm your answer");
