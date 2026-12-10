@@ -68,6 +68,9 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
 
 - **Buddy on the allowance** is `HostedBuddy` (`apps/desktop/src/runtime/hosted.ts`): one message posted to
   `POST /v1/buddy/hosted/chat` as `{ system, messages }`, the answer said as one turn when it comes.
+- **A routine in the owner's words (item 237t2).** Customize's words box on Connected posts `{ requestId, words }` to
+  `POST /v1/buddy/hosted/routine`, which reads them with a fixed instruction of its own and answers only the reading
+  (`docs/pilot-api.md`, "A routine in the owner's words"; `docs/decisions/237t2-routine-words-model.md`).
 - **Streamed (item 304c).** When its link can stream, `HostedBuddy` posts to `POST /v1/buddy/hosted/stream` with an id of
   the message's own and shows each piece as it comes, then says the whole answer. A piece that comes after Stop, a switch
   of workspace or a sign-out (`HostedScope`) is dropped and the request stopped for good, even if the workspace is switched

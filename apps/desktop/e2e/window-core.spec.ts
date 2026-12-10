@@ -262,7 +262,7 @@ test("the window says when part of the conversation could not be shown, never a 
   await publishLane(win, "/approve clean the build");
   await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
   await away(win);
-  await expect(win.getByTestId("second-feed-cut")).toHaveText("Part of this conversation could not be shown here. The main window shows all of it.");
+  await expect(win.getByTestId("second-feed-cut")).toHaveText("Part of this conversation could not be shown here. Check the main window for more of it.");
 });
 
 // Item 221d: while main reloads, the window's Send and Stop go through the core and do not wait for main, its words survive a reload of

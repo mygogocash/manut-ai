@@ -216,9 +216,9 @@ and the card says "Answered elsewhere"; a press while one is going is no second 
 surface (main's card, a phone) reads settled in the window once the core's `ask.decided` line comes, which `ChatSessions::answer` journals
 before the answer goes; and while main is not answering, the window's Send and Stop go through the core too (`core_lane_send`,
 `core_lane_stop`, checked as the answer is, and going through `ChatSessions::input`, the path main's `chat_input` takes). A send carries a
-command id the core records before it sends, so the same id sends once; it is refused while a turn runs (only main's page holds a message
+command id the core records before it sends, so the same id sends once for as long as the core keeps its receipt (the newest 256 are kept, and an id older than those is new again and sends again if the lane is idle); it is refused while a turn runs, checked again once the chat's journal gate is held, since a turn can start while the send waits for it (only main's page holds a message
 for the turn's end), and a lost answer is said as "could not confirm" and never sent again by itself. A Stop with no turn running does
-nothing and says so. The words main has not taken are kept in local storage under the scope and the lane (`windows/windowDraft.ts`, at
+nothing and says so. The words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back) (`windows/windowDraft.ts`, at
 most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes
 through main and waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
 messages show only in main, or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming

@@ -1,6 +1,6 @@
 // Item 221d: the words a lane's window keeps on this computer while main cannot take them. Keyed by scope and lane, bounded in the box's
 // own unit and in how many lanes it keeps, and never in the way when storage refuses.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_DRAFT } from "../app/drafts";
 import { createWindowDraft, WINDOW_DRAFT_CHARS, WINDOW_DRAFT_KEY, WINDOW_DRAFTS, type DraftStorage } from "./windowDraft";
 
@@ -11,7 +11,32 @@ const memory = () => {
 };
 
 describe("a lane window's kept words", () => {
-  it("keeps one copy for each scope and lane, and clears it with empty words", () => {
+  it("keeps emptied words as a copy, so a reload does not bring main's older draft back, and drops it only on clear", () => {
+    const { storage } = memory();
+    const d = createWindowDraft(1, "s1", storage);
+    d.write("main's older words");
+    expect(d.write("")).toBe(true);
+    expect(d.read()).toBe("");
+    expect(createWindowDraft(1, "s1", storage).read()).toBe("");
+    d.clear();
+    expect(d.read()).toBe(null);
+  });
+
+  it("keeps its copies in session storage by default, so none outlives the app and meets another lane's reused key", () => {
+    const sessionBacking = new Map<string, string>();
+    const localBacking = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => sessionBacking.get(k) ?? null, setItem: (k: string, v: string) => void sessionBacking.set(k, v) });
+    vi.stubGlobal("localStorage", { getItem: (k: string) => localBacking.get(k) ?? null, setItem: (k: string, v: string) => void localBacking.set(k, v) });
+    try {
+      expect(createWindowDraft(1, "s1").write("words")).toBe(true);
+      expect(sessionBacking.has(WINDOW_DRAFT_KEY)).toBe(true);
+      expect(localBacking.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps one copy for each scope and lane, and drops it on clear", () => {
     const { storage } = memory();
     const a = createWindowDraft(1, "s1", storage);
     const otherLane = createWindowDraft(1, "s2", storage);

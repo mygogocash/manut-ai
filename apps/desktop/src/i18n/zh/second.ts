@@ -36,7 +36,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteStopUnconfirmed": "无法确认是否已停止。再次按停止前，请先查看对话。",
   "second.answerInMain": "显示在主界面中",
   "second.olderInMain": "更早的消息显示在主界面中。",
-  "second.feedCut": "这段对话有一部分无法在这里显示。主界面会显示全部内容。",
+  "second.feedCut": "这段对话有一部分无法在这里显示。更多内容请在主界面中查看。",
   "second.movedTitle": "此泳道已在单独的界面中打开",
   "second.movedNote": "它的对话和消息框都在那里。没有任何内容被停止，你在那里输入的内容也会随它一起回来。",
   "second.movedOpening": "正在单独的界面中打开此泳道",

@@ -36,7 +36,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteStopUnconfirmed": "멈췄는지 확인하지 못했어요. 멈추기를 다시 누르기 전에 대화를 확인해 주세요.",
   "second.answerInMain": "메인 창에 표시돼요",
   "second.olderInMain": "이전 메시지는 메인 창에 표시돼요.",
-  "second.feedCut": "이 대화의 일부를 여기에 표시하지 못했어요. 메인 창에는 모두 표시돼요.",
+  "second.feedCut": "이 대화의 일부를 여기에 표시하지 못했어요. 더 많은 내용은 메인 창에서 확인해 보세요.",
   "second.movedTitle": "이 레인은 전용 창에서 열려 있어요",
   "second.movedNote": "대화와 메시지 입력란은 그쪽에 있어요. 멈춘 것은 없고, 그쪽에서 입력한 내용도 함께 돌아와요.",
   "second.movedOpening": "이 레인을 전용 창에서 여는 중",
