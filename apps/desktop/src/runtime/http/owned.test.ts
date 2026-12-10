@@ -528,6 +528,10 @@ describe("the owner's everyday writes", () => {
   // checked against, or the routine's successful answer is dropped and the list keeps showing it enabled.
   it("shows a routine's pause answered after a later team change", async () => {
     const { api, req } = await opened();
+    // Every read of the routines says it is still on, as a read applied before the pause would: the member change's follow-up read of
+    // the shop can land at any time, and it must not be what shows the routine paused (CodeRabbit on #953). Only the pause's own answer
+    // says paused, so the assertion fails when that answer is dropped.
+    api.on("GET", "/v1/routines", { status: 200, json: { tenant: SHOP_A.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [routineJson()], questions: [] } });
     const delayed = api.hold("POST", "/v1/routines/pause", (r) => (r.body as { routineId?: string }).routineId === "rt-0001-brief");
     const pause = req("routine.pause", { shop: SHOP_A.id, routine: "rt-0001-brief" });
     await req("team.pauseMember", { member: "pim" });
