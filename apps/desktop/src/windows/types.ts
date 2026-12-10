@@ -121,7 +121,7 @@ export type FileView = {
 export type Side = PaneView | FileView;
 
 type SnapshotView =
-  | { readonly kind: "lane"; readonly title: string; readonly draft: string; readonly offset: number; readonly hasMore: boolean; readonly items: readonly ViewItem[]; readonly side?: Side }
+  | { readonly kind: "lane"; readonly title: string; readonly draft: string; readonly offset: number; readonly hasMore: boolean; readonly items: readonly ViewItem[]; readonly side?: Side; readonly turn?: number }
   | PaneView
   | FileView
   | { readonly kind: "terminal"; readonly offset: number; readonly totalBytes: number; readonly data: string; readonly columns: number; readonly rows: number };
@@ -135,7 +135,7 @@ export interface Snapshot {
 type LaneAction =
   | { readonly kind: "draft"; readonly text: string }
   | { readonly kind: "send"; readonly text: string }
-  | { readonly kind: "interrupt" }
+  | { readonly kind: "interrupt"; readonly turn?: number }
   | { readonly kind: "pane-read"; readonly pane: Pane; readonly resourceId: string; readonly offset: number }
   | { readonly kind: "file-edit"; readonly bufferId: string; readonly bufferVersion: number; readonly offset: number; readonly totalBytes: number; readonly text: string }
   | { readonly kind: "file-save"; readonly bufferId: string; readonly bufferVersion: number; readonly conflict: "check" | "overwrite" }

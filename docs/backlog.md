@@ -6,16 +6,15 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 1, waiting on another item 5, waiting on the owner 26, later 21, parked 4.
+In flight 1, ready to build 1, waiting on another item 5, waiting on the owner 26, later 21, parked 4.
 
-## In flight (2)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 221e | `feat/window-turn-stop` | What 221d left (`docs/decisions/221d-window-send-core.md`, its "Left" row): a Stop bound to one turn (the core keeps a turn number the window names, and a Stop that ... | Opus |
-| 304d | `feat/buddy-stream-shell` | What 304c (#883) left (`docs/decisions/304c-buddy-roads-rest.md`): the shell command that streams a request (a Tauri channel, Stop ending curl, its own limits) so the ... | Opus |
+| 221g | `feat/gate-row-ids` | What 221f left (`docs/decisions/221f-window-core-rest.md`, its "Left" row) and the lead's review of #1033: the stop gate per chat, so one chat's send or Stop (a remote ... | Opus |
 
 ## Ready to build (1)
 

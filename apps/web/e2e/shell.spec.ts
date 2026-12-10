@@ -177,3 +177,65 @@ test("the tab bar is drawn exactly where the sidebar is not", async ({ page }) =
   await page.setViewportSize({ width: 600, height: 900 });
   await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
 });
+
+async function signIn(page: Page, withKeyboard = false): Promise<void> {
+  await page.goto("/app/?shell=1");
+  await page.getByLabel("Email").fill(EMAIL);
+  if (withKeyboard) await page.keyboard.press("Enter");
+  else await page.getByRole("button", { name: "Send code", exact: true }).tap();
+  await page.getByLabel("6-digit code").fill(CODE);
+  await page.getByTestId("shell-tab-home").waitFor();
+}
+
+// A screen reader hears a card's name and a button's name, not the page around them (qa webshell 1): each approval card is
+// named by where and when it was asked, what approving does and who it goes to, and its buttons are described by it, so two
+// requests that do the same thing are still told apart.
+test("each approval card has its own name and its buttons name the card they answer", async ({ page }) => {
+  await signIn(page);
+  await page.getByTestId("shell-tab-manut").tap();
+  const cards = page.locator("article[data-ask]");
+  await expect(cards.first()).toBeAttached();
+  const names = await cards.evaluateAll((els) =>
+    els.map((el) => {
+      const text = (id: string) => id.split(" ").map((one) => document.getElementById(one)?.textContent?.trim() ?? "").join(" ");
+      return { card: text(el.getAttribute("aria-labelledby") ?? ""), buttons: [...el.querySelectorAll("button[aria-describedby]")].map((b) => text(b.getAttribute("aria-describedby") ?? "")) };
+    }),
+  );
+  expect(names.length).toBeGreaterThan(2);
+  expect(names.flatMap((one) => one.buttons).length).toBeGreaterThan(2);
+  expect(new Set(names.map((one) => one.card)).size).toBe(names.length);
+  for (const one of names) {
+    for (const button of one.buttons) expect(button).toContain(one.card);
+  }
+  // the buttons keep their own names, and each is described by its card
+  const approve = await page.getByRole("button", { name: "Approve", exact: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-describedby")));
+  expect(approve.length).toBeGreaterThan(2);
+  expect(new Set(approve).size).toBe(approve.length);
+});
+
+// Signing in with the keyboard removes the form that held the focus, so it fell to the body and the first Tab skipped Menu and
+// the Needs you card (qa webshell 2). Home's heading takes it, once, and the first Tab goes on to the menu.
+test("after signing in with the keyboard the focus is on Home's heading, with Menu before it and Needs you after", async ({ page, browserName }) => {
+  await signIn(page, true);
+  await expect(page.getByTestId("phone-title")).toBeFocused();
+  // Safari's own Tab skips buttons unless asked to, so the order is checked by the engine that follows the page's own.
+  if (browserName === "webkit") return;
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByTestId("phone-menu")).toBeFocused();
+  // forward from Menu, the Needs you card is reached before the morning brief (it was skipped from the body)
+  for (let i = 0; i < 4 && !(await page.getByTestId("phone-home-needs").evaluate((el) => el.contains(document.activeElement))); i++) await page.keyboard.press("Tab");
+  expect(await page.getByTestId("phone-home-needs").evaluate((el) => el.contains(document.activeElement))).toBe(true);
+});
+
+// One level-one heading a page (qa webshell 4): the bar's title and the page's own heading said the same words twice.
+test("pages opened from More have one h1", async ({ page }) => {
+  await signIn(page);
+  for (const id of ["shops", "machines", "needs"]) {
+    await page.getByTestId("shell-tab-more").tap();
+    await page.getByTestId(`more-tile-${id}`).tap();
+    // the page's own heading is the one, and the bar's title, still drawn, is no heading
+    await expect(page.locator("main h1")).toHaveCount(1);
+    await expect(page.getByTestId("phone-title")).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+  }
+});

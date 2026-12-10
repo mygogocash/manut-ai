@@ -325,16 +325,26 @@ export interface CloudChats {
   pending?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
 
+function sameHosts(a: ReadonlyMap<string, boolean> | undefined, b: ReadonlyMap<string, boolean> | undefined): boolean {
+  if (!a || !b) return a === b;
+  return a.size === b.size && [...a].every(([id, p]) => b.get(id) === p);
+}
+
 /** The one polite live region that says a paired Mac's list became partial, and that it became whole again (CodeRabbit on
  *  #949): mounted once, outside the drawer and the sidebar, so it is heard in every layout, with the drawer shut too. It says
  *  only a change, never what held when the app opened, which the drawer's line and the pages' note show. */
-export function ChatsPartialStatus({ partial, words }: { partial: boolean; words: FrameWords }) {
+export function ChatsPartialStatus({ partial, hosts, words }: { partial: boolean; hosts?: ReadonlyMap<string, boolean> | undefined; words: FrameWords }) {
   // The state before this render, kept in state so the change is said in the render that sees it (no effect to wait on).
   const [before, setBefore] = useState(partial);
+  const [seen, setSeen] = useState(hosts);
   const [said, setSaid] = useState<"partial" | "whole" | null>(null);
+  if (hosts !== seen && !sameHosts(hosts, seen)) setSeen(hosts);
   if (before !== partial) {
     setBefore(partial);
-    setSaid(partial ? "partial" : "whole");
+    // With each Mac's own state given, "whole again" is said only when a Mac that was partial is still paired and now lists whole: a
+    // partial Mac that was forgotten restored nothing, and the Macs left were already whole.
+    const restored = partial || !hosts || !seen || [...seen].some(([id, was]) => was && hosts.get(id) === false);
+    setSaid(partial ? "partial" : restored ? "whole" : null);
   }
   return (
     <p className="pf-sr" role="status" aria-live="polite" aria-atomic="true" data-testid="phone-chats-partial-status">

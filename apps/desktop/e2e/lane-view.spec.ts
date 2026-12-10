@@ -417,7 +417,7 @@ test("asks main to stop, and says there was nothing to stop when main did nothin
   await expect.poll(async () => (await kinds(page, "interrupt")).length).toBe(1);
   await outcome(page, "refused");
   await page.getByTestId("second-stop").click();
-  await expect(page.getByTestId("second-note")).toHaveText("Nothing is running to stop.");
+  await expect(page.getByTestId("second-note")).toHaveText("Nothing was running when you pressed Stop, so nothing was stopped.");
 });
 
 test("stays whole while main does not answer: the lane, the box and what is typed are kept, its buttons wait, and it says so", async ({ page }) => {

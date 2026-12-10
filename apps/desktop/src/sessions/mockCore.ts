@@ -91,6 +91,8 @@ interface ChatRec {
   pulls: ChatEvent[];
   /** The number of its latest turn (item 221e). */
   turn?: number;
+  /** Whether that turn runs now (item 221f, `Turns::running`). */
+  running?: boolean;
 }
 
 interface Held {
@@ -314,8 +316,12 @@ export class MockCore {
     // own window names the number when it presses Stop.
     if (e.event === "turn.start") {
       c.turn = this.proc.turns = (this.proc.turns ?? 0) + 1;
+      c.running = true;
       e.turn = c.turn;
-    } else if (e.event === "turn.end" && typeof c.turn === "number") e.turn = c.turn;
+    } else if (e.event === "turn.end") {
+      c.running = false;
+      if (typeof c.turn === "number") e.turn = c.turn;
+    }
     this.append(c.session, e);
     c.seq += 1;
     const n = c.seq;
@@ -354,6 +360,14 @@ export class MockCore {
     return e;
   }
 
+  /** How a Stop that names turn `turn` of chat `id` is judged (item 221f, `ChatSessions::stop_turn`): `stop` only while that very turn
+   *  runs, `ended` while another runs, `not_running` with none. */
+  stopTurn(id: number, turn: number): "stop" | "ended" | "not_running" {
+    const c = this.chat(id);
+    if (!c?.running) return "not_running";
+    return c.turn === turn ? "stop" : "ended";
+  }
+
   /** The session of the chat that holds `session`, if the process has one: where a test's away events go. */
   chatOf(session: string): number | undefined {
     return this.proc.chats.find((c) => c.session === session)?.id;
@@ -363,6 +377,8 @@ export class MockCore {
   exit(id: number, code: number | null, error: string, away = false): void {
     const c = this.chat(id);
     if (!c) return;
+    // a chat whose program ended runs no turn (`Turns::ended`)
+    c.running = false;
     c.exit = { code, error };
     // the journal keeps the exit as `agent_chat` writes one: the fold reads it as the end of a turn that never sent its own
     this.append(c.session, { event: "exit", code, error });

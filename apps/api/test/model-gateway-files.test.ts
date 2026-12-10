@@ -203,7 +203,7 @@ describe("the hold for a call with a file", () => {
 
     const tenant = fresh("picture");
     const provider = watching(tenant);
-    const result = await callModel(bindings, tenant, withFile(picture), { provider, now: () => NOW });
+    const result = await callModel(bindings, tenant, "manut_chat", withFile(picture), { provider, now: () => NOW });
     expect(result.ok).toBe(true);
     expect(provider.heldDuringCall).toEqual([18_816]);
   });
@@ -215,7 +215,7 @@ describe("the hold for a call with a file", () => {
 
     const tenant = fresh("pdf");
     const provider = watching(tenant);
-    expect((await callModel(bindings, tenant, withFile(document), { provider, now: () => NOW })).ok).toBe(true);
+    expect((await callModel(bindings, tenant, "manut_chat", withFile(document), { provider, now: () => NOW })).ok).toBe(true);
     expect(provider.heldDuringCall).toEqual([197_708]);
   });
 
@@ -225,7 +225,7 @@ describe("the hold for a call with a file", () => {
     const tenant = fresh("over");
     await setCap(tenant, 18);
     const provider = watching(tenant);
-    const result = await callModel(bindings, tenant, withFile(picture), { provider, now: () => NOW });
+    const result = await callModel(bindings, tenant, "manut_chat", withFile(picture), { provider, now: () => NOW });
     expect(result).toEqual({
       ok: false,
       status: 402,
@@ -250,7 +250,7 @@ describe("the hold for a call with a file", () => {
       mediaType: "application/pdf",
       data: base64(pdf(2, "SECRET-INVOICE-238")),
     };
-    expect((await callModel(bindings, tenant, withFile(marked), { provider: watching(tenant), now: () => NOW })).ok).toBe(true);
+    expect((await callModel(bindings, tenant, "manut_chat", withFile(marked), { provider: watching(tenant), now: () => NOW })).ok).toBe(true);
     const exported = JSON.stringify(await (await tenantExport(bindings, tenant)).json());
     expect(exported).not.toContain("SECRET-INVOICE-238");
     expect(exported).not.toContain(marked.data.slice(0, 64));
@@ -265,7 +265,7 @@ describe("the stand-in provider with a file", () => {
     const large: ChatAttachment = { measure: { kind: "image", widthPx: 1, heightPx: 1 }, mediaType: "image/png", data: base64(big) };
     for (const attachment of [picture, document, large]) {
       const tenant = fresh("stand-in");
-      const result = await callModel(bindings, tenant, withFile(attachment), { provider: standInProvider(), now: () => NOW });
+      const result = await callModel(bindings, tenant, "manut_chat", withFile(attachment), { provider: standInProvider(), now: () => NOW });
       if (!result.ok) throw new Error(`refused: ${result.error}`);
       const held = worstCaseMillisatang(sonnet, withFile(attachment), RATE);
       expect(result.usage.inputTokens).toBeLessThanOrEqual(estimateInputTokens(withFile(attachment)) + attachmentInputTokens(attachment.measure));
@@ -274,10 +274,10 @@ describe("the stand-in provider with a file", () => {
     }
     // The 1 × 1 picture: "hello" and the line, 5 + 199 characters, and the file capped at its hold of 17.
     const tenant = fresh("stand-in-cap");
-    const capped = await callModel(bindings, tenant, withFile(large), { provider: standInProvider(), now: () => NOW });
+    const capped = await callModel(bindings, tenant, "manut_chat", withFile(large), { provider: standInProvider(), now: () => NOW });
     expect(capped.ok && capped.usage.inputTokens).toBe(5 + 199 + 17);
     // The PDF of 3 pages is a few hundred bytes: one token.
-    const small = await callModel(bindings, fresh("stand-in-pdf"), withFile(document), { provider: standInProvider(), now: () => NOW });
+    const small = await callModel(bindings, fresh("stand-in-pdf"), "manut_chat", withFile(document), { provider: standInProvider(), now: () => NOW });
     expect(small.ok && small.usage.inputTokens).toBe(5 + 195 + 1);
   });
 });
@@ -310,7 +310,7 @@ describe("the Anthropic request with a file", () => {
   it("sends the material line, the image block, then the words; older turns stay strings", async () => {
     const { sent, fetchImpl } = stub();
     const tenant = fresh("anthropic-image");
-    const result = await callModel(bindings, tenant, conversation(picture), {
+    const result = await callModel(bindings, tenant, "manut_chat", conversation(picture), {
       provider: anthropicProvider("fixture-anthropic-key", fetchImpl),
       now: () => NOW,
     });
@@ -339,7 +339,7 @@ describe("the Anthropic request with a file", () => {
 
   it("sends a PDF as a document block", async () => {
     const { sent, fetchImpl } = stub();
-    const result = await callModel(bindings, fresh("anthropic-pdf"), conversation(document), {
+    const result = await callModel(bindings, fresh("anthropic-pdf"), "manut_chat", conversation(document), {
       provider: anthropicProvider("fixture-anthropic-key", fetchImpl),
       now: () => NOW,
     });
@@ -411,7 +411,7 @@ describe("what sendable refuses, with nothing held or sent", () => {
       }),
     ];
     for (const request of bad) {
-      expect(await callModel(bindings, tenant, request as ChatRequest, { provider, now: () => NOW })).toEqual({
+      expect(await callModel(bindings, tenant, "manut_chat", request as ChatRequest, { provider, now: () => NOW })).toEqual({
         ok: false,
         status: 400,
         error: "invalid_request",
@@ -430,7 +430,7 @@ describe("what sendable refuses, with nothing held or sent", () => {
     expect(atob(attachment.data)).not.toContain("GPS-13.7563N");
     const tenant = fresh("stripped");
     const provider = watching(tenant);
-    expect((await callModel(bindings, tenant, withFile(attachment), { provider, now: () => NOW })).ok).toBe(true);
+    expect((await callModel(bindings, tenant, "manut_chat", withFile(attachment), { provider, now: () => NOW })).ok).toBe(true);
     expect(provider.calls).toBe(1);
   });
 });

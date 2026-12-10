@@ -161,10 +161,15 @@ fn changes(before: &ChatView, after: &ChatView) -> Vec<Value> {
 }
 
 /// Whether going from `before` to `after` took messages away (a rewind, or a send the agent dropped), which no change can
-/// say: the newest message `before` held is gone. Only the oldest leave when the view is full (`MESSAGES_MAX`), so a view
-/// that only grew keeps its newest.
+/// say: a message `before` held is gone while a newer one of `before` is still there, or none of `before` is left. Only the
+/// oldest leave when the view is full (`MESSAGES_MAX`), so the messages gone from the front of `before`, up to the first one
+/// still held, are no removal; a follow-up dropped from the middle, with the newest kept, is one (CodeRabbit on #987).
 fn took_away(before: &ChatView, after: &ChatView) -> bool {
-    before.messages.last().is_some_and(|last| !after.messages.iter().any(|m| m.get("id") == last.get("id")))
+    let held = |m: &Value| after.messages.iter().any(|n| n.get("id") == m.get("id"));
+    match before.messages.iter().position(held) {
+        None => !before.messages.is_empty(),
+        Some(first) => !before.messages[first..].iter().all(held),
+    }
 }
 
 /// A change as a phone is sent it.

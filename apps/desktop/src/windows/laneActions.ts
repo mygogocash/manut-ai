@@ -166,7 +166,14 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
     } else keptOk = deps.kept.write(state.text);
   };
   /** Whether a press now goes through the core: main is not answering, and the window reads the core. Read at the press. */
-  const away = () => !!deps.core && !!deps.away?.();
+  // The client's own state is read too (item 221f): the shell says main is away the moment its page begins loading, and a press must not
+  // wait for the screen to draw that before it takes the core's path.
+  const away = () => !!deps.core && (!!deps.away?.() || !client.getSnapshot().ready);
+  /** The core's number of the turn main's view shows running (item 221f), which a Stop through main names. */
+  const shownTurn = (): number | undefined => {
+    const view = client.getSnapshot().snapshot?.view;
+    return view?.kind === "lane" ? view.turn : undefined;
+  };
 
   // ---- the box --------------------------------------------------------------------------------------------------------
 
@@ -317,6 +324,9 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       // the draft in flight, if any, ends first: it is the same words, and main's send uses the draft up
       if (pumping) await pumping;
       const outcome = await run(() => ({ kind: "send", text: words }));
+      // Main's page began loading while this went (item 221f): the shell refused it before recording anything, so it reached nobody, and
+      // this one press goes the core's way once. A refusal that came while main answers stays a refusal, and nothing goes twice.
+      if (outcome.kind === "refused" && outcome.reason === "not_available" && !disposed && away()) return sendThroughCore(words);
       if (outcome.kind === "done") {
         // words typed since are the person's own and stay; the words that went are cleared, from the box and, by the next pump, from main
         held = null;
@@ -332,9 +342,17 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       if (state.stopping) return { kind: "unavailable" };
       set({ stopping: true, note: null });
       if (away()) return stopThroughCore();
-      const outcome = await run(() => ({ kind: "interrupt" }));
-      // main says there was nothing to stop when no turn runs, and did nothing
-      set({ stopping: false, note: outcome.kind === "refused" && outcome.reason === "not_available" ? "nothing_to_stop" : null });
+      // The Stop names the turn main's view showed at the press (item 221f), taken now and never read again on a retry, so main stops that
+      // turn and no later one, as the core's own check does.
+      const turn = shownTurn();
+      const outcome = await run(() => (turn === undefined ? { kind: "interrupt" } : { kind: "interrupt", turn }));
+      if (disposed) return outcome;
+      // refused by the shell while main's page began loading: nothing reached main, so this press goes to the core once
+      if (outcome.kind === "refused" && outcome.reason === "not_available" && away()) return stopThroughCore();
+      // Main refuses a Stop that stopped nothing. One that named a turn the window was shown running was refused because that very turn
+      // no longer runs, which is what the window says, whether or not another has begun since; one that named none found nothing running.
+      const refused = outcome.kind === "refused" && outcome.reason === "not_available";
+      set({ stopping: false, note: !refused ? null : turn !== undefined ? "turn_ended" : "nothing_to_stop" });
       return outcome;
     },
     async answer(itemId, choiceId, text = "") {

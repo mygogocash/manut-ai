@@ -703,6 +703,14 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     const older = await open(waiting(question("q1", 2)));
     older.core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer" });
     expect(cards(older.feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "shown in the main window" }] });
+    // a structured answer (several questions in one ask, item 221f) reads as main's card reads it, how many of how many, with none of
+    // the answers' own words; a structure the window cannot read is said to be in main
+    const interview = await open(waiting(question("q1", 2)));
+    interview.core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer", answer: { a: "Blue", b: null, c: "[\"x\"]" } });
+    expect(cards(interview.feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "2 of 3" }] });
+    const strange = await open(waiting(question("q1", 2)));
+    strange.core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer", answer: { a: 7 } });
+    expect(cards(strange.feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "shown in the main window" }] });
     const odd = await open(waiting(approval("r1", 4)));
     odd.core.keep("s1", { event: "ask.decided", request_id: "r1", ask_gen: 4, option: "always" });
     expect(cards(odd.feed.getSnapshot().rows)).toEqual([]);

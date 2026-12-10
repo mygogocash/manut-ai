@@ -623,9 +623,7 @@ The outpost, the rest (9 Dec 2026; item 275b; `docs/decisions/275b-outpost-rest.
   reported `failed` (whose code is known), says `failed` with `cutOff: true`, which readers show as unconfirmed, never done: the outpost may have done the step and
   died before it said so. A second end for a row is refused whole (409 `row_ended`), so a report that comes after its
   row's close is taken back as `step_closed` and the step's state and its row agree; a close after a report finds the
-  row ended and adds nothing. Nothing here extends a lease or holds a step back. A task admits a batch only while it holds fewer than 100 row
-  records (`MAX_OUTPOST_ROWS`; ended ones go ten minutes after their close time), with up to 100 more already-ended records
-  beside them, 200 in all; a batch that would open one more running row
+  row ended and adds nothing. Nothing here extends a lease or holds a step back. A task checks the count the batch would leave (`planOutpostRowsSync`), and retained ended rows count toward the running-row limit: a batch that adds running rows is refused once the records held plus the batch would pass 100 (`MAX_OUTPOST_ROWS`; ended ones go ten minutes after their close time), so with 99 retained a batch of two running rows is refused, while with 100 retained a new already-ended row can still be admitted, up to 100 more already-ended records beside them, 200 in all; a batch that would open one more running row
   is refused, and the step is handed out all the same. Its report then lands the row whole, already ended, which counts
   against `MAX_OUTPOST_ENDED_HEADROOM` more; past that too it is refused (`too_many_rows`). Tests: `browser-steps.test.ts` ("every step's row ends", "an outpost's rows
   in the task object": both orders of a report and a close, the alarm, the lease, a cancel, the limit plus one) and

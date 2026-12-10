@@ -227,7 +227,17 @@ away. The window lists what it holds (`core_lane_held`, `windows/heldSends.ts`):
 it is never sent. A lost answer is said as "could not confirm" and never sent again by itself. A Stop names the turn the window was shown
 running (the number the core stamps on each `turn.start` and `turn.end`); the core stops it only while that turn runs, under a gate no
 message passes meanwhile, and a Stop for a turn that ended, or with no turn running, does nothing and says so. A question the core
-decided reads with the words it was answered with, which its `ask.decided` line keeps beside the person's own messages. The words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
+decided reads with the words it was answered with, which its `ask.decided` line keeps beside the person's own messages. Since item 221f:
+the shell marks main as loading when main's page begins loading another (`PageLoadEvent::Started`, `Registry::main_page_loading`) and
+hints the window; until the new page's `windows_bootstrap`, the window's snapshot and every intent are refused `not_available` before
+anything is recorded, so a cached snapshot never reads as main being up. A Send or Stop pressed in that gap that main's shell refused
+goes the core's way once (`laneActions.ts`), and a refusal while main answers stays a refusal. Main's lane view carries `turn`, the
+core's number of the turn running, and the window's Stop through main names it (`{"kind":"interrupt","turn":n}`): main stops it
+through `chat_stop_turn`, the same turn-bound check the core's `core_lane_stop` makes, and refuses an unnamed Stop while a numbered
+turn runs. A lane whose runtime numbers no turns stops unnamed, as before. A held message main does not take within `HELD_WAIT`
+(two minutes) reads expired: it is never handed to a page that comes back later, and its words can be put back in the box. A structured
+answer (several questions in one ask) reads as main's card reads it, how many of how many ("2 of 3"), with none of the answers' own
+words. The words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
 window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)
 (`windows/windowDraft.ts`, at
 most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes

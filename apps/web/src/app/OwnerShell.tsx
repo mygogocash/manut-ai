@@ -596,6 +596,17 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (drawerWasOpen) titleWaits.current = true;
     else focusTitle();
   }, [view]);
+  // Signing in removes the form that held the focus, which leaves it on the page's body, so the first Tab would resume from
+  // where the form was and skip the menu and the first card. Home's heading takes it once, on the change to signed in only
+  // (not on every drawing), and only when nothing else has it: a person who already moved on keeps their place.
+  const focusedSignIn = useRef(signedIn);
+  useEffect(() => {
+    if (focusedSignIn.current === signedIn) return;
+    focusedSignIn.current = signedIn;
+    if (!signedIn || view !== "today") return;
+    const now = document.activeElement;
+    if (now === null || now === document.body) focusTitle();
+  }, [signedIn, view]);
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);

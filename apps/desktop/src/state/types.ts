@@ -100,6 +100,9 @@ export interface Turn {
   share?: true;
   /** What the turn's model calls used, as its runtime reported on `turn.end` (item 247); absent when it reported nothing. */
   usage?: TurnUsage;
+  /** The number the session core gave this turn on its `turn.start` (items 221e and 221f, `session_core/turns.rs`): a lane's own
+   *  window's Stop names it, so main stops this turn and no later one. Absent for a runtime whose turns the core does not number. */
+  core?: number;
 }
 
 /** One subagent of a fan-out, as its latest event left it. */

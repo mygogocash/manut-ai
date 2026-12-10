@@ -27,6 +27,9 @@ async function setup(during?: () => void) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   // each chat the shell started, by the id it answered with, and everything the page told it
   const inputs: { chat: number; input: ChatInput }[] = [];
+  // each Stop that named a turn (item 221f), and what the core answers it with
+  const stops: { chat: number; turn: number }[] = [];
+  const running = { turn: 0 };
   const sinks = new Map<string, (e: ChatEvent) => void>();
   const host = {
     kind: "mock",
@@ -45,6 +48,10 @@ async function setup(during?: () => void) {
       // a test's own move made while the runtime is being awaited
       if (input.kind === "approve") during?.();
     },
+    chatStopTurn: async (chat: number, turn: number) => {
+      stops.push({ chat, turn });
+      return running.turn === 0 ? "not_running" : running.turn === turn ? "stopped" : "ended";
+    },
     chatClose: async () => {},
     removeFiles: async () => {},
     pruneFiles: async () => {},
@@ -60,7 +67,7 @@ async function setup(during?: () => void) {
     return id;
   };
   const sent = (chat: number) => inputs.filter((i) => i.chat === chat).map((i) => i.input);
-  return { store, sessions, start, inputs, sent, sinks, access: ownerLaneAccess(store, sessions) };
+  return { store, sessions, start, inputs, sent, sinks, stops, running, access: ownerLaneAccess(store, sessions) };
 }
 
 beforeEach(() => {
@@ -159,6 +166,37 @@ describe("acting on a lane by its id", () => {
     expect(fresh).toEqual([{ chat: 1, input: { kind: "interrupt" } }]);
     expect(await t.access.interrupt({ kind: "lane", laneId: "nope" })).toBe(false);
     expect(t.inputs.length).toBe(before + 1);
+  });
+
+  it("publishes the core's number of the running turn and stops that turn alone, through the core's turn-bound stop (item 221f)", async () => {
+    const t = await setup();
+    const a = await t.start("Fix A");
+    const lane = { kind: "lane" as const, laneId: a };
+    t.sinks.get(a)!({ event: "turn.start", turn: 5 } as ChatEvent);
+    t.running.turn = 5;
+    expect(t.access.read(lane)!.turn).toBe(5);
+    const before = t.inputs.length;
+    expect(await t.access.interrupt(lane, 5)).toBe(true);
+    // turn 5 ended and turn 6 began before the Stop for 5 arrived: the core stops nothing
+    t.running.turn = 6;
+    expect(await t.access.interrupt(lane, 5)).toBe(false);
+    expect(t.stops).toEqual([
+      { chat: 1, turn: 5 },
+      { chat: 1, turn: 5 },
+    ]);
+    // a Stop that names no turn, while a numbered one runs, began before it and is not that turn's: nothing is asked
+    expect(await t.access.interrupt(lane)).toBe(false);
+    expect(t.inputs.length).toBe(before);
+    expect(t.stops.length).toBe(2);
+    // once the turn ends, the view names none
+    t.sinks.get(a)!({ event: "turn.end", turn: 5 } as ChatEvent);
+    expect(t.access.read(lane)!.turn).toBeUndefined();
+    // a number the core could not have given is no number, so it never makes the whole view one the window refuses
+    for (const turn of [0, -1, 1.5, "7"]) {
+      t.sinks.get(a)!({ event: "turn.start", turn } as unknown as ChatEvent);
+      expect(t.access.read(lane)!.turn, JSON.stringify(turn)).toBeUndefined();
+      t.sinks.get(a)!({ event: "turn.end" } as ChatEvent);
+    }
   });
 });
 

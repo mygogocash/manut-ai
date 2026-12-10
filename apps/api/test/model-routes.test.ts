@@ -154,6 +154,7 @@ describe("reading a shop's month", () => {
       counts: { ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 },
       tokens: { input: 0, output: 0 },
       crossings: [],
+      byFeature: [],
       calls: [],
       holds: [],
     });
@@ -162,8 +163,8 @@ describe("reading a shop's month", () => {
   it("shows month-to-date spend rounded up, what is left rounded down, and the calls newest first", async () => {
     const tenant = fresh("spent");
     const request = { model: "claude-sonnet-5-5", messages: [{ role: "user" as const, content: "hi" }], maxOutputTokens: 600 };
-    const first = await callModel(bindings, tenant, request, { provider: scripted(), now: () => NOW });
-    const second = await callModel(bindings, tenant, request, { provider: scripted(), now: () => NOW + 1_000 });
+    const first = await callModel(bindings, tenant, "manut_chat", request, { provider: scripted(), now: () => NOW });
+    const second = await callModel(bindings, tenant, "manut_chat", request, { provider: scripted(), now: () => NOW + 1_000 });
     if (!first.ok || !second.ok) throw new Error("calls_failed");
     // Each call costs ฿0.245: 1,000 input and 500 output tokens at $2 and $10 a million, at ฿35.
     expect(costMillisatang(sonnet, { inputTokens: 1_000, outputTokens: 500 }, 3_500)).toBe(24_500);
@@ -210,7 +211,7 @@ describe("reading a shop's month", () => {
       },
     };
     const request = { model: "claude-sonnet-5-5", messages: [{ role: "user" as const, content: "hi" }], maxOutputTokens: 1_000 };
-    const pending = callModel(bindings, tenant, request, { provider: slow, now: () => NOW });
+    const pending = callModel(bindings, tenant, "manut_chat", request, { provider: slow, now: () => NOW });
     await asked;
     const read = await admin<{ holds: { expiresAt: string; worstMillisatang: number }[]; heldMillisatang: number; remainingSatang: number }>(
       "GET",
@@ -257,7 +258,7 @@ describe("setting a shop's cap", () => {
     expect((await admin("GET", usagePath(tenant))).body).toMatchObject({ capSatang: 1, capSource: "override", remainingSatang: 1 });
     // One satang is too little for any call's worst case.
     const request = { model: "claude-sonnet-5-5", messages: [{ role: "user" as const, content: "hi" }], maxOutputTokens: 100 };
-    expect(await callModel(bindings, tenant, request, { provider: scripted() })).toMatchObject({ status: 402, capSatang: 1 });
+    expect(await callModel(bindings, tenant, "manut_chat", request, { provider: scripted() })).toMatchObject({ status: 402, capSatang: 1 });
   });
 
   it("clears the override with null, returning the shop to the default", async () => {

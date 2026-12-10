@@ -396,7 +396,7 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
   // holds it at its measure and puts the material line and the block before the words. The request lives for this call only.
   const modelRequest = media === undefined ? built.request : { ...built.request,
     messages: built.request.messages.map((one, index, all) => index === all.length - 1 ? { ...one, attachment: media.attachment } : one) };
-  const answered = await callModel(env, caller.shop, modelRequest, options);
+  const answered = await callModel(env, caller.shop, "manut_chat", modelRequest, options);
   if (!answered.ok) return gatewayRefusal(answered);
 
   // What is kept of the message: the owner's words alone, masked, with the title of the conversation they were sent on from if

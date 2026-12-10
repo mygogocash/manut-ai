@@ -11,9 +11,14 @@
 //   that went and got no answer is `unknown`, since the API may have made the call.
 // - A read that fails is `unknown`, never "off": the Settings page says it could not tell, rather than that the allowance is
 //   closed.
+// - Streamed (item 304d): the message goes to `POST /v1/buddy/hosted/stream` through the shell's streaming command
+//   (`streamingFetch`), sent by the session layer as every write of the workspace is, so a session opened first and the second
+//   try after a 401 carry the same body and the same `requestId`. Each piece reaches `onText` as it comes, until Stop. How it
+//   ended is said as what is known: the API's own end line when it came, this app's limit, or a stream broken part way.
 import { decodeHostedStatus, HOSTED_PATH, type HostedStatus } from "../ownKey";
-import { HOSTED_CHAT_PATH, type HostedChat, type HostedLink, type HostedReply } from "../hosted";
+import { HOSTED_CHAT_PATH, HOSTED_STREAM_PATH, HostedLines, type HostedChat, type HostedEnd, type HostedLink, type HostedReply } from "../hosted";
 import type { OwnerLink } from "./connections";
+import { shellStream, streamingFetch, type StreamHow, type StreamShell } from "./shell";
 import type { ShopAnswer } from "./shops";
 
 /** What a read of the allowance found: its state, or that it could not be told. */
@@ -55,18 +60,47 @@ function replyOf(link: OwnerLink, shop: string, answer: ShopAnswer): HostedReply
   }
 }
 
-/** The allowance over `link`. */
-export function hostedLink(link: OwnerLink): HostedLink & { status(): Promise<HostedRead> } {
-  return {
-    async chat(body: HostedChat, signal: AbortSignal): Promise<HostedReply> {
-      const at = await ownedShop(link);
-      if (!("shop" in at)) {
-        if (at.kind === "owner_only") return { kind: "refused", status: 403, code: "owner_only" };
-        return at.kind === "no_shop" ? { kind: "no_shop" } : { kind: "refused", status: 0, code: "not_sent" };
+/** How a streamed answer that came with a 2xx ended: the reader's own end when it came to one (the API's end line, a limit,
+ *  a line it could not read), else the shell's. Only the shell's limit reads as a limit; Stop, a silence and a break read as
+ *  broken, since what the answer used could not be confirmed. */
+export function streamEnd(lines: HostedLines, how: StreamHow | null): HostedEnd {
+  if (lines.over) return { kind: lines.end() };
+  return how === "limit" ? { kind: "limit" } : { kind: "broken" };
+}
+
+/** The allowance over `link`. Its answer streams through `streams` (the shell's command); with none, it answers whole. */
+export function hostedLink(link: OwnerLink, streams: StreamShell | null = shellStream()): HostedLink & { status(): Promise<HostedRead> } {
+  /** The workspace to send to, or the refusal that sent nothing. */
+  const sendable = async (signal: AbortSignal): Promise<{ shop: string } | HostedReply> => {
+    const at = await ownedShop(link);
+    if (!("shop" in at)) {
+      if (at.kind === "owner_only") return { kind: "refused", status: 403, code: "owner_only" };
+      return at.kind === "no_shop" ? { kind: "no_shop" } : { kind: "refused", status: 0, code: "not_sent" };
+    }
+    // Stop came while the workspace was read: nothing is sent. The signal also goes down to the request, which checks it again
+    // after any session open, the wait this check cannot see.
+    if (signal.aborted) return { kind: "refused", status: 0, code: "not_sent" };
+    return at;
+  };
+  const stream = streams
+    ? async (body: HostedChat & { requestId: string }, signal: AbortSignal, onText: (text: string) => void): Promise<HostedEnd> => {
+        const at = await sendable(signal);
+        if (!("shop" in at)) return at as HostedEnd;
+        const lines = new HostedLines(onText);
+        let how: StreamHow | null = null;
+        // The reader stopping (its end line, a limit, a line it cannot read) stops the request too: nothing more is wanted.
+        const through = streamingFetch(streams, signal, (text) => lines.push(text), (h) => (how = h));
+        const sent = { requestId: body.requestId, system: body.system, messages: body.messages.map((m) => ({ role: m.role, text: m.text })) };
+        const answer = await link.writeVia(at.shop, HOSTED_STREAM_PATH, sent, through, signal);
+        if (answer.kind !== "ok") return replyOf(link, at.shop, answer) as HostedEnd;
+        return streamEnd(lines, how);
       }
-      // Stop came while the workspace was read: nothing is sent. The signal also goes down to the request, which checks it again
-      // after any session open, the wait this check cannot see.
-      if (signal.aborted) return { kind: "refused", status: 0, code: "not_sent" };
+    : undefined;
+  return {
+    ...(stream ? { stream } : {}),
+    async chat(body: HostedChat, signal: AbortSignal): Promise<HostedReply> {
+      const at = await sendable(signal);
+      if (!("shop" in at)) return at;
       const answer = await link.write(at.shop, HOSTED_CHAT_PATH, { system: body.system, messages: body.messages.map((m) => ({ role: m.role, text: m.text })) }, signal);
       return replyOf(link, at.shop, answer);
     },

@@ -130,7 +130,9 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       const rec = sessions.getState().list.find((r) => r.id === laneId);
       if (!key || !rec) return null;
       const state = store.getState();
-      return { title: pickTitle(rec, folderName(rec.cwd)).title, draft: getDraft(key), shop: state.shops.current, items: state.chats[key]?.items ?? NONE };
+      // the core's number of the turn running now (item 221f), which the window's Stop names back
+      const turn = state.chats[key]?.turn?.core;
+      return { title: pickTitle(rec, folderName(rec.cwd)).title, draft: getDraft(key), shop: state.shops.current, items: state.chats[key]?.items ?? NONE, ...(turn !== undefined ? { turn } : {}) };
     },
     subscribe: (wake) => {
       const off = [store.subscribe(wake), sessions.subscribe(wake), onDraftChange(wake)];
@@ -151,10 +153,16 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       if (sent && key && getDraft(key) === text) setDraft(key, "");
       return sent;
     },
-    interrupt: async ({ laneId }) => {
+    // A Stop that names a turn (item 221f) stops that turn and no other, checked by the core right before it interrupts: a route that
+    // cannot name one stops nothing, so a Stop the window bound to its turn never falls back to the unbound interrupt.
+    interrupt: async ({ laneId }, turn) => {
       const key = keyOf(laneId);
       const route = key ? chatRoute(key) : undefined;
       if (!route) return false;
+      if (turn !== undefined) return route.stopTurn ? (await route.stopTurn(turn)) === "stopped" : false;
+      // A Stop that names no turn was pressed while the window was shown none running: a numbered turn running now began after it, and is
+      // not the one the person meant to stop. Only a turn the core never numbered (a runtime that numbers none) is stopped unnamed.
+      if (route.stopTurn && key && store.getState().chats[key]?.turn?.core !== undefined) return false;
       await route.interrupt();
       return true;
     },

@@ -491,7 +491,7 @@ export function workerPort(env: JobFlowEnv, job: Job, options: JobOptions): Work
       if (refused) return refused;
       const live = await heartbeat();
       if (!live.ok) return live;
-      const result = await callModel(env, job.tenant, request, options.provider ? { provider: options.provider } : {});
+      const result = await callModel(env, job.tenant, "team_work", request, options.provider ? { provider: options.provider } : {});
       if (result.ok) {
         return { ok: true, value: { text: result.text, stopReason: result.stopReason, usage: result.usage,
           costSatang: result.costSatang } };
