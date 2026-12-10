@@ -91,8 +91,11 @@ test("Diff lists each file Kit changed with its counts, drawn as the timeline dr
   const files = page.getByTestId("lane-diff-file");
   await expect(files).toHaveCount(1);
   await expect(files.first()).toContainText("src/checkout.tsx");
-  await expect(files.first().locator(".dv-add")).toHaveText("+6");
+  // the header's counts are the hunk's: one added line and one removed line, as the two lines below (item 358 found "+6" over one)
+  await expect(files.first().locator(".dv-add")).toHaveText("+1");
   await expect(files.first().locator(".dv-del")).toHaveText("−1");
+  await expect(files.first().locator(".dv-l.add")).toHaveCount(1);
+  await expect(files.first().locator(".dv-l.del")).toHaveCount(1);
   // the lines are numbered from the hunk's header (item 146), so a line's own words are in its text, not in the whole row
   await expect(files.first().locator(".dv-l.add .dv-t")).toHaveText("  const qr = promptPayQR(PAYEE_ID, total);");
   await expect(files.first().locator(".dv-l.del .dv-t")).toHaveText("  return <PayByTransfer amount={total} />;");

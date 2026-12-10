@@ -249,10 +249,10 @@ describe("the Code page with no project yet (item 85i)", () => {
         <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} />
       </LanesEmpty>,
     );
-    // the + menu's key stands beside the link that opens the same menu (item 167d), the person's own, here the default: ⇧⌘N,
-    // since ⌘N is New chat everywhere (item 301)
-    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><span class="kcaps"[^>]*><kbd class="kcap">⇧<\/kbd><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
-    expect(html).toContain("It starts with your first message. (⇧⌘N)");
+    // The link shows no key (item 358). ⇧⌘N is the default key of the plain + menu (New chat or terminal), while New lane opens that
+    // menu on Chat with Kit for the project: one key names one action, so the + button and the empty Terminals row carry it, not this link.
+    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
+    expect(html).toContain('title="Start a lane: choose an agent and a folder. It starts with your first message."');
     expect(html).toContain('data-testid="remote-machines"');
     vi.unstubAllGlobals();
     // under the band, the box that starts a lane: what Kit should build, what a lane is, the box and its suggestions

@@ -218,19 +218,45 @@ test("an action the person gave no key shows none: a tooltip is its words, a row
   await expect(none.getByTestId("keysheet-change")).toHaveCount(1);
 });
 
-test("an empty Code page shows the + menu's key beside what opens it: New lane, and the empty terminals' row", async ({ page }) => {
+const NEW_LANE_TIP = "Start a lane: choose an agent and a folder. It starts with your first message.";
+
+test("an empty Code page shows the + menu's key beside what opens it, the empty terminals' row, and none beside New lane", async ({ page }) => {
   // New session is ⇧⌘N (Ctrl+Shift+N elsewhere) since item 301 gave ⌘N to a new chat; its keys follow the + menu's on the Code page
   const { capsShift, shownShift } = await open(page);
   await openCode(page);
   const lanes = page.getByTestId("lanes-empty");
   await expect(lanes).toBeVisible();
-  expect(await capsOf(lanes.getByTestId("lanes-band"))).toEqual(capsShift("N"));
-  await expect(page.getByTestId("lane-new")).toHaveAttribute("title", new RegExp(`\\(${esc(shownShift("N"))}\\)$`));
+  // New lane opens the + menu on Chat with Kit for the project, while ⇧⌘N opens the plain menu: another action, so no key (item 358)
+  await expect(lanes.getByTestId("lanes-band").getByTestId("keycaps")).toHaveCount(0);
+  await expect(page.getByTestId("lane-new")).toHaveAttribute("title", NEW_LANE_TIP);
+  await expect(page.getByTestId("lane-new")).not.toHaveAttribute("aria-keyshortcuts", /.+/);
   // the empty terminals' row is on the Developer view's Terminals tab (item 351)
   await codeTab(page, "terminals");
   const start = page.getByTestId("session-start");
   await expect(start).toBeVisible();
   expect(await capsOf(start)).toEqual(capsShift("N"));
+  await expect(page.getByTestId("session-new")).toHaveAttribute("title", `New chat or terminal (${shownShift("N")})`);
+});
+
+test("with a lane in the project, ⇧⌘N is still the + button's alone: New lane names no key in its tooltip (item 358)", async ({ page }) => {
+  const root = "/home/you/code/northlight-portal";
+  await page.addInitScript((r) => {
+    localStorage.removeItem("manut.kit.projects");
+    (window as any).__manutBranches = { [r]: "main" };
+  }, root);
+  const { shownShift } = await open(page);
+  await page.evaluate(async (r) => {
+    const s = (window as any).__manutSessions;
+    await s.loadAgents();
+    const id = s.draft("claude");
+    s.setDraft(id, { cwd: r });
+    await s.start(id, "Add a PromptPay QR to the checkout.");
+  }, root);
+  await openCode(page);
+  await expect(page.getByTestId("lanes")).toBeVisible();
+  await expect(page.getByTestId("lane-new")).toHaveAttribute("title", NEW_LANE_TIP);
+  await expect(page.getByTestId("lanes-band").getByTestId("keycaps")).toHaveCount(0);
+  await codeTab(page, "terminals");
   await expect(page.getByTestId("session-new")).toHaveAttribute("title", `New chat or terminal (${shownShift("N")})`);
 });
 

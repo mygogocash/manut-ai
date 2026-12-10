@@ -46,8 +46,6 @@ import { LaneReview } from "./Review";
 import { PreviewSample } from "./PreviewSample";
 import { ProjectIconView, useProjectIcon } from "./ProjectIcon";
 import { allowFolder, dropRule, mayAllow, removeFolder, setLevel, updateKitProjects, useKitProject, type KitProject } from "./project";
-import { KeyCaps } from "../ui/KeyCaps";
-import { useKeyShown, withKey, type KeyShown } from "../app/keyHints";
 import { setCodeProject, shownProject, useCodeProject } from "./codeProject";
 import { NextStep } from "./NextStep";
 import { useCodeView, type CodeView } from "./codeView";
@@ -77,8 +75,6 @@ export interface KitPanelProps {
   onOpenLane?: (id: string) => void;
   /** New lane in the Lanes band (KitPanel fills it: the + menu's Chat with Kit for this project). Without it the band has no link. */
   onNewLane?: () => void;
-  /** The key of the + menu New lane opens (item 167d), as the person set it: KeyCaps beside the link while the project has no lane. */
-  newKey?: KeyShown | null;
   /** The lane whose Bring it back is open, the link on its line that opens it, and what a lane's row shows under its line
    *  (KitPanel fills these: the panel under a Reverted lane reads the stores). */
   /** The pull request on a lane's row was pressed: Tasks opens on it (tasks/state.ts `showPull`). */
@@ -132,7 +128,7 @@ export function KitPanelView(p: KitPanelProps) {
       ) : (
         <>
           {/* the project's lanes come first, as the canvas's Code board draws them: the work, then how much Kit does alone */}
-          <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onFix={p.onFixLane} onNew={p.onNewLane} newKey={p.newKey} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} machines={<MachineRows variant="band" />} />
+          <LanesView rows={p.lanes ?? []} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} onPull={p.onOpenPull} onFix={p.onFixLane} onNew={p.onNewLane} {...p.laneBack} view={p.laneView} onView={p.onLaneView} removed={p.laneView === "board" ? p.kept : undefined} machines={<MachineRows variant="band" />} />
           {/* with no lane yet the page offers the next step where the lanes will be (item 167g), never in place of a lane */}
           {(p.lanes ?? []).length === 0 && p.next}
           {p.laneView !== "board" && p.kept}
@@ -286,8 +282,10 @@ function LaneBelow({ root, row, board, backOpen, onCloseBack }: { root: string; 
     <>
       {backOpen && row.canBringBack ? <BringBack id={row.id} onClose={onCloseBack} /> : null}
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
-      {/* the list's row holds these three itself, in its menu (item 353, LaneRowLine.tsx); the Board's card still draws them */}
-      {board && note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
+      {/* the list's row holds these three itself, in its menu (item 353, LaneRowLine.tsx); the Board's card still draws them. The card holds
+          at most one primary button, so the moved box's Let Kit merge is a secondary one here (item 358). A lane with nothing of its own
+          changed has no file that needs both changes, which `movedOf` says by drawing no box at all. */}
+      {board && note && <MainMoved card root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
       {board && own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
       {board && own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>
@@ -297,15 +295,15 @@ function LaneBelow({ root, row, board, backOpen, onCloseBack }: { root: string; 
 /** The Lanes band with no project yet: New lane, which opens the + menu on its Chat with Kit, over the next step (`children`, the
  *  box of item 167g, NextStep.tsx), which says what a lane is and starts one by that same menu's path. */
 export function LanesEmpty({ onNew, children }: { onNew: () => void; children?: ReactNode }) {
-  // the + menu's key, beside the link that opens the same menu (item 167d), as the person set it
-  const key = useKeyShown("new-session");
+  // No key beside this link (item 358): ⇧⌘N runs the plain + menu, which the + button names, and this link opens that menu on its Chat
+  // with Kit choice for the project, which is another action. A key names one action, so only the + button and the empty Terminals row
+  // carry it.
   return (
     <section className="lanes-empty" aria-labelledby="lanes-empty-h" data-testid="lanes-empty">
       <div className="band" data-testid="lanes-band">
         <span id="lanes-empty-h">{t("lane.title")}</span>
         <span className="lk-w">
-          {key && <KeyCaps shown={key} />}
-          <button type="button" className="lk" onClick={onNew} title={withKey(t("lane.newTip"), key)} data-testid="lane-new">
+          <button type="button" className="lk" onClick={onNew} title={t("lane.newTip")} data-testid="lane-new">
             {t("lane.new")}
           </button>
         </span>
@@ -333,7 +331,6 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const view = useCodeView();
   const owner = view === "owner";
   const laneView = useLaneView();
-  const newKey = useKeyShown("new-session");
   const ss = useSessions();
   const prefs = useFolderPrefs();
   useKeysVersion();
@@ -418,7 +415,6 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         now={now}
         onOpenLane={openLane}
         onNewLane={() => openNewSessionMenu({ chat: true, folder: root })}
-        newKey={newKey}
         onFixLane={(row) => {
           // to Kit as a message, to this row's lane: whatever Kit then does arrives as an ask card of its own (code/askKit.ts)
           if (row.pull) void askKit(getSessions(), root, fixAsk(row.pull.number), row.id).then((a) => getStore().actions.openSession(a.session));

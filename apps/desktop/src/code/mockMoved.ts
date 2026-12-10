@@ -1,7 +1,9 @@
 // What the mock host answers for the main branch moving (MockHost.mainMoved in src/sessions/host.ts), so the state can be
 // seen in a browser, where there is no shell to run git. It is the canvas's project: the lane kit/promptpay-qr changed
 // three files while main changed README.md and src/checkout.tsx, so one file needs both changes. A spec swaps it with
-// `window.__manutMoved`.
+// `window.__manutMoved`. Those three are the project's own folder's; a lane's folder is given them only once the lane has work
+// of its own (`MockHost.mainMoved`, item 358), so a lane that has changed nothing has no file that needs both changes, as in
+// the shell.
 import type { GitView } from "./moved";
 
 export const MOCK_MOVED_ROOT = "/home/you/code/northlight-portal";
