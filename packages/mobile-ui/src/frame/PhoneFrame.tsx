@@ -60,6 +60,7 @@ import {
   firstChat,
   forgetSheets,
   listsPartial,
+  partialHosts,
   listsSettled,
   rememberSheet,
   samePlace,
@@ -918,6 +919,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const multi = entries.length > 1;
   const settled = machines ? listsSettled(machines) : false;
   const partial = machines ? listsPartial(machines) : false;
+  const hostsPartial = machines ? partialHosts(machines) : undefined;
   const place = page?.kind === "chat" ? page.place : null;
   const remote = (place && entries.find((e) => e.id === place.host)?.remote) || null;
   const view = remote?.view ?? null;
@@ -1845,7 +1847,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
-          <ChatsPartialStatus partial={partial} words={f} />
+          <ChatsPartialStatus partial={partial} hosts={hostsPartial} words={f} />
           {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (
             <AskSheet
               key={sheetKey(sheet.place, sheet.ask)}

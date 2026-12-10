@@ -2047,8 +2047,8 @@ export class HttpHost {
       read: (shop, path) => (shop === null ? this.session.read(path) : this.shopSessions.read(shop, path)),
       write: (shop, path, body, signal) => (shop === null ? this.session.write(path, body) : this.shopSessions.write(shop, path, body, signal)),
       put: (shop, path, body) => this.shopSessions.put(shop, path, body),
-      writeVia: (shop, path, body, through) =>
-        shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through),
+      writeVia: (shop, path, body, through, signal) =>
+        shop === null ? this.session.writeVia(path, body, through) : this.shopSessions.writeVia(shop, path, body, through, signal),
       writeOnce: async (shop, path, body) => {
         if (shop === null) return this.session.writeOnce(path, body);
         // The shop's session as it is held now, which the read just before opened or renewed (connections.ts). It is sent

@@ -215,6 +215,25 @@ fn a_rewind_that_only_takes_messages_away_shows_the_phone_a_gap() {
 }
 
 #[test]
+fn a_queued_follow_up_dropped_from_the_middle_shows_the_phone_a_gap() {
+    let s = setup();
+    let (_r, rx, _) = opened(&s, SESSION);
+    // A follow-up is queued before the agent's answer arrives, so the view reads [u1, u2, m1] with the newest an answer.
+    say(&s, 2, json!({"event": "user.message", "id": "u2", "text": "Also this"}));
+    say(&s, 3, json!({"event": "message", "id": "pi-m1", "text": "On it"}));
+    s.reads.tick();
+    assert_eq!(heard(&rx).len(), 2);
+    // Stop drops `u2` and keeps `pi-m1`: the newest message is still there, but the phone only adds or replaces messages, so it
+    // must be shown a gap and ask for the whole chat.
+    say(&s, 4, json!({"event": "message.dropped", "id": "u2"}));
+    s.reads.tick();
+    let events = heard(&rx);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["event"]["k"], "state");
+    assert_eq!(events[0]["cursor"]["seq"], 4, "past the number 3, never sent");
+}
+
+#[test]
 fn a_page_that_attaches_between_the_check_and_the_send_is_sent_nothing() {
     let s = setup();
     let (r, rx, _) = opened(&s, SESSION);

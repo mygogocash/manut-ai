@@ -854,12 +854,14 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (press !== undefined && isTime(pressedAt)) {
       if (pressedAt - judgedAt > PRESS_SKEW_MS) return refuse(409, "press_clock");
       if (judgedAt - pressedAt > PRESS_TTL_MS) return refuse(409, "press_expired");
-      // Written only after the checks, so a refused claim cannot move the clock forward.
-      if (judgedAt > (kv.get<number>(clockKey) ?? 0)) kv.put(clockKey, judgedAt);
     }
     const state = readState(kv, tenant);
     const routine = state.routines.find((candidate) => candidate.id === routineId);
     if (!routine) return press === undefined ? ok({ outcome: "gone" } satisfies ClaimAnswer) : refuse(404, "not_found");
+    // Written only after the time checks and after the routine is known to exist, so a refused claim cannot move the clock
+    // forward and a press for an id that was never a routine leaves no key behind: `MAX_ROUTINES` does not bound such keys
+    // and `deleteRoutine` would not remove them (CodeRabbit on #1014).
+    if (press !== undefined && judgedAt > (kv.get<number>(clockKey) ?? 0)) kv.put(clockKey, judgedAt);
     if (press !== undefined) {
       // The routine's kept runs, newest first: at most RUNS_KEPT, so this read is bounded.
       const runs = [...kv.list<RoutineRun>({ prefix: keys.runs(tenant, routineId), reverse: true })].map(([, run]) => run);

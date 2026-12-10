@@ -65,6 +65,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.h.notSent": "现在无法连接 Manut AI，所以消息没有发送。恢复联网后请再次发送。",
   "bai.h.unknown": "Manut AI 没有回答，我们也无法确认消息是否已送达。请再发送一次试试。",
   "bai.h.cut": "回答超出了免费额度能给的长度，所以到此为止。",
+  "bai.h.limit": "回答超出了本应用对单次回答的长度或时间上限，所以到此为止。我们无法确认它用了多少免费额度。",
   "bai.h.broken": "回答中途停止，我们无法确认它用了多少免费额度。请再发送一次试试。",
   "bai.h.alreadySent": "这条消息已经发送过一次，所以没有再次发送。要再问一次，请发送一条新消息。",
   "bai.h.refused": "Manut AI 无法接收这条消息。请再次发送，或在 Settings › Manut 的 AI 中选择其他回答方式。",

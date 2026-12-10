@@ -244,8 +244,12 @@ describe("the live region's latest event", () => {
     expect(second).toEqual({ key: "note", text: "Couldn't copy." });
     const copied = { ...failed, copied: "Copied." };
     expect(latestEvent(copyFailed, copied, second.key, order)).toEqual({ key: "copied", text: "Copied." });
-    // the copy's line goes away: the persistent failure is said again
-    expect(latestEvent(copied, failed, "copied", order)).toEqual({ key: "list", text: "Next page failed." });
-    expect(latestEvent(failed, none, "list", order)).toEqual({ key: null, text: null });
+    // the copy's line goes away: the persistent failure was already said, so the region goes quiet and says nothing twice
+    const quiet = latestEvent(copied, failed, "copied", order);
+    expect(quiet).toEqual({ key: "copied", text: null });
+    expect(latestEvent(failed, failed, quiet.key, order)).toEqual({ key: "copied", text: null });
+    // a genuinely new failure after that is still said
+    expect(latestEvent(failed, { ...failed, note: "Couldn't copy." }, quiet.key, order)).toEqual({ key: "note", text: "Couldn't copy." });
+    expect(latestEvent(failed, none, "list", order)).toEqual({ key: "list", text: null });
   });
 });
