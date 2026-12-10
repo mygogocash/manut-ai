@@ -318,7 +318,7 @@ function newerRun(kept: TeamRun | null | "unknown" | undefined, run: TeamRun): b
   return kept !== undefined && kept !== null && kept !== "unknown" && kept.instant > run.instant;
 }
 
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.run", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.propose", "routine.run", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */

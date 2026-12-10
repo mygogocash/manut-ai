@@ -78,6 +78,9 @@ describe("the free allowance in Settings", () => {
     expect(features()).toEqual([]);
     // The whole is still shown: only its breakdown could not be read.
     expect(row()?.textContent).toContain(t("bai.h.use", { spent: satangText(1250), allowance: satangText(5000) }));
+    // The one existing live region says both, once: the whole usage and that the breakdown could not be read.
+    expect(el.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(el.querySelector('[data-testid="bai-hosted-live"]')?.textContent).toBe(`${t("bai.h.use", { spent: satangText(1250), allowance: satangText(5000) })} ${t("bai.f.unread")}`);
   });
 
   it("shows no breakdown while the allowance is off or its read failed", async () => {

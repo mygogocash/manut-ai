@@ -11,7 +11,7 @@
 // - One request per Enter. `request` is the page's id for that Enter, made before the call; the API's meter refuses a second
 //   delivery of it (409 `already_sent`), so the session layer's second post after a 401 spends the allowance once. Nothing
 //   here posts again.
-// - A lost answer, an answer past `PROPOSE_WAIT_MS` and a second delivery are each "we could not confirm" (`unconfirmed`):
+// - A lost answer, a transport that reports the link gone (the shell ends a timeout or a dropped connection as "offline", after the POST may have been counted), an answer past `PROPOSE_WAIT_MS` and a second delivery are each "we could not confirm" (`unconfirmed`):
 //   the call may have been made and counted. No card is made up and nothing is asked again by itself.
 // - Each state of the allowance says itself: off (`allowance_off`), spent (`allowance_used`), unreachable
 //   (`allowance_unreachable`), no consent to cloud work (`consent_required`). `needs_model` is left only for an API that has
@@ -109,7 +109,9 @@ export async function proposeThroughAllowance(link: OwnerLink, shop: string, wor
     case "signed_out":
       throw new OpError("signed_out", t("rt.signedOut"));
     case "offline":
-      throw new OpError("offline", t("rt.offline"));
+      // The shell says offline for a timeout or a dropped connection too, after the API may have taken and charged the POST, so
+      // this is a lost answer and not a refusal. (The host refuses the op outright, with nothing sent, while only the kept read shows.)
+      throw unconfirmed();
     case "unavailable":
       // A 5xx with a code is the API's own answer that nothing was made (`hosted_unavailable`, `not_configured`, a provider's
       // failure); with none, the answer was lost and the call may have been made.
