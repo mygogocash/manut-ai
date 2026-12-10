@@ -122,6 +122,14 @@ describe("keyBlockBegin and keyBlockEnd (where a private key block's markers are
     expect(keyBlockBegin(`${begin} MIIEvQ -----END RSA PRIVATE KEY-----`)).toBeNull();
     expect(keyBlockBegin("-----BEGIN PUBLIC KEY-----")).toBeNull();
     expect(keyBlockBegin("a private key begins with BEGIN")).toBeNull();
+    // A line may hold a whole block, its line ends escaped as in a JSON value, and then begin another, whose body follows on
+    // the next lines: the line opens that one, as the shell's `key_block_begin` reads it.
+    const whole = `${begin}\\nMIIEvQ\\n-----END RSA PRIVATE KEY-----`;
+    const at = whole.length + 1;
+    expect(keyBlockBegin(`${whole} ${begin}\n`)).toEqual({ from: at, to: at + begin.length });
+    expect(keyBlockBegin(`-----END RSA PRIVATE KEY----- ${begin}`)).toEqual({ from: 30, to: 30 + begin.length });
+    expect(keyBlockBegin(`${whole} ${whole}`)).toBeNull();
+    expect(keyBlockBegin(`${begin} ${begin} -----END RSA PRIVATE KEY-----`)).toBeNull();
   });
 
   it("finds the first END marker in a text", () => {

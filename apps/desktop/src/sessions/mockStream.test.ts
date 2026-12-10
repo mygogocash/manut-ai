@@ -102,6 +102,12 @@ describe("the stand-in core's running-turn masker", () => {
     expect(text(pushStream(pushStream(s, `${BODY.slice(20)}\n`), end))).toBe(maskSecrets(`The key:\n${begin}${BODY}\n${BODY}\n${end}`));
   });
 
+  it("holds a block a line begins after a whole block on it: the second block's encrypted body is masked as it streams", () => {
+    const whole = "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0B\\n-----END PRIVATE KEY-----";
+    const begin = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n";
+    expect(text(push(`{"key": "${whole}"} ${begin}${BODY}\n`))).not.toMatch(/AES-128-CBC,0123|C7VJTUt9Us8cKj|MIIEvQ/);
+  });
+
   it("keeps the settled words bounded, the newest from a whole line, and says older ones went", () => {
     const line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.\n";
     let s = push();

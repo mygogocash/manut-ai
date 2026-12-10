@@ -30,6 +30,9 @@ const BLOCK_BREAK = new RegExp(spec.blockBreak);
 const blockBreak = (body: string): string => BLOCK_BREAK.exec(body)?.[0] ?? "\n";
 const BLOCK_BEGIN = new RegExp(spec.blockBegin);
 const BLOCK_END = new RegExp(spec.blockEnd);
+/** The same markers read from a place on (`lastIndex`, set before each use) and found all along a line, for `keyBlockBegin`. */
+const BLOCK_BEGIN_FROM = new RegExp(spec.blockBegin, "g");
+const BLOCK_END_ALL = new RegExp(spec.blockEnd, "g");
 
 /** A word of a command as the shell splits it, and where it is in the command (`from` up to `to`). */
 interface Word {
@@ -245,14 +248,19 @@ export interface MarkerAt {
   to: number;
 }
 
-/** Where in `line` the BEGIN marker of the private key block it opens is (secrets.json `blockBegin`), when no END marker
- *  (`blockEnd`) follows it on the line, so the lines after it are its body. The twin of the shell's `mask::key_block_begin`:
- *  a running turn's words find their key blocks by it, in the shell and in the desktop's stand-in core (crpm9a). */
+/** Where in `line` the BEGIN marker of the private key block it opens is (secrets.json `blockBegin`): the first one after the
+ *  line's last END marker (`blockEnd`), so the lines after it are its body. A line may hold whole blocks, their line ends
+ *  escaped as in a JSON value, and then begin another, whose body follows on the next lines; reading only its first BEGIN
+ *  marker, which the END after it refused, left that block's body to show as it streamed. The twin of the shell's
+ *  `mask::key_block_begin`: a running turn's words find their key blocks by it, in the shell and in the desktop's stand-in
+ *  core (crpm9a). */
 export function keyBlockBegin(line: string): MarkerAt | null {
-  const m = BLOCK_BEGIN.exec(line);
-  if (!m) return null;
-  const to = m.index + m[0].length;
-  return BLOCK_END.test(line.slice(to)) ? null : { from: m.index, to };
+  let from = 0;
+  for (const end of line.matchAll(BLOCK_END_ALL)) from = (end.index ?? 0) + end[0].length;
+  // read from there with the whole line around it, as the shell's `find_at` does, so a pattern that looks behind still sees it
+  BLOCK_BEGIN_FROM.lastIndex = from;
+  const m = BLOCK_BEGIN_FROM.exec(line);
+  return m ? { from: m.index, to: m.index + m[0].length } : null;
 }
 
 /** Where in `text` the first END marker of a private key block is (secrets.json `blockEnd`): the twin of `mask::key_block_end`. */

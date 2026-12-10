@@ -701,6 +701,23 @@ mod tests {
         assert_eq!(s.read().expect("words").text, crate::mask::mask_secrets(&all));
     }
 
+    /// A line that holds a whole key block, its line ends escaped as in a JSON value, and then begins another opens the second: its
+    /// encrypted body is masked a line at a time as it streams, and it is a block no settle falls in. Only the line's first BEGIN
+    /// marker was read before, and the END after it refused the line, so the second block's headers and body showed.
+    #[test]
+    fn a_block_begun_after_a_whole_block_on_its_line_is_held() {
+        let whole = "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0B\\n-----END PRIVATE KEY-----";
+        let begin = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n";
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n";
+        let said = format!("{{\"key\": \"{whole}\"}} {begin}{body}");
+        let mut s = started("ct-0000000000000001-22");
+        delta(&mut s, &said);
+        let read = s.read().expect("words").text;
+        assert!(!read.contains("AES-128-CBC,0123") && !read.contains("C7VJTUt9Us8cKj") && !read.contains("MIIEvQ"), "{read:?}");
+        let blocks = key_blocks(&said);
+        assert_eq!(blocks.iter().map(|b| &said[b.marker.clone()]).collect::<Vec<_>>(), ["-----BEGIN RSA PRIVATE KEY-----"]);
+    }
+
     /// CodeRabbit on #1092: a `.netrc` login on a private key block's BEGIN line and its password on the next line, which ends the
     /// block's body. Masking the body first took the login from the masker, and the password showed. Joined, the password is masked
     /// as the journal masks it, and the BEGIN line's rest as a body is; so is a key's first part on that line before its rest on the
