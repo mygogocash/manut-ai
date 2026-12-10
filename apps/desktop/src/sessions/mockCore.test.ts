@@ -513,6 +513,26 @@ describe("an ask decided (item 221d)", () => {
   });
 });
 
+describe("the page's words for an ask (item 221i)", () => {
+  it("are kept once for the open ask of that generation, masked, and never for a settled or another ask", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const asked = a.record(id, { event: "approval.request", request_id: "r1" });
+    const key = "ghp_notreallyatokenbutlongenough0123456789";
+    const gen = asked.ask_gen as number;
+    expect(a.says("s1", "r1", gen + 1, ["x"])).toBe("gone");
+    expect(a.says("s1", "r1", gen, ["", " "])).toBe("empty");
+    expect(a.says("s1", "r1", gen, [`Runs it with ${key}`])).toBe("kept");
+    expect(a.says("s1", "r1", gen, ["again"])).toBe("already");
+    const kept = a.journalRead("s1").entries.map((e) => e.event).filter((e) => e.event === "ask.says");
+    expect(kept).toHaveLength(1);
+    expect(JSON.stringify(kept)).not.toContain(key);
+    a.decided(id, "r1", "deny");
+    expect(a.says("s1", "r1", gen, ["late"])).toBe("gone");
+  });
+});
+
 // Item 221j: the running turn's words, kept beside the journal as `agent_chat/stream.rs` keeps them, for a lane's window while main is away.
 describe("the running turn's words", () => {
   it("are kept masked for a numbered turn, start again at each message, tool call or question, and go at its end, the exit, the close and a restart", () => {

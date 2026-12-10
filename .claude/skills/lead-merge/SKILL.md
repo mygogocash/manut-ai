@@ -285,8 +285,11 @@ entries on one run:
    `--dry-run` first if unsure; it reads the board once and edits only what differs, since every session shares the
    owner's hourly GraphQL limit, and `github_backlog_test.py` beside it tests that). The issues follow the plan the
    script reads, so run it from a checkout of `origin/alpha`'s newest commit that holds the marks: `git -C
-   /tmp/lead-cc/alpha-sync fetch origin alpha && git -C /tmp/lead-cc/alpha-sync checkout --detach origin/alpha` (made
-   once with `git worktree add --detach /tmp/lead-cc/alpha-sync origin/alpha`), then that checkout's copy of the
+   /tmp/lead-cc/alpha-sync fetch origin +refs/heads/alpha:refs/remotes/origin/alpha && git -C /tmp/lead-cc/alpha-sync
+   checkout --detach origin/alpha` (made once with `git -C "$HOME/Developer/manut-ai" fetch origin
+   +refs/heads/alpha:refs/remotes/origin/alpha && git -C "$HOME/Developer/manut-ai" worktree add --detach
+   /tmp/lead-cc/alpha-sync origin/alpha`; the refspec names the tracking ref, since a clone whose fetch line names only `main` would otherwise
+   move `FETCH_HEAD` and leave `origin/alpha` old), then that checkout's copy of the
    script. A live run refuses any other checkout, and an argument it does not know stops it (10 Dec 2026: a run from
    the main checkout, behind alpha, reopened two finished items' issues); a sync before the marks reach alpha leaves the
    merged item's issue open, and nothing runs it again. The gh token has no `read:project` scope yet, so `--project 20`
@@ -395,8 +398,11 @@ request's rules (`open-pr.sh`, the check in `finish-item.sh`, `delete-merged.sh`
 
 ## Moving to another Mac, and the lead's own scripts (4 Dec 2026)
 
-`docs/moving-to-another-mac.md` is the move of 4 Dec, from the Mac Studio to the MacBook Pro, and `new-mac.sh` sets a Mac
-up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper accounts' folders).
+`docs/moving-to-another-mac.md` is the move of 4 Dec, from the Mac Studio to the MacBook Pro, and the move back of 10 Dec,
+and `new-mac.sh` sets a Mac up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper
+accounts' folders). On a Mac that already holds an old clone it falls short: that document's last section says what was
+done by hand on 10 Dec (a lead folder whose git link was gone, `alpha` held by the clone's own checkout, item worktrees
+that `finish-item.sh` would refuse by their names).
 The scripts the lead kept in `/tmp/lead-cc` until then are here now: `claude-resume.sh`, `merge-disjoint.sh`,
 `merge-queue.sh`, `day-scheduler.py` and `watch-helpers.sh`; that document says what each does.
 The other lead session's queue of 3 Dec is here too: `pipeline-q.sh` (the merge queue, looking ahead since item 299c:

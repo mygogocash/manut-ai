@@ -154,6 +154,19 @@ describe("the merge train (item mtrain)", () => {
     assert.ok(!existsSync(join(l.home, "q", "merge-msgs", "42.txt")), "a train's own message is not kept");
   });
 
+  it("with CR_GATE=off, writes merge messages that say CodeRabbit's review was not waited for (CodeRabbit on #1063)", () => {
+    const l = lane("gate-off");
+    [1, 2].map((k) => l.item(k));
+    l.queue(1, 2);
+    const r = l.run({ CR_GATE: "off" });
+    assert.equal(r.status, 0, r.log + r.err);
+    for (const ref of ["alpha~1", "alpha"]) {
+      const m = l.message(ref);
+      assert.match(m, /merge train[\s\S]*CodeRabbit's review not waited for \(CR_GATE=off\), its findings fixed in\nfollow-up pull requests\./);
+      assert.doesNotMatch(m, /answered/);
+    }
+  });
+
   it("tries the dispatch again while GitHub has not yet seen the train branch, then runs the train", () => {
     const l = lane("refused");
     [1, 2, 3].map((k) => l.item(k));
