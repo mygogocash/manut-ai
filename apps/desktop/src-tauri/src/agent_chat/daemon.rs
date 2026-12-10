@@ -556,6 +556,15 @@ impl State {
                     || !pending.contains(&s(&event, "request_id"))
                     || last_ask.get(&s(&event, "request_id")) != Some(&index))
             {
+                // A question left out brings no card back, but live the running turn's words started again at it, so it still goes to
+                // the chat's journal gate for its stream to count, marked for that alone (item 221k, `adopt::STREAM_ONLY`). An approval
+                // starts no words again, and a lane without its whole history streams nothing.
+                if !missing && kind == "clarify.request" {
+                    event["replay"] = Value::Bool(true);
+                    event["daemon_event"] = json!(format!("{}:{}", self.id, index + 1));
+                    event[super::adopt::STREAM_ONLY] = Value::Bool(true);
+                    emitted.push(event);
+                }
                 continue;
             }
             if missing && kind != "session.info" {

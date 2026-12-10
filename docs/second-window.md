@@ -256,6 +256,8 @@ a restart of the app) and keeps its rows only main holds past the meeting point,
 core does: the journal may hold the lane's earlier turns from a build before that item, unnumbered, which main names by the core's id once
 a replay brings them, so those are left out. The journal keeps a lane's replay only past the newest ordinal it holds of the lane, so what
 the lane did while no page held it (a reconnect's outage, a reload, the app closed) is kept once (`docs/decisions/221k-window-helper-turns.md`).
+A question the replay leaves out as a card (one the person answered) still counts for the streamed words where it was, so after a reload
+they follow it as they did live and the words its note took are not drawn again before it.
 A terminal-helper lane's turn has no `turn` number, so the window's Stop of it still says there is nothing to stop. The
 words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
 window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)

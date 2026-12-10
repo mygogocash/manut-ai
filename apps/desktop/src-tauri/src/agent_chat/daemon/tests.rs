@@ -795,8 +795,13 @@ fn norm(event: &Event) -> Event {
     }
     e
 }
+/// A card the page is shown: an ask, but not a question a replay left out for the chat's stream alone (item 221k).
 fn is_ask(e: &Event) -> bool {
-    matches!(s(e, "event").as_str(), "approval.request" | "clarify.request")
+    matches!(s(e, "event").as_str(), "approval.request" | "clarify.request") && !for_the_stream(e)
+}
+/// A question a replay left out, marked for the chat's journal gate's stream alone (item 221k, `adopt::STREAM_ONLY`).
+fn for_the_stream(e: &Event) -> bool {
+    e.get(crate::agent_chat::adopt::STREAM_ONLY) == Some(&json!(true))
 }
 fn sorted(mut v: Vec<String>) -> Vec<String> {
     v.sort();
@@ -815,10 +820,20 @@ fn prove(seed: &Seed, acts: Vec<Act>) -> (State, State, Vec<Event>) {
     assert!(!replayed.history_missing);
     assert_eq!(kept(&events)["history_missing"], false);
     assert!(events.iter().any(|e| s(e, "event") == "session.live"));
-    let rebuilt: Vec<Event> = events.iter().filter(|e| !is_ask(e) && !matches!(s(e, "event").as_str(), "session.kept" | "session.live")).map(norm).collect();
+    let rebuilt: Vec<Event> =
+        events.iter().filter(|e| !is_ask(e) && !for_the_stream(e) && !matches!(s(e, "event").as_str(), "session.kept" | "session.live")).map(norm).collect();
     let shown: Vec<Event> = live_events.iter().filter(|e| !is_ask(e)).map(norm).collect();
     assert_eq!(rebuilt, shown, "the replay's events are not the live ones");
     let open = sorted(live.adapter.pending_requests());
+    // A question the replay leaves out goes on for the chat's stream alone (item 221k): one the live lane asked, as it asked it and at
+    // its ordinal, that is no longer open.
+    for q in events.iter().filter(|e| for_the_stream(e)) {
+        assert_eq!((s(q, "event").as_str(), &q["replay"]), ("clarify.request", &json!(true)));
+        assert!(!open.contains(&s(q, "request_id")), "an open question is a card");
+        let mut bare = norm(q);
+        bare.as_object_mut().unwrap().remove(crate::agent_chat::adopt::STREAM_ONLY);
+        assert!(live_events.iter().any(|e| norm(e) == bare), "the question is not one the live lane asked");
+    }
     assert_eq!(sorted(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect()), open, "one card for each open request");
     assert_eq!(sorted(replayed.adapter.pending_requests()), open);
     for card in events.iter().filter(|e| is_ask(e)) {
@@ -1739,6 +1754,31 @@ fn item_221k_an_exit_in_the_middle_of_a_turn_ends_that_turns_row() {
     receive(&Arc::new(Mutex::new(state)), &collect(seen.clone()), &ended_client(), LANE_ID, LaneOut::Exit(Some(1)));
     assert_eq!(turn_ids(&events(&seen)), [("turn.end".to_string(), row(1))]);
     assert!(seen.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(..))));
+}
+
+/// Item 221k (CodeRabbit on #1073): a question the person answered in the turn comes back in the replay as no card, yet still goes on,
+/// marked for the chat's stream alone, at the ordinal the live lane gave it, so a reloaded page's stream counts it as the live one did.
+/// Claude Code's own recording of a question (`claude-5-question.jsonl`), asked, answered and the turn ended.
+#[test]
+fn item_221k_a_question_answered_in_the_turn_is_replayed_for_the_stream_alone() {
+    let claude = seed("claude");
+    let lines = crate::agent_chat::tests::real("claude-5-question.jsonl");
+    let at = lines.iter().position(|l| l.contains("\"can_use_tool\"")).unwrap();
+    let asked = || {
+        let mut acts = vec![Act::Do(Input::send("ask"))];
+        acts.extend(lines[..=at].iter().cloned().map(Act::Line));
+        acts
+    };
+    let (_, _, _, so_far) = record(&claude, asked());
+    let question = so_far.iter().find(|e| s(e, "event") == "clarify.request").expect("the question").clone();
+    let mut acts = asked();
+    acts.push(Act::Do(Input::Clarify { request_id: s(&question, "request_id"), answer: json!("hi") }));
+    acts.extend(lines[at + 1..].iter().cloned().map(Act::Line));
+    let (_, _, events) = prove(&claude, acts);
+    let left: Vec<&Event> = events.iter().filter(|e| for_the_stream(e)).collect();
+    assert_eq!(left.len(), 1, "{events:?}");
+    assert_eq!((s(left[0], "request_id"), s(left[0], "daemon_event")), (s(&question, "request_id"), s(&question, "daemon_event")));
+    assert!(!events.iter().any(is_ask), "no card comes back of an answered question");
 }
 
 /// Claude Code's start as a stand-in, then a turn that streams words, more words once `go` is there (the test makes it while the

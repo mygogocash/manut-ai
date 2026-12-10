@@ -87,6 +87,13 @@ struct GateState {
     lane: Option<LaneMark>,
 }
 
+/// The mark a kept lane's replay puts on a question it leaves out (item 221k, `State::replay` in `agent_chat/daemon.rs`): one the
+/// agent no longer waits on (answered, or asked again since), so no card of it comes back. Live, the running turn's words started
+/// again at it, and its note took the words before it, so the stream must still count it, or a reloaded page's stream would hold
+/// those words again and a window would draw them before the question as well as in it. Such an event goes to the chat's journal
+/// gate alone ([`JournalGate::count`]), never to the journal or a page.
+pub(crate) const STREAM_ONLY: &str = "stream_only";
+
 /// The newest ordinal a chat's journal gate heard of the lane the terminal helper keeps for it (item 221k): the lane process
 /// (`daemon_event` up to its last colon) and the ordinal, which only grows, live and in every replay of the lane.
 struct LaneMark {
@@ -152,6 +159,15 @@ impl JournalGate {
             g.held_back.push(event);
         } else if let Some((j, session)) = &g.to {
             j.append(session, event);
+        }
+    }
+
+    /// A question a kept lane's replay left out ([`STREAM_ONLY`]): the stream counts it where it was, as it counted it live, and it is
+    /// heard once, as [`GateState::admit`] says. It is never journalled: the journal holds it from the run that lived it.
+    fn count(&self, event: &Value) {
+        let mut g = self.lock();
+        if g.to.is_some() && g.admit(event) {
+            g.stream.observe(event);
         }
     }
 
@@ -522,6 +538,11 @@ impl Held {
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
+                // A question the replay left out is for the gate's stream alone (item 221k): nothing else, the page included, hears it.
+                if e.get(STREAM_ONLY) == Some(&Value::Bool(true)) {
+                    self.gate.count(&e);
+                    return;
+                }
                 // A daemon replay of a kept chat's history (marked `replay`) is mostly what the journal already holds from the run that
                 // lived it, and journalling that again would store each event twice and fold doubles into the restored timeline. The
                 // gate admits only what it, and the journal, have not heard of the lane by its ordinals (item 221k).
@@ -1707,6 +1728,49 @@ mod tests {
         sink(kept_event(KEPT, script.len() + 1, false, &("delta", json!({"text": "lo"}))));
         assert_eq!(again.journal_gate().streamed().map(|r| r.text), Some("Hello".into()));
         assert_eq!(kept_steps(&j, "s42"), [step("turn.start", KEPT, 1), step("message", KEPT, 2), step("turn.end", KEPT, 3), step("turn.start", KEPT, 4)]);
+    }
+
+    /// Item 221k (CodeRabbit on #1073): a question answered in the running turn, which a reloaded page's replay leaves out as a card
+    /// (`State::replay` marks it [`STREAM_ONLY`]), still counts for the new gate's stream where it was, as it counted live, so the stream
+    /// holds only the words after it and a window draws the ones before it once, in the question. No page hears it, the journal keeps
+    /// nothing more, and a reconnect's replay of it into the same gate counts nothing twice.
+    #[test]
+    fn a_question_the_replay_left_out_counts_for_the_stream_alone() {
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let one = crate::session_core::turns::lane_row_id(KEPT, 1);
+        let lived = [
+            ("turn.start", json!({"turn_id": one})),
+            ("delta", json!({"text": "Let me ask. "})),
+            ("clarify.request", json!({"request_id": "q1", "question": "Which greeting?"})),
+            ("delta", json!({"text": "Going with hi."})),
+        ];
+        let (before, mut sink) = kept_page("s45", &j);
+        for (i, e) in lived.iter().enumerate() {
+            sink(kept_event(KEPT, i + 1, false, e));
+        }
+        let live = before.journal_gate().streamed().expect("the words");
+        assert_eq!((live.after, live.text.as_str()), (1, "Going with hi."));
+        // the page reloads after the person answered: the replay leaves the question out as a card, marked for the stream alone
+        let mut replayed = lived.clone();
+        replayed[2].1[STREAM_ONLY] = json!(true);
+        let shown = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let again = Page::new("claude", Some("s45")).with_journal(Some(j.clone()));
+        let heard = shown.clone();
+        let mut sink = again.recorder(move |o| {
+            if let ChatOut::Event(e) = o {
+                heard.lock().unwrap().push(e);
+            }
+        });
+        again.pass_through();
+        replay_into(&mut sink, KEPT, &replayed);
+        let read = again.journal_gate().streamed().expect("the running turn's words");
+        assert_eq!((read.turn_id.as_str(), read.after, read.text.as_str()), (one.as_str(), live.after, live.text.as_str()));
+        assert!(!shown.lock().unwrap().iter().any(|e| s(e, "event") == "clarify.request"), "no card comes back of an answered question");
+        assert_eq!(kept_steps(&j, "s45"), [step("turn.start", KEPT, 1), step("clarify.request", KEPT, 3)]);
+        // a reconnect replays it all into the same gate again: the question counts nothing twice
+        replay_into(&mut sink, KEPT, &replayed);
+        assert_eq!(again.journal_gate().streamed().map(|r| (r.after, r.text)), Some((live.after, live.text.clone())));
     }
 
     /// Item 221k: two kept lanes at once, each with its own gate and session, and the same ordinals: one's replay, interleaved with the
