@@ -285,7 +285,10 @@ impl Answer {
         self.head.extend_from_slice(chunk);
         loop {
             let Some(at) = self.head.windows(4).position(|w| w == b"\r\n\r\n") else {
-                return (self.head.len() > MAX_HEAD).then_some(End::Failed);
+                // A head of exactly MAX_HEAD bytes may still be waiting for the last bytes of its terminator (up to three
+                // of the four), so only content past that allowance is too long. The `at > MAX_HEAD` check below
+                // refuses a head whose content is over the limit once the terminator arrives.
+                return (self.head.len() > MAX_HEAD + 3).then_some(End::Failed);
             };
             if at > MAX_HEAD {
                 return Some(End::Failed);
@@ -499,10 +502,34 @@ mod tests {
         assert!(checked(&url, "tok\nX-Other: 1", BODY).is_err());
         assert!(checked(&url, TOKEN, "{\"a\":\"\u{1}\"}").is_err());
         assert!(checked(&url, TOKEN, &"x".repeat(256 * 1024 + 1)).is_err());
-        // Refused with the plain word and no process: a program that does not exist would fail differently if it ran.
+        // Refused with the plain word and no process. The stand-in program leaves a marker file when it runs, so a refusal
+        // that came after a launch would show; a missing program fails the same way before or after the check.
+        let dir = std::env::temp_dir().join(format!("manut-api-stream-spawn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = dir.join("ran");
+        let program = dir.join("fake-curl");
+        std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let streams = Chats::new();
-        let refused = start_with(&streams, Path::new("/nonexistent/curl"), LIMITS, "https://api.manut.ai/v1/schedules", TOKEN, BODY, |_| {});
+        let refused = start_with(&streams, &program, LIMITS, "https://api.manut.ai/v1/schedules", TOKEN, BODY, |_| {});
         assert_eq!(refused, Err("failed".into()));
+        assert!(!marker.exists(), "the program ran for a refused request");
+        // The control: the same stand-in, given a request that passes the check, does run, so the marker can show a launch.
+        let (done, ended) = mpsc::channel();
+        let ok_url = format!("https://api.manut.ai{STREAM_PATH}");
+        let started = start_with(&streams, &program, LIMITS, &ok_url, TOKEN, BODY, move |e| {
+            if matches!(e, Event::End(_)) {
+                let _ = done.send(());
+            }
+        });
+        assert!(started.is_ok());
+        ended.recv_timeout(Duration::from_secs(20)).expect("an end");
+        assert!(marker.exists(), "the stand-in never ran, so the marker proves nothing");
+        let _ = std::fs::remove_dir_all(&dir);
         // Nothing was held, so there is nothing to let go of.
         assert!(!streams.release(1));
     }
@@ -695,6 +722,19 @@ mod tests {
         let mut answer = Answer::new(LIMITS);
         assert_eq!(answer.push(format!("{at}\r\n\r\n").as_bytes(), &mut |_| {}), None);
         assert!(answer.status_seen());
+        // The terminator split across reads, at every point, still reads a head that is exactly at the limit.
+        for cut in 1..4 {
+            let whole = format!("{at}\r\n\r\n");
+            let (first, second) = whole.as_bytes().split_at(MAX_HEAD + cut);
+            let mut answer = Answer::new(LIMITS);
+            assert_eq!(answer.push(first, &mut |_| {}), None, "cut {cut}");
+            assert!(!answer.status_seen(), "cut {cut}");
+            assert_eq!(answer.push(second, &mut |_| {}), None, "cut {cut}");
+            assert!(answer.status_seen(), "cut {cut}");
+        }
+        // One byte of content past the limit fails even with a terminator prefix, and without any terminator.
+        let mut answer = Answer::new(LIMITS);
+        assert_eq!(answer.push(format!("{at}a\r\n\r").as_bytes(), &mut |_| {}), Some(End::Failed));
         let mut answer = Answer::new(LIMITS);
         assert_eq!(answer.push(format!("{at}a\r\n\r\n").as_bytes(), &mut |_| {}), Some(End::Failed));
         let mut answer = Answer::new(LIMITS);

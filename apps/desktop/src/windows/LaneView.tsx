@@ -194,6 +194,10 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
         if (kept.source !== source) {
           changed = true;
           next[k] = { source, version: row.presentationVersion, words: kept.words };
+        } else if (kept.version !== row.presentationVersion) {
+          // The same source published a new version: the ask was replaced, and the old words (already hidden by `wordsOf`) must not
+          // come back as the replacement's draft when it later moves to the other source (CodeRabbit on #1016).
+          changed = true;
         } else next[k] = kept;
       }
       return changed ? next : now;

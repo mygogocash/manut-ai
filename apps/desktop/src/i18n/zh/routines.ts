@@ -107,7 +107,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.run.alreadyPressed": "这次运行请求已被使用，但我们无法确认结果。这里显示的最近一次运行可能来自之后的请求。再次运行前请先查看。",
   "routines.run.expired": "这次运行请求已过期，无法启动定时任务。之前的请求可能已经启动了它，这里显示的最近一次运行也可能来自之后的请求。再次运行前请先查看。",
   "routines.run.clock": "此设备的时钟快了，定时任务未能启动。请设置好日期和时间后再按一次。",
-  "routines.run.tooMany": "此定时任务在过去一小时内启动次数过多。请稍后再试。",
+  "routines.run.tooMany": "此定时任务在过去一小时内启动次数过多，这次没有启动。请稍后再试。",
   "routines.run.refused": "未开始：{why}。",
   "routines.run.practice": "已在练习中运行：一份供你阅读的草稿。",
   "routines.run.ask": "来自定时任务：{title}",
