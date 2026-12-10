@@ -10,6 +10,7 @@ import { createWakeWatch, WAKE_TICK_MS } from "./wake";
 import { inTauri } from "./tauri";
 import { isMacPlatform } from "./platform";
 import { machineEnabled, machineSetting } from "../remote/machine";
+import { showNote, showWoke } from "./notify";
 
 const CLOSE_KEY = "manut.window.close";
 const AWAKE_KEY = "manut.awake";
@@ -182,7 +183,7 @@ export async function startPower(): Promise<void> {
     working: () => jobsWorking(readTerms(), getStore().getState().bots.filter((b) => b.running).length, Date.now(), workMs),
     onWake: ({ count, wokeAt }) => {
       if (count < 1 || !notifyEnabled()) return;
-      void import("./notify").then((n) => n.showWoke(count, wokeAt, () => getStore().actions.openPage("history")));
+      void showWoke(count, wokeAt, () => getStore().actions.openPage("history"));
     },
   });
   setInterval(() => wake.tick(Date.now()), timing.wake ?? WAKE_TICK_MS);
@@ -199,7 +200,6 @@ export async function startPower(): Promise<void> {
  *  quiet hours or a missing permission hold a notification back, and then the next close says it instead of losing it. */
 export async function onWindowHidden(): Promise<void> {
   if (read(HIDDEN_NOTED_KEY)) return;
-  const { showNote } = await import("./notify");
   const shown = await showNote({ title: t("tray.stillTitle"), body: t(isMacPlatform() ? "tray.stillBodyMac" : "tray.stillBody"), bot: "", tag: "manut:hidden" });
   if (shown) write(HIDDEN_NOTED_KEY, "1");
 }
