@@ -99,8 +99,8 @@ list names only.
 
 - Every string goes through `apps/desktop/src/i18n/` in all four dictionaries (`en`, `ja`, `ko`, `zh`), in the area
   file named after the key's prefix (`i18n/en/lane.ts` for `lane.*`; a new feature adds its own area file in all four,
-  as `src/i18n/README.md` says). There is no dictionary snapshot to write again: one was planned with item 128 and never
-  landed (11 Dec 2026), and `src/i18n/i18n.test.ts` checks that every key is in all four, none empty, and `areas.test.ts`
+  as `src/i18n/README.md` says). There is no dictionary snapshot to write again: item 128 kept one while it split the
+  dictionaries and dropped it on 26 Nov 2026 (cc26d09bc), and `src/i18n/i18n.test.ts` checks that every key is in all four, none empty, and `areas.test.ts`
   that each sits in its area's file. No Thai yet. A
   word the app keeps in English everywhere stays so (`src/i18n/i18n.test.ts`); a new Settings page whose name stays
   English joins the names `e2e/i18n-zh.spec.ts` keeps.
