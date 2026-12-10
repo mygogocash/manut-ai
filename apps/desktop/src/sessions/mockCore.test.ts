@@ -508,3 +508,23 @@ describe("an ask decided (item 221d)", () => {
     expect(lines).toEqual([{ event: "ask.decided", request_id: "r1", ask_gen: asked.ask_gen, option: "deny" }]);
   });
 });
+
+describe("the page's words for an ask (item 221i)", () => {
+  it("are kept once for the open ask of that generation, masked, and never for a settled or another ask", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    const asked = a.record(id, { event: "approval.request", request_id: "r1" });
+    const key = "ghp_notreallyatokenbutlongenough0123456789";
+    const gen = asked.ask_gen as number;
+    expect(a.says("s1", "r1", gen + 1, ["x"])).toBe("gone");
+    expect(a.says("s1", "r1", gen, ["", " "])).toBe("empty");
+    expect(a.says("s1", "r1", gen, [`Runs it with ${key}`])).toBe("kept");
+    expect(a.says("s1", "r1", gen, ["again"])).toBe("already");
+    const kept = a.journalRead("s1").entries.map((e) => e.event).filter((e) => e.event === "ask.says");
+    expect(kept).toHaveLength(1);
+    expect(JSON.stringify(kept)).not.toContain(key);
+    a.decided(id, "r1", "deny");
+    expect(a.says("s1", "r1", gen, ["late"])).toBe("gone");
+  });
+});

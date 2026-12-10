@@ -21,7 +21,7 @@ import { answersSummary, asClarifyAnswers, isCoreRow } from "../state/helpers";
 import { foldJournalItems } from "../sessions/journalFold";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
-import { approvalWords, askRow, clarifyWords, questionRow, type AskStamper } from "./askRows";
+import { approvalWords, askRow, clarifyWords, plainCard, questionRow, type AskStamper } from "./askRows";
 import { clip, wellFormed, wordRow } from "./laneWords";
 import { byteLength, LIMITS, type ViewItem } from "./protocol";
 import { OWN_WORDS, questionAnswer } from "./questionParts";
@@ -240,10 +240,44 @@ const STAMP: AskStamper = {
   questions: true,
   // the journal masks as prose, so a command or a choice it changed is not offered as a button (askRows.ts)
   journalMasked: true,
-  // No `card`: the plain card's buttons and no line of Kit's under a command. Kit's reading is main's (the session's folder, its keys and
-  // the project's settings, through `code/kitAsks.ts`), the core's journal carries none of it, and the window's own checks keep the command
-  // reader out of its bundle (`secondary.test.ts`), so the window draws what main's card draws for an ask Kit's words do not cover (item 221h).
+  // No `card` here: the plain card's buttons, and no line of Kit's under a command. Kit's reading is main's (the session's folder, its keys
+  // and the project's settings, through `code/kitAsks.ts`), and the window's own checks keep the command reader out of its bundle
+  // (`secondary.test.ts`). Main's page gives the core the line it draws (item 221i, `ask.says`), which `stampWith` draws under the
+  // command; an ask that has none is drawn plain, as main draws an ask Kit's words do not cover.
 };
+
+/** Kit's words for the asks the core kept them for, by `coreKey` (item 221i): at most `SAYS_LINES` lines of text, each cut to `SAYS_UNITS`
+ *  UTF-16 units, the core's own limits again, since a line of the journal is only as trusted as its shape. */
+export type Says = ReadonlyMap<string, readonly string[]>;
+export const SAYS_LINES = 4;
+export const SAYS_UNITS = 600;
+
+/** The stamper with Kit's words drawn for the asks that have them. Buttons stay the plain card's, and no rule is offered: this is words on a
+ *  card, never a new way to answer. */
+function stampWith(says: Says): AskStamper {
+  if (says.size === 0) return STAMP;
+  return {
+    ...STAMP,
+    card: (item) => {
+      // main's card reads Kit only for an open ask (`kitCardNow`), so a settled one keeps no line
+      const open = !(item.resolved || item.expired || item.outdated);
+      const lines = open && typeof item.ask_gen === "number" ? says.get(coreKey(item.request_id, item.ask_gen)) : undefined;
+      return lines ? { ...plainCard(item), says: lines } : plainCard(item);
+    },
+  };
+}
+
+/** What the core's `ask.says` lines give, for the run's asks: the lines of strings, bounded, the last line for an ask winning. */
+export function saysFrom(entries: readonly Entry[]): Map<string, readonly string[]> {
+  const out = new Map<string, readonly string[]>();
+  for (const e of entries) {
+    const ev = e.event as { event?: unknown; request_id?: unknown; ask_gen?: unknown; says?: unknown } | null;
+    if (ev?.event !== "ask.says" || typeof ev.request_id !== "string" || typeof ev.ask_gen !== "number" || !Array.isArray(ev.says)) continue;
+    const lines = ev.says.filter((l): l is string => typeof l === "string" && l.trim() !== "").slice(0, SAYS_LINES).map((l) => (l.length > SAYS_UNITS ? l.slice(0, SAYS_UNITS) : l));
+    if (lines.length > 0) out.set(coreKey(ev.request_id, ev.ask_gen), lines);
+  }
+  return out;
+}
 
 /** An ask the window cannot draw as a card, as words: whole when they fit a row, else cut with a mark. It has no buttons, so nothing is
  *  answered from words that were cut. */
@@ -255,9 +289,10 @@ function askWordsRow(item: Ask): ViewItem | null {
 /** The rows the window draws from the fold's `items`, oldest first, at most `FEED_ROWS`, the newest; and the asks among them it can
  *  answer. An ask with no generation from the core (an event no core stamped) is words only, since an answer could not name it. Another
  *  shop's ask is no part of a lane's view, as in main's projection. */
-export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, ByCore> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask>; truncated: boolean } {
+export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, ByCore> = new Map(), says: Says = new Map()): { rows: ViewItem[]; asks: Map<string, Ask>; truncated: boolean } {
   const rows: ViewItem[] = [];
   const asks = new Map<string, Ask>();
+  const stamp = stampWith(says);
   for (const found of items) {
     if (found.kind === "approval" || found.kind === "clarify") {
       if (found.kind === "approval" && found.shop) continue;
@@ -282,7 +317,7 @@ export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(
       // The journal keeps what the agent's adapter sent, and a shape the card's words cannot read (a missing title) is refused as a
       // card and as words: nothing is drawn for it here, and nothing answers it, while the rest of the conversation is still drawn.
       try {
-        const card = stamped ? (item.kind === "approval" ? askRow(item, null, items, STAMP) : questionRow(item, null, items, STAMP)) : null;
+        const card = stamped ? (item.kind === "approval" ? askRow(item, null, items, stamp) : questionRow(item, null, items, stamp)) : null;
         const row = card ?? askWordsRow(item);
         if (card && card.kind === "ask" && card.state === "open") asks.set(item.id, item);
         if (row) rows.push(row);
@@ -492,7 +527,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       const words = answerWords(ev.answer);
       byCore.set(coreKey(ev.request_id, ev.ask_gen), words === undefined ? { option: ev.option } : { option: ev.option, answer: words });
     }
-    const built = coreRows(items, decided, byCore);
+    const built = coreRows(items, decided, byCore, saysFrom(all.slice(asksFrom)));
     asks = built.asks;
     rowsFull = built.truncated;
     const reachesStart = (all[0]?.seq ?? 1) <= 1;

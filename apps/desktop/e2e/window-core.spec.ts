@@ -244,6 +244,38 @@ test("main reloads with a chat running and an ask open: the window goes on from 
   for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
 });
 
+// Item 221i: Kit's words under a command are main's reading, given to the core once per ask and generation; the window draws them from the
+// core while main reloads, and the core holds them once however often main's page changes or loads again.
+test("Kit's line under a command is kept by the core once, drawn in the window under the command, and still there when main reloads", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "/approve clean the build");
+  const ask = await askOpen(page, id);
+  const saysLines = async () => (await journal(page, id)).filter((e) => e.event.event === "ask.says");
+  await expect.poll(async () => (await saysLines()).length).toBe(1);
+  const kept = (await saysLines())[0]!.event;
+  expect(kept).toMatchObject({ request_id: ask.rid, ask_gen: ask.gen });
+  const words = (kept.says as string[])[0]!;
+  expect(words.length).toBeGreaterThan(0);
+  const win = await context.newPage();
+  await openWindow(win, id);
+  await publishLane(win, "/approve clean the build");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  await expect(card(win)).toHaveAttribute("data-state", "open");
+  const action = win.getByTestId("second-ask-action");
+  await expect(action).toContainText("rm -rf ./build");
+  await expect(action).toContainText(words);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221i/window-kit-line.png" });
+  // main's page loaded again and read the same ask: the core still holds one line for it
+  await expect.poll(async () => (await saysLines()).length).toBe(1);
+  // the line is words only: the window's buttons are the plain card's and the answer goes as before
+  await win.getByTestId("second-ask-once").click();
+  await expect(win.getByTestId("second-ask-settled")).toContainText("Approved");
+  expect((await answers(win)).length).toBe(1);
+});
+
 test("the window reloads with a chat running and an ask open: it reads the core again, shows what came before this run, and says an ask settled elsewhere", async ({ page, context }) => {
   await openMain(page);
   const id = await startChat(page, "first");

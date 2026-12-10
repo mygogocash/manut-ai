@@ -85,6 +85,9 @@ interface ChatRec {
   events: { n: number; e: ChatEvent }[];
   dropped: boolean;
   asks: Record<string, { n: number; e: ChatEvent }>;
+  /** The asks (`requestId:ask_gen`) the core decided, and the ones that already have the page's words (item 221i). */
+  decidedAsks?: Set<string>;
+  saidAsks?: Set<string>;
   ends: { n: number; e: ChatEvent }[];
   notices: { n: number; notice: TurnNotice }[];
   said: string;
@@ -407,9 +410,26 @@ export class MockCore {
     const c = this.chat(id);
     const gen = c?.asks[requestId]?.e.ask_gen;
     if (!c || typeof gen !== "number") return;
+    (c.decidedAsks ??= new Set()).add(`${requestId}:${gen}`);
     // a question's answer words are kept on the line (item 221e), as the person's own messages are, and masked with them
     this.append(c.session, { event: "ask.decided", request_id: requestId, ask_gen: gen, option, ...(answer === undefined ? {} : { answer }) });
     this.save();
+  }
+
+  /** Main's page gives the words it reads under a command for `session`'s ask (`ChatSessions::lane_says`, item 221i): one `ask.says` line
+   *  per ask and generation, masked as the journal masks, and only while that very ask waits. The mock keeps at most `SAYS_LINES` lines. */
+  says(session: string, requestId: string, askGen: number, lines: readonly string[]): "kept" | "already" | "gone" | "empty" {
+    const c = this.proc.chats.find((x) => x.session === session && !x.exit);
+    const kept = lines.filter((l) => l.trim() !== "").slice(0, 4);
+    if (!c) return "gone";
+    if (kept.length === 0) return "empty";
+    const key = `${requestId}:${askGen}`;
+    if (c.asks[requestId]?.e.ask_gen !== askGen || c.decidedAsks?.has(key)) return "gone";
+    if (c.saidAsks?.has(key)) return "already";
+    (c.saidAsks ??= new Set()).add(key);
+    this.append(c.session, { event: "ask.says", request_id: requestId, ask_gen: askGen, says: kept });
+    this.save();
+    return "kept";
   }
 
   /** Main's page takes `session`'s messages a lane's own window held for it (item 221e, `LaneHeld::take`): each is marked going for page
