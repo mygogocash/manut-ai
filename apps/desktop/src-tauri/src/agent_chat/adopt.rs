@@ -1911,7 +1911,8 @@ mod tests {
         let (c, j, id) = journalled_standin(&dir, "s25");
         let note = || std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default();
         let asked = || j.read("s25", None, READ_MAX).unwrap().entries.iter().any(|e| s(&e.event, "event") == "approval.request");
-        let gate = c.stop_gate.lock().unwrap();
+        let held = c.gate(id);
+        let gate = held.lock().unwrap();
         c.input_now(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "agent-own".into() }).unwrap();
         assert!(wait_for(|| note().contains("sent standin-ask-"), 10), "the agent printed its turn to its ask");
         assert!(!wait_for(asked, 2), "nothing the agent printed is read while the gate is held");
@@ -1920,6 +1921,73 @@ mod tests {
         // and a Stop that names a turn the core never numbered stops nothing
         assert_eq!(c.stop_turn(id, 99, &|| true), LaneReceipt::refused("ended"));
         c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 221g: the stop gate is each chat's own. Chat A's send is held with its gate (a slow send, as a remote host's over the
+    /// network is); meanwhile chat B takes a message, its reader reads what its agent printed, and a Stop of B is answered, none of
+    /// them waiting on A. Within A the gate still orders: A's own reader reads nothing until A's send lets its gate go. Both gates
+    /// go with their chats, and a closed chat's id keeps none.
+    #[cfg(unix)]
+    #[test]
+    fn one_chat_s_slow_send_holds_up_no_other_chat() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::providers::{Stored, Var};
+        use crate::session_core::journal::READ_MAX;
+        use crate::session_core::lane_commands::LaneReceipt;
+        let base = std::env::temp_dir().join(format!("manut-gate-per-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, a) = journalled_standin(&dir, "s261");
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("b.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let b = c.start_recorded_mine("claude", &dir.join("project"), "s262", &mine, CHAT_RECORD, |_| {}).unwrap();
+        let asked = |session: &str| j.read(session, None, READ_MAX).unwrap().entries.iter().any(|e| s(&e.event, "event") == "approval.request");
+        let note_a = || std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default();
+        // A's send stops inside its gate until the test lets it go
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Mutex::new(held);
+        let (entered, in_a) = std::sync::mpsc::channel::<()>();
+        let entered = Mutex::new(entered);
+        *c.in_send.lock().unwrap() = Some(Arc::new(move |id| {
+            if id == a {
+                let _ = entered.lock().unwrap().send(());
+                let _ = held.lock().unwrap().recv_timeout(Duration::from_secs(30));
+            }
+        }));
+        std::thread::scope(|scope| {
+            let c = &c;
+            let sending = scope.spawn(|| c.input(a, Input::Send { text: "write note.txt".into(), images: vec![], id: "a-1".into() }));
+            in_a.recv_timeout(Duration::from_secs(10)).expect("A's send reached its gate");
+            assert!(wait_for(|| note_a().contains("sent standin-ask-"), 10), "A's agent printed its ask");
+            // B: a message goes, its agent's ask is read, and a Stop is answered, all while A's send holds A's gate
+            let (done, finished) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                let sent = c.input(b, Input::Send { text: "write note.txt".into(), images: vec![], id: "b-1".into() });
+                let _ = done.send(sent);
+            });
+            assert!(finished.recv_timeout(Duration::from_secs(10)).expect("B's send waited on A's gate").is_ok());
+            assert!(wait_for(|| asked("s262"), 10), "B's reader read its agent while A's send was held: {:?} {:?}", std::fs::read_to_string(dir.join("b.note")), j.read("s262", None, READ_MAX).map(|r| r.entries.iter().map(|e| s(&e.event, "event")).collect::<Vec<_>>()));
+            assert_eq!(c.stop_turn(b, 99, &|| true), LaneReceipt::refused("ended"), "B's Stop was answered");
+            // the journal keeps the row id the core gave B's turn (item 221g), as it is, an id never masked
+            let started = j.read("s262", None, READ_MAX).unwrap().entries.into_iter().find(|e| s(&e.event, "event") == "turn.start").expect("B's turn is journalled");
+            let n = started.event["turn"].as_u64().expect("numbered");
+            assert_eq!(s(&started.event, "turn_id"), crate::session_core::turns::row_id(n));
+            // within A the gate still holds its reader
+            assert!(!wait_for(|| !c.asks.open_ids(a).is_empty(), 2), "A's reader read nothing while A's own send held its gate");
+            release.send(()).unwrap();
+            assert!(sending.join().unwrap().is_ok());
+        });
+        assert!(wait_for(|| asked("s261"), 10), "A's reader read once its gate went");
+        assert_eq!(c.gates_kept(), 2, "one gate each for the two open chats");
+        c.close(a);
+        assert_eq!(c.gates_kept(), 1, "A's gate went with it");
+        let _ = c.gate(a);
+        assert_eq!(c.gates_kept(), 1, "a closed chat's id keeps no gate");
+        c.close(b);
+        assert_eq!(c.gates_kept(), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

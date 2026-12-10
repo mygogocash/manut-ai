@@ -20,6 +20,37 @@ use std::sync::Mutex;
 
 type Edge = Box<dyn Fn(bool) + Send>;
 
+/// The longest row id [`row_id`] makes: `ct-`, sixteen hex digits, a dash and a `u64` of at most twenty digits. A page names a turn's
+/// kept answer with two more bytes (`-a`), still well inside the window's cap on an id (`LIMITS.idBytes`).
+pub const ROW_ID_MAX: usize = 3 + 16 + 1 + 20;
+
+/// This run's own mark, sixteen hex digits drawn once from the system's random source (item 221g). Turn numbers start again at 1 in
+/// each run of the app, and a restored chat's journal holds the earlier runs' turns beside this run's, so a row id made of the number
+/// alone would name two turns. With no random source (never seen on a Mac), the process's start time in nanoseconds stands in.
+fn run_mark() -> &'static str {
+    static MARK: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    MARK.get_or_init(|| {
+        use ring::rand::SecureRandom;
+        let mut bytes = [0u8; 8];
+        let n = match ring::rand::SystemRandom::new().fill(&mut bytes) {
+            Ok(()) => u64::from_be_bytes(bytes),
+            Err(_) => std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0),
+        };
+        format!("{n:016x}")
+    })
+}
+
+/// The id of turn `n`'s row (item 221g), the same in main's store and in a lane's own window: both fold the turn's `turn.start`,
+/// which carries it as `turn_id`, through the one reducer, so the window can tell which of main's rows its own fold already holds.
+/// Unique in the process (turn numbers are) and across runs (the run's mark). It names no person's words, so the journal keeps it as
+/// an id, unmasked (`journal::is_id`).
+pub fn row_id(n: u64) -> String {
+    let id = format!("ct-{}-{n}", run_mark());
+    // the mark is always sixteen digits and a u64 at most twenty, so this holds for every turn
+    debug_assert!(id.len() <= ROW_ID_MAX);
+    id
+}
+
 #[derive(Default)]
 struct Inner {
     busy: HashSet<u32>,
@@ -76,12 +107,14 @@ impl Turns {
                 };
                 self.set(chat, true);
                 event["turn"] = json!(n);
+                event["turn_id"] = json!(row_id(n));
             }
             Some("turn.end") => {
                 let n = self.inner().latest.get(&chat).copied();
                 self.set(chat, false);
                 if let Some(n) = n {
                     event["turn"] = json!(n);
+                    event["turn_id"] = json!(row_id(n));
                 }
             }
             _ => {}
@@ -197,12 +230,18 @@ mod tests {
         t.observe_stamp(1, &mut s3);
         assert_eq!(s3["turn"].as_u64(), Some(3));
         assert!(!t.running(1, 1) && t.running(1, 3), "a Stop of the turn that ended does not reach the next one");
+        // item 221g: each turn's row id, on its start and its end, one per turn and the same for both
+        assert_eq!(s1["turn_id"].as_str(), Some(row_id(1).as_str()));
+        assert_eq!(e1["turn_id"], s1["turn_id"], "the end names the row its start made");
+        assert_ne!(s3["turn_id"], s1["turn_id"]);
+        assert_eq!(row_id(u64::MAX).len(), ROW_ID_MAX, "the longest id is the named limit");
+        assert!(row_id(7).starts_with("ct-") && row_id(7).ends_with("-7") && row_id(7)[3..19].bytes().all(|b| b.is_ascii_hexdigit()));
         // a chat whose program ended forgets its turn, and an end it never started names none
         t.ended(1);
         assert!(!t.running(1, 3));
         let mut stray = end();
         t.observe_stamp(1, &mut stray);
-        assert!(stray.get("turn").is_none());
+        assert!(stray.get("turn").is_none() && stray.get("turn_id").is_none());
         let mut other = json!({"event": "message", "text": "hi"});
         t.observe_stamp(2, &mut other);
         assert!(other.get("turn").is_none());

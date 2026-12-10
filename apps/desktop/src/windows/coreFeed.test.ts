@@ -496,6 +496,32 @@ describe("the window's words and main's", () => {
     });
   }
 
+  // Item 221g: main's store and the window's fold give a turn's rows the core's id, so the window keeps what only main holds (a stopped turn's
+  // kept answer, from deltas no journal line holds) and draws nothing twice. Without the core's id the kept answer is left out, as before.
+  const mainAndFold = (start: Record<string, unknown>) => {
+    const key = "agent:s1";
+    const events: Record<string, unknown>[] = [{ event: "user.message", id: "local-1", text: "go" }, start, { event: "delta", text: "Four lines so far\n" }, { event: "turn.end", outcome: "interrupted" }];
+    let s: AppState = reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: T0 });
+    s = reduce(s, { type: "local.user", bot: key, id: "local-1", text: "go", now: T0 } as Action);
+    events.slice(1).forEach((ev, i) => {
+      s = reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now: T0 + (i + 1) * 100 } as Action);
+    });
+    const projected = projectLane(identity, { title: "", draft: "", shop: null, items: s.chats[key].items });
+    if (!projected.ok || projected.value.view.kind !== "lane") throw new Error("not projected");
+    const entries: Entry[] = events.filter((e) => e.event !== "delta").map((e, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + (i + 1) * 100, event: e as Entry["event"] }));
+    return withCore(projected.value.view.items, rowsOf(entries)).map((r) => r.itemId);
+  };
+  it("keeps a stopped turn's answer only main holds, once, when the core named the turn", () => {
+    const id = "ct-00000000000000ff-3";
+    expect(mainAndFold({ event: "turn.start", turn: 3, turn_id: id })).toEqual(["local-1", id, `${id}-a`]);
+  });
+  it("reads a turn the core did not name as it did before the change", () => {
+    const ids = mainAndFold({ event: "turn.start" });
+    expect(ids.filter((i) => i.endsWith("-a"))).toEqual([]);
+    expect(ids[0]).toBe("local-1");
+    expect(ids).toHaveLength(2);
+  });
+
   // Item 221c: an ask the window draws from the core reads as main's card of it reads in main's projection, word for word and choice for choice.
   const asksOf = (events: Record<string, unknown>[]) => {
     const key = "agent:s1";
@@ -571,6 +597,22 @@ describe("the lane's rows while main is not answering", () => {
     const main = [text("r-old"), text("q1"), text("m1", "four so f"), ask("a1"), text("act-9")];
     const fold = [text("q1"), text("m1", "four so far, and more"), text("act-2"), text("q2")];
     expect(withCore(main, fold)).toEqual([text("r-old"), ...fold, ask("a1")]);
+  });
+
+  // item 221g: the core names a turn's rows alike for main and the fold
+  const run = "ct-0123456789abcdef";
+  it("keeps a turn's row only main holds right after the row it followed, and draws a row both hold once, from the fold", () => {
+    const main = [text("q1"), text(`${run}-4`, "Working"), text(`${run}-4-a`, "four so f"), text("m-old"), text("q2"), text(`${run}-5`, "Reading")];
+    const fold = [text("q1"), text(`${run}-4`, "Worked 3s"), text("q2"), text("m2")];
+    expect(withCore(main, fold)).toEqual([text("q1"), text(`${run}-4`, "Worked 3s"), text(`${run}-4-a`, "four so f"), text("q2"), text(`${run}-5`, "Reading"), text("m2")]);
+  });
+
+  it("leaves out a row of main's own count after the meeting point, as before, and keeps one the core named only once", () => {
+    const main = [text("q1"), text("lane-t9"), text(`${run}-7-a`, "kept")];
+    const fold = [text("q1"), text("q1"), text("ct-0123456789abcdef-x")];
+    const got = withCore(main, fold);
+    expect(got.filter((r) => r.itemId === `${run}-7-a`)).toHaveLength(1);
+    expect(got.some((r) => r.itemId === "lane-t9")).toBe(false);
   });
 
   it("puts the fold after all of main's rows when they share none, and draws main's alone when the fold has nothing", () => {
