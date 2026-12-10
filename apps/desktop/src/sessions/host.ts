@@ -201,6 +201,10 @@ export interface SessionHost extends HistoryHost {
    *  then delivered to the agent. Only a chat of the app's own process keeps its asks there; a host without it (the browser
    *  specs' mock) answers through `chatInput`. */
   coreAnswer?(id: number, command: CoreAnswer): Promise<CoreReceipt>;
+  /** Give the core the words main's card reads under a command for SESSIONS row `session`'s ask of generation `askGen` (item 221i,
+   *  `core_ask_says`), so a lane's own window draws them too. The core keeps them once per ask and generation, masked and bounded, and
+   *  only while the ask is open: `kept`, `already`, `gone` (no such open ask) or `empty`. A host without it has no window to draw them. */
+  askSays?(session: string, requestId: string, askGen: number, says: readonly string[]): Promise<"kept" | "already" | "gone" | "empty">;
   /** Take SESSIONS row `session`'s messages a lane's own window held for main while this page was away (item 221e, `core_lane_take`),
    *  each handed to one page once; `page` names this load of the page. A host without it has no window that holds one. */
   laneTake?(session: string, page: string): Promise<HeldTaken[]>;

@@ -2937,6 +2937,15 @@ async fn core_answer(shell: State<'_, Shell>, id: u32, command: session_core::ag
     tauri::async_runtime::spawn_blocking(move || chats.answer(id, &command)).await.map_err(|e| e.to_string())?
 }
 
+/// Keep the words main's page reads under a command for SESSIONS row `session`'s ask (item 221i): Kit's line, which only main's page can
+/// make, so a lane's own window draws it as main's card does. The core keeps it once per ask and generation, masked and bounded, and
+/// only while the ask is open; it decides nothing. Main's alone: no window's list names it (`CORE_WINDOW_COMMANDS`).
+#[tauri::command]
+async fn core_ask_says(shell: State<'_, Shell>, session: String, request_id: String, ask_gen: u64, says: Vec<String>) -> Result<agent_chat::SaysKept, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.lane_says(&session, &request_id, ask_gen, &says)).await.map_err(|e| e.to_string())
+}
+
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
 /// folder that exists crosses from the page.
 #[tauri::command]
@@ -3820,6 +3829,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_sessions_save,
         chat_notice,
         core_answer,
+        core_ask_says,
         core_lane_answer,
         core_lane_send,
         core_lane_stop,

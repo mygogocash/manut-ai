@@ -76,6 +76,9 @@ function afterResume(): void {
   // A lane window the page before this one left open when it loaded again (item 221) is shown from this page now, once the lane is back
   // in the list read above. Only the desktop app keeps such a window; elsewhere there is none to ask about.
   if (inTauri()) queueMicrotask(() => void adoptCarriedWindow());
+  // Kit's words under a command, given to the core for a lane's own window to draw (item 221i); a host with no core to give them to
+  // (the web app) starts nothing
+  void import("./askSays").then((m) => m.startMainAskSays());
   // pages that name their moves (rows arriving once, rows sliding to a new place) are looked after in one place
   startMotionDriver();
   // a hidden window holds its loops still (item 136)

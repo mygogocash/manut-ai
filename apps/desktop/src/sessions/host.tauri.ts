@@ -91,6 +91,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     return invoke<CoreReceipt>("core_answer", { id, command });
   }
+  async askSays(session: string, requestId: string, askGen: number, says: readonly string[]) {
+    const { invoke } = await this.core();
+    return invoke<"kept" | "already" | "gone" | "empty">("core_ask_says", { session, requestId, askGen, says });
+  }
   async laneTake(session: string, page: string) {
     const { invoke } = await this.core();
     return invoke<HeldTaken[]>("core_lane_take", { session, page });
