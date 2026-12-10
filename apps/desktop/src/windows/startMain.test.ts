@@ -64,9 +64,10 @@ describe("the owner window's start-up", () => {
       // item 212: the start's first paint is watched before the page draws anything, so the paint it times is the first one
       "watchFirstPaint",
       "render",
-      // the two that are loaded when they are wanted come back once the steps above have run
-      "resumeRemote",
+      // both come back once the steps above have run: the machines one on a microtask (its module is a static import since rfc5),
+      // the remote one when its chunk loads
       "resumeMachines",
+      "resumeRemote",
     ]);
     expect(dataset.theme).toBe("dark");
   });
@@ -110,7 +111,7 @@ describe("the owner window's start-up", () => {
     expect(calls).toEqual(["resolveTheme:system", "bootTheme", "watchPageErrors", "codeView", "reset", "learnThisHost", "bootResume"]);
     back();
     await settle();
-    expect(calls.slice(7)).toEqual(["startTermLinks", "startTermShare", "startSnapshots", "startMotionDriver", "startHiddenMark", "watchFirstPaint", "render", "resumeRemote", "resumeMachines"]);
+    expect(calls.slice(7)).toEqual(["startTermLinks", "startTermShare", "startSnapshots", "startMotionDriver", "startHiddenMark", "watchFirstPaint", "render", "resumeMachines", "resumeRemote"]);
     // the other tests have the stand-in that returns nothing again
     vi.doMock("../app/resumeBoot", () => ({ bootResume: note("bootResume") }));
   });

@@ -510,6 +510,16 @@ describe("ci.yml and this script agree", () => {
     assert.match(action, /\n {6}if: >-\n {8}steps\.restore\.outputs\.cache-hit != 'true' && github\.event_name == 'push' &&\n {8}\(github\.ref == 'refs\/heads\/main' \|\| github\.ref == 'refs\/heads\/alpha' \|\| startsWith\(github\.ref, 'refs\/heads\/pilot\/'\)\)\n/);
   });
 
+  // 10 Dec 2026: Depot's one Ubuntu mirror answered 403 to every list in four runs, and both tries failed with nowhere
+  // else to go. The second try reads from Ubuntu's own archive alone.
+  it("tries the browser's packages a second time from Ubuntu's own archive", () => {
+    const action = readFileSync(join(root, ".github/actions/playwright-browser/action.yml"), "utf8");
+    assert.match(action, /\n {8}mirrors=\/etc\/apt\/apt-mirrors\.txt\n/);
+    const retry = action.slice(action.indexOf("|| {"), action.indexOf("\n        }\n"));
+    assert.match(retry, /\n {12}echo "http:\/\/archive\.ubuntu\.com\/ubuntu\/" \| sudo tee "\$mirrors" > \/dev\/null\n/);
+    assert.ok(retry.indexOf("archive.ubuntu.com") < retry.lastIndexOf("playwright install"), "the list is changed before the second try");
+  });
+
   it("never cancels a run on main, alpha or a pilot branch, and cancels a superseded one anywhere else", () => {
     assert.match(ci, /\nconcurrency:\n {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.ref != 'refs\/heads\/main' && github\.ref != 'refs\/heads\/alpha' && !startsWith\(github\.ref, 'refs\/heads\/pilot\/'\) \}\}\n/);
     assert.doesNotMatch(ci, /\n {2}queue: max/);

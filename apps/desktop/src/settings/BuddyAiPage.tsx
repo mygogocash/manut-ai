@@ -141,7 +141,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         ) : null}
         {/* One polite live region, mounted before the read ends, says each resolved status once (hidden for the eye: the row shows it). */}
         <div role="status" aria-live="polite" style={HIDDEN} data-testid="bai-hosted-live">
-          {p.hostedUse ? [t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) }), p.hostedUse.byFeature === "unknown" ? t("bai.f.unread") : ""].filter(Boolean).join(" ") : p.hostedUnknown ? t("bai.h.unread") : ""}
+          {p.hostedUse ? t(p.hostedUse.byFeature === "unknown" ? "bai.h.useUnread" : "bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) }) : p.hostedUnknown ? t("bai.h.unread") : ""}
         </div>
         <Row title={t("bai.provider")}>
           <Modes

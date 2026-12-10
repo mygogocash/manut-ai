@@ -43,6 +43,12 @@ runs:
     # root, so the folder is handed back to the runner's user afterwards, for the cache to read; its lock and
     # half-downloaded files are not kept. The install runs a second time when the first fails: on 26 Nov a mirror
     # answered 404 for a package its own fresh list named, which a second `apt-get update` settles.
+    #
+    # Depot's runners read Ubuntu from one mirror only (`/etc/apt/apt-mirrors.txt`, its S3 copy), and on 10 Dec 2026 it
+    # answered 403 to every list in four runs, so both tries failed with nowhere else to go. The second try reads from
+    # Ubuntu's own archive alone (apt's mirror method may pick any mirror on a list, so Depot's is left off it), and a
+    # mirror that keeps refusing no longer fails the job; the first try is left as it was, on Depot's mirror. A runner
+    # with no such list is left as it is.
     - name: Install the browser and its packages
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -50,8 +56,16 @@ runs:
         mkdir -p "$HOME/apt-archives/partial"
         printf 'Dir::Cache::Archives "%s";\nAPT::Keep-Downloaded-Packages "true";\n' "$HOME/apt-archives" |
           sudo tee /etc/apt/apt.conf.d/99-playwright-archives > /dev/null
-        pnpm exec playwright install --with-deps ${{ inputs.browser }} ||
-          { echo "The install failed; trying once more in 15 seconds."; sleep 15; pnpm exec playwright install --with-deps ${{ inputs.browser }}; }
+        mirrors=/etc/apt/apt-mirrors.txt
+        pnpm exec playwright install --with-deps ${{ inputs.browser }} || {
+          echo "The install failed; trying once more in 15 seconds."
+          if [ -f "$mirrors" ]; then
+            echo "This runner reads Ubuntu from $(head -1 "$mirrors"); the second try reads from Ubuntu's own archive."
+            echo "http://archive.ubuntu.com/ubuntu/" | sudo tee "$mirrors" > /dev/null
+          fi
+          sleep 15
+          pnpm exec playwright install --with-deps ${{ inputs.browser }}
+        }
         sudo rm -rf "$HOME/apt-archives/partial" "$HOME/apt-archives/lock"
         sudo chown -R "$(id -u):$(id -g)" "$HOME/apt-archives"
         echo "$(find "$HOME/apt-archives" -name '*.deb' | wc -l) packages in the cached folder."

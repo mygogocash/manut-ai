@@ -2815,6 +2815,23 @@ fn core_lane_held(webview: tauri::Webview, shell: State<'_, Shell>, windows: Sta
     shell.chats.lane_held(&session, &|| still_shows(&app, webview.label(), &wanted)).map_err(|_| NOT_SHOWN.into())
 }
 
+/// The running turn's streamed words of the lane a second window shows (item 221j), which the journal never keeps, so the window draws
+/// them while main's page is away as main draws them. Checked as `core_lane_held` is: the window names the session and the display it
+/// was shown the lane under, read again once the words are taken, so a window given another lane meanwhile is told nothing of them.
+/// None while no turn the core numbered runs with words. Masked, at most `agent_chat::stream::STREAM_MAX` bytes.
+#[tauri::command]
+fn core_lane_stream(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64) -> Result<Option<agent_chat::Streamed>, String> {
+    let wanted = (session.clone(), display);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    let words = shell.chats.streamed(&session);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    Ok(words)
+}
+
 /// The person takes back a message the lane's own window holds for main, before main took it (item 221e), from that window only. Its
 /// words come back once; one main took is not taken back. None for an id the core does not hold.
 #[tauri::command]
@@ -3806,6 +3823,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_hello,
         core_subscribe,
         journal_read,
+        core_lane_stream,
         journal_prune,
         core_sessions,
         core_sessions_save,
@@ -4316,9 +4334,9 @@ mod tests {
         // and since item 221b the core's two reads, which `core_subscribe` narrows to the lane the window shows; since item 221c the
         // journal's older pages of that lane alone and the answer to its asks, bound to it, its display and the ask's generation; since
         // item 221d a send and a stop of that lane, bound to it and its display; since item 221e the read of its held messages and the
-        // taking back of one, bound the same way
-        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
-        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
+        // taking back of one, bound the same way; since item 221j the read of its running turn's streamed words, bound the same way
+        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend", "core_lane_stream"]);
+        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend", "core_lane_stream"]);
         reaches.sort();
         let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
         // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants

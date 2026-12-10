@@ -16,8 +16,10 @@ import {
   MOCK_PULL_COMMANDS,
   MOCK_PULL_OUTPUT,
   MOCK_SESSION_EFFECTS,
+  MOCK_STREAM_MAX,
   MockCore,
   pullCandidate,
+  readStreams,
   type KeyStore,
 } from "./mockCore";
 
@@ -526,5 +528,61 @@ describe("the page's words for an ask (item 221i)", () => {
     expect(JSON.stringify(kept)).not.toContain(key);
     a.decided(id, "r1", "deny");
     expect(a.says("s1", "r1", gen, ["late"])).toBe("gone");
+  });
+});
+
+// Item 221j: the running turn's words, kept beside the journal as `agent_chat/stream.rs` keeps them, for a lane's window while main is away.
+describe("the running turn's words", () => {
+  it("are kept masked for a numbered turn, start again at each message, tool call or question, and go at its end, the exit, the close and a restart", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "delta", text: "Reading " });
+    a.record(id, { event: "delta", text: "the key sk-ant-api03-AbCdEfGhIj" });
+    a.record(id, { event: "delta", text: "KlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl\n" });
+    const kept = readStreams(w.disk).s1!;
+    expect(kept.turn_id).toMatch(/^ct-[0-9a-f]{16}-1$/);
+    expect(kept.text.startsWith("Reading the key ")).toBe(true);
+    expect(kept.text).not.toContain("AbCdEfGhIjKlMn");
+    expect([kept.after, kept.cut]).toEqual([0, false]);
+    // never in the journal
+    expect(a.journalRead("s1").entries.some((e) => e.event.event === "delta")).toBe(false);
+    a.record(id, { event: "tool.start", tool_id: "t1", name: "read" });
+    expect(readStreams(w.disk).s1).toBeUndefined();
+    a.record(id, { event: "delta", text: "after" });
+    expect(readStreams(w.disk).s1).toMatchObject({ after: 1, text: "after" });
+    // a reload of main keeps them, as the app's process does
+    const b = w.page();
+    expect(readStreams(w.disk).s1).toMatchObject({ after: 1, text: "after" });
+    b.record(id, end());
+    expect(readStreams(w.disk).s1).toBeUndefined();
+    b.record(id, { event: "turn.start" });
+    b.record(id, { event: "delta", text: "x" });
+    b.exit(id, 0, "");
+    expect(readStreams(w.disk).s1).toBeUndefined();
+    const id2 = b.start("claude", "s2", () => undefined);
+    b.record(id2, { event: "turn.start" });
+    b.record(id2, { event: "delta", text: "y" });
+    b.close(id2);
+    expect(readStreams(w.disk).s2).toBeUndefined();
+    const id3 = b.start("claude", "s3", () => undefined);
+    b.record(id3, { event: "turn.start" });
+    b.record(id3, { event: "delta", text: "z" });
+    MockCore.restart(w.process);
+    w.page();
+    expect(readStreams(w.disk)).toEqual({});
+  });
+
+  it("keeps the newest MOCK_STREAM_MAX and says it was cut one past it", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "delta", text: "a".repeat(MOCK_STREAM_MAX) });
+    expect([readStreams(w.disk).s1!.text.length, readStreams(w.disk).s1!.cut]).toEqual([MOCK_STREAM_MAX, false]);
+    a.record(id, { event: "delta", text: "b" });
+    const cut = readStreams(w.disk).s1!;
+    expect([cut.text.length, cut.cut, cut.text.endsWith("ab")]).toEqual([MOCK_STREAM_MAX, true, true]);
   });
 });

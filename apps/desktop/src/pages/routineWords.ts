@@ -177,6 +177,14 @@ export type RunOutcome =
   | { kind: "refused"; code: string; message: string }
   | { kind: "lost"; message: string };
 
+/** Whether the page must read the routines again after a press that did not run. A lost answer may have started a run; a press refused
+ *  as already taken or too old means another device pressed or ran it, so the card's last run is from before and would sit beside
+ *  words that tell the person to check it (CodeRabbit on #1036). Any other refusal changed nothing. */
+export function pressNeedsReread(outcome: Exclude<RunOutcome, { kind: "ran" }>): boolean {
+  if (outcome.kind === "lost") return true;
+  return outcome.code === "already_pressed" || outcome.code === "press_expired";
+}
+
 /** Refusals that do not say whether the run started: the answer was lost on the way. */
 const LOST = new Set(["unavailable", "offline", "disconnected", "timeout", "unknown", "internal"]);
 
