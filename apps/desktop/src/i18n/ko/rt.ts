@@ -189,4 +189,13 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.face.tooLarge": "That picture is too large.",
   "rt.face.memberOff": "That member is not on this team.",
   "rt.face.buddyKeeps": "Manut keeps its own name and picture.",
+  "rt.ev.allowance": "미리 허용: 묻지 않고 나가도 된다고 정해 두었어요",
+  "rt.ev.failedReply": "{who}의 LINE 답장이 나가지 않았어요",
+  "rt.ev.failed": "{who}의 작업이 실패했어요: {action}",
+  "rt.ev.unsureReply": "{who}의 LINE 답장이 나갔는지 확인하지 못했어요",
+  "rt.ev.unsure": "{who}의 작업이 이루어졌는지 확인하지 못했어요: {action}",
+  "rt.ev.undoFailed": "되돌릴 것이 없어요. 밖으로 나가지 않았어요.",
+  "rt.ev.checkFirst": "다시 시도하기 전에 먼저 확인해 주세요. 같은 것이 두 번 나가지 않도록요.",
+  "rt.ev.approvedTried": "시도하기 전에 승인됐어요",
+  "rt.ev.undoFailedOther": "나간 것으로 확인된 것은 없어요.",
 };

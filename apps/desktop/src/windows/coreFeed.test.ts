@@ -675,6 +675,33 @@ describe("the window's words and main's", () => {
     expect(ids).toHaveLength(2);
   });
 
+  // Item 221k: a lane the terminal helper keeps, which ran across the update to the core's ids and then lost its connection to the helper
+  // in the middle of a turn. Main's store names every turn by the core's id, the first included (a replay after the update named it); the
+  // journal holds that turn from before the update, unnumbered, then the live rows, then what the lane did while the connection was down,
+  // kept once at the reconnect, then the live rows again. Beside main's snapshot each turn is drawn once.
+  it("draws each turn of a kept lane once beside main's snapshot, across the update and a reconnect in the middle of a turn", () => {
+    const L = "cl-f2b67f72a1d3ee5f";
+    const key = "agent:s1";
+    const lane = (n: number, ev: Record<string, unknown>) => ({ ...ev, daemon_event: `lane-s1-0123456789abcdef:${n}` });
+    const before = [{ event: "user.message", id: "local-1", text: "one" }, lane(1, { event: "turn.start" }), lane(2, { event: "message", id: "m1", text: "first" }), lane(3, { event: "turn.end", outcome: "done" })];
+    const live = [{ event: "user.message", id: "local-2", text: "two" }, lane(4, { event: "turn.start", turn_id: `${L}-2` }), lane(5, { event: "message", id: "m2", text: "second" })];
+    const missed = [lane(6, { event: "turn.end", outcome: "done", turn_id: `${L}-2` }), lane(7, { event: "turn.start", turn_id: `${L}-3` }), lane(8, { event: "message", id: "m3", text: "third" })];
+    const after = [lane(9, { event: "turn.end", outcome: "done", turn_id: `${L}-3` })];
+    const heard: Record<string, unknown>[] = [before[0]!, { ...before[1]!, turn_id: `${L}-1` }, before[2]!, { ...before[3]!, turn_id: `${L}-1` }, ...live, ...missed, ...after];
+    let s: AppState = reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: T0 });
+    heard.forEach((ev, i) => {
+      const now = T0 + (i + 1) * 100;
+      s = ev.event === "user.message" ? reduce(s, { type: "local.user", bot: key, id: ev.id, text: ev.text, now } as Action) : reduce(s, { type: "event", ev: { ...ev, bot: key } as unknown as BridgeEvent, now } as Action);
+    });
+    const projected = projectLane(identity, { title: "", draft: "", shop: null, items: s.chats[key].items });
+    if (!projected.ok || projected.value.view.kind !== "lane") throw new Error("not projected");
+    const journal: Entry[] = [...before, ...live, ...missed, ...after].map((e, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + (i + 1) * 100, event: e as Entry["event"] }));
+    const ids = withCore(projected.value.view.items, rowsOf(journal)).map((r) => r.itemId);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.filter((id) => id.startsWith("cl-") || id.startsWith("agent:"))).toEqual(["agent:journal-t1", `${L}-2`, `${L}-3`]);
+    expect(ids.filter((id) => /^(local-|m)\d/.test(id))).toEqual(["local-1", "m1", "local-2", "m2", "m3"]);
+  });
+
   // Item 221c: an ask the window draws from the core reads as main's card of it reads in main's projection, word for word and choice for choice.
   const asksOf = (events: Record<string, unknown>[]) => {
     const key = "agent:s1";
@@ -766,6 +793,24 @@ describe("the lane's rows while main is not answering", () => {
     const got = withCore(main, fold);
     expect(got.filter((r) => r.itemId === `${run}-7-a`)).toHaveLength(1);
     expect(got.some((r) => r.itemId === "lane-t9")).toBe(false);
+  });
+
+  // item 221k: a lane the terminal helper keeps has its turns named by the core as well, `cl-` and sixteen digits of the lane
+  const lane = "cl-f2b67f72a1d3ee5f";
+  it("keeps a kept lane's row only main holds from the first of the lane's turns the fold names as the core does", () => {
+    // the lane ran across the update: the journal holds its first two turns from before it, which the fold names by its own count, while
+    // main holds them under the core's names, which a replay gave them
+    const main = [text("q1"), text(`${lane}-1`, "Worked 2s"), text("m1"), text("q2"), text(`${lane}-2`, "Worked 3s"), text("q3"), text(`${lane}-3`, "Worked 1s"), text(`${lane}-3-a`, "kept")];
+    const fold = [text("q1"), text("agent:journal-t1", "Worked 2s"), text("m1"), text("q2"), text("agent:journal-t2", "Worked 3s"), text("q3"), text(`${lane}-3`, "Worked 1s")];
+    expect(withCore(main, fold).map((r) => r.itemId)).toEqual(["q1", "agent:journal-t1", "m1", "q2", "agent:journal-t2", "q3", `${lane}-3`, `${lane}-3-a`]);
+  });
+
+  it("keeps each kept lane's rows by that lane's own numbered turns, its numbers compared whole", () => {
+    const other = "cl-00000000000000bb";
+    const main = [text("q1"), text(`${lane}-9`), text(`${lane}-10`, "Reading"), text(`${other}-1`, "Working"), text(`${run}-2-a`, "kept")];
+    expect(withCore(main, [text("q1"), text(`${lane}-9`)]).map((r) => r.itemId)).toEqual(["q1", `${lane}-9`, `${lane}-10`, `${run}-2-a`]);
+    // the fold's first numbered turn of the lane is its tenth, so main's ninth may be one the fold holds under its own count
+    expect(withCore([text("q1"), text(`${lane}-9`, "Reading")], [text("q1"), text(`${lane}-10`)]).map((r) => r.itemId)).toEqual(["q1", `${lane}-10`]);
   });
 
   it("puts the fold after all of main's rows when they share none, and draws main's alone when the fold has nothing", () => {
@@ -1035,6 +1080,43 @@ describe("the running turn's words in the window", () => {
     core.keep("s1", { event: "turn.end", outcome: "done", turn: 1, turn_id: ID });
     await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
     expect(core.streamReads).toHaveLength(2);
+    feed.stop();
+  });
+
+  it("reads the words of a kept lane's turn that runs across a restart of the app, whose start is in the run before", async () => {
+    vi.useFakeTimers();
+    const LANE = "cl-f2b67f72a1d3ee5f-1";
+    // this run holds only the markers of the lane's attach: the journal already held the turn's start, from the run before
+    const core = standIn([{ ...at(1, { event: "session.kept", history_missing: false, adopted: true }), seq: 3 }, { ...at(2, { event: "session.live" }), seq: 4 }]);
+    core.older = [
+      { cursor: 1, session: "s1", seq: 1, at: T0, event: { event: "user.message", id: "local-1", text: "clean the build" } },
+      { cursor: 2, session: "s1", seq: 2, at: T0 + 1, event: { event: "turn.start", turn_id: LANE } },
+    ];
+    core.streamNow = () => ({ turn_id: LANE, after: 0, text: "Still reading the files.\n", cut: false });
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.calls).toContain("journal_read:3");
+    expect(core.streamReads).toEqual(["s1:3"]);
+    expect(holding(feed.getSnapshot().rows, "Still reading the files.")).toEqual([LANE]);
+    feed.stop();
+  });
+
+  it("reads no words of a chat of the app's own whose turn started in the run before, which ended it", async () => {
+    vi.useFakeTimers();
+    // the app stopped in the middle of the turn, so the journal holds its start and no end, and this run has not spoken of it
+    const core = standIn([{ ...at(1, { event: "user.message", id: "local-2", text: "and the tests" }), seq: 3 }]);
+    core.older = [
+      { cursor: 1, session: "s1", seq: 1, at: T0, event: { event: "user.message", id: "local-1", text: "clean the build" } },
+      { cursor: 2, session: "s1", seq: 2, at: T0 + 1, event: { event: "turn.start", turn_id: ID } },
+    ];
+    core.streamNow = () => words("Words of a turn long gone.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.calls).toContain("journal_read:3");
+    expect(core.streamReads).toEqual([]);
+    expect(holding(feed.getSnapshot().rows, "Words of a turn long gone.")).toEqual([]);
     feed.stop();
   });
 

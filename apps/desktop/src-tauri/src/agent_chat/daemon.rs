@@ -332,6 +332,10 @@ struct State {
     lost: bool,
     id: String,
     event_seq: u64,
+    /// How many turns this lane's events have started, counted from the start of its history (item 221k): the number in each turn's row
+    /// id ([`crate::session_core::turns::lane_row_id`]). A replay counts them again over the whole history it rebuilds, so after any
+    /// reconnect or restart it is the count the live lane had, and the next turn takes the next number.
+    turns: u64,
     /// Where a Claude Code lane's live `rate_limit_event`s are recorded (the person's home, the account), as a local chat's are
     /// through `UsageTap`, so the sidebar's meter goes on with the switch on (153h review).
     usage: Option<(PathBuf, String)>,
@@ -374,6 +378,7 @@ impl State {
                 lost: false,
                 id: String::new(),
                 event_seq: 0,
+                turns: 0,
                 usage,
                 servers: None,
                 kept: zeroize::Zeroizing::new(Vec::new()),
@@ -398,9 +403,30 @@ impl State {
             .map(|mut event| {
                 self.event_seq += 1;
                 event["daemon_event"] = json!(format!("{}:{}", self.id, self.event_seq));
+                self.number(&mut event);
                 event
             })
             .collect()
+    }
+
+    /// The row id of the lane's turns (item 221k), as the core gives the app's own chats theirs (`Turns::observe_stamp`): on each
+    /// `turn.start` the next number, since a page reads every start as a new turn, and on a `turn.end` the latest one's. It goes on
+    /// before any page or the journal hears the event, live and in a replay alike. An end before any start, or a lane with no record id
+    /// (never one the helper holds), names none, and a `turn_id` the adapter itself put on either is not kept: only the core names a row.
+    fn number(&mut self, event: &mut Event) {
+        let kind = s(event, "event");
+        if !matches!(kind.as_str(), "turn.start" | "turn.end") {
+            return;
+        }
+        if kind == "turn.start" {
+            self.turns += 1;
+        }
+        let Some(fields) = event.as_object_mut() else { return };
+        if self.turns == 0 || self.id.is_empty() {
+            fields.remove("turn_id");
+        } else {
+            fields.insert("turn_id".into(), json!(crate::session_core::turns::lane_row_id(&self.id, self.turns)));
+        }
     }
 
     /// The whole lines in `bytes`, through the adapter. `live`: the agent printed them now, not in a replay of its history, so a
@@ -520,6 +546,9 @@ impl State {
         fresh.event_seq = events.len() as u64;
         let mut emitted = Vec::new();
         for (index, mut event) in events.into_iter().enumerate() {
+            // Every turn the history starts is counted, shown or not (item 221k), so each keeps the number the live lane gave it and the
+            // count after the replay is the live one: the asks and a missing history are left out only below.
+            fresh.number(&mut event);
             let kind = s(&event, "event");
             let ask = matches!(kind.as_str(), "approval.request" | "clarify.request");
             if ask
@@ -527,6 +556,15 @@ impl State {
                     || !pending.contains(&s(&event, "request_id"))
                     || last_ask.get(&s(&event, "request_id")) != Some(&index))
             {
+                // A question left out brings no card back, but live the running turn's words started again at it, so it still goes to
+                // the chat's journal gate for its stream to count, marked for that alone (item 221k, `adopt::STREAM_ONLY`). An approval
+                // starts no words again, and a lane without its whole history streams nothing.
+                if !missing && kind == "clarify.request" {
+                    event["replay"] = Value::Bool(true);
+                    event["daemon_event"] = json!(format!("{}:{}", self.id, index + 1));
+                    event[super::adopt::STREAM_ONLY] = Value::Bool(true);
+                    emitted.push(event);
+                }
                 continue;
             }
             if missing && kind != "session.info" {
@@ -754,7 +792,10 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
             state.exited = true;
             let err = state.adapter.explain(&exit_why(code, &super::subagents::without_values(&state.stderr, &state.kept)));
             if state.adapter.in_turn() && !state.history_missing {
-                emit(sink, vec![exit_turn_end(code, &err)]);
+                // the end of the turn the agent left running names that turn's row, as its own end would have (item 221k)
+                let mut end = exit_turn_end(code, &err);
+                state.number(&mut end);
+                emit(sink, vec![end]);
             }
             (sink.lock().unwrap())(ChatOut::Exit(code, err));
         }

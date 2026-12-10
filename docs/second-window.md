@@ -247,13 +247,22 @@ each chat's journal gate keeps its numbered running turn's words in memory (`age
 before they are kept, with an unended private key block's body masked beside it a line at a time as the terminal masks one (the newest
 8 KiB to 32 KiB stay unsettled and are masked whole at each read, so a key split across pieces is masked; older whole lines are
 settled only at a line end no masking reads across, with at least four whole lines after it and outside any private key block, and
-with none in reach the hold expires and reads as one mask mark until the answer starts again, crpm9a), at most `STREAM_MAX` (64 KiB of UTF-8) with
-the newest kept and a cut mark, and dropped at the turn's end, the chat's exit and close, and with the app's process. The window reads
-them with `core_lane_stream` (its own lane and display, read again after the words are taken), every `STREAM_POLL_MS` (500 ms) while a
-numbered turn runs and the lane is drawn from the core, and puts them in its fold where the core heard them (after the turn's
-`after`-th message, tool call or question), so the message that repeats them takes their place with no blink and no row drawn twice.
-A running turn's row keeps its newest whole lines within the row's 32 KiB, with a mark above them where older ones were left out. A terminal-helper lane's turns carry no core id, so it draws neither its streamed words
-nor its rows of main's own count past the meeting point (`docs/decisions/221j-window-stream.md`). The
+with none in reach the hold expires and reads as one mask mark until the answer starts again, crpm9a), at most `STREAM_MAX` (64 KiB of
+UTF-8) with the newest kept and a cut mark, and dropped at the turn's end, the chat's exit and close, and with the app's process. The
+window reads them with `core_lane_stream` (its own lane and display, read again after the words are taken), every `STREAM_POLL_MS`
+(500 ms) while a numbered turn runs and the lane is drawn from the core, and puts them in its fold where the core heard them (after the
+turn's `after`-th message, tool call or question), so the message that repeats them takes their place with no blink and no row drawn
+twice. A running turn's row keeps its newest whole lines within the row's 32 KiB, with a mark above them where older ones were left
+out (crpm9a). Since item 221k a terminal-helper lane's turns carry a core id too, `cl-` with sixteen hex
+digits of the lane's record id and the turn's number counted from the lane's history's start, the same live and in every replay, so the
+window draws such a lane's streamed words as it draws the app's own chats' (an older page's turn start counts, for a turn that runs across
+a restart of the app) and keeps its rows only main holds past the meeting point, from the first of the lane's turns the fold names as the
+core does: the journal may hold the lane's earlier turns from a build before that item, unnumbered, which main names by the core's id once
+a replay brings them, so those are left out. The journal keeps a lane's replay only past the newest ordinal it holds of the lane, so what
+the lane did while no page held it (a reconnect's outage, a reload, the app closed) is kept once (`docs/decisions/221k-window-helper-turns.md`).
+A question the replay leaves out as a card (one the person answered) still counts for the streamed words where it was, so after a reload
+they follow it as they did live and the words its note took are not drawn again before it.
+A terminal-helper lane's turn has no `turn` number, so the window's Stop of it still says there is nothing to stop. The
 words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
 window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)
 (`windows/windowDraft.ts`, at
