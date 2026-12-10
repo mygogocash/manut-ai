@@ -32,45 +32,7 @@ import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
 import { drainTallies, enqueueTally, sentOf } from "./tally-queue";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { tallyOutcome } from "@manut/member-grants";
-import type {
-  ActionProposalJSON,
-  AttemptJSON,
-  DraftJSON,
-  HashedActionFields,
-  IdemEntry,
-  NextPressJSON,
-  OutpostRowJSON,
-  ProposalFields,
-  ReplyClaim,
-  Settled,
-  StepJSON,
-  SyncAnswer,
-  TaskDocJSON,
-  TaskEventJSON,
-  TaskRecordJSON,
-} from "./task-types";
-
-// The types live in task-types.ts (rfc7a); this file still exports each one it exported before.
-export type {
-  ActionProposalJSON,
-  AttemptJSON,
-  DraftJSON,
-  NextPressJSON,
-  ReplyClaim,
-  StepJSON,
-  TaskDocJSON,
-  TaskEventJSON,
-  TaskRecordJSON,
-};
-
-// The named limits live in task-limits.ts (rfc7a); this file still exports the five it exported before.
-export {
-  MAX_NAMED_REQUESTS,
-  MAX_NEXT_PRESSES,
-  MAX_OUTPOST_ENDED_HEADROOM,
-  MAX_OUTPOST_ROWS,
-  NEXT_HOLD_SECONDS,
-} from "./task-limits";
+import { actionHashable, payloadHash, requestHash } from "./task-hash";
 import {
   DEFAULT_MAX_ACTIVE_SECONDS,
   DEFAULT_MAX_STEPS,
@@ -100,24 +62,6 @@ import {
   PRESS_ID,
   REASON_CODE,
 } from "./task-limits";
-
-// The state table and the lifecycle commands live in task-state.ts (rfc7a); this file still exports the two names it
-// exported before.
-export { effectiveActionState, KNOWN_STATES } from "./task-state";
-import {
-  canTransition,
-  COMMANDS,
-  effectiveActionState,
-  isSettled,
-  KNOWN_FUNDING,
-  KNOWN_STATES,
-  notBeginReason,
-} from "./task-state";
-import { actionHashable, payloadHash, requestHash } from "./task-hash";
-
-// What a task asks a person to approve lives in task-proposal.ts (rfc7a); this file still exports the two names it
-// exported before.
-export { JOB_REQUEST_OPTIONS, REPLY_REVISION } from "./task-proposal";
 import {
   ALLOWANCE_ID,
   isReply,
@@ -133,6 +77,56 @@ import {
   WORKER_OPERATIONS,
 } from "./task-proposal";
 import { closingEnd, endsCall, isAgentEvent, isDraft, isPlainObject, toolEventId } from "./task-reports";
+import {
+  canTransition,
+  COMMANDS,
+  effectiveActionState,
+  isSettled,
+  KNOWN_FUNDING,
+  KNOWN_STATES,
+  notBeginReason,
+} from "./task-state";
+import type {
+  ActionProposalJSON,
+  AttemptJSON,
+  DraftJSON,
+  HashedActionFields,
+  IdemEntry,
+  NextPressJSON,
+  OutpostRowJSON,
+  ProposalFields,
+  ReplyClaim,
+  Settled,
+  StepJSON,
+  SyncAnswer,
+  TaskDocJSON,
+  TaskEventJSON,
+  TaskRecordJSON,
+} from "./task-types";
+
+// The task object's types, limits, state table, hashes, approval rules and report checks live in task-types.ts,
+// task-limits.ts, task-state.ts, task-hash.ts, task-proposal.ts and task-reports.ts (rfc7a). This file still exports
+// each name it exported before, so no importer changed.
+export type {
+  ActionProposalJSON,
+  AttemptJSON,
+  DraftJSON,
+  NextPressJSON,
+  ReplyClaim,
+  StepJSON,
+  TaskDocJSON,
+  TaskEventJSON,
+  TaskRecordJSON,
+};
+export {
+  MAX_NAMED_REQUESTS,
+  MAX_NEXT_PRESSES,
+  MAX_OUTPOST_ENDED_HEADROOM,
+  MAX_OUTPOST_ROWS,
+  NEXT_HOLD_SECONDS,
+} from "./task-limits";
+export { JOB_REQUEST_OPTIONS, REPLY_REVISION } from "./task-proposal";
+export { effectiveActionState, KNOWN_STATES } from "./task-state";
 
 /// The routes whose writes change what the shop's task list shows (task-listing.ts), and so what its desktops show: the
 /// task itself, its commands, a run claimed, a run's asks, its draft and its end, a sweep of runs that ran out, an action
