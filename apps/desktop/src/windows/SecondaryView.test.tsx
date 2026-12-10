@@ -359,6 +359,15 @@ describe("the lane while main is not answering", () => {
     expect(markup).toContain(DICT.en["second.askCoreUnconfirmed"]);
   });
 
+  // CodeRabbit on #969: a read that failed before any row came is still said, over main's last rows, and answers nothing through the core.
+  it("says the core's history status over main's rows even when the core has no rows to draw", () => {
+    const { feed } = feedOf([], { status: "failed", older: "in_main" });
+    const markup = drawWith(true, feed);
+    expect(markup).toContain(DICT.en["second.olderInMain"]);
+    expect(markup.match(/data-testid="second-row"/g)).toHaveLength(2);
+    expect(markup).not.toContain(">four<");
+  });
+
   it("says when older messages show in main, and when part of the conversation could not be shown, and neither while main answers", () => {
     const { feed } = feedOf([{ kind: "text", itemId: "m1", text: "four" }], { older: "in_main", cut: true });
     const markup = drawWith(true, feed);

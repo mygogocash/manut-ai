@@ -46,7 +46,7 @@ export const second = {
   "second.noteStopUnconfirmed": "Could not confirm it stopped. Look in the conversation before pressing Stop again.",
   "second.answerInMain": "shown in the main window",
   "second.olderInMain": "Earlier messages show in the main window.",
-  "second.feedCut": "Part of this conversation could not be shown here. The main window shows all of it.",
+  "second.feedCut": "Part of this conversation could not be shown here. Check the main window for more of it.",
   "second.movedTitle": "This lane is open in its own window",
   "second.movedNote": "Its conversation and message box are there. Nothing was stopped, and anything you type there comes back with it.",
   "second.movedOpening": "Opening this lane in its own window",

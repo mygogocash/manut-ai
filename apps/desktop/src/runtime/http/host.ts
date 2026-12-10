@@ -97,7 +97,8 @@ import { chatLinkHandlers } from "./chatLinks";
 import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
-import { isPressTime, MAX_ROUTINES, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
+import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, problemWords, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
+import { proposeThroughAllowance } from "./routineWords";
 import type { ApiSession, SignInState } from "./session";
 import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
@@ -1452,13 +1453,15 @@ export class HttpHost {
       // or a timeout after the request went out reads `offline` too (the shell's exit codes, api_link.rs), so it is no refusal.
       // The kept read was refused before anything was sent, above.
       if (e instanceof OpError && (e.code === "unavailable" || e.code === "offline")) throw new OpError("unknown", t("job.next.unknown"));
-      this.nextSent.delete(key);
+      // Only this press's own entry: two calls can share a press after a canvas is reopened, and a later press kept under the
+      // same job key must survive this reply, or its retry would go out as a new press and could start a second run.
+      if (this.nextSent.get(key) === body) this.nextSent.delete(key);
       throw e;
     }
     await this.refresh().catch(() => undefined);
     const answered = decodeNext(json);
     if (!answered) throw new OpError("unknown", t("job.next.unknown"));
-    this.nextSent.delete(key);
+    if (this.nextSent.get(key) === body) this.nextSent.delete(key);
     return answered;
   }
 
@@ -2362,12 +2365,16 @@ export class HttpHost {
       "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
       "routine.declineOffer": async (p) => ({ routine: await this.declineOffer(p.shop, p.routine) }),
       "routine.remove": (p) => this.removeRoutine(p),
-      // The connected runtime has no model to read the owner's words with until row 304b: it says so, for a team the person owns,
-      // and never makes a card up.
+      // The owner's words, read through the workspace's free allowance for a team the person owns (item 237t2, routineWords.ts):
+      // the API asks the gateway's model and answers only the reading, which the package makes into the card. Words the API would
+      // refuse are refused here first, with nothing sent.
       "routine.propose": async (p) => {
         this.noTeam(p.shop);
-        this.ownedTeam(p.shop);
-        throw new OpError("needs_model", t("routines.wordsNotYet"));
+        const { shop } = this.ownedTeam(p.shop);
+        const words = typeof p.words === "string" ? p.words.trim() : "";
+        if (!words) throw new OpError("empty", t("routines.words.empty"));
+        if ([...words].length > MAX_WORDS) throw new OpError("too_long", t("routines.words.too_long", { max: MAX_WORDS }));
+        return proposeThroughAllowance(this.ownerLink(), shop.id, words, typeof p.request === "string" ? p.request : "");
       },
       "routine.run": (p) => this.runRoutineNow(p),
       // Customize › Connections: the shop's vault and outposts, with the owner's session (connections.ts).

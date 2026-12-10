@@ -961,6 +961,20 @@ describe("a press of Run it again expires, and an expired press never starts aga
     expect(await press("press-a", T0, T0 + PRESS_TTL_MS + 2000)).toEqual({ status: 409, body: { error: "press_expired" } });
   });
 
+  it("refuses a delayed claim sampled before a later claim pruned its press, and starts no second job", async () => {
+    const { tenant, id, press } = await setup();
+    expect((await press("press-p", T0, T0)).body.outcome).toBe("claimed");
+    for (let i = 1; i < PRESSES_KEPT; i += 1) await press(`fill-${i}`, T0 + i * 1000, T0 + i * 1000);
+    expect((await runsOf(tenant, id)).some((run) => run.press === "press-p")).toBe(false);
+    // Claim B reaches the store with a time past P's expiry, admits a new press and prunes P's record.
+    expect((await press("press-q", T0 + PRESS_TTL_MS + 5000, T0 + PRESS_TTL_MS + 5000)).body.outcome).toBe("claimed");
+    const runs = (await runsOf(tenant, id)).length;
+    // Claim A was sampled a second before P expired and arrives after the prune: it is judged at B's time, so it is
+    // refused, never taken as a new press.
+    expect(await press("press-p", T0, T0 + PRESS_TTL_MS - 1000)).toEqual({ status: 409, body: { error: "press_expired" } });
+    expect((await runsOf(tenant, id)).length).toBe(runs);
+  });
+
   it("refuses the same id with another time, and writes nothing", async () => {
     const { tenant, id, press } = await setup();
     expect((await press("press-1", T0, T0)).body.outcome).toBe("claimed");

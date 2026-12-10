@@ -5,7 +5,7 @@ import type { ChatRow, ChatState } from "@manut/machine-client";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi, type Mock } from "vitest";
 import { MobileHostProvider, type MobileHost, type WorkspaceChat, type WorkspaceChats } from "../src";
-import { Drawer, type Page } from "../src/frame/Drawer";
+import { ChatsPartialStatus, Drawer, type Page } from "../src/frame/Drawer";
 import type { PhoneChat } from "../src/frame/model";
 import { createMemoryPrefsStore, MAX_PINNED_IDS, type MobilePrefsStore } from "../src/prefsSchema";
 import { phoneStrings, phoneWords } from "./words";
@@ -69,6 +69,30 @@ describe("a list a Mac says is partial (item 222b)", () => {
   it("says nothing when the list is whole", () => {
     draw({ chats: three() });
     expect(screen.queryByTestId("phone-chats-partial")).toBeNull();
+  });
+});
+
+describe("the partial list's one live region (CodeRabbit on #949)", () => {
+  const status = () => screen.getByTestId("phone-chats-partial-status");
+
+  it("is polite and says each change once, to partial and back to whole, and nothing of how things stood when it opened", () => {
+    const view = render(<ChatsPartialStatus partial words={f} />);
+    expect(status().getAttribute("role")).toBe("status");
+    expect(status().getAttribute("aria-live")).toBe("polite");
+    expect(status().textContent).toBe("");
+    view.rerender(<ChatsPartialStatus partial={false} words={f} />);
+    expect(status().textContent).toBe(f["phone.chatsWhole"]);
+    view.rerender(<ChatsPartialStatus partial={false} words={f} />);
+    expect(status().textContent).toBe(f["phone.chatsWhole"]);
+    view.rerender(<ChatsPartialStatus partial words={f} />);
+    expect(status().textContent).toBe(f["phone.chatsPartial"]);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+  });
+
+  it("is not in the drawer, so a drawer and a sidebar both mounted do not say it twice", () => {
+    draw({ chats: three(), partial: true });
+    expect(screen.getByTestId("phone-chats-partial").getAttribute("role")).toBeNull();
+    expect(screen.queryByTestId("phone-chats-partial-status")).toBeNull();
   });
 });
 

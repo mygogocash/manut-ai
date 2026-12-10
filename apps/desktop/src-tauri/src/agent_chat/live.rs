@@ -695,6 +695,8 @@ impl ChatSessions {
         if !shows() {
             return LaneReceipt::refused("not_shown");
         }
+        // Nothing is sent here, so no turn can overtake it: main's page sends it later through its own path, which holds a message
+        // that comes while a turn runs for the turn's end.
         match self.lane_held.lock().unwrap().hold(session, command_id, text) {
             Ok(()) => LaneReceipt::Held,
             Err(code) => LaneReceipt::refused(code),
@@ -1697,7 +1699,7 @@ impl ChatSessions {
             if let Some(words) = answer {
                 line["answer"] = words.clone();
             }
-            page.journal_gate().record(line);
+            page.journal_gate().record_in_order(line);
         }
     }
 

@@ -46,7 +46,7 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteStopUnconfirmed": "停止したか確認できませんでした。もう一度停止を押す前に、会話を確かめてください。",
   "second.answerInMain": "メインウインドウに表示されます",
   "second.olderInMain": "それより前のメッセージはメインウインドウに表示されます。",
-  "second.feedCut": "この会話の一部をここに表示できませんでした。メインウインドウにはすべて表示されます。",
+  "second.feedCut": "この会話の一部をここに表示できませんでした。続きはメインウインドウで確認してください。",
   "second.movedTitle": "このレーンは専用のウインドウで開いています",
   "second.movedNote": "会話とメッセージ欄はそちらにあります。何も止まっておらず、そちらで入力した内容もいっしょに戻ります。",
   "second.movedOpening": "このレーンを専用のウインドウで開いています",

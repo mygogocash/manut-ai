@@ -10,13 +10,22 @@ const settle = async () => {
 };
 
 /** A core whose list the test sets, counting its reads. */
-function fake(first: HeldView[] = []) {
-  const core = {
+interface FakeCore {
+  list: HeldView[];
+  reads: number;
+  fail: unknown;
+  unsent: string[];
+  back: HeldView | null;
+  reader: HeldReader;
+}
+
+function fake(first: HeldView[] = []): FakeCore {
+  const core: FakeCore = {
     list: first,
     reads: 0,
-    fail: null as unknown,
-    unsent: [] as string[],
-    back: null as HeldView | null,
+    fail: null,
+    unsent: [],
+    back: null,
     reader: {
       held: async () => {
         core.reads += 1;
@@ -27,7 +36,7 @@ function fake(first: HeldView[] = []) {
         core.unsent.push(id);
         return core.back;
       },
-    } satisfies HeldReader,
+    },
   };
   return core;
 }

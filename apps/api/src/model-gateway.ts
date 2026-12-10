@@ -241,6 +241,19 @@ export async function callModel(
   request: ChatRequest,
   options: { provider?: ModelProvider; now?: () => number } = {},
 ): Promise<ModelCallResult> {
+  const result = await callModelNamed(env, tenant, request, options);
+  // `already_sent` needs a request key, which this road never sends; were it ever answered, the meter is not behaving.
+  return result.ok || result.status !== 409 ? result : { ok: false, status: 503, error: "meter_unavailable" };
+}
+
+/// One whole-answer call as `callModel` makes it, whose caller names its request (`requestKey`, item 237t2), so the meter
+/// refuses a second delivery of it (model-meter.ts, `already_sent`) with nothing held or sent, as a streamed call's is.
+export async function callModelNamed(
+  env: ModelGatewayEnv,
+  tenant: string,
+  request: ChatRequest,
+  options: { provider?: ModelProvider; now?: () => number; requestKey?: string } = {},
+): Promise<ModelCallResult | { ok: false; status: 409; error: "already_sent" }> {
   if (!isValidTenant(tenant) || !sendable(request)) return { ok: false, status: 400, error: "invalid_request" };
   const price = priceOf(request.model);
   if (!price) return { ok: false, status: 400, error: "unknown_model" };
@@ -257,9 +270,8 @@ export async function callModel(
 
   // A call the meter cannot hold is never made: an unmetered call is exactly
   // what the gateway exists to prevent.
-  const held = await hold(env, tenant, request, price, settings.settings, now);
-  // `already_sent` needs a request key, which this road never sends; were it ever answered, the meter is not behaving.
-  if (!held.ok) return held.status === 409 ? { ok: false, status: 503, error: "meter_unavailable" } : held;
+  const held = await hold(env, tenant, request, price, settings.settings, now, options.requestKey);
+  if (!held.ok) return held;
   const { callId } = held;
 
   let result: ChatResult;

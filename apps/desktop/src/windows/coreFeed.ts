@@ -23,8 +23,9 @@ import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { approvalWords, askRow, clarifyWords, questionRow, type AskStamper } from "./askRows";
 import { clip, wellFormed, wordRow } from "./laneWords";
 import { byteLength, LIMITS, type ViewItem } from "./protocol";
-import { questionAnswer } from "./questionParts";
+import { OWN_WORDS, questionAnswer } from "./questionParts";
 import { t } from "../i18n";
+import { MASK } from "../lib/secrets";
 
 /** The most entries the window keeps of its session: the core sends at most this many in one catch-up (`WINDOW_CATCH_UP` in
  *  `session_core/journal.rs`), and past it, live, the oldest goes and the view says it shows only the latest part. */
@@ -218,6 +219,8 @@ const STAMP: AskStamper = {
   settled: (item) => ({ renderReceipt: "settled", presentationVersion: item.ask_gen ?? 0 }),
   pending: () => false,
   questions: true,
+  // the journal masks as prose, so a command or a choice it changed is not offered as a button (askRows.ts)
+  journalMasked: true,
 };
 
 /** An ask the window cannot draw as a card, as words: whole when they fit a row, else cut with a mark. It has no buttons, so nothing is
@@ -230,7 +233,7 @@ function askWordsRow(item: Ask): ViewItem | null {
 /** The rows the window draws from the fold's `items`, oldest first, at most `LIMITS.items`, the newest; and the asks among them it can
  *  answer. An ask with no generation from the core (an event no core stamped) is words only, since an answer could not name it. Another
  *  shop's ask is no part of a lane's view, as in main's projection. */
-export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, ByCore> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask> } {
+export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, ByCore> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask>; truncated: boolean } {
   const rows: ViewItem[] = [];
   const asks = new Map<string, Ask>();
   for (const found of items) {
@@ -269,7 +272,8 @@ export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(
     const row = wordRow(found);
     if (row) rows.push(row);
   }
-  return { rows: rows.slice(-LIMITS.items), asks };
+  // `truncated`: the newest rows are all that are kept, so the older ones went to main's view alone and the feed must say so
+  return { rows: rows.slice(-LIMITS.items), asks, truncated: rows.length > LIMITS.items };
 }
 
 /** The rows the window draws from `entries` of one session, oldest first: at most `LIMITS.items`, the newest. Asks are folded from position
@@ -450,7 +454,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       status,
       rows: built.rows,
       cut: dropped || gap || (unfilled && entries.length > 0),
-      older: olderAsked && !olderMore && reachesStart && !trimmed && !dropped ? "none" : "in_main",
+      older: olderAsked && !olderMore && reachesStart && !trimmed && !dropped && !built.truncated ? "none" : "in_main",
       asks: new Set(asks.keys()),
       answers,
     };
@@ -487,7 +491,8 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         option = choiceId;
       } else {
         const said = questionAnswer(ask, choiceId, text);
-        if (said === null) return "unavailable";
+        // a choice the journal masked is not the agent's own choice: the card leaves it out, and a press on it is refused here too
+        if (said === null || (choiceId !== OWN_WORDS && said.includes(MASK))) return "unavailable";
         option = "answer";
         answer = said;
       }

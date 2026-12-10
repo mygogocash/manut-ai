@@ -39,6 +39,8 @@ pub const PAGE_QUEUE_BYTES: usize = 8 * 1024 * 1024;
 /// for redials whose old stream has not closed; a door holds eight phones (`remote_door::PHONES_MAX`). Past it a new stream
 /// is closed at once.
 pub const STREAMS_MAX: usize = 64;
+/// Why `core_message` sent nothing: a page is attached and answers the phone's chat itself. Never sent to a phone.
+pub const PAGE: &str = "page";
 
 /// Where the page's events go: the page's channel, or a test's list. False when the page cannot be reached.
 pub type Sink = Box<dyn Fn(&Value) -> bool + Send>;
@@ -474,6 +476,16 @@ impl Streams {
             self.emit(json!({"t": "close", "stream": stream, "reason": "closed"}), None);
         }
         result
+    }
+
+    /// A chat answer or change the shell made from the core (item 222b): as `reply_message`, but refused `PAGE` without
+    /// sending anything while a page is attached, checked under the road's lock with the send, so the core never answers
+    /// beside a page that took the road over a moment before (CodeRabbit on #949).
+    pub fn core_message(&mut self, stream: u32, session: u64, message: &[u8], road: &mut dyn Road, sessions: &Mutex<Sessions>) -> Result<(), &'static str> {
+        if self.page.is_some() {
+            return Err(PAGE);
+        }
+        self.reply_message(stream, session, message, road, sessions)
     }
 
     /// The page ends a stream it was handed; nothing comes back for it. A number this road does not hold, or the pairing's
