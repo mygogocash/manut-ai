@@ -192,7 +192,7 @@ describe("a secondary window's screens, drawn the way the shell starts it", () =
     light(null);
     const { mountSecondary } = await import("./secondaryPage");
     const listeners = new Set<() => void>();
-    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false, older: "none" as const, asks: new Set<string>(), answers: { answering: [], notes: {} } }), subscribe: () => () => {}, answer: async () => "unavailable" as const, send: async () => "unavailable" as const, stopTurn: async () => "unavailable" as const, heldReader: () => null, stop: vi.fn() };
+    const feed = { getSnapshot: () => ({ status: "reading" as const, rows: [], cut: false, older: "none" as const, asks: new Set<string>(), answers: { answering: [], notes: {} }, olderRead: "idle" as const, canOlder: false }), subscribe: () => () => {}, answer: async () => "unavailable" as const, send: async () => "unavailable" as const, stopTurn: async () => "unavailable" as const, showOlder: async () => {}, heldReader: () => null, stop: vi.fn() };
     const stop = mountSecondary(
       root as unknown as HTMLElement,
       {
