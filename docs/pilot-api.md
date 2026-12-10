@@ -5106,8 +5106,9 @@ after a 401, carries the same body and `requestId`, and a 401 is answered before
 
 **`POST /v1/buddy/hosted/routine`** with exactly `{ requestId, words }`: `requestId` as for the streamed route (16 to 64
 letters, digits, `-` or `_`, one per Enter, never reused), and `words` the owner's sentence, at most 80 code points once
-trimmed (`MAX_ROUTINE_WORDS`, the package's longest routine name) and not empty; the body at most 2 KB. Anything else is 400
-`invalid_request`. Everything before the provider is asked is the same as for the whole answer, in the same order and with the
+trimmed (`MAX_ROUTINE_WORDS`, the package's longest routine name) and not empty; the body at most 2 KB. Anything else the schema refuses is 400
+`invalid_request`, except what the body reader answers first and the route forwards unchanged: a body that is not JSON is 400
+`invalid_json` and one over 2 KB is 413 `body_too_large`. Everything before the provider is asked is the same as for the whole answer, in the same order and with the
 same answers (404 `not_enabled` while off; 401; 403 `owner_only`; 403 `consent_required`; 402 `allowance_used`), plus 409
 `already_sent` for a `requestId` the meter already has, with nothing held or sent.
 

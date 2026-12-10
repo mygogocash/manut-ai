@@ -77,6 +77,9 @@ struct GateState {
     /// An input is being sent: the agent's events wait in `held_back` until it is settled.
     holding: bool,
     held_back: Vec<Value>,
+    /// How many callers wait in [`JournalGate::hold`] right now. A test reads it to know a thread has reached the wait, where a
+    /// sleep would only guess.
+    waiting: usize,
 }
 
 /// An input being sent to the chat, from [`JournalGate::hold`]. Settled once: with the person's message when the chat took it
@@ -124,10 +127,17 @@ impl JournalGate {
     pub(crate) fn hold(self: &Arc<Self>) -> Holding {
         let mut g = self.lock();
         while g.holding {
+            g.waiting += 1;
             g = self.free.wait(g).unwrap_or_else(|e| e.into_inner());
+            g.waiting -= 1;
         }
         g.holding = true;
         Holding { gate: self.clone(), settled: false }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> usize {
+        self.lock().waiting
     }
 
     /// The chat is closed: nothing more of it is journalled, what was held back included.
@@ -1198,6 +1208,47 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// CodeRabbit on #1016 (rule 4): a lane window's grant is read again after the journal gate's wait, right before the answer
+    /// reaches the agent. The window gives the lane back while another input is being sent; the decision stays made once, the press is
+    /// undelivered as `not_shown`, and the agent hears nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_lane_window_that_lost_its_lane_while_the_gate_waited_delivers_nothing() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::session_core::agent_asks::{Answer, Receipt};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let base = std::env::temp_dir().join(format!("manut-lane-grant-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, _j, id) = journalled_standin(&dir, "s25");
+        let note = || std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default();
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(wait_for(|| !c.asks.open_asks(id).is_empty(), 10), "the agent never asked");
+        let (rid, generation) = c.asks.open_asks(id).remove(0);
+        let press = Answer { command_id: "w-1".into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen: Some(generation), by: "local:owner".into() };
+        let shown = AtomicBool::new(true);
+        let shows = || shown.load(Ordering::SeqCst);
+        let gate = c.journal_gate_of(id).expect("a journalled chat");
+        // another input is being sent: the decision's journalling waits behind it
+        let sending = gate.hold();
+        let receipt = std::thread::scope(|scope| {
+            let answering = scope.spawn(|| c.lane_answer("s25", &press, &shows).unwrap());
+            // wait for the answer to be at the gate's wait itself, then take the lane away, then let the input settle
+            assert!(wait_for(|| gate.waiting() == 1, 10), "the answer never reached the gate's wait");
+            shown.store(false, Ordering::SeqCst);
+            drop(sending);
+            answering.join().unwrap()
+        });
+        assert_eq!(receipt, Receipt::Undelivered { why: "not_shown".into() });
+        // the decision was made once, and the agent heard nothing of it
+        assert!(c.asks.open_ids(id).is_empty(), "decided in the core");
+        c.close(id);
+        assert!(wait_for(|| note().lines().any(|l| l.contains("input closed")), 10), "the agent never saw its input close");
+        assert_eq!(note().lines().filter(|l| l.contains(" answered standin-ask-")).count(), 0, "nothing reached the agent: {}", note());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn seq_of(e: &Event) -> u64 {
         e["chat_seq"].as_u64().unwrap()
     }
@@ -1724,11 +1775,14 @@ mod tests {
         let held = p.journal_gate().hold();
         sink(line("meanwhile"));
         let gate = p.journal_gate();
+        let watcher = gate.clone();
         let (done, finished) = std::sync::mpsc::channel();
         let decider = std::thread::spawn(move || {
             gate.record_in_order(json!({"event": "ask.decided", "request_id": "r1", "ask_gen": 1, "option": "once"}));
             done.send(()).unwrap();
         });
+        // Wait for the decider to be at the gate's wait itself, so a decision that did not wait could not pass by being slow to start.
+        assert!(crate::agent_chat::tests::wait_for(|| watcher.waiting() == 1, 10), "the decider never reached the gate's wait");
         assert!(finished.try_recv().is_err(), "the decision waits for the input in flight");
         held.taken(json!({"event": "user.message", "id": "local-1", "text": "hi"}));
         finished.recv_timeout(Duration::from_secs(10)).expect("the decision was journalled once the input settled");

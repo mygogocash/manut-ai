@@ -269,10 +269,36 @@ describe("Run it again", () => {
   });
 });
 
-describe("the retry messages of a refused press (CodeRabbit on #1014)", () => {
+describe("the retry messages of a refused press (CodeRabbit on #1014, #1020)", () => {
   afterEach(() => setLang("en"));
-  it.each(["en", "ja", "ko", "zh"] as const)("do not send a person to a run history the card does not show (%s)", (lang) => {
+  // The exact words of each: the press's outcome is unknown, the card's last run cannot confirm it, and a second press is conditional.
+  const said = {
+    en: {
+      alreadyPressed: "This run request was already used, but we could not confirm what happened. The latest run shown here may be from a later request. Check it before running again.",
+      expired: "This run request is too old to start the routine. An earlier request may already have started it, and the latest run shown here may be from a later request. Check before running it again.",
+      tooMany: "This routine could not start because it was started too many times in the last hour. Try again later.",
+    },
+    ja: {
+      alreadyPressed: "この実行リクエストはすでに使われていますが、結果を確認できません。ここに表示されている最新の実行は、後から送られたリクエストのものかもしれません。もう一度実行する前に確認してください。",
+      expired: "この実行リクエストは古すぎて、ルーティンを開始できません。前のリクエストですでに開始されている可能性があります。ここに表示されている最新の実行を確認してから、もう一度実行してください。",
+      tooMany: "直近1時間に開始された回数が多すぎるため、ルーティンを開始できませんでした。しばらくしてからお試しください。",
+    },
+    ko: {
+      alreadyPressed: "이 실행 요청은 이미 처리됐지만 결과를 확인할 수 없어요. 여기에 보이는 최신 실행은 나중에 보낸 요청의 결과일 수 있어요. 다시 실행하기 전에 확인해 주세요.",
+      expired: "이 실행 요청은 너무 오래되어 루틴을 시작할 수 없어요. 이전 요청이 이미 시작했을 수 있고, 여기에 보이는 최신 실행은 나중 요청의 결과일 수 있어요. 다시 실행하기 전에 확인해 주세요.",
+      tooMany: "지난 1시간 동안 너무 많이 시작되어 루틴을 시작하지 못했어요. 나중에 다시 시도해 주세요.",
+    },
+    zh: {
+      alreadyPressed: "这次运行请求已被使用，但我们无法确认结果。这里显示的最近一次运行可能来自之后的请求。再次运行前请先查看。",
+      expired: "这次运行请求已过期，无法启动定时任务。之前的请求可能已经启动了它，这里显示的最近一次运行也可能来自之后的请求。再次运行前请先查看。",
+      tooMany: "此定时任务在过去一小时内启动次数过多，这次没有启动。请稍后再试。",
+    },
+  } as const;
+  it.each(["en", "ja", "ko", "zh"] as const)("say what is unknown and when to press again, and do not send a person to a run history the card does not show (%s)", (lang) => {
     setLang(lang);
+    expect(t("routines.run.alreadyPressed")).toBe(said[lang].alreadyPressed);
+    expect(t("routines.run.expired")).toBe(said[lang].expired);
+    expect(t("routines.run.tooMany")).toBe(said[lang].tooMany);
     // The card shows only the newest run, so words that name "run history" or "the routine's runs" lead nowhere.
     const banned = /run history|routine's runs|実行履歴|실행 기록|运行记录/;
     for (const key of ["routines.run.alreadyPressed", "routines.run.expired"] as const) expect(t(key)).not.toMatch(banned);

@@ -85,7 +85,7 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
   renewed first as for every write, and the one second try after a 401 carries the same body and the same `requestId`. The
   token reaches curl as `api_request`'s does, in the config on curl's standard input, never in its arguments. Stop kills curl
   through `api_stream_stop` (once; a second Stop does nothing) and nothing after it is said; quitting stops every
-  stream, and a reloaded page stops what the page before it started before its own first Buddy answer (`buddy_close_all`). The shell stops a stream past 64 KB a line, about 1.6 MB an answer (the desktop's own two) or five
+  stream, and a reloaded page stops what the page before it started before its own first Buddy answer (`buddy_close_all`), except that when `buddy_close_all` itself fails the next chat starts anyway and the earlier stream may still be running (`runtime/mock/buddy.ts`). The shell stops a stream past 64 KB a line, about 1.6 MB an answer (the desktop's own two) or five
   minutes in all (ends `limit`, said as `bai.h.limit`), and after 45 seconds with nothing (ends `idle`, said as broken). The
   API's end line alone makes a whole answer: a clean close without it reads as broken.
 - **Limits kept here first, with nothing sent:** a message over 20,000 characters (counted by character, as the route
