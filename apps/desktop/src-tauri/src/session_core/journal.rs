@@ -616,7 +616,26 @@ impl Journal {
                 return Err("this window does not show that session".into());
             }
         }
-        let missing = self.catch_up(&st, from, scope.as_ref().map(|s| s.session.as_str()), &mut send);
+        // The catch-up sends under the journal's lock, but main can revoke the window's registration while it runs, so a scoped window
+        // is asked again before each replayed entry, as a live one is (CodeRabbit on #959): the first "no" ends the replay, sends
+        // nothing more and registers nothing.
+        let mut revoked = false;
+        let missing = {
+            let mut guarded = |d: &Delivered| {
+                if revoked {
+                    return;
+                }
+                if scope.as_ref().is_some_and(|s| !(s.shows)()) {
+                    revoked = true;
+                    return;
+                }
+                send(d);
+            };
+            self.catch_up(&st, from, scope.as_ref().map(|s| s.session.as_str()), &mut guarded)
+        };
+        if revoked {
+            return Err("this window no longer shows that session".into());
+        }
         let id = st.next_sub;
         st.next_sub += 1;
         let held = st.subs.iter().filter(|s| s.webview == webview).count();
@@ -1457,6 +1476,25 @@ mod tests {
         j.drop_webview("secondary");
         j.append("s1", msg("after the window's reload"));
         assert_eq!(seen.lock().unwrap().len(), 3);
+    }
+
+    /// CodeRabbit on #959: a registration revoked while the catch-up runs stops the replay at the next entry and registers nothing.
+    #[test]
+    fn a_window_revoked_during_its_catch_up_hears_no_more_of_it_and_registers_nothing() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE);
+        for words in ["one", "two", "three"] {
+            j.append("s1", msg(words));
+        }
+        let seen: Seen = Arc::default();
+        let s2 = seen.clone();
+        // asked once at admission and once before each replayed entry: it answers yes twice, then no
+        let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let a2 = asked.clone();
+        let scope = Scope { session: "s1".into(), shows: Box::new(move || a2.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2) };
+        let r = j.subscribe_scoped("secondary", j.hello("secondary").page, 0, None, Some(scope), move |d| s2.lock().unwrap().push(d.clone()));
+        assert!(r.is_err());
+        assert_eq!(sessions_of(&seen), [("s1".into(), 1, true)], "only the entry sent before the revocation");
+        assert!(j.state().subs.is_empty(), "nothing registered");
     }
 
     #[test]
