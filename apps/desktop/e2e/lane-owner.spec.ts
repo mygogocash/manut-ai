@@ -141,6 +141,61 @@ test.describe("the main window's lane", () => {
     }
   });
 
+  // item 358: the line can be closed, and once it is closed it stays closed on this Mac
+  test("the pane's line closes from the keyboard, focus goes to the chip the pane shows, and a closed line stays closed after a reload", async ({ page }) => {
+    await setup(page, "developer");
+    await laneOpen(page);
+    const hint = page.getByTestId("lane-pane-hint");
+    const link = page.getByTestId("lane-pane-hint-link");
+    const close = page.getByRole("button", { name: "Close this tip" });
+    await expect(hint).toBeVisible();
+    // the link stays for as long as the line shows, and the close is at the line's end, a pointer target of 24px at least, inside the pane
+    await expect(link).toBeVisible();
+    const target = (await close.boundingBox())!;
+    const line = (await hint.boundingBox())!;
+    const pane = (await page.getByTestId("lane-pane").boundingBox())!;
+    expect(target.width).toBeGreaterThanOrEqual(24);
+    expect(target.height).toBeGreaterThanOrEqual(24);
+    expect(target.x + target.width).toBeLessThanOrEqual(pane.x + pane.width);
+    expect(target.x).toBeGreaterThan((await link.boundingBox())!.x);
+    // the close stands in the height of the line's words, so a note that took the room it needs does not grow to hold a button
+    const words = (await hint.locator(".lp-hint-t").boundingBox())!;
+    expect(line.height).toBeLessThanOrEqual(words.height + 1);
+    // from the keyboard: Tab from the link reaches the close, and Enter closes it
+    await link.focus();
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(hint).toHaveCount(0);
+    // the keyboard is not left on a button that is gone: it is on the chip the pane shows, which stays pressed
+    await expect(page.getByTestId("lane-pane").locator('.fgroup [aria-pressed="true"]')).toBeFocused();
+    expect(await page.evaluate(() => localStorage.getItem("manut.code.paneHint"))).toBe("1");
+    // the pane is as it was without its line: the chips, then what the chip shows
+    for (const chip of ["diff", "preview", "tests", "files"]) await expect(page.getByTestId(`lane-chip-${chip}`)).toBeVisible();
+    await expect(page.getByTestId("lane-view-diff")).toBeVisible();
+    // and after a reload, a lane opened again draws its pane with no line
+    await page.reload();
+    await laneOpen(page);
+    await expect(page.getByTestId("lane-pane")).toBeVisible();
+    await expect(page.getByTestId("lane-pane-hint")).toHaveCount(0);
+    await expect(page.getByTestId("lane-view-diff")).toBeVisible();
+  });
+
+  test("closing the line leaves the choice of view alone, and a closed line stays closed when the developer's view comes back", async ({ page }) => {
+    await setup(page, "developer");
+    const id = await laneOpen(page);
+    await page.getByRole("button", { name: "Close this tip" }).click();
+    await expect(page.getByTestId("lane-pane-hint")).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("manut.code.view"))).toBe("developer");
+    // the owner's view draws no pane, and the developer's view that comes back draws the pane without the line the person closed
+    await switchTo(page, "owner");
+    await expect(page.getByTestId("lane-pane")).toHaveCount(0);
+    await switchTo(page, "developer");
+    await openSession(page, id);
+    await expect(page.getByTestId("lane-pane")).toBeVisible();
+    await expect(page.getByTestId("lane-pane-hint")).toHaveCount(0);
+  });
+
   test("keeps the lane's state tag and drops only the branch beside it, once a turn has shown something", async ({ page }) => {
     await setup(page, "owner");
     const id = await laneOpen(page);
@@ -281,14 +336,17 @@ test.describe("the main window's lane", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("palette"), view).toHaveCount(0);
 
-      // Quick open: its key opens the palette on the lane's files, and there are no files to find where no pane would show them
+      // Quick open: its key opens the palette on the lane's files, and there are no files to find where no pane would show them: the key
+      // opens the command palette there instead (item 358), as it does with no lane open, with no Quick open row in it
       await page.keyboard.press(`${mod}+KeyP`);
-      await expect(page.getByTestId("palette"), view).toHaveCount(shown ? 1 : 0);
-      if (shown) {
-        await expect(page.getByTestId("palette-input")).toHaveAttribute("aria-label", "Quick open");
-        await page.keyboard.press("Escape");
-        await expect(page.getByTestId("palette")).toHaveCount(0);
+      await expect(page.getByTestId("palette"), view).toHaveCount(1);
+      await expect(page.getByTestId("palette-input"), view).toHaveAttribute("aria-label", shown ? "Quick open" : "Command palette");
+      if (!shown) {
+        await page.getByTestId("palette-input").fill("Quick open");
+        await expect(page.getByTestId("palette-row").filter({ hasText: /^Quick open/ }), view).toHaveCount(0);
       }
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("palette"), view).toHaveCount(0);
 
       // the pane's own keys, with the keyboard off the box: with no pane drawn they set nothing, so that the developer's view is as it was
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -403,8 +461,11 @@ test.describe("the lane's own window", () => {
     await expect(page.getByTestId("second-pane")).toBeVisible();
     await expect(page.getByTestId("second-pane-hint")).toContainText("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
     await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", "developer");
-    // the line is in this window as text; the main window holds the setting, so the window offers no link to it
-    await expect(page.getByTestId("second-pane-hint").getByRole("button")).toHaveCount(0);
+    // the line is in this window as text; the main window holds the setting, so the window offers no link to it, and its one button is the
+    // close the line has since item 358
+    await expect(page.getByTestId("second-pane-hint").getByRole("button")).toHaveCount(1);
+    await expect(page.getByTestId("second-pane-hint").getByRole("button")).toHaveAccessibleName("Close this tip");
+    await expect(page.getByTestId("second-pane-hint").getByText("Change what you see in Settings")).toHaveCount(0);
     await conversation(page);
 
     // another window of the app (main) writes the choice: the storage event reaches this one
@@ -421,6 +482,56 @@ test.describe("the lane's own window", () => {
     await expect(page.getByTestId("second-pane")).toBeVisible();
     await expect(page.getByTestId("second-view-diff")).toContainText("src/a.ts (+1 -1)");
     await conversation(page);
+    await main.close();
+  });
+
+  // item 358: one flag in this Mac's storage, so a close in this window is a close in the main window, and the other way round
+  test("closes its line as the main window's does: the main window's goes with it, one opened later has none, and focus stays in the pane", async ({ page }) => {
+    await open(page);
+    const hint = page.getByTestId("second-pane-hint");
+    await expect(hint).toBeVisible();
+    // a lane open in the main window beside this one, which draws the same line with its link
+    const main = await page.context().newPage();
+    await setup(main, "developer");
+    await laneOpen(main);
+    await expect(main.getByTestId("lane-pane-hint")).toBeVisible();
+    // with the mouse this time: the close is the line's one button here, since this window cannot open Settings
+    const close = hint.getByRole("button", { name: "Close this tip" });
+    const target = (await close.boundingBox())!;
+    expect(target.width).toBeGreaterThanOrEqual(24);
+    expect(target.height).toBeGreaterThanOrEqual(24);
+    await close.click();
+    await expect(hint).toHaveCount(0);
+    await expect(page.getByTestId("second-chip-diff")).toBeFocused();
+    await expect(page.getByTestId("second-view-diff")).toContainText("src/a.ts (+1 -1)");
+    // the main window hears it as a changed key, and its pane stays
+    await expect(main.getByTestId("lane-pane-hint")).toHaveCount(0);
+    await expect(main.getByTestId("lane-pane")).toBeVisible();
+    expect(await main.evaluate(() => localStorage.getItem("manut.code.paneHint"))).toBe("1");
+    // a window opened later reads the same flag
+    const later = await page.context().newPage();
+    await setup(later, "developer");
+    await laneOpen(later);
+    await expect(later.getByTestId("lane-pane")).toBeVisible();
+    await expect(later.getByTestId("lane-pane-hint")).toHaveCount(0);
+    await main.close();
+    await later.close();
+  });
+
+  test("hears a close made in the main window as a changed key, or by coming back to the front when no event reached it", async ({ page }) => {
+    await open(page);
+    await expect(page.getByTestId("second-pane-hint")).toBeVisible();
+    const main = await page.context().newPage();
+    await main.goto("/");
+    await main.evaluate(() => localStorage.setItem("manut.code.paneHint", "1"));
+    await expect(page.getByTestId("second-pane-hint")).toHaveCount(0);
+    await expect(page.getByTestId("second-pane")).toBeVisible();
+    // a flag taken away is a line that was never closed, and the window comes back to the front: it reads the key again
+    await page.evaluate(() => {
+      localStorage.removeItem("manut.code.paneHint");
+      window.dispatchEvent(new Event("focus"));
+    });
+    await expect(page.getByTestId("second-pane-hint")).toBeVisible();
     await main.close();
   });
 

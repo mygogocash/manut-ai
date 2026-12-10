@@ -301,6 +301,8 @@ export const lane = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.",
   "lane.pane.viewLink": "Change what you see in Settings",
+  // The button that closes that line for good, in the pane and in a lane's own window (item 358)
+  "lane.pane.viewClose": "Close this tip",
   // The owner's header, in place of the pane's Preview view: one line while the lane's preview runs, and its Stop (item 251b)
   "lane.owner.previewStarting": "Preview starting",
   "lane.owner.previewRunning": "Preview running",

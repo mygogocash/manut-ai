@@ -381,6 +381,78 @@ describe("the invite's card (CodeRabbit, 5 Dec 2026)", () => {
   });
 });
 
+describe("inviting yourself (item 359: \"You can't invite yourself; the field says so\")", () => {
+  const SAID = "That is your own account. You can't invite yourself. Write your helper's LINE ID or email address.";
+  const withOwner = (identity: ShopPeople["owner"]["identity"]): PeopleProps => props({ state: { kind: "ready", value: people({ owner: { name: "Fon", devices: 1, ...(identity === undefined ? {} : { identity }) } }) } });
+  const email = withOwner({ kind: "email", address: "Fon@Example.com" });
+  const cardFor = (contact: string, p: PeopleProps, online = true) => renderToString(<InviteCard ask={{ name: "Me too", contact }} p={p} online={online} />);
+
+  it("says so in the field at once, in its polite line in place of the help, for the owner's own address in any letters", () => {
+    setLang("en");
+    for (const contact of ["fon@example.com", "FON@EXAMPLE.COM", "  Fon@Example.com "]) {
+      const html = cardFor(contact, email);
+      expect(words(html), contact).toContain(SAID);
+      // one line says one thing: the help that the sentence replaces is not drawn beside it
+      expect(words(html), contact).not.toContain("Manut AI does not send the invite. You get a link");
+      expect(tag(html, "team-people-contact"), contact).toMatch(/aria-invalid="true"/);
+    }
+  });
+
+  it("holds Make invite link for it, with that reason, and leaves Cancel to press", () => {
+    setLang("en");
+    const html = cardFor("fon@example.com", email);
+    expect(tag(html, "team-people-make")).toMatch(/aria-disabled="true"/);
+    expect(tag(html, "team-people-make")).toContain("You can&#x27;t invite yourself");
+    expect(tag(html, "team-people-form-cancel")).not.toMatch(/aria-disabled|\sdisabled/);
+  });
+
+  it("compares a LINE ID exactly and never takes an email for a LINE ID", () => {
+    setLang("en");
+    const line = withOwner({ kind: "line", id: "fon.line" });
+    expect(words(cardFor("fon.line", line))).toContain(SAID);
+    for (const contact of ["Fon.Line", "fon.line2", "fon@example.com"]) {
+      expect(words(cardFor(contact, line)), contact).not.toContain("You can't invite yourself");
+      expect(tag(cardFor(contact, line), "team-people-make"), contact).not.toMatch(/aria-disabled/);
+    }
+  });
+
+  it("says nothing of another address, of a half-typed one, and of an empty box, and lets the invite be made", () => {
+    setLang("en");
+    for (const contact of ["mint@example.com", "fon@example.co", "fon@example.com.au", ""]) {
+      const html = cardFor(contact, email);
+      expect(words(html), contact).not.toContain("You can't invite yourself");
+      expect(tag(html, "team-people-contact"), contact).not.toMatch(/aria-invalid/);
+    }
+    expect(tag(cardFor("mint@example.com", email), "team-people-make")).not.toMatch(/aria-disabled/);
+  });
+
+  it("says nothing when the runtime does not say who the owner is, and nothing while the list is not read: the runtime's own refusal then stands", () => {
+    setLang("en");
+    for (const p of [withOwner(undefined), withOwner(null), props({ state: LOADING }), props({ state: { kind: "unavailable", code: "internal", message: "no" } })]) {
+      const html = cardFor("fon@example.com", p);
+      expect(words(html)).not.toContain("You can't invite yourself");
+      expect(tag(html, "team-people-make")).not.toMatch(/aria-disabled/);
+    }
+  });
+
+  it("still tells a malformed address in the address's own words, never as the owner's", () => {
+    setLang("en");
+    const html = cardFor("fon@", email);
+    expect(words(html)).not.toContain("You can't invite yourself");
+    expect(tag(html, "team-people-make")).toMatch(/aria-disabled="true"/);
+  });
+
+  it("says it in each language, in words and not in a key", () => {
+    const starts = { ja: "それはご自身のアカウントです", ko: "그건 내 계정이에요", zh: "这是你自己的账号" } as const;
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const html = words(cardFor("fon@example.com", email));
+      expect(html, lang).toContain(starts[lang]);
+      expect(html, lang).not.toMatch(/people\.err|\{\w+\}/);
+    }
+  });
+});
+
 describe("loading and not loading", () => {
   it("shows a skeleton and nothing to press while it reads, and tells a screen reader the section is busy", () => {
     const html = draw(props({ state: LOADING }));

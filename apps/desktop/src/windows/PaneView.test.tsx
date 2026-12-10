@@ -1,8 +1,9 @@
 // The pane beside a lane in its own window, as markup (item 163h), in all four languages. There is no document in this node test, so each
 // state is drawn to a string; what a person does in it is paneActions.test.ts, and the real browser is e2e/lane-pane-window.spec.ts.
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { designFrameName } from "../code/designPick";
+import { PANE_HINT_KEY } from "../code/paneHint";
 import { FRAME_SANDBOX } from "../code/previewFrame";
 import { DICT, LANGS, setLang, type Lang } from "../i18n";
 import { PaneView } from "./PaneView";
@@ -54,23 +55,55 @@ describe("the chips", () => {
 
 // item 251b: the design canvas's Code board ends on a line under the chips that says what the owner's view is and where to change it. The
 // window draws the line and no link, since it holds no store to open Settings with; the main window's pane has both (LanePane.test.tsx).
+// Since item 358 the line has a close, which both windows draw and which keeps the line closed on this Mac (code/paneHint.ts).
 describe("the board's last line under the chips", () => {
-  it("is drawn once, between the chips and the page, in each language's own words, with nothing to press in it", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is drawn once, between the chips and the page, in each language's own words, with a close and no link in it", () => {
     for (const lang of LANGS) {
       setLang(lang);
       const markup = draw(state());
       expect(markup.match(/data-testid="second-pane-hint"/g), lang).toHaveLength(1);
-      expect(markup, lang).toContain(`>${escaped(DICT[lang]["lane.pane.viewHint"])}</p>`);
+      // the mark (`data-pane-hint`) is how a close heard from the main window finds out that the focus is on this line (code/paneHint.ts)
+      expect(markup, lang).toContain('data-testid="second-pane-hint" data-pane-hint=""');
+      expect(markup, lang).toContain(`<span class="second-pane-hint-t">${escaped(DICT[lang]["lane.pane.viewHint"])}</span>`);
       expect(markup.indexOf('data-testid="second-chip-files"'), lang).toBeLessThan(markup.indexOf('data-testid="second-pane-hint"'));
       expect(markup.indexOf('data-testid="second-pane-hint"'), lang).toBeLessThan(markup.indexOf('data-testid="second-view-diff"'));
       // the link's words are the main window's: this window has no way to open Settings, so it does not offer one
       expect(markup, lang).not.toContain(escaped(DICT[lang]["lane.pane.viewLink"]));
-      if (lang !== "en") expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
+      // the one button in the line is its close, named in the language's own words
+      const line = markup.slice(markup.indexOf('data-testid="second-pane-hint"'), markup.indexOf('data-testid="second-view-diff"'));
+      expect(line.match(/<button /g), lang).toHaveLength(1);
+      expect(line, lang).toContain(`aria-label="${escaped(DICT[lang]["lane.pane.viewClose"])}"`);
+      expect(line, lang).toContain('data-testid="second-pane-hint-close"');
+      if (lang !== "en") {
+        expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
+        expect(DICT[lang]["lane.pane.viewClose"], lang).not.toBe(DICT.en["lane.pane.viewClose"]);
+      }
     }
   });
 
   it("is there for every chip, as the chips are", () => {
     for (const chip of ["diff", "preview", "tests", "files"] as const) expect(draw(state({ chip, page: null })), chip).toContain('data-testid="second-pane-hint"');
+  });
+
+  it("is not drawn once the person closed it on this Mac, in either window, and the chips and the page are as they were", () => {
+    vi.stubGlobal("localStorage", { getItem: (key: string) => (key === PANE_HINT_KEY ? "1" : null) });
+    for (const chip of ["diff", "preview", "tests", "files"] as const) {
+      const markup = draw(state({ chip, page: null }));
+      expect(markup, chip).not.toContain("second-pane-hint");
+      for (const view of ["diff", "preview", "tests", "files"] as const) expect(markup, `${chip} ${view}`).toContain(`data-testid="second-chip-${view}"`);
+      expect(markup, chip).toContain(`data-testid="second-view-${chip}"`);
+    }
+  });
+
+  it("is drawn when storage holds anything else, or cannot be read", () => {
+    for (const stored of ["0", "", "true", "yes", null]) {
+      vi.stubGlobal("localStorage", { getItem: () => stored });
+      expect(draw(state()), String(stored)).toContain('data-testid="second-pane-hint"');
+    }
+    vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); } });
+    expect(draw(state())).toContain('data-testid="second-pane-hint"');
   });
 });
 

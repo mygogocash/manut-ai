@@ -131,6 +131,11 @@ export interface ShopPeople {
     name: string;
     /** how many devices have the owner's account signed in to this shop; null when no account is linked to it */
     devices: number | null;
+    /** The owner's own account, a LINE ID or an email, so the invite form can say "You can't invite yourself" before anything is
+     *  sent (item 359). Absent or null when the runtime does not know it, and then nothing is refused on this ground: the
+     *  connected API keeps the owner's account only as an opaque subject and answers no address (`GET /v1/people`), so this
+     *  is set by Practice alone today. */
+    identity?: PersonIdentity | null;
   };
   helpers: ShopHelper[];
   invites: ShopInvite[];
@@ -190,8 +195,9 @@ export interface PeopleOps {
   "people.inviteApprovalDecision": { params: { shop: string; approval: InviteApproval; approve: boolean }; result: Record<string, never> };
   /** An invite for `identity` to `shop` (as `people.list` named it), named `name`. When `approval` is given, the settled
    *  invite approval for that exact name and identity is consumed atomically. The answer holds the link to send. Refused
-   *  `invalid_name`, `bad_identity`, `already_invited` (an invite for that account waits), `already_helper`, `helper_limit` (the
-   *  shop has its three helpers, invites that wait included). */
+   *  `invalid_name`, `bad_identity`, `is_owner` (the owner's own account, when the runtime knows it: `owner.identity`),
+   *  `already_invited` (an invite for that account waits), `already_helper`, `helper_limit` (the shop has its three helpers,
+   *  invites that wait included). */
   "people.invite": { params: { shop: string; name: string; identity: PersonIdentity; approval?: string }; result: { invite: ShopInvite } };
   /** Cancels one invite of `shop` that waits. Refused `unknown_invite`, `not_pending`. */
   "people.cancelInvite": { params: { shop: string; invite: string }; result: { invite: string } };

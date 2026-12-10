@@ -115,7 +115,10 @@ test("draws the pane beside the conversation from the page main published, with 
   await open(page);
   await expect(page.getByTestId("second-transcript")).toHaveCount(1);
   await expect(page.getByTestId("second-pane")).toHaveCount(1);
-  await expect(page.getByTestId("second-pane").getByRole("button")).toHaveText(["Diff", "Preview", "Tests", "Files"]);
+  // the four chips, in order, and after them the one button of the standing line under them, which closes it (item 358)
+  await expect(page.locator('[data-testid^="second-chip-"]')).toHaveText(["Diff", "Preview", "Tests", "Files"]);
+  await expect(page.getByTestId("second-pane").getByRole("button")).toHaveText(["Diff", "Preview", "Tests", "Files", "×"]);
+  await expect(page.getByTestId("second-pane-hint-close")).toHaveAccessibleName("Close this tip");
   await expect(page.getByTestId("second-chip-diff")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByTestId("second-pane-text")).toContainText("src/a.ts (+1 -1)");
   await expect(page.locator(".pd-add")).toHaveText("+new");

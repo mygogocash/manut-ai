@@ -47,6 +47,14 @@ export const routinesLine = (n: number): string => (n === 0 ? t("pause.routines0
 
 export const jobsLine = (n: number): string => (n === 0 ? t("pause.jobs0") : n === 1 ? t("pause.job1") : t("pause.jobs", { n }));
 
+/** How many of a leaving member's running jobs the removal's question names. The rest are counted ("and 2 more"), so a member with many
+ *  jobs does not push the two answers off the screen. */
+export const REMOVE_JOBS_SHOWN = 3;
+
+/** The jobs of one member among the team's running ones: what removing that member does not stop. `bot` is the member's id, which is
+ *  what a tile's name is and what a running job carries. */
+export const jobsOfMember = (running: readonly PausedJob[], bot: string): PausedJob[] => running.filter((j) => j.bot === bot);
+
 /** The running jobs that send things, with how much of it has already gone out: "What has already gone out stays out". */
 export function goneOut(running: readonly PausedJob[]): { id: string; title: string; sent: number; total: number }[] {
   return running.flatMap((j) => (j.out ? [{ id: j.id, title: j.title, sent: j.out.sent, total: j.out.total }] : []));

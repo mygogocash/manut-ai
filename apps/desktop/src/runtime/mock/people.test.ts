@@ -27,7 +27,7 @@ describe("Practice's people", () => {
     const { rt } = await open();
     expect(await rt.request("people.list", {})).toEqual({
       shop: OWN_SHOP,
-      owner: { name: "Fon", devices: 1 },
+      owner: { name: "Fon", devices: 1, identity: { kind: "email", address: "fon@example.com" } },
       helpers: [{ id: "practice-helper-mint", name: "Mint", identity: { kind: "email", address: "mint@example.com" }, joinedAt: T0 - 22 * DAY, devices: 2, lastSeenAt: T0 - 12 * 60, hours: { from: "18:00", to: "22:00" }, mayHours: true, sees: { sales: false, chats: false } }],
       invites: [
         {
@@ -66,6 +66,18 @@ describe("Practice's people", () => {
     await rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: invite.id });
     // a LINE ID is compared exactly
     expect((await rt.request("people.invite", beamB)).invite.state).toBe("pending");
+  });
+
+  it("refuses an invite for the owner's own account, in any letters, and opens no approval for it (item 359: you can't invite yourself)", async () => {
+    const { rt } = await open();
+    for (const address of ["fon@example.com", " FON@Example.COM "]) {
+      expect(await refusal(rt.request("people.inviteApproval", { shop: OWN_SHOP, name: "Me", identity: { kind: "email", address } })), `${address} approval`).toBe("is_owner");
+      expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Me", identity: { kind: "email", address } })), `${address} invite`).toBe("is_owner");
+    }
+    // nothing was made: Beam's is still the only invite, and the owner's own account has no place taken
+    expect((await rt.request("people.list", {})).invites.map((i) => i.name)).toEqual(["Beam"]);
+    // a LINE ID that only reads like the address is another account, and anyone else is invited as before
+    expect((await rt.request("people.invite", { shop: OWN_SHOP, name: "Other", identity: { kind: "line", id: "fon@example.com" } })).invite.state).toBe("pending");
   });
 
   it("sets what one helper may see, one switch at a time, and lists it with them", async () => {
