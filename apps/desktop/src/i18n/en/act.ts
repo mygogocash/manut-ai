@@ -82,6 +82,8 @@ export const act = {
   "act.hide": "Hide",
   "act.msgSent": "The message as sent",
   "act.postText": "Post text",
+  // a customer's message the log lists without having sent it (waiting, failed or not confirmed), so it is not "as sent" (item 360)
+  "act.msgText": "The message",
   "act.open": "Open {item}",
   "act.st.sent": "Sent",
   "act.st.checked": "Checked",
@@ -90,6 +92,9 @@ export const act = {
   "act.st.used": "Used",
   "act.st.changed": "Changed",
   "act.st.needs": "Needs you",
+  // item 360: failures are lines of the log too. "Not confirmed" is an outcome nobody can state, so it is neither Failed nor Sent
+  "act.st.failed": "Failed",
+  "act.st.unsure": "Not confirmed",
   "act.exp.title": "Export to CSV",
   "act.exp.desc": "One row per event: the time, who did it, what happened, the item and who approved it.",
   "act.exp.range": "Date range",
@@ -107,6 +112,8 @@ export const act = {
   "act.exp.downloaded": "Downloaded",
   "act.csv.date": "Date",
   "act.csv.time": "Time",
+  // the same moment in UTC, beside the local time (flows/more.md, Activity; item 360)
+  "act.csv.utc": "Time (UTC)",
   "act.csv.event": "Event",
   "act.csv.status": "Status",
   "act.csv.note": "Note",
