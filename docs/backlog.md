@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 1, waiting on another item 5, waiting on the owner 26, later 21, parked 4.
+In flight 2, ready to build 2, waiting on another item 5, waiting on the owner 26, later 22, parked 4.
 
 ## In flight (2)
 
@@ -17,12 +17,13 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 221f | `feat/window-core-rest` | What 221e and #1016 left (`docs/decisions/221e-window-turn-stop.md`, its "Left" row; `crpm4-window-findings.md`): the window knows when main's page is loading (the shell ... | Opus |
 | 304f | `feat/meter-by-feature` | What 304d left (`docs/decisions/304d-buddy-stream-shell.md`): the allowance's meter by feature: every call record names what made the call (Buddy's chat, its streamed ... | Opus |
 
-## Ready to build (1)
+## Ready to build (2)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
+| 221g | What 221e left in the window's feed (`apps/desktop/src/windows/coreFeed.ts`; CodeRabbit on #1030): older history paged past the one page the window reads now ... | Sonnet |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 
 ## Waiting on another item (5)
@@ -66,7 +67,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (21)
+## Later (22)
 
 | Item | What |
 | --- | --- |
@@ -88,6 +89,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 270b | What keeps running, the rest (#377): list commands an agent runs other than by `sh -c` (OpenCode, the ACP agents), keep a long-lived agent `sh -c` and a shell ... |
 | 289 | The outpost's supervised trial on a real site (`officeExternalWrites`; `docs/browser-control.md`, "Next slices" 1). The owner, 6 Dec: not now, after the pilot ... |
 | 294 | (the owner, 4 Dec 2026: Windows and Android are not a priority yet, so this waits until the owner asks for Windows) A Windows machine, or a Windows runner in CI, for the ... |
+| 304g | The model menu 304d left (`docs/decisions/304d-buddy-stream-shell.md`, its first row; CodeRabbit on #1030): a menu of the allowance's models in Settings, built only once ... |
 | 326c | The fourth text size, Largest at 125% (#547): decision 326 chose three sizes and made the fourth its own item. Size S |
 | 334 | The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). |
 | 339c | Remove on a chat in More (339b, `docs/decisions/339b-drawer-chat-remove.md`): 339b shipped removal in the mobile drawer only, because More has no chat list. Draw the ... |
