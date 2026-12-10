@@ -76,9 +76,18 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
   of workspace or a sign-out (`HostedScope`) is dropped and the request stopped for good, even if the workspace is switched
   back before the next piece. The scope is read at each piece and at the end, not watched, so a switch away and back again
   between two pieces, with no piece in between, is not seen and the answer goes on in the first workspace. A cut or broken answer keeps what came and
-  says why after it (`bai.h.cut`, `bai.h.broken`). `HostedLines` reads the API's lines within 64 KB a line and about 1.6 MB
-  an answer. The connected link still answers whole: the shell's request command (`api_request`, curl) hands the page the
-  whole body, so the words would arrive at once; a streaming shell command is "Left".
+  says why after it (`bai.h.cut`, `bai.h.broken`, and `bai.h.limit` for one this app stopped at its own limit). `HostedLines`
+  reads the API's lines within 64 KB a line and about 1.6 MB an answer, and past either ends at the limit.
+- **Through the shell, as it is written (item 304d).** The connected link (`hostedLink` in `runtime/http/hostedLink.ts`)
+  streams through the shell's `api_stream` command (`src-tauri/src/api_stream.rs`), which reaches only
+  `POST /v1/buddy/hosted/stream` and hands each piece to the page on a Tauri channel as curl reads it. The session layer
+  sends it (`OwnerLink.writeVia` with `streamingFetch` from `runtime/http/shell.ts`), so the owner session is opened or
+  renewed first as for every write, and the one second try after a 401 carries the same body and the same `requestId`. The
+  token reaches curl as `api_request`'s does, in the config on curl's standard input, never in its arguments. Stop kills curl
+  through `api_stream_stop` (once; a second Stop does nothing) and nothing after it is said; quitting stops every
+  stream, and a reloaded page stops what the page before it started before its own first Buddy answer (`buddy_close_all`). The shell stops a stream past 64 KB a line, about 1.6 MB an answer (the desktop's own two) or five
+  minutes in all (ends `limit`, said as `bai.h.limit`), and after 45 seconds with nothing (ends `idle`, said as broken). The
+  API's end line alone makes a whole answer: a clean close without it reads as broken.
 - **Limits kept here first, with nothing sent:** a message over 20,000 characters (counted by character, as the route
   counts) and instructions over 16,000. The conversation is cut to the newest 100 messages that fit the key road's 150 KB,
   starting with the person.
@@ -115,9 +124,8 @@ gives these roads tools, each tool call goes through approval-core's ask as the 
 1. Where the allowance answers in Connected (the owner's call, above). Settings reads the allowance when it opens and again
    when the workspace switches (item 304b), dropping the earlier workspace's use at once; it does not poll, so use by another
    device shows only on the next open or switch.
-   The shell's streaming request command is left too, so the connected link streams (`HostedLink.stream` over it, read with
-   `HostedLines`), and a runtime handing `ChoosingBuddy` a `HostedBuddy` with its `HostedScope` (item 304c built the API's
-   stream and the desktop's streamed road).
+   A runtime handing `ChoosingBuddy` a `HostedBuddy` with its `HostedScope` is left with it (item 304c built the API's
+   stream and the desktop's streamed road, and item 304d the shell's streaming command the connected link streams over).
 2. A model menu for the own-key road, and more providers (Gemini, OpenRouter).
 3. A keychain on Windows and Linux: there the keys row says this computer cannot keep a key yet.
 4. Tools on the own-key and hosted roads, each through approval-core.

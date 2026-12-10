@@ -160,7 +160,7 @@ pub(crate) fn checked_bearer(token: &str) -> Result<(), &'static str> {
 
 /// A JSON body: within the API's own limit, and no control characters but line breaks and tabs (JSON writes the
 /// others escaped, so one here means the page sent something that is not what it says).
-fn checked_body(url: &str, method: &str, body: &str) -> Result<(), &'static str> {
+pub(crate) fn checked_body(url: &str, method: &str, body: &str) -> Result<(), &'static str> {
     let limit = if method == "POST" && api_path(url) == FACE_PATH { MAX_FACE_BODY } else { MAX_BODY };
     if body.len() > limit {
         return Err("body too large");
@@ -198,7 +198,8 @@ const APP_USER_AGENT: &str = "ManutAI-App";
 /// The request as the config curl reads from its standard input. It holds the token, so it is wiped when dropped, and
 /// it is sized up front so no copy of it is left behind by a reallocation.
 pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&str>) -> Zeroizing<String> {
-    let room = 256 + url.len() + bearer.map_or(0, str::len) + body.map_or(0, |b| b.len() * 2);
+    // 320: the fixed lines come to under 200 bytes, and the streamed request (api_stream.rs) adds one more header.
+    let room = 320 + url.len() + bearer.map_or(0, str::len) + body.map_or(0, |b| b.len() * 2);
     let mut config = Zeroizing::new(String::with_capacity(room));
     config_line(&mut config, "url", url);
     if method != "GET" {
@@ -221,24 +222,15 @@ pub fn curl_config(url: &str, method: &str, bearer: Option<&str>, body: Option<&
     config
 }
 
-/// curl's command line: nothing secret, the same for every request. `-q` must come first to skip `.curlrc`.
+/// The start of every command line the shell runs curl with for the API: nothing secret. `-q` must come first to skip
+/// `.curlrc`. The streamed request (api_stream.rs) starts with these too, so the two cannot drift apart.
+pub(crate) const CURL_BASE: [&str; 8] = ["-q", "--silent", "--show-error", "--globoff", "--proto", "=http,https", "--connect-timeout", "10"];
+
+/// curl's command line: nothing secret, the same for every request.
 pub fn curl_args() -> Vec<&'static str> {
-    vec![
-        "-q",
-        "--silent",
-        "--show-error",
-        "--globoff",
-        "--proto",
-        "=http,https",
-        "--connect-timeout",
-        "10",
-        "--max-time",
-        "30",
-        "--write-out",
-        "\\n__manut_status__:%{http_code}",
-        "--config",
-        "-",
-    ]
+    let mut args = CURL_BASE.to_vec();
+    args.extend(["--max-time", "30", "--write-out", "\\n__manut_status__:%{http_code}", "--config", "-"]);
+    args
 }
 
 /// The system's own curl, by full path where the system keeps one.
@@ -267,7 +259,7 @@ pub(crate) fn curl_program() -> PathBuf {
 const PUT_PATHS: [&str; 2] = ["/v1/consent/cloud", "/v1/answers/style"];
 
 /// The path of an address `checked_url` passed, with its query: everything from the first `/` after the host.
-fn api_path(url: &str) -> &str {
+pub(crate) fn api_path(url: &str) -> &str {
     let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://")).unwrap_or(url);
     rest.find('/').map_or("", |slash| &rest[slash..])
 }
@@ -389,7 +381,7 @@ fn parse_sealed(mut out: Zeroizing<Vec<u8>>) -> Result<(u16, Zeroizing<String>),
 
 /// curl's exit codes that mean the host was not reached (resolving, connecting, timing out, the connection dropping),
 /// as opposed to a request that was wrong.
-fn offline_exit(code: i32) -> bool {
+pub(crate) fn offline_exit(code: i32) -> bool {
     matches!(code, 5 | 6 | 7 | 28 | 35 | 52 | 55 | 56)
 }
 

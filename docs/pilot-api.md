@@ -5092,6 +5092,10 @@ provider's stream and settles the same way; the settlement runs on after the con
 settlement that is lost leaves the hold to expire and be charged its worst case, as for every call. The same rate limit
 (`CHAT_LIMITER`) counts every try while on.
 
+The desktop reads it through the shell's `api_stream` command (item 304d, `apps/desktop/src-tauri/src/api_stream.rs`), which
+reaches this path alone and hands the page each piece as it comes. It sends a message once per press: its one second try,
+after a 401, carries the same body and `requestId`, and a 401 is answered before the body is read, so nothing was claimed.
+
 ### A routine in the owner's words (item 237t2)
 
 **`POST /v1/buddy/hosted/routine`** with exactly `{ requestId, words }`: `requestId` as for the streamed route (16 to 64
