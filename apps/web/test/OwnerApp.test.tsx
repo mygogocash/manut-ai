@@ -148,13 +148,13 @@ describe("what waits across the workspaces", () => {
     expect(within(reply).getByTestId("ask-words").getAttribute("lang")).toBe("th");
     expect(within(reply).getByText("LINE reply")).toBeTruthy();
     expect(within(reply).getByText(/^Northlight Studio, asked /)).toBeTruthy();
-    expect(within(reply).getByRole("button", { name: /^Approve\b/ })).toBeTruthy();
-    expect(within(reply).getByRole("button", { name: /^Decline\b/ })).toBeTruthy();
+    expect(within(reply).getByRole("button", { name: "Approve" })).toBeTruthy();
+    expect(within(reply).getByRole("button", { name: "Decline" })).toBeTruthy();
     // The owner decides their books; the sentence is the control plane's own.
     const books = card("bm-books");
     expect(within(books).getByText(s.sentenceLabel)).toBeTruthy();
     expect(within(books).getByTestId("ask-words").textContent).toBe(BOOKS);
-    expect(within(books).getByRole("button", { name: /^Approve\b/ })).toBeTruthy();
+    expect(within(books).getByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
   it("shows a helper what waits for the owner, and offers them no answer to it", async () => {
@@ -171,7 +171,7 @@ describe("what waits across the workspaces", () => {
     const { api, decisions } = twoShops();
     renderWithApi(<OwnerApp />, api);
     await openNeeds();
-    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /^Approve\b/ }));
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText(s.sent)).toBeTruthy();
     expect(decisions).toEqual([{ shop: OWNED.id, requestId: "bm-reply", optionId: "approve", seenRevision: 1 }]);
   });
@@ -183,10 +183,10 @@ describe("what waits across the workspaces", () => {
     }));
     renderWithApi(<OwnerApp />, twoShops({ webDecide }).api);
     await openNeeds();
-    const approve = within(card("bm-reply")).getByRole("button", { name: /^Approve\b/ });
+    const approve = within(card("bm-reply")).getByRole("button", { name: "Approve" });
     fireEvent.click(approve);
     fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /Approv/ }));
-    fireEvent.click(within(card("bm-books")).getByRole("button", { name: /^Decline\b/ }));
+    fireEvent.click(within(card("bm-books")).getByRole("button", { name: "Decline" }));
     expect(webDecide).toHaveBeenCalledTimes(1);
     await act(async () => release({ status: 200, body: { result: { ok: true }, action: "confirmed" } }));
     expect(await screen.findByText(s.sent)).toBeTruthy();
@@ -199,7 +199,7 @@ describe("what waits across the workspaces", () => {
     });
     renderWithApi(<OwnerApp />, api);
     await openNeeds();
-    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /^Decline\b/ }));
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Decline" }));
     expect(await screen.findByText(/^A helper already approved this at \d\d:\d\d .+, so your answer was not used\. Nothing was sent twice\.$/))
       .toBeTruthy();
   });
@@ -215,14 +215,14 @@ describe("what waits across the workspaces", () => {
     });
     expect(await screen.findByText(/^You're offline\. Read at .+These may have changed, so they can't be answered until you're back online\.$/))
       .toBeTruthy();
-    expect(within(card("bm-reply")).queryByRole("button", { name: /^Approve\b/ })).toBeNull();
+    expect(within(card("bm-reply")).queryByRole("button", { name: "Approve" })).toBeNull();
     const reads = webApprovals.mock.calls.length;
     online.mockReturnValue(true);
     act(() => {
       window.dispatchEvent(new Event("online"));
     });
     await waitFor(() => expect(webApprovals.mock.calls.length).toBeGreaterThan(reads));
-    expect(await within(card("bm-reply")).findByRole("button", { name: /^Approve\b/ })).toBeTruthy();
+    expect(await within(card("bm-reply")).findByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
   it("retires a finished card once reads no longer list it, so Needs can say nothing waits", async () => {
@@ -233,7 +233,7 @@ describe("what waits across the workspaces", () => {
     });
     renderWithApi(<OwnerApp />, api);
     await openNeeds();
-    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /^Approve\b/ }));
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText(s.sent)).toBeTruthy();
     gone = true;
     const read = async () => {
@@ -257,7 +257,7 @@ describe("what waits across the workspaces", () => {
     });
     renderWithApi(<OwnerApp />, api);
     await openNeeds();
-    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /^Approve\b/ }));
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText(s.sending)).toBeTruthy();
     gone = true;
     for (let i = 0; i < 3; i += 1) {
@@ -280,7 +280,7 @@ describe("what waits across the workspaces", () => {
     });
     renderWithApi(<OwnerApp />, api);
     await openNeeds();
-    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /^Approve\b/ }));
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText(s.sent)).toBeTruthy();
     gone = true;
     for (let i = 0; i < 3; i += 1) {
@@ -305,7 +305,7 @@ describe("what waits across the workspaces", () => {
       requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
     }).api);
     await openNeeds();
-    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: /^Approve\b/ }));
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
     fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "next@baanmali.example" } });
@@ -465,7 +465,7 @@ describe("what the app keeps", () => {
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
     await openNeeds();
-    fireEvent.click(within(card("practice-bm-late")).getByRole("button", { name: /^Approve\b/ }));
+    fireEvent.click(within(card("practice-bm-late")).getByRole("button", { name: "Approve" }));
     expect(await screen.findByText(s.practiceSent)).toBeTruthy();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);

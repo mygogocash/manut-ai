@@ -635,8 +635,8 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     );
     const goneCard = await within(goneView.container).findByTestId("companion-ask");
     expect(goneCard.textContent).toContain(appEn.unclear);
-    expect(within(goneCard).queryByRole("button", { name: new RegExp(`^${appEn.approve}\\b`) })).toBeNull();
-    expect(within(goneCard).queryByRole("button", { name: new RegExp(`^${appEn.decline}\\b`) })).toBeNull();
+    expect(within(goneCard).queryByRole("button", { name: appEn.approve })).toBeNull();
+    expect(within(goneCard).queryByRole("button", { name: appEn.decline })).toBeNull();
     goneView.unmount();
 
     // Approve-only request renders Approve without Decline, and clicking Approve moves focus to the card before disabling.
@@ -647,8 +647,8 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     render(
       <AskCard s={appEn} ask={approveOnlyAsk} outcome={null} busy={null} live onAnswer={onAnswer} now={T0} />,
     );
-    const approveBtn = screen.getByRole("button", { name: new RegExp(`^${appEn.approve}\\b`) });
-    expect(screen.queryByRole("button", { name: new RegExp(`^${appEn.decline}\\b`) })).toBeNull();
+    const approveBtn = screen.getByRole("button", { name: appEn.approve });
+    expect(screen.queryByRole("button", { name: appEn.decline })).toBeNull();
     approveBtn.focus();
     fireEvent.click(approveBtn);
     expect(onAnswer).toHaveBeenCalledWith("approve");
@@ -1033,7 +1033,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
       </MobileHostProvider>,
     );
     const ask = await screen.findByTestId("companion-ask");
-    const approveBtn = within(ask).getByRole("button", { name: new RegExp(`^${appEn.approve}\\b`) });
+    const approveBtn = within(ask).getByRole("button", { name: appEn.approve });
     approveBtn.focus();
     expect(document.activeElement).toBe(approveBtn);
     await waitFor(() => expect(shopCalls).toBeGreaterThanOrEqual(2));
@@ -1525,7 +1525,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     fireEvent.change(await within(card).findByLabelText(cloudEn.codeLabel), { target: { value: "123456" } });
 
     const ask = await screen.findByTestId("companion-ask");
-    const approveBtn = within(ask).getByRole("button", { name: new RegExp(`^${appEn.approve}\\b`) });
+    const approveBtn = within(ask).getByRole("button", { name: appEn.approve });
     approveBtn.focus();
     expect(document.activeElement).toBe(approveBtn);
     await waitFor(() => expect(shopCalls).toBeGreaterThanOrEqual(2));
@@ -1604,7 +1604,7 @@ describe("PhoneFrame focus restoration and workspace-scoped daily briefs (#759 C
     await screen.findByText("Workspace B ask");
     const asks = await screen.findAllByTestId("companion-ask");
     const askB = asks.find((el) => el.textContent?.includes("Workspace B ask"))!;
-    const approveB = within(askB).getByRole("button", { name: new RegExp(`^${appEn.approve}\\b`) });
+    const approveB = within(askB).getByRole("button", { name: appEn.approve });
     approveB.focus();
     expect(document.activeElement).toBe(approveB);
     await waitFor(() => expect(shopCalls).toBeGreaterThanOrEqual(2));

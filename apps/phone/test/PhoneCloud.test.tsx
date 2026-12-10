@@ -329,10 +329,10 @@ describe("the Manut tab on a signed-in phone", () => {
     const { api } = show();
     const ask = await screen.findByTestId("companion-ask");
     expect(within(ask).getByText("Your order ships tomorrow.")).toBeTruthy();
-    fireEvent.click(within(ask).getByRole("button", { name: new RegExp(`^${s.approve}\\b`) }));
+    fireEvent.click(within(ask).getByRole("button", { name: s.approve }));
     expect(await within(ask).findByText(s.sending)).toBeTruthy();
     // The buttons are gone: the request was answered once, naming the revision the person saw.
-    expect(within(ask).queryByRole("button", { name: new RegExp(`^${s.approve}\\b`) })).toBeNull();
+    expect(within(ask).queryByRole("button", { name: s.approve })).toBeNull();
     expect(api.state.decided).toBe(1);
     const decision = api.sent.find((r) => r.path.endsWith("/decision"));
     expect(decision?.body).toEqual({ shop: "t_1", optionId: "approve", seenRevision: 2 });
@@ -342,7 +342,7 @@ describe("the Manut tab on a signed-in phone", () => {
     const { api } = show({ role: "helper" });
     expect(await screen.findByText(s.companion.noOwned)).toBeTruthy();
     // A reply is a kind a helper may decide (approval-core's mayDecide), so its answers are offered.
-    expect(within(await screen.findByTestId("companion-ask")).getByRole("button", { name: new RegExp(`^${s.approve}\\b`) })).toBeTruthy();
+    expect(within(await screen.findByTestId("companion-ask")).getByRole("button", { name: s.approve })).toBeTruthy();
     expect(screen.queryByLabelText(s.companion.messageLabel)).toBeNull();
     expect(api.paths().some((p) => p.includes("/chat/"))).toBe(false);
   });
@@ -711,7 +711,7 @@ describe("item 342c: shared Manut thread and inline approvals on the phone", () 
   it("renders inline approvals read-only when offline and never allows answering cached asks", async () => {
     const { api, kept } = show();
     const ask = await screen.findByTestId("companion-ask");
-    const approveBtn = within(ask).getByRole("button", { name: new RegExp(`^${s.approve}\\b`) });
+    const approveBtn = within(ask).getByRole("button", { name: s.approve });
     expect(approveBtn).toBeTruthy();
     await waitFor(() => expect(kept.state.puts.flat().some((e) => e.id === "ask/action-1")).toBe(true));
     // Going offline while Approve has keyboard focus moves focus to the card before removing the action buttons.
@@ -722,8 +722,8 @@ describe("item 342c: shared Manut thread and inline approvals on the phone", () 
       window.dispatchEvent(new Event("offline"));
     });
     expect(screen.getByTestId("phone-cloud-offline")).toBeTruthy();
-    expect(within(ask).queryByRole("button", { name: new RegExp(`^${s.approve}\\b`) })).toBeNull();
-    expect(within(ask).queryByRole("button", { name: new RegExp(`^${s.decline}\\b`) })).toBeNull();
+    expect(within(ask).queryByRole("button", { name: s.approve })).toBeNull();
+    expect(within(ask).queryByRole("button", { name: s.decline })).toBeNull();
     expect(document.activeElement).toBe(ask.querySelector("[data-ask]"));
     expect(api.state.decided).toBe(0);
     // And what the offline copy kept renders read-only with zero answer buttons.

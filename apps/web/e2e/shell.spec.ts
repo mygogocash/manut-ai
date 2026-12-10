@@ -188,7 +188,7 @@ async function signIn(page: Page, withKeyboard = false): Promise<void> {
 }
 
 // A screen reader hears a card's name and a button's name, not the page around them (qa webshell 1): each approval card is
-// named by where and when it was asked, what approving does and who it goes to, and its buttons answer by that name, so two
+// named by where and when it was asked, what approving does and who it goes to, and its buttons are described by it, so two
 // requests that do the same thing are still told apart.
 test("each approval card has its own name and its buttons name the card they answer", async ({ page }) => {
   await signIn(page);
@@ -198,16 +198,18 @@ test("each approval card has its own name and its buttons name the card they ans
   const names = await cards.evaluateAll((els) =>
     els.map((el) => {
       const text = (id: string) => id.split(" ").map((one) => document.getElementById(one)?.textContent?.trim() ?? "").join(" ");
-      return { card: text(el.getAttribute("aria-labelledby") ?? ""), buttons: [...el.querySelectorAll("button[id]")].map((b) => text(b.getAttribute("aria-labelledby") ?? "")) };
+      return { card: text(el.getAttribute("aria-labelledby") ?? ""), buttons: [...el.querySelectorAll("button[aria-describedby]")].map((b) => text(b.getAttribute("aria-describedby") ?? "")) };
     }),
   );
   expect(names.length).toBeGreaterThan(2);
+  expect(names.flatMap((one) => one.buttons).length).toBeGreaterThan(2);
   expect(new Set(names.map((one) => one.card)).size).toBe(names.length);
   for (const one of names) {
     for (const button of one.buttons) expect(button).toContain(one.card);
   }
-  // the roles agree with that: the visible Manut tab's Approve buttons are each told apart by their name
-  const approve = await page.getByRole("button", { name: /^Approve\b/ }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-labelledby")));
+  // the buttons keep their own names, and each is described by its card
+  const approve = await page.getByRole("button", { name: "Approve", exact: true }).evaluateAll((els) => els.map((el) => el.getAttribute("aria-describedby")));
+  expect(approve.length).toBeGreaterThan(2);
   expect(new Set(approve).size).toBe(approve.length);
 });
 

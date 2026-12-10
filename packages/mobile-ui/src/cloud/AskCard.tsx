@@ -143,8 +143,9 @@ export function AskCard({
   const offers = decides && live && !settled && !held && outcome?.outcome.kind !== "not_permitted" && (hasApprove || hasDecline);
   const titleId = `ask-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(request.id)}`;
   // What tells this card from another that does what it does: where it was asked and when, and who it goes to, all as the
-  // card draws them. They name the card, and its two buttons answer by the same words, so a screen reader hearing
-  // "Approve" also hears which request it answers. Nothing here is a string this app adds.
+  // card draws them. They name the card, and its two buttons are described by the same words, so a screen reader
+  // hearing "Approve" also hears which request it answers (a description, not the name, so "Approve" stays the name a person
+  // or a test finds the button by). Nothing here is a string this app adds.
   const askedId = `${titleId}-asked`;
   const toId = `${titleId}-to`;
   const named = `${askedId} ${titleId}${parts.recipient ? ` ${toId}` : ""}`;
@@ -208,8 +209,7 @@ export function AskCard({
               className="btn dark"
               style={{ ...TOUCH, ...(busy === "approve" ? { opacity: 0.75 } : {}) }}
               disabled={busy !== null || waiting}
-              id={`${titleId}-approve`}
-              aria-labelledby={`${titleId}-approve ${named}`}
+              aria-describedby={named}
               aria-busy={busy === "approve" ? true : undefined}
               onClick={(e) => {
                 // Move focus to the card before disabling the button so keyboard focus never drops to document.body.
@@ -233,8 +233,7 @@ export function AskCard({
               className="btn"
               style={{ ...TOUCH, ...(busy === "decline" ? { opacity: 0.75 } : {}) }}
               disabled={busy !== null || waiting}
-              id={`${titleId}-decline`}
-              aria-labelledby={`${titleId}-decline ${named}`}
+              aria-describedby={named}
               aria-busy={busy === "decline" ? true : undefined}
               onClick={(e) => {
                 // Move focus to the card before disabling the button so keyboard focus never drops to document.body.
