@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import { chordAria, chordCaps, chordText, currentKeys, type Chord, type Keys } from "../app/keys";
 import type { KeyShown } from "../app/keyHints";
 import { getShellHost } from "./host";
-import { addScriptTab, getTermPanel } from "./state";
+import { addScriptTab, getTermPanel, showTerminal } from "./state";
 import { getHost } from "../sessions/host";
 import { getStore } from "../state/store";
 import { getSessions } from "../sessions/sessions";
@@ -130,7 +130,6 @@ export async function runScript(id: string): Promise<void> {
     // A palette or key failure must be visible even while the panel was hidden.
     const store = getStore();
     if (store.getState().ui.panelMax) store.actions.setPanelMax(false);
-    const { showTerminal } = await import("./state");
     showTerminal();
   } finally { running.delete(id); changed.emit(); }
 }
