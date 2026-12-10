@@ -11,6 +11,7 @@ import { inTauri } from "./tauri";
 import { isMacPlatform } from "./platform";
 import { machineEnabled, machineSetting } from "../remote/machine";
 import { showNote, showWoke } from "./notify";
+import { getSessions } from "../sessions/sessions";
 import { getStore, notifyEnabled } from "../state/store";
 import { getHost } from "../sessions/host";
 import { isShell, isTerminalRec } from "../sessions/agents";
@@ -126,9 +127,6 @@ export function setAwakeEnabled(on: boolean): void {
 export async function startPower(): Promise<void> {
   if (started || typeof window === "undefined") return;
   started = true;
-  const [{ getSessions }] = await Promise.all([
-    import("../sessions/sessions"),
-  ]);
   void sendWindowPrefs();
   let lang = getStore().getState().ui.lang;
   getStore().subscribe(() => {
