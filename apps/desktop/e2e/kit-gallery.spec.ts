@@ -113,9 +113,10 @@ test("keeps a held button's look under the pointer, disabled or busy, in every k
       const look = () => b.evaluate((e) => [getComputedStyle(e).backgroundColor, getComputedStyle(e).color, getComputedStyle(e).opacity]);
       const rest = await look();
       await b.hover({ force: true });
-      // two frames for the pointer to land, then every move on the button (the Hover fade) runs to its end
+      // two frames for the pointer to land, then every move on the button (the Hover fade) runs to its end; one cut short
+      // rejects its `finished` with an AbortError, and the look read next is what the test checks, so that is not a failure
       await b.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-      await b.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished)));
+      await b.evaluate((e) => Promise.all(e.getAnimations().map((a) => a.finished.catch(() => undefined))));
       expect(await look(), `${row}, ${state}`).toEqual(rest);
     }
   }

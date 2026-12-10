@@ -661,6 +661,12 @@ impl Link {
         self.streams.reply_message(stream, session, message, &mut self.out, sessions)
     }
 
+    /// A chat answer or change the shell made from the core: as `reply_message`, and nothing is sent while a page is
+    /// attached, checked under the link's lock with the send (`Streams::core_message`).
+    pub fn core_message(&mut self, stream: u32, session: u64, message: &[u8], sessions: &Mutex<Sessions>) -> Result<(), &'static str> {
+        self.streams.core_message(stream, session, message, &mut self.out, sessions)
+    }
+
     /// Lets this link carry the pairing's door (item 206h), reaching it through `me` outside a frame.
     fn set_pairing(&mut self, me: Weak<Mutex<Link>>, env: Arc<dyn Env>) {
         self.streams.set_pairing(PairingHook {
@@ -983,6 +989,10 @@ impl Reply for RelayReply {
     fn page_attached(&self) -> bool {
         // A link that is gone carries nothing either way; it says yes, so nothing is answered beside a page it cannot see.
         self.link.upgrade().is_none_or(|link| link.lock_or_recover().streams.page_attached())
+    }
+
+    fn send_unpaged(&self, message: &[u8]) -> bool {
+        self.link.upgrade().is_some_and(|link| link.lock_or_recover().core_message(self.stream, self.session, message, self.env.sessions()).is_ok())
     }
 }
 

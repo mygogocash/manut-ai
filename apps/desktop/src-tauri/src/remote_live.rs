@@ -9,21 +9,28 @@
 //!   is new or differs, and here also each ask that left, sent closed, since this view keeps no settled ask. An `open` or a
 //!   `catchup` is answered at the projection's cursor, so the changes pushed after it follow it exactly. A projection no channel
 //!   has in front is let go; the next is numbered as another journal (`<n>` goes up), which every client takes as a new start
-//!   rather than as behind what it holds.
+//!   rather than as behind what it holds. A channel's watch is made with the projection its view was numbered under, in one
+//!   step, so no tick can let that projection go before the watch that keeps it is there.
+//! - **The view first, then its changes.** A watch made with a view is held until that view has been sent: a change numbered
+//!   meanwhile waits in the watch (at most `EVENTS_MAX`), and goes right after the view, in order. Every change is numbered
+//!   and sent under one lock (`Reads::sending`), so no two pushes of a chat cross on the way to a phone.
 //! - **Read from the journal under the core's cursor.** Every `LIVE_TICK` the shell looks at each chat in front: its newest seq
 //!   in the journal, its title, its turn and its asks (`change_key`). Only a chat where one of those moved is read again.
 //! - **A late read changes nothing.** Each read of a journal takes a ticket before it reads, and a projection moves only to a
 //!   view read after the one it holds, so a slow read can never move a phone's chat back.
 //! - **It stops when it must.** A channel stops being sent changes when its stream closes, the switch goes off, its phone is
 //!   removed or narrowed past reading (the gate, from the keychain record), or a page attaches to its road; each is read when
-//!   the tick begins and again right before each send. A page then answers, and the phone's next catch-up takes its view.
+//!   the tick begins and again right before each send, and the page's last under the road's own lock with the send
+//!   (`Reply::send_unpaged`). A page then answers, and the phone's next catch-up takes its view.
 //!
 //! The same tick moves every other row of a phone's list (item 222c, `remote_rows.rs`), which this module's chat in front
 //! leaves out of its row events.
 //!
 //! Limits: at most `WATCHES_MAX` channels, the oldest let go past it (it hears nothing more and catches up when it asks); at
 //! most `EVENTS_MAX` changes pushed for one chat in one tick, and none past `ANSWER_BYTES_MAX` as JSON. A change not pushed
-//! still takes its number, so the phone sees a gap and asks for the whole chat, which `ANSWER_BYTES_MAX` bounds.
+//! still takes its number, and so does a rewind or a dropped send, which takes messages away where a change can only add or
+//! replace them. Either way the push ends with a state change numbered past a number never sent, so even a chat that then
+//! goes quiet shows the phone a gap at once, and the phone asks for the whole chat, which `ANSWER_BYTES_MAX` bounds.
 //!
 //! Each ask pushed to a phone is recorded as shown to it (`Reads::shown_now`), as the page's `publish` records it, just
 //! before it is sent, since the phone may answer the moment it lands. Nothing here is logged.
@@ -52,8 +59,13 @@ struct Watch {
     reply: Arc<dyn Reply>,
     /// The chat in front, by its SESSIONS id: the one this channel's newest `open` or `catchup` named.
     front: String,
-    /// When it was last named, so the oldest is let go past `WATCHES_MAX`.
+    /// When it was last named, so the oldest is let go past `WATCHES_MAX`, and which naming a view's send belongs to.
     order: u64,
+    /// Whether the view this watch was made with has been sent. Until then a change is held, not sent, since a phone drops a
+    /// change of a chat it has no view of yet, and a view that came after its own changes would leave them out.
+    primed: bool,
+    /// The changes numbered while the view was on its way, oldest first, at most `EVENTS_MAX`.
+    held: Vec<(Value, Value)>,
 }
 
 struct Projection {
@@ -82,6 +94,33 @@ impl Live {
     pub(crate) fn journal(&mut self, run: &str) -> String {
         self.made += 1;
         format!("core:{run}:{}", self.made)
+    }
+
+    /// Makes `channel` keep `session` in front from now on, held until its view is sent (`Reads::sent_view`); the oldest is
+    /// let go past `WATCHES_MAX`. The naming's number, which the view's send names.
+    pub(crate) fn add_watch(&mut self, channel: &Channel, session: &str, reply: Arc<dyn Reply>) -> u64 {
+        self.order += 1;
+        let order = self.order;
+        self.watches.insert(channel.clone(), Watch { reply, front: session.to_owned(), order, primed: false, held: Vec::new() });
+        while self.watches.len() > WATCHES_MAX {
+            let Some(oldest) = self.watches.iter().min_by_key(|(_, w)| w.order).map(|(k, _)| k.clone()) else { break };
+            self.watches.remove(&oldest);
+        }
+        order
+    }
+
+    /// Holds `pushed`, changes of `session`, for each watch of it whose view has not been sent yet. Past `EVENTS_MAX` the
+    /// newest takes the last place, so what is held still ends at a gap the phone sees.
+    fn hold(&mut self, session: &str, pushed: &[(Value, Value)]) {
+        for w in self.watches.values_mut().filter(|w| w.front == session && !w.primed) {
+            for change in pushed {
+                if w.held.len() < EVENTS_MAX {
+                    w.held.push(change.clone());
+                } else if let Some(last) = w.held.last_mut() {
+                    *last = change.clone();
+                }
+            }
+        }
     }
 
     /// Each watched channel's chat in front.
@@ -121,41 +160,77 @@ fn changes(before: &ChatView, after: &ChatView) -> Vec<Value> {
     out
 }
 
+/// Whether going from `before` to `after` took messages away (a rewind, or a send the agent dropped), which no change can
+/// say: the newest message `before` held is gone. Only the oldest leave when the view is full (`MESSAGES_MAX`), so a view
+/// that only grew keeps its newest.
+fn took_away(before: &ChatView, after: &ChatView) -> bool {
+    before.messages.last().is_some_and(|last| !after.messages.iter().any(|m| m.get("id") == last.get("id")))
+}
+
+/// A change as a phone is sent it.
+fn message_of(chat: &str, event: &Value, cursor: &Value) -> Value {
+    json!({"t": "event", "chat": chat, "event": event, "cursor": cursor})
+}
+
 impl Reads {
     /// Numbers the view of `session` read with `ticket` under its projection, made now if it has none: the view and cursor a
     /// phone is answered with. The changes since the view the projection held are pushed to the other channels with the chat
-    /// in front. A view read before the one the projection holds moves nothing: the newer one is answered instead.
-    pub(crate) fn project(&self, session: &str, view: ChatView, key: ChangeKey, ticket: u64) -> (ChatView, Value) {
-        let (answered, cursor, pushed) = {
+    /// in front. A view read before the one the projection holds moves nothing: the newer one is answered instead. With
+    /// `watcher`, that channel keeps the chat in front from here on, its watch made in the same step as the projection (so no
+    /// tick can let the projection go before the watch is there) and held until `sent_view`; its number is handed back.
+    pub(crate) fn project(&self, session: &str, view: ChatView, key: ChangeKey, ticket: u64, watcher: Option<(&Channel, Arc<dyn Reply>)>) -> (ChatView, Value, Option<u64>) {
+        let _sending = self.sending.lock_or_recover();
+        let (answered, cursor, pushed, order) = {
             let mut live = self.live.lock_or_recover();
             let fresh = !live.projections.contains_key(session);
             if fresh {
                 let journal = live.journal(&self.run());
                 live.projections.insert(session.to_owned(), Projection { journal, seq: 0, view: view.clone(), key: key.clone(), ticket });
             }
+            let chat = format!("{KEY_PREFIX}{session}");
             let Some(projection) = live.projections.get_mut(session) else { unreachable!("inserted above") };
-            let pushed = if fresh { Vec::new() } else { advance(projection, view, key, ticket) };
+            let pushed = if fresh { Vec::new() } else { advance(projection, &chat, view, key, ticket) };
             let answered = projection.view.clone();
             let cursor = json!({"journal": projection.journal, "seq": projection.seq});
-            (answered, cursor, pushed)
+            // Held for the channels whose views are on their way, then the new watch: its own view already holds these.
+            live.hold(session, &pushed);
+            let order = watcher.map(|(channel, reply)| live.add_watch(channel, session, reply));
+            (answered, cursor, pushed, order)
         };
         self.push(session, pushed);
-        (answered, cursor)
+        (answered, cursor, order)
     }
 
-    /// The channel `channel` keeps `session` in front from now on, and is sent its changes while no page is attached.
-    pub(crate) fn watch(self: &Arc<Self>, channel: &Channel, session: String, reply: Arc<dyn Reply>) {
-        {
+    /// The view a watch numbered `order` was made with has been sent to `channel`, or could not be (`sent` false). Sent: the
+    /// changes held meanwhile go now, in order, and the channel is sent each change from here on. Not sent: the watch is let
+    /// go. A watch made again since (another `open`, another number) is left alone. The caller holds `sending` across the
+    /// view's send and this, so no change of the chat reaches the phone between the two.
+    pub(crate) fn sent_view(self: &Arc<Self>, channel: &Channel, order: u64, sent: bool) {
+        let primed = {
             let mut live = self.live.lock_or_recover();
-            live.order += 1;
-            let order = live.order;
-            live.watches.insert(channel.clone(), Watch { reply, front: session, order });
-            while live.watches.len() > WATCHES_MAX {
-                let Some(oldest) = live.watches.iter().min_by_key(|(_, w)| w.order).map(|(k, _)| k.clone()) else { break };
-                live.watches.remove(&oldest);
+            match live.watches.get_mut(channel) {
+                Some(w) if w.order == order && !w.primed && sent => {
+                    w.primed = true;
+                    Some((w.reply.clone(), w.front.clone(), std::mem::take(&mut w.held)))
+                }
+                Some(w) if w.order == order && !sent => {
+                    live.watches.remove(channel);
+                    None
+                }
+                _ => None,
             }
-        }
+        };
+        let Some((reply, session, held)) = primed else { return };
+        self.send_changes(channel, reply.as_ref(), &session, &held);
         self.tick_soon();
+    }
+
+    /// Lets go of the watch numbered `order` that a view was answered under and then not sent (a refusal took its place).
+    pub(crate) fn unwatch(&self, channel: &Channel, order: u64) {
+        let mut live = self.live.lock_or_recover();
+        if live.watches.get(channel).is_some_and(|w| w.order == order) {
+            live.watches.remove(channel);
+        }
     }
 
     /// The run's name as a cursor carries it, at most 40 characters.
@@ -238,46 +313,57 @@ impl Reads {
             }
             // A journal that could not be read now is read again at the next tick; nothing is pushed in its place.
             let Ok((view, ticket)) = self.view_of(chat) else { continue };
+            let chat = format!("{KEY_PREFIX}{session}");
+            let _sending = self.sending.lock_or_recover();
             let pushed = {
                 let mut live = self.live.lock_or_recover();
-                match live.projections.get_mut(&session) {
-                    Some(projection) => advance(projection, view, key, ticket),
+                let pushed = match live.projections.get_mut(&session) {
+                    Some(projection) => advance(projection, &chat, view, key, ticket),
                     None => Vec::new(),
-                }
+                };
+                live.hold(&session, &pushed);
+                pushed
             };
             self.push(&session, pushed);
         }
     }
 
-    /// Sends each numbered change of `session` to every channel with it in front, each checked right before its send, and
-    /// records the asks each change carried as shown to that channel's phone just before its send.
+    /// Sends each numbered change of `session` to every channel with it in front whose view has been sent (the others hold
+    /// them, `Live::hold`). The caller holds `sending`, so changes go out in the order they were numbered.
     fn push(&self, session: &str, pushed: Vec<(Value, Value)>) {
         if pushed.is_empty() {
             return;
         }
-        let to: Vec<(Channel, Arc<dyn Reply>)> =
-            self.live.lock_or_recover().watches.iter().filter(|(_, w)| w.front == session).map(|(k, w)| (k.clone(), w.reply.clone())).collect();
-        let chat = format!("{KEY_PREFIX}{session}");
+        let to: Vec<(Channel, Arc<dyn Reply>)> = self
+            .live
+            .lock_or_recover()
+            .watches
+            .iter()
+            .filter(|(_, w)| w.front == session && w.primed)
+            .map(|(k, w)| (k.clone(), w.reply.clone()))
+            .collect();
         for (channel, reply) in to {
-            for (event, cursor) in &pushed {
-                if !reply.alive() || !self.keeps(&channel, reply.as_ref()) {
-                    break;
+            self.send_changes(&channel, reply.as_ref(), session, &pushed);
+        }
+    }
+
+    /// Sends `changes` of `session` to one channel, in order, each checked right before its send (the page's attachment under
+    /// the road's lock with the send itself), and records the asks each carried as shown to the phone just before its send.
+    /// The first that cannot be sent ends the rest: the phone sees the gap and catches up.
+    fn send_changes(&self, channel: &Channel, reply: &dyn Reply, session: &str, changes: &[(Value, Value)]) {
+        let chat = format!("{KEY_PREFIX}{session}");
+        for (event, cursor) in changes {
+            if !reply.alive() || !self.keeps(channel, reply) {
+                break;
+            }
+            // Recorded before the send, since the phone may answer the moment it lands.
+            if let Some(shown) = event.get("ask").and_then(ask_shown) {
+                if event["ask"]["open"] == json!(true) {
+                    self.shown_now(&channel.device, Some(session), &[shown]);
                 }
-                let message = json!({"t": "event", "chat": chat, "event": event, "cursor": cursor});
-                // A change past the answer's limit is not sent: the next one shows a gap, and the phone asks for the whole chat.
-                let sent = bytes(&message);
-                if sent.len() > ANSWER_BYTES_MAX {
-                    continue;
-                }
-                // Recorded before the send, since the phone may answer the moment it lands.
-                if let Some(shown) = event.get("ask").and_then(ask_shown) {
-                    if event["ask"]["open"] == json!(true) {
-                        self.shown_now(&channel.device, Some(session), &[shown]);
-                    }
-                }
-                if !reply.send(&sent) {
-                    break;
-                }
+            }
+            if !reply.send_unpaged(&bytes(&message_of(&chat, event, cursor))) {
+                break;
             }
         }
     }
@@ -289,21 +375,39 @@ impl Reads {
     }
 }
 
-/// Moves `projection` to `view` read with `ticket`, numbering each change; nothing when the view is older than the one held.
-fn advance(projection: &mut Projection, view: ChatView, key: ChangeKey, ticket: u64) -> Vec<(Value, Value)> {
+/// Moves `projection` (of the chat a phone knows as `chat`) to `view` read with `ticket`, numbering each change; nothing when
+/// the view is older than the one held. Every change takes its number, sent or not. Once one is left out (past `EVENTS_MAX`,
+/// or past `ANSWER_BYTES_MAX` as JSON), or the move took messages away, none after it is sent, and the push ends with the
+/// chat's state numbered past a number never sent: the gap a phone with the chat in front sees at once, and asks the whole
+/// chat for, even when nothing changes after.
+fn advance(projection: &mut Projection, chat: &str, view: ChatView, key: ChangeKey, ticket: u64) -> Vec<(Value, Value)> {
     if ticket <= projection.ticket {
         return Vec::new();
     }
     let events = changes(&projection.view, &view);
+    let mut omitted = took_away(&projection.view, &view);
+    let marker = json!({"k": "state", "state": view.state, "step": null, "title": view.title});
     projection.view = view;
     projection.key = key;
     projection.ticket = ticket;
     let mut out = Vec::new();
-    for (n, event) in events.into_iter().enumerate() {
+    for event in events {
         projection.seq += 1;
-        if n < EVENTS_MAX {
-            out.push((event, json!({"journal": projection.journal, "seq": projection.seq})));
+        if omitted {
+            continue;
         }
+        let cursor = json!({"journal": projection.journal, "seq": projection.seq});
+        // One place is kept for the marker, so a push is never more than `EVENTS_MAX`.
+        if out.len() + 1 >= EVENTS_MAX || bytes(&message_of(chat, &event, &cursor)).len() > ANSWER_BYTES_MAX {
+            omitted = true;
+            continue;
+        }
+        out.push((event, cursor));
+    }
+    if omitted {
+        // A number never sent, then the marker after it.
+        projection.seq += 2;
+        out.push((marker, json!({"journal": projection.journal, "seq": projection.seq})));
     }
     out
 }

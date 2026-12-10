@@ -255,6 +255,15 @@ impl Hub {
         }
     }
 
+    /// A chat answer or change the shell made from the core: as `reply_message`, and nothing is sent while a page is
+    /// attached, checked under the hub's lock with the send (`Streams::core_message`).
+    pub fn core_message(&self, stream: u32, session: u64, message: &[u8]) -> Result<(), &'static str> {
+        match self.run(true, |s, out, sessions| s.core_message(stream, session, message, out, sessions)) {
+            (Ok(()), false) => Err(crate::remote_channel::word::CLOSED),
+            (result, _) => result,
+        }
+    }
+
     /// The page ends a stream it was handed; false for any other number, which is left alone.
     pub fn page_close(&self, stream: u32) -> bool {
         self.with(|s, out, sessions| s.page_close(stream, out, sessions))
@@ -344,6 +353,10 @@ impl Reply for HubReply {
     fn page_attached(&self) -> bool {
         // A hub that is gone carries nothing either way; it says yes, so nothing is answered beside a page it cannot see.
         self.hub.upgrade().is_none_or(|hub| hub.streams.lock_or_recover().page_attached())
+    }
+
+    fn send_unpaged(&self, message: &[u8]) -> bool {
+        self.hub.upgrade().is_some_and(|hub| hub.core_message(self.stream, self.session, message).is_ok())
     }
 }
 

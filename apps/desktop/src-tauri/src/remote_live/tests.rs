@@ -107,7 +107,7 @@ fn a_read_that_began_before_the_projection_moved_moves_it_nothing() {
     say(&s, 2, json!({"event": "message", "id": "m1", "text": "Newer"}));
     s.reads.tick();
     assert_eq!(heard(&rx).len(), 1);
-    let (answered, cursor) = s.reads.project("s1", old, change_key(s.core.as_ref(), &chat), old_ticket);
+    let (answered, cursor, _) = s.reads.project("s1", old, change_key(s.core.as_ref(), &chat), old_ticket, None);
     assert!(heard(&rx).is_empty(), "nothing is pushed for a read older than the projection");
     assert_eq!(answered.messages.len(), 2, "the newer view is answered");
     assert_eq!(cursor["seq"], 1);
@@ -149,7 +149,7 @@ fn channels_past_the_limit_let_go_of_the_oldest() {
     let s = setup();
     for n in 0..=WATCHES_MAX as u64 {
         let (r, _rx) = reply();
-        s.reads.watch(&Channel { device: PHONE.into(), session: 100 + n }, "s1".into(), r);
+        s.reads.live.lock().unwrap().add_watch(&Channel { device: PHONE.into(), session: 100 + n }, "s1", r);
     }
     assert_eq!(s.reads.watching(), WATCHES_MAX);
     assert!(!s.reads.live.lock().unwrap().watches.contains_key(&Channel { device: PHONE.into(), session: 100 }), "the oldest went");
@@ -165,7 +165,134 @@ fn changes_past_their_limit_in_one_tick_are_numbered_not_sent_so_the_phone_catch
     s.reads.tick();
     let events = heard(&rx);
     assert_eq!(events.len(), EVENTS_MAX);
+    let seqs: Vec<u64> = events.iter().map(|e| e["cursor"]["seq"].as_u64().unwrap()).collect();
+    let sent: Vec<u64> = (1..EVENTS_MAX as u64).collect();
+    assert_eq!(seqs[..EVENTS_MAX - 1], sent[..], "the first are sent one after the other");
+    // The chat then goes quiet. The last one sent is the chat's state past a number never sent: the gap the phone sees now,
+    // not only when a later change comes (CodeRabbit on #949).
+    let last = events.last().unwrap();
+    assert_eq!(last["event"], json!({"k": "state", "state": "done", "step": null, "title": "Build"}));
+    assert_eq!(last["cursor"]["seq"], EVENTS_MAX as u64 + 3, "{} changes took their numbers, then one never sent, then this", EVENTS_MAX + 1);
     let (r2, rx2) = reply();
     assert!(s.reads.take(PHONE, SESSION, &json!({"t": "catchup", "id": 3, "chat": "agent:s1"}), r2).is_none());
-    assert_eq!(rx2.recv_timeout(WAIT).unwrap()["cursor"]["seq"], EVENTS_MAX as u64 + 1, "the one not sent took its number: a gap");
+    assert_eq!(rx2.recv_timeout(WAIT).unwrap()["cursor"]["seq"], EVENTS_MAX as u64 + 3, "the catch-up is answered where the marker left the chat");
+}
+
+#[test]
+fn a_last_change_past_the_answers_limit_ends_at_a_gap_the_phone_sees_at_once() {
+    let s = setup();
+    let (_r, rx, _) = opened(&s, SESSION);
+    say(&s, 2, json!({"event": "user.message", "id": "big", "text": "x".repeat(ANSWER_BYTES_MAX + 1)}));
+    s.reads.tick();
+    let events = heard(&rx);
+    assert_eq!(events.len(), 1, "the change too big to send is not sent, and the marker is");
+    assert_eq!(events[0]["event"]["k"], "state");
+    assert_eq!(events[0]["cursor"]["seq"], 3, "the change took 1, a number never sent 2: the phone at 0 sees a gap");
+}
+
+#[test]
+fn a_rewind_that_only_takes_messages_away_shows_the_phone_a_gap() {
+    let s = setup();
+    let (_r, rx, _) = opened(&s, SESSION);
+    say(&s, 2, json!({"event": "user.message", "id": "u2", "text": "Oops"}));
+    s.reads.tick();
+    let added = heard(&rx);
+    assert_eq!(added.len(), 1);
+    assert_eq!(added[0]["cursor"]["seq"], 1);
+    // The rewind takes `u2` away; no change can say that, so the phone is shown a gap and asks for the whole chat.
+    say(&s, 3, json!({"event": "rewound", "id": "u2"}));
+    s.reads.tick();
+    let events = heard(&rx);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["event"]["k"], "state");
+    assert_eq!(events[0]["cursor"]["seq"], 3, "past the number 2, never sent");
+    // A view that only grows past its limit loses its oldest, which is no rewind: changes go one after the other.
+    say(&s, 4, json!({"event": "user.message", "id": "u3", "text": "Again"}));
+    s.reads.tick();
+    let events = heard(&rx);
+    assert_eq!(events.len(), 1);
+    assert_eq!((events[0]["event"]["k"].as_str(), events[0]["cursor"]["seq"].as_u64()), (Some("message"), Some(4)));
+}
+
+#[test]
+fn a_page_that_attaches_between_the_check_and_the_send_is_sent_nothing() {
+    let s = setup();
+    let (r, rx, _) = opened(&s, SESSION);
+    say(&s, 2, json!({"event": "message", "id": "m1", "text": "Unseen"}));
+    // The tick's checks find no page (one as it begins, one right before the send); the page attaches right after the second,
+    // before the send, which the road's lock decides.
+    r.page_after_looks.store(2, Ordering::SeqCst);
+    s.reads.tick();
+    assert!(heard(&rx).is_empty(), "the change went to no phone the page now answers");
+}
+
+#[test]
+fn a_view_read_while_a_page_attached_is_not_sent_and_the_phone_is_told_it_was_not_taken() {
+    let s = setup();
+    let (r, rx) = reply();
+    // The page attaches while the open's journal is read; the second check of the read's rights does not look at the page,
+    // the send does.
+    let page = r.clone();
+    *s.core.on_read.lock().unwrap() = Some(Box::new(move || page.page.store(true, Ordering::SeqCst)));
+    assert!(s.reads.take(PHONE, SESSION, &json!({"t": "open", "id": 5, "chat": "agent:s1"}), r.clone()).is_none());
+    assert_eq!(rx.recv_timeout(WAIT).unwrap(), json!({"t": "refused", "id": 5, "request": "open", "reason": "not_taken"}));
+    assert_eq!(s.reads.watching(), 0, "the watch the view was answered under is let go");
+    // A list read meanwhile is not sent beside the page either.
+    let (r2, rx2) = reply();
+    let page = r2.clone();
+    *s.core.on_chats.lock().unwrap() = Some(Box::new(move || page.page.store(true, Ordering::SeqCst)));
+    assert!(s.reads.take(PHONE, SESSION + 1, &json!({"t": "list", "id": 6}), r2).is_none());
+    assert_eq!(rx2.recv_timeout(WAIT).unwrap(), json!({"t": "refused", "id": 6, "request": "list", "reason": "not_taken"}));
+}
+
+#[test]
+fn a_projection_made_for_an_open_keeps_its_watch_through_a_tick_before_the_view_is_sent() {
+    let s = setup();
+    chat(&s.core, "s2", "Other", vec![entry(1, 1_000, json!({"event": "user.message", "id": "v1", "text": "Hi"}))]);
+    // Another channel keeps `s1` in front, so the ticks run.
+    let (_r1, _rx1, _) = opened(&s, SESSION);
+    // A second channel's open of `s2`, as its read thread runs it: the view numbered, then a tick, then the view's send.
+    let (r2, rx2) = reply();
+    let ch2 = Channel { device: PHONE.into(), session: SESSION + 1 };
+    let chat2 = s.reads.find("s2").unwrap();
+    let key = change_key(s.core.as_ref(), &chat2);
+    let (view, ticket) = s.reads.view_of(&chat2).unwrap();
+    let (_, cursor, order) = s.reads.project("s2", view, key, ticket, Some((&ch2, r2.clone() as Arc<dyn crate::remote_sim_acts::Reply>)));
+    let order = order.expect("watched with its projection");
+    s.reads.tick();
+    assert!(s.reads.live.lock().unwrap().projections.contains_key("s2"), "the tick kept the projection the view was numbered under");
+    // A change numbered before the view is sent is held, not sent ahead of it.
+    s.core.entries.lock().unwrap().get_mut("s2").unwrap().as_mut().unwrap().push(entry(2, 2_000, json!({"event": "message", "id": "m1", "text": "Held"})));
+    s.reads.tick();
+    assert!(heard(&rx2).is_empty(), "nothing reaches the phone before its view");
+    // The view goes, and the change held for it right after, numbered one past the view's cursor.
+    {
+        let _sending = s.reads.sending.lock().unwrap();
+        assert!(r2.send_unpaged(&crate::remote_reads::bytes(&json!({"t": "chat", "cursor": cursor}))));
+        s.reads.sent_view(&ch2, order, true);
+    }
+    let after = heard(&rx2);
+    assert_eq!(after.len(), 2, "{after:?}");
+    assert_eq!(after[0]["t"], "chat");
+    assert_eq!(after[1]["event"]["message"]["text"], "Held");
+    assert_eq!(after[1]["cursor"]["seq"], cursor["seq"].as_u64().unwrap() + 1);
+    // And the next change is sent as it happens.
+    s.core.entries.lock().unwrap().get_mut("s2").unwrap().as_mut().unwrap().push(entry(3, 3_000, json!({"event": "message", "id": "m2", "text": "Live"})));
+    s.reads.tick();
+    assert_eq!(heard(&rx2).len(), 1);
+}
+
+#[test]
+fn an_entry_kept_during_an_opens_read_is_pushed_at_the_next_tick() {
+    let s = setup();
+    // The entry lands just after the open's read took the journal: the view lacks it, so the next tick must read it.
+    let core = s.core.clone();
+    *s.core.after_read.lock().unwrap() =
+        Some(Box::new(move || core.entries.lock().unwrap().get_mut("s1").unwrap().as_mut().unwrap().push(entry(2, 2_000, json!({"event": "message", "id": "m1", "text": "Late"})))));
+    let (_r, rx, view) = opened(&s, SESSION);
+    assert_eq!(view["view"]["messages"].as_array().unwrap().len(), 1, "the view was read before the entry");
+    s.reads.tick();
+    let events = heard(&rx);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["event"]["message"]["text"], "Late");
 }

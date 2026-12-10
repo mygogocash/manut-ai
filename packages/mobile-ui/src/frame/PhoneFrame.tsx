@@ -45,7 +45,7 @@ import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords }
 import { AskSheet } from "./AskSheet";
 import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
-import { Drawer, placeOf, type Page } from "./Drawer";
+import { ChatsPartialStatus, Drawer, placeOf, type Page } from "./Drawer";
 import { RemoveChatSheet } from "./RemoveChatSheet";
 import { ShareChatSheet } from "./ShareChatSheet";
 import { cloudChatShare } from "../cloud/shareChat";
@@ -1845,6 +1845,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       drawer={<Drawer m={m} words={f} chats={chats} partial={partial} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
       overlay={
         <>
+          <ChatsPartialStatus partial={partial} words={f} />
           {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (
             <AskSheet
               key={sheetKey(sheet.place, sheet.ask)}
