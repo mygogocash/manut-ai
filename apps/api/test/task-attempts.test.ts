@@ -80,6 +80,25 @@ describe("attempt ownership", () => {
     expect((await SELF.fetch(`https://test/v1/tasks/${id}`, { headers: AUTH })).status).toBe(200);
   });
 
+  it("leaves no unlogged current attempt when the claim's event cannot be written", async () => {
+    const id = freshID();
+    expect((await create(id, "exec-atomic-claim")).status).toBe(200);
+    const first = await attemptOf(await claim(id, { executorId: "e", inputRevision: "r" }));
+    const ns = (env as unknown as { TASK: { idFromName(id: string): unknown; get(id: unknown): unknown } }).TASK;
+    const stub = ns.get(ns.idFromName(id)) as never;
+    // A log that cannot be appended to (a number cannot be spread), so the event write throws after the attempt is built.
+    await runInDurableObject(stub, async (_instance: unknown, state: { storage: { put(k: string, v: unknown): Promise<void> } }) => {
+      await state.storage.put("events", 5);
+    });
+    const refused = await claim(id, { executorId: "e", inputRevision: "r" }).catch(() => null);
+    expect(refused === null || refused.status >= 500).toBe(true);
+    await runInDurableObject(stub, async (_instance: unknown, state: { storage: { get(k: string): Promise<unknown>; list(o: { prefix: string }): Promise<Map<string, unknown>> } }) => {
+      // The claim wrote nothing: the first attempt is still the current one and the only one.
+      expect(await state.storage.get("current-attempt")).toBe(first.id);
+      expect([...(await state.storage.list({ prefix: "attempt:" })).keys()]).toEqual([`attempt:${first.id}`]);
+    });
+  });
+
   it("rejects a sequential token guess without returning the real token", async () => {
     const id = freshID();
     expect((await create(id, "exec-guess")).status).toBe(200);

@@ -196,6 +196,33 @@ describe("pressing one", () => {
     expect(sent(api)).toHaveLength(3);
   });
 
+  it("lets a late reply of an earlier press leave the newer press kept for the same job (rule 1)", async () => {
+    const { api, req } = await opened();
+    const job = await req("jobs.get", { job: "worker-task-pim" });
+    const Q = "aaaaaaaa-2222-4333-8444-555555555555";
+    const settle = async () => { for (let i = 0; i < 60; i += 1) await Promise.resolve(); };
+    const done = { status: 200, json: { taskId: "worker-task-pim", already: false } } as const;
+    // The canvas was reopened, so two calls share press P and are both in flight; a later press Q follows once P's first reply
+    // has let P go, and Q's answer is lost.
+    api.on("POST", NEXT, done, done, "offline", done);
+    const holdFirst = api.hold("POST", NEXT, (r) => (r.body as { pressId: string }).pressId === PRESS);
+    const holdSecond = api.hold("POST", NEXT, (r) => (r.body as { pressId: string }).pressId === PRESS);
+    const first = req("jobs.next", { job: job.id, act: "retry", id: PRESS, at: job.at });
+    await settle();
+    const second = req("jobs.next", { job: job.id, act: "retry", id: PRESS, at: job.at });
+    await settle();
+    holdFirst.release();
+    await first;
+    expect(await refusal(req("jobs.next", { job: job.id, act: "retry", id: Q, at: job.at }))).toMatchObject({ code: "unknown" });
+    // P's second reply arrives late. It must not delete Q.
+    holdSecond.release();
+    await second;
+    // The screen presses again with a new id: Q is the press that goes, exactly as it went.
+    await req("jobs.next", { job: job.id, act: "retry", id: "bbbbbbbb-2222-4333-8444-555555555555", at: job.at });
+    const ids = sent(api).map(([, body]) => (body as { pressId: string }).pressId);
+    expect(ids).toEqual([PRESS, PRESS, Q, Q]);
+  });
+
   it("answers offline, sending nothing, while only a kept read of the shop is shown", async () => {
     const { api, req } = await opened();
     const job = await req("jobs.get", { job: "worker-task-pim" });
