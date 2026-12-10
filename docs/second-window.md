@@ -246,8 +246,8 @@ words main has not taken are kept in the window's session storage under the scop
 window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)
 (`windows/windowDraft.ts`, at
 most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes
-through main and waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
-messages show only in main, or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
+through main and waits for it. The window reads the newest page of the journal from before this run (`journal_read`, its own lane only) at its start, and then one page before the oldest it holds on each press of Show earlier messages or when the list is scrolled to its top, merged by the core's sequence number so no entry is held twice (item 221h; at most `OLDER_PAGES_MAX` pages, 20, the first included, and no page once `FEED_ENTRIES` entries or `FEED_ROWS` rows are held). A page that cannot be read leaves what is shown as it was and offers Try again. The window says when older
+messages show only in main (a limit was met), or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
 `windows/owner.ts` (`bindOwnerLane`, which the display of 163g, `windows/display.ts`, calls with the registration that 163f's
 `windows_open_secondary` returns for the window it makes; nothing calls the display yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,
