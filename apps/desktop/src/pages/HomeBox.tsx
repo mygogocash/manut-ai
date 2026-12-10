@@ -11,7 +11,8 @@
 // runtime lists, has its model, effort and approval level picked in the box before it exists: those picks are held here and go
 // with the first message (the store's `newThreadWith` sets them before that message goes). No mode reaches that since Chat
 // went to the main chat (3 Dec 2026), as Kit has no box; the decisions file says why it stays. Words left unsent when the person
-// leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box.
+// leaves Home or the app closes go to Drafts, as they always did, so the next new chat starts from an empty box. A workspace's box keeps
+// its own words while another workspace is shown (item 361, app/draftScope.ts): switching back finds them where they were left.
 //
 // Make on Connected (item 251f): where the team has no Kit, Make may start a lane on this Mac instead (`route.to === "lane"`).
 // That send is the Code page's own start (`startNextLane`) and reaches nothing of the team's, so the box shows no member's
@@ -22,6 +23,7 @@ import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox 
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { dropUnsentWords, getDraft, leftOfDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
+import { draftShop } from "../app/draftScope";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
 import type { Away } from "../app/connection";
@@ -148,9 +150,12 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
+    // The workspace this send begins in: another may be shown before it ends, and what it leaves in the box is the draft of the workspace it
+    // took its words from, never of the one shown by then (item 361).
+    const shop = draftShop();
     // what this send takes from the box: the draft as it stands now, to tell it from words typed while the send is on its way
     // A send with files checks them first, so the draft may have grown by now: the box says what it held when Send was pressed (`taken`).
-    const drafted = taken ?? getDraft(HOME_BOX);
+    const drafted = taken ?? getDraft(HOME_BOX, shop);
     going.current = true;
     onBegin?.();
     setSendError(null);
@@ -168,7 +173,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       }
       // these words went: the box does not hold them when Home is shown again, whether or not the person left for the chat. Words
       // typed while the send was on its way are the next message's and stay (the box itself does the same, Composer.tsx `spend`).
-      setDraft(HOME_BOX, leftOfDraft(drafted, getDraft(HOME_BOX)));
+      setDraft(HOME_BOX, leftOfDraft(drafted, getDraft(HOME_BOX, shop)), shop);
       setPicks({});
       onSent(to, sent, stay);
       return true;

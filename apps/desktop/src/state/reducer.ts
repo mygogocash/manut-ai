@@ -1076,8 +1076,9 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
-      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null, customizeNight: null };
+      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close. Words the app was putting in a member's
+      // box that no box has taken (`ui.draft`, which is by chat key alone) are the last shop's too: the same member's box in this one must not take them.
+      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null, customizeNight: null, draft: null };
       return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
