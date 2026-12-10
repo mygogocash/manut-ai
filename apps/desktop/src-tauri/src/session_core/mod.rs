@@ -13,6 +13,7 @@ pub mod asks;
 pub mod agent_asks;
 pub mod journal;
 pub mod lane_commands;
+pub mod lane_held;
 pub mod outbox;
 pub mod table;
 pub mod turns;

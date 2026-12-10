@@ -215,10 +215,21 @@ goes through `ChatSessions::answer`, the one answer path main's `core_answer` ta
 and the card says "Answered elsewhere"; a press while one is going is no second press. Since item 221d an ask the core decided from any
 surface (main's card, a phone) reads settled in the window once the core's `ask.decided` line comes, which `ChatSessions::answer` journals
 before the answer goes; and while main is not answering, the window's Send and Stop go through the core too (`core_lane_send`,
-`core_lane_stop`, checked as the answer is, and going through `ChatSessions::input`, the path main's `chat_input` takes). A send carries a
-command id the core records before it sends, so the same id sends once for as long as the core keeps its receipt (the newest 256 are kept, and an id older than those is new again and sends again if the lane is idle); it is refused while a turn runs, checked again once the chat's journal gate is held, since a turn can start while the send waits for it (only main's page holds a message
-for the turn's end), and a lost answer is said as "could not confirm" and never sent again by itself. A Stop with no turn running does
-nothing and says so. The words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back) (`windows/windowDraft.ts`, at
+`core_lane_stop`, checked as the answer is). A send carries a command id the core records first, so the same id is taken once for as long as the core keeps its receipt
+(the newest 256; an id older than those is new again). Since item
+221e the core never sends it: it is held (`session_core/lane_held.rs`, at most 8 a lane) for main's page, which is told at once
+(`lane-held`) or, when it is loading, takes it as it takes its chats up (`core_lane_take`, handed once to one load of the page), and sends
+it through its own send (`sessions/windowHeld.ts`): the lead's note, the share and reach notes, the session's title from its first words
+and a coding session's files kept for Rewind are made there, and a message that comes while a turn runs waits in main's queue for the
+turn's end, as main's own do. While main and the window are both open, main holds a waiting message; the core holds one only while main is
+away. The window lists what it holds (`core_lane_held`, `windows/heldSends.ts`): waiting, being sent by main, not sent, or unconfirmed
+(the page that took it went before it said), and one main has not taken can be taken back into the box (`core_lane_unsend`), after which
+it is never sent. A lost answer is said as "could not confirm" and never sent again by itself. A Stop names the turn the window was shown
+running (the number the core stamps on each `turn.start` and `turn.end`); the core stops it only while that turn runs, under a gate no
+message passes meanwhile, and a Stop for a turn that ended, or with no turn running, does nothing and says so. A question the core
+decided reads with the words it was answered with, which its `ask.decided` line keeps beside the person's own messages. The words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
+window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)
+(`windows/windowDraft.ts`, at
 most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes
 through main and waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
 messages show only in main, or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
