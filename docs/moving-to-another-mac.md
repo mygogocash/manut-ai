@@ -1,4 +1,7 @@
-# Moving the work to another Mac (4 Dec 2026: the Mac Studio to the MacBook Pro)
+# Moving the work to another Mac (4 Dec 2026 to the MacBook Pro, 10 Dec back to the Mac Studio)
+
+The first sections below are the move of 4 Dec. The move back of 10 Dec, and what `new-mac.sh` did not cover then, is the
+last section: read it first when the destination already holds an old clone.
 
 On 4 Dec the owner moved the whole operation (the lead, the helpers, the schedulers and dev deploys) from the Mac
 Studio to the MacBook Pro: "Move everything to the MacBook Pro". Everything that matters is on GitHub: the code, every
@@ -73,3 +76,48 @@ changes them); `merge-queue.sh` merges several in turn; `day-scheduler.py` resum
 limit on a free account (`/tmp/lead-cc/day-helpers.txt` lists them, `/tmp/lead-cc/day-accounts.txt` the accounts);
 `watch-helpers.sh` prints a line when a helper's run ends, for a Monitor. Each finds its siblings beside itself, and the
 worktrees under `~/.t3/worktrees/manut-ai` (`WORKTREES`, `LEAD_WORKTREE` to change that).
+
+## The move back of 10 Dec 2026: the MacBook Pro to the Mac Studio
+
+The owner, 10 Dec: "i want to move this project from macbook pro to mac studio to continue development". The lead's T3
+Code thread moved with its conversation. The rest was set up again on the Mac Studio, which still held its clone and
+worktrees from before 4 Dec. In order:
+
+1. **Before the move, on the MacBook Pro.** Commit and push every helper's work, unfinished work too, marked so in its
+   commit message (rfc7a's half-done move went up that way). Stop the merge queue between two merges. Put the lead's
+   memory notes in the thread handoff's note: they live in `~/.claude/projects/<project>/memory` on the Mac that wrote
+   them, and nothing carries them otherwise.
+2. **T3 Code on the destination.** The thread move failed with "git rev-parse failed" while the Mac Studio had no T3
+   Code project for `~/Developer/manut-ai`, and again until that clone held the commit the thread was on: the clone was
+   3,801 commits behind, so a `git fetch origin` there came first. A fetch changes no checked-out file.
+3. **The lead's worktree.** `new-mac.sh` makes `~/.t3/worktrees/manut-ai/lead` only when that folder is missing, and
+   then pulls in it. On the Mac Studio the folder was there with its git link gone (its admin folder was pruned before
+   4 Dec, so `git -C <folder> status` said "not a git repository"), as were fifteen old `cc-item*` folders. The old
+   `lead` was renamed `lead.orphan-2026-12-04`, not deleted, and the others were left alone. The clone's own checkout
+   held `alpha`, which a second worktree cannot take, so it went to a detached head and `alpha` was fast-forwarded
+   without a checkout (the fetch refuses anything but a fast-forward):
+   ```
+   git -C ~/Developer/manut-ai checkout --detach
+   git -C ~/Developer/manut-ai fetch origin alpha:alpha
+   git -C ~/Developer/manut-ai worktree add ~/.t3/worktrees/manut-ai/lead alpha
+   ```
+   then `pnpm install --frozen-lockfile` in the new `lead`.
+4. **The items' worktrees.** `new-mac.sh` names them `pr<N>-<branch>`, and `finish-item.sh` merges only from a folder
+   named `cc-item…`, so they were made by hand, one per open pull request the queue would take:
+   `git -C ~/Developer/manut-ai worktree add --track -b <branch> ~/.t3/worktrees/manut-ai/cc-item<id>-<name> origin/<branch>`,
+   then `pnpm install --frozen-lockfile --prefer-offline` in each.
+5. **`/tmp/lead-cc`.** Made private (mode 700) with `claude/`, `briefs/` and `merge-msgs/` inside, the detached
+   `alpha-sync` checkout that `github-backlog.py` runs from (step 3 of the `lead-merge` skill), and the queue started
+   again from the lead's worktree:
+   `LEAD_WORKTREE=$HOME/.t3/worktrees/manut-ai/lead CR_GATE=off nohup bash $HOME/.t3/worktrees/manut-ai/lead/.claude/skills/lead-merge/scripts/pipeline-q.sh > /tmp/lead-cc/pipeline-q.out 2>&1 < /dev/null &`,
+   with entries added by `q-add.sh`. The queue writes a merge message for an entry that has none in `merge-msgs/`, so
+   the old Mac's message files were not needed.
+6. **Claude accounts.** Each folder was asked for a one-word reply with `claude -p`, and the hashes of their sign-ins
+   compared. Only `~/.claude-info` answered; the other ten folders refused with "Your organization has disabled Claude
+   subscription access for Claude Code", so helpers ran on `info` alone, two at a time. The lead's thread runs on an
+   account no helper uses.
+7. **Disk.** The Mac Studio was 98% full, with 22 GB free. Rust builds there share
+   `~/Library/Caches/manut-ai-cargo-target` instead of one folder per item, and only one runs at a time.
+
+`new-mac.sh` itself is unchanged: steps 3 and 4 are what it would need to do, and it has no tests yet to change it
+against.
