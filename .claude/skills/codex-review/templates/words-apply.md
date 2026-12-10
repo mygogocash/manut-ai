@@ -11,8 +11,8 @@ The owner (5 Dec 2026): the words a person reads, apart from Thai, are reviewed 
    vocabulary, honest, sentence case) and keeps the meaning the screen needs. Skip it when it would make a sentence
    untrue, break a word already used the same way elsewhere, or change what a test protects for a reason (read the test).
    An English change goes to every language that key has (ja, ko, zh carry the new meaning); never touch Thai.
-3. Update the tests and snapshots that quote the old words (`UPDATE_I18N_SNAPSHOT=1` for the desktop's snapshot as the
-   i18n README says), then run the tests of what you touched, `pnpm typecheck` and `pnpm lint`.
+3. Update the tests that quote the old words (the desktop has no dictionary snapshot to write again), then run the tests
+   of what you touched, `pnpm typecheck` and `pnpm lint`.
 4. Commit ("Words: apply the wording review (item @ITEM@)"), push, start a full CI run on the head
    (`gh workflow run ci.yml --ref @BRANCH@`) and wait with `.claude/skills/lead-merge/scripts/ci-wait.sh @BRANCH@`; fix
    any red. Comment `@coderabbitai review` on #@PR@. Do not merge.
