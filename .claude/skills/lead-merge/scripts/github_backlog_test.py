@@ -126,5 +126,56 @@ class WorkingBranch(unittest.TestCase):
         self.assertIn("origin/alpha..origin/feat/x", run.call_args_list[-1].args[0])
 
 
+class CommandLine(unittest.TestCase):
+    """On 10 Dec 2026 a run given --help synced for real from the main checkout, which is behind alpha, and reopened two
+    finished items' issues. An argument it does not know stops it, and a live run needs alpha's newest plan."""
+
+    def test_dry_run_and_project_are_read(self):
+        self.assertEqual(gb.parse_args([]), (False, None))
+        self.assertEqual(gb.parse_args(["--dry-run", "--project", "20"]), (True, "20"))
+
+    def test_an_unknown_argument_stops_it_with_the_usage(self):
+        for argv in (["--dryrun"], ["--project"], ["--project", "x"], ["extra"]):
+            with self.subTest(argv=argv), mock.patch("sys.stderr") as err, self.assertRaises(SystemExit) as stop:
+                gb.parse_args(argv)
+            self.assertEqual(stop.exception.code, 2)
+            self.assertIn("usage:", "".join(c.args[0] for c in err.write.call_args_list))
+
+    def test_help_prints_the_usage_and_stops_before_anything(self):
+        for flag in ("--help", "-h"):
+            with self.subTest(flag=flag), mock.patch("builtins.print") as out, self.assertRaises(SystemExit) as stop:
+                gb.parse_args(["--dry-run", flag])
+            self.assertEqual(stop.exception.code, 0)
+            self.assertIn("--dry-run", out.call_args.args[0])
+
+    def _git(self, answers):
+        """A stand-in for subprocess.run that answers each git command by its first word."""
+        def run(cmd, **_):
+            out = answers[cmd[3]]
+            return mock.Mock(returncode=out[0], stdout=out[1], stderr=out[2] if len(out) > 2 else "")
+        return mock.patch.object(gb.subprocess, "run", side_effect=run)
+
+    def test_a_checkout_at_alpha_s_newest_commit_has_no_problem(self):
+        with self._git({"fetch": (0, ""), "rev-parse": (0, "abc123\n"), "status": (0, "")}):
+            self.assertIsNone(gb.checkout_problem())
+
+    def test_a_checkout_behind_alpha_is_a_problem(self):
+        heads = iter(["old000000\n", "new111111\n"])
+        def run(cmd, **_):
+            if cmd[3] == "rev-parse":
+                return mock.Mock(returncode=0, stdout=next(heads), stderr="")
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch.object(gb.subprocess, "run", side_effect=run):
+            self.assertEqual(gb.checkout_problem(), "this checkout is at old000000 and origin/alpha at new111111")
+
+    def test_a_failed_fetch_is_a_problem(self):
+        with self._git({"fetch": (128, "", "no network"), "rev-parse": (0, "a\n"), "status": (0, "")}):
+            self.assertEqual(gb.checkout_problem(), "could not fetch origin/alpha: no network")
+
+    def test_a_changed_plan_is_a_problem(self):
+        with self._git({"fetch": (0, ""), "rev-parse": (0, "a\n"), "status": (0, " M docs/plan.md\n")}):
+            self.assertEqual(gb.checkout_problem(), "docs/plan.md here differs from origin/alpha")
+
+
 if __name__ == "__main__":
     unittest.main()

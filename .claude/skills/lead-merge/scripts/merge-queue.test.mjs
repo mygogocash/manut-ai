@@ -1611,3 +1611,14 @@ exec "${l.bin}/gh" "$@"
     assert.doesNotMatch(git(gitEnvOf(l.home), l.home, "--git-dir", join(l.home, "origin.git"), "for-each-ref", "--format=%(refname)"), /refs\/heads\/train\//, "the train branch is deleted");
   });
 });
+
+// github-backlog.py's own tests are Python's unittest, which nothing else ran, so the 10 Dec 2026 run that took --help
+// for a live sync went unseen. They run here, with the rest of the lead's scripts.
+describe("github-backlog.py's unit tests", () => {
+  it("pass", () => {
+    const test = join(dirname(fileURLToPath(import.meta.url)), "github_backlog_test.py");
+    const out = spawnSync("python3", [test], { encoding: "utf8" });
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    assert.match(out.stderr, /^OK$/m);
+  });
+});
