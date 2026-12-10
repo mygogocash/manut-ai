@@ -1356,6 +1356,18 @@ describe("q-add.sh's queue directory (item 299e)", () => {
     assert.equal(readFileSync(join(dir, "merge-queue.txt"), "utf8"), "cc-itemx-y:7:x:Title: with a colon\n");
   });
 
+  // CodeRabbit on #1037: a title's trailing colon stays, and every trailing slash goes before the name is taken.
+  it("keeps a title's trailing colon and takes the name past several trailing slashes", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    const out = spawnSync("bash", [qadd, "/tmp/w//:7:x:Title:", "/:8:y:T"], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+    // the root path has no name, so the batch is refused
+    assert.equal(out.status, 2);
+    const ok = spawnSync("bash", [qadd, "/tmp/w//:7:x:Title:"], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(readFileSync(join(dir, "merge-queue.txt"), "utf8"), "w:7:x:Title:\n");
+  });
+
   it("refuses an entry with no pull request number, and adds none of the batch", () => {
     const dir = mkdtempSync(join(scratch, "qadd-"));
     const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");

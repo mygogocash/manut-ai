@@ -506,7 +506,9 @@ def checkout_problem():
     def git(*args):
         return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
 
-    fetched = git("fetch", "-q", "origin", WORKING)
+    # Into the tracking ref by name: with a refspec that names only main, a bare `fetch origin alpha` moves FETCH_HEAD
+    # and leaves an old origin/alpha, which a stale checkout would then match (CodeRabbit on #1039).
+    fetched = git("fetch", "-q", "origin", f"+refs/heads/{WORKING}:refs/remotes/origin/{WORKING}")
     if fetched.returncode != 0:
         return f"could not fetch origin/{WORKING}: {fetched.stderr.strip()}"
     head, newest = git("rev-parse", "HEAD"), git("rev-parse", f"origin/{WORKING}")
