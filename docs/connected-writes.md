@@ -220,7 +220,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
   its way finishes and is billed; the draft it would have made is refused. It is tested (`apps/api/test/job-flow.test.ts`,
   "ends an attempt the control plane cancels"), and no route calls it. The lifted `POST /v1/tasks/{id}/commands` takes no shop
   session (`contextOf`, `apps/api/src/index.ts:339-350`), and its `cancel` would end the task for good (`isSettled`,
-  `task-object.ts:204`), which a redo (5) must not.
+  `task-state.ts`), which a redo (5) must not.
 - **The API, new.** `POST /v1/jobs/stop` with exactly `{ taskId }`. The API finds the task's newest attempt itself (its
   `current-attempt`), so a client never names an attempt and cannot stop an old one, and ends it with `cancelAttempt` and the
   owner's account as actor. It answers `{ taskId, attemptId, superseded, keep }`, the number of requests it closed and what is
