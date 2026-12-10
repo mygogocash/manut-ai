@@ -51,6 +51,10 @@ async function threeLanes(page: Page): Promise<{ moved: string; needs: string; c
   await expect(row(page, moved)).toHaveAttribute("data-status", "checked", { timeout: 20_000 });
   await expect(row(page, needs)).toHaveAttribute("data-status", "needs_you", { timeout: 20_000 });
   await expect(row(page, checked)).toHaveAttribute("data-status", "checked", { timeout: 20_000 });
+  // Kit's edit is the moved lane's own work, which is what the stand-in says a lane changed (item 358), and the rows read git when the page
+  // opened, before that edit was made: the window is looked at again, which is when the page reads it, and the mark is waited for
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(row(page, moved).getByTestId("lane-moved")).toBeVisible();
   return { moved, needs, checked };
 }
 

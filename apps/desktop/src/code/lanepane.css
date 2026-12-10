@@ -107,11 +107,42 @@
 /* The desktop's own (item 251b): the line under the chips that says the pane is the developer's view and links to the setting. It is a
    size smaller than the pane's text and its link takes that size, so the two read as one quiet sentence. */
 .lpane .lp-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   font-size: var(--fs-12);
   overflow-wrap: anywhere;
 }
 .lpane .lp-hint .lk {
   font-size: inherit;
+}
+.lpane .lp-hint-t {
+  flex: 1;
+  min-width: 0;
+}
+/* The line's close (item 358): a 24px square, the least a pointer target may be (WCAG 2.2 AA), drawn at the line's end and pulled out of
+   its height with negative margins, so a one-line note does not grow to hold it. It is as quiet as the line until it is pointed at. */
+.lpane .lp-hint-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px -4px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rad-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: 1;
+  cursor: pointer;
+}
+.lpane .lp-hint-x:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 .lpane .mono {
   font-family: var(--aui-font-mono);

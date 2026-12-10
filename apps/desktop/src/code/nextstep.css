@@ -13,6 +13,25 @@
 .mpage .next .next-head p {
   max-width: 52ch;
 }
+/* The Simple view's head while lanes are shown (item 358): the empty room's drawing and centred heading are for the room with nothing
+   in it, so with the cards above the box is asked of in a heading and one line, left-aligned as the cards are, with no tile. */
+.mpage .next .next-head-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 2px 0;
+}
+.mpage .next .next-head-compact h2 {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+.mpage .next .next-head-compact p {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
 /* the box spans the page's column, as the bands above and below it do, where a chat's box keeps a gap at each side */
 .mpage .next .cw {
   width: 100%;

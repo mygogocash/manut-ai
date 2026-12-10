@@ -1,10 +1,11 @@
 // The command palette as an editor's (item 354): ⇧⌘P (Ctrl+Shift+P elsewhere) opens the same box ⌘K opens, and the lane's Put up for
 // review and the terminals' Show or hide are commands in it, each doing what its button or key does. With no lane open neither lane
-// row is offered. MANUT_SHOTS=<dir> keeps a picture of the palette on "review" with a lane open (the last test; skipped without it).
+// row is offered. Item 358: ⌘P, Quick open's key, opens that same box where no lane offers its files, and stays Quick open in a lane.
+// MANUT_SHOTS=<dir> keeps a picture of the palette on "review" with a lane open (the last test; skipped without it).
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen } from "./start";
+import { chatOpen, openCode } from "./start";
 
 const ROOT = "/home/you/code/northlight-portal";
 const REPO = "you/northlight-portal";
@@ -75,6 +76,38 @@ test("⇧⌘P opens the box ⌘K opens, with the focus in its field, and the sam
   await openByCommandKey(page);
   await expect(palette(page)).toBeVisible();
   await openByCommandKey(page);
+  await expect(palette(page)).toHaveCount(0);
+});
+
+test("⌘P with no lane open opens the palette as ⌘K does, on Home and on the Code page, and a second press closes it (item 358)", async ({ page }) => {
+  await open(page);
+  const mod = (await mac(page)) ? "Meta" : "Control";
+  // it did nothing here before: no lane offers files to find
+  await page.getByTestId("composer").focus();
+  await page.keyboard.press(`${mod}+KeyP`);
+  await expect(palette(page)).toBeVisible();
+  await expect(page.getByTestId("palette-input")).toBeFocused();
+  await expect(page.getByTestId("palette-input")).toHaveAttribute("aria-label", "Command palette");
+  await page.keyboard.press(`${mod}+KeyP`);
+  await expect(palette(page)).toHaveCount(0);
+  await openCode(page);
+  await page.keyboard.press(`${mod}+KeyP`);
+  await expect(palette(page)).toBeVisible();
+  await expect(page.getByTestId("palette-input")).toHaveAttribute("aria-label", "Command palette");
+  // with nothing to open there is no Quick open row, and Esc closes the palette
+  await page.getByTestId("palette-input").fill("Quick open");
+  await expect(row(page, "do:quick-open")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(palette(page)).toHaveCount(0);
+});
+
+test("⌘P with a lane open is still Quick open: the palette on the lane's files (item 358)", async ({ page }) => {
+  await laneOpen(page);
+  const mod = (await mac(page)) ? "Meta" : "Control";
+  await page.keyboard.press(`${mod}+KeyP`);
+  await expect(palette(page)).toBeVisible();
+  await expect(page.getByTestId("palette-input")).toHaveAttribute("aria-label", "Quick open");
+  await page.keyboard.press("Escape");
   await expect(palette(page)).toHaveCount(0);
 });
 
