@@ -122,8 +122,11 @@ export interface Job extends JobRow {
 export const ACTIVITY_KINDS = ["msg", "money", "post", "code", "signin", "settings"] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
-/** `drafted`: a member wrote something for the owner to read in the app, and nothing left it. */
-type ActivityStatus = "sent" | "checked" | "posted" | "used" | "changed" | "needs_you" | "drafted";
+/** `drafted`: a member wrote something for the owner to read in the app, and nothing left it. `failed`: an approved action the
+ *  API settled as refused (item 360): of a LINE reply, nothing went out; of any other, nothing is known to have. `unconfirmed`:
+ *  an approved action that was handed to its provider and whose outcome nobody can state, because the answer was lost or
+ *  doubtful (the API's `unknown`); it is neither failed nor done, and the log never says either. */
+type ActivityStatus = "sent" | "checked" | "posted" | "used" | "changed" | "needs_you" | "drafted" | "failed" | "unconfirmed";
 
 /** The words an event holds: a customer's message (private, hidden until the owner shows it and kept out of exports
  *  unless they choose it) or the shop's own post (public, so shown). */
@@ -144,7 +147,8 @@ export interface ActivityEvent {
   item: string;
   /** the job the item opens, when it is one */
   job: string | null;
-  /** who approved it, in words ("You approved at 09:14") */
+  /** how it was allowed, in words: that the owner approved it ("You approved it"), that a standing allowance did ("Allowance: ..."),
+   *  or that it was approved with no name given (item 360) */
   approval: string;
   status: ActivityStatus;
   /** where it happened ("LINE Official Account") */
