@@ -14,7 +14,7 @@ import { isMac } from "../../app/shortcuts";
 import { useStore } from "../../state/store";
 import { getSplit, groupOf } from "../splitState";
 import { onSplitKey } from "../splitActions";
-import { getTermPanel } from "../../terminal/state";
+import { focusPane, getTermPanel, splitPane } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { getTerminalSelectionForCopy } from "./engine-copy";
@@ -90,7 +90,6 @@ async function split(host: Element, dir: "right" | "down"): Promise<void> {
   if ("session" in to) {
     onSplitKey(to.session, { kind: "split", dir });
   } else {
-    const { focusPane, splitPane } = await import("../../terminal/state");
     focusPane(to.pane, true);
     splitPane(dir);
   }
