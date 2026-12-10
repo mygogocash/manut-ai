@@ -3,16 +3,13 @@ import {
   decideTransition,
   openTransition,
   requestStanding,
-  ROLES,
   settleByAllowance,
   type ApprovalKind,
   type ApprovalStore,
   type StandingAllowance,
-  type ApprovalOption,
   type ApprovalRecord,
   type DecideResult,
   type Decision,
-  type NewApprovalRequest,
   type Role,
   type Standing,
 } from "@manut/approval-core";
@@ -30,763 +27,106 @@ import {
   type SubmitPayload,
 } from "./browser-writes";
 import { isValidCompanyId } from "./companies";
-import { isValidLinePushProposal, LINE_PUSH_OPERATION, lineReplyText } from "./connectors/line";
 import { isPrunableAction, isPrunableAttempt } from "./retention";
 import { listingOf, MAX_LISTED_ATTEMPTS } from "./task-listing";
 import { drainTallies, enqueueTally, sentOf } from "./tally-queue";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { tallyOutcome } from "@manut/member-grants";
-
-type TaskCriterionJSON = {
-  id: string;
-  text: string;
-  satisfied: boolean;
-  /// Who satisfied it: "human", or a deterministic check as "check:<name>".
-  /// A satisfied criterion without provenance is a model claim, never evidence.
-  by?: string;
-};
-
-export type TaskRecordJSON = {
-  id: string;
-  title: string;
-  objective: string;
-  state: string;
-  location: "local" | "cloud";
-  funding: "localProvider" | "cloudBYOK" | "managedAI";
-  criteria: TaskCriterionJSON[];
-  updatedAt: string;
-  /// Owning tenant, stamped by the worker from the verified session. Absent
-  /// on prototype-era records, which stay readable to preserve upgrades.
-  tenantId?: string;
-  /// Owning company, stamped by the worker after it verifies membership and
-  /// grants — never trusted from the client body (see PUT). Absent on tasks
-  /// outside any company, which keep tenant-only isolation.
-  companyId?: string;
-};
-
-/// One entry in a task's durable event log. Sequence numbers are monotonic per
-/// task: replay filters on them, and compaction only ever moves the floor
-/// forward, so a cursor below the floor means the client must resync.
-export type TaskEventJSON = {
-  seq: number;
-  /// `agent` is what a worker reported (job-flow.ts): `event` holds it exactly
-  /// as it arrived and `attemptId` names the attempt that reported it.
-  kind: "created" | "migrated" | "state" | "updated" | "agent";
-  at: string;
-  from?: string;
-  to?: string;
-  rev: number;
-  /// Which write produced the entry: "put", "command:<type>",
-  /// "attempt:<action>:<id>", or "action:<step>:<id>".
-  via?: string;
-  attemptId?: string;
-  /// An agent event in the wire shape of packages/agent-events: one object
-  /// with a `type`. Kept whole whatever its kind, a kind no reader knows yet
-  /// included, because readers decode tolerantly and the log is the record.
-  event?: unknown;
-};
-
-/// Versioned task document. Carries the prototype record's fields unchanged so
-/// older readers tolerate it, plus a schema tag and a revision that writes
-/// fence on: a PUT carrying a stale expected revision is rejected.
-export type TaskDocJSON = TaskRecordJSON & {
-  schema: 1;
-  rev: number;
-};
-
-const MAX_BODY_BYTES = 256 * 1024;
-const MAX_WRITES_PER_MINUTE = 120;
-const MAX_IDEMPOTENCY_KEYS = 200;
-/// Retained events per task. Past this, the oldest entries are dropped and the
-/// floor advances; replay below the floor answers resync-required instead of a
-/// partial history.
-const MAX_EVENTS = 100;
-/// Pilot execution bounds, applied per attempt unless the claim narrows them:
-/// at most this many tool operations, this long of active runtime. Waiting
-/// for a human approval holds the attempt without consuming either.
-const DEFAULT_MAX_STEPS = 40;
-const DEFAULT_MAX_ACTIVE_SECONDS = 1200;
-const LEASE_SECONDS = 300;
-const MAX_REPLAY_LIMIT = 1000;
-/// Most attempts a single export carries. Claims can grow without bound, so
-/// an unbounded read would let one hot task swell the whole export.
-const MAX_EXPORT_ATTEMPTS = 200;
-/// The most requests one read of named requests may name (`GET /requests?id=`). The approvals list asks a task for at
-/// most this many at a time (approvals.ts), so the read stays bounded by what it asks for, however much the task holds.
-export const MAX_NAMED_REQUESTS = 100;
-/// The longest request id that read takes: every request shares its action's id, a UUID.
-const MAX_REQUEST_ID = 128;
-/// The ids of the requests the retention prune removed that the shop's approval lookup has not yet heard of
-/// (`pruneExpired`), kept until a report lands.
-const LOOKUP_GONE = "lookup-gone";
-/// The most ids that note keeps, newest last. It grows only while reports fail, prune after prune; 2,000 UUIDs stay far
-/// inside what one stored value may hold. An id it drops is the old case: its entry stays until a read reaches it.
-const MAX_LOOKUP_GONE = 2_000;
-/// The most presses of the owner's next step one task remembers (`POST /next`), oldest forgotten first. A press is
-/// delivered again within moments of its first delivery, and a job is pressed a handful of times, so this is far past any
-/// real use; it keeps one task's storage bounded however often a client presses.
-export const MAX_NEXT_PRESSES = 100;
-/// A press's id: what the desktop makes (`crypto.randomUUID()`), or any id of the same alphabet and size.
-const PRESS_ID = /^[A-Za-z0-9_-]{8,64}$/;
-/// How long a Try this step again holds the attempt it was pressed on before its run claims a new one. The route claims within
-/// moments (a few reads), so a hold this old belongs to a route that stopped part way, and a new press may take the attempt.
-export const NEXT_HOLD_SECONDS = 60;
-
-/// One execution of a task by one executor. The fencing token plus the lease
-/// decide who may publish: a stale or fenced-out executor's steps and finish
-/// are rejected, and a lapsed lease marks the attempt instead of letting it
-/// act indefinitely.
-export type AttemptJSON = {
-  id: string;
-  executorId: string;
-  /// New attempts use a random 128-bit token. Numeric prototype-era records
-  /// remain exportable but cannot authorize another mutation; claim anew.
-  fence: string | number;
-  leaseUntil: number;
-  inputRevision: string;
-  model?: string;
-  maxSteps: number;
-  deadline: number;
-  /// The attempt's lifecycle: whether it may still publish. It says nothing
-  /// about how the work went, so a failed run is `done` too.
-  status: "active" | "done";
-  /// What the executor reported when it finished. Kept apart from `status` so
-  /// recovery and audit can tell a clean finish from a failure instead of
-  /// trusting every closed attempt. Records finished before this field
-  /// existed have none; a reader must take that as unknown, never as success.
-  /// `cancelled` is the control plane stopping the attempt (job-flow.ts).
-  /// `awaiting_owner` is a worker that asked and stopped until the owner
-  /// answers: its attempt can do nothing more, and while it is the newest
-  /// claim its open requests stay open until their own expiry, not its
-  /// deadline (`runningAttemptSync`).
-  outcome?: "done" | "failed" | "cancelled" | "awaiting_owner";
-  /// Why it failed or was cancelled, as a code: `budget`, `silent` (it stopped
-  /// reporting), `deadline`, or one the worker gave.
-  reason?: string;
-  /// Epoch seconds when the attempt finished. Stamped at finish; absent on
-  /// older records, whose age is unknown and which the retention sweep
-  /// therefore never prunes.
-  finishedAt?: number;
-  steps: StepJSON[];
-  /// Epoch seconds when the owner chose Skip for this failed attempt (item 237o2, `POST /next`): its step was not done, and
-  /// the job reads Partly done. Absent on every attempt nobody skipped, so an older reader still reads it as failed.
-  skippedAt?: number;
-  /// The owner's press that took this failed attempt on (Try this step again or Skip) and when, so a second press made on the
-  /// same view, with another id, is refused `moved` rather than run beside it. Cleared when that press is forgotten; a Try again
-  /// whose run has not claimed within `NEXT_HOLD_SECONDS` holds it no longer (its route stopped), and only a claim by the press
-  /// that holds it can start the run (`claimAttempt`).
-  nextPress?: { id: string; at: number };
-};
-
-/// One press of the owner's next step for a job (item 237o2; jobs-next.ts), as the task keeps it under `next:<press id>`:
-/// what was pressed, on which attempt, and the task to show next (this one, or a restart's new task). A second delivery of the
-/// same press answers this and does nothing more.
-/// `claimed` is the attempt a Try again's run claimed for it, written in that claim: once set, the press started.
-export type NextPressJSON = { act: "retry" | "skip" | "restart"; attemptId: string; job: string; at: number; claimed?: string };
-
-export type StepJSON = {
-  id: string;
-  name: string;
-  status: "done" | "failed";
-  outputRef?: string;
-};
-
-/// Legal state transitions, mirroring SparkTaskState.canTransition in Swift.
-/// Terminal states never leave; failed may retry through queued.
-const TRANSITIONS: Record<string, string[]> = {
-  draft: ["draft", "queued", "cancelled"],
-  queued: ["queued", "running", "cancelled", "failed"],
-  running: [
-    "running",
-    "verifying",
-    "waitingForInput",
-    "waitingForAuthorization",
-    "waitingForProvider",
-    "paused",
-    "recovering",
-    "failed",
-    "cancelled",
-  ],
-  verifying: ["verifying", "completed", "failed", "running", "paused", "recovering", "cancelled"],
-  waitingForInput: ["waitingForInput", "running", "paused", "cancelled", "failed"],
-  waitingForAuthorization: ["waitingForAuthorization", "running", "paused", "cancelled", "failed"],
-  waitingForProvider: ["waitingForProvider", "running", "paused", "cancelled", "failed"],
-  paused: ["paused", "queued", "running", "cancelled", "failed", "recovering"],
-  recovering: ["recovering", "running", "failed", "cancelled"],
-  failed: ["failed", "queued", "cancelled"],
-  completed: ["completed"],
-  cancelled: ["cancelled"],
-};
-
-/// Every state a task can be in. The task list (task-list.ts) refuses a filter on any other.
-export const KNOWN_STATES: ReadonlySet<string> = new Set(Object.keys(TRANSITIONS));
-const KNOWN_FUNDING = new Set(["localProvider", "cloudBYOK", "managedAI"]);
-
-function canTransition(from: string, to: string): boolean {
-  return from === to || (TRANSITIONS[from] ?? []).includes(to);
-}
-
-/// A completed or cancelled task is finished for good: it never leaves those
-/// states, so nothing may start or continue work on it. Attempts and action
-/// dispatch share this one rule.
-function isSettled(doc: TaskDocJSON): boolean {
-  return doc.state === "completed" || doc.state === "cancelled";
-}
-
-/// Why the begin gate will not move an action in `state` (anything but approved or dispatching): settled already,
-/// waiting for its decision, or decided against.
-function notBeginReason(state: ActionProposalJSON["state"]): string {
-  if (state === "confirmed" || state === "failed" || state === "unknown") return "already_settled";
-  return state === "proposed" ? "not_approved" : "already_decided";
-}
-
-/// Client-submittable lifecycle commands. Every edge is legal in the base
-/// table except replan, which returns a paused or failed task to draft for a
-/// new plan: a deliberate, recorded extension, not a silent extra.
-/// No command reaches running, verifying, or completed; those stay on the
-/// trusted execution path with their evidence.
-const COMMANDS: Record<string, { from: string[]; to: string }> = {
-  queue: { from: ["draft", "paused", "failed"], to: "queued" },
-  pause: {
-    from: ["running", "verifying", "waitingForInput", "waitingForAuthorization", "waitingForProvider"],
-    to: "paused",
-  },
-  cancel: {
-    from: [
-      "draft",
-      "queued",
-      "running",
-      "verifying",
-      "waitingForInput",
-      "waitingForAuthorization",
-      "waitingForProvider",
-      "paused",
-      "recovering",
-      "failed",
-    ],
-    to: "cancelled",
-  },
-  retry: { from: ["failed", "paused"], to: "queued" },
-  replan: { from: ["paused", "failed"], to: "draft" },
-};
-
-/// A stored idempotency outcome: the canonical request hash it belongs to,
-/// plus the exact status and body to replay.
-type IdemEntry = {
-  hash: string;
-  status: number;
-  body: TaskDocJSON;
-};
-
-/// Deterministic serialization for request hashing: object keys sorted
-/// recursively, so equivalent payloads hash alike regardless of key order.
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "";
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
-}
-
-/// Binds an idempotency key to one exact request: method, normalized route,
-/// and canonical body. The same key with a different payload is a client bug,
-/// answered 409 rather than replaying somebody else's outcome.
-async function requestHash(method: string, route: string, raw: string): Promise<string> {
-  let normalized: unknown = raw;
-  try {
-    normalized = JSON.parse(raw);
-  } catch {
-    // Unparseable bodies keep their raw form; shape validation answers 400.
-  }
-  const digest = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(`${method}\n${route}\n${canonical(normalized)}`),
-  );
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-/// External operations the pilot may perform after exact approval. Anything
-/// else is rejected at propose time; adding a type is a deliberate,
-/// separately reviewed change. `line.message.push` is the Manut AI pilot's
-/// owner-approved LINE reply (docs/pilot-api.md).
-const ACTION_ALLOWLIST = new Set(["linear.issue.create", LINE_PUSH_OPERATION]);
-
-/// An immutable external-action proposal with its approval and dispatch
-/// history. The id is the stable logical operation id: retries and recovery
-/// attempts reference it, and exactly one receipt ever attaches to it.
-export type ActionProposalJSON = {
-  id: string;
-  tenant: string;
-  /// Owning company, copied from the task at propose time. Lets fellow
-  /// members read the proposal through the same company-member assertion as
-  /// tasks. Absent on pre-company proposals, which keep tenant-only reads.
-  companyId?: string;
-  connectionId: string;
-  providerAccountId: string;
-  operationType: string;
-  targetResourceId: string;
-  resourceScope: string[];
-  payload: Record<string, unknown>;
-  payloadHash: string;
-  recipients?: string[];
-  attachmentHashes?: string[];
-  expectedTargetRevision?: string;
-  grantRevision: number;
-  proposedAt: string;
-  expiresAt: string;
-  state:
-    | "proposed"
-    | "approved"
-    | "rejected"
-    | "expired"
-    | "dispatching"
-    | "confirmed"
-    | "failed"
-    | "unknown";
-  approval?: { by: string; at: string };
-  dispatch?: { at: string; providerOperationId?: string; receipt?: unknown };
-  /// Set on an action an approval-core request alone decides: one a worker
-  /// asked for (job-flow.ts), and every reply. It is the id of that request,
-  /// which is the action's own id. The older decision route refuses a
-  /// worker's action, and decides a reply only through its request, so the
-  /// request's rules (who may decide, once, while its attempt runs, before it
-  /// expires) have no way round. A reply stored before replies carried
-  /// requests has none until its first decision stores one.
-  requestId?: string;
-  /// What the routine runner says a night reply is about (item 237j), copied into the reply's request `detail` for
-  /// approval-core's `allowanceCovers` to read. Only the runner sets it (`x-routines`, `proposeAction`); a reply proposed
-  /// any other way has none, so no allowance can ever cover it.
-  claim?: ReplyClaim;
-};
-
-/// The routine runner's claim about a night reply: an order status, for an order the shop found, under one routine.
-/// approval-core's `OrderStatusReplyDetail` without the text, which the request takes from the reply itself.
-export type ReplyClaim = { routineId: string; topic: "order_status"; orderId: string; orderFound: true };
-
-/// A claim as the runner sends it, or null for anything else: exactly its four fields, each of its type.
-function replyClaimOf(value: unknown): ReplyClaim | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const claim = value as Record<string, unknown>;
-  const keys = Object.keys(claim);
-  if (keys.length !== 4 || !["routineId", "topic", "orderId", "orderFound"].every((key) => keys.includes(key))) return null;
-  if (typeof claim.routineId !== "string" || !/^rt-[0-9a-z-]{1,64}$/.test(claim.routineId) ||
-      claim.topic !== "order_status" || typeof claim.orderId !== "string" || claim.orderId.trim() === "" ||
-      claim.orderId.length > 128 || claim.orderFound !== true) {
-    return null;
-  }
-  return { routineId: claim.routineId, topic: "order_status", orderId: claim.orderId, orderFound: true };
-}
-
-/// A standing allowance's id as routine-store.ts mints it (`alw-` and a UUID).
-const ALLOWANCE_ID = /^alw-[0-9a-f-]{36}$/;
-
-/// A standing allowance as the routine's own record holds it (routine-store.ts, `GET /routines/allowance`), or null when
-/// it is not one. Checked for shape only: what it covers is approval-core's to decide (`allowanceCovers`).
-function standingAllowanceOf(value: unknown): StandingAllowance | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const a = value as Record<string, unknown>;
-  const window = a.window as Record<string, unknown> | null | undefined;
-  const time = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n > 0;
-  if (typeof a.id !== "string" || !ALLOWANCE_ID.test(a.id) || a.scope !== "order_status_reply" ||
-      typeof a.routineId !== "string" || typeof a.grantedBy !== "string" || a.grantedBy === "" || !time(a.grantedAt) ||
-      (a.revokedAt !== undefined && !time(a.revokedAt)) || window === null || typeof window !== "object" ||
-      typeof window.from !== "string" || typeof window.to !== "string" || typeof window.timeZone !== "string") {
-    return null;
-  }
-  return {
-    id: a.id,
-    scope: "order_status_reply",
-    routineId: a.routineId,
-    window: { from: window.from, to: window.to, timeZone: window.timeZone },
-    grantedBy: a.grantedBy,
-    grantedAt: a.grantedAt as number,
-    ...(a.revokedAt !== undefined ? { revokedAt: a.revokedAt as number } : {}),
-  };
-}
-
-/// Deterministic serialization for hashing: object keys sorted recursively,
-/// so equivalent payloads hash alike regardless of key order.
-function stableStringify(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "";
-  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0,
-  );
-  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stableStringify(item)}`).join(",")}}`;
-}
-
-async function payloadHash(content: unknown): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(stableStringify(content)));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-type HashedActionFields = Pick<
+import { actionHashable, payloadHash, requestHash } from "./task-hash";
+import {
+  ALLOWANCE_ID,
+  DEFAULT_MAX_ACTIVE_SECONDS,
+  DEFAULT_MAX_STEPS,
+  DEFAULT_OUTPOST_ROW_OPEN_MS,
+  LEASE_SECONDS,
+  LOOKUP_GONE,
+  MAX_BODY_BYTES,
+  MAX_EVENTS,
+  MAX_EVENTS_PER_REPORT,
+  MAX_EXPORT_ATTEMPTS,
+  MAX_IDEMPOTENCY_KEYS,
+  MAX_LOOKUP_GONE,
+  MAX_NAMED_REQUESTS,
+  MAX_NEXT_PRESSES,
+  MAX_OUTPOST_ENDED_HEADROOM,
+  MAX_OUTPOST_EVENTS,
+  MAX_OUTPOST_ROW_OPEN_MS,
+  MAX_OUTPOST_ROWS,
+  MAX_REPLAY_LIMIT,
+  MAX_REQUEST_ID,
+  MAX_ROW_ID,
+  MAX_WRITES_PER_MINUTE,
+  NEXT_HOLD_SECONDS,
+  NO_ATTEMPT,
+  OUTPOST_ROW,
+  OUTPOST_ROW_KEEP_MS,
+  PRESS_ID,
+  REASON_CODE,
+} from "./task-limits";
+import {
+  isReply,
+  isRole,
+  JOB_REQUEST_OPTIONS,
+  newProposal,
+  openReply,
+  proposalFields,
+  replyClaimOf,
+  REPLY_REVISION,
+  REQUEST_KINDS,
+  standingAllowanceOf,
+  WORKER_OPERATIONS,
+} from "./task-proposal";
+import { closingEnd, endsCall, isAgentEvent, isDraft, isPlainObject, toolEventId } from "./task-reports";
+import {
+  canTransition,
+  COMMANDS,
+  effectiveActionState,
+  isSettled,
+  KNOWN_FUNDING,
+  KNOWN_STATES,
+  notBeginReason,
+} from "./task-state";
+import type {
   ActionProposalJSON,
-  | "connectionId"
-  | "providerAccountId"
-  | "operationType"
-  | "targetResourceId"
-  | "resourceScope"
-  | "payload"
-  | "recipients"
-  | "attachmentHashes"
-  | "expectedTargetRevision"
-  | "grantRevision"
-  | "expiresAt"
->;
+  AttemptJSON,
+  DraftJSON,
+  HashedActionFields,
+  IdemEntry,
+  NextPressJSON,
+  OutpostRowJSON,
+  ProposalFields,
+  ReplyClaim,
+  Settled,
+  StepJSON,
+  SyncAnswer,
+  TaskDocJSON,
+  TaskEventJSON,
+  TaskRecordJSON,
+} from "./task-types";
 
-/// Everything a human approves, in the one shape that is hashed. Propose
-/// hashes the validated request through it and dispatch begin hashes the
-/// stored record through it, so the two digests agree exactly when the
-/// content is what was approved. Lists are sorted because their order
-/// carries no meaning, and absent optionals hash as empty or null so a
-/// stored record, which omits them, matches the request that proposed it.
-function actionHashable(fields: HashedActionFields): Record<string, unknown> {
-  return {
-    connectionId: fields.connectionId,
-    providerAccountId: fields.providerAccountId,
-    operationType: fields.operationType,
-    targetResourceId: fields.targetResourceId,
-    resourceScope: [...fields.resourceScope].sort(),
-    payload: fields.payload,
-    recipients: [...(fields.recipients ?? [])].sort(),
-    attachmentHashes: [...(fields.attachmentHashes ?? [])].sort(),
-    expectedTargetRevision: fields.expectedTargetRevision ?? null,
-    grantRevision: fields.grantRevision,
-    expiresAt: fields.expiresAt,
-  };
-}
-
-/// Everything a proposal carries about the action itself, checked, with its hash.
-type ProposalFields = HashedActionFields & { payloadHash: string };
-
-/// Checks an exact-action proposal as written by its proposer, and hashes what a human will approve. Shared by the
-/// propose route and a worker's ask (job-flow.ts), so an action is held to the same rules whichever way it comes.
-async function proposalFields(
-  value: unknown,
-): Promise<{ ok: true; fields: ProposalFields } | { ok: false; error: "invalid_request" | "unknown_operation" }> {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return { ok: false, error: "invalid_request" };
-  const body = value as Record<string, unknown>;
-  const text = (item: unknown, max: number): string | null =>
-    typeof item === "string" && item.length > 0 && item.length <= max ? item : null;
-  const connectionId = text(body.connectionId, 256);
-  const providerAccountId = text(body.providerAccountId, 256);
-  const operationType = text(body.operationType, 128);
-  const targetResourceId = text(body.targetResourceId, 512);
-  const resourceScope = Array.isArray(body.resourceScope)
-    ? body.resourceScope.filter((entry): entry is string => typeof entry === "string" && entry.length > 0)
-    : [];
-  const payload =
-    body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
-      ? (body.payload as Record<string, unknown>)
-      : null;
-  const recipients = body.recipients === undefined ? [] : body.recipients;
-  const attachmentHashes = body.attachmentHashes === undefined ? [] : body.attachmentHashes;
-  const expectedTargetRevision =
-    body.expectedTargetRevision === undefined ? undefined : text(body.expectedTargetRevision, 128);
-  if (
-    !connectionId ||
-    !providerAccountId ||
-    !operationType ||
-    !targetResourceId ||
-    !payload ||
-    resourceScope.length === 0 ||
-    resourceScope.length > 100 ||
-    !resourceScope.includes(targetResourceId) ||
-    !Array.isArray(recipients) ||
-    recipients.length > 50 ||
-    !recipients.every((entry): entry is string => typeof entry === "string" && entry.length <= 256) ||
-    !Array.isArray(attachmentHashes) ||
-    attachmentHashes.length > 20 ||
-    !attachmentHashes.every((entry): entry is string => typeof entry === "string" && entry.length <= 128) ||
-    (body.expectedTargetRevision !== undefined && expectedTargetRevision === null) ||
-    !Number.isInteger(body.grantRevision) ||
-    (body.grantRevision as number) < 1 ||
-    typeof body.expiresAt !== "string"
-  ) {
-    return { ok: false, error: "invalid_request" };
-  }
-  if (!ACTION_ALLOWLIST.has(operationType)) return { ok: false, error: "unknown_operation" };
-  // A LINE reply is exactly one text of 1 to 5,000 characters to exactly
-  // one LINE user, so the owner approves nothing that LINE would refuse or
-  // that reaches more than the one customer.
-  if (operationType === LINE_PUSH_OPERATION &&
-      !isValidLinePushProposal({ payload, recipients: recipients as unknown[], targetResourceId })) {
-    return { ok: false, error: "invalid_request" };
-  }
-  const expiresAt = Date.parse(body.expiresAt as string);
-  const now = Date.now();
-  if (!Number.isFinite(expiresAt) || expiresAt <= now || expiresAt > now + 30 * 24 * 3600 * 1000) {
-    return { ok: false, error: "invalid_request" };
-  }
-  const fields: HashedActionFields = {
-    connectionId,
-    providerAccountId,
-    operationType,
-    targetResourceId,
-    resourceScope,
-    payload,
-    ...(recipients.length > 0 ? { recipients: recipients as string[] } : {}),
-    ...(attachmentHashes.length > 0 ? { attachmentHashes: attachmentHashes as string[] } : {}),
-    ...(expectedTargetRevision ? { expectedTargetRevision } : {}),
-    grantRevision: body.grantRevision as number,
-    expiresAt: body.expiresAt as string,
-  };
-  return { ok: true, fields: { ...fields, payloadHash: await payloadHash(actionHashable(fields)) } };
-}
-
-/// The stored proposal for checked fields, in one shape whichever route proposed it.
-function newProposal(
-  id: string,
-  tenant: string,
-  companyId: string | undefined,
-  fields: ProposalFields,
-  proposedAt: string,
-): ActionProposalJSON {
-  return {
-    id,
-    tenant,
-    ...(companyId ? { companyId } : {}),
-    connectionId: fields.connectionId,
-    providerAccountId: fields.providerAccountId,
-    operationType: fields.operationType,
-    targetResourceId: fields.targetResourceId,
-    resourceScope: fields.resourceScope,
-    payload: fields.payload,
-    payloadHash: fields.payloadHash,
-    ...(fields.recipients ? { recipients: fields.recipients } : {}),
-    ...(fields.attachmentHashes ? { attachmentHashes: fields.attachmentHashes } : {}),
-    ...(fields.expectedTargetRevision ? { expectedTargetRevision: fields.expectedTargetRevision } : {}),
-    grantRevision: fields.grantRevision,
-    proposedAt,
-    expiresAt: fields.expiresAt,
-    state: "proposed",
-  };
-}
-
-// ---------------------------------------------------------------------------
-// The worker adapter contract (job-flow.ts, docs/phase-0-spikes.md section 3)
-// ---------------------------------------------------------------------------
-
-/// What every request a worker or a reply opens offers. One approves the exact action and one declines it;
-/// approval-core keeps what the chosen option does apart from its label, so the decision says whether the action was
-/// approved without anyone reading a label.
-export const JOB_REQUEST_OPTIONS: readonly ApprovalOption[] = [
-  { id: "approve", label: "Approve", effect: "approve" },
-  { id: "decline", label: "Decline", effect: "decline" },
-];
-
-/// The approval kind of each operation an approval-core request decides, set here from the operation and never taken
-/// from whoever proposes it, so nobody can ask for a write to the shop's systems as if it were a reply a helper may
-/// decide. A LINE reply answers a customer who wrote first, privately: approval-core's `reply`. An issue in the shop's
-/// own tracker changes the shop's records: the owner-only `command`.
-const REQUEST_KINDS: Readonly<Record<string, ApprovalKind>> = {
-  [LINE_PUSH_OPERATION]: "reply",
-  "linear.issue.create": "command",
-  // A month of Ton's books into the owner's own Google Sheet changes the shop's records, and is owner-only
-  // (books-detail.ts).
-  [SHEETS_APPEND]: BOOKS_KIND,
+// The task object's types, limits, state table, hashes, approval rules and report checks live in task-types.ts,
+// task-limits.ts, task-state.ts, task-hash.ts, task-proposal.ts and task-reports.ts (rfc7a). This file still exports
+// each name it exported before, so no importer changed.
+export type {
+  ActionProposalJSON,
+  AttemptJSON,
+  DraftJSON,
+  NextPressJSON,
+  ReplyClaim,
+  StepJSON,
+  TaskDocJSON,
+  TaskEventJSON,
+  TaskRecordJSON,
 };
-
-/// The operations a worker may ask for (job-flow.ts). A LINE reply is not one: it needs the reply record binding it
-/// to the message it answers, which only the pilot's reply flow writes, so a worker's LINE reply would always fail at
-/// dispatch.
-const WORKER_OPERATIONS: ReadonlySet<string> = new Set(["linear.issue.create"]);
-
-/// Whether an action is a reply, which only its approval-core request decides, whichever route proposed it.
-function isReply(action: Pick<ActionProposalJSON, "operationType">): boolean {
-  return REQUEST_KINDS[action.operationType] === "reply";
-}
-
-/// Replies are never revised: a changed reply is a new proposal with a link of its own. So the one revision anyone
-/// deciding a reply can have seen is the first, and every decision on one names it. Were a revision ever added, the
-/// older decisions would be refused as changed, never applied to something nobody saw.
-export const REPLY_REVISION = 1;
-
-/// What a reply's approval-core request asks: approve or decline that exact reply, its draft and the one customer it
-/// goes to, until the reply's own expiry, which is its link's. It is built from the stored reply alone, so a reply
-/// stored before replies carried requests reads as the very request it would have opened (`decidingRecordSync`).
-function replyRequest(action: ActionProposalJSON): NewApprovalRequest {
-  return {
-    id: action.id,
-    kind: "reply",
-    options: JOB_REQUEST_OPTIONS,
-    expiresAt: Date.parse(action.expiresAt),
-    detail: {
-      actionId: action.id,
-      operationType: action.operationType,
-      targetResourceId: action.targetResourceId,
-      recipient: action.recipients?.[0] ?? null,
-      text: lineReplyText(action.payload),
-      payloadHash: action.payloadHash,
-      // The runner's claim, when it made one, beside the exact text it is about (item 237j).
-      ...action.claim,
-    },
-  };
-}
-
-/// A reply's request as approval-core opens it: at revision 1, asked when the reply was proposed.
-function openReply(existing: ApprovalRecord | undefined, action: ActionProposalJSON) {
-  return openTransition(existing, replyRequest(action), Date.parse(action.proposedAt));
-}
-
-/// What settling a decision through a request came to: approval-core's result with the record and the action as they
-/// now stand, or a refusal from before approval-core was asked.
-type Settled =
-  | { asked: true; result: DecideResult; record: ApprovalRecord; action: ActionProposalJSON }
-  | { asked: false; status: 404 | 409; error: "not_found" | "action_not_open" };
-
-/// What the control plane reports to approval-core as the running attempt when no attempt holds the task.
-/// approval-core reads a missing attempt as unknown and lets a stamped request through, but here it is known that
-/// nothing runs, so a request asked in an attempt that has ended must be refused as `attempt_ended`. Attempt ids are
-/// UUIDs, so no attempt can ever be called this.
-const NO_ATTEMPT = "none";
-
-/// The most one agent event may take, serialized. The task's log keeps its last MAX_EVENTS entries in one stored
-/// value, which may not pass 2 MB; at this size a full log stays well inside it.
-const MAX_AGENT_EVENT_BYTES = 8 * 1024;
-const MAX_EVENTS_PER_REPORT = 100;
-/// The most the control plane appends for an outpost at once: a browser step's outcome is two events.
-const MAX_OUTPOST_EVENTS = 10;
-/// Why an attempt ended, as a code a person never writes free text into.
-const REASON_CODE = /^[a-z][a-z0-9_]{0,63}$/;
-
-/// An outpost's row: a browser step's tool call in the log, started as its outpost was handed it, and ended once,
-/// whoever gets there first (item 275b, docs/browser-control.md, "Every step's row ends"): its report, a report taken
-/// back, the attempt's end, or the step's own time running out. Kept per call id under `outpostRow:`, so a second end
-/// for a row already ended is found and refused, and the log never says two things about one call.
-type OutpostRowJSON = {
-  attemptId: string;
-  /// When the row is closed if nothing ended it first, in epoch ms: the step's own expiry, after which the vault takes
-  /// no report for it.
-  closeAt: number;
-  /// When it ended, in epoch ms, or null while it runs.
-  endedAt: number | null;
-};
-const OUTPOST_ROW = "outpostRow:";
-/// A row's close time when the control plane names none: a browser step's own time in the vault (`STEP_TTL_MS`).
-const DEFAULT_OUTPOST_ROW_OPEN_MS = 120_000;
-/// The latest close time a row may be given, so no value keeps a row running for long.
-const MAX_OUTPOST_ROW_OPEN_MS = 10 * 60_000;
-/// How long an ended row's record is kept past its close time, so a report that the vault held just in time and that
-/// lands after the close still finds the row ended. A report lands in the request that holds it, so this is ample.
-const OUTPOST_ROW_KEEP_MS = 10 * 60_000;
-/// Row records one task keeps at once, running or ended within their keep time. A batch that would open more is
-/// refused whole (`too_many_rows`); the step is handed out all the same, and its report lands its row whole: a row that
-/// starts and ends in one batch counts against `MAX_OUTPOST_ROWS + MAX_OUTPOST_ENDED_HEADROOM` instead.
-export const MAX_OUTPOST_ROWS = 100;
-/// How many rows beyond MAX_OUTPOST_ROWS a task keeps when they arrive already ended, so a report always lands.
-export const MAX_OUTPOST_ENDED_HEADROOM = 100;
-/// The longest call id a row is kept under.
-const MAX_ROW_ID = 128;
-
-/// An action's state as it stands in time: a request that ran out without a decision keeps its stored action `proposed`
-/// (`readRequest` computes its standing and writes nothing), so a `proposed` action past its time reads as `expired`.
-export function effectiveActionState(action: Pick<ActionProposalJSON, "state" | "expiresAt">, nowMs: number):
-  ActionProposalJSON["state"] {
-  return action.state === "proposed" && Date.parse(action.expiresAt) <= nowMs ? "expired" : action.state;
-}
-
-/// The call id of a tool event, or null for any other event or an id no row is kept under.
-function toolEventId(event: unknown): string | null {
-  const { type, id } = event as { type?: unknown; id?: unknown };
-  if (type !== "toolStarted" && type !== "toolUpdated") return null;
-  return typeof id === "string" && id.length > 0 && id.length <= MAX_ROW_ID ? id : null;
-}
-
-/// Whether a tool event ends its call: an update, or a start, that carries a status other than running. A start or an
-/// update with no status, or a running one, leaves the call as it is.
-function endsCall(event: unknown): boolean {
-  const { type, update, call } = event as { type?: unknown; update?: { status?: unknown }; call?: { status?: unknown } };
-  const status = type === "toolUpdated" ? update?.status : type === "toolStarted" ? call?.status : undefined;
-  return status !== undefined && status !== "running";
-}
-
-/// The end the control plane gives a row whose report did not land: failed, cut off (`packages/agent-events`, a call
-/// whose outcome is unknown, which readers show as unconfirmed rather than as a failure), with why as a code. Nothing the
-/// step read or typed is in it. A step the outpost itself reported failed, whose report was taken back, ends failed
-/// with the outpost's code and no cut-off mark: that much is known.
-function closingEnd(id: string, code: string, known: "failed" | "unknown"): Record<string, unknown> {
-  return { type: "toolUpdated", id, update: { status: "failed", output: code, ...(known === "unknown" ? { cutOff: true } : {}) } };
-}
-
-/// An agent event the log can keep: one object with a `type` naming its kind (packages/agent-events), small enough to
-/// store whole. The kind is not checked against any list, so a kind this build does not know is kept, as the
-/// contract asks; a reader decodes it as `unknown` and still shows that something arrived.
-function isAgentEvent(value: unknown): boolean {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-  const type = (value as { type?: unknown }).type;
-  if (typeof type !== "string" || type.length === 0 || type.length > 64) return false;
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_AGENT_EVENT_BYTES;
-}
-
-function isRole(value: unknown): value is Role {
-  return typeof value === "string" && (ROLES as readonly string[]).includes(value);
-}
-
-/// A worker's result for the owner to read (job-flow.ts, `draft`; workers.ts): what one attempt wrote, and for which
-/// job. A draft is not an action: it proposes nothing and opens no request, so nothing can ever be sent from it here.
-/// Anything that leaves the app still goes through an approval of its own.
-export type DraftJSON = {
-  /// The attempt that wrote it. One draft per attempt, so a retried write can never leave two.
-  attemptId: string;
-  /// Who wrote it and for what, as codes: `nam` and `reply`, `pim` and `post`, `ton` and `daily_summary`.
-  member: string;
-  job: string;
-  /// The words, for the owner to read.
-  text: string;
-  /// What it is about, as ids only: the message a reply answers, the day a summary covers.
-  about?: Record<string, string>;
-  /// What sending it would take, as the member's permissions answered (@manut/member-grants `decide`): `draft_only`
-  /// while the connection is in practice mode, `ask` with the approval kind after it. Absent for a draft that never
-  /// leaves the app.
-  send?: { answer: "draft_only" | "ask"; kind: string };
-  at: string;
-};
-
-/// The most one draft may take, serialized. A reply, a post or a day's summary is far shorter, and the bound keeps
-/// every draft one small stored value.
-const MAX_DRAFT_BYTES = 16 * 1024;
-const DRAFT_FIELDS: ReadonlySet<string> = new Set(["member", "job", "text", "about", "send"]);
-const ABOUT_KEY = /^[a-z][A-Za-z0-9]{0,31}$/;
-const ABOUT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
-const MAX_ABOUT = 8;
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-/// A draft the task can keep as given: known fields only, codes for who wrote it and what for, and ids for what it is
-/// about, so nothing but the draft's own words can carry free text. A field the task does not know is refused, not
-/// dropped, so a caller's mistake shows.
-function isDraft(value: unknown): value is Omit<DraftJSON, "attemptId" | "at"> {
-  if (!isPlainObject(value) || !Object.keys(value).every((key) => DRAFT_FIELDS.has(key))) return false;
-  const { member, job, text, about, send } = value;
-  if (typeof member !== "string" || !REASON_CODE.test(member) || typeof job !== "string" || !REASON_CODE.test(job)) {
-    return false;
-  }
-  if (typeof text !== "string" || text.trim().length === 0) return false;
-  if (about !== undefined) {
-    if (!isPlainObject(about)) return false;
-    const entries = Object.entries(about);
-    if (entries.length > MAX_ABOUT ||
-        !entries.every(([key, id]) => ABOUT_KEY.test(key) && typeof id === "string" && ABOUT_ID.test(id))) {
-      return false;
-    }
-  }
-  if (send !== undefined) {
-    if (!isPlainObject(send) || Object.keys(send).some((key) => key !== "answer" && key !== "kind")) return false;
-    if ((send.answer !== "draft_only" && send.answer !== "ask") || typeof send.kind !== "string" ||
-        !REASON_CODE.test(send.kind)) {
-      return false;
-    }
-  }
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength <= MAX_DRAFT_BYTES;
-}
-
-/// An answer worked out inside a synchronous storage transaction, sent once the transaction has committed.
-type SyncAnswer = { status: number; body: unknown };
+export {
+  MAX_NAMED_REQUESTS,
+  MAX_NEXT_PRESSES,
+  MAX_OUTPOST_ENDED_HEADROOM,
+  MAX_OUTPOST_ROWS,
+  NEXT_HOLD_SECONDS,
+} from "./task-limits";
+export { JOB_REQUEST_OPTIONS, REPLY_REVISION } from "./task-proposal";
+export { effectiveActionState, KNOWN_STATES } from "./task-state";
 
 /// The routes whose writes change what the shop's task list shows (task-listing.ts), and so what its desktops show: the
 /// task itself, its commands, a run claimed, a run's asks, its draft and its end, a sweep of runs that ran out, an action
