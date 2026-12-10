@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 1, waiting on another item 5, waiting on the owner 26, later 22, parked 4.
+In flight 5, ready to build 13, waiting on another item 6, waiting on the owner 26, later 22, parked 4.
 
-## In flight (2)
+## In flight (5)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,16 +16,31 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 221k | `feat/window-helper-turns` | What 221j left (`docs/decisions/221j-window-stream.md`, its "Left" row): a terminal-helper lane's turns in a lane's window while main's page is away. Their events reach ... | Opus |
 | 358 | `fix/review-leftovers` | What the 8 Dec review of the desktop against AI IDEs left (#819, "Found and not fixed"; the owner's request of 8 Dec 2026 to align the desktop with AI IDEs ... | Sonnet |
+| 359 | `fix/team-pages` | My team as `flows/team.md` draws it (the audit of 10 Dec, `docs/decisions/2026-12-10-redesign-audit.md`): the member page borrows the model picker's `.mp` class and ... | Sonnet |
+| 360 | `fix/activity-story` | Activity as `flows/more.md` draws it (`docs/decisions/2026-12-10-redesign-audit.md`): failed and unknown actions are listed in red, not dropped (`runtime/http/work.ts`) ... | Sonnet |
+| 361 | `fix/drafts-by-workspace` | A draft stays with its workspace (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/account.md`; CodeRabbit standard rule 5): drafts are keyed by chat alone ... | Sonnet |
 
-## Ready to build (1)
+## Ready to build (13)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
+| 362 | Needs you's states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`): a skeleton, "Couldn't load what's waiting" with Try again, grouping over 20 ... | Sonnet |
+| 363 | The approval card's honest states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Answer and Ends): Sending… and Still sending after 10 seconds; a ... | Opus |
+| 364 | Memory keeps no secret (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/more.md:109`): a password, a card number or a full ID number is refused with the reason ... | Opus |
+| 365 | Routines as `flows/more.md` draws them (`docs/decisions/2026-12-10-redesign-audit.md`): an opened routine's last 10 runs (the API keeps 30); Waiting for you, Paused with ... | Sonnet |
+| 366 | Rename a chat (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`, the chat row): Rename in place and F2 where the menu greys "Not available yet", and a ... | Sonnet |
+| 367 | The diff as an editor's (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/code.md`, Read the diff): a file column with M, A and D marks in the Diff tab, and added ... | Sonnet |
+| 368 | Delete a chat with Undo (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`): an 8-second Undo, and a running turn asked to stop first. Size M | Opus |
+| 369 | Web links say what is true (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/weblinks.md`): the delete page's 24 hours and "The Manut AI team asked" where the link ... | Sonnet |
+| 370 | Sign out and sign in as `flows/account.md` draws them (`docs/decisions/2026-12-10-redesign-audit.md`): Sign out asks "Sign out, or Stay" and says Kit's builds on this ... | Sonnet |
+| 371 | The workspace's name and switcher (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/account.md`): the name typed at first run reaches the workspace, not this Mac ... | Sonnet |
+| 373 | A removed member's asks end (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Ends): the API leaves a removed member's pending asks open ... | Opus |
+| 374 | Night replies (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/more.md:345-365`): a window across midnight may be up to 23 hours 59 where the spec allows 12 ... | Opus |
 
-## Waiting on another item (5)
+## Waiting on another item (6)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -34,6 +49,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
+| 372 | An owner's preview in the Simple view (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/code.md`, Ready for you): the Simple view draws no preview, so an owner can ... | 358 | Sonnet |
 
 ## Waiting on the owner (26)
 
