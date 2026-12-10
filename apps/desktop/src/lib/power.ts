@@ -11,6 +11,7 @@ import { inTauri } from "./tauri";
 import { isMacPlatform } from "./platform";
 import { machineEnabled, machineSetting } from "../remote/machine";
 import { showNote, showWoke } from "./notify";
+import { termActs } from "../sessions/termActivity";
 
 const CLOSE_KEY = "manut.window.close";
 const AWAKE_KEY = "manut.awake";
@@ -122,9 +123,8 @@ export function setAwakeEnabled(on: boolean): void {
 export async function startPower(): Promise<void> {
   if (started || typeof window === "undefined") return;
   started = true;
-  const [{ getSessions }, { termActs }, { isShell, isTerminalRec }, { getStore, notifyEnabled }, { getHost }] = await Promise.all([
+  const [{ getSessions }, { isShell, isTerminalRec }, { getStore, notifyEnabled }, { getHost }] = await Promise.all([
     import("../sessions/sessions"),
-    import("../sessions/termActivity"),
     import("../sessions/agents"),
     import("../state/store"),
     import("../sessions/host"),
