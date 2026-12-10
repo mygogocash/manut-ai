@@ -9,11 +9,16 @@ d=${MERGE_QUEUE_DIR:-/tmp/lead-cc}; q=$d/merge-queue.txt; lock=$d/merge-queue.lo
 # Each entry is checked before the lock is taken, so a bad one adds nothing.
 entries=()
 for e in "$@"; do
-  IFS=: read -r wt pr item title <<<"$e"
-  wt=${wt%/}; wt=${wt##*/}
+  # Only the worktree field is rewritten; the rest is kept as given, so a title's colons, a trailing one too, stay.
+  wt=${e%%:*}; rest=${e#*:}
+  [ "$rest" != "$e" ] || { echo "q-add.sh: want <wt>:<pr>:<item>:<title>, got: $e" >&2; exit 2; }
+  IFS=: read -r pr item _ <<<"$rest"
+  # Every trailing slash goes before the name is taken (`/a/w//` is `/a/w`); a root or empty path stays empty.
+  while [ "${wt%/}" != "$wt" ]; do wt=${wt%/}; done
+  wt=${wt##*/}
   case "$pr" in ''|*[!0-9]*) echo "q-add.sh: not a pull request number in: $e" >&2; exit 2 ;; esac
   [ -n "$wt" ] && [ -n "$item" ] || { echo "q-add.sh: want <wt>:<pr>:<item>:<title>, got: $e" >&2; exit 2; }
-  entries+=("$wt:$pr:$item:$title")
+  entries+=("$wt:$rest")
 done
 got=
 for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { got=1; break; }; sleep 0.2; done
