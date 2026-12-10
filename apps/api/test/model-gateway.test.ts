@@ -118,6 +118,7 @@ async function setCap(tenant: string, capSatang: number | null) {
 function reserve(tenant: string, worstMillisatang: number, nowMs = NOW) {
   return meter<{ callId: string; error?: string }>(tenant, "/model/reserve", {
     model: "claude-sonnet-5-5",
+    feature: "manut_chat",
     worstMillisatang,
     defaultCapSatang: 20_000,
     nowMs,
@@ -131,7 +132,7 @@ describe("a call through the gateway", () => {
     const result = await callModel(
       bindings,
       tenant,
-      { ...request, messages: [{ role: "user", content: "ราคาเท่าไหร่คะ" }] },
+      "manut_chat", { ...request, messages: [{ role: "user", content: "ราคาเท่าไหร่คะ" }] },
       { provider, now: () => NOW },
     );
     expect(result).toEqual({
@@ -155,6 +156,7 @@ describe("a call through the gateway", () => {
         id: result.callId,
         at: new Date(NOW).toISOString(),
         model: "claude-sonnet-5-5",
+        feature: "manut_chat",
         inputTokens: 100,
         outputTokens: 100,
         millisatang: 4_200,
@@ -175,7 +177,7 @@ describe("a call through the gateway", () => {
     expect(first.usage.inputTokens).toBeGreaterThan(0);
 
     const tenant = fresh("stand-in");
-    const result = await callModel({ ...bindings, MODEL_PROVIDER: "stand-in" }, tenant, request, { now: () => NOW });
+    const result = await callModel({ ...bindings, MODEL_PROVIDER: "stand-in" }, tenant, "manut_chat", request, { now: () => NOW });
     expect(result).toMatchObject({ ok: true, text: first.text, usage: first.usage });
   });
 
@@ -234,7 +236,7 @@ describe("the monthly cap", () => {
     const tenant = fresh("refused");
     await setCap(tenant, ceilSatang(WORST) - 1);
     const provider = scripted();
-    const result = await callModel(bindings, tenant, request, { provider, now: () => NOW });
+    const result = await callModel(bindings, tenant, "manut_chat", request, { provider, now: () => NOW });
     expect(result).toEqual({
       ok: false,
       status: 402,
@@ -269,8 +271,8 @@ describe("the monthly cap", () => {
     expect(ceilSatang(WORST) * 1_000).toBeLessThan(COST + WORST);
     const provider = scripted();
     const results = await Promise.all([
-      callModel(bindings, tenant, request, { provider, now: () => NOW }),
-      callModel(bindings, tenant, request, { provider, now: () => NOW }),
+      callModel(bindings, tenant, "manut_chat", request, { provider, now: () => NOW }),
+      callModel(bindings, tenant, "manut_chat", request, { provider, now: () => NOW }),
     ]);
     expect(results.map((result) => result.ok).sort()).toEqual([false, true]);
     expect(results.find((result) => !result.ok)).toMatchObject({ status: 402, error: "budget_exceeded" });
@@ -284,7 +286,7 @@ describe("a provider that fails", () => {
     const tenant = fresh("release");
     await setCap(tenant, ceilSatang(WORST));
     const provider = failing(new ProviderError({ status: 503, retryable: true, upstreamStatus: 529 }));
-    const result = await callModel(bindings, tenant, request, { provider, now: () => NOW });
+    const result = await callModel(bindings, tenant, "manut_chat", request, { provider, now: () => NOW });
     expect(result).toEqual({ ok: false, status: 503, error: "provider_error", retryable: true, callId: expect.any(String) });
     expect(provider.calls).toBe(1);
 
@@ -296,12 +298,12 @@ describe("a provider that fails", () => {
     ]);
     // The cap holds exactly one worst case, so this passes only because the
     // failed call's reservation was released.
-    expect((await callModel(bindings, tenant, request, { provider: scripted(), now: () => NOW })).ok).toBe(true);
+    expect((await callModel(bindings, tenant, "manut_chat", request, { provider: scripted(), now: () => NOW })).ok).toBe(true);
   });
 
   it("treats an unexpected error as a provider failure, not retryable", async () => {
     const tenant = fresh("boom");
-    const result = await callModel(bindings, tenant, request, { provider: failing(new Error("boom")), now: () => NOW });
+    const result = await callModel(bindings, tenant, "manut_chat", request, { provider: failing(new Error("boom")), now: () => NOW });
     expect(result).toMatchObject({ ok: false, status: 502, error: "provider_error", retryable: false });
     expect((await usage(tenant)).totals).toMatchObject({ spentMillisatang: 0, failed: 1 });
   });
@@ -309,7 +311,7 @@ describe("a provider that fails", () => {
   it("charges the worst case when the provider answered but its usage cannot be read", async () => {
     const tenant = fresh("unreadable");
     const billed = failing(new ProviderError({ status: 502, retryable: false, billed: true, upstreamStatus: 200 }));
-    expect(await callModel(bindings, tenant, request, { provider: billed, now: () => NOW })).toMatchObject({
+    expect(await callModel(bindings, tenant, "manut_chat", request, { provider: billed, now: () => NOW })).toMatchObject({
       ok: false,
       status: 502,
       error: "provider_error",
@@ -317,7 +319,7 @@ describe("a provider that fails", () => {
     });
     // A provider that reports impossible usage is charged the same way.
     const nonsense = scripted({ inputTokens: -5, outputTokens: 1.5 });
-    expect(await callModel(bindings, tenant, request, { provider: nonsense, now: () => NOW })).toMatchObject({
+    expect(await callModel(bindings, tenant, "manut_chat", request, { provider: nonsense, now: () => NOW })).toMatchObject({
       ok: false,
       status: 502,
       error: "provider_error",
@@ -340,12 +342,12 @@ describe("calendar months in Bangkok", () => {
     const lastMoment = Date.UTC(2026, 10, 30, 16, 59, 59, 999);
     const firstMoment = lastMoment + 1;
 
-    expect((await callModel(bindings, tenant, request, { provider: scripted(), now: () => lastMoment })).ok).toBe(true);
-    expect(await callModel(bindings, tenant, request, { provider: scripted(), now: () => lastMoment })).toMatchObject({
+    expect((await callModel(bindings, tenant, "manut_chat", request, { provider: scripted(), now: () => lastMoment })).ok).toBe(true);
+    expect(await callModel(bindings, tenant, "manut_chat", request, { provider: scripted(), now: () => lastMoment })).toMatchObject({
       status: 402,
       month: "2026-11",
     });
-    expect((await callModel(bindings, tenant, request, { provider: scripted(), now: () => firstMoment })).ok).toBe(true);
+    expect((await callModel(bindings, tenant, "manut_chat", request, { provider: scripted(), now: () => firstMoment })).ok).toBe(true);
 
     expect((await usage(tenant, "2026-11")).totals).toMatchObject({ ok: 1, refused: 1, spentMillisatang: COST });
     const december = await usage(tenant, "2026-12");
@@ -411,15 +413,15 @@ describe("reservations that are never settled", () => {
     const response = await tenantCall(bindings, tenant, "/model/reserve", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ tenant, model: "claude-sonnet-5-5", worstMillisatang: 1, defaultCapSatang: 1, nowMs: NOW }),
+      body: JSON.stringify({ tenant, model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 1, defaultCapSatang: 1, nowMs: NOW }),
     });
     expect(response.status).toBe(403);
     for (const body of [
-      { model: "claude-sonnet-5-5", worstMillisatang: 0, defaultCapSatang: 1, nowMs: NOW },
-      { model: "claude-sonnet-5-5", worstMillisatang: 1.5, defaultCapSatang: 1, nowMs: NOW },
-      { model: "claude-sonnet-5-5", worstMillisatang: 1, defaultCapSatang: -1, nowMs: NOW },
-      { model: "", worstMillisatang: 1, defaultCapSatang: 1, nowMs: NOW },
-      { model: "claude-sonnet-5-5", worstMillisatang: 1, defaultCapSatang: 1 },
+      { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 0, defaultCapSatang: 1, nowMs: NOW },
+      { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 1.5, defaultCapSatang: 1, nowMs: NOW },
+      { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 1, defaultCapSatang: -1, nowMs: NOW },
+      { model: "", feature: "manut_chat", worstMillisatang: 1, defaultCapSatang: 1, nowMs: NOW },
+      { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 1, defaultCapSatang: 1 },
     ]) {
       expect((await meter(tenant, "/model/reserve", body)).status).toBe(400);
     }
@@ -431,7 +433,7 @@ describe("a gateway without what it needs", () => {
   it("refuses with 503 not_configured and reaches no network without the key", async () => {
     expect(bindings.ANTHROPIC_API_KEY).toBeUndefined();
     const tenant = fresh("no-key");
-    expect(await callModel(bindings, tenant, request, { now: () => NOW })).toEqual({
+    expect(await callModel(bindings, tenant, "manut_chat", request, { now: () => NOW })).toEqual({
       ok: false,
       status: 503,
       error: "not_configured",
@@ -448,7 +450,7 @@ describe("a gateway without what it needs", () => {
   it("refuses with 503 not_configured when a setting cannot be read", async () => {
     const tenant = fresh("bad-setting");
     const provider = scripted();
-    expect(await callModel({ ...bindings, MODEL_SATANG_PER_USD: "35.00" }, tenant, request, { provider, now: () => NOW })).toEqual({
+    expect(await callModel({ ...bindings, MODEL_SATANG_PER_USD: "35.00" }, tenant, "manut_chat", request, { provider, now: () => NOW })).toEqual({
       ok: false,
       status: 503,
       error: "not_configured",
@@ -461,7 +463,7 @@ describe("a gateway without what it needs", () => {
   it("refuses requests it cannot price or send, before reserving anything", async () => {
     const tenant = fresh("invalid");
     const provider = scripted();
-    expect(await callModel(bindings, tenant, { ...request, model: "gpt-5" }, { provider })).toEqual({
+    expect(await callModel(bindings, tenant, "manut_chat", { ...request, model: "gpt-5" }, { provider })).toEqual({
       ok: false,
       status: 400,
       error: "unknown_model",
@@ -477,13 +479,13 @@ describe("a gateway without what it needs", () => {
       { ...request, system: 42 },
       { ...request, messages: [{ role: "user", content: "x".repeat(1_000_001) }] },
     ]) {
-      expect(await callModel(bindings, tenant, bad as ChatRequest, { provider })).toEqual({
+      expect(await callModel(bindings, tenant, "manut_chat", bad as ChatRequest, { provider })).toEqual({
         ok: false,
         status: 400,
         error: "invalid_request",
       });
     }
-    expect(await callModel(bindings, "", request, { provider })).toEqual({ ok: false, status: 400, error: "invalid_request" });
+    expect(await callModel(bindings, "", "manut_chat", request, { provider })).toEqual({ ok: false, status: 400, error: "invalid_request" });
     expect(provider.calls).toBe(0);
     expect((await usage(tenant)).holds).toEqual([]);
   });
@@ -496,12 +498,12 @@ describe("tenant export and deletion", () => {
     const question = "do you deliver to Chiang Mai";
     const answer = "Yes, in two days";
     expect(
-      (await callModel(bindings, tenant, { ...request, messages: [{ role: "user", content: question }] }, {
+      (await callModel(bindings, tenant, "manut_chat", { ...request, messages: [{ role: "user", content: question }] }, {
         provider: scripted(USAGE, answer),
         now: () => NOW,
       })).ok,
     ).toBe(true);
-    await callModel(bindings, tenant, request, { provider: failing(new Error("down")), now: () => NOW });
+    await callModel(bindings, tenant, "manut_chat", request, { provider: failing(new Error("down")), now: () => NOW });
     await reserve(tenant, 2_000);
 
     const response = await tenantExport(bindings, tenant);

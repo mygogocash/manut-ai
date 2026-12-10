@@ -89,6 +89,20 @@ describe("the partial list's one live region (CodeRabbit on #949)", () => {
     expect(screen.getAllByRole("status")).toHaveLength(1);
   });
 
+  it("does not say the list is whole again when a partial Mac is forgotten and the Mac left was whole all along (CodeRabbit on #987)", () => {
+    const both = new Map([["mac-a", true], ["mac-b", false]]);
+    const view = render(<ChatsPartialStatus partial hosts={both} words={f} />);
+    // Mac A is forgotten: nothing partial is left, though no list was restored
+    view.rerender(<ChatsPartialStatus partial={false} hosts={new Map([["mac-b", false]])} words={f} />);
+    expect(status().textContent).toBe("");
+  });
+
+  it("says it when the partial Mac itself lists whole, with another Mac beside it", () => {
+    const view = render(<ChatsPartialStatus partial hosts={new Map([["mac-a", true], ["mac-b", false]])} words={f} />);
+    view.rerender(<ChatsPartialStatus partial={false} hosts={new Map([["mac-a", false], ["mac-b", false]])} words={f} />);
+    expect(status().textContent).toBe(f["phone.chatsWhole"]);
+  });
+
   it("is not in the drawer, so a drawer and a sidebar both mounted do not say it twice", () => {
     draw({ chats: three(), partial: true });
     expect(screen.getByTestId("phone-chats-partial").getAttribute("role")).toBeNull();

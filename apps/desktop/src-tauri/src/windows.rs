@@ -2708,6 +2708,8 @@ mod tests {
             "session_file_read",
             "pull_action_settle",
             "api_request",
+            "api_stream",
+            "api_stream_stop",
             "future_raw_command",
         ] {
             assert_eq!(

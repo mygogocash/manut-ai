@@ -770,6 +770,16 @@ describe("the owner's Run it again (item 237t)", () => {
     expect(await runsOf(tenant, id)).toHaveLength(1);
   });
 
+  it("leaves no press clock behind for a press on a routine that does not exist", async () => {
+    const tenant = (await shop()).tenant;
+    const owner = await tenantSession(tenant);
+    expect(await asSession(owner, "POST", "/v1/routines/run", { routineId: "rt-missing-1", press: "press-x", pressedAt: Date.now() }))
+      .toEqual({ status: 404, body: { error: "not_found" } });
+    await runInDurableObject(bindings.TENANT.get(bindings.TENANT.idFromName(`t:${tenant}`)), async (_instance, state) => {
+      expect([...(await state.storage.list()).keys()].filter((key) => key.startsWith("routine-pressclock:"))).toEqual([]);
+    });
+  });
+
   it("answers a retried press `already_pressed` after 30 newer runs have pushed its run out of the list", async () => {
     const tenant = (await shop()).tenant;
     const owner = await tenantSession(tenant);

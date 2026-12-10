@@ -248,8 +248,8 @@ export class ShopSessions {
   /** `write`, with the same rules, sent through `through` instead of the session's own `fetch`, as `ApiSession.writeVia` is
    *  for the sign-in: registering this Mac for a shop goes through the shell's own command, which keeps the credential its
    *  answer holds (outpost.ts). Opening the shop still goes the usual way, since its answer is a session the page keeps. */
-  writeVia(shop: string, path: string, body: unknown, through: FetchLike): Promise<ShopAnswer> {
-    return this.request(shop, "POST", path, body, through);
+  writeVia(shop: string, path: string, body: unknown, through: FetchLike, signal?: AbortSignal): Promise<ShopAnswer> {
+    return this.request(shop, "POST", path, body, through, signal);
   }
 
   /** Makes a shop of the person's own with the sign-in (`POST /v1/shops/new`, exactly `{ name, ownerName, template }`;

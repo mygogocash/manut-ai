@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
 import { MockHost } from "../sessions/host";
-import { ChoosingBuddy, decodeHosted, decodeHostedStatus, failureSaid, KeyBuddy, linesFor, parseChoice, readChoice, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+import { ChoosingBuddy, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
 
@@ -313,9 +313,40 @@ describe("the choosing Buddy", () => {
 describe("the allowance's state", () => {
   it("is on only with both amounts in whole, non-negative satang", () => {
     expect(decodeHostedStatus({ on: false, allowanceSatang: null, spentSatang: null })).toEqual({ on: false });
-    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120 })).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 120 });
+    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: [{ feature: "buddy_chat", spentSatang: 120 }] }))
+      .toEqual({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: [{ feature: "buddy_chat", spentSatang: 120 }] });
+    // An API from before item 304f sends no breakdown: the whole still reads, its breakdown is unknown.
+    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120 })).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 120, byFeature: "unknown" });
     for (const v of [{ on: true, allowanceSatang: 1.5, spentSatang: 0 }, { on: true, allowanceSatang: -1, spentSatang: 0 }, { on: true, allowanceSatang: 10 }, { on: "true" }, null, [], "on"]) {
       expect(decodeHostedStatus(v)).toBeNull();
+    }
+  });
+});
+
+describe("the spend by feature", () => {
+  it("reads every known feature once, in whole non-negative satang, and an empty month as empty", () => {
+    const all = METER_FEATURES.map((feature, i) => ({ feature, spentSatang: i }));
+    expect(decodeByFeature(all)).toEqual(all);
+    expect(decodeByFeature([])).toEqual([]);
+  });
+
+  it("is unknown for anything else: never a guess, never zero, never another feature's name", () => {
+    const one = { feature: "manut_chat", spentSatang: 10 };
+    for (const bad of [
+      undefined, null, "[]", {}, [null], [[]], ["manut_chat"],
+      [{ feature: "a_new_feature", spentSatang: 1 }],
+      [{ feature: "Manut_chat", spentSatang: 1 }],
+      [{ feature: "manut_chat", spentSatang: 1.5 }],
+      [{ feature: "manut_chat", spentSatang: -1 }],
+      [{ feature: "manut_chat", spentSatang: "10" }],
+      [{ feature: "manut_chat", spentSatang: Number.MAX_SAFE_INTEGER + 2 }],
+      [{ feature: "manut_chat" }],
+      [{ ...one, extra: 1 }],
+      [one, one],
+      // One past the limit: more entries than there are features.
+      [...METER_FEATURES.map((feature) => ({ feature, spentSatang: 1 })), one],
+    ]) {
+      expect(decodeByFeature(bad), JSON.stringify(bad)).toBe("unknown");
     }
   });
 });

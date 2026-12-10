@@ -57,10 +57,11 @@ export interface HostedChat {
 /** The route that streams the answer (apps/api/src/buddy-hosted.ts, `BUDDY_HOSTED_STREAM_PATH`). */
 export const HOSTED_STREAM_PATH = "/v1/buddy/hosted/stream";
 
-/** How a streamed answer ended. `done`: whole. `cut`: the API stopped it at its length limit. `broken`: it stopped part way,
- *  so what it used could not be confirmed. Anything that stopped it before it began is a `HostedReply` refusal, as for a
- *  whole answer. */
-export type HostedEnd = { kind: "done" } | { kind: "cut" } | { kind: "broken" } | Exclude<HostedReply, { kind: "ok" }>;
+/** How a streamed answer ended. `done`: whole. `cut`: the API stopped it at its length limit. `limit`: this app stopped
+ *  reading it at one of its own limits (a line's bytes, an answer's bytes, the total time; item 304d). `broken`: it stopped
+ *  part way (the connection broke or went silent, or a line could not be read), so what it used could not be confirmed.
+ *  Anything that stopped it before it began is a `HostedReply` refusal, as for a whole answer. */
+export type HostedEnd = { kind: "done" } | { kind: "cut" } | { kind: "limit" } | { kind: "broken" } | Exclude<HostedReply, { kind: "ok" }>;
 
 /** What posts a message to the route: the owner's session of the workspace being viewed, in the app (runtime/http/hostedLink.ts). */
 export interface HostedLink {
@@ -76,19 +77,19 @@ export type HostedScope = () => string | null;
 
 /** The most one line of the streamed answer may hold, and the most the whole answer may, in UTF-8 bytes. The API sends a
  *  piece of a few words a line and at most 256 KB of text an answer (apps/api/src/model-gateway.ts, `MAX_STREAM_TEXT_BYTES`),
- *  which JSON's escapes can make up to six times longer; past either, the answer is not one the API sends, and it is read as
- *  broken. */
+ *  which JSON's escapes can make up to six times longer; past either, the answer is not one the API sends, and it ends at the
+ *  limit. The shell stops its request at the same two (src-tauri/src/api_stream.rs, `LIMITS`). */
 export const HOSTED_MAX_LINE_BYTES = 64 * 1024;
 export const HOSTED_MAX_STREAM_BYTES = 6 * 256 * 1024 + 64 * 1024;
 
 /** Reads the streamed answer's lines (`{ type: "text", text }`, then one `{ type: "end", outcome }`) from chunks of text as they
  *  arrive, which may split a line or hold several. Answers each piece of text through `onText`; `end()` says how it ended once
- *  the chunks stop: the end line's outcome, or `broken` for a stream that stopped before it, held a line it could not read,
- *  or passed a limit. Nothing after the end line is read. */
+ *  the chunks stop: the end line's outcome, `limit` for one that passed a limit, or `broken` for a stream that stopped before
+ *  its end line or held a line it could not read. Nothing after the end line is read. */
 export class HostedLines {
   private held = "";
   private bytes = 0;
-  private ended: "done" | "cut" | "broken" | null = null;
+  private ended: "done" | "cut" | "limit" | "broken" | null = null;
 
   constructor(private readonly onText: (text: string) => void) {}
 
@@ -96,25 +97,31 @@ export class HostedLines {
   push(chunk: string): boolean {
     if (this.ended) return false;
     this.bytes += encoder.encode(chunk).byteLength;
-    if (this.bytes > HOSTED_MAX_STREAM_BYTES) return this.stop("broken");
+    if (this.bytes > HOSTED_MAX_STREAM_BYTES) return this.stop("limit");
     this.held += chunk;
     let at: number;
     while ((at = this.held.indexOf("\n")) >= 0) {
       const line = this.held.slice(0, at);
       this.held = this.held.slice(at + 1);
-      if (encoder.encode(line).byteLength > HOSTED_MAX_LINE_BYTES) return this.stop("broken");
+      if (encoder.encode(line).byteLength > HOSTED_MAX_LINE_BYTES) return this.stop("limit");
       if (!this.line(line)) return false;
     }
-    if (encoder.encode(this.held).byteLength > HOSTED_MAX_LINE_BYTES) return this.stop("broken");
+    if (encoder.encode(this.held).byteLength > HOSTED_MAX_LINE_BYTES) return this.stop("limit");
     return true;
   }
 
   /** How the stream ended, once its chunks have stopped. */
-  end(): "done" | "cut" | "broken" {
+  end(): "done" | "cut" | "limit" | "broken" {
     return this.ended ?? "broken";
   }
 
-  private stop(how: "done" | "cut" | "broken"): false {
+  /** Whether the reader came to an end of its own (the end line, a limit or a line it could not read), rather than the chunks
+   *  stopping before one. */
+  get over(): boolean {
+    return this.ended !== null;
+  }
+
+  private stop(how: "done" | "cut" | "limit" | "broken"): false {
     this.ended = how;
     this.held = "";
     return false;
@@ -174,10 +181,12 @@ export function hostedLines(before: readonly BuddyLine[], text: string, system =
 }
 
 /** The plain words for a hosted answer that was not an answer. */
-export function hostedSaid(reply: Exclude<HostedReply, { kind: "ok" }> | { kind: "too_long" | "cut" | "broken" }): string {
+export function hostedSaid(reply: Exclude<HostedReply, { kind: "ok" }> | { kind: "too_long" | "cut" | "limit" | "broken" }): string {
   switch (reply.kind) {
     case "cut":
       return t("bai.h.cut");
+    case "limit":
+      return t("bai.h.limit");
     case "broken":
       return t("bai.h.broken");
     case "signed_out":
@@ -288,7 +297,7 @@ export class HostedBuddy implements BuddyMind {
               if (end.kind === "done" && said.trim()) {
                 out.say(said);
                 out.end("done");
-              } else if (end.kind === "done" || end.kind === "cut" || end.kind === "broken") {
+              } else if (end.kind === "done" || end.kind === "cut" || end.kind === "limit" || end.kind === "broken") {
                 // What came stays, and the reason follows it; an answer with no words is not taken for a whole one.
                 const why = hostedSaid(end.kind === "done" ? { kind: "unknown" } : end);
                 fail(said.trim() ? `${said}\n\n${why}` : why);

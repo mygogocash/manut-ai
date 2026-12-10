@@ -301,11 +301,14 @@ impl Out {
     }
 }
 
+/// One request's process, shared between the thread that reads it and Stop.
+pub(crate) type Slot = Arc<Mutex<Option<Child>>>;
+
 /// The chats streaming now, so Stop can end one.
 #[derive(Default)]
 pub struct Chats {
     next: AtomicU32,
-    live: Mutex<HashMap<u32, Arc<Mutex<Option<Child>>>>>,
+    live: Mutex<HashMap<u32, Slot>>,
 }
 
 impl Chats {
@@ -327,6 +330,29 @@ impl Chats {
 }
 
 impl Chats {
+    /// Holds `child` under a new id, so Stop can reach it while another thread reads it, and gives back the id and the slot
+    /// the reading thread waits on. The allowance's stream (api_stream.rs) holds its requests in a registry of this kind of
+    /// its own, so an id of one road can never stop the other's.
+    pub(crate) fn hold(&self, child: Child) -> Result<(u32, Slot), String> {
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let Ok(mut live) = self.live.lock() else {
+            // Nothing could stop it, so it is not let run.
+            let mut child = child;
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("lock".into());
+        };
+        let slot = Arc::new(Mutex::new(Some(child)));
+        live.insert(id, slot.clone());
+        Ok((id, slot))
+    }
+
+    /// Lets go of request `id` once it has ended. False when Stop took it first, which is how the reading thread learns that
+    /// the person stopped it rather than the stream ending of itself.
+    pub(crate) fn release(&self, id: u32) -> bool {
+        self.live.lock().map(|mut m| m.remove(&id).is_some()).unwrap_or(false)
+    }
+
     /// Ends every chat's request. A dropped `Child` handle does not end its process, so quit and a page reload call this,
     /// or a provider connection would outlive the page that wanted its answer and keep spending the person's key.
     pub fn stop_all(&self) {
@@ -348,13 +374,10 @@ where
     let config = curl_config(provider, url, key, Some(&body));
     let child = spawn_curl(&config).map_err(|f| f.word().to_string())?;
     drop(config);
-    let id = chats.next.fetch_add(1, Ordering::SeqCst) + 1;
-    let slot = Arc::new(Mutex::new(None::<Child>));
     // The stdout is taken out before the child goes into the slot, so Stop can kill it while this thread reads.
     let mut child = child;
     let stdout_child = child.stdout.take();
-    *slot.lock().map_err(|_| "lock")? = Some(child);
-    chats.live.lock().map_err(|_| "lock")?.insert(id, slot.clone());
+    let (id, slot) = chats.hold(child)?;
     let provider = provider.to_owned();
     let chats2 = chats.clone();
     std::thread::spawn(move || {

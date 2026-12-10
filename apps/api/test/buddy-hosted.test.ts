@@ -116,16 +116,18 @@ describe("the switch is on", () => {
     const env = hosted({ BUDDY_FREE_ALLOWANCE_SATANG: "500" });
     const provider = scripted();
     expect((await route(env, "GET", "/v1/buddy/hosted", headers, undefined, provider)).body)
-      .toEqual({ on: true, allowanceSatang: 500, spentSatang: 0 });
+      .toEqual({ on: true, allowanceSatang: 500, spentSatang: 0, byFeature: [] });
     const answered = await route(env, "POST", "/v1/buddy/hosted/chat", headers, BODY, provider);
     expect(answered).toMatchObject({ status: 200, body: { text: "สวัสดีค่ะ" } });
     expect(provider.calls).toBe(1);
     const read = await usage(shop.tenant);
     expect(read.counts.ok).toBe(1);
     expect(read.holds).toEqual([]);
-    expect(read.calls).toMatchObject([{ model: BUDDY_HOSTED_MODEL, outcome: "ok" }]);
+    expect(read.calls).toMatchObject([{ model: BUDDY_HOSTED_MODEL, feature: "buddy_chat", outcome: "ok" }]);
     const after = await route(env, "GET", "/v1/buddy/hosted", headers, undefined, provider);
     expect(after.body.spentSatang).toBeGreaterThan(0);
+    // The month's spend by feature, from the same read: all of it Buddy's chat.
+    expect(after.body.byFeature).toEqual([{ feature: "buddy_chat", spentSatang: after.body.spentSatang }]);
   });
 
   it("answers 402 allowance_used with the allowance at 0 or used up, never calling the provider or leaving a hold", async () => {
@@ -214,6 +216,23 @@ describe("the switch is on", () => {
     expect(read.holds).toEqual([]);
   });
 
+  it("takes no feature from the body: a body that names one is refused, with nothing held or sent", async () => {
+    const { shop, headers } = await ownedShop();
+    const env = hosted({ BUDDY_FREE_ALLOWANCE_SATANG: "500" });
+    const provider = scripted();
+    for (const [path, body] of [
+      ["/v1/buddy/hosted/chat", { ...BODY, feature: "manut_chat" }],
+      ["/v1/buddy/hosted/stream", { ...BODY, requestId: "feature-in-the-body-01", feature: "team_work" }],
+      ["/v1/buddy/hosted/routine", { requestId: "feature-in-the-body-02", words: "every Friday at 4pm", feature: "manut_chat" }],
+    ] as const) {
+      expect(await route(env, "POST", path, headers, body, provider), path).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    }
+    expect(provider.calls).toBe(0);
+    const read = await usage(shop.tenant);
+    expect(read.calls).toEqual([]);
+    expect(read.holds).toEqual([]);
+  });
+
   it("refuses a query string and the wrong method", async () => {
     const { headers } = await ownedShop();
     const env = hosted({ BUDDY_FREE_ALLOWANCE_SATANG: "500" });
@@ -233,7 +252,7 @@ describe("the switch is on", () => {
       return response;
     };
     const status = await send("/v1/buddy/hosted", {});
-    expect(await status.json()).toEqual({ on: true, allowanceSatang: 500, spentSatang: 0 });
+    expect(await status.json()).toEqual({ on: true, allowanceSatang: 500, spentSatang: 0, byFeature: [] });
     const chat = await send("/v1/buddy/hosted/chat", { method: "POST", body: JSON.stringify(BODY) });
     expect(chat.status).toBe(200);
     expect(await chat.json()).toEqual({ text: expect.any(String) });

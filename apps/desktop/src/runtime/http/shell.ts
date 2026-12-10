@@ -128,3 +128,119 @@ export function shellCacheStore(): CacheStore {
     dropSealKey: () => call<void>("shop_cache_seal_key_clear"),
   };
 }
+
+/** How the shell's streamed request ended (src-tauri/src/api_stream.rs, `End`). `limit`: it passed a line's bytes, an
+ *  answer's bytes or the total time, and the shell stopped it there; `idle`: nothing came for too long; `broken`: the
+ *  connection broke part way; `stopped`: Stop. */
+export type StreamHow = "done" | "stopped" | "limit" | "idle" | "broken" | "offline" | "failed";
+
+/** What the shell's streamed request tells the page, in order: one status, the body's pieces, one end. */
+export type StreamEvent = { event: "status"; status: number } | { event: "text"; text: string } | { event: "end"; how: StreamHow };
+
+/** The shell's streaming request command: start one (its id comes back at once, for Stop) and stop one. A second stop, or a
+ *  stop of one already ended, does nothing. */
+export interface StreamShell {
+  start(url: string, bearer: string, body: string, onEvent: (event: StreamEvent) => void): Promise<number>;
+  stop(id: number): Promise<void>;
+}
+
+/** The shell's `api_stream` and `api_stream_stop` commands. The shell reaches only the allowance's stream path, whatever
+ *  the page sends; outside the desktop app there is no shell, and a start is refused as `unsupported`. */
+export function shellStream(): StreamShell {
+  return {
+    async start(url, bearer, body, onEvent) {
+      if (!inShell()) throw new LinkDown("unsupported");
+      const core = await import("@tauri-apps/api/core");
+      const channel = new core.Channel<StreamEvent>();
+      channel.onmessage = onEvent;
+      return core.invoke<number>("api_stream", { url, bearer, body, onEvent: channel });
+    },
+    async stop(id) {
+      if (!inShell()) return;
+      await invoke("api_stream_stop", { id });
+    },
+  };
+}
+
+/** The most of a refusal's body kept to read its code: the API's refusals are a line of JSON. Past it, the rest is dropped and
+ *  the refusal read without a code. */
+export const STREAM_REFUSAL_CHARS = 16 * 1024;
+
+/** `fetch` for one streamed answer, for the session layer to send (`OwnerLink.writeVia`), so a session opened or renewed
+ *  first, and the second try after a 401, go as every request of the workspace goes, with the same body (and so the same
+ *  request id). Each call starts one request through `streams`, and answers once its status has come. A 2xx answer's body
+ *  goes to `onBody` piece by piece as it comes, and its text is `{}` once it ends, with `onEnd` told how; `onBody` answering
+ *  false stops the request. Any other status's body comes back whole as its text, for the session layer to read as it reads
+ *  any refusal. A request that ended before its status rejects, as `fetch` does: `offline`, or `failed`.
+ *
+ *  Stop (`signal`) stops the request in the shell, at once or as soon as its id comes back; nothing that comes after it, or
+ *  after its end, reaches `onBody`. */
+export function streamingFetch(streams: StreamShell, signal: AbortSignal, onBody: (text: string) => boolean, onEnd: (how: StreamHow) => void): FetchLike {
+  return (url, init) =>
+    new Promise((resolve, reject) => {
+      const bearer = bearerOf(init.headers);
+      if (init.method !== "POST" || init.body === undefined || !bearer) {
+        reject(new LinkDown("failed"));
+        return;
+      }
+      let id: number | null = null;
+      let ok = false;
+      let status: number | null = null;
+      let ended = false;
+      let refusal = "";
+      let finish: (text: string) => void = () => {};
+      const text = new Promise<string>((done) => (finish = done));
+      // Each stop is asked once: a second press, or Stop after the end, does nothing more. One wanted before the id came back
+      // is asked as soon as it comes.
+      let stopWanted = false;
+      let stopAsked = false;
+      const stop = () => {
+        stopWanted = true;
+        if (stopAsked || id === null || ended) return;
+        stopAsked = true;
+        void streams.stop(id).catch(() => undefined);
+      };
+      const onAbort = () => stop();
+      const end = () => {
+        ended = true;
+        signal.removeEventListener("abort", onAbort);
+      };
+      const onEvent = (event: StreamEvent) => {
+        if (ended) return;
+        if (event.event === "status") {
+          if (status !== null) return;
+          status = event.status;
+          ok = status >= 200 && status < 300;
+          resolve({ status, text: () => text });
+          return;
+        }
+        if (event.event === "text") {
+          if (status === null) return;
+          if (!ok) {
+            if (refusal.length < STREAM_REFUSAL_CHARS) refusal = (refusal + event.text).slice(0, STREAM_REFUSAL_CHARS);
+          } else if (!signal.aborted && !onBody(event.text)) stop();
+          return;
+        }
+        end();
+        if (status === null) {
+          reject(new LinkDown(event.how === "offline" ? "offline" : "failed"));
+          return;
+        }
+        if (ok) onEnd(event.how);
+        finish(ok ? "{}" : refusal);
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      streams.start(url, bearer, init.body, onEvent).then(
+        (got) => {
+          id = got;
+          // Stop that came while the request was starting, or a reader that wanted no more, reaches it now.
+          if (stopWanted || signal.aborted) stop();
+        },
+        (e: unknown) => {
+          if (ended) return;
+          end();
+          reject(e instanceof LinkDown ? e : new LinkDown("failed"));
+        },
+      );
+    });
+}

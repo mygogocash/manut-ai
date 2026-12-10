@@ -69,7 +69,7 @@ async function post(headers: Record<string, string>, payload: unknown, provider:
   return { status: response!.status, body: JSON.parse(text) as Record<string, unknown>, raw: text, headers: response!.headers };
 }
 
-type Usage = { counts: { ok: number; refused: number }; calls: unknown[]; holds: unknown[] };
+type Usage = { counts: { ok: number; refused: number }; calls: { feature?: string }[]; holds: unknown[] };
 
 async function usage(tenant: string): Promise<Usage> {
   const read = await admin<Usage>("GET", `/v1/admin/model/usage?tenant=${enc(tenant)}`);
@@ -96,6 +96,8 @@ describe("reading a routine", () => {
     const read = await usage(shop.tenant);
     expect(read.counts.ok).toBe(1);
     expect(read.holds).toEqual([]);
+    // The route names its feature to the gateway, so the call counts as a routine read (item 304f).
+    expect(read.calls.map((call) => call.feature)).toEqual(["buddy_routine"]);
     expect(logged.some((line) => line.includes(WORDS))).toBe(false);
   });
 

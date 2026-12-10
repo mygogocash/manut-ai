@@ -2,7 +2,7 @@
 // Where the keyboard goes in the list of what the team made when a rename form or a removal ask has no row to sit in (CodeRabbit on
 // #943): an ask closed by Keep leaves focus on the section and not on the page body, and a name refused before any request gives the
 // field its focus back, so typing after the error edits it.
-import { act } from "react";
+import { act, startTransition, Suspense } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
@@ -82,5 +82,40 @@ describe("focus in the list when a change has no row", () => {
       byId("made-rename")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
     expect(document.activeElement).toBe(byId("made-rename-name"));
+  });
+});
+
+describe("the live region and a render React throws away (CodeRabbit on #983)", () => {
+  it("compares against the last committed events, not a discarded render's", async () => {
+    const failed: MadeState = { ...READY, more: "failed", next: "x" };
+    const changes: ChangeProps | undefined = undefined;
+    let block = false;
+    const never = new Promise<void>(() => {});
+    const Gate = () => {
+      if (block) throw never;
+      return null;
+    };
+    const view = (state: MadeState, copied: boolean, note: string | null) => (
+      <>
+        <MadeView state={state} chip="all" open={null} nowMs={NOW} copied={copied} note={note} canShare nameOf={(b) => b}
+          onChip={noop} onOpen={noop} onRetry={noop} onMore={noop} onChat={noop} onCopy={noop} onShare={noop} onAsk={noop} changes={changes} />
+        <Suspense fallback={null}><Gate /></Suspense>
+      </>
+    );
+    const live = () => byId("made-live")!.textContent;
+    await act(async () => root.render(view(READY, false, "Couldn't copy.")));
+    expect(live()).toBe("Couldn't copy.");
+    // the next page fails: the latest event is now the list's
+    await act(async () => root.render(view(failed, false, "Couldn't copy.")));
+    expect(live()).toContain("couldn't be loaded");
+    // A transition renders the Copy's outcome and throws it away because the Gate suspends.
+    block = true;
+    await act(async () => {
+      startTransition(() => root.render(view(failed, true, "Couldn't copy.")));
+    });
+    block = false;
+    // The committed render has no Copy: the list's failure stays what is said, as it was before the discarded render.
+    await act(async () => root.render(view(failed, false, "Couldn't copy.")));
+    expect(live()).toContain("couldn't be loaded");
   });
 });

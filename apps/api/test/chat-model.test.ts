@@ -164,9 +164,11 @@ describe("the chat with a team's model", () => {
     const dear = await chat.direct(owner.headers, "Plan the October sale");
     expect(dear.status).toBe(200);
     expect(chat.asked.map((request) => request.model)).toEqual([CHAT_MODEL, "claude-opus-5-5"]);
-    const ledger = (await admin<{ calls: { model: string; outcome: string }[] }>("GET",
+    const ledger = (await admin<{ calls: { model: string; outcome: string; feature: string }[] }>("GET",
       `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`)).body;
     expect(ledger.calls.map((one) => [one.model, one.outcome]).sort()).toEqual([[CHAT_MODEL, "ok"], ["claude-opus-5-5", "ok"]]);
+    // The chat's route names its feature (item 304f).
+    expect(ledger.calls.map((one) => one.feature)).toEqual(["manut_chat", "manut_chat"]);
     // 100 input and 10 output tokens, at ฿35.00 a dollar, rounded up to whole satang for a person: Haiku is 0.0525 satang (1),
     // Opus 2.1 (3). Both are whole numbers; the meter itself counts millisatang.
     expect(dear.body.costSatang).toBe(3);

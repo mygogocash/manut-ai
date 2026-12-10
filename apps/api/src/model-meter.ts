@@ -4,10 +4,12 @@
 ///
 /// - an optional cap override an operator set (`model-cap:`);
 /// - one total per Bangkok calendar month: millisatang spent, calls by outcome,
-///   refusals and tokens (`model-month:`);
+///   refusals and tokens, and beside them the spend and calls of each feature
+///   that made a call (item 304f, `features`), which always add up to the whole
+///   (`model-month:`);
 /// - one reservation (a "hold") per call in flight (`model-hold:`);
-/// - one metering record per call (`model-call:`): when, which model, token
-///   counts, cost and outcome. Metadata only: no prompt or answer text is ever
+/// - one metering record per call (`model-call:`): when, which model, which
+///   feature made it (model-features.ts), token counts, cost and outcome. Metadata only: no prompt or answer text is ever
 ///   sent here, let alone stored;
 /// - for a call whose caller named its request (`requestKey`, item 304c), the
 ///   call that request became (`model-req:`), so a second delivery of the same
@@ -41,6 +43,7 @@
 import { auditPutSync, type AuditAction } from "./audit-log";
 import { readJsonBody } from "./body";
 import { CAP_THRESHOLDS, capNoticeKey, queueCapNotice, type CapCrossing, type CapPercent } from "./model-alerts";
+import { BEFORE_FEATURES, FEATURE_ORDER, isModelFeature, type MeterFeature, type ModelFeature } from "./model-features";
 import { ceilSatang, effectiveCap, isMonth, MAX_CAP_SATANG, MILLISATANG_PER_SATANG, bangkokMonth } from "./model-price";
 import { isFreeCap, SELF_SERVE_FREE_CAP_OFF, teamCap } from "./self-serve-cap";
 import { sortableId } from "./storage-ids";
@@ -79,17 +82,25 @@ type MeterOutcome = "ok" | "failed" | "unreadable" | "abandoned";
 /// One model call. `at` is when its budget was reserved, which decides the
 /// month it counts in. Token counts are the provider's own, and zero for a call
 /// that failed, could not be read, or was abandoned. `satang` is `millisatang`
-/// rounded up, for reading; totals add millisatang.
+/// rounded up, for reading; totals add millisatang. `feature` is what made the
+/// call; a record written before item 304f has none, and every read gives it
+/// `before_features` (`readRecord`).
 export type MeterRecord = {
   id: string;
   at: string;
   model: string;
+  feature: MeterFeature;
   inputTokens: number;
   outputTokens: number;
   millisatang: number;
   satang: number;
   outcome: MeterOutcome;
 };
+
+/// One feature's part of a month: the millisatang its calls were charged and how
+/// many of its calls ended (settled, released or abandoned).
+export type FeatureShare = { spentMillisatang: number; calls: number };
+export type FeatureShares = Partial<Record<MeterFeature, FeatureShare>>;
 
 type MonthTotals = {
   month: string;
@@ -115,6 +126,11 @@ type MonthTotals = {
   capFree?: true;
   /// The thresholds the month's charged spend has reached, lowest first.
   crossings?: CapCrossing[];
+  /// Each feature's part of the month (item 304f), written in the same step as
+  /// the whole (`close`), so its shares add up to `spentMillisatang` and to the
+  /// calls that ended. Absent on a month kept before features were counted;
+  /// `featureShares` reads what is not in a feature as `before_features`.
+  features?: FeatureShares;
 };
 
 /// A call in flight: its worst case counts against its month until it settles.
@@ -123,6 +139,8 @@ type Hold = {
   callId: string;
   month: string;
   model: string;
+  /// Absent on a hold made before item 304f, which settles as `before_features`.
+  feature?: ModelFeature;
   worstMillisatang: number;
   at: number;
   expiresAt: number;
@@ -135,7 +153,7 @@ export type UsageState = {
   /// Present, and true, only for a team its owner made that no operator has counted in (shop-waits.ts), read in the same
   /// read as the month, so a reader applies the free cap exactly as the reserve does (self-serve-cap.ts, `shownCap`).
   teamWaits?: true;
-  totals: MonthTotals;
+  totals: MonthTotals & { features: FeatureShares };
   holds: Hold[];
   calls: MeterRecord[];
 };
@@ -185,20 +203,67 @@ function readTotals(kv: SyncKvStorage, tenant: string, month: string): MonthTota
   return kv.get<MonthTotals>(keys.month(tenant, month)) ?? emptyTotals(month);
 }
 
+/// The calls of a month that have ended, whichever way.
+function endedCalls(totals: MonthTotals): number {
+  return totals.ok + totals.failed + totals.unreadable + totals.abandoned;
+}
+
+/// A month's spend by feature as it reads and as the next write starts from: the
+/// shares it keeps, and whatever of its whole is in no share (a month kept before
+/// item 304f, or written by a Worker from before it) as `before_features`. So the
+/// shares always add up to the whole, and nothing is dropped or put in a feature
+/// it was not. A share under a name no longer on the list is read as
+/// `before_features` too, never as another feature.
+export function featureShares(totals: MonthTotals): FeatureShares {
+  const shares: FeatureShares = {};
+  let spent = 0;
+  let calls = 0;
+  for (const feature of FEATURE_ORDER) {
+    const share = totals.features?.[feature];
+    if (!share) continue;
+    shares[feature] = { spentMillisatang: share.spentMillisatang, calls: share.calls };
+    spent += share.spentMillisatang;
+    calls += share.calls;
+  }
+  const restSpent = Math.max(totals.spentMillisatang - spent, 0);
+  const restCalls = Math.max(endedCalls(totals) - calls, 0);
+  if (restSpent > 0 || restCalls > 0) {
+    const before = shares[BEFORE_FEATURES] ?? { spentMillisatang: 0, calls: 0 };
+    shares[BEFORE_FEATURES] = { spentMillisatang: before.spentMillisatang + restSpent, calls: before.calls + restCalls };
+  }
+  return shares;
+}
+
+/// A record as every read gives it: one written before item 304f names no
+/// feature and reads as `before_features`.
+function readRecord(record: MeterRecord): MeterRecord {
+  return isModelFeature(record.feature) || record.feature === BEFORE_FEATURES ? record : { ...record, feature: BEFORE_FEATURES };
+}
+
+/// A month as every read gives it, with its spend by feature filled in.
+function readMonthTotals(totals: MonthTotals): MonthTotals & { features: FeatureShares } {
+  return { ...totals, features: featureShares(totals) };
+}
+
 function readHolds(kv: SyncKvStorage, tenant: string): Hold[] {
   return [...kv.list<Hold>({ prefix: keys.holds(tenant) })].map(([, hold]) => hold);
 }
 
-/// Settles `hold` as `record` in one step: the record, the month's total, the
-/// hold's removal, and any threshold the charge took the month to. Every way a
-/// call ends goes through here, so a call is counted once.
+/// Settles `hold` as `record` in one step: the record, the month's total and its
+/// feature's share of it, the hold's removal, and any threshold the charge took
+/// the month to. Every way a call ends goes through here, so a call is counted
+/// once, and its feature's share moves with the whole in the same write.
 function close(kv: SyncKvStorage, tenant: string, hold: Hold, record: MeterRecord, nowMs: number): void {
   const totals = readTotals(kv, tenant, hold.month);
+  const features = featureShares(totals);
+  const share = features[record.feature] ?? { spentMillisatang: 0, calls: 0 };
+  features[record.feature] = { spentMillisatang: share.spentMillisatang + record.millisatang, calls: share.calls + 1 };
   const next: MonthTotals = {
     ...totals,
     spentMillisatang: totals.spentMillisatang + record.millisatang,
     inputTokens: totals.inputTokens + record.inputTokens,
     outputTokens: totals.outputTokens + record.outputTokens,
+    features,
   };
   next[record.outcome] += 1;
   kv.put(keys.month(tenant, hold.month), next);
@@ -280,6 +345,7 @@ function recordOf(hold: Hold, outcome: MeterOutcome, tokens: { inputTokens: numb
     id: hold.callId,
     at: new Date(hold.at).toISOString(),
     model: hold.model,
+    feature: hold.feature ?? BEFORE_FEATURES,
     inputTokens: tokens.inputTokens,
     outputTokens: tokens.outputTokens,
     millisatang,
@@ -390,12 +456,13 @@ export async function modelTenantRoute(storage: DurableObjectStorage, request: R
 /// Worker, which also prices the call; both are trusted, and only the Worker
 /// can reach this path. `freeCapSatang` is the self-serve free cap the Worker
 /// read (self-serve-cap.ts); absent is off, as a Worker from before item 305c
-/// sends.
+/// sends. `feature` is what made the call (model-features.ts): one of the list,
+/// or the reservation is refused, so no call is held without one.
 function reserve(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>): Response {
-  const { model, worstMillisatang, defaultCapSatang, nowMs, requestKey } = body;
+  const { model, feature, worstMillisatang, defaultCapSatang, nowMs, requestKey } = body;
   // Absent is off, as a Worker from before item 305c sends; anything present must be a free cap, null included.
   const freeCapSatang = "freeCapSatang" in body ? body.freeCapSatang : SELF_SERVE_FREE_CAP_OFF;
-  if (!bounded(model, 128) || !isAmount(worstMillisatang) || worstMillisatang === 0 || !isTime(nowMs) ||
+  if (!bounded(model, 128) || !isModelFeature(feature) || !isAmount(worstMillisatang) || worstMillisatang === 0 || !isTime(nowMs) ||
       typeof defaultCapSatang !== "number" || !Number.isSafeInteger(defaultCapSatang) || defaultCapSatang < 0 ||
       defaultCapSatang > MAX_CAP_SATANG || !isFreeCap(freeCapSatang) ||
       (requestKey !== undefined && !isRequestKey(requestKey))) {
@@ -445,7 +512,7 @@ function reserve(storage: DurableObjectStorage, tenant: string, body: Record<str
       };
     }
     const callId = sortableId("call", nowMs, 0);
-    const hold: Hold = { callId, month, model, worstMillisatang, at: nowMs, expiresAt: nowMs + HOLD_TTL_MS };
+    const hold: Hold = { callId, month, model, feature, worstMillisatang, at: nowMs, expiresAt: nowMs + HOLD_TTL_MS };
     kv.put(keys.hold(tenant, callId), hold);
     if (claim !== null) kv.put(claim, { callId });
     return {
@@ -561,15 +628,16 @@ function setCap(storage: DurableObjectStorage, tenant: string, body: Record<stri
 
 /// One month as stored: the cap override, the month's total, the holds open in
 /// it (expired ones included, still counted at their worst case until a write
-/// closes them) and its newest records. A read never writes.
+/// closes them) and its newest records, each with its feature, and the month's
+/// spend by feature. A read never writes.
 function readUsage(kv: SyncKvStorage, tenant: string, month: string): UsageState {
   return {
     capOverride: kv.get<CapOverride>(keys.cap(tenant)) ?? null,
     ...(teamWaits(kv, tenant) ? { teamWaits: true as const } : {}),
-    totals: readTotals(kv, tenant, month),
+    totals: readMonthTotals(readTotals(kv, tenant, month)),
     holds: readHolds(kv, tenant).filter((hold) => hold.month === month),
     calls: [...kv.list<MeterRecord>({ prefix: keys.callsIn(tenant, month), reverse: true, limit: MAX_LISTED_CALLS })].map(
-      ([, record]) => record,
+      ([, record]) => readRecord(record),
     ),
   };
 }
@@ -581,14 +649,15 @@ function readUsage(kv: SyncKvStorage, tenant: string, month: string): UsageState
 function exportModel(kv: SyncKvStorage, tenant: string) {
   return {
     capOverride: kv.get<CapOverride>(keys.cap(tenant)) ?? null,
-    months: [...kv.list<MonthTotals>({ prefix: keys.months(tenant) })].map(([, totals]) => totals),
-    calls: [...kv.list<MeterRecord>({ prefix: keys.calls(tenant) })].map(([, record]) => record),
+    months: [...kv.list<MonthTotals>({ prefix: keys.months(tenant) })].map(([, totals]) => readMonthTotals(totals)),
+    calls: [...kv.list<MeterRecord>({ prefix: keys.calls(tenant) })].map(([, record]) => readRecord(record)),
     holds: readHolds(kv, tenant),
   };
 }
 
 /// Part of the TenantObject's tenant wipe: every meter row for the tenant, and
-/// its notice for the cross-shop record.
+/// its notice for the cross-shop record. A month's spend by feature lives in the
+/// month's own row (item 304f), so it goes with it.
 export async function wipeModelTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed: string[] = [keys.cap(tenant), capNoticeKey(tenant)];
   for (const prefix of [keys.months(tenant), keys.holds(tenant), keys.calls(tenant), keys.requests(tenant)]) {

@@ -108,8 +108,8 @@ describe("a message to the allowance", () => {
 
 describe("the allowance's state", () => {
   it("is read with the shown workspace's session and decoded strictly", async () => {
-    const on = owner({ answer: { kind: "ok", status: 200, json: { on: true, allowanceSatang: 5000, spentSatang: 250 } } });
-    expect(await hostedLink(on.link).status()).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 250 });
+    const on = owner({ answer: { kind: "ok", status: 200, json: { on: true, allowanceSatang: 5000, spentSatang: 250, byFeature: [{ feature: "manut_chat", spentSatang: 250 }] } } });
+    expect(await hostedLink(on.link).status()).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 250, byFeature: [{ feature: "manut_chat", spentSatang: 250 }] });
     expect(on.sent).toEqual([{ method: "read", shop: "shop-a", path: "/v1/buddy/hosted" }]);
     expect(await hostedLink(owner({ answer: { kind: "ok", status: 200, json: { on: false, allowanceSatang: null, spentSatang: null } } }).link).status()).toEqual({ on: false });
   });
