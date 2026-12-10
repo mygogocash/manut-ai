@@ -98,6 +98,7 @@ export const people: Record<keyof typeof en, string> = {
   "people.err.name": "名前は1〜{max}文字です。",
   "people.err.identity": "LINE ID か、name@example.com のようなメールアドレスを入力してください。",
   "people.err.invite": "名前と、LINE ID またはメールアドレスを入力してください。",
+  "people.err.self": "それはご自身のアカウントです。自分自身を招待することはできません。ヘルパーの LINE ID かメールアドレスを入力してください。",
   "people.err.alreadyInvited": "そのアカウントには、すでに待っている招待があります。そのリンクを送るか、先に取り消してください。",
   "people.err.alreadyHelper": "その人はすでにヘルパーです。",
   "people.err.inviteGone": "その招待はもうありません。一覧を読み込み直しました。",
