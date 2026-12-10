@@ -995,7 +995,8 @@ mod tests {
     fn preview_uses_only_the_allowed_run_list_and_passes_its_lane_variables() {
         let (home, _, made) = fixture(
             "script-preview",
-            r#"{"run":["printf '%s' \"$MANUT_LANE_PATH\" > preview-start","sleep 2"]}"#,
+            // The file is made empty first and written a moment later, as a slow shell can, so the test reads through the gap every time.
+            r#"{"run":[": > preview-start; sleep 0.3; printf '%s' \"$MANUT_LANE_PATH\" > preview-start","sleep 2"]}"#,
         );
         let previews = crate::preview::Previews::new();
         let digest = read(&home, &made.worktree).unwrap().run.unwrap().hash;
@@ -1011,16 +1012,18 @@ mod tests {
         previews
             .start_scripts(&home, Path::new(&made.dir), &digest, &[], |_| {})
             .unwrap();
+        // The shell makes the file before printf writes into it, so the wait is for its words, not for the file: a read
+        // between the two found it empty on CI (10 Dec 2026, run 48527536829).
+        let start = Path::new(&made.dir).join("preview-start");
         let until = std::time::Instant::now() + Duration::from_secs(3);
-        while !Path::new(&made.dir).join("preview-start").exists()
-            && std::time::Instant::now() < until
-        {
-            std::thread::sleep(Duration::from_millis(10));
+        let mut seen = String::new();
+        while seen.is_empty() && std::time::Instant::now() < until {
+            seen = fs::read_to_string(&start).unwrap_or_default();
+            if seen.is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
         }
-        assert_eq!(
-            fs::read_to_string(Path::new(&made.dir).join("preview-start")).unwrap(),
-            made.dir
-        );
+        assert_eq!(seen, made.dir);
         // `close_all` waits until the group has ended or been killed, so no `sleep` outlives the test.
         previews.close_all();
         fs::remove_dir_all(home).unwrap();

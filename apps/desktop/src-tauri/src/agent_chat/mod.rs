@@ -49,11 +49,13 @@ mod live;
 #[cfg(target_os = "macos")]
 mod daemon;
 mod pi;
+mod stream;
 mod subagents;
 pub(crate) use subagents::{call_detail, command_end, exit_turn_end, exit_why, last_line, mcp_parts, printed_tail, says_nothing, thinking_event, tool_kind};
 pub use claude::{CLAUDE_EFFORTS, Claude};
+pub use stream::Streamed;
 pub use adopt::{Listed, Notice};
-pub use live::{ChatOut, ChatSessions};
+pub use live::{ChatOut, ChatSessions, SaysKept};
 pub(crate) use live::command_for;
 use codex::Codex;
 use pi::Pi;
@@ -618,7 +620,6 @@ mod tests {
         (out, move |x| o.lock().unwrap().push(x))
     }
 
-    #[cfg(unix)]
     pub(super) fn wait_for(cond: impl Fn() -> bool, secs: u64) -> bool {
         let deadline = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < deadline {

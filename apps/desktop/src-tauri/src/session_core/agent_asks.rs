@@ -91,6 +91,20 @@ struct Open {
     key: String,
     /// Which ask this is among all the core has opened; the stamp a surface sends back with its press.
     generation: u64,
+    /// Whether the page's words for this ask (Kit's line under a command, item 221i) were already kept, so a second delivery of them
+    /// (a reload, a retry) keeps nothing more.
+    said: bool,
+}
+
+/// What became of the page's words for an ask ([`AgentAsks::take_says`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaysTake {
+    /// The ask is open at that generation and had none yet: these are the ones to keep.
+    Fresh,
+    /// The ask already has its words: a second delivery changes nothing.
+    Already,
+    /// No ask is open under that request id and generation (it is settled, withdrawn, or a newer ask reused the id).
+    Gone,
 }
 
 #[derive(Default)]
@@ -191,7 +205,7 @@ impl AgentAsks {
         // answer to it is refused as `not_found`, and the person stops the turn. It is never answered past the rules.
         if let OpenResult::Opened(_) = self.store.open(&request) {
             let generation = ix.generation;
-            ix.current.insert((chat, rid.to_string()), Open { key, generation });
+            ix.current.insert((chat, rid.to_string()), Open { key, generation, said: false });
         }
     }
 
@@ -205,6 +219,22 @@ impl AgentAsks {
         if let Some(open) = self.index().current.get(&(chat, rid)) {
             event["ask_gen"] = json!(open.generation);
         }
+    }
+
+    /// Claims the one keeping of the page's words for chat `chat`'s ask `rid` of generation `ask_gen`: `Fresh` only while that exact
+    /// ask is still open in the core and has none yet (rules 1, 3 and 4: a settled ask, an older generation and a second delivery are
+    /// all dropped here, checked at the moment of the keeping and not before). It changes no decision and offers no way to answer.
+    pub fn take_says(&self, chat: u32, rid: &str, ask_gen: u64) -> SaysTake {
+        let mut ix = self.index();
+        let Some(open) = ix.current.get_mut(&(chat, rid.to_string())) else { return SaysTake::Gone };
+        if open.generation != ask_gen || !matches!(self.store.get(&open.key), Some(ApprovalRecord::Pending { .. })) {
+            return SaysTake::Gone;
+        }
+        if open.said {
+            return SaysTake::Already;
+        }
+        open.said = true;
+        SaysTake::Fresh
     }
 
     fn withdraw(&self, chat: u32, rid: &str) {
@@ -522,6 +552,24 @@ mod tests {
         asks.observe(1, &e);
         asks.stamp(1, &mut e);
         e["ask_gen"].as_u64().expect("an ask is stamped")
+    }
+
+    #[test]
+    fn the_pages_words_for_an_ask_are_taken_once_for_the_open_ask_of_that_generation_only() {
+        let asks = AgentAsks::default();
+        let gen = stamped(&asks, "r1");
+        assert_eq!(asks.take_says(1, "r1", gen + 1), SaysTake::Gone, "an older or newer generation is not this ask");
+        assert_eq!(asks.take_says(1, "nope", gen), SaysTake::Gone);
+        assert_eq!(asks.take_says(2, "r1", gen), SaysTake::Gone, "another chat's ask is not this one");
+        assert_eq!(asks.take_says(1, "r1", gen), SaysTake::Fresh);
+        assert_eq!(asks.take_says(1, "r1", gen), SaysTake::Already, "a second delivery keeps nothing more");
+        assert_eq!(asks.answer(1, &press("c1", "r1", "once"), ok), Receipt::Accepted, "words change nothing of what an answer does");
+        assert_eq!(asks.take_says(1, "r1", gen), SaysTake::Gone, "a settled ask keeps none");
+        // a later ask that reuses the id is a new ask with its own words
+        let next = stamped(&asks, "r1");
+        assert_ne!(next, gen);
+        assert_eq!(asks.take_says(1, "r1", gen), SaysTake::Gone);
+        assert_eq!(asks.take_says(1, "r1", next), SaysTake::Fresh);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // Tests for the merge queue's CI step (pipeline-q.sh's entry_ci, item 299b), run by `node --test` through
-// .github/scripts/lead-merge.test.mjs, which imports this file so the root `pnpm test` and CI's Desktop tests job run it
-// with no change to their lists. Since item 299b a helper's push starts no CI run, so the queue starts the runs it merges
+// .github/scripts/lead-merge-queue.test.mjs, which the root `pnpm test` and CI's Desktop tests job list (rfc2: a file of its
+// own, so it runs in a process beside the others). Since item 299b a helper's push starts no CI run, so the queue starts the runs it merges
 // on, and the rules that keep that cheap are pinned: a run for the front entry only, once per head; a cancelled run
 // answered with a fresh one, never with the one re-run a red run gets. The script is sourced with a stand-in gh first on
 // PATH and its files in a test folder; nothing reaches GitHub.
@@ -16,8 +16,6 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ghCalls, pullState, setBased, setPull, setReview, standInGh } from "./stand-in-gh.mjs";
-// The merge train's own tests, imported so that .github/scripts/lead-merge.test.mjs, which imports this file, runs them too.
-import "./merge-train.test.mjs";
 
 const queue = join(dirname(fileURLToPath(import.meta.url)), "pipeline-q.sh");
 const scratch = mkdtempSync(join(tmpdir(), "merge-queue-"));
@@ -1378,6 +1376,20 @@ describe("q-add.sh's queue directory (item 299e)", () => {
     assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock was never taken");
   });
 
+  // CodeRabbit on #1045: the queue reads one entry a line, and `read` checked only an argument's first line, so the second
+  // line went into the queue as an entry of its own that no check had seen.
+  it("refuses an entry with a line break or a carriage return, and adds none of the batch", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    for (const bad of ["w:7:x:Title\nv:8:y:Second", "w:7:x:Title\r"]) {
+      const out = spawnSync("bash", [qadd, "w:1:x:T", bad], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+      assert.equal(out.status, 2, JSON.stringify(bad));
+      assert.match(out.stderr, /line break/);
+      assert.ok(!existsSync(join(dir, "merge-queue.txt")), "nothing is written");
+      assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock was never taken");
+    }
+  });
+
   it("adds nothing when the lock stays taken", () => {
     const dir = mkdtempSync(join(scratch, "qadd-"));
     mkdirSync(join(dir, "merge-queue.lock"));
@@ -1636,7 +1648,7 @@ fi
 exec "${l.bin}/gh" "$@"
 `);
     chmodSync(join(wrap, "gh"), 0o755);
-    return { l, heads, extra: { TRAIN: "3", TRAIN_POLL: "0", PATH: `${wrap}:${l.bin}:${process.env.PATH}` } };
+    return { l, heads, extra: { TRAIN: "3", TRAIN_POLL: "0", TRAIN_DISPATCH_WAIT: "0", PATH: `${wrap}:${l.bin}:${process.env.PATH}` } };
   };
 
   it("merges the front entries by one train run when TRAIN is above 1", () => {

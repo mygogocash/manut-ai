@@ -39,8 +39,9 @@ agent in a mode that skips its asks, never force a removal or a push.
   a keychain password dialog on the owner's screen on 1 Dec 2026. Never a release build, never `tauri dev`, never open
   the app's window.
 - Rust warnings: CI fails on any warning in the crate's own code with `RUSTFLAGS="-D warnings" cargo check --locked`.
-  Both platforms check it only on a push to `main`, `alpha` or a `pilot/` branch (or a run started by hand on one) and on
-  a pull request into `main`; an item branch's run and a pull request into `alpha` check Linux alone
+  Both platforms check it only on a push to `main` or `alpha` (the workflow's `push` trigger names no other branch), on a
+  run started by hand on `main`, `alpha` or a `pilot/` branch, and on a pull request into `main`; an item branch's run,
+  pushed or started by hand, and a pull request into `alpha` check Linux alone
   (`rustLegs` in `.github/scripts/changed-areas.mjs`), so a green item run is no macOS check. Run it yourself before you
   push, on this Mac. CI runs no clippy, and the crate has many old clippy findings, so `cargo clippy -- -D warnings`
   fails on lines you never wrote and is no gate (10 Dec 2026: three helpers lost time on it). Code that only macOS uses

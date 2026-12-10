@@ -186,6 +186,13 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
               if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
               state.stops.push(args.turn);
               return state.stopReceipt;
+            // item 221j: the running turn's words main's mock core keeps beside the journal, masked (`CORE_STREAM_KEY`), refused for any
+            // other lane or display as the shell refuses them
+            case "core_lane_stream": {
+              if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
+              const kept = JSON.parse(localStorage.getItem("__manutMockCoreStream") || "{}")[lane];
+              return kept ?? null;
+            }
             default:
               return null;
           }
@@ -205,7 +212,7 @@ const away = (page: Page) => page.evaluate(() => (window as any).__shellAway());
 const answers = (page: Page): Promise<Answered[]> => page.evaluate(() => (window as any).__shell.answers);
 const commands = (page: Page): Promise<string[]> => page.evaluate(() => [...new Set((window as any).__shell.commands as string[])].sort());
 /** Everything a lane's window may ask of the shell: its bridge and the core's four window commands (`CORE_WINDOW_COMMANDS`). */
-const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
+const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend", "core_lane_stream"]);
 const card = (page: Page) => page.getByTestId("second-ask");
 
 test("main reloads with a chat running and an ask open: the window goes on from the core and answers the ask through it, once", async ({ page, context }) => {
@@ -242,6 +249,38 @@ test("main reloads with a chat running and an ask open: the window goes on from 
   expect(sent[0]).toEqual({ session: id, display: DISPLAY, command: { command_id: expect.stringMatching(/^window-/), request_id: ask.rid, option: "once", seen_revision: 1, ask_gen: ask.gen, by: "local:owner" } });
   // and it asked the shell for nothing past what a lane's window may
   for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+});
+
+// Item 221i: Kit's words under a command are main's reading, given to the core once per ask and generation; the window draws them from the
+// core while main reloads, and the core holds them once however often main's page changes or loads again.
+test("Kit's line under a command is kept by the core once, drawn in the window under the command, and still there when main reloads", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "/approve clean the build");
+  const ask = await askOpen(page, id);
+  const saysLines = async () => (await journal(page, id)).filter((e) => e.event.event === "ask.says");
+  await expect.poll(async () => (await saysLines()).length).toBe(1);
+  const kept = (await saysLines())[0]!.event;
+  expect(kept).toMatchObject({ request_id: ask.rid, ask_gen: ask.gen });
+  const words = (kept.says as string[])[0]!;
+  expect(words.length).toBeGreaterThan(0);
+  const win = await context.newPage();
+  await openWindow(win, id);
+  await publishLane(win, "/approve clean the build");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  await expect(card(win)).toHaveAttribute("data-state", "open");
+  const action = win.getByTestId("second-ask-action");
+  await expect(action).toContainText("rm -rf ./build");
+  await expect(action).toContainText(words);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221i/window-kit-line.png" });
+  // main's page loaded again and read the same ask: the core still holds one line for it
+  await expect.poll(async () => (await saysLines()).length).toBe(1);
+  // the line is words only: the window's buttons are the plain card's and the answer goes as before
+  await win.getByTestId("second-ask-once").click();
+  await expect(win.getByTestId("second-ask-settled")).toContainText("Approved");
+  expect((await answers(win)).length).toBe(1);
 });
 
 test("the window reloads with a chat running and an ask open: it reads the core again, shows what came before this run, and says an ask settled elsewhere", async ({ page, context }) => {
@@ -432,4 +471,109 @@ test("a card main settles while the window reads the core reads settled in the w
   await expect(card(win)).toHaveAttribute("data-state", "settled");
   await expect(win.getByTestId("second-ask-once")).toHaveCount(0);
   expect(await answers(win)).toEqual([]);
+});
+
+// Item 221h: a long history is paged back, a page at a time, above what the window shows, and nothing is drawn twice.
+test("the window pages back through a long history by the button and by scrolling to the top, and says nothing of older once it reached the start", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "first");
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
+  // 120 earlier entries in the journal's file: the real ones move up behind them, so this run begins at seq 121 and the mock core's page of
+  // 50 makes three pages of older history (50, 50 and 20)
+  const OLD = 120;
+  await page.evaluate(
+    ([key, session, n]) => {
+      const j = JSON.parse(localStorage.getItem(key as string) || "{}");
+      const mine = j[session as string].entries as { cursor: number; seq: number; at: number; session: string; event: unknown }[];
+      const shifted = mine.map((e) => ({ ...e, cursor: e.cursor + (n as number), seq: e.seq + (n as number) }));
+      const old = Array.from({ length: n as number }, (_, i) => ({ cursor: i + 1, session, seq: i + 1, at: 1_700_000_000_000 + i, event: { event: "message", id: `old-${i + 1}`, text: `old ${i + 1}` } }));
+      j[session as string].entries = [...old, ...shifted];
+      localStorage.setItem(key as string, JSON.stringify(j));
+    },
+    [DISK_KEY, id, OLD],
+  );
+  const win = await context.newPage();
+  await openWindow(win, id, { runFrom: OLD + 1 });
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await expect(win.getByTestId("second-waiting")).toBeVisible();
+
+  const row = (words: string) => win.getByTestId("second-row").filter({ hasText: new RegExp(`^${words}$`) });
+  // the first page is read at the start: 71 to 120, and the rest is one press away, not said as only in main's window
+  await expect(row("old 120")).toHaveCount(1);
+  await expect(row("old 71")).toHaveCount(1);
+  await expect(row("old 70")).toHaveCount(0);
+  await expect(win.getByTestId("second-older-show")).toBeVisible();
+  await expect(win.getByTestId("second-older-in-main")).toHaveCount(0);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221h/older-button.png" });
+
+  // the button reads the page before the oldest one held: 21 to 70, above, and the rows the person was reading have not moved apart
+  await win.getByTestId("second-older-show").click();
+  await expect(row("old 21")).toHaveCount(1);
+  await expect(row("old 20")).toHaveCount(0);
+  await expect(row("old 71")).toHaveCount(1);
+
+  // scrolling to the top reads the last page, which reaches the session's start
+  await win.getByTestId("second-transcript").evaluate((el) => {
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await expect(row("old 1")).toHaveCount(1);
+  await expect(row("old 20")).toHaveCount(1);
+  await expect(win.getByTestId("second-older-show")).toHaveCount(0);
+  await expect(win.getByTestId("second-older-in-main")).toHaveCount(0);
+  // each row once, whatever the page it came on
+  for (const n of [1, 20, 21, 70, 71, 120]) await expect(row(`old ${n}`)).toHaveCount(1);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221h/older-paged.png" });
+  // one read for the first page and one for each press; the shell was asked for nothing a lane's window may not ask
+  expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).filter((c) => c === "journal_read").length)).toBe(3);
+  for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+});
+
+// Item 221j: a running turn's words, which the journal never keeps, drawn in the window while main reloads, from what the core keeps beside
+// the journal; and once the turn ends, the final words in their place, drawn once.
+test("main reloads while a turn is writing its answer: the window shows the words as they come, then the final answer once", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "first");
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
+  const win = await context.newPage();
+  await openWindow(win, id);
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+
+  // main's page reloads, and meanwhile the agent starts a turn and writes, as the app's process hears it with no page listening
+  await away(win);
+  await page.reload();
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  const coreAway = (events: unknown[]) => page.evaluate(([s, e]) => (window as any).__manutMockCoreAway(s, e), [id, events] as const);
+  await coreAway([
+    { event: "turn.start" },
+    { event: "delta", text: "Reading the build script.\n" },
+    { event: "delta", text: "The cache key is sk-ant-api03-AbCdEfGhIj" },
+    { event: "delta", text: "KlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl.\nNow clea" },
+  ]);
+  const rows = win.getByTestId("second-row");
+  await expect(rows.filter({ hasText: "Reading the build script." })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "The cache key is" })).toHaveCount(1);
+  // masked before it was kept, and the line still being written is not shown, as in main's chat
+  await expect(win.getByTestId("second-window")).not.toContainText("AbCdEfGhIjKlMn");
+  await expect(win.getByTestId("second-window")).not.toContainText("Now clea");
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221j/streaming.png" });
+
+  // more words come
+  await coreAway([{ event: "delta", text: "ning the folder.\n" }]);
+  await expect(rows.filter({ hasText: "Now cleaning the folder." })).toHaveCount(1);
+
+  // the turn ends: its message holds the words now, drawn once, and the streamed copy is gone
+  await coreAway([
+    { event: "message", id: "m9", text: "Reading the build script.\nNow cleaning the folder.\nDone: the build folder is clean." },
+    { event: "turn.end", outcome: "done" },
+  ]);
+  await expect(rows.filter({ hasText: "Done: the build folder is clean." })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Now cleaning the folder." })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "The cache key is" })).toHaveCount(0);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221j/final.png" });
+  for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+  expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).includes("core_lane_stream"))).toBe(true);
 });

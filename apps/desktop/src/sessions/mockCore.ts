@@ -16,6 +16,30 @@ export const CORE_PROCESS_KEY = "__manutMockCoreProcess";
 export const CORE_DISK_KEY = "__manutMockCoreJournal";
 /** Where the mock keeps what a lane's own window held for main (item 221e), as `session_core/lane_held.rs` keeps it in the shell. */
 export const CORE_HELD_KEY = "__manutMockLaneHeld";
+/** Where the mock keeps each session's running turn's words as a lane's window reads them (item 221j, `agent_chat/stream.rs`), masked: the
+ *  stood-in shell of the window's page answers `core_lane_stream` from it, as the Rust shell answers from the app's process. */
+export const CORE_STREAM_KEY = "__manutMockCoreStream";
+/** The most of a running turn's words kept, in UTF-16 units (the Rust core's `STREAM_MAX` is 64 KiB of UTF-8): past it the newest stay and
+ *  the read says it was cut. */
+export const MOCK_STREAM_MAX = 64 * 1024;
+
+/** One session's running turn's words as `core_lane_stream` gives them. */
+export interface MockStreamed {
+  turn_id: string;
+  after: number;
+  text: string;
+  cut: boolean;
+}
+
+/** The running turns' words kept under `CORE_STREAM_KEY`, by session; an unreadable copy is none. */
+export function readStreams(disk: KeyStore): Record<string, MockStreamed> {
+  try {
+    const v = JSON.parse(disk.getItem(CORE_STREAM_KEY) ?? "{}") as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, MockStreamed>) : {};
+  } catch {
+    return {};
+  }
+}
 
 /** One held message as the mock keeps it: the fields of `lane_held.rs`'s record. */
 export interface MockHeld {
@@ -85,6 +109,9 @@ interface ChatRec {
   events: { n: number; e: ChatEvent }[];
   dropped: boolean;
   asks: Record<string, { n: number; e: ChatEvent }>;
+  /** The asks (`requestId:ask_gen`) the core decided, and the ones that already have the page's words (item 221i). */
+  decidedAsks?: Set<string>;
+  saidAsks?: Set<string>;
   ends: { n: number; e: ChatEvent }[];
   notices: { n: number; notice: TurnNotice }[];
   said: string;
@@ -93,6 +120,9 @@ interface ChatRec {
   turn?: number;
   /** Whether that turn runs now (item 221f, `Turns::running`). */
   running?: boolean;
+  /** Item 221j: the running turn's words as the agent sent them (the masker's state, as `stream.rs` holds it: never read out unmasked),
+   *  the turn's row id, and how many points of the turn started its answer again before them. */
+  stream?: { turn_id: string; after: number; raw: string } | null;
 }
 
 interface Held {
@@ -162,6 +192,8 @@ export class MockCore {
     private now: () => number = Date.now,
   ) {
     this.proc = this.load();
+    // a process that began again holds no running turn's words: what an earlier one kept for a window is gone with it (item 221j)
+    if (this.proc.pageSeq === 0) this.disk.removeItem(CORE_STREAM_KEY);
     // a page loaded: the chats the last page listened on are let go of, and what it took from the outbox and never finished waits again
     // (`Page::detach`, `Outbox::page_gone`)
     this.proc.pageSeq += 1;
@@ -329,6 +361,7 @@ export class MockCore {
         e.turn_id = this.rowId(c.turn);
       }
     }
+    this.keepStream(c, e);
     this.append(c.session, e);
     c.seq += 1;
     const n = c.seq;
@@ -367,6 +400,31 @@ export class MockCore {
     return e;
   }
 
+  /** The running turn's words (item 221j), heard before the journal, as `Stream::observe` hears them: a numbered turn's start begins them,
+   *  a message, a tool call or a question starts them again and is counted, a delta adds to them, the turn's end or the chat's drops them.
+   *  What the window reads is written masked, the newest `MOCK_STREAM_MAX`. */
+  private keepStream(c: ChatRec, e: ChatEvent): void {
+    const kind = e.event;
+    if (kind === "turn.start") c.stream = typeof e.turn_id === "string" ? { turn_id: e.turn_id, after: 0, raw: "" } : null;
+    else if (kind === "turn.end" || kind === "exit") c.stream = null;
+    else if (!c.stream) return;
+    else if (kind === "message" || kind === "tool.start" || kind === "clarify.request") c.stream = { ...c.stream, after: c.stream.after + 1, raw: "" };
+    else if (kind === "delta" && typeof e.text === "string") c.stream = { ...c.stream, raw: c.stream.raw + e.text };
+    else return;
+    this.writeStream(c.session, c.stream ?? null);
+  }
+  private writeStream(session: string, stream: { turn_id: string; after: number; raw: string } | null): void {
+    const all = readStreams(this.disk);
+    const text = stream ? maskSecrets(stream.raw) : "";
+    if (stream && text) all[session] = { turn_id: stream.turn_id, after: stream.after, text: text.slice(-MOCK_STREAM_MAX), cut: text.length > MOCK_STREAM_MAX };
+    else delete all[session];
+    try {
+      this.disk.setItem(CORE_STREAM_KEY, JSON.stringify(all));
+    } catch {
+      /* no storage: the window then reads no words, as for a chat with none */
+    }
+  }
+
   /** How a Stop that names turn `turn` of chat `id` is judged (item 221f, `ChatSessions::stop_turn`): `stop` only while that very turn
    *  runs, `ended` while another runs, `not_running` with none. */
   /** Turn `n`'s row id, as the Rust core gives it (item 221g): main's store and the window's fold both name the turn's row by it. */
@@ -393,6 +451,10 @@ export class MockCore {
     // a chat whose program ended runs no turn (`Turns::ended`)
     c.running = false;
     c.exit = { code, error };
+    if (c.stream) {
+      c.stream = null;
+      this.writeStream(c.session, null);
+    }
     // the journal keeps the exit as `agent_chat` writes one: the fold reads it as the end of a turn that never sent its own
     this.append(c.session, { event: "exit", code, error });
     this.save();
@@ -407,9 +469,26 @@ export class MockCore {
     const c = this.chat(id);
     const gen = c?.asks[requestId]?.e.ask_gen;
     if (!c || typeof gen !== "number") return;
+    (c.decidedAsks ??= new Set()).add(`${requestId}:${gen}`);
     // a question's answer words are kept on the line (item 221e), as the person's own messages are, and masked with them
     this.append(c.session, { event: "ask.decided", request_id: requestId, ask_gen: gen, option, ...(answer === undefined ? {} : { answer }) });
     this.save();
+  }
+
+  /** Main's page gives the words it reads under a command for `session`'s ask (`ChatSessions::lane_says`, item 221i): one `ask.says` line
+   *  per ask and generation, masked as the journal masks, and only while that very ask waits. The mock keeps at most `SAYS_LINES` lines. */
+  says(session: string, requestId: string, askGen: number, lines: readonly string[]): "kept" | "already" | "gone" | "empty" {
+    const c = this.proc.chats.find((x) => x.session === session && !x.exit);
+    const kept = lines.filter((l) => l.trim() !== "").slice(0, 4);
+    if (!c) return "gone";
+    if (kept.length === 0) return "empty";
+    const key = `${requestId}:${askGen}`;
+    if (c.asks[requestId]?.e.ask_gen !== askGen || c.decidedAsks?.has(key)) return "gone";
+    if (c.saidAsks?.has(key)) return "already";
+    (c.saidAsks ??= new Set()).add(key);
+    this.append(c.session, { event: "ask.says", request_id: requestId, ask_gen: askGen, says: kept });
+    this.save();
+    return "kept";
   }
 
   /** Main's page takes `session`'s messages a lane's own window held for it (item 221e, `LaneHeld::take`): each is marked going for page
@@ -508,6 +587,9 @@ export class MockCore {
 
   /** The chat is closed: its record goes. */
   close(id: number): void {
+    // the chat's running turn's words go with it (item 221j)
+    const closing = this.chat(id);
+    if (closing?.stream) this.writeStream(closing.session, null);
     this.proc.chats = this.proc.chats.filter((c) => c.id !== id);
     this.out.delete(id);
     this.save();

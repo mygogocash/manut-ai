@@ -163,6 +163,48 @@ fn write_lines(stdin: &ChatInputQueue, lines: &[String]) -> Result<(), String> {
 /// Adjacent `delta` events of one read window become one, so a fast token stream is a few UI messages.
 /// The event that tells every page an ask is over because its press was decided and not delivered. It names the generation the
 /// press was on, so a newer ask that reused the request id is not closed by it; a press with no generation names none.
+/// The most lines of Kit's words kept for one ask (the step, the script and the key note are three), and the most UTF-16 units of one.
+pub const SAYS_LINES: usize = 4;
+pub const SAYS_LINE_UNITS: usize = 600;
+
+/// What became of the words offered for an ask (`core_ask_says`), as the page reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaysKept {
+    Kept,
+    Already,
+    /// No open ask of that request id and generation in a chat this process runs, or no journal to keep them in.
+    Gone,
+    /// There was nothing to keep.
+    Empty,
+}
+
+/// The words as they are kept: masked first and cut after (a key cut in half would no longer be seen as one), at most
+/// [`SAYS_LINES`] non-empty lines of at most [`SAYS_LINE_UNITS`] UTF-16 units, a cut line ending in an ellipsis.
+fn bounded_says(says: &[String]) -> Vec<String> {
+    says.iter()
+        .map(|l| crate::mask::mask_secrets(l))
+        .filter(|l| !l.trim().is_empty())
+        .take(SAYS_LINES)
+        .map(|l| {
+            if l.encode_utf16().count() <= SAYS_LINE_UNITS {
+                return l;
+            }
+            let mut out = String::new();
+            let mut units = 0;
+            for c in l.chars() {
+                units += c.len_utf16();
+                if units > SAYS_LINE_UNITS - 1 {
+                    break;
+                }
+                out.push(c);
+            }
+            out.push('\u{2026}');
+            out
+        })
+        .collect()
+}
+
 fn undelivered_expiry(request_id: &str, ask_gen: Option<u64>) -> serde_json::Value {
     let mut expired = json!({"request_id": request_id, "reason": "cancelled", "undelivered": true});
     if let Some(g) = ask_gen {
@@ -1781,6 +1823,14 @@ impl ChatSessions {
         Ok(receipt)
     }
 
+    /// The running turn's streamed words of SESSIONS row `session`'s chat (item 221j), as a lane's window reads them beside the journal:
+    /// masked, at most `stream::STREAM_MAX` bytes. Of the newest open chat journalled under the row, since a row's chat started again
+    /// takes a new id and the older one is closed. None when no such chat runs a numbered turn with words.
+    pub(crate) fn streamed(&self, session: &str) -> Option<super::Streamed> {
+        let gate = self.journaled.lock().unwrap().iter().filter(|(_, (s, _))| s == session).max_by_key(|(id, _)| **id).map(|(_, (_, page))| page.journal_gate());
+        gate?.streamed()
+    }
+
     /// The chat's journal gate, for a test that holds it to stand for an input being sent.
     #[cfg(test)]
     pub(crate) fn journal_gate_of(&self, id: u32) -> Option<Arc<super::adopt::JournalGate>> {
@@ -1798,6 +1848,29 @@ impl ChatSessions {
                 line["answer"] = words.clone();
             }
             page.journal_gate().record_in_order(line);
+        }
+    }
+
+    /// Keep the words the page reads under a command for SESSIONS row `session`'s ask `request_id` of generation `ask_gen` (item 221i,
+    /// `core_ask_says`), so a lane's own window draws them as main's card does. They are Kit's reading, which only main's page can make
+    /// (the session's folder, its keys, the project's settings), and the core only keeps them: as `ask.says` in the chat's journal, masked
+    /// and bounded like any journalled text, once per ask and generation, and only while that ask is still open (rules 1, 3 and 4: the
+    /// claim is made here, right before the keeping). It decides nothing and is no way to answer. Returns what became of them.
+    pub fn lane_says(&self, session: &str, request_id: &str, ask_gen: u64, says: &[String]) -> SaysKept {
+        let Some(id) = self.lane_chat(session) else { return SaysKept::Gone };
+        let lines = bounded_says(says);
+        if lines.is_empty() {
+            return SaysKept::Empty;
+        }
+        let page = self.journaled.lock().unwrap().get(&id).map(|(_, page)| page.clone());
+        let Some(page) = page else { return SaysKept::Gone };
+        match self.asks.take_says(id, request_id, ask_gen) {
+            crate::session_core::agent_asks::SaysTake::Gone => SaysKept::Gone,
+            crate::session_core::agent_asks::SaysTake::Already => SaysKept::Already,
+            crate::session_core::agent_asks::SaysTake::Fresh => {
+                page.journal_gate().record_in_order(json!({"event": "ask.says", "request_id": request_id, "ask_gen": ask_gen, "says": lines}));
+                SaysKept::Kept
+            }
         }
     }
 
