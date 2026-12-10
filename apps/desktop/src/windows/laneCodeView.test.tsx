@@ -18,6 +18,7 @@ const noActions: LaneActions = {
   subscribe: () => () => {},
   type() {},
   append: () => false,
+  putBack: async () => false,
   send: async () => ({ kind: "unavailable" }),
   stop: async () => ({ kind: "unavailable" }),
   answer: async () => ({ kind: "unavailable" }),

@@ -1735,53 +1735,19 @@ mod tests {
         decider.join().unwrap();
         assert_eq!(names(), ["user.message", "message", "ask.decided"]);
     }
-
-    /// CodeRabbit on #978: a lane's send that passed the busy check, then waited for the journal gate while main's own send began a
-    /// turn, is refused `busy` and reaches neither the agent nor the journal.
+    /// Items 221d and 221e: a lane's own window's send is bound to the lane the window still shows and held once for one command id
+    /// however often it is sent; the core never sends it, and main's page takes it once and sends it through its own path. A Stop names
+    /// its turn: with no turn running, or with another turn running than the one it names, it stops nothing and says which. And an ask
+    /// the core decided, from any surface, leaves one `ask.decided` line in the journal naming that exact ask, before what the agent said
+    /// after the answer.
     #[cfg(unix)]
     #[test]
-    fn a_lane_send_that_a_turn_overtook_while_it_waited_for_the_gate_is_refused_busy() {
-        use crate::session_core::journal::READ_MAX;
-        use crate::session_core::lane_commands::LaneReceipt;
-        let base = std::env::temp_dir().join(format!("manut-lane-late-busy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let dir = base.canonicalize().unwrap();
-        let (c, j, id) = journalled_standin(&dir, "s25");
-        let gate = c.gate_of(id);
-        let held = gate.hold();
-        let (checked, passed) = std::sync::mpsc::channel();
-        let checked = Mutex::new(checked);
-        let shows = || {
-            let _ = checked.lock().unwrap().send(());
-            true
-        };
-        let receipt = std::thread::scope(|scope| {
-            let sender = scope.spawn(|| c.lane_send("s25", "w-late", "write note.txt", &shows));
-            passed.recv_timeout(Duration::from_secs(10)).expect("the send passed its first checks");
-            // main's send began a turn while the window's waited
-            c.turns.observe(id, &json!({"event": "turn.start"}));
-            drop(held);
-            sender.join().unwrap()
-        });
-        assert_eq!(receipt, LaneReceipt::refused("busy"));
-        assert!(!std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default().contains("took message"), "nothing reached the agent");
-        assert!(j.read("s25", None, READ_MAX).unwrap().entries.iter().all(|e| s(&e.event, "event") != "user.message"), "nothing journalled");
-        c.close(id);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// Item 221d: a lane's own window sends and stops through the one input path. A send is bound to the lane the window still shows,
-    /// refused while a turn runs, and sends once for one command id however often it is sent; a Stop with no turn running stops
-    /// nothing and says so; and an ask the core decided, from any surface, leaves one `ask.decided` line in the journal naming that
-    /// exact ask, before what the agent said after the answer.
-    #[cfg(unix)]
-    #[test]
-    fn a_lane_windows_send_and_stop_go_once_through_the_input_path_and_a_decision_is_journalled() {
+    fn a_lane_windows_send_is_held_for_main_its_stop_names_its_turn_and_a_decision_is_journalled() {
         use crate::agent_chat::tests::wait_for;
         use crate::session_core::agent_asks::{Answer, Receipt};
         use crate::session_core::journal::READ_MAX;
         use crate::session_core::lane_commands::LaneReceipt;
+        use crate::session_core::lane_held::{HeldOutcome, HeldState};
         use std::sync::atomic::{AtomicBool, Ordering};
         let base = std::env::temp_dir().join(format!("manut-lane-send-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -1794,8 +1760,9 @@ mod tests {
         let shows = || shown.load(Ordering::SeqCst);
         let refused = |code: &str| LaneReceipt::refused(code);
         let kinds = || j.read("s23", None, READ_MAX).unwrap().entries.into_iter().map(|e| e.event).collect::<Vec<Value>>();
+        let newest_turn = || kinds().into_iter().rfind(|e| s(e, "event") == "turn.start").and_then(|e| e["turn"].as_u64());
 
-        assert_eq!(c.lane_stop("s23", &shows), refused("not_running"), "no turn, nothing to stop");
+        assert_eq!(c.lane_stop("s23", 1, &shows), refused("not_running"), "no turn, nothing to stop");
         assert_eq!(c.lane_send("s23", "", "hello", &shows), refused("invalid"));
         assert_eq!(c.lane_send("s23", "w-0", " \n", &shows), refused("invalid"));
         assert_eq!(c.lane_send("s24", "w-0", "hello", &shows), refused("gone"), "no chat of another row");
@@ -1803,32 +1770,53 @@ mod tests {
         assert_eq!(c.lane_send("s23", "w-1", "write note.txt", &shows), refused("not_shown"));
         assert_eq!(c.lane_send("s23", "w-1", "write note.txt", &shows), refused("not_shown"), "the same id, the same receipt");
         shown.store(true, Ordering::SeqCst);
-        assert_eq!(count("took message"), 0, "nothing refused reached the agent");
+        assert!(!c.lane_any_held("s23"), "nothing refused was held");
 
-        // the window's message, sent twice under one id: one message reaches the agent and the journal
-        assert_eq!(c.lane_send("s23", "w-2", "write note.txt", &shows), LaneReceipt::Sent);
-        assert_eq!(c.lane_send("s23", "w-2", "write note.txt", &shows), LaneReceipt::Sent);
+        // the window's message, sent twice under one id: held once, and the core sends nothing of it
+        assert_eq!(c.lane_send("s23", "w-2", "write note.txt", &shows), LaneReceipt::Held);
+        assert_eq!(c.lane_send("s23", "w-2", "write note.txt", &shows), LaneReceipt::Held);
+        assert_eq!(c.lane_held("s23", &shows).unwrap().len(), 1);
+        assert_eq!(count("took message"), 0, "the core never sends a window's message itself");
+        // main's page takes it once and sends it through its own path, under its own id, and says main has it
+        let taken = c.lane_take("s23", "main-1");
+        assert_eq!(taken.len(), 1);
+        assert!(c.lane_take("s23", "main-1").is_empty(), "taken once");
+        c.input(id, Input::Send { text: taken[0].text.clone(), images: vec![], id: "local-s1".into() }).unwrap();
+        assert!(c.lane_settle("s23", "w-2", "main-1", HeldOutcome::WithMain));
+        assert!(c.lane_held("s23", &shows).unwrap().is_empty(), "main has it: nothing more to tell the window");
         assert!(wait_for(|| count("sent standin-ask-") == 1, 10));
         assert_eq!(count("took message"), 1);
-        assert_eq!(kinds().iter().filter(|e| s(e, "event") == "user.message" && s(e, "id") == "w-2").count(), 1);
 
-        // a turn runs: a new message is refused, not held, and Stop stops it once
-        assert_eq!(c.lane_send("s23", "w-3", "and another", &shows), refused("busy"));
+        // a turn runs: a message the window sends now is held too, and not sent
+        assert_eq!(c.lane_send("s23", "w-3", "and another", &shows), LaneReceipt::Held);
+        assert_eq!(c.lane_held("s23", &shows).unwrap()[0].state, HeldState::Held);
+        assert!(wait_for(|| kinds().iter().any(|e| s(e, "event") == "approval.request"), 10), "the turn and its ask are journalled");
+        let first = newest_turn().expect("the core numbers the turn on its start");
+        assert_eq!(c.lane_stop("s23", first + 1, &shows), refused("ended"), "a Stop of another turn stops nothing");
         shown.store(false, Ordering::SeqCst);
-        assert_eq!(c.lane_stop("s23", &shows), refused("not_shown"));
+        assert_eq!(c.lane_stop("s23", first, &shows), refused("not_shown"));
         shown.store(true, Ordering::SeqCst);
-        assert_eq!(c.lane_stop("s23", &shows), LaneReceipt::Stopped);
+        assert_eq!(count("stopped while waiting"), 0);
+        assert_eq!(c.lane_stop("s23", first, &shows), LaneReceipt::Stopped);
         assert!(wait_for(|| count("stopped while waiting") == 1, 10));
         assert!(wait_for(|| !c.turns.is_busy(id), 10));
-        assert_eq!(c.lane_stop("s23", &shows), refused("not_running"), "a turn already stopped is not stopped again");
-        assert_eq!(count("took message"), 1, "the busy send never reached the agent");
+        assert_eq!(c.lane_stop("s23", first, &shows), refused("not_running"), "a turn already stopped is not stopped again");
+        assert_eq!(count("took message"), 1, "the held message never reached the agent by itself");
+        // the person takes it back before main took it: it is never handed over
+        assert_eq!(c.lane_unsend("s23", "w-3", &shows).unwrap().unwrap().text.as_deref(), Some("and another"));
+        assert!(c.lane_take("s23", "main-1").is_empty());
 
-        // a second turn, and its ask decided on main's card: the journal says so once, for that ask's generation
-        assert_eq!(c.lane_send("s23", "w-4", "write note.txt", &shows), LaneReceipt::Sent);
+        // a second turn, started by main: the Stop the window pressed for the first one stops nothing of it
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-s2".into() }).unwrap();
         // CodeRabbit on #978: the stand-in's note comes before Rust has read the turn's output, so the wait is on the journal itself,
         // for the second ask, and the ask answered is the one that wait saw.
         let asks = || kinds().into_iter().filter(|e| s(e, "event") == "approval.request").collect::<Vec<Value>>();
         assert!(wait_for(|| asks().len() == 2, 10));
+        let second = newest_turn().unwrap();
+        assert!(second > first);
+        assert_eq!(c.lane_stop("s23", first, &shows), refused("ended"), "the Stop that came late for the first turn");
+        assert_eq!(count("stopped while waiting"), 1);
+        // and its ask decided on a phone: the journal says so once, for that ask's generation
         let ask = asks().pop().unwrap();
         let (rid, generation) = (s(&ask, "request_id"), ask["ask_gen"].as_u64().unwrap());
         let press = Answer { command_id: "card-1".into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen: Some(generation), by: "phone:dev-7".into() };
@@ -1838,9 +1826,15 @@ mod tests {
         let all = kinds();
         let decided: Vec<&Value> = all.iter().filter(|e| s(e, "event") == "ask.decided").collect();
         assert_eq!(decided.len(), 1, "{all:?}");
-        assert_eq!(*decided[0], json!({"event": "ask.decided", "request_id": rid, "ask_gen": generation, "option": "once"}), "no one's name and no words");
+        assert_eq!(*decided[0], json!({"event": "ask.decided", "request_id": rid, "ask_gen": generation, "option": "once"}), "no one's name, and an approval has no words");
         let at = |pred: &dyn Fn(&Value) -> bool| all.iter().rposition(pred).unwrap();
         assert!(at(&|e| s(e, "event") == "ask.decided") < at(&|e| s(e, "event") == "turn.end"), "decided before the turn the answer let go on ended");
+        let ends: Vec<u64> = all.iter().filter(|e| s(e, "event") == "turn.end").filter_map(|e| e["turn"].as_u64()).collect();
+        assert_eq!(ends, [first, second], "each turn's end names the turn it ends");
+        // a question's answer words are kept on its line, where the person's own messages are (item 221e)
+        c.journal_decided(id, "q-1", 9, "answer", Some(&json!("the blue one")));
+        let line = kinds().into_iter().rfind(|e| s(e, "request_id") == "q-1").unwrap();
+        assert_eq!(line, json!({"event": "ask.decided", "request_id": "q-1", "ask_gen": 9, "option": "answer", "answer": "the blue one"}));
         c.close(id);
         let _ = std::fs::remove_dir_all(&dir);
     }
