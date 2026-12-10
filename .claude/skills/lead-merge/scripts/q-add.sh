@@ -9,6 +9,10 @@ d=${MERGE_QUEUE_DIR:-/tmp/lead-cc}; q=$d/merge-queue.txt; lock=$d/merge-queue.lo
 # Each entry is checked before the lock is taken, so a bad one adds nothing.
 entries=()
 for e in "$@"; do
+  # The queue reads one entry a line, so a line break inside an argument would write a second entry that no check here
+  # saw: `read` below takes only the first line, and the rest kept the others (CodeRabbit on #1045). A carriage return is
+  # refused too, since it would end up inside the title the queue logs and the merge message it writes.
+  case "$e" in *$'\n'* | *$'\r'*) echo "q-add.sh: an entry holds a line break, and the queue reads one entry a line: nothing added" >&2; exit 2 ;; esac
   # Only the worktree field is rewritten; the rest is kept as given, so a title's colons, a trailing one too, stay.
   wt=${e%%:*}; rest=${e#*:}
   [ "$rest" != "$e" ] || { echo "q-add.sh: want <wt>:<pr>:<item>:<title>, got: $e" >&2; exit 2; }
