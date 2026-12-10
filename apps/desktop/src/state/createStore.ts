@@ -374,6 +374,11 @@ export interface Actions {
   moveBot(bot: string, to: number): void;
   /** Open the bot's chat and scroll to / focus one of its ask cards. */
   jumpToAsk(bot: string, id: string, options?: { readonly button?: boolean }): Promise<void>;
+  /** Needs you's Try again (item 362): reads again what the page could not read, so the asks waiting in it reach the page. The team list when it
+   *  never was read; then each online listed member whose chat was never read or whose read failed; then the profiles outside the list.
+   *  Settles when those reads have. Resolves true when the team list is read and the workspace did not change meanwhile. A read that fails
+   *  fails as it always did (`botsRead`, a chat's `openError`), and nothing is answered or sent. */
+  rereadAsks(): Promise<boolean>;
   /** Show terminal session `id` in the main column; null goes back to the selected bot's chat. */
   /** Shows session `id` (null: none). A lane that is in the second window is taken to by bringing that window forward, and main stays where it
    *  is, unless `automatic`: main's own change of view after something it did (the next session once one closes) is no person's request
@@ -2065,6 +2070,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
+    },
+    async rereadAsks() {
+      // The workspace the reads were asked in: one that changed meanwhile has its own start, and this one's answers are not its asks.
+      const at = shopMoves;
+      if (state.botsRead !== "read") await reloadBots();
+      if (shopMoves !== at || state.botsRead !== "read") return false;
+      // The start reads only the online members' chats, and a failed read marks its chat loaded, so what is read again is the chat with no
+      // read yet or an error left by one (a string, even an empty one: an error that carried no words is still a failed read).
+      const unread = (name: string) => !state.chats[name]?.loaded || typeof state.chats[name]?.openError === "string";
+      await Promise.allSettled([
+        ...selectSidebarBots(state).filter((b) => online(b) && unread(b.name)).map((b) => loadChat(b.name)),
+        ...selectUnlisted(state).filter((b) => !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
+      ]);
+      return shopMoves === at;
     },
     openSession(id, options) {
       // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane

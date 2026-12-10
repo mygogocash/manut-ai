@@ -13,4 +13,12 @@ export const needs = {
   "needs.workflow": "Workflow",
   "needs.workflowAsk": "Step {step} of {steps} asks you: {text} Open its lane to read it; Go on or End the run is on the workflow's card in Settings › Workflows.",
   "needs.terminal": "{agent} is waiting for you in its terminal. Open it to read and answer there.",
+  // Needs you's states (item 362): while it loads, when it could not load, many waiting at once, a deleted chat, and the day's count
+  "needs.loading": "Loading what's waiting.",
+  "needs.loadError": "Couldn't load what's waiting.",
+  "needs.retrying": "Trying again…",
+  "needs.waiting": "{n} waiting",
+  "needs.groupName": "{who}, {n} waiting",
+  "needs.deletedChat": "From a deleted chat",
+  "needs.answeredToday": "You answered {n} today",
 };

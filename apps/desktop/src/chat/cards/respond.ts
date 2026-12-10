@@ -22,6 +22,7 @@ import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../.
 import { askDisplay } from "../../windows/askDisplay";
 import { questionParts } from "../../windows/questionParts";
 import { personAnswered } from "../../measures/dial";
+import { answerTicket, recordAnswer } from "../../app/answers";
 import { ALLOW_LABEL } from "./answerButtons";
 
 // The card's buttons and the words of its settled line are data a lane's own window draws too, which must not reach this module (item
@@ -115,6 +116,22 @@ const bookOf = (store: Pick<Store, "actions">): Map<string, Pending> => {
 
 /** An ask's identity: the chat, the request the runtime knows it by and its generation (a reopened ask has a new one and its own reservation), written so no two triples can run together. */
 const askKey = (bot: string, requestId: string, askGen?: number): string => JSON.stringify([bot, requestId, askGen ?? null]);
+
+/** What an answer needs to be counted once it is taken (item 362, "You answered N today" on Needs you): the workspace it was given in and
+ *  which session of the app it began in, both read before the first await (CodeRabbit rules 4 and 5), so an answer that finishes after a
+ *  switch of workspace still counts for the one it was given in, and one that finishes after a sign-out counts for nothing. */
+const beginAnswer = (store: Store2): { readonly workspace: string; readonly ticket: number } => ({ workspace: store.getState().shops?.current ?? "", ticket: answerTicket() });
+
+/** Counts a person's answer that the runtime took. Only an answer a person gave counts (every surface passes `from`; Kit's dial never does).
+ *  Bookkeeping after the fact: it decides and sends nothing, and whatever it does can never change what the answer came to. */
+function countAnswer(began: { readonly workspace: string; readonly ticket: number }, key: string, from: From | undefined): void {
+  if (from === undefined) return;
+  try {
+    recordAnswer(began.workspace, key, Date.now(), began.ticket);
+  } catch {
+    /* the answer was taken; a count that could not be kept is only a missing line on a page */
+  }
+}
 
 const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choice?: ApprovalChoice; by?: string } = {}): Settlement => ({
   kind: "elsewhere",
@@ -229,10 +246,13 @@ export async function settleApprovalOutcome(
   by?: string,
   opts: SettleOptions = {},
 ): Promise<Settlement> {
+  const began = beginAnswer(store);
   const settled = await oneAtATime(store, bot, item, () => judge(store, bot, item, choice, opts), () => send(store, bot, item, choice, by, opts));
   // item 212: a person's answer (every surface passes `from`, Kit's dial never does) is counted when the ask had reached them
   // without the dial having looked (src/measures/dial.ts). Nothing is decided or sent by it.
   if (settled.kind === "accepted" && opts.from !== undefined) personAnswered(bot, item.request_id);
+  // item 362: the same answer, counted for Needs you's "You answered N today" (app/answers.ts), once for the ask
+  if (settled.kind === "accepted") countAnswer(began, askKey(bot, item.request_id, item.ask_gen), opts.from);
   return settled;
 }
 
@@ -295,7 +315,8 @@ export async function changeAndSettle(store: Store2, bot: string, item: Asked & 
     if (now.revision === undefined || now.words === undefined) return { kind: "refused", why: "not_offered", words: t("card.notTaken") };
     return now;
   };
-  return oneAtATime(store, bot, item, () => check(item), async () => {
+  const began = beginAnswer(store);
+  const settled = await oneAtATime(store, bot, item, () => check(item), async () => {
     let run: ReviseRun;
     try {
       run = await store.actions.reviseApproval(item.request_id, words.words, item.revision, bot, item.ask_gen);
@@ -320,6 +341,9 @@ export async function changeAndSettle(store: Store2, bot: string, item: Asked & 
     if (now.words !== words.words) return { kind: "refused", why: "stale_view", words: t("card.change.changed") };
     return send(store, bot, { ...item, revision: run.revision }, "once", undefined, {});
   });
+  // item 362: Save and send is the person's yes in their own words, so it is an answer for "You answered N today", counted once for the ask
+  if (settled.kind === "accepted") countAnswer(began, askKey(bot, item.request_id, item.ask_gen), opts.from);
+  return settled;
 }
 
 // ---- Ask again: a new ask for one that timed out (item 237n) ----------------------------------
@@ -463,6 +487,7 @@ export async function settleQuestionOutcome(
   const book = bookOf(store);
   // its own shape, so a question and an approval that shared a request id would never share a reservation
   const key = JSON.stringify([bot, item.request_id, "question", item.ask_gen ?? null]);
+  const began = beginAnswer(store);
   for (let waiting = book.get(key); waiting; waiting = book.get(key)) {
     const first = await waiting;
     if (first.kind === "accepted") {
@@ -486,6 +511,8 @@ export async function settleQuestionOutcome(
   }
   // the book holds Settlements; a question's acceptance carries no approval choice, and the waiters above read only its kind
   done(settled.kind === "accepted" ? { kind: "accepted", choice: "once" } : settled);
+  // item 362: counted for "You answered N today" like an approval's answer, under the question's own key (the book's)
+  if (settled.kind === "accepted") countAnswer(began, key, opts.from);
   return settled;
 }
 
