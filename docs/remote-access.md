@@ -1038,7 +1038,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     journal of the channel's own. Its own chat in front is left to the projection. Only the newest 200 rows that have
     said anything are looked at, and a chat new to the list waits for the next list read. Limits: 64 channels listing
     (the oldest let go) and 64 row changes a channel a tick (one not sent takes its number and is carried by the next
-    list read, which the phone polls every 5 seconds while it is visible and connected, so the row is restored by the next successful list read and a slow or failed read delays it). Stopping is as for the chat in front, read at the tick's start and before each
+    list read, which the phone polls every 5 seconds while it is visible and connected, so the row is restored by the next successful list read, a slow or failed read delays it, and a row that has fallen outside the newest 200 chats by then is omitted from that read and not restored: restoration needs the row to stay in the list). Stopping is as for the chat in front, read at the tick's start and before each
     send.
   - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
     when the request is taken and again after the journal read, right before the answer (`not_offered`,

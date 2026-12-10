@@ -1,7 +1,7 @@
 // Item 237t's page logic: the words box and its card, a routine's last run, and Run it again's one run per press. The card's
 // confirm, cancel and kept ask run against the Practice runtime, so what the page shows is what the runtime keeps.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
 import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
@@ -263,5 +263,15 @@ describe("Run it again", () => {
     expect(run).toMatchObject({ status: "done", reason: null });
     expect(await rt.request("jobs.get", { job: run.job! })).toMatchObject({ stage: "drafted" });
     expect(asks).toEqual([]);
+  });
+});
+
+describe("the retry messages of a refused press (CodeRabbit on #1014)", () => {
+  afterEach(() => setLang("en"));
+  it.each(["en", "ja", "ko", "zh"] as const)("do not send a person to a run history the card does not show (%s)", (lang) => {
+    setLang(lang);
+    // The card shows only the newest run, so words that name "run history" or "the routine's runs" lead nowhere.
+    const banned = /run history|routine's runs|実行履歴|실행 기록|运行记录/;
+    for (const key of ["routines.run.alreadyPressed", "routines.run.expired"] as const) expect(t(key)).not.toMatch(banned);
   });
 });

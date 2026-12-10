@@ -380,14 +380,17 @@ function Rows({ items, p }: { items: MadeItem[]; p: MadeViewProps }) {
   );
 }
 
-/** The live region's text from the latest event (`latestEvent`). The refs are written while rendering, which is safe because a second
- *  render of the same events changes nothing: the events are then equal to the last ones. */
+/** The live region's text from the latest event (`latestEvent`). The refs are read while rendering and written only after the render
+ *  commits, so a render React throws away leaves no trace: the next committed render compares against the last committed events and
+ *  the last key said, never against a discarded one (CodeRabbit on #983). */
 function useSaid(events: Record<string, string | null>): string | null {
   const prev = useRef<Record<string, string | null> | null>(null);
   const latest = useRef<string | null>(null);
   const said = latestEvent(prev.current ?? events, events, latest.current, ["list", "note", "copied"]);
-  prev.current = events;
-  latest.current = said.key;
+  useEffect(() => {
+    prev.current = events;
+    latest.current = said.key;
+  });
   return said.text;
 }
 

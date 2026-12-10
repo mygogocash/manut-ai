@@ -143,6 +143,9 @@ export const filterMade = (items: readonly MadeItem[], chip: MadeChip): MadeItem
 export function latestEvent(prev: Record<string, string | null>, now: Record<string, string | null>, latest: string | null, order: readonly string[]): { key: string | null; text: string | null } {
   let key = latest;
   for (const k of order) if (now[k] != null && now[k] !== prev[k]) key = k;
-  if (key === null || now[key] == null) key = order.find((k) => now[k] != null) ?? null;
+  // Only before anything has been said does the first line win. Once a key has been said and its line goes away (a Copy's "Copied"
+  // after 2 seconds), the region goes quiet: falling back to a failure that was already said would announce it a second time with no
+  // new failed request (CodeRabbit on #983).
+  if (key === null) key = order.find((k) => now[k] != null) ?? null;
   return { key, text: key === null ? null : (now[key] ?? null) };
 }
