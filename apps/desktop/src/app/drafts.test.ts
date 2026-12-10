@@ -1,8 +1,9 @@
 // What a draft holds once a send has taken its words (item 248, app/drafts.ts `leftOfDraft`): the box that sent them and Home's
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
 import { afterEach, describe, expect, it } from "vitest";
-import { cutDraft } from "./draftCut";
-import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
+import { cutDraft, MAX_OTHER_DRAFTS } from "./draftCut";
+import { draftShop, setDraftShop } from "./draftScope";
+import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -243,6 +244,271 @@ describe("unsent words: a file made by Attach as file, unsent when the app goes 
     setDraft("kami", "typed now");
     loadDrafts({ kami: "older" }, [], { kami: "a".repeat(30_000) });
     expect(getDraft("kami")).toBe("typed now");
+  });
+});
+
+// Item 361: a draft stays with its workspace. A member's key is the same in every workspace, so what is kept is kept under the workspace (a
+// coding chat, which belongs to none, under its own key), and every function takes the workspace last, for a box that writes after a switch.
+describe("drafts by workspace (item 361)", () => {
+  afterEach(clearDrafts);
+
+  it("keeps the same member's draft apart in each workspace, and shows the open workspace's own", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "in a");
+    setDraft("kami", "kami in a");
+    setDraftShop("shop-b");
+    expect(getDraft("buddy")).toBe("");
+    expect(allDrafts()).toEqual({});
+    setDraft("buddy", "in b");
+    expect(allDrafts()).toEqual({ buddy: "in b" });
+    setDraftShop("shop-a");
+    expect(getDraft("buddy")).toBe("in a");
+    expect(allDrafts()).toEqual({ buddy: "in a", kami: "kami in a" });
+    // emptying one workspace's draft leaves the other's
+    setDraft("buddy", "");
+    expect(getDraft("buddy", "shop-b")).toBe("in b");
+  });
+
+  it("keeps a coding chat's draft in every workspace: it belongs to none", () => {
+    setDraftShop("shop-a");
+    setDraft("agent:s1", "next step");
+    setDraft("buddy", "in a");
+    setDraftShop("shop-b");
+    expect(getDraft("agent:s1")).toBe("next step");
+    expect(allDrafts()).toEqual({ "agent:s1": "next step" });
+    expect(otherDrafts()).toEqual({ "shop-a": { drafts: { buddy: "in a" } } });
+  });
+
+  it("keeps the mark of a draft put back short, and the unsent words of its files, with the workspace", () => {
+    setDraftShop("shop-a");
+    putWordsBack("buddy", ["f".repeat(MAX_DRAFT + 1)], "typed");
+    setUnsentWords("buddy", ["file words"], "box");
+    expect(draftLeftOut("buddy")).toBe(true);
+    expect(unsentWordsOf("buddy")).toBe("file words");
+    setDraftShop("shop-b");
+    expect(draftLeftOut("buddy")).toBe(false);
+    expect(unsentWordsOf("buddy")).toBe("");
+    expect(leftOutKeys()).toEqual([]);
+    expect(allUnsentWords()).toEqual({});
+    // dropping or marking in the other workspace does not touch this one's
+    dropUnsentWords("buddy");
+    markLeftOut("buddy");
+    setDraftShop("shop-a");
+    expect(draftLeftOut("buddy")).toBe(true);
+    expect(unsentWordsOf("buddy")).toBe("file words");
+    expect(leftOutKeys()).toEqual(["buddy"]);
+    expect(allUnsentWords()).toEqual({ buddy: "file words" });
+  });
+
+  it("files a write that names its workspace there, though another is open by then", () => {
+    setDraftShop("shop-a");
+    setDraftShop("shop-b");
+    // what a box opened in shop-a writes late: its cleanup after a switch, and a send that fails after one
+    setDraft("buddy", "late words", "shop-a");
+    putWordsBack("kami", ["file words"], "typed", "shop-a");
+    setUnsentWords("friren", ["unsent file"], "box", "shop-a");
+    markLeftOut("buddy", "shop-a");
+    expect(allDrafts()).toEqual({});
+    expect(allUnsentWords()).toEqual({});
+    expect(getDraft("buddy", "shop-a")).toBe("late words");
+    expect(getDraft("kami", "shop-a")).toBe("file words\n\ntyped");
+    expect(unsentWordsOf("friren", "shop-a")).toBe("unsent file");
+    expect(draftLeftOut("buddy", "shop-a")).toBe(true);
+    dropUnsentWords("friren", "shop-a");
+    expect(unsentWordsOf("friren", "shop-a")).toBe("");
+    setDraftShop("shop-a");
+    expect(allDrafts()).toEqual({ buddy: "late words", kami: "file words\n\ntyped" });
+  });
+
+  it("tells every reader of a draft when another workspace is shown: the same key reads other words now", () => {
+    let told = 0;
+    const off = onDraftChange(() => (told += 1));
+    setDraftShop("shop-a");
+    setDraftShop("shop-b");
+    // the same workspace again, and none, change nothing
+    setDraftShop("shop-b");
+    setDraftShop(null);
+    off();
+    expect(told).toBe(2);
+  });
+
+  it("forgets the workspace with the drafts, for a test that starts again", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "in a");
+    clearDrafts();
+    expect(draftShop()).toBe("");
+    expect(allDrafts()).toEqual({});
+    expect(getDraft("buddy", "shop-a")).toBe("");
+  });
+
+  describe("what was kept before a workspace was known", () => {
+    it("goes to the first workspace learnt, once: the next workspace shown has none of it, and a coding chat's is in both", () => {
+      setDraft("buddy", "typed before the list");
+      setDraft("agent:s1", "next step");
+      putWordsBack("kami", ["f".repeat(MAX_DRAFT + 1)], "typed");
+      setUnsentWords("friren", ["file words"], "box");
+      setDraftShop("shop-a");
+      expect(getDraft("buddy")).toBe("typed before the list");
+      expect(draftLeftOut("kami")).toBe(true);
+      expect(unsentWordsOf("friren")).toBe("file words");
+      expect(Object.keys(allDrafts()).sort()).toEqual(["agent:s1", "buddy", "kami"]);
+      setDraftShop("shop-b");
+      expect(allDrafts()).toEqual({ "agent:s1": "next step" });
+      expect(draftLeftOut("kami")).toBe(false);
+      expect(allUnsentWords()).toEqual({});
+      expect(otherDrafts()["shop-a"]).toMatchObject({ drafts: { buddy: "typed before the list" }, leftOut: ["kami"], unsent: { friren: "file words" } });
+    });
+
+    it("comes from a snapshot written before drafts knew their workspace, with its marks and its files' words", () => {
+      loadDrafts({ buddy: "legacy draft" }, ["buddy"], { kami: "legacy words" });
+      setDraftShop("shop-a");
+      setDraftShop("shop-b");
+      expect(allDrafts()).toEqual({});
+      setDraftShop("shop-a");
+      expect(allDrafts()).toEqual({ buddy: "legacy draft", kami: "legacy words" });
+      expect(draftLeftOut("buddy")).toBe(true);
+    });
+
+    it("is kept beside a draft the workspace already holds for the same chat: both, nothing typed is dropped", () => {
+      loadDrafts({ buddy: "kept under none" }, [], {}, { others: { "shop-a": { drafts: { buddy: "kept for a" } } } });
+      setDraftShop("shop-a");
+      expect(getDraft("buddy")).toBe("kept for a\n\nkept under none");
+    });
+
+    it("is still filed under the first workspace by a write from a box that was opened then and names none, whichever workspace is open by then", () => {
+      setDraftShop("shop-a");
+      setDraftShop("shop-b");
+      setDraft("buddy", "from a box opened before the list", "");
+      expect(getDraft("buddy", "shop-a")).toBe("from a box opened before the list");
+      expect(getDraft("buddy")).toBe("");
+    });
+  });
+
+  describe("the other workspaces' drafts, for the restart snapshot (otherDrafts)", () => {
+    it("lists them by workspace, the newest first, and neither the open workspace's nor a coding chat's", () => {
+      setDraftShop("shop-a");
+      setDraft("buddy", "a1");
+      setDraftShop("shop-b");
+      setDraft("buddy", "b1");
+      setDraft("kami", "b2");
+      setDraftShop("shop-c");
+      setDraft("buddy", "c1");
+      setDraft("agent:s1", "coding");
+      const others = otherDrafts();
+      expect(others).toEqual({ "shop-b": { drafts: { kami: "b2", buddy: "b1" } }, "shop-a": { drafts: { buddy: "a1" } } });
+      expect(Object.keys(others)).toEqual(["shop-b", "shop-a"]);
+      expect(Object.keys(others["shop-b"].drafts)).toEqual(["kami", "buddy"]);
+      // a write moves its draft up
+      setDraft("buddy", "a2", "shop-a");
+      expect(Object.keys(otherDrafts())).toEqual(["shop-a", "shop-b"]);
+    });
+
+    it("carries the mark of a draft put back short and the unsent words of its files, and nothing for a workspace with neither", () => {
+      setDraftShop("shop-a");
+      putWordsBack("buddy", ["f".repeat(MAX_DRAFT + 1)], "typed");
+      setUnsentWords("kami", ["file words"], "box");
+      setDraftShop("shop-b");
+      const box = otherDrafts()["shop-a"];
+      expect(box.leftOut).toEqual(["buddy"]);
+      expect(box.unsent).toEqual({ kami: "file words" });
+      expect(Object.keys(box.drafts)).toEqual(["buddy"]);
+      expect(otherDrafts()).not.toHaveProperty("shop-b");
+    });
+
+    it("holds a workspace named __proto__ to a plain object's own key", () => {
+      setDraftShop("shop-a");
+      setDraft("__proto__", "a chat key that is a prototype's");
+      setDraftShop("__proto__");
+      setDraft("buddy", "in a workspace that is");
+      setDraftShop("shop-b");
+      const others = otherDrafts();
+      expect(Object.getPrototypeOf(others)).toBe(Object.prototype);
+      expect(Object.keys(others).sort()).toEqual(["__proto__", "shop-a"]);
+      expect(Object.getPrototypeOf(others["shop-a"].drafts)).toBe(Object.prototype);
+      expect(Object.keys(others["shop-a"].drafts)).toEqual(["__proto__"]);
+    });
+
+    it("keeps no more than the limit, the ones written last: the limit, and one more, which leaves out the oldest", () => {
+      setDraftShop("shop-a");
+      for (let i = 0; i <= MAX_OTHER_DRAFTS; i += 1) setDraft(`k${i}`, `draft ${i}`);
+      setDraftShop("shop-b");
+      const kept = Object.keys(otherDrafts()["shop-a"].drafts);
+      expect(kept).toHaveLength(MAX_OTHER_DRAFTS);
+      expect(kept).not.toContain("k0");
+      expect(kept[0]).toBe(`k${MAX_OTHER_DRAFTS}`);
+      // the one left out is in the app still, and exactly at the limit nothing is left out
+      expect(getDraft("k0", "shop-a")).toBe("draft 0");
+      setDraft("k1", "", "shop-a");
+      const atLimit = Object.keys(otherDrafts()["shop-a"].drafts);
+      expect(atLimit).toHaveLength(MAX_OTHER_DRAFTS);
+      expect(atLimit).toContain("k0");
+    });
+
+    it("holds the workspaces to the limit together, and the files' words as well", () => {
+      setDraftShop("shop-a");
+      for (let i = 0; i < 30; i += 1) setDraft(`a${i}`, "w");
+      for (let i = 0; i <= MAX_OTHER_DRAFTS; i += 1) setUnsentWords(`u${i}`, ["w"], "box");
+      setDraftShop("shop-b");
+      for (let i = 0; i < 30; i += 1) setDraft(`b${i}`, "w");
+      setDraftShop("shop-c");
+      const others = otherDrafts();
+      // the newest workspace's thirty, and the twenty written last of the other's
+      expect(Object.keys(others["shop-b"].drafts)).toHaveLength(30);
+      expect(Object.keys(others["shop-a"].drafts)).toHaveLength(MAX_OTHER_DRAFTS - 30);
+      expect(Object.keys(others["shop-a"].drafts)[0]).toBe("a29");
+      // the files' words are held to the limit too, the last started first
+      expect(Object.keys(others["shop-a"].unsent ?? {})).toHaveLength(MAX_OTHER_DRAFTS);
+      expect(others["shop-a"].unsent).not.toHaveProperty("u0");
+    });
+  });
+
+  describe("loadDrafts with workspaces", () => {
+    it("puts the open workspace's drafts back and each other workspace's under its own, and takes the open one until the list says", () => {
+      loadDrafts(
+        { buddy: "open one", "agent:s1": "coding" },
+        ["buddy"],
+        { kami: "file words" },
+        { shop: "shop-a", others: { "shop-b": { drafts: { buddy: "b one" }, leftOut: ["buddy"], unsent: { friren: "b file" } }, "bad\u0000id": { drafts: { buddy: "never filed" } } } },
+      );
+      expect(draftShop()).toBe("shop-a");
+      expect(allDrafts()).toEqual({ buddy: "open one", "agent:s1": "coding", kami: "file words" });
+      expect(draftLeftOut("buddy")).toBe(true);
+      expect(getDraft("buddy", "shop-b")).toBe("b one");
+      expect(draftLeftOut("buddy", "shop-b")).toBe(true);
+      expect(getDraft("friren", "shop-b")).toBe("b file");
+      // an id that names no workspace files nothing, under none least of all: the first workspace shown would take it as its own
+      expect(Object.values(allDrafts())).not.toContain("never filed");
+      expect(Object.keys(otherDrafts())).toEqual(["shop-b"]);
+      // the list says the same workspace: the words stay, and a switch to the other shows the other's
+      setDraftShop("shop-a");
+      expect(getDraft("buddy")).toBe("open one");
+      setDraftShop("shop-b");
+      expect(getDraft("buddy")).toBe("b one");
+    });
+
+    it("files the words typed before it ran under the workspace it names, and they win over the saved ones", () => {
+      setDraft("buddy", "typed first");
+      loadDrafts({ buddy: "saved" }, [], {}, { shop: "shop-a" });
+      expect(getDraft("buddy", "shop-a")).toBe("typed first");
+      expect(allDrafts()).toEqual({ buddy: "typed first" });
+    });
+
+    it("files the snapshot's words under the workspace it names even when another is open by then, and does not make that one the open one", () => {
+      setDraftShop("shop-x");
+      loadDrafts({ buddy: "saved in a", "agent:s1": "coding" }, [], {}, { shop: "shop-a", others: { "shop-b": { drafts: { buddy: "b one" } } } });
+      expect(draftShop()).toBe("shop-x");
+      expect(getDraft("buddy", "shop-a")).toBe("saved in a");
+      expect(getDraft("buddy", "shop-b")).toBe("b one");
+      // nothing of it shows in the open workspace's box, and a coding chat's words are the open one's as everyone's
+      expect(allDrafts()).toEqual({ "agent:s1": "coding" });
+    });
+
+    it("takes a snapshot's workspace that cannot name one as none: its words wait for the first workspace shown", () => {
+      loadDrafts({ buddy: "saved" }, [], {}, { shop: "bad\u0000id" });
+      expect(draftShop()).toBe("");
+      setDraftShop("shop-a");
+      expect(getDraft("buddy")).toBe("saved");
+    });
   });
 });
 

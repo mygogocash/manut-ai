@@ -9,6 +9,9 @@ const f = vi.hoisted(() => ({
   /** The rows the sessions store lists, and which of them still wait for a place. */
   list: [] as { id: string; agent?: string; cwd?: string; startedAt?: number; view?: string; status?: string }[],
   waiting: new Set<string>(),
+  /** What the draft store holds now: the open workspace's drafts, and the other workspaces' (item 361). */
+  mine: {} as Record<string, string>,
+  others: {} as Record<string, { drafts: Record<string, string>; leftOut?: string[]; unsent?: Record<string, string> }>,
 }));
 vi.mock("../state/store", () => ({
   getStore: () => ({ getState: f.getState, resumed: f.resumed, subscribe: f.storeSubscribe }),
@@ -20,13 +23,15 @@ vi.mock("../sessions/sessions", () => ({
     savedTaskLane: (id: string) => (f.waiting.has(id) ? { first: "Work on this issue.", title: "#1 Issue", place: 0 } : null), savedPlaceHeld: () => false,
   }),
 }));
-vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: f.loadDrafts, onDraftChange: () => () => {} }));
+vi.mock("./drafts", () => ({
+  allDrafts: () => f.mine, allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: f.loadDrafts, onDraftChange: () => () => {}, otherDrafts: () => f.others,
+}));
 
 let values: Map<string, string>;
 let storage: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn>; removeItem: ReturnType<typeof vi.fn> };
 beforeEach(() => {
   vi.resetModules(); vi.clearAllMocks();
-  f.resumed = Promise.resolve(); f.list = []; f.waiting = new Set();
+  f.resumed = Promise.resolve(); f.list = []; f.waiting = new Set(); f.mine = {}; f.others = {};
   values = new Map();
   storage = { getItem: vi.fn((key: string) => values.get(key) ?? null), setItem: vi.fn((key: string, value: string) => { values.set(key, value); }), removeItem: vi.fn((key: string) => { values.delete(key); }) };
   vi.stubGlobal("localStorage", storage);
@@ -52,7 +57,7 @@ it("consumes a durable update marker by restoring every saved session in manual 
   values.set(boot.MACHINE_UPDATE_HOLD, "1");
   void boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
-  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" }, undefined, undefined);
+  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" }, undefined, undefined, { shop: undefined, others: undefined });
   // nothing of this boot is saved yet, and the old snapshot still holds the waiting issue lanes' queue (item 259): the marker stays
   expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(true);
   expect(f.storeSubscribe).not.toHaveBeenCalled();
@@ -209,4 +214,57 @@ it("once the store has resumed a wait's end writes the whole snapshot", async ()
   flushResume();
   expect(resumeWrites()).toBe(before + 1);
   expect(parseResume(values.get(RESUME_KEY) ?? null)?.sessions.map((s) => s.id)).toEqual(["s1", "s9"]);
+});
+
+// Item 361: a draft stays with its workspace across a restart too. The snapshot holds the open workspace's drafts beside which workspace that
+// is, and what each of the others keeps; a boot hands both to the draft store, which takes that workspace as the open one until the list says.
+const keptByB = { "shop-b": { drafts: { kami: "typed in b" } } };
+/** The snapshot of a person with one member, `kami`, and `drafts` typed for them in workspace `shop` (none when none was known). */
+const withDrafts = (drafts: Record<string, string>, shop?: string, others?: typeof keptByB) =>
+  buildResume({ bot: "kami", bots: ["kami"], view: "chat", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts, ...(shop ? { shop } : {}), ...(others ? { others } : {}), sessions: [], messages: () => [] }, 1);
+
+it("writes the open workspace and what the others keep beside the drafts", async () => {
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  f.mine = { kami: "typed in a" };
+  f.others = keptByB;
+  void boot.bootResume();
+  await Promise.resolve();
+  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ shop: "shop-a", drafts: { kami: "typed in a" }, others: keptByB });
+});
+
+it("writes no workspace and no others while none is known, as a snapshot was before", async () => {
+  const boot = await import("./resumeBoot");
+  f.mine = { kami: "typed" };
+  void boot.bootResume();
+  await Promise.resolve();
+  const snap = JSON.parse(values.get(RESUME_KEY)!) as Record<string, unknown>;
+  expect(snap.drafts).toEqual({ kami: "typed" });
+  expect("shop" in snap).toBe(false);
+  expect("others" in snap).toBe(false);
+});
+
+it("puts the workspace that was open back with the drafts, and what the others kept", async () => {
+  values.set(RESUME_KEY, JSON.stringify(withDrafts({ kami: "typed in a" }, "shop-a", keptByB)));
+  const boot = await import("./resumeBoot");
+  void boot.bootResume();
+  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "typed in a" }, undefined, undefined, { shop: "shop-a", others: keptByB });
+});
+
+// While the team is empty (the bridge is not up, or this workspace has none) the snapshot keeps the drafts the last one had. They are kept only
+// where they are this workspace's: switching to a workspace with no team must not copy the last workspace's words into its drafts.
+it.each([
+  ["another workspace is open, so the last one's words are not taken", "shop-a", "shop-b", false],
+  ["the same workspace is open, so they are kept as before", "shop-a", "shop-a", true],
+  ["the last snapshot named none, and the first workspace shown takes what was filed under none", undefined, "shop-a", true],
+] as const)("with an empty team, %s", async (_why, was, open, kept) => {
+  values.set(RESUME_KEY, JSON.stringify(withDrafts({ kami: "typed in a" }, was)));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop(open);
+  void boot.bootResume();
+  await Promise.resolve();
+  expect(parseResume(values.get(RESUME_KEY) ?? null)?.drafts).toEqual(kept ? { kami: "typed in a" } : {});
 });

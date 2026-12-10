@@ -1,30 +1,38 @@
 import { changes } from "../lib/changes";
-import { boundWords, cutDraft, DRAFT_CAP, endOfPoints } from "./draftCut";
-// Unsent composer text per chat (a bot's name, or a SESSIONS chat's key). The composer reads its chat's draft
-// when it mounts and writes every change here; the resume snapshot (resume.ts) saves the map, so a draft
-// survives switching chats, a reload, a quit and an update restart.
+import { boundWords, cutDraft, DRAFT_CAP, endOfPoints, MAX_OTHER_DRAFTS } from "./draftCut";
+import { isShopId, isUnfiled, onAdopt, onShopMoved, resetDraftShop, restoreDraftShop, shopOf, slotOf, splitSlot } from "./draftScope";
+// Unsent composer text per chat (a bot's name, or a SESSIONS chat's key), kept under the workspace the chat belongs to (item 361): a
+// member's key is the same in every workspace, so the same key in another workspace is another draft. A coding chat (`agent:<id>`) belongs
+// to no workspace and is kept by its key alone (draftScope.ts, which also says which workspace is open and what none known means).
+// Every function here takes the workspace last, and without one means the workspace open now: a box that may write after a switch
+// names the workspace it was opened in. The composer reads its chat's draft when it mounts and writes every change here; the resume
+// snapshot (resume.ts) saves the map, so a draft survives switching chats and workspaces, a reload, a quit and an update restart.
 const MAX_LEN = DRAFT_CAP;
 /** The most a draft holds, in characters: what a second window's box allows too, so it never types what main would cut. */
 export const MAX_DRAFT = MAX_LEN;
 
+/** Every kept draft by slot (draftScope.ts `slotOf`): the workspace and the chat. A write moves its draft to the end, so the order is the
+ *  order of the last write, oldest first. */
 const drafts = new Map<string, string>();
-/** The chats whose draft was put back short of some of its words (item 324, `putWordsBack`): the box says so when the person comes
+/** The chats whose draft was put back short of some of its words (item 324, `putWordsBack`), by slot: the box says so when the person comes
  *  back, for as long as the draft is the one that was put back. The restart snapshot keeps it with the drafts (resume.ts `leftOut`), so
  *  a draft that comes back short after a restart still says so. */
 const leftOut = new Set<string>();
 const fns = changes();
 
-export function getDraft(key: string): string {
-  return drafts.get(key) ?? "";
+export function getDraft(key: string, shop?: string): string {
+  return drafts.get(slotOf(key, shop)) ?? "";
 }
 
-export function setDraft(key: string, text: string): void {
+export function setDraft(key: string, text: string, shop?: string): void {
+  const slot = slotOf(key, shop);
   const t = cutDraft(text);
-  if ((drafts.get(key) ?? "") === t) return;
+  if ((drafts.get(slot) ?? "") === t) return;
   // a draft that changed is no longer the one that was put back short
-  leftOut.delete(key);
-  if (t) drafts.set(key, t);
-  else drafts.delete(key);
+  leftOut.delete(slot);
+  // moved to the end first: the newest write is the last, and the snapshot leaves out the oldest of another workspace's drafts (`otherDrafts`)
+  drafts.delete(slot);
+  if (t) drafts.set(slot, t);
   fns.emitSnapshot();
 }
 
@@ -58,31 +66,44 @@ export function wordsBack(kept: readonly string[], typed: string): { text: strin
 }
 
 /** Puts those words back as `key`'s draft, in one write, and notes (`draftLeftOut`) that some did not fit. */
-export function putWordsBack(key: string, kept: readonly string[], typed: string): void {
+export function putWordsBack(key: string, kept: readonly string[], typed: string, shop?: string): void {
   const { text, cut } = wordsBack(kept, typed);
-  setDraft(key, text);
-  const was = leftOut.has(key);
-  if (cut && text) leftOut.add(key);
-  else leftOut.delete(key);
+  setDraft(key, text, shop);
+  const slot = slotOf(key, shop);
+  const was = leftOut.has(slot);
+  if (cut && text) leftOut.add(slot);
+  else leftOut.delete(slot);
   // the mark is in the snapshot too, and may change while the words stay as they were
-  if (was !== leftOut.has(key)) fns.emitSnapshot();
+  if (was !== leftOut.has(slot)) fns.emitSnapshot();
 }
 
 /** Marks `key`'s draft again as the one put back short, once it is that draft again: a walk through earlier prompts wrote another text
  *  over it for a while, which took the mark away (Composer `walkShort`). Nothing for an empty draft. */
-export function markLeftOut(key: string): void {
-  if (!drafts.has(key) || leftOut.has(key)) return;
-  leftOut.add(key);
+export function markLeftOut(key: string, shop?: string): void {
+  const slot = slotOf(key, shop);
+  if (!drafts.has(slot) || leftOut.has(slot)) return;
+  leftOut.add(slot);
   fns.emitSnapshot();
 }
 
 /** Whether `key`'s draft was put back short of some of its words and is still as it was put back. */
-export function draftLeftOut(key: string): boolean {
-  return leftOut.has(key);
+export function draftLeftOut(key: string, shop?: string): boolean {
+  return leftOut.has(slotOf(key, shop));
 }
 
+/** What `slots` (a map's keys) hold for the workspace `at` and for the coding chats, which belong to none, as [chat key, value]. */
+function filedFor<V>(slots: Iterable<[string, V]>, at: string): [string, V][] {
+  const out: [string, V][] = [];
+  for (const [slot, v] of slots) {
+    const s = splitSlot(slot);
+    if (s.shop === at || s.shop === "") out.push([s.key, v]);
+  }
+  return out;
+}
+
+/** The open workspace's drafts and the coding chats', by chat key, as the restart snapshot keeps them (the other workspaces' are `otherDrafts`). */
 export function allDrafts(): Record<string, string> {
-  return Object.fromEntries(drafts);
+  return Object.fromEntries(filedFor(drafts, shopOf()));
 }
 
 /** The words of the files made by Attach as file that are in a chat's box unsent (item 324), by chat key, kept beside its draft and not
@@ -96,52 +117,132 @@ export function allDrafts(): Record<string, string> {
 const unsent = new Map<string, Map<string, string>>();
 
 /** What box `owner` of chat `key` holds now in files made by Attach as file, unsent, in the order they were made; none when none. */
-export function setUnsentWords(key: string, words: readonly string[], owner = ""): void {
+export function setUnsentWords(key: string, words: readonly string[], owner = "", shop?: string): void {
+  const slot = slotOf(key, shop);
   const kept = boundWords(words.filter((w) => w.trim()).join("\n\n"));
-  const mine = unsent.get(key) ?? new Map<string, string>();
+  const mine = unsent.get(slot) ?? new Map<string, string>();
   if ((mine.get(owner) ?? "") === kept) return;
   if (kept) mine.set(owner, kept);
   else mine.delete(owner);
-  if (mine.size) unsent.set(key, mine);
-  else unsent.delete(key);
+  if (mine.size) unsent.set(slot, mine);
+  else unsent.delete(slot);
   fns.emitSnapshot();
 }
 
+/** Every box's words kept under `slot`, the earlier box's first, as one text. */
+const unsentOf = (slot: string): string => boundWords([...(unsent.get(slot)?.values() ?? [])].join("\n\n"));
+
 /** Every box's words kept for chat `key`, the earlier box's first, as one text: what a restart puts in front of the chat's draft. */
-export function unsentWordsOf(key: string): string {
-  return boundWords([...(unsent.get(key)?.values() ?? [])].join("\n\n"));
+export function unsentWordsOf(key: string, shop?: string): string {
+  return unsentOf(slotOf(key, shop));
 }
 
 /** Takes every box's words kept for chat `key` away, once they have gone somewhere else (Home's, which keeps them in Drafts). */
-export function dropUnsentWords(key: string): void {
-  if (unsent.delete(key)) fns.emitSnapshot();
+export function dropUnsentWords(key: string, shop?: string): void {
+  if (unsent.delete(slotOf(key, shop))) fns.emitSnapshot();
 }
 
-/** Every chat's unsent words, for the restart snapshot. */
+/** The open workspace's unsent words and the coding chats', by chat key, for the restart snapshot (the other workspaces' are `otherDrafts`). */
 export function allUnsentWords(): Record<string, string> {
-  return Object.fromEntries([...unsent.keys()].map((k) => [k, unsentWordsOf(k)]));
+  return Object.fromEntries(filedFor([...unsent.keys()].map((slot): [string, string] => [slot, unsentOf(slot)]), shopOf()));
 }
 
-/** The chats whose draft is still the one put back short (`draftLeftOut`), for the restart snapshot. */
+/** The open workspace's chats, and the coding chats, whose draft is still the one put back short (`draftLeftOut`), for the restart snapshot. */
 export function leftOutKeys(): string[] {
-  return [...leftOut].filter((k) => drafts.has(k));
+  const at = shopOf();
+  const keys: string[] = [];
+  for (const slot of leftOut) {
+    const s = splitSlot(slot);
+    if (drafts.has(slot) && (s.shop === at || s.shop === "")) keys.push(s.key);
+  }
+  return keys;
+}
+
+/** What one workspace keeps in its boxes, as the restart snapshot holds it (resume.ts `ResumeSnap.others`): its drafts by chat key, which
+ *  of those came back short, and the unsent words of its files. */
+export interface KeptBoxes {
+  drafts: Record<string, string>;
+  leftOut?: string[];
+  unsent?: Record<string, string>;
+}
+
+/** The words of every workspace but the open one, by workspace, for the restart snapshot: a draft typed in a workspace that is not open
+ *  when the app quits is still there when it opens (flows/account.md: a draft stays with its workspace, and a sign-out keeps them all).
+ *  At most `MAX_OTHER_DRAFTS` drafts, the ones written last first, and as many files' words, the ones started last first. Coding chats and
+ *  what is filed under none are in `allDrafts`. */
+export function otherDrafts(): Record<string, KeptBoxes> {
+  const at = shopOf();
+  // Maps, not objects: a workspace's id and a chat key come from outside, and `__proto__` as a plain object's key sets its prototype
+  const boxes = new Map<string, { drafts: Map<string, string>; leftOut: string[]; unsent: Map<string, string> }>();
+  const boxOf = (shop: string) => {
+    const box = boxes.get(shop) ?? { drafts: new Map<string, string>(), leftOut: [], unsent: new Map<string, string>() };
+    boxes.set(shop, box);
+    return box;
+  };
+  let written = 0;
+  for (const [slot, text] of [...drafts].reverse()) {
+    const s = splitSlot(slot);
+    if (s.shop === "" || s.shop === at) continue;
+    if (written >= MAX_OTHER_DRAFTS) break;
+    written += 1;
+    const box = boxOf(s.shop);
+    box.drafts.set(s.key, text);
+    if (leftOut.has(slot)) box.leftOut.push(s.key);
+  }
+  let words = 0;
+  for (const slot of [...unsent.keys()].reverse()) {
+    const s = splitSlot(slot);
+    if (s.shop === "" || s.shop === at) continue;
+    if (words >= MAX_OTHER_DRAFTS) break;
+    words += 1;
+    boxOf(s.shop).unsent.set(s.key, unsentOf(slot));
+  }
+  return Object.fromEntries(
+    [...boxes].map(([shop, b]) => [shop, { drafts: Object.fromEntries(b.drafts), ...(b.leftOut.length ? { leftOut: b.leftOut } : {}), ...(b.unsent.size ? { unsent: Object.fromEntries(b.unsent) } : {}) }]),
+  );
+}
+
+/** Puts saved drafts under `shop` (none named: the open workspace, and the coding chats, which belong to none), leaving alone those whose
+ *  slot is in `typedNow` (typed in this page load). */
+function putBack(shop: string | undefined, saved: Record<string, string>, short: readonly string[], words: Record<string, string>, typedNow: ReadonlySet<string>): void {
+  for (const [k, v] of Object.entries(saved)) {
+    const slot = slotOf(k, shop);
+    if (typedNow.has(slot) || !v) continue;
+    drafts.set(slot, cutDraft(v));
+    if (short.includes(k)) leftOut.add(slot);
+  }
+  for (const [k, w] of Object.entries(words)) {
+    const slot = slotOf(k, shop);
+    if (typedNow.has(slot) || !w.trim()) continue;
+    const { text, cut } = wordsBack([w], drafts.get(slot) ?? "");
+    if (text) drafts.set(slot, text);
+    if (cut && text) leftOut.add(slot);
+  }
 }
 
 /** Put saved drafts back (a draft already typed in this page load wins), with the mark on those that were put back short (`short`).
  *  The words of files made by Attach as file that were unsent when the app went (`words`, `setUnsentWords`) go in front of their chat's
- *  draft as leaving the chat puts them (`putWordsBack`): the file is gone with the page, and its words come back this way. */
-export function loadDrafts(saved: Record<string, string>, short: readonly string[] = [], words: Record<string, string> = {}): void {
+ *  draft as leaving the chat puts them (`putWordsBack`): the file is gone with the page, and its words come back this way.
+ *
+ *  `saved`, `short` and `words` are the open workspace's, and the coding chats' (`allDrafts`), in the snapshot written when `at.shop` was
+ *  open: that workspace is taken as the open one until the list says which it is. A snapshot written before drafts knew their workspace
+ *  names none, and those words are filed under none until the first workspace shown takes them (draftScope.ts). `at.others` are the other
+ *  workspaces' (`otherDrafts`), each put back under its own. */
+export function loadDrafts(
+  saved: Record<string, string>,
+  short: readonly string[] = [],
+  words: Record<string, string> = {},
+  at: { shop?: string; others?: Readonly<Record<string, KeptBoxes>> } = {},
+): void {
+  // the snapshot's own workspace, filed under whichever is open by now: what was typed there is that workspace's
+  const owner = at.shop && isShopId(at.shop) ? at.shop : undefined;
+  if (owner) restoreDraftShop(owner);
   const typedNow = new Set(drafts.keys());
-  for (const [k, v] of Object.entries(saved)) {
-    if (typedNow.has(k) || !v) continue;
-    drafts.set(k, cutDraft(v));
-    if (short.includes(k)) leftOut.add(k);
-  }
-  for (const [k, w] of Object.entries(words)) {
-    if (typedNow.has(k) || !w.trim()) continue;
-    const { text, cut } = wordsBack([w], drafts.get(k) ?? "");
-    if (text) drafts.set(k, text);
-    if (cut && text) leftOut.add(k);
+  putBack(owner, saved, short, words, typedNow);
+  for (const [shop, kept] of Object.entries(at.others ?? {})) {
+    // an id that cannot name a workspace would file these under none, where the first workspace shown would take them as its own
+    if (!isShopId(shop)) continue;
+    putBack(shop, kept.drafts, kept.leftOut ?? [], kept.unsent ?? {}, typedNow);
   }
 }
 
@@ -149,9 +250,35 @@ export function onDraftChange(fn: () => void): () => void {
   return fns.subscribe(fn);
 }
 
+// Every reader of a draft is told when another workspace is shown: the same key reads another draft now.
+onShopMoved(() => fns.emitSnapshot());
+
+// The first workspace shown takes what was filed under none (draftScope.ts): the words typed before the list said which workspace this is,
+// and those kept before drafts knew their workspace. A draft typed under the workspace already (one kept for it, and one typed under none
+// since) keeps both, the earlier first, as nothing typed may be dropped.
+onAdopt((shop) => {
+  for (const [slot, text] of [...drafts]) {
+    if (!isUnfiled(slot)) continue;
+    drafts.delete(slot);
+    const to = slotOf(slot, shop);
+    const own = drafts.get(to);
+    drafts.set(to, own ? cutDraft(`${own}\n\n${text}`) : text);
+    if (leftOut.delete(slot)) leftOut.add(to);
+  }
+  for (const [slot, owners] of [...unsent]) {
+    if (!isUnfiled(slot)) continue;
+    unsent.delete(slot);
+    const to = slotOf(slot, shop);
+    const mine = unsent.get(to) ?? new Map<string, string>();
+    for (const [owner, words] of owners) mine.set(owner, mine.has(owner) ? `${mine.get(owner)}\n\n${words}` : words);
+    unsent.set(to, mine);
+  }
+});
+
 /** Tests only. */
 export function clearDrafts(): void {
   drafts.clear();
   leftOut.clear();
   unsent.clear();
+  resetDraftShop();
 }

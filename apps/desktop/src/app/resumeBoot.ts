@@ -10,7 +10,8 @@
 // life, as before; the next boot restores from whichever of the two is newer (`joinResume`).
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
-import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange } from "./drafts";
+import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts } from "./drafts";
+import { draftShop } from "./draftScope";
 import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
 
@@ -136,6 +137,9 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
       drafts: heldDrafts(st, allDrafts()),
       leftOut: leftOutKeys(),
       unsent: allUnsentWords(),
+      // the drafts above are the open workspace's, and the other workspaces keep theirs apart (item 361)
+      shop: draftShop(),
+      others: otherDrafts(),
       sessions: list.map((r) => ({
         id: r.id,
         ...(r.linkId ? { linkId: r.linkId } : {}),
@@ -203,7 +207,10 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
     const { bot, panelOpen, panelTab, runsFull, runId } = previous;
-    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
+    // Those drafts are kept only where they are this workspace's: the last snapshot names it, or names none (what is filed under none goes to
+    // the first workspace shown). A team that is empty because another workspace was just opened must not take the last one's words (item 361).
+    const sameShop = !previous.shop || previous.shop === snap.shop;
+    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: sameShop ? { ...previous.drafts, ...snap.drafts } : snap.drafts };
   }
   return snap;
 }
@@ -294,7 +301,8 @@ function restoreFrom(snap: ResumeSnap | null): void {
   // whether the update marker made this boot start nothing, so that its removal is owed once this boot's own snapshot is saved
   let manual = false;
   if (previous) {
-    loadDrafts(previous.drafts, previous.leftOut, previous.unsent);
+    // the workspace that was open, and what the others keep, come back with them: the list that says which workspace is open is read later
+    loadDrafts(previous.drafts, previous.leftOut, previous.unsent, { shop: previous.shop, others: previous.others });
     // A remote restart restores each running row as paused; no agent, terminal or folder chat starts by itself.
     try { manual = localStorage.getItem(MACHINE_UPDATE_HOLD) === "1"; } catch { manual = true; }
     if (listUnknown) getSessions().restore(previous.sessions, manual, previous.at, false);
