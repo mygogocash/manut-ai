@@ -1296,7 +1296,10 @@ export class HttpHost {
     const answer = await this.shopSessions.write(shop.id, path, body);
     const follow = this.refresh().catch(() => undefined);
     if (answer.kind === "ok") return answer.json;
-    if (answer.kind === "unavailable" || answer.kind === "offline") await follow;
+    // A press refused as taken or too old may have started a run this page has not read yet, so the refusal waits for the read that
+    // follows and the card shows what the API holds, not a last run from before the press (CodeRabbit on #1020).
+    const stale = answer.kind === "refused" && (answer.code === "already_pressed" || answer.code === "press_expired");
+    if (answer.kind === "unavailable" || answer.kind === "offline" || stale) await follow;
     throw this.changeRefused(shop, answer, words);
   }
 

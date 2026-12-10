@@ -764,6 +764,21 @@ describe("a routine's last run, Run it again, and the owner's words (item 237t)"
     expect(await refusal(req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: "p-many", pressedAt: NOW })))
       .toMatchObject({ message: t("routines.run.tooMany") });
   });
+
+  it("answers a press refused as taken or too old only after the read that shows what the API now holds (CodeRabbit on #1020)", async () => {
+    const { api, req } = await opened({ routines: [routineJson()], schedules: [] });
+    for (const error of ["already_pressed", "press_expired"]) {
+      api.on("POST", "/v1/routines/run", { status: 409, json: { error } });
+      const held = api.hold("GET", "/v1/shops");
+      let settled: unknown = "pending";
+      const pending = req("routine.run", { shop: SHOP_A.id, routine: "rt-0001-brief", press: `p-${error}`, pressedAt: NOW }).then((v) => (settled = v), (e: BridgeError) => (settled = e));
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(settled, `${error} waits for the read`).toBe("pending");
+      held.release();
+      await pending;
+      expect(settled).toMatchObject({ code: error });
+    }
+  });
 });
 
 describe("a routine in the owner's words, read through the allowance (item 237t2)", () => {
