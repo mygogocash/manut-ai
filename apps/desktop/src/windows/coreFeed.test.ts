@@ -6,7 +6,7 @@ import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type LaneReceipt } from "./coreFeed";
+import { createCoreFeed, FEED_ENTRIES, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn } from "./coreFeed";
 import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
 import { LIMITS, type ViewItem } from "./protocol";
@@ -32,7 +32,7 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
     answers: [] as CoreAnswer[],
     receipt: (_c: CoreAnswer): Promise<CoreReceipt> | CoreReceipt => ({ status: "accepted" }),
     sends: [] as string[],
-    sent: (_id: string): Promise<LaneReceipt> | LaneReceipt => ({ status: "sent" }),
+    sent: (_id: string): Promise<LaneReceipt> | LaneReceipt => ({ status: "held" }),
     stopped: (): Promise<LaneReceipt> | LaneReceipt => ({ status: "stopped" }),
     /** An entry the core keeps now, sent to every live subscription. */
     keep(session: string, event: Record<string, unknown>) {
@@ -74,9 +74,15 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
         core.sends.push(commandId);
         return core.sent(commandId);
       },
-      async stop(session: string, display: number): Promise<LaneReceipt> {
-        calls.push(`core_lane_stop:${session}:${display}`);
+      async stop(session: string, display: number, turn: number): Promise<LaneReceipt> {
+        calls.push(`core_lane_stop:${session}:${display}:${turn}`);
         return core.stopped();
+      },
+      async held(): Promise<HeldView[]> {
+        return [];
+      },
+      async unsend(): Promise<HeldView | null> {
+        return null;
       },
     } satisfies CoreReader,
   };
@@ -582,7 +588,7 @@ describe("the lane's rows while main is not answering", () => {
   });
 });
 
-describe("the window's send, stop and an ask settled elsewhere, through the core (item 221d)", () => {
+describe("the window's send, stop and an ask settled elsewhere, through the core (items 221d and 221e)", () => {
   const cards = (rows: readonly ViewItem[]) => rows.filter((r): r is Extract<ViewItem, { kind: "ask" }> => r.kind === "ask");
   const waiting = (ask: Record<string, unknown>) => kept([...turn(1, "four"), { event: "user.message", id: "local-2", text: "clean up" }, { event: "turn.start" }, ask]);
   const open = async (events: Delivered[], shown: number | null = 7) => {
@@ -594,17 +600,17 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     return { core, feed };
   };
 
-  it("sends through the core with the session, the display and a command id of its own for each press", async () => {
+  it("holds a send in the core for main, with the session, the display and a command id of its own for each press", async () => {
     const { core, feed } = await open(kept(turn(1, "four")));
-    expect(await feed.send("and now this")).toBe("sent");
-    expect(await feed.send("and now this")).toBe("sent");
+    expect(await feed.send("and now this")).toBe("held");
+    expect(await feed.send("and now this")).toBe("held");
     expect(core.calls.filter((c) => c.startsWith("core_lane_send"))).toEqual(["core_lane_send:s1:7:and now this", "core_lane_send:s1:7:and now this"]);
     // two presses are two sends the person made knowingly, each under its own id; a retry of one id is the shell's to settle once
     expect(core.sends).toEqual(["press-1", "press-2"]);
   });
 
   it.each([
-    [{ status: "refused", code: "busy" } as LaneReceipt, "busy"],
+    [{ status: "refused", code: "full" } as LaneReceipt, "full"],
     [{ status: "refused", code: "not_taken" } as LaneReceipt, "not_sent"],
     [{ status: "refused", code: "gone" } as LaneReceipt, "not_sent"],
     [{ status: "refused", code: "in_progress" } as LaneReceipt, "not_sent"],
@@ -635,19 +641,36 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     expect([...core.sends, ...live.core.sends]).toEqual([]);
   });
 
+  // a turn the core numbered 5 runs: its start is stamped, and no end has come
+  const running = () => kept([...turn(1, "four").map((e) => (e.event === "turn.start" || e.event === "turn.end" ? { ...e, turn: 4 } : e)), { event: "user.message", id: "local-2", text: "go on" }, { event: "turn.start", turn: 5 }]);
+
   it.each([
     [{ status: "stopped" } as LaneReceipt, "stopped"],
     [{ status: "refused", code: "not_running" } as LaneReceipt, "nothing_to_stop"],
+    [{ status: "refused", code: "ended" } as LaneReceipt, "ended"],
     [{ status: "refused", code: "not_shown" } as LaneReceipt, "not_stopped"],
-  ])("stops through the core and says what it said: %o is %s", async (receipt, said) => {
-    const { core, feed } = await open(kept(turn(1, "four")));
+  ])("stops the turn it shows running, by its number, and says what the core said: %o is %s", async (receipt, said) => {
+    const { core, feed } = await open(running());
     core.stopped = () => receipt;
     expect(await feed.stopTurn()).toBe(said);
-    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual(["core_lane_stop:s1:7"]);
+    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual(["core_lane_stop:s1:7:5"]);
+  });
+
+  it("names the newest turn it was shown, and asks nothing when it shows none running", async () => {
+    const { core, feed } = await open(running());
+    // the turn ended, and the next began: a Stop now names the next one
+    core.keep("s1", { event: "turn.end", outcome: "done", turn: 5 });
+    expect(await feed.stopTurn()).toBe("nothing_to_stop");
+    core.keep("s1", { event: "turn.start", turn: 6 });
+    expect(await feed.stopTurn()).toBe("stopped");
+    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual(["core_lane_stop:s1:7:6"]);
+    // a chat that exited runs no turn, nor does one whose start the core never numbered
+    expect(runningTurn(kept([{ event: "turn.start", turn: 2 }, { event: "exit", code: 0, error: "" }]))).toBeNull();
+    expect(runningTurn(kept([{ event: "turn.start" }]))).toBeNull();
   });
 
   it("says a stop whose answer was lost could not be confirmed", async () => {
-    const { core, feed } = await open(kept(turn(1, "four")));
+    const { core, feed } = await open(running());
     core.stopped = () => Promise.reject(new Error("lost"));
     expect(await feed.stopTurn()).toBe("unconfirmed");
   });
@@ -671,11 +694,15 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     expect([...feed.getSnapshot().asks]).toEqual(["approval-r1"]);
   });
 
-  it("draws a question the core decided as answered, its words shown in main, and an approval decided with a choice it does not offer as words", async () => {
+  it("draws a question the core decided with the words it was answered with, and an approval decided with a choice it does not offer as words", async () => {
     const asked = await open(waiting(question("q1", 2)));
-    asked.core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer" });
-    expect(cards(asked.feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "shown in the main window" }] });
+    asked.core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer", answer: "hi" });
+    expect(cards(asked.feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "hi" }] });
     expect(asked.feed.getSnapshot().asks.size).toBe(0);
+    // a line from before item 221e keeps no words: the answer is said to be in main, never made up
+    const older = await open(waiting(question("q1", 2)));
+    older.core.keep("s1", { event: "ask.decided", request_id: "q1", ask_gen: 2, option: "answer" });
+    expect(cards(older.feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "shown in the main window" }] });
     const odd = await open(waiting(approval("r1", 4)));
     odd.core.keep("s1", { event: "ask.decided", request_id: "r1", ask_gen: 4, option: "always" });
     expect(cards(odd.feed.getSnapshot().rows)).toEqual([]);

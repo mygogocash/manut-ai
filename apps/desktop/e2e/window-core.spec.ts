@@ -35,6 +35,7 @@ async function openMain(page: Page) {
       localStorage.removeItem("manut.resume");
       localStorage.removeItem("manut.sessions.recent");
       localStorage.removeItem(diskKey);
+      localStorage.removeItem("__manutMockLaneHeld");
     }
   }, DISK_KEY);
   await page.goto("/");
@@ -83,7 +84,7 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
       let n = 0;
       const target = { kind: "lane", laneId: lane };
       const secondary = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: display };
-      const state = { sequence: 0, snapshot: null as unknown, away: false, commands: [] as string[], answers: [] as unknown[], receipt: { status: "accepted" } as unknown, handlers: [] as number[], sends: [] as unknown[], sendReceipt: { status: "sent" } as unknown, sendLost: false, stops: 0, stopReceipt: { status: "stopped" } as unknown };
+      const state = { sequence: 0, snapshot: null as unknown, away: false, commands: [] as string[], answers: [] as unknown[], receipt: { status: "accepted" } as unknown, handlers: [] as number[], sends: [] as unknown[], sendRefuse: "", sendLost: false, stops: [] as number[], stopReceipt: { status: "stopped" } as unknown };
       w.__shell = state;
       // the shell's hints come down the channel the page gave `windows_hear` (item 266), each message written with its index
       let hinted = 0;
@@ -100,6 +101,8 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
         hint();
       };
       const entries = (): any[] => (JSON.parse(localStorage.getItem(diskKey) || "{}")[lane]?.entries ?? []);
+      const heldKey = "__manutMockLaneHeld";
+      const heldAll = (): any[] => JSON.parse(localStorage.getItem(heldKey) || "[]");
       w.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "secondary" }, currentWebview: { label: "secondary", windowLabel: "secondary" } },
         transformCallback: (callback: unknown) => {
@@ -148,15 +151,40 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
               state.answers.push({ session: args.session, display: args.display, command: args.command });
               return state.receipt;
             // item 221d: a send and a stop of the lane, refused for any other lane or display as the shell refuses them; a lost answer is a
-            // call that never comes back with one
-            case "core_lane_send":
+            // call that never comes back with one. Since item 221e a send is held for main's page under its command id, once, in the store
+            // main's mock core takes it from (`CORE_HELD_KEY`), and a Stop names its turn
+            case "core_lane_send": {
               if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
               state.sends.push({ commandId: args.commandId, text: args.text });
               if (state.sendLost) throw "the connection to the app was lost";
-              return state.sendReceipt;
+              if (state.sendRefuse) return { status: "refused", code: state.sendRefuse };
+              const all = heldAll();
+              if (!all.some((r) => r.session === lane && r.command_id === args.commandId)) {
+                all.push({ session: lane, command_id: args.commandId, state: "held", text: args.text });
+                localStorage.setItem(heldKey, JSON.stringify(all));
+              }
+              return { status: "held" };
+            }
+            case "core_lane_held":
+              if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
+              return heldAll()
+                .filter((r) => r.session === lane && r.state !== "with_main" && r.state !== "cancelled")
+                .map((r) => ({ command_id: r.command_id, state: r.state, ...(r.state !== "going" && typeof r.text === "string" ? { text: r.text } : {}) }));
+            case "core_lane_unsend": {
+              if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
+              const all = heldAll();
+              const r = all.find((x) => x.session === lane && x.command_id === args.commandId);
+              if (!r) return null;
+              if (!["held", "not_sent", "unconfirmed"].includes(r.state)) return { command_id: r.command_id, state: r.state };
+              const text = r.text;
+              r.state = "cancelled";
+              delete r.text;
+              localStorage.setItem(heldKey, JSON.stringify(all));
+              return { command_id: r.command_id, state: "cancelled", text };
+            }
             case "core_lane_stop":
               if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
-              state.stops += 1;
+              state.stops.push(args.turn);
               return state.stopReceipt;
             default:
               return null;
@@ -177,7 +205,7 @@ const away = (page: Page) => page.evaluate(() => (window as any).__shellAway());
 const answers = (page: Page): Promise<Answered[]> => page.evaluate(() => (window as any).__shell.answers);
 const commands = (page: Page): Promise<string[]> => page.evaluate(() => [...new Set((window as any).__shell.commands as string[])].sort());
 /** Everything a lane's window may ask of the shell: its bridge and the core's four window commands (`CORE_WINDOW_COMMANDS`). */
-const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"]);
+const ALLOWED = new Set(["windows_bootstrap", "windows_snapshot", "windows_hear", "windows_enqueue", "windows_receipt", "windows_menu_take", "plugin:event|listen", "core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
 const card = (page: Page) => page.getByTestId("second-ask");
 
 test("main reloads with a chat running and an ask open: the window goes on from the core and answers the ask through it, once", async ({ page, context }) => {
@@ -266,12 +294,14 @@ test("the window says when part of the conversation could not be shown, never a 
 });
 
 // Item 221d: while main reloads, the window's Send and Stop go through the core and do not wait for main, its words survive a reload of
-// either page, and a card settled elsewhere reads settled once the core says so.
+// either page, and a card settled elsewhere reads settled once the core says so. Item 221e: a send is held for main's page, which sends it
+// through its own send when it is back, once; one taken back before is never sent; and a Stop names the turn the window was shown.
 const sends = (page: Page): Promise<{ commandId: string; text: string }[]> => page.evaluate(() => (window as any).__shell.sends);
-const stops = (page: Page): Promise<number> => page.evaluate(() => (window as any).__shell.stops);
+const stops = (page: Page): Promise<number[]> => page.evaluate(() => (window as any).__shell.stops);
 const shellSet = (page: Page, patch: Record<string, unknown>) => page.evaluate((p) => Object.assign((window as any).__shell, p), patch);
+const said = (entries: JournalEntry[], text: string) => entries.filter((e) => e.event.event === "user.message" && e.event.text === text);
 
-test("main reloads: the window sends and stops through the core, once for each press, and says what it could not do", async ({ page, context }) => {
+test("main away: the window's message is held once, taken back or sent by main when it is back, and Stop names its turn", async ({ page, context }) => {
   await openMain(page);
   const id = await startChat(page, "first");
   await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
@@ -280,44 +310,69 @@ test("main reloads: the window sends and stops through the core, once for each p
   await publishLane(win, "first");
   await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
 
+  // main's page is gone for now: nothing of it can take a message
   await away(win);
-  await page.reload();
-  await expect(page.getByTestId("menu-code")).toBeVisible();
-  await expect(win.getByTestId("second-waiting")).toHaveText("The main window is reloading. You can still send and stop here, and what you type is kept.");
+  await page.goto("about:blank");
+  await expect(win.getByTestId("second-waiting")).toHaveText("The main window is reloading. What you send here waits and goes from the main window once it is back. You can still stop here, and what you type is kept.");
 
-  // Send does not wait for main: pressed twice, one message goes, under one command id, and the box clears
+  // Send does not wait for main: pressed twice, one message is held, under one command id, and the box clears
   const input = win.getByTestId("second-input");
   await input.fill("check the totals");
   await win.getByTestId("second-send").dblclick();
   await expect(input).toHaveValue("");
-  const sent = await sends(win);
-  expect(sent).toEqual([{ commandId: expect.stringMatching(/^window-/), text: "check the totals" }]);
+  expect(await sends(win)).toEqual([{ commandId: expect.stringMatching(/^window-/), text: "check the totals" }]);
+  const rows = win.getByTestId("second-held-row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toHaveAttribute("data-state", "held");
+  await expect(rows.first().getByTestId("second-held-state")).toHaveText("Waiting for the main window. It is sent from there once it is back.");
 
-  // a turn runs: the core refuses, nothing is sent, and the words stay
-  await shellSet(win, { sendReceipt: { status: "refused", code: "busy" } });
-  await input.fill("and then this");
+  // a second message, taken back before main is back: its words return to the box, by keyboard, and it is never sent
+  await input.fill("not this one");
   await win.getByTestId("second-send").click();
-  await expect(win.getByTestId("second-note")).toHaveText("Not sent: the agent is still working. Wait for it to finish, or stop it, then send.");
-  await expect(input).toHaveValue("and then this");
+  await expect(rows).toHaveCount(2);
+  await input.fill("kept");
+  await rows.nth(1).getByTestId("second-held-back").focus();
+  await win.keyboard.press("Enter");
+  await expect(input).toHaveValue("kept\n\nnot this one");
+  await expect(input).toBeFocused();
+  await expect(rows).toHaveCount(1);
 
+  // the lane holds as many as it may: refused, and the words stay
+  await shellSet(win, { sendRefuse: "full" });
+  await win.getByTestId("second-send").click();
+  await expect(win.getByTestId("second-note")).toHaveText("Not sent: several messages are already waiting for the main window. Send this once they have gone.");
+  await expect(input).toHaveValue("kept\n\nnot this one");
   // the answer is lost: said so, kept as unknown, and never sent again by itself
-  await shellSet(win, { sendReceipt: { status: "sent" }, sendLost: true });
+  await shellSet(win, { sendRefuse: "", sendLost: true });
   await win.getByTestId("second-send").click();
   await expect(win.getByTestId("second-note")).toHaveText("Could not confirm it was sent. Look in the conversation before sending it again.");
-  await expect(input).toHaveValue("and then this");
-  await win.waitForTimeout(1_000);
-  expect((await sends(win)).map((s) => s.text)).toEqual(["check the totals", "and then this", "and then this"]);
-  // each press is its own command, which the person made knowingly
-  expect(new Set((await sends(win)).map((s) => s.commandId)).size).toBe(3);
+  await expect(input).toHaveValue("kept\n\nnot this one");
+  await shellSet(win, { sendLost: false });
+  expect(new Set((await sends(win)).map((s) => s.commandId)).size).toBe(4);
 
-  // Stop goes through the core too; a turn already over is said so
+  // main is back: it takes the chat up and sends the held message through its own send, once
+  await page.goto("/");
+  await expect(page.getByTestId("menu-code")).toBeVisible();
+  await expect.poll(async () => said(await journal(page, id), "check the totals").length).toBe(1);
+  expect(said(await journal(page, id), "not this one")).toEqual([]);
+  // under main's own id: it went the way every message of main's goes
+  expect(said(await journal(page, id), "check the totals")[0]!.event.id).toMatch(/^local-s/);
+  // main has it: the window lists it no more
+  await expect(rows).toHaveCount(0);
+  await page.waitForTimeout(1_000);
+  expect(said(await journal(page, id), "check the totals")).toHaveLength(1);
+
+  // a turn runs: the window's Stop names the turn the core numbered, and one that has ended is said so
+  await sendIn(page, id, "/approve clean the build");
+  await askOpen(page, id);
+  const running = (await journal(page, id)).filter((e) => e.event.event === "turn.start").at(-1)!.event.turn;
+  expect(typeof running).toBe("number");
   await win.getByTestId("second-stop").click();
-  await expect.poll(() => stops(win)).toBe(1);
+  await expect.poll(() => stops(win)).toEqual([running]);
   await expect(win.getByTestId("second-note")).toHaveText("");
-  await shellSet(win, { stopReceipt: { status: "refused", code: "not_running" } });
+  await shellSet(win, { stopReceipt: { status: "refused", code: "ended" } });
   await win.getByTestId("second-stop").click();
-  await expect(win.getByTestId("second-note")).toHaveText("Nothing is running to stop.");
-  expect(await stops(win)).toBe(2);
+  await expect(win.getByTestId("second-note")).toHaveText("That turn had already ended, so nothing was stopped.");
   for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
 });
 

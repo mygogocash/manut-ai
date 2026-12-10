@@ -73,6 +73,13 @@ export interface HeldChat {
   exited: boolean;
 }
 
+/** A message a lane's own window held for main's page while it was away (`core_lane_take`, item 221e, `session_core/lane_held.rs`). */
+export interface HeldTaken {
+  session: string;
+  command_id: string;
+  text: string;
+}
+
 /** A conversation Claude Code or Codex keeps for a folder (src-tauri/src/past_chats.rs), listed read-only so it can be
  *  continued here. `at`: last change, seconds since the epoch. `named`: the title is a name, not the first words. */
 export interface PastChat {
@@ -194,6 +201,13 @@ export interface SessionHost extends HistoryHost {
    *  then delivered to the agent. Only a chat of the app's own process keeps its asks there; a host without it (the browser
    *  specs' mock) answers through `chatInput`. */
   coreAnswer?(id: number, command: CoreAnswer): Promise<CoreReceipt>;
+  /** Take SESSIONS row `session`'s messages a lane's own window held for main while this page was away (item 221e, `core_lane_take`),
+   *  each handed to one page once; `page` names this load of the page. A host without it has no window that holds one. */
+  laneTake?(session: string, page: string): Promise<HeldTaken[]>;
+  /** Say what became of a held message this page took (item 221e): `sent` when main's send took it (sent, or waiting in its queue). */
+  laneSettle?(session: string, commandId: string, page: string, sent: boolean): Promise<void>;
+  /** Hear that a lane's own window held a message for main (item 221e, the shell's `lane-held`), with the session's id only. */
+  onLaneHeld?(fn: (session: string) => void): () => void;
   /** Reads the existing switch before trying a saved daemon lane; missing support keeps today's Resume. */
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
