@@ -262,7 +262,7 @@ jobs:
       # Paradev runs in each new workspace (.paradev/setup.sh) is here too: no rule in changed-areas.mjs names .paradev/,
       # so a change there runs every job, this one included. So is the lockfiles' floors test (item 204): it reads
       # pnpm-lock.yaml, and a change to that file runs every job.
-      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/promote-alpha.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .github/scripts/lockfile-floors.test.mjs .paradev/setup.test.mjs
+      - run: node --test .github/scripts/release-desktop.test.mjs .github/scripts/playwright-summary.test.mjs .github/scripts/e2e-timings.test.mjs .github/scripts/ci-rust-halves.test.mjs .github/scripts/ci-result.test.mjs .github/scripts/promote-alpha.test.mjs .github/scripts/lead-merge.test.mjs .github/scripts/lead-merge-item-pr.test.mjs .github/scripts/lead-merge-queue.test.mjs .github/scripts/lead-merge-train.test.mjs .github/scripts/lead-merge-skills.test.mjs .github/scripts/merge-risk.test.mjs .github/scripts/auto-merge.test.mjs .github/scripts/lockfile-floors.test.mjs .paradev/setup.test.mjs
 
   packages:
     name: Package tests
