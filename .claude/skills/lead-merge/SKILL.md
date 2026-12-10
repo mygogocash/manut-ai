@@ -97,7 +97,7 @@ Read its report for what it did NOT do or could not check, then:
    Since item 128 each language's words are a folder of area files, one per key prefix (`apps/desktop/src/i18n/README.md`),
    so two items meet only when both add to one area, at the end of its object, or both add an area (its import and
    spread in `<lang>.ts`); `keep-both.py` keeps both of either. (There is no dictionary snapshot
-   to settle: one was planned with item 128 and never landed.) A branch made before item 128 adds its keys to
+   to settle: item 128 dropped it on 26 Nov 2026, once the split was proven.) A branch made before item 128 adds its keys to
    the old one-file `en.ts`, `ja.ts`, `ko.ts` and `zh.ts`: take the lead's four (`git checkout --theirs
    apps/desktop/src/i18n/{en,ja,ko,zh}.ts`), then carry the branch's keys into their areas:
    ```bash
