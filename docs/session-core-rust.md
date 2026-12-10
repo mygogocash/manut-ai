@@ -536,7 +536,9 @@ and sending that session's commands to the core itself, and the browser specs of
 it drew from it through `core_lane_answer` (`docs/decisions/221b-window-core-rest.md`, `docs/decisions/221c-window-acts-core.md`); item
 221d sends and stops from the window through the core while main is away (`core_lane_send`, `core_lane_stop`), keeps the window's words on
 this computer until main takes them, and journals each decision of an ask (`ask.decided`) so the window reads a card settled elsewhere
-(`docs/decisions/221d-window-send-core.md`).
+(`docs/decisions/221d-window-send-core.md`). Item 221e holds a window's send for main's page to send through its own send
+(`session_core/lane_held.rs`, `core_lane_take`), numbers each turn and binds a window's Stop to the one it names (`Turns::running`), and
+keeps a question's answer words on its `ask.decided` line (`docs/decisions/221e-window-turn-stop.md`).
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 

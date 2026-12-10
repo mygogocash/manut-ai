@@ -7,8 +7,11 @@
 // It does three things, each only through the core's one path for it and bound to the session and the display the window was shown the
 // lane under: it answers an ask (`core_lane_answer`, which goes where main's `core_answer` goes), bound to the ask's generation as this fold
 // drew it, so a press on an ask the agent replaced, or one already settled elsewhere, is refused there and said here; and since item 221d it
-// sends a message and stops a turn (`core_lane_send`, `core_lane_stop`, which go where main's `chat_input` goes). A send names a command id
-// the core records before it sends, and a lost answer is said as unconfirmed and never sent again by itself. An ask the core decided, from
+// sends a message and stops a turn (`core_lane_send`, `core_lane_stop`). Since item 221e a send is held in the core for main's page, which
+// sends it through its own send (so the notes, the title and a coding session's snapshot are main's), and a Stop names the turn this fold
+// shows running, which the core stops only if it still runs. A send names a command id the core records before it holds the message, and a
+// lost answer is said as unconfirmed and never sent again by itself. An ask the core decided, from any surface, reads settled once the
+// core's `ask.decided` line comes, a question with the words it was answered with. The fold runs
 // any surface, reads settled once the core's `ask.decided` line comes. The fold runs
 // no dial, watcher, title or notification, so an entry heard twice, or a turn's end replayed in a catch-up, changes no more than what is
 // drawn (rule 3).
@@ -41,16 +44,26 @@ export type CoreReceipt =
   | { readonly status: "refused"; readonly code: string; readonly decided_by?: string; readonly option?: string }
   | { readonly status: "undelivered"; readonly why: string };
 
-/** What the core answered a window's send or stop with (`session_core/lane_commands.rs`, `LaneReceipt`). */
-export type LaneReceipt = { readonly status: "sent" } | { readonly status: "stopped" } | { readonly status: "refused"; readonly code: string };
+/** What the core answered a window's send or stop with (`session_core/lane_commands.rs`, `LaneReceipt`): since item 221e a send is `held` for
+ *  main's page, which sends it through its own send. */
+export type LaneReceipt = { readonly status: "held" } | { readonly status: "stopped" } | { readonly status: "refused"; readonly code: string };
 
-/** What became of a send through the core, as the window says it: `sent`; `busy` (a turn runs, and nothing was sent); `not_sent` (refused,
- *  nothing sent); `unconfirmed` (it went and no answer came back, so it may have been sent, and it is never sent again by itself); and
- *  `unavailable` (the window could not ask: the feed has ended, or it has no display to name). */
-export type CoreSendOutcome = "sent" | "busy" | "not_sent" | "unconfirmed" | "unavailable";
-/** What became of a Stop through the core: `stopped`; `nothing_to_stop` (no turn ran, and nothing was done); `not_stopped` (refused);
- *  `unconfirmed`; `unavailable`. */
-export type CoreStopOutcome = "stopped" | "nothing_to_stop" | "not_stopped" | "unconfirmed" | "unavailable";
+/** What became of a send through the core, as the window says it: `held` (item 221e: it waits for main's page, which sends it, and the
+ *  window lists it, `heldSends.ts`); `full` (the lane holds as many as it may, and nothing was held); `not_sent` (refused, nothing held);
+ *  `unconfirmed` (it went and no answer came back, so it may be held, and it is never sent again by itself); and `unavailable` (the window
+ *  could not ask: the feed has ended, or it has no display to name). */
+export type CoreSendOutcome = "held" | "full" | "not_sent" | "unconfirmed" | "unavailable";
+/** What became of a Stop through the core: `stopped`; `nothing_to_stop` (no turn ran, and nothing was done); `ended` (item 221e: the turn
+ *  the window was shown has ended and another runs, which is not stopped); `not_stopped` (refused); `unconfirmed`; `unavailable`. */
+export type CoreStopOutcome = "stopped" | "nothing_to_stop" | "ended" | "not_stopped" | "unconfirmed" | "unavailable";
+
+/** Where one message the window held for main is (`session_core/lane_held.rs`, `HeldView`), with its words while the window may take them
+ *  back. */
+export interface HeldView {
+  readonly command_id: string;
+  readonly state: "held" | "going" | "not_sent" | "unconfirmed" | "cancelled" | "with_main";
+  readonly text?: string;
+}
 
 /** One press as the core reads it (`agent_asks::Answer`). Who decided is the shell's to say, not the page's. */
 export interface CoreAnswer {
@@ -70,9 +83,13 @@ export interface CoreReader {
   subscribe(page: number, after: number, started: string, onEvent: (d: Delivered) => void): Promise<Subscribed>;
   read(session: string, before: number | undefined): Promise<Read>;
   answer(session: string, display: number, command: CoreAnswer): Promise<CoreReceipt>;
-  /** A message to the lane, and a Stop of its turn (item 221d), each through the one input path main's take (`core_lane_send`, `core_lane_stop`). */
+  /** A message to the lane, held for main's page (items 221d and 221e, `core_lane_send`), and a Stop of the turn the window names
+   *  (`core_lane_stop`). */
   send(session: string, display: number, commandId: string, text: string): Promise<LaneReceipt>;
-  stop(session: string, display: number): Promise<LaneReceipt>;
+  stop(session: string, display: number, turn: number): Promise<LaneReceipt>;
+  /** Where the window's held messages are, and taking one back before main took it (item 221e, `core_lane_held`, `core_lane_unsend`). */
+  held(session: string, display: number): Promise<HeldView[]>;
+  unsend(session: string, display: number, commandId: string): Promise<HeldView | null>;
 }
 
 export const shellCore: CoreReader = {
@@ -85,7 +102,9 @@ export const shellCore: CoreReader = {
   read: (session, before) => invoke<Read>("journal_read", { session, ...(before === undefined ? {} : { before }) }),
   answer: (session, display, command) => invoke<CoreReceipt>("core_lane_answer", { session, display, command }),
   send: (session, display, commandId, text) => invoke<LaneReceipt>("core_lane_send", { session, display, commandId, text }),
-  stop: (session, display) => invoke<LaneReceipt>("core_lane_stop", { session, display }),
+  stop: (session, display, turn) => invoke<LaneReceipt>("core_lane_stop", { session, display, turn }),
+  held: (session, display) => invoke<HeldView[]>("core_lane_held", { session, display }),
+  unsend: (session, display, commandId) => invoke<HeldView | null>("core_lane_unsend", { session, display, commandId }),
 };
 
 /** The shell's words when a window names a lane it does not show, or no longer shows (`NOT_SHOWN` in `lib.rs`): nothing was decided. */
@@ -126,10 +145,15 @@ export interface CoreFeed {
    *  One at a time for each ask; nothing is sent again by itself. */
   answer(itemId: string, choiceId: string, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
   /** Sends `text` to the lane through the core (item 221d), under a command id of its own for this one press, which the core records
-   *  before the send, so the call is acted on once. Nothing is sent again by itself; a press again is a new send with a new id. */
+   *  before it holds the message for main's page (item 221e), so the call is acted on once. Nothing is sent again by itself; a press again
+   *  is a new send with a new id. */
   send(text: string): Promise<CoreSendOutcome>;
-  /** Stops the lane's turn through the core (item 221d). A turn already over is not stopped again, and said so. */
+  /** Stops the turn this feed shows running, by the number the core gave it (item 221e). A turn already over is not stopped, nor is the
+   *  turn after it, and said so. */
   stopTurn(): Promise<CoreStopOutcome>;
+  /** The core's reads of the messages this window held for main, and the taking back of one, bound to the lane and the display this feed
+   *  names (item 221e, `heldSends.ts`). Null with no display to name. */
+  heldReader(): { held(): Promise<HeldView[]>; unsend(commandId: string): Promise<HeldView | null> } | null;
   /** Ends the feed: nothing it was waiting for, and nothing the core still sends on its channel, changes it after this. */
   stop(): void;
 }
@@ -157,12 +181,35 @@ export const askKey = (itemId: string, askGen: number): string => `${itemId}:${a
 /** The key of one decision the core journalled: the ask's request id and generation, which the core's line names. */
 const coreKey = (requestId: string, askGen: number): string => `${askGen}:${requestId}`;
 
-/** An ask as it reads once the core decided it with `option`: an approval settled with that choice, a question answered. The window is
- *  not given a question's words (the core's line keeps none), so its answer reads as shown in main. Null for an approval decided with a
+/** What the core's `ask.decided` line says of one decision: the option, and a question's answer words (item 221e), which are the person's
+ *  own words in their own chat, as main's card shows them. */
+interface ByCore {
+  readonly option: string;
+  readonly answer?: string;
+}
+
+/** An ask as it reads once the core decided it: an approval settled with that choice, a question answered with the words it was answered
+ *  with. A line from before item 221e keeps no words, and the answer then reads as shown in main. Null for an approval decided with a
  *  choice it does not offer, which is then words only. */
-function settledByCore(item: Ask, option: string): Ask | null {
-  if (item.kind === "clarify") return { ...item, answer: t("second.answerInMain") };
-  return item.choices.includes(option as ApprovalChoice) ? { ...item, resolved: option as ApprovalChoice } : null;
+function settledByCore(item: Ask, core: ByCore): Ask | null {
+  if (item.kind === "clarify") return { ...item, answer: core.answer ?? t("second.answerInMain") };
+  return item.choices.includes(core.option as ApprovalChoice) ? { ...item, resolved: core.option as ApprovalChoice } : null;
+}
+
+/** A question's answer as a decision line carries it: its words, or, for a structured answer, nothing the window can draw. */
+function answerWords(v: unknown): string | undefined {
+  return typeof v === "string" ? v : undefined;
+}
+
+/** The turn the window is shown running (item 221e): the number the core stamped on this run's newest `turn.start`, when no `turn.end` of it
+ *  or the chat's exit came after. Null when no turn is shown running. */
+export function runningTurn(entries: readonly Entry[]): number | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const ev = entries[i]!.event as { event?: unknown; turn?: unknown } | null;
+    if (ev?.event === "turn.start") return typeof ev.turn === "number" ? ev.turn : null;
+    if (ev?.event === "turn.end" || ev?.event === "exit") return null;
+  }
+  return null;
 }
 
 // How the window stamps the cards it draws from the core. The stamp names the generation the core gave the ask, which an answer sends back;
@@ -186,7 +233,7 @@ function askWordsRow(item: Ask): ViewItem | null {
 /** The rows the window draws from the fold's `items`, oldest first, at most `LIMITS.items`, the newest; and the asks among them it can
  *  answer. An ask with no generation from the core (an event no core stamped) is words only, since an answer could not name it. Another
  *  shop's ask is no part of a lane's view, as in main's projection. */
-export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, string> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask>; truncated: boolean } {
+export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, ByCore> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask>; truncated: boolean } {
   const rows: ViewItem[] = [];
   const asks = new Map<string, Ask>();
   for (const found of items) {
@@ -392,10 +439,13 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     const held = new Set(items.flatMap((i) => (i.kind === "approval" || i.kind === "clarify" ? [askKey(i.id, i.ask_gen ?? 0)] : [])));
     for (const key of [...decided.keys()]) if (!held.has(key)) decided.delete(key);
     // what the core decided of this run's asks (item 221d): one `ask.decided` line for each decision, kept before the answer went
-    const byCore = new Map<string, string>();
+    const byCore = new Map<string, ByCore>();
     for (const e of all.slice(asksFrom)) {
-      const ev = e.event as { event?: unknown; request_id?: unknown; ask_gen?: unknown; option?: unknown } | null;
-      if (ev?.event === "ask.decided" && typeof ev.request_id === "string" && typeof ev.ask_gen === "number" && typeof ev.option === "string") byCore.set(coreKey(ev.request_id, ev.ask_gen), ev.option);
+      const ev = e.event as { event?: unknown; request_id?: unknown; ask_gen?: unknown; option?: unknown; answer?: unknown } | null;
+      if (ev?.event !== "ask.decided" || typeof ev.request_id !== "string" || typeof ev.ask_gen !== "number" || typeof ev.option !== "string") continue;
+      // and since item 221e a question's words, which the window draws as main's card does
+      const words = answerWords(ev.answer);
+      byCore.set(coreKey(ev.request_id, ev.ask_gen), words === undefined ? { option: ev.option } : { option: ev.option, answer: words });
     }
     const built = coreRows(items, decided, byCore);
     asks = built.asks;
@@ -474,23 +524,35 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       if (stopped || display === undefined || !text.trim()) return "unavailable";
       try {
         const r = await reader.send(session, display, commandId(), text);
-        if (r.status === "sent") return "sent";
-        return r.status === "refused" && r.code === "busy" ? "busy" : "not_sent";
+        if (r.status === "held") return "held";
+        return r.status === "refused" && r.code === "full" ? "full" : "not_sent";
       } catch (e) {
-        // the shell refused before the core read it (the window no longer shows the lane): nothing was sent. Anything else went and no
-        // reply came back, so it may have been sent: said so, and never sent again by itself (rule 7)
+        // the shell refused before the core read it (the window no longer shows the lane): nothing was held. Anything else went and no
+        // reply came back, so it may be held: said so, and never sent again by itself (rule 7)
         return words(e) === NOT_SHOWN ? "not_sent" : "unconfirmed";
       }
     },
     async stopTurn() {
       if (stopped || display === undefined) return "unavailable";
+      // the turn this window is shown running, read from what it holds at the press: the core stops that turn and no other (item 221e)
+      const turn = runningTurn(entries);
+      if (turn === null) return "nothing_to_stop";
       try {
-        const r = await reader.stop(session, display);
+        const r = await reader.stop(session, display, turn);
         if (r.status === "stopped") return "stopped";
-        return r.status === "refused" && r.code === "not_running" ? "nothing_to_stop" : "not_stopped";
+        if (r.status === "refused" && r.code === "not_running") return "nothing_to_stop";
+        return r.status === "refused" && r.code === "ended" ? "ended" : "not_stopped";
       } catch (e) {
         return words(e) === NOT_SHOWN ? "not_stopped" : "unconfirmed";
       }
+    },
+    heldReader() {
+      if (display === undefined) return null;
+      const shown = display;
+      return {
+        held: () => (stopped ? Promise.reject(new Error("the feed has ended")) : reader.held(session, shown)),
+        unsend: (commandId: string) => (stopped ? Promise.resolve(null) : reader.unsend(session, shown, commandId)),
+      };
     },
     stop() {
       generation++;

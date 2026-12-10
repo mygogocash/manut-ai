@@ -14,6 +14,27 @@ import type { TurnNotice } from "./turnNotice";
 /** Where the core's process state is kept (the page's tab storage) and where its files are (the page's local storage). */
 export const CORE_PROCESS_KEY = "__manutMockCoreProcess";
 export const CORE_DISK_KEY = "__manutMockCoreJournal";
+/** Where the mock keeps what a lane's own window held for main (item 221e), as `session_core/lane_held.rs` keeps it in the shell. */
+export const CORE_HELD_KEY = "__manutMockLaneHeld";
+
+/** One held message as the mock keeps it: the fields of `lane_held.rs`'s record. */
+export interface MockHeld {
+  session: string;
+  command_id: string;
+  state: "held" | "going" | "with_main" | "not_sent" | "unconfirmed" | "cancelled";
+  page?: string;
+  text?: string;
+}
+
+/** The held messages kept under `CORE_HELD_KEY`; an unreadable copy is none. */
+export function readHeld(disk: KeyStore): MockHeld[] {
+  try {
+    const v = JSON.parse(disk.getItem(CORE_HELD_KEY) ?? "[]") as unknown;
+    return Array.isArray(v) ? (v as MockHeld[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** Entries a session's journal keeps; past it the oldest go, as the file's bound drops them, and the sequence goes on. */
 export const MOCK_JOURNAL_ENTRIES = 200;
@@ -68,6 +89,8 @@ interface ChatRec {
   notices: { n: number; notice: TurnNotice }[];
   said: string;
   pulls: ChatEvent[];
+  /** The number of its latest turn (item 221e). */
+  turn?: number;
 }
 
 interface Held {
@@ -91,6 +114,8 @@ interface Process {
   /** The newest generation an ask was stamped with (`AgentAsks::stamp`), counted across the process's chats; absent in a process kept
    *  before item 221c, and read as 0. */
   askGen?: number;
+  /** How many turns of every chat have started (item 221e, `Turns`); absent in a process kept before it, and read as 0. */
+  turns?: number;
 }
 
 type Journal = Record<string, { seq: number; entries: Entry[] }>;
@@ -285,6 +310,12 @@ export class MockCore {
       if (typeof waiting === "number") e.ask_gen = waiting;
       else e.ask_gen = this.proc.askGen = (this.proc.askGen ?? 0) + 1;
     }
+    // Each turn is numbered once for the process and stamped on its start and end, as `Turns::observe_stamp` does (item 221e): a lane's
+    // own window names the number when it presses Stop.
+    if (e.event === "turn.start") {
+      c.turn = this.proc.turns = (this.proc.turns ?? 0) + 1;
+      e.turn = c.turn;
+    } else if (e.event === "turn.end" && typeof c.turn === "number") e.turn = c.turn;
     this.append(c.session, e);
     c.seq += 1;
     const n = c.seq;
@@ -343,12 +374,42 @@ export class MockCore {
    *  naming the exact ask by its generation, before the answer goes to the agent, so a lane's own window learns the ask is over. An ask
    *  the core holds no record of (it is over already) adds nothing. The mock decides on the page's press alone: a second press of an
    *  ask still waiting, which approval-core refuses in the Rust core, is not refused here. */
-  decided(id: number, requestId: string, option: string): void {
+  decided(id: number, requestId: string, option: string, answer?: unknown): void {
     const c = this.chat(id);
     const gen = c?.asks[requestId]?.e.ask_gen;
     if (!c || typeof gen !== "number") return;
-    this.append(c.session, { event: "ask.decided", request_id: requestId, ask_gen: gen, option });
+    // a question's answer words are kept on the line (item 221e), as the person's own messages are, and masked with them
+    this.append(c.session, { event: "ask.decided", request_id: requestId, ask_gen: gen, option, ...(answer === undefined ? {} : { answer }) });
     this.save();
+  }
+
+  /** Main's page takes `session`'s messages a lane's own window held for it (item 221e, `LaneHeld::take`): each is marked going for page
+   *  `page` before it is returned, and one an older page took and never settled becomes unconfirmed. The stood-in shell of the window's
+   *  page (e2e/window-core.spec.ts) holds them under `CORE_HELD_KEY`, in the browser's local storage both pages share. */
+  laneTake(session: string, page: string): { session: string; command_id: string; text: string }[] {
+    const all = readHeld(this.disk);
+    const out: { session: string; command_id: string; text: string }[] = [];
+    for (const r of all) {
+      if (r.session !== session) continue;
+      if (r.state === "going" && r.page !== page) r.state = "unconfirmed";
+      else if (r.state === "held") {
+        r.state = "going";
+        r.page = page;
+        out.push({ session: r.session, command_id: r.command_id, text: r.text ?? "" });
+      }
+    }
+    this.disk.setItem(CORE_HELD_KEY, JSON.stringify(all));
+    return out;
+  }
+
+  /** Main's page `page` says what became of a held message it took (`LaneHeld::settle`): only that page, once. */
+  laneSettle(session: string, commandId: string, page: string, sent: boolean): void {
+    const all = readHeld(this.disk);
+    const r = all.find((x) => x.session === session && x.command_id === commandId);
+    if (!r || r.state !== "going" || r.page !== page) return;
+    r.state = sent ? "with_main" : "not_sent";
+    if (sent) delete r.text;
+    this.disk.setItem(CORE_HELD_KEY, JSON.stringify(all));
   }
 
   /** What the person sent, once the chat took it (`ChatSessions::input`): the journal alone keeps it, never the chat's record. */
