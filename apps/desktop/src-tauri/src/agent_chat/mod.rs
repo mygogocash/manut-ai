@@ -618,7 +618,6 @@ mod tests {
         (out, move |x| o.lock().unwrap().push(x))
     }
 
-    #[cfg(unix)]
     pub(super) fn wait_for(cond: impl Fn() -> bool, secs: u64) -> bool {
         let deadline = Instant::now() + Duration::from_secs(secs);
         while Instant::now() < deadline {

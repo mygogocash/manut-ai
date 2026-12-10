@@ -502,36 +502,40 @@ mod tests {
         assert!(checked(&url, "tok\nX-Other: 1", BODY).is_err());
         assert!(checked(&url, TOKEN, "{\"a\":\"\u{1}\"}").is_err());
         assert!(checked(&url, TOKEN, &"x".repeat(256 * 1024 + 1)).is_err());
-        // Refused with the plain word and no process. The stand-in program leaves a marker file when it runs, so a refusal
-        // that came after a launch would show; a missing program fails the same way before or after the check.
-        let dir = std::env::temp_dir().join(format!("manut-api-stream-spawn-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let marker = dir.join("ran");
-        let program = dir.join("fake-curl");
-        std::fs::write(&program, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
         #[cfg(unix)]
         {
+            // The stand-in is a shell script, which only a Unix launches, so the whole block is Unix's; the validation above runs
+            // everywhere. It drains its stdin first: the parent writes the config to that pipe, and a child that exited before
+            // the write would give the parent a broken pipe and fail the control for a reason that has nothing to do with it
+            // (CodeRabbit on #1036).
+            // Refused with the plain word and no process. The stand-in program leaves a marker file when it runs, so a refusal
+            // that came after a launch would show; a missing program fails the same way before or after the check.
+            let dir = std::env::temp_dir().join(format!("manut-api-stream-spawn-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let marker = dir.join("ran");
+            let program = dir.join("fake-curl");
+            std::fs::write(&program, format!("#!/bin/sh\ncat >/dev/null\ntouch '{}'\n", marker.display())).unwrap();
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let streams = Chats::new();
+            let refused = start_with(&streams, &program, LIMITS, "https://api.manut.ai/v1/schedules", TOKEN, BODY, |_| {});
+            assert_eq!(refused, Err("failed".into()));
+            assert!(!marker.exists(), "the program ran for a refused request");
+            // The control: the same stand-in, given a request that passes the check, does run, so the marker can show a launch.
+            let (done, ended) = mpsc::channel();
+            let ok_url = format!("https://api.manut.ai{STREAM_PATH}");
+            let started = start_with(&streams, &program, LIMITS, &ok_url, TOKEN, BODY, move |e| {
+                if matches!(e, Event::End(_)) {
+                    let _ = done.send(());
+                }
+            });
+            assert!(started.is_ok());
+            ended.recv_timeout(Duration::from_secs(20)).expect("an end");
+            assert!(marker.exists(), "the stand-in never ran, so the marker proves nothing");
+            let _ = std::fs::remove_dir_all(&dir);
+            // Nothing was held, so there is nothing to let go of.
+            assert!(!streams.release(1));
         }
-        let streams = Chats::new();
-        let refused = start_with(&streams, &program, LIMITS, "https://api.manut.ai/v1/schedules", TOKEN, BODY, |_| {});
-        assert_eq!(refused, Err("failed".into()));
-        assert!(!marker.exists(), "the program ran for a refused request");
-        // The control: the same stand-in, given a request that passes the check, does run, so the marker can show a launch.
-        let (done, ended) = mpsc::channel();
-        let ok_url = format!("https://api.manut.ai{STREAM_PATH}");
-        let started = start_with(&streams, &program, LIMITS, &ok_url, TOKEN, BODY, move |e| {
-            if matches!(e, Event::End(_)) {
-                let _ = done.send(());
-            }
-        });
-        assert!(started.is_ok());
-        ended.recv_timeout(Duration::from_secs(20)).expect("an end");
-        assert!(marker.exists(), "the stand-in never ran, so the marker proves nothing");
-        let _ = std::fs::remove_dir_all(&dir);
-        // Nothing was held, so there is nothing to let go of.
-        assert!(!streams.release(1));
     }
 
     #[test]

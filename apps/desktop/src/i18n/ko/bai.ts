@@ -48,6 +48,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.f.line": "{feature}: {spent}",
   "bai.f.none": "이번 달에는 아직 사용한 금액이 없습니다.",
   "bai.f.unread": "이번 달 사용 금액의 용도를 Manut AI에서 확인하지 못했습니다. 이 페이지를 다시 열어 확인하세요.",
+  "bai.h.useUnread": "이번 달 {allowance} 중 {spent} 사용. 이번 달 사용 금액의 용도를 Manut AI에서 확인하지 못했습니다. 이 페이지를 다시 열어 확인하세요.",
   "bai.f.manutChat": "Manut와의 채팅",
   "bai.f.teamWork": "팀 작업",
   "bai.f.dailySummary": "하루 요약",
