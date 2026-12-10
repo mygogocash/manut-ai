@@ -10,6 +10,7 @@
 // The team's state is `GET /v1/routines`' team, which apps/api's Pause everyone changes. Before item 239 it held the team's
 // routines and nothing else (`holds: "routines"`), so the jobs running now went on running, and the page said so. Since,
 // the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, `holds: "jobs"`).
+import { allowanceIdOf } from "@manut/approval-core";
 import { t } from "../../i18n";
 import type { ActivityEvent, ActivityKind, Job, JobNextAct, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
 import { isAsk } from "./approvals";
@@ -234,14 +235,23 @@ function actionKind(a: ShopAction, kinds: Map<string, string>): ActivityKind {
   return "msg";
 }
 
-/** Who approved it, in words: the owner (the link, the shop's own session or their account), else that it was approved. */
+/** How it was allowed, in words, from who decided it (the action's `approval.by`, approval-core's decider). A decision an allowance
+ *  settled names itself `allowance:<id>` (allowance.ts `deciderOf`), and an allowance's id must follow that prefix, so a bare prefix
+ *  names none. The owner's own is the link, the shop's own session or their account (`owner…`). Anyone else is a helper or a decider
+ *  this app cannot place, and is said as approved with no name given: never as the owner's and never as an allowance's.
+ *
+ *  There is no "Automatic" here because there is nothing to read it from. An action that goes out is approved first, and
+ *  task-object.ts records a decider where it writes `approved` (`settleSync` and `decideAction`, the only two). What needs no
+ *  approval at all, a member's draft, says so in its own words (`draftEvent`, `rt.ev.inApp`). */
 function approvedWords(a: ShopAction): string {
+  if (allowanceIdOf(a.approvedBy)) return t("rt.ev.allowance");
   return a.approvedBy.startsWith("owner") ? t("rt.ev.youApproved") : t("rt.ev.approved");
 }
 
-/** An action as an event: one waiting for the owner, or one that went out. An action declined, expired or not yet
- *  settled made nothing happen outside, and the log is what happened. A LINE reply's words are the customer's
- *  conversation, so they are private: hidden until the owner shows them. */
+/** An action as an event: one waiting for the owner, one that went out, or one that was approved and did not end as sent: refused
+ *  (`failed`) or with no outcome anyone can state (`unknown`). An action declined, expired or not yet settled made nothing happen
+ *  outside, and the log is what happened. A LINE reply's words are the customer's conversation, so they are private: hidden until
+ *  the owner shows them. */
 function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map<string, string>): ActivityEvent | null {
   const line = a.operationType === LINE;
   const who = memberOf(task);
@@ -263,6 +273,28 @@ function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map
   if (WENT_OUT.has(a.state) && at !== null) {
     const status = base.kind === "post" ? "posted" : "sent";
     return { ...base, at: sec(at), title: t(line ? "rt.ev.sentReply" : "rt.ev.did", name), approval: approvedWords(a), status, undo: line ? t("rt.ev.undoLine") : "" };
+  }
+  // Failures are lines of the log too (flows/more.md, Activity: "Failures are listed too, in red words"): it answers "did that
+  // actually send?", and "it did not", or "nobody can tell", is an answer. The time is when the action was handed to its provider,
+  // which the API keeps for every settled action (task-object.ts `settle`); the earlier times stand in only so that a failure never
+  // drops out of the log for want of one.
+  const tried = a.dispatchedAt ?? a.approvedAt ?? a.proposedAt;
+  if (tried !== null && a.state === "failed") {
+    // The connectors keep `failed` for "nothing happened" (connectors/line.ts `pushLineMessage`), so nothing of it went out.
+    return { ...base, at: sec(tried), title: t(line ? "rt.ev.failedReply" : "rt.ev.failed", name), approval: approvedWords(a), status: "failed", undo: t("rt.ev.undoFailed") };
+  }
+  if (tried !== null && a.state === "unknown") {
+    // `unknown` is a call whose answer was lost or doubtful, and the broker never sends it again by itself. It is said as not
+    // confirmed, never as failed (it may have gone out) and never as done (it may not have), with the one thing the owner can do.
+    return {
+      ...base,
+      at: sec(tried),
+      title: t(line ? "rt.ev.unsureReply" : "rt.ev.unsure", name),
+      approval: approvedWords(a),
+      status: "unconfirmed",
+      undo: line ? t("rt.ev.undoLine") : "",
+      note: t("rt.ev.checkFirst"),
+    };
   }
   return null;
 }
@@ -290,8 +322,9 @@ function draftEvent(task: ShopTask): ActivityEvent | null {
   };
 }
 
-/** The activity log (`activity.list`), newest first: every draft a member wrote, every action waiting for the owner and
- *  every action that went out, of the newest tasks and, once Show older has read them, of the older ones. */
+/** The activity log (`activity.list`), newest first: every draft a member wrote, every action waiting for the owner, every action
+ *  that went out and every one that was approved and failed or cannot be confirmed (item 360), of the newest tasks and, once Show
+ *  older has read them, of the older ones. */
 export function activityOf(s: ShopSnapshot): ActivityEvent[] {
   const waiting = waitingTasks(s);
   const kinds = new Map(s.approvals.map((a) => [a.record.request.id, typeof a.record.request.kind === "string" ? a.record.request.kind : ""] as const));

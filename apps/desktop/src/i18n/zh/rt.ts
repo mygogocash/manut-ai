@@ -189,4 +189,11 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.face.tooLarge": "That picture is too large.",
   "rt.face.memberOff": "That member is not on this team.",
   "rt.face.buddyKeeps": "Manut keeps its own name and picture.",
+  "rt.ev.allowance": "事先授权：你已允许它不用先问就发出",
+  "rt.ev.failedReply": "{who}在 LINE 上的回复没有发出",
+  "rt.ev.failed": "{who}未能完成：{action}",
+  "rt.ev.unsureReply": "无法确认{who}在 LINE 上的回复是否已发出",
+  "rt.ev.unsure": "无法确认{who}是否已完成：{action}",
+  "rt.ev.undoFailed": "无需撤销。没有任何内容发出。",
+  "rt.ev.checkFirst": "再试之前请先确认，以免重复发出。",
 };

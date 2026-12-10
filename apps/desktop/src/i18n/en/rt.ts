@@ -189,4 +189,15 @@ export const rt = {
   "rt.face.tooLarge": "That picture is too large.",
   "rt.face.memberOff": "That member is not on this team.",
   "rt.face.buddyKeeps": "Manut keeps its own name and picture.",
+  // Item 360 (flows/more.md, Activity): how a line of the log was allowed when an allowance said yes, and the lines for an action
+  // that did not go out. It says only that it was allowed, since what came of it is the line's status. "Failed" is the API's own
+  // `failed`, which its connectors keep for "nothing happened"; "not confirmed" is `unknown`, a call whose answer was lost or doubtful,
+  // which is never called failed or done.
+  "rt.ev.allowance": "Allowance: you said this may go out without asking",
+  "rt.ev.failedReply": "{who}’s reply on LINE did not go out",
+  "rt.ev.failed": "{who} could not do: {action}",
+  "rt.ev.unsureReply": "We could not confirm that {who}’s reply on LINE went out",
+  "rt.ev.unsure": "We could not confirm that {who} did: {action}",
+  "rt.ev.undoFailed": "Nothing to undo. It did not go out.",
+  "rt.ev.checkFirst": "Check it before you try again, so it does not go out twice.",
 };
