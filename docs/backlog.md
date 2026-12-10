@@ -6,30 +6,29 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 2, ready to build 2, waiting on another item 5, waiting on the owner 26, later 22, parked 4.
+In flight 1, ready to build 1, waiting on another item 6, waiting on the owner 26, later 22, parked 4.
 
-## In flight (2)
+## In flight (1)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 221f | `feat/window-core-rest` | What 221e and #1016 left (`docs/decisions/221e-window-turn-stop.md`, its "Left" row; `crpm4-window-findings.md`): the window knows when main's page is loading (the shell ... | Opus |
-| 304f | `feat/meter-by-feature` | What 304d left (`docs/decisions/304d-buddy-stream-shell.md`): the allowance's meter by feature: every call record names what made the call (Buddy's chat, its streamed ... | Opus |
+| 221g | `feat/gate-row-ids` | What 221f left (`docs/decisions/221f-window-core-rest.md`, its "Left" row) and the lead's review of #1033: the stop gate per chat, so one chat's send or Stop (a remote ... | Opus |
 
-## Ready to build (2)
+## Ready to build (1)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 221g | What 221e left in the window's feed (`apps/desktop/src/windows/coreFeed.ts`; CodeRabbit on #1030): older history paged past the one page the window reads now ... | Sonnet |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 
-## Waiting on another item (5)
+## Waiting on another item (6)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 221h | What 221e left in the window's feed (`apps/desktop/src/windows/coreFeed.ts`; CodeRabbit on #1030): older history paged past the one page the window reads now ... | 221g | Sonnet |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
