@@ -10,6 +10,7 @@ import type { ImportApp, ImportProfile } from "./term/import";
 import { readAdopted, readQuitAsk, readStatus, readStop, readSwitch, type DaemonQuit, type DaemonQuitAsk } from "./term/daemon";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
+import { withLaneTeardown } from "../code/laneScripts";
 import { savedKeys } from "../code/secrets";
 import { readView } from "../code/moved";
 import { readGitSettings } from "../code/command";
@@ -446,7 +447,6 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async laneRelease(worktree: string) {
     const { invoke } = await this.core();
-    const { withLaneTeardown } = await import("../code/laneScripts");
     return withLaneTeardown(worktree, async () => readReleased(await invoke<unknown>("lane_release", { worktree })));
   }
   async laneCleanMerged(cwd: string, held: string[]) {
@@ -523,7 +523,6 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async laneRemove(worktree: string, ask: LaneRemoveAsk) {
     const { invoke } = await this.core();
-    const { withLaneTeardown } = await import("../code/laneScripts");
     return withLaneTeardown(worktree, async () => readRemoved(await invoke<unknown>("lane_remove", { worktree, ask })));
   }
   async laneDiff(worktree: string) {

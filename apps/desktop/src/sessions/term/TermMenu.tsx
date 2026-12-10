@@ -14,11 +14,13 @@ import { isMac } from "../../app/shortcuts";
 import { useStore } from "../../state/store";
 import { getSplit, groupOf } from "../splitState";
 import { onSplitKey } from "../splitActions";
-import { getTermPanel } from "../../terminal/state";
+import { focusPane, getTermPanel, splitPane } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { getTerminalSelectionForCopy } from "./engine-copy";
+import { historyChanged } from "./history";
 import { useSecondWindowOn } from "../../windows/secondWindowSetting";
+import { openTerminalInItsWindow, terminalTargetAt } from "../../windows/openInWindow";
 
 type ItemKey = "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown" | "openWindow";
 
@@ -73,13 +75,11 @@ function splitFull(to: { session: string } | { pane: number }): boolean {
 
 /** Clear or Reset changed the screen without the program printing: the kept history follows (history.ts). */
 async function changed(term: TermMenuRequest["term"]): Promise<void> {
-  const { historyChanged } = await import("./history");
   historyChanged(term);
 }
 
-/** Opens the terminal the menu was asked for in its own window (item 163n), loading the window's code only now. */
+/** Opens the terminal the menu was asked for in its own window (item 163n). */
 async function openWindow(host: Element): Promise<void> {
-  const { openTerminalInItsWindow, terminalTargetAt } = await import("../../windows/openInWindow");
   const target = terminalTargetAt(host);
   if (target) await openTerminalInItsWindow(target);
 }
@@ -90,7 +90,6 @@ async function split(host: Element, dir: "right" | "down"): Promise<void> {
   if ("session" in to) {
     onSplitKey(to.session, { kind: "split", dir });
   } else {
-    const { focusPane, splitPane } = await import("../../terminal/state");
     focusPane(to.pane, true);
     splitPane(dir);
   }

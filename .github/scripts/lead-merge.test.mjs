@@ -5,9 +5,11 @@
 // They run against local repositories and a stand-in `gh`; nothing reaches GitHub.
 //
 // The rules of the item's pull request (one per ticket, the owner, 2 Dec 2026) are tested beside the scripts, in
-// .claude/skills/lead-merge/scripts/item-pr.test.mjs, and imported here, so everything that runs this file (the root
-// `pnpm test`, CI's Desktop tests job and gate.sh) runs them too, with no change to those lists: a change to
-// package.json or ci.yml would run every CI job.
+// .claude/skills/lead-merge/scripts/item-pr.test.mjs. That file, the merge queue's, the merge train's and the
+// orchestrator's skills' are not imported here any more: a file of its own beside this one starts each
+// (lead-merge-item-pr, -queue, -train and -skills), so `node --test` runs them in separate processes at once. Imported
+// here they ran one after another in one process, which was most of the 190 s this file took (rfc2, 10 Dec 2026). The
+// root `pnpm test` and CI's Desktop tests job list each of those files, and gate.sh's glob finds them.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -16,14 +18,6 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { pullRequest, setOpen, standInGh } from "../../.claude/skills/lead-merge/scripts/stand-in-gh.mjs";
-import "../../.claude/skills/lead-merge/scripts/item-pr.test.mjs";
-// The merge queue's CI step (item 299b), tested beside its script for the same reason.
-import "../../.claude/skills/lead-merge/scripts/merge-queue.test.mjs";
-// The orchestrator's skills (5 Dec 2026): their tests live beside their scripts and run here, with the lead's.
-import "../../.claude/skills/stacked-items/scripts/stacked-items.test.mjs";
-import "../../.claude/skills/qa-pass/scripts/qa-pass.test.mjs";
-import "../../.claude/skills/codex-review/scripts/codex-review.test.mjs";
-import "../../.claude/skills/coderabbit-standard/scripts/coderabbit-standard.test.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".claude", "skills", "lead-merge", "scripts");
 const scratch = mkdtempSync(join(tmpdir(), "lead-merge-"));

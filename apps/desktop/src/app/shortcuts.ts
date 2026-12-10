@@ -58,6 +58,7 @@ import { menuLaneIds } from "../sidebar/laneGroups";
 import { menuLanesNow } from "../sidebar/MenuLanes";
 import { isLaneChat } from "../code/laneStore";
 import { secondWindowOn } from "../windows/secondWindowSetting";
+import { openFromKey } from "../windows/openInWindow";
 import { setPaneView, togglePane } from "../code/paneState";
 import { codeView } from "../code/codeView";
 import { showsCode } from "../code/viewChoice";
@@ -267,7 +268,7 @@ export function onShortcutKey(e: KeyboardEvent): void {
     // read with `closest` alone (openInWindow.ts `terminalTargetAt`), so a target that is no element names no terminal
     const focused = (e.target as Element | null) ?? null;
     e.preventDefault();
-    void import("../windows/openInWindow").then((m) => m.openFromKey(focused, lane));
+    void openFromKey(focused, lane);
     return;
   }
   if (hit.kind === "quick-open") {

@@ -84,7 +84,11 @@ export function Welcome({ lang, connected, offline, onEvent, onLang }: Pick<Onbo
           </section>
         )}
       </div>
-      <div className="langs" role="group" aria-label={t("lang.title")}>
+      {/* The other dictionaries (459 KiB gzip) are fetched only when a person reaches for the picker: focus (keyboard, and a
+          tap or click, which focus a button) or a pointer over it. A pick that comes before they arrive still works, since
+          `switchLang` loads and then switches, and a newer pick wins. `preloadLangs` skips what is in place, so a second
+          reach fetches nothing more. */}
+      <div className="langs" role="group" aria-label={t("lang.title")} onFocus={preloadLangs} onPointerEnter={preloadLangs}>
         {LANGS.map((l) => (
           // Each language is written in its own words and marked as that language, so a screen reader says it right.
           <button key={l} type="button" className="fchip" aria-pressed={l === lang} lang={LANG_TAG[l]} onClick={() => onLang(l)} data-testid={`frun-lang-${l}`}>
@@ -230,11 +234,6 @@ export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang
     shown.current = screen;
     document.getElementById("frun-title")?.focus();
   }, [screen]);
-  // Welcome offers the four languages, so they load while it shows and the one picked there switches at once.
-  useEffect(() => {
-    if (screen === "welcome") preloadLangs();
-  }, [screen]);
-
   if (screen === "welcome") {
     return (
       <div className="frun welcome" data-testid="first-run" data-screen="welcome" lang={lang}>
