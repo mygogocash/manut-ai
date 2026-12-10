@@ -662,7 +662,7 @@ impl ChatSessions {
             return Ok(Receipt::Refused { code: "not_shown".into(), decided_by: None, option: None });
         }
         let mine = crate::session_core::agent_asks::Answer { by: crate::session_core::agent_asks::LOCAL_OWNER.into(), ..a.clone() };
-        self.answer(id, &mine)
+        self.answer_if(id, &mine, shows)
     }
 
     /// A message from a lane's own window (item 221d, `core_lane_send`) to SESSIONS row `session`'s running chat, sent while main's page
@@ -1659,6 +1659,14 @@ impl ChatSessions {
     /// Only a chat this process runs keeps its asks here: one in the terminal helper is answered through `chat_input`, under the
     /// page's own record of a kept lane's asks (`DaemonLaneAsks`), and a DSH chat asks nothing.
     pub fn answer(&self, id: u32, a: &crate::session_core::agent_asks::Answer) -> Result<crate::session_core::agent_asks::Receipt, String> {
+        self.answer_if(id, a, &|| true)
+    }
+
+    /// [`ChatSessions::answer`] for a press that holds a grant (a lane's window, [`ChatSessions::lane_answer`]): `grant` is read again
+    /// right before the answer reaches the agent, after the journal gate's wait, which can be long while another input is being sent
+    /// (rule 4). A grant that went meanwhile delivers nothing: the decision is already made (once, in the core), so the press is
+    /// `Undelivered` with `not_shown` and the ask is closed as for any decided-and-not-delivered answer, never sent again.
+    fn answer_if(&self, id: u32, a: &crate::session_core::agent_asks::Answer, grant: &dyn Fn() -> bool) -> Result<crate::session_core::agent_asks::Receipt, String> {
         use crate::session_core::agent_asks::Receipt;
         let Some(sink) = self.live.lock().unwrap().get(&id).map(|s| s.sink.clone()) else {
             // A press that was accepted and whose chat then closed is asked again by a slow surface: it hears its own receipt.
@@ -1676,6 +1684,9 @@ impl ChatSessions {
         // journal's same limits, masking and wipe, and only the window showing this lane can read them.
         let (receipt, replayed) = self.asks.answer_once(id, a, |generation| {
             self.journal_decided(id, &a.request_id, generation, &a.option, a.answer.as_ref());
+            if !grant() {
+                return Err("not_shown".to_string());
+            }
             self.deliver_input(id, input)
         });
         // Only the press that failed announces it: a retry gets the saved receipt and nothing more, since an adapter that reused
@@ -1687,6 +1698,12 @@ impl ChatSessions {
             deliver(&sink, vec![ev("prompt.expired", undelivered_expiry(&a.request_id, a.ask_gen))]);
         }
         Ok(receipt)
+    }
+
+    /// The chat's journal gate, for a test that holds it to stand for an input being sent.
+    #[cfg(test)]
+    pub(crate) fn journal_gate_of(&self, id: u32) -> Option<Arc<super::adopt::JournalGate>> {
+        self.journaled.lock().unwrap().get(&id).map(|(_, page)| page.journal_gate())
     }
 
     /// Journal that the core decided chat `id`'s ask `request_id` of generation `ask_gen` with `option` (item 221d), and a question's
