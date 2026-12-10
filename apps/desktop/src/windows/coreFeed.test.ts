@@ -9,7 +9,7 @@ import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/jour
 import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
 import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
-import { type ViewItem } from "./protocol";
+import { byteLength, LIMITS, type ViewItem } from "./protocol";
 import { PROTOCOL_VERSION, type SnapshotIdentity } from "./types";
 
 const T0 = 1_800_000_000_000;
@@ -948,6 +948,27 @@ describe("the running turn's words in the window", () => {
     // past the core's limit the newest come with the mark above them
     const cut = rowsOf(withStream(all, words("newest line\nnext\n", 0, true)));
     expect(holding(cut, "…\nnewest line\nnext")).toEqual([ID]);
+  });
+
+  // crpm9a (CodeRabbit on #1055): a row holds half what the core keeps, and the row kept its first words, so a long answer being written
+  // showed its oldest lines and never its newest. A running turn's row now keeps its newest whole lines, with the mark above them.
+  it("keeps a long running answer's newest whole lines in its row, with the mark above them, and an ended turn's first words", () => {
+    const older = "an older line of the answer\n";
+    const long = `${older.repeat(2000)}the newest line\nstill being writ`;
+    const row = (events: Record<string, unknown>[]) => rowsOf(withStream(entries(events), words(long))).find((r) => r.itemId === ID);
+    const live = row(running());
+    const text = live?.kind === "text" ? live.text : "";
+    expect(text.startsWith(`…\n${older}`)).toBe(true);
+    expect(text.endsWith(`${older}the newest line`)).toBe(true);
+    expect(byteLength(text)).toBeLessThanOrEqual(LIMITS.textBytes);
+    expect(byteLength(text)).toBeGreaterThan(LIMITS.textBytes - older.length - 4);
+    // one line longer than a row: its newest characters, after the mark, on a whole character
+    const wide = rowsOf(withStream(entries(running()), words(`${"ก".repeat(LIMITS.textBytes)}\n`))).find((r) => r.itemId === ID);
+    const wideText = wide?.kind === "text" ? wide.text : "";
+    expect([wideText.startsWith("…ก"), byteLength(wideText) <= LIMITS.textBytes, /^…ก+$/.test(wideText)]).toEqual([true, true, true]);
+    // a turn that has ended keeps its first words, as every other row does
+    const ended = rowsOf(entries([...running(), { event: "delta", text: long }, { event: "turn.end", outcome: "stopped" }])).find((r) => r.itemId === ID);
+    expect(ended?.kind === "text" && ended.text.endsWith("…")).toBe(true);
   });
 
   it("goes in after the point the core counted, so words after a tool call are not drawn before it", () => {

@@ -660,8 +660,21 @@ fn js_class(c: &[char], mut i: usize, fold: bool) -> (String, usize, bool) {
 /// Whether `line` opens a private key block (secrets.json `blockBegin`) that it does not also close (`blockEnd`), so the
 /// lines after it are its body. The terminal's stream masker masks such a body a line at a time as it streams (item 205b).
 pub fn opens_key_block(line: &str) -> bool {
+    key_block_begin(line).is_some()
+}
+
+/// Where in `line` the BEGIN marker of the private key block it opens is, when it opens one ([`opens_key_block`]). A running
+/// turn's words are never settled between a block's marker and its END marker (`agent_chat/stream.rs`, crpm9a), as the
+/// shared `whole` pattern masks everything between the two, however far apart.
+pub fn key_block_begin(line: &str) -> Option<std::ops::Range<usize>> {
     let s = secrets();
-    s.block_begin.find(line).is_some_and(|m| !s.block_end.is_match(&line[m.end()..]))
+    s.block_begin.find(line).filter(|m| !s.block_end.is_match(&line[m.end()..])).map(|m| m.range())
+}
+
+/// Where in `text` the first END marker of a private key block is (secrets.json `blockEnd`), so a running turn's words know
+/// where the block a BEGIN marker opened ends ([`key_block_begin`]).
+pub fn key_block_end(text: &str) -> Option<std::ops::Range<usize>> {
+    secrets().block_end.find(text).map(|m| m.range())
 }
 
 /// The mask a masked secret becomes (`••••`, secrets.json `mask`), so a caller can count what [`mask_secrets`] hid.
@@ -1380,6 +1393,21 @@ mod tests {
         let spans = mask_spans(t);
         assert_eq!(spliced(t, &spans), mask_secrets(t));
         assert_eq!(spans.iter().map(|s| &t[s.clone()]).collect::<Vec<_>>(), ["alpha", "beta"]);
+    }
+
+    /// Where a private key block's markers are (crpm9a), the cases the package's `keyBlockBegin` and `keyBlockEnd` run, so the
+    /// shell and the desktop's stand-in core find the same blocks in a running turn's words.
+    #[test]
+    fn a_key_blocks_markers_are_found_as_the_package_finds_them() {
+        let begin = "-----BEGIN RSA PRIVATE KEY-----";
+        assert_eq!(key_block_begin(begin), Some(0..begin.len()));
+        assert_eq!(key_block_begin(&format!("The key: {begin}\n")), Some(9..9 + begin.len()));
+        assert_eq!(key_block_begin(&format!("{begin} MIIEvQ -----END RSA PRIVATE KEY-----")), None);
+        assert_eq!(key_block_begin("-----BEGIN PUBLIC KEY-----"), None);
+        assert_eq!(key_block_begin("a private key begins with BEGIN"), None);
+        let end = "-----END PRIVATE KEY-----";
+        assert_eq!(key_block_end(&format!("MIIEvQ\n{end}\nafter\n{end}")), Some(7..7 + end.len()));
+        assert_eq!(key_block_end("MIIEvQ\n-----END PUBLIC KEY-----"), None);
     }
 
     /// The package's own cases that are not in the shared table (packages/mask-secrets/test/secrets.test.ts), so the core

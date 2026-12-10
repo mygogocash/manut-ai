@@ -9,28 +9,41 @@
 //!   being written again (`state/reducer.ts`: a `message`, which repeats the words whole; a `tool.start`, after which what came before
 //!   is commentary on the call; a `clarify.request`, whose note takes the words). [`Streamed::after`] counts those points in the turn,
 //!   so the window puts the words exactly where the core heard them, and never beside the message that already holds them.
-//! - **Masked before it is kept**, by the journal's own masker ([`crate::mask::mask_secrets`]). A key can arrive split across two
-//!   pieces, so the newest words stay unsettled ([`STREAM_HOLD`] bytes at least) and are masked whole each time they are read, and only
-//!   older lines whose masking nothing after them changes are settled as masked text. The unsettled words are the masker's state: they
-//!   never leave this module unmasked, and are wiped with the rest.
+//! - **Masked before it is kept**, by the journal's own masker ([`crate::mask::mask_secrets`]), with the body of a private key block
+//!   not ended yet masked a line at a time as it streams, as the terminal masks one ([`shown`]). A key can arrive split across two
+//!   pieces, so the newest words stay unsettled ([`STREAM_HOLD`] bytes at least, [`STREAM_HOLD_MAX`] at most) and are masked whole each
+//!   time they are read. Older whole lines are settled as masked text only at a clean line end ([`Stream::settle`]): one no masking
+//!   reads across, outside any key block, so the lines before it are masked with everything after them in reach and the words after it
+//!   need nothing before it. With no clean line end in reach the hold expires ([`Stream::expire`]): what it holds becomes one mask
+//!   line, never let out as it is, and the stretch keeps nothing more until the answer starts again (crpm9a,
+//!   `docs/decisions/crpm9a-stream-mask.md`). The unsettled words are the masker's state: they never leave this module unmasked, and
+//!   are wiped with the rest.
 //! - **Bounded** at [`STREAM_MAX`] UTF-8 bytes of masked words: past it the oldest whole lines go and [`Streamed::cut`] says so, as the
 //!   journal's own limits keep the newest.
 //! - **Dropped** at the turn's end (the journal then holds the final words, or the kept answer main's reducer makes from them), at the
 //!   chat's exit and close, and with the app's process. It is never written anywhere.
 
+use std::ops::Range;
+
 use serde::Serialize;
 use serde_json::Value;
+use zeroize::Zeroizing;
+
+use crate::mask::{key_block_begin, key_block_end, mask_mark, mask_secrets};
+use crate::term_daemon::mask_stream::block_body;
 
 /// The most masked words kept for one running turn, in UTF-8 bytes. Past it the oldest whole lines go and the read says it was cut.
 pub const STREAM_MAX: usize = 64 * 1024;
-/// The newest words left unsettled, so a key split across pieces, or a key block's lines, are masked with what follows them.
+/// The fewest newest words a settle leaves unsettled, in UTF-8 bytes: every line settled is masked with at least this much of what
+/// follows it. That is more than any masking the shared patterns do across lines needs, but a private key block's, which a settle
+/// never cuts ([`key_blocks`]).
 pub const STREAM_HOLD: usize = 8 * 1024;
-/// The unsettled words past which the oldest are settled: down to a line end at least [`STREAM_HOLD`] before the newest, or, when no
-/// line end can be settled safely (a key block still open, a match across every line end), all of them, masked whole together (the
-/// hold expires and what it holds is masked, never let out as it is).
+/// The most unsettled words, in UTF-8 bytes. One byte past it the oldest are settled, at the newest clean line end that leaves between
+/// [`STREAM_HOLD`] and this many held ([`Stream::settle`]); with none in reach (one line longer than the reach, a key block open across
+/// it) the hold expires and what it holds is masked as one mark, never let out as it is ([`Stream::expire`]).
 pub const STREAM_HOLD_MAX: usize = 32 * 1024;
-/// How many line ends a settle tries, newest first, before it settles everything.
-const SETTLE_TRIES: usize = 16;
+/// How many line ends a settle tries, newest first, before the hold expires.
+const SETTLE_TRIES: usize = 32;
 
 /// What a lane's window reads of its lane's running turn (`core_lane_stream`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -52,24 +65,94 @@ pub(crate) struct Stream {
     /// The running turn's row id; none while no turn the core numbered runs.
     turn: Option<String>,
     after: u32,
-    /// Masked words, settled.
+    /// Masked words, settled: whole lines, and the mark of an expired hold.
     settled: String,
-    /// Newer words, not masked yet: the masker's state, read only through [`mask_secrets`].
-    open: zeroize::Zeroizing<String>,
+    /// Newer words, not masked yet: the masker's state, read only through [`shown`].
+    open: Zeroizing<String>,
     cut: bool,
+    /// The hold expired ([`Stream::expire`]): the rest of this stretch of the answer is not kept, as nothing before it is left to
+    /// mask it with.
+    closed: bool,
 }
 
-/// Whether `text` ends inside a private key block: a line that opens one with no end line after it.
-fn in_key_block(text: &str) -> bool {
-    let mut open = false;
-    for line in text.lines() {
-        if crate::mask::opens_key_block(line) {
-            open = true;
-        } else if line.contains("-----END ") {
-            open = false;
-        }
+/// A private key block in a running turn's words, from a line that opens one ([`key_block_begin`]).
+struct Block {
+    /// Where its BEGIN marker is.
+    marker: Range<usize>,
+    /// Where its body ends: the rest of the marker's line and the base64, PEM header or blank lines after it ([`block_body`]),
+    /// as the terminal reads a body.
+    body: usize,
+    /// Where it ends: the end of the first END marker after it, or the end of the words while none has come. The shared `whole`
+    /// pattern masks everything from a BEGIN marker to the END marker after it, however far apart (secrets.json), so no line end
+    /// inside is settled.
+    end: usize,
+}
+
+/// The private key blocks in `text`, oldest first, read a line at a time as the terminal reads them (`term_daemon/mask_stream.rs`):
+/// a line that is not part of a body ends it, and may open the next.
+fn key_blocks(text: &str) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    // every BEGIN marker says PRIVATE KEY, so words without it have no block and skip the walk
+    if !text.contains("PRIVATE KEY") {
+        return blocks;
     }
-    open
+    let (mut at, mut in_body) = (0, false);
+    for line in text.split_inclusive('\n') {
+        let next = at + line.len();
+        if in_body && block_body(line) {
+            if let Some(block) = blocks.last_mut() {
+                block.body = next;
+            }
+        } else {
+            in_body = false;
+            if let Some(marker) = key_block_begin(line) {
+                // the marker's own line has no END marker after it, so the end is looked for from the next line on
+                let end = key_block_end(&text[next..]).map_or(text.len(), |m| next + m.end);
+                blocks.push(Block { marker: at + marker.start..at + marker.end, body: next, end });
+                in_body = true;
+            }
+        }
+        at = next;
+    }
+    blocks
+}
+
+/// `text` as a read shows it: masked by the journal's masker, after the body of each key block in it is masked a line at a time.
+/// The masker masks an ended block whole, but of a block whose END marker has not come it masks only base64 lines right after the
+/// BEGIN marker, so a PEM header, or a body after one, would show while it streams. Masking the body first changes nothing once
+/// the END marker comes: the block is still masked whole.
+fn shown(text: &str) -> String {
+    let blocks = key_blocks(text);
+    if blocks.is_empty() {
+        return mask_secrets(text);
+    }
+    let mut copy = Zeroizing::new(String::with_capacity(text.len()));
+    let mut at = 0;
+    for block in &blocks {
+        copy.push_str(&text[at..block.marker.end]);
+        for line in text[block.marker.end..block.body].split_inclusive('\n') {
+            let words = line.trim_end_matches(['\n', '\r']);
+            if !words.trim().is_empty() {
+                copy.push_str(mask_mark());
+            }
+            copy.push_str(&line[words.len()..]);
+        }
+        at = block.body;
+    }
+    copy.push_str(&text[at..]);
+    mask_secrets(&copy)
+}
+
+/// The line ends of `text` from `from` to `to` bytes, newest first, but those inside a key block ([`Block::end`]).
+fn line_ends<'a>(text: &'a str, from: usize, to: usize, blocks: &'a [Block]) -> impl Iterator<Item = usize> + 'a {
+    // a line end is one byte that is never part of another character, so the place after it is always a character's start
+    let bytes = &text.as_bytes()[..to.min(text.len())];
+    (0..bytes.len())
+        .rev()
+        .filter(move |&i| bytes[i] == b'\n')
+        .map(|i| i + 1)
+        .take_while(move |&p| p >= from)
+        .filter(move |&p| !blocks.iter().any(|b| b.marker.start < p && p < b.end))
 }
 
 impl Stream {
@@ -109,43 +192,78 @@ impl Stream {
 
     fn clear(&mut self) {
         self.settled = String::new();
-        self.open = zeroize::Zeroizing::new(String::new());
+        self.open = Zeroizing::new(String::new());
         self.cut = false;
+        self.closed = false;
     }
 
     fn push(&mut self, text: &str) {
+        if self.closed {
+            return;
+        }
         self.open.push_str(text);
         if self.open.len() > STREAM_HOLD_MAX {
             self.settle();
         }
     }
 
-    /// Settle the older unsettled words as masked text: up to the newest line end at least [`STREAM_HOLD`] before the end whose
-    /// masking alone is what masking everything gives it, outside a key block; else all of them, masked together.
+    /// Settle the older unsettled words as masked text, at the newest clean line end that leaves between [`STREAM_HOLD`] and
+    /// [`STREAM_HOLD_MAX`] bytes held: outside every key block ([`key_blocks`]), and where masking the lines before it and the words
+    /// after it apart gives exactly what masking them together does, so no masking reads across it. A line end only: a pattern
+    /// may wait any distance along one line for what it masks (a value after its name and a run of spaces, a password at the end of
+    /// a long command), so a line is settled only when it has ended. With no clean line end in reach, the hold expires.
     fn settle(&mut self) {
-        let whole = crate::mask::mask_secrets(&self.open);
-        let mut limit = self.open.len().saturating_sub(STREAM_HOLD);
-        // a line end is one byte, so the search may stop short of a character cut by the hold's edge
-        while !self.open.is_char_boundary(limit) {
-            limit -= 1;
+        let text = &*self.open;
+        let (lo, hi) = (text.len() - STREAM_HOLD_MAX, text.len() - STREAM_HOLD);
+        let blocks = key_blocks(text);
+        let whole = shown(text);
+        let mut clean = None;
+        for p in line_ends(text, lo, hi, &blocks).take(SETTLE_TRIES) {
+            let tail = shown(&text[p..]);
+            if !whole.ends_with(&tail) {
+                continue;
+            }
+            let head = shown(&text[..p]);
+            if head.len() + tail.len() == whole.len() && whole.starts_with(&head) {
+                clean = Some((p, head));
+                break;
+            }
         }
-        let ends = self.open[..limit].match_indices('\n').map(|(i, _)| i + 1).collect::<Vec<_>>();
-        let at = ends.iter().rev().take(SETTLE_TRIES).copied().find(|&p| {
-            let head = &self.open[..p];
-            !in_key_block(head) && whole.starts_with(&crate::mask::mask_secrets(head))
-        });
-        match at {
-            Some(p) => {
-                let head = crate::mask::mask_secrets(&self.open[..p]);
-                let rest = self.open[p..].to_string();
+        match clean {
+            Some((p, head)) => {
+                let rest = Zeroizing::new(self.open[p..].to_string());
                 self.settled.push_str(&head);
-                self.open = zeroize::Zeroizing::new(rest);
+                self.open = rest;
+                self.trim();
             }
-            None => {
-                self.settled.push_str(&whole);
-                self.open = zeroize::Zeroizing::new(String::new());
-            }
+            None => self.expire(&whole, hi, &blocks),
         }
+    }
+
+    /// The hold expired with no clean line end in reach: what it holds is masked as one mark on its own line, never let out as it is,
+    /// and the rest of this stretch of the answer is not kept (until a `message`, `tool.start` or `clarify.request` starts it again,
+    /// or the turn ends), as nothing it held is left to mask what follows with. Of what it held, only the whole lines before the
+    /// newest line end at least [`STREAM_HOLD`] before its end that masking them alone shows as masking everything does are kept.
+    fn expire(&mut self, whole: &str, hi: usize, blocks: &[Block]) {
+        let text = &*self.open;
+        let head = line_ends(text, 0, hi, blocks)
+            .take(SETTLE_TRIES)
+            .map(|p| shown(&text[..p]))
+            .find(|head| whole.starts_with(head.as_str()))
+            .unwrap_or_default();
+        self.settled.push_str(&head);
+        if !self.settled.is_empty() && !self.settled.ends_with('\n') {
+            self.settled.push('\n');
+        }
+        self.settled.push_str(mask_mark());
+        self.settled.push('\n');
+        self.open = Zeroizing::new(String::new());
+        self.closed = true;
+        self.trim();
+    }
+
+    /// Keep the newest [`STREAM_MAX`] bytes of the settled words, whole lines, and remember that older ones went.
+    fn trim(&mut self) {
         let (kept, cut) = newest(&self.settled, STREAM_MAX);
         if cut {
             self.settled = kept.to_string();
@@ -170,7 +288,7 @@ pub(crate) struct Taken {
     turn_id: String,
     after: u32,
     settled: String,
-    open: zeroize::Zeroizing<String>,
+    open: Zeroizing<String>,
     cut: bool,
 }
 
@@ -179,7 +297,7 @@ impl Taken {
     /// for the same state, however often it is read.
     pub(crate) fn read(self) -> Option<Streamed> {
         let mut text = self.settled;
-        text.push_str(&crate::mask::mask_secrets(&self.open));
+        text.push_str(&shown(&self.open));
         if text.is_empty() {
             return None;
         }
@@ -339,6 +457,215 @@ mod tests {
         assert!(!read.contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj"), "the block's body is masked");
     }
 
+    /// A provider-prefixed key, built here so no scanner reads the source as holding one.
+    const KEY: &str = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl";
+
+    /// Words of exactly `n` bytes that no pattern finds anything in, with blanks and no line end.
+    fn words(n: usize) -> String {
+        let mut w = "word ".repeat(n / 5);
+        w.push_str(&" ".repeat(n % 5));
+        w
+    }
+
+    /// Lines of words of exactly `n` bytes that no pattern finds anything in, the last of them blanks with no line end yet.
+    fn lines(n: usize) -> String {
+        let line = "plain words of an answer\n";
+        let mut w = line.repeat(n / line.len());
+        w.push_str(&" ".repeat(n % line.len()));
+        w
+    }
+
+    /// What a read gives once the hold has expired with nothing before it: the one mark on its own line.
+    fn expired() -> String {
+        format!("{}\n", mask_mark())
+    }
+
+    /// Whether `read` shows six characters or more in a row of the key's secret part.
+    fn shows_key(read: &str) -> bool {
+        let secret = &KEY["sk-ant-api03-".len()..];
+        (0..=secret.len() - 6).any(|i| read.contains(&secret[i..i + 6]))
+    }
+
+    /// CodeRabbit on #1055 (crpm9a): 32760 spaces and the first 20 characters of a key in one piece, which takes the hold past its most
+    /// with no line end to settle at, then the key's rest. Settling everything held, masked, then read the rest with nothing before it,
+    /// and the key's last 41 characters showed. Now the hold expires: what it held reads as one mark, and the key's rest is not kept.
+    #[test]
+    fn the_threads_key_split_past_the_holds_most_is_masked() {
+        let mut s = started("ct-0000000000000001-10");
+        let spaces = " ".repeat(32760);
+        delta(&mut s, &format!("{spaces}{}", &KEY[..20]));
+        assert_eq!(s.read().expect("words").text, expired());
+        delta(&mut s, &KEY[20..]);
+        let read = s.read().expect("words").text;
+        assert!(!shows_key(&read), "no part of the key shows: {:?}", read.trim_start());
+        assert_eq!(read, expired(), "the rest of the stretch is not kept");
+        assert!(s.open.is_empty());
+    }
+
+    /// CodeRabbit on #1055 (crpm9a), its second input: a private key block whose BEGIN line ends the piece that takes the hold past its
+    /// most, with no line end before the hold's edge, then its body a line at a time and its END. No line of the body shows at any read.
+    #[test]
+    fn a_key_block_begun_as_the_hold_passes_its_most_is_masked() {
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+        let mut s = started("ct-0000000000000001-11");
+        delta(&mut s, &format!("{}-----BEGIN PRIVATE KEY-----", " ".repeat(32760)));
+        for _ in 0..8 {
+            delta(&mut s, &format!("\n{body}"));
+            assert!(!s.read().expect("words").text.contains(&body[..16]), "the body is masked as it streams");
+        }
+        delta(&mut s, "\n-----END PRIVATE KEY-----\nafter\n");
+        assert_eq!(s.read().expect("words").text, expired());
+    }
+
+    /// A key split at every byte across the point where the hold passes its most. After words with no line end the hold expires, so
+    /// every split reads as the one mark; after whole lines it settles at a line end, and every split reads as the journal's masker
+    /// masks all the words. No part of the key shows either way.
+    #[test]
+    fn a_key_split_at_every_byte_across_the_holds_most_is_masked() {
+        let said = format!("the key is {KEY} ok");
+        for (before, expected) in [
+            (words(STREAM_HOLD_MAX), expired()),
+            (lines(STREAM_HOLD_MAX), crate::mask::mask_secrets(&format!("{}{said}", lines(STREAM_HOLD_MAX)))),
+        ] {
+            assert!(!shows_key(&expected));
+            for at in 0..=said.len() {
+                let mut s = started("ct-0000000000000001-12");
+                delta(&mut s, &format!("{before}{}", &said[..at]));
+                delta(&mut s, &said[at..]);
+                let read = s.read().expect("words").text;
+                assert!(!shows_key(&read), "split at {at}: {}", &read[read.len().saturating_sub(80)..]);
+                assert_eq!(read, expected, "split at {at}");
+                assert!(s.open.len() <= STREAM_HOLD_MAX);
+            }
+        }
+    }
+
+    /// A private key block whose body is longer than the hold's reach, a line at a time: every place the hold could settle at is in the
+    /// block, so the hold expires. No line of the body shows at any read, the words before the block stay, and once the answer starts
+    /// again (a message) its words show.
+    #[test]
+    fn a_key_block_open_across_the_holds_most_is_masked() {
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj";
+        let mut s = started("ct-0000000000000001-13");
+        delta(&mut s, "Here is the key:\n-----BEGIN PRIVATE KEY-----\n");
+        for i in 0..STREAM_HOLD_MAX / 65 + 200 {
+            delta(&mut s, &format!("{body}\n"));
+            if i % 64 == 0 {
+                assert!(!s.read().expect("words").text.contains(&body[..16]), "line {i}");
+            }
+            assert!(s.open.len() <= STREAM_HOLD_MAX);
+        }
+        delta(&mut s, "-----END PRIVATE KEY-----\nThat was it.\n");
+        let read = s.read().expect("words").text;
+        assert!(!read.contains(&body[..16]), "{}", &read[read.len().saturating_sub(200)..]);
+        assert!(read.starts_with("Here is the key:\n"), "{}", &read[..read.len().min(200)]);
+        s.observe(&json!({"event": "message", "id": "m1", "text": "done"}));
+        delta(&mut s, "Next.\n");
+        assert_eq!(s.read().map(|r| r.text), Some("Next.\n".into()));
+    }
+
+    /// A named value longer than the hold's reach (`token=` and 46 KiB with no break), in pieces: the line has no end to settle at, so
+    /// the hold expires, and the value's rest, still to come, is not kept.
+    #[test]
+    fn a_value_longer_than_the_holds_reach_never_shows() {
+        let piece = "AbCdEfGh0123456789".repeat(64);
+        let mut s = started("ct-0000000000000001-14");
+        delta(&mut s, "Set it with token=");
+        for i in 0..40 {
+            delta(&mut s, &piece);
+            assert!(!s.read().expect("words").text.contains("AbCdEfGh0123"), "piece {i}");
+            assert!(s.open.len() <= STREAM_HOLD_MAX);
+        }
+        delta(&mut s, " and that is all.\n");
+        assert_eq!(s.read().expect("words").text, expired());
+    }
+
+    /// The hold's most: words of exactly `STREAM_HOLD_MAX` bytes are all held, and read as the journal masks them. One byte more of
+    /// whole lines settles the oldest at a line end and leaves between `STREAM_HOLD` and `STREAM_HOLD_MAX` held, and a key whose first
+    /// part ended the words is masked whole once its rest comes; one byte more of a line with no end expires the hold.
+    #[test]
+    fn the_hold_at_its_most_and_one_past_it() {
+        let mut at = started("ct-0000000000000001-15");
+        let first = format!("{}{}", lines(STREAM_HOLD_MAX - 20), &KEY[..20]);
+        assert_eq!(first.len(), STREAM_HOLD_MAX);
+        delta(&mut at, &first);
+        assert_eq!((at.settled.len(), at.open.len()), (0, STREAM_HOLD_MAX), "at the most nothing is settled");
+        assert_eq!(at.read().expect("words").text, crate::mask::mask_secrets(&first));
+        delta(&mut at, &KEY[20..]);
+        assert_eq!(at.read().expect("words").text, crate::mask::mask_secrets(&format!("{}{KEY}", lines(STREAM_HOLD_MAX - 20))));
+        let mut past = started("ct-0000000000000001-15");
+        delta(&mut past, &format!("{}{}", lines(STREAM_HOLD_MAX - 19), &KEY[..20]));
+        assert!(!past.closed && past.settled.ends_with('\n'), "one past it settles whole lines");
+        assert!((STREAM_HOLD..=STREAM_HOLD_MAX).contains(&past.open.len()), "and leaves the hold between its least and most: {}", past.open.len());
+        delta(&mut past, &KEY[20..]);
+        let read = past.read().expect("words").text;
+        assert!(!shows_key(&read));
+        assert_eq!(read, crate::mask::mask_secrets(&format!("{}{KEY}", lines(STREAM_HOLD_MAX - 19))));
+        let mut line = started("ct-0000000000000001-15");
+        delta(&mut line, &words(STREAM_HOLD_MAX));
+        assert_eq!(line.read().expect("words").text, words(STREAM_HOLD_MAX), "a line at the most is held");
+        delta(&mut line, "w");
+        assert_eq!((line.read().expect("words").text, line.closed), (expired(), true), "one past it expires the hold");
+    }
+
+    /// A key broken over two lines whose first line ends where the hold would settle: the words before that line end, masked alone,
+    /// mask the first line as the whole masks it, but the second line masked alone shows. So the hold settles at another line end.
+    #[test]
+    fn a_key_broken_over_lines_at_the_settle_point_is_masked_whole() {
+        let second = "Zm9vYmFyQkFaMTIzNDU2Nzg5";
+        assert_eq!(crate::mask::mask_secrets(second), second, "masked alone the second line shows");
+        let line = "plain words of an answer\n";
+        let said = format!("{}{KEY}\n{second}\n{}", line.repeat(981), line.repeat(327));
+        // the newest line end at least STREAM_HOLD before the end is the one after the key's first line
+        let edge = said.len() - STREAM_HOLD;
+        assert!(said.len() > STREAM_HOLD_MAX && said[..edge].rfind('\n') == Some(line.len() * 981 + KEY.len()));
+        let mut s = started("ct-0000000000000001-16");
+        delta(&mut s, &said);
+        let read = s.read().expect("words").text;
+        assert!(!read.contains(second) && !shows_key(&read));
+        assert_eq!(read, crate::mask::mask_secrets(&said));
+    }
+
+    /// `.netrc`'s login and password on two lines, the login's line ending where the hold would settle: masked alone, the password's line
+    /// shows its password, which the masker masks only after a login. So the hold settles at another line end.
+    #[test]
+    fn a_password_after_its_login_across_the_settle_point_is_masked() {
+        let login = "machine example.com login alice\n";
+        let password = "password hunter2secret\n";
+        assert!(crate::mask::mask_secrets(&format!("{login}{password}")).contains("password ••••"));
+        assert_eq!(crate::mask::mask_secrets(password), password);
+        let line = "plain words of an answer\n";
+        let said = format!("{}{login}{password}{}", line.repeat(982), line.repeat(327));
+        let edge = said.len() - STREAM_HOLD;
+        assert!(said.len() > STREAM_HOLD_MAX && said[..edge].rfind('\n') == Some(line.len() * 982 + login.len() - 1));
+        let mut s = started("ct-0000000000000001-17");
+        delta(&mut s, &said);
+        let read = s.read().expect("words").text;
+        assert!(!read.contains("hunter2secret"), "the password never shows");
+        assert_eq!(read, crate::mask::mask_secrets(&said));
+    }
+
+    /// An encrypted private key block streamed before its END line: the journal's masker masks such a body only once the END has come
+    /// (its lines after the PEM headers are not base64 right after the BEGIN line), so it is masked a line at a time as it streams, as the
+    /// terminal masks one. Once the END has come, it reads as the journal masks it.
+    #[test]
+    fn an_unended_key_blocks_body_is_masked_as_it_streams() {
+        let begin = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n";
+        let body = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7VJTUt9Us8cKj\n";
+        let mut s = started("ct-0000000000000001-18");
+        delta(&mut s, &format!("The key:\n{begin}"));
+        delta(&mut s, body);
+        delta(&mut s, &body[..20]);
+        let read = s.read().expect("words").text;
+        assert!(!read.contains("MIIEvQIB") && !read.contains("AES-128-CBC,0123"), "{read:?}");
+        assert!(read.starts_with("The key:\n"));
+        delta(&mut s, &body[20..]);
+        let end = "-----END RSA PRIVATE KEY-----\nafter\n";
+        delta(&mut s, end);
+        let all = format!("The key:\n{begin}{body}{body}{end}");
+        assert_eq!(s.read().expect("words").text, crate::mask::mask_secrets(&all));
+    }
+
     /// The limit: the newest `STREAM_MAX` bytes, from a whole line, with the cut said; at the limit nothing is cut.
     #[test]
     fn past_the_limit_the_newest_words_stay_and_the_cut_is_said() {
@@ -362,10 +689,17 @@ mod tests {
         }
         let read = far.read().expect("words");
         assert!(read.cut && read.text.len() <= STREAM_MAX && far.settled.len() <= STREAM_MAX);
-        // and a cut never splits a character
+        // and a cut never splits a character, of a line or of words with no line end
         let mut wide = started("ct-0000000000000001-9");
-        delta(&mut wide, &"ก".repeat(STREAM_MAX / 3 + 2));
+        let thai = format!("{}\n", "ก".repeat(21));
+        for _ in 0..STREAM_MAX / thai.len() + 2 {
+            delta(&mut wide, &thai);
+        }
         let read = wide.read().expect("words");
-        assert!(read.cut && read.text.chars().all(|c| c == 'ก'));
+        assert!(read.cut && read.text.len() <= STREAM_MAX && read.text.starts_with('ก'));
+        assert!(read.text.chars().all(|c| c == 'ก' || c == '\n'));
+        let long = "ก".repeat(STREAM_MAX / 3 + 2);
+        let (kept, cut) = newest(&long, STREAM_MAX);
+        assert!(cut && kept.len() <= STREAM_MAX && kept.chars().all(|c| c == 'ก'));
     }
 }

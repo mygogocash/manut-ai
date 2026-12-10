@@ -594,8 +594,9 @@ pub(super) fn token_char(c: char) -> bool {
 }
 
 /// Whether a line in a private key block is part of its body: base64, a PEM header (`Proc-Type: 4,ENCRYPTED`) or blank,
-/// as the shared `blocks` patterns read a body.
-pub(super) fn block_body(line: &str) -> bool {
+/// as the shared `blocks` patterns read a body. A running turn's words mask such a body a line at a time by it too
+/// (`agent_chat/stream.rs`, crpm9a).
+pub(crate) fn block_body(line: &str) -> bool {
     static BODY: OnceLock<Regex> = OnceLock::new();
     BODY.get_or_init(|| Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$").expect("block body"))
         .is_match(line)

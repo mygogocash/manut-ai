@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskCommand, maskSecrets, revealHidden, sameShape, shellWords, showCommand } from "../src/index";
+import { keyBlockBegin, keyBlockEnd, maskCommand, maskSecrets, revealHidden, sameShape, shellWords, showCommand } from "../src/index";
 import table from "./secrets.cases.json";
 import tableText from "./secrets.cases.json?raw";
 
@@ -110,5 +110,23 @@ describe("maskSecrets (the one masker; patterns in secrets.json)", () => {
     for (const s of ["task-management works", "a risk-assessment", "ghp_ short", "the token is in the vault", "password: see wiki", "desk-lamp-shopping-list"]) {
       expect(maskSecrets(s)).toBe(s);
     }
+  });
+});
+
+// crpm9a: a running turn's words find their private key blocks by these, as the shell's mask.rs twins do.
+describe("keyBlockBegin and keyBlockEnd (where a private key block's markers are)", () => {
+  it("finds a BEGIN marker a line opens a block with, and none when its END follows on the line", () => {
+    const begin = "-----BEGIN RSA PRIVATE KEY-----";
+    expect(keyBlockBegin(begin)).toEqual({ from: 0, to: begin.length });
+    expect(keyBlockBegin(`The key: ${begin}\n`)).toEqual({ from: 9, to: 9 + begin.length });
+    expect(keyBlockBegin(`${begin} MIIEvQ -----END RSA PRIVATE KEY-----`)).toBeNull();
+    expect(keyBlockBegin("-----BEGIN PUBLIC KEY-----")).toBeNull();
+    expect(keyBlockBegin("a private key begins with BEGIN")).toBeNull();
+  });
+
+  it("finds the first END marker in a text", () => {
+    const text = "MIIEvQ\n-----END PRIVATE KEY-----\nafter\n-----END PRIVATE KEY-----";
+    expect(keyBlockEnd(text)).toEqual({ from: 7, to: 7 + "-----END PRIVATE KEY-----".length });
+    expect(keyBlockEnd("MIIEvQ\n-----END PUBLIC KEY-----")).toBeNull();
   });
 });

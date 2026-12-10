@@ -37,6 +37,30 @@ export function clip(text: string, max: number): string {
   return out + MARK;
 }
 
+/** `text` cut to its newest `max` UTF-8 bytes on a whole character, from a whole line when one starts within them, with the mark above
+ *  where older words were left out: what a running turn's row keeps, as the answer being written grows at its end (crpm9a). */
+export function clipOldest(text: string, max: number): string {
+  if (byteLength(text) <= max) return text;
+  const room = max - byteLength(`${MARK}\n`);
+  let from = text.length;
+  let bytes = 0;
+  while (from > 0) {
+    // the character that ends at `from`: a surrogate pair is one character of four bytes, and a lone half is encoded as the
+    // three bytes of the replacement mark, as `byteLength` counts it
+    const unit = text.charCodeAt(from - 1);
+    const high = from > 1 ? text.charCodeAt(from - 2) : 0;
+    const pair = unit >= 0xdc00 && unit <= 0xdfff && high >= 0xd800 && high <= 0xdbff;
+    const size = pair ? 4 : unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
+    if (bytes + size > room) break;
+    bytes += size;
+    from -= pair ? 2 : 1;
+  }
+  const kept = text.slice(from);
+  if (text[from - 1] === "\n") return `${MARK}\n${kept}`;
+  const line = kept.indexOf("\n");
+  return line >= 0 && line + 1 < kept.length ? `${MARK}\n${kept.slice(line + 1)}` : `${MARK}${kept}`;
+}
+
 /** The words of a row that is not an ask, or null for a kind the view does not show. */
 export function plainWords(item: ChatItem): string | null {
   switch (item.kind) {
@@ -49,10 +73,14 @@ export function plainWords(item: ChatItem): string | null {
   }
 }
 
-/** `item` as a text row, masked and cut to the protocol's size, or null when it shows nothing or has an id the protocol cannot carry. */
+/** `item` as a text row, masked and cut to the protocol's size, or null when it shows nothing or has an id the protocol cannot carry.
+ *  A row keeps its first words, but a running turn's, whose answer grows at its end and whose newest lines are the ones being read,
+ *  keeps its newest (`clipOldest`; the core keeps twice a row's size of them, `agent_chat/stream.rs` `STREAM_MAX`). */
 export function wordRow(item: ChatItem): ViewItem | null {
   const words = plainWords(item);
   if (words === null || !item.id || byteLength(item.id) > LIMITS.idBytes) return null;
   const text = maskSecrets(wellFormed(words));
-  return text ? { kind: "text", itemId: item.id, text: clip(text, LIMITS.textBytes) } : null;
+  if (!text) return null;
+  const running = item.kind === "activity" && finishedLine(item.turn) === "";
+  return { kind: "text", itemId: item.id, text: running ? clipOldest(text, LIMITS.textBytes) : clip(text, LIMITS.textBytes) };
 }

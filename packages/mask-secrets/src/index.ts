@@ -239,6 +239,28 @@ export function sameShape(before: string, after: string): boolean {
   return shaped(before, after, () => (k) => !stops(before, k));
 }
 
+/** Where a marker of a private key block is in a text: from its first character up to the one after its last. */
+export interface MarkerAt {
+  from: number;
+  to: number;
+}
+
+/** Where in `line` the BEGIN marker of the private key block it opens is (secrets.json `blockBegin`), when no END marker
+ *  (`blockEnd`) follows it on the line, so the lines after it are its body. The twin of the shell's `mask::key_block_begin`:
+ *  a running turn's words find their key blocks by it, in the shell and in the desktop's stand-in core (crpm9a). */
+export function keyBlockBegin(line: string): MarkerAt | null {
+  const m = BLOCK_BEGIN.exec(line);
+  if (!m) return null;
+  const to = m.index + m[0].length;
+  return BLOCK_END.test(line.slice(to)) ? null : { from: m.index, to };
+}
+
+/** Where in `text` the first END marker of a private key block is (secrets.json `blockEnd`): the twin of `mask::key_block_end`. */
+export function keyBlockEnd(text: string): MarkerAt | null {
+  const m = BLOCK_END.exec(text);
+  return m ? { from: m.index, to: m.index + m[0].length } : null;
+}
+
 /** Whether the block that ends its base64 lines at `from` in `text` has no END of its own: none before the next BEGIN. */
 function unended(text: string, from: number): boolean {
   const rest = text.slice(from);
