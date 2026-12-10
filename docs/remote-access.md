@@ -1024,10 +1024,15 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     leaves the shell's late press refused `ask_closed`.
   - While no page is attached, the chat each channel last opened or caught up on is pushed its changes as `event`s
     numbered under its projection, read from the journal every second when the chat's newest seq, title, turn or asks
-    moved. An ask that left is sent closed with nothing offered. A channel is let go when its stream closes, the switch
-    goes off, its phone is removed or narrowed past reading, or a page attaches to its road. Limits: 64 channels (the
-    oldest let go), 64 changes a chat a tick and none past 1 MiB (one not sent leaves a gap, and the phone takes the
-    whole chat). Since item 222c (`remote_rows.rs`, `docs/decisions/222c-phone-list-live.md`) every other row of the
+    moved (the key taken before the read, so an entry kept during it is read at the next tick). An ask that left is sent
+    closed with nothing offered. A channel's watch is made with the projection its view is numbered under, and a change
+    numbered before that view has been sent waits and goes right after it, in order. A channel is let go when its stream
+    closes, the switch goes off, its phone is removed or narrowed past reading, or a page attaches to its road; the last
+    is checked under the road's lock with each send (`Reply::send_unpaged`), and a view or list read while a page
+    attached is not sent: the phone is refused `not_taken` and asks the page. Limits: 64 channels (the oldest let go), 64
+    changes a chat a tick and none past 1 MiB. A change not sent, or a rewind or dropped send that takes messages away,
+    ends the push with the chat's state numbered past a number never sent, so the phone sees the gap at once and takes
+    the whole chat. Since item 222c (`remote_rows.rs`, `docs/decisions/222c-phone-list-live.md`) every other row of the
     list moves live too: a channel that was answered a list is sent, every second, a `state` event (the page's shape:
     title masked, state, no step) for each listed row whose title or state moved since it was sent the row, under a
     journal of the channel's own. Its own chat in front is left to the projection. Only the newest 200 rows that have

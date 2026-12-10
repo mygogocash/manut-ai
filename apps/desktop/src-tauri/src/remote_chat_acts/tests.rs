@@ -345,8 +345,11 @@ fn what_changes_during_the_passkeys_wait_is_checked_again_before_the_act() {
     let s = setup(Level::Answer);
     let (r, rx, release) = allow_held(&s);
     r.alive.store(false, Ordering::SeqCst);
+    // The worker holds the only other sender, so the channel disconnects exactly when it has finished: a signal, not a wait
+    // that a worker yet to resume could outlast.
+    drop(r);
     let _ = release.send(());
-    assert!(rx.recv_timeout(std::time::Duration::from_millis(300)).is_err());
+    assert_eq!(rx.recv_timeout(WAIT), Err(mpsc::RecvTimeoutError::Disconnected), "the worker ended having sent nothing");
     assert!(delivered(&s).is_empty());
 }
 
