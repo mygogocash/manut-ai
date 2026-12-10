@@ -142,11 +142,18 @@ export function AskCard({
   const held = holdUnclear && outcome?.outcome.kind === "unclear";
   const offers = decides && live && !settled && !held && outcome?.outcome.kind !== "not_permitted" && (hasApprove || hasDecline);
   const titleId = `ask-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(request.id)}`;
+  // What tells this card from another that does what it does: where it was asked and when, and who it goes to, all as the
+  // card draws them. They name the card, and its two buttons are described by the same words, so a screen reader
+  // hearing "Approve" also hears which request it answers (a description, not the name, so "Approve" stays the name a person
+  // or a test finds the button by). Nothing here is a string this app adds.
+  const askedId = `${titleId}-asked`;
+  const toId = `${titleId}-to`;
+  const named = `${askedId} ${titleId}${parts.recipient ? ` ${toId}` : ""}`;
   return (
-    <article className="box" style={CARD} tabIndex={-1} aria-labelledby={titleId} data-ask={request.id} data-ask-focus={`${ask.shop.id}/${request.id}`}>
+    <article className="box" style={CARD} tabIndex={-1} aria-labelledby={named} data-ask={request.id} data-ask-focus={`${ask.shop.id}/${request.id}`}>
       <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
         <span className="tag">{parts.tag}</span>
-        <span className="mut" style={{ fontSize: 13, minWidth: 0, overflowWrap: "anywhere" }}>
+        <span id={askedId} className="mut" style={{ fontSize: 13, minWidth: 0, overflowWrap: "anywhere" }}>
           {s.askedIn(ask.shop.name, whenText(s, new Date(request.createdAt).toISOString(), now))}
         </span>
       </div>
@@ -155,7 +162,7 @@ export function AskCard({
       </p>
       <div style={{ padding: "12px 14px", borderRadius: "var(--rad)", background: "var(--soft)" }}>
         {parts.recipient && (
-          <div className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
+          <div id={toId} className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
             {s.recipientLine(parts.recipient)}
           </div>
         )}
@@ -202,6 +209,7 @@ export function AskCard({
               className="btn dark"
               style={{ ...TOUCH, ...(busy === "approve" ? { opacity: 0.75 } : {}) }}
               disabled={busy !== null || waiting}
+              aria-describedby={named}
               aria-busy={busy === "approve" ? true : undefined}
               onClick={(e) => {
                 // Move focus to the card before disabling the button so keyboard focus never drops to document.body.
@@ -225,6 +233,7 @@ export function AskCard({
               className="btn"
               style={{ ...TOUCH, ...(busy === "decline" ? { opacity: 0.75 } : {}) }}
               disabled={busy !== null || waiting}
+              aria-describedby={named}
               aria-busy={busy === "decline" ? true : undefined}
               onClick={(e) => {
                 // Move focus to the card before disabling the button so keyboard focus never drops to document.body.
