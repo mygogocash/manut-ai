@@ -28,8 +28,32 @@ _spec.loader.exec_module(backlog)
 REPO = "mygogocash/manut-ai"
 ORG = "mygogocash"
 BRIEFS = backlog.ROOT / "docs" / "briefs"
-DRY = "--dry-run" in sys.argv
-PROJECT = sys.argv[sys.argv.index("--project") + 1] if "--project" in sys.argv else None
+# Set from the command line by parse_args when the script runs, and left at these when the tests import it.
+DRY = False
+PROJECT = None
+USAGE = "usage: github-backlog.py [--dry-run] [--project <number>]"
+
+
+def parse_args(argv):
+    """Reads the command line into (dry, project). Anything else stops the script before it reads GitHub: on 10 Dec 2026
+    a run given --help, which it did not know, synced for real from a stale checkout and reopened two finished items'
+    issues. --help and -h print the usage and stop."""
+    dry, project, i = False, None, 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("--help", "-h"):
+            print(__doc__.strip())
+            raise SystemExit(0)
+        if a == "--dry-run":
+            dry = True
+        elif a == "--project" and i + 1 < len(argv) and argv[i + 1].isdigit():
+            project = argv[i + 1]
+            i += 1
+        else:
+            print(f"github-backlog.py: not an argument it knows: {a!r}\n{USAGE}", file=sys.stderr)
+            raise SystemExit(2)
+        i += 1
+    return dry, project
 
 # The group a row is in: its label, the label's colour, and the project's Backlog option for it.
 GROUPS = {
@@ -473,5 +497,36 @@ def board_changes(now, items, status):
     return calls
 
 
+def checkout_problem():
+    """Says why this checkout's plan is not alpha's newest, or None when it is. The issues follow the plan this script
+    reads, so a run from an older checkout (the lead's main checkout sits on main, behind alpha) reopens issues alpha has
+    closed. It fetches first, and a fetch that fails is a problem too, since the newest is then unknown."""
+    root = str(backlog.ROOT)
+
+    def git(*args):
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+
+    fetched = git("fetch", "-q", "origin", WORKING)
+    if fetched.returncode != 0:
+        return f"could not fetch origin/{WORKING}: {fetched.stderr.strip()}"
+    head, newest = git("rev-parse", "HEAD"), git("rev-parse", f"origin/{WORKING}")
+    if head.returncode != 0 or newest.returncode != 0:
+        return f"could not read this checkout's commit or origin/{WORKING}'s"
+    if head.stdout.strip() != newest.stdout.strip():
+        return f"this checkout is at {head.stdout.strip()[:9]} and origin/{WORKING} at {newest.stdout.strip()[:9]}"
+    changed = git("status", "--porcelain", "--", "docs/plan.md")
+    if changed.returncode != 0 or changed.stdout.strip():
+        return f"docs/plan.md here differs from origin/{WORKING}"
+    return None
+
+
 if __name__ == "__main__":
+    DRY, PROJECT = parse_args(sys.argv[1:])
+    problem = checkout_problem()
+    if problem and not DRY:
+        print(f"github-backlog.py: {problem}. Run it from a checkout of origin/{WORKING}, for instance\n"
+              f"  git worktree add --detach /tmp/lead-cc/alpha-sync origin/{WORKING}", file=sys.stderr)
+        raise SystemExit(1)
+    if problem:
+        print(f"github-backlog.py: {problem}, so this dry run shows what that plan would do", file=sys.stderr)
     main()

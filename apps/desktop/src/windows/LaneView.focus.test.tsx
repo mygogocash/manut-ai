@@ -88,4 +88,15 @@ describe("a card in the lane's window", () => {
     draw(question(5), { core: { asks: ["ask-r2"] } });
     expect((byTest("second-ask-words") as HTMLInputElement).value).toBe("");
   });
+
+  it("does not bring the words of a replaced ask back when the replacement later moves to the core (CodeRabbit on #1016)", () => {
+    draw(question(1));
+    type(byTest("second-ask-words") as HTMLInputElement, "the docs folder");
+    // main publishes a new version of the same ask: the old words are gone
+    draw(question(2));
+    expect((byTest("second-ask-words") as HTMLInputElement).value).toBe("");
+    // main goes stale and the replacement is drawn from the core: the field must still be empty
+    draw(question(7), { core: { asks: ["ask-r2"] } });
+    expect((byTest("second-ask-words") as HTMLInputElement).value).toBe("");
+  });
 });

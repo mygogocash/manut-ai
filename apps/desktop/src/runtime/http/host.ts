@@ -318,7 +318,7 @@ function newerRun(kept: TeamRun | null | "unknown" | undefined, run: TeamRun): b
   return kept !== undefined && kept !== null && kept !== "unknown" && kept.instant > run.instant;
 }
 
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.run", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.propose", "routine.run", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.declineOffer", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove", "bots.rename", "bots.set_avatar"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1296,7 +1296,10 @@ export class HttpHost {
     const answer = await this.shopSessions.write(shop.id, path, body);
     const follow = this.refresh().catch(() => undefined);
     if (answer.kind === "ok") return answer.json;
-    if (answer.kind === "unavailable" || answer.kind === "offline") await follow;
+    // A press refused as taken or too old may have started a run this page has not read yet, so the refusal waits for the read that
+    // follows and the card shows what the API holds, not a last run from before the press (CodeRabbit on #1020).
+    const stale = answer.kind === "refused" && (answer.code === "already_pressed" || answer.code === "press_expired");
+    if (answer.kind === "unavailable" || answer.kind === "offline" || stale) await follow;
     throw this.changeRefused(shop, answer, words);
   }
 

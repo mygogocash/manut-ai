@@ -282,7 +282,12 @@ entries on one run:
    .claude/skills/lead-merge/scripts/github-backlog.py --project 20` (one issue per item, `[id]` in its title, labelled by
    what it waits on and by area, on the organization's project "Manut AI backlog"; `--dry-run` first if unsure; it reads the
    board once and edits only what differs, since every session shares the owner's hourly GraphQL limit, and
-   `github_backlog_test.py` beside it tests that). Commit, then push:
+   `github_backlog_test.py` beside it tests that). The issues follow the plan the script reads, so run it from a checkout
+   of `origin/alpha`'s newest commit after the marks merge (`git worktree add --detach /tmp/lead-cc/alpha-sync
+   origin/alpha`, or `git -C /tmp/lead-cc/alpha-sync checkout --detach origin/alpha` once it exists): a live run refuses
+   any other, and an argument it does not know stops it (10 Dec 2026: a run from the main checkout, behind alpha,
+   reopened two finished items' issues). The gh token has no `read:project` scope yet, so `--project 20` fails at the
+   board step until the owner grants it; leave it off until then. Commit, then push:
    `git push origin HEAD:alpha` from the lead's worktree. Until row 195 changes `ci.yml`, that push starts no CI run:
    `gh workflow run ci.yml --ref alpha` starts one, which runs every job (`changed-areas.mjs` measures only a push), and
    a newer run on `alpha` cancels the one in progress. Row 195 gives `alpha` what `main` and the `pilot/` branches have:

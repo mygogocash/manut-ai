@@ -427,3 +427,204 @@ when a whole series has merged, so it keeps saying where the baseline was.
 What this baseline did not measure, and how to: a Tauri window's real first paint (needs a window on the owner's screen,
 which a helper must not open); `cargo test` build and run time (CI's three Rust jobs above are the figure); memory use at
 idle; and the nightly's real `.dmg` size (`.claude/skills/release-desktop/` has `verify-release.mjs`, which reads a release's files).
+
+## 9. Measured again on 10 Dec 2026
+
+Sections 1 to 8 above are the baseline and stay as written. This section is the same commands run again on `alpha` at
+`ecfae942f` (Merge #1032), after items 1, 2, 4 (as rfb1), 5, 6, 8 to 12 and the A, B, C and D series merged (the plan's
+item 7 was done inside rfb3, see below). **No product code was changed to produce it.** Everything was built into a scratch folder with
+`--outDir`; the worktree stayed clean. Tools as before (Node 26.14.0, Vite 8.3.8, Playwright 1.65.1).
+
+How to read it, as in the baseline:
+
+- **Sizes are exact.** Local times are an upper bound. This time the Mac was much quieter: load average 3.3 to 4.4 for the
+  builds (the baseline ran at 18 to 36), rising to 15 while my own vitest run was going. So local times below are **not
+  comparable** with the baseline's, and are marked "local". CI times come from GitHub.
+- CI figures are from the three newest runs in which every job ran (all eight Playwright shards, both phone engines, all
+  three Rust jobs): 48505492406, 48501427774 and 48498423902, all pull requests into `alpha` on 10 Dec (382, 745 and 390 s
+  of wall time; the 745 s one waited in a queue and its jobs ran 10 to 40 percent slower than the other two). Where a
+  figure is one number, it is the mean of the three; the range is next to it.
+- Not measured, and why: the release binary (section 3 asks for `cargo build --release`, and the brief for this item
+  names sections 1, 2, 4 and 5 only), so the binary's size is the figure item 1 reported in its own title (#667, 27.1 MiB,
+  against 39.5 here), not mine; first paint inside a Tauri window (needs the owner's screen); the web app's circular
+  imports (section 6 for `apps/web`; it had none).
+
+### 9.1 Sizes, before and after
+
+Desktop web bundle (section 1):
+
+| measure | 7 Dec | 10 Dec | change |
+|---|---:|---:|---|
+| JS files | 52 | 95 | more, smaller chunks (pages, languages, markdown and the code editor load when used) |
+| JS raw / gzip, all chunks | 6,942 / 2,111 KiB | 7,474 / 2,277 KiB | +532 / +166 KiB: the sum of what *can* load grew 8 percent, what *does* load fell (next row) |
+| CSS files, raw / gzip | 11 files, 435 / 81 KiB | 23 files, 461 / 92 KiB | pages' CSS now travels with their chunk |
+| woff2 fonts | 1,873 KiB | 1,123 KiB | minus 751 (Symbols Nerd Font 1.2 MiB to 450 KiB, item 8) |
+| notification sounds | 5 wav, 1,412 KiB | 5 m4a, 145 KiB | minus 1,267 (item 8) |
+| the whole folder (`sizes.mjs`, no maps) | 10,663 KiB | 9,204 KiB | **minus 1,459 KiB (minus 13.7 percent)** |
+| `index.html` first load | 4 files, 19.9 raw / 7.8 gzip | 2 files, 19.2 / 7.1 | about the same |
+| duplicates in the bundle | none, 112 packages | none, 113 packages | |
+| ineffective dynamic imports (Rolldown warnings) | 3 | **12** | worse: see 9.4 |
+
+The five biggest chunks now: `main` 2,215 KiB raw (706 gzip), `ja` 602 (157), `ko` 538 (152), `zh` 466 (150), `i18n` (the
+English dictionary) 464 (138). Then `Settings.slot` 359 (97), `xterm` 333, `main.css` 327 (58), `base` 306 (98, react-dom now
+alone; it was 2,083 with the four dictionaries), `CodeMirrorFile` 295 (it was 633: the language packs load on the first
+file, rfb7), `addon-webgl` 245, `MarkdownRender` 180 (lazy). `main` grew from 1,806 to 2,215 because the old `store`, `sessions` and `host`
+chunks (409 + 324 + 278 KiB) are no longer separate: together the old four were 2,817 KiB, now `main` plus `state` (105) and
+`mock` (103) are 2,423.
+
+**What the page loads before it first renders** (`first-load-files.mjs`, 24 requests against 36 before):
+
+| | 7 Dec | 10 Dec |
+|---|---:|---:|
+| JavaScript, as the script counts it (browser build, first run, every language preloaded) | 5,438 KiB | **4,880 KiB** (minus 558, minus 10 percent) |
+| the same without `ja`, `ko` and `zh` (a person who keeps one language) | about 4,004 (baseline less its 1.4 MiB) | **3,273 KiB** (minus 731, minus 18 percent) |
+| CSS | 435 KiB | 340 KiB (`main` 327, `base` 10, terminal 4) |
+| fonts | 29 KiB | not re-read (the script lists only JS and CSS) |
+
+The second row is computed (4,880 less the three dictionaries, 1,606 KiB), not measured: the Welcome screen's language
+picker calls `usePreloadLangs`, so a **fresh page in the harness fetches all four dictionaries anyway**, which is rfb1's
+own decision (a first run shows the picker). A returning person with the picker closed should not fetch them, and a
+measurement of that page needs a language already stored in the page, which the harness does not set. The baseline's
+5,438 KiB included all four, so the first row is the like-for-like one. `runtime/mock/*` (103 KiB, `mock-*.js`) is still in
+that first load: item 5 stripped `sessions/host.mock.ts`, `mockAcpRegistry` and `code/mockMoved.ts` from a Tauri build
+(the `host` chunk went from 278 to 0.1 KiB), but the in-memory runtime the browser build runs on stays, and this
+measurement is the browser build.
+
+Local first render (7 cold loads, headless Chromium, `vite preview`, load 3.3): the root held real content at a median of
+**156 ms** (range 156 to 190; baseline 651 ms at load 18 to 36), first paint 40 ms (36), load event 7 ms (64). First
+contentful paint printed `null` on every run, so the script's last lines crash on it; the numbers above are from its
+per-run output. **This is a faster Mac as much as a lighter page**; do not credit the refactor with the whole 4x. The
+bytes are the figure to track.
+
+Web app (section 2):
+
+| measure | 7 Dec | 10 Dec | change |
+|---|---:|---:|---|
+| JS files, raw / gzip | 7 files, 1,512 / 427 KiB | 27 files, 2,234 / 678 KiB | what can load grew 48 percent (the console, owner shell, practice mode and machine client are each a chunk now) |
+| CSS raw / gzip | 104 / 21 KiB | 108 / 22 KiB | |
+| **`/` first load** | 1,055 KiB raw, 310 gzip | **403 KiB raw, 121 gzip** | **minus 652 KiB (minus 62 percent)** |
+| **`/app/` first load** | 675 KiB raw, 208 gzip | **483 KiB raw, 153 gzip** | **minus 192 KiB (minus 28 percent)** |
+| duplicates | none | none (32 packages) | |
+
+API worker (section 5): `index.js` **959,458 B (937 KiB), 275,580 B gzip**, from 1,567,085 B and 356,795 B gzip: minus 39
+percent raw, minus 23 percent gzip. The sourcemap is 4.6 MB (3.9 before). Item A1 did it (the worker now ships minified);
+the plan of section 7 did not list it.
+
+Source (section 6, tracked `.ts`, `.tsx` and `.rs` without tests): desktop `src` 252,801 lines (222,717), `src-tauri/src`
+**180,491 (154,238, plus 17 percent)**, `apps/api` 51,615 (46,021), `apps/web` 29,666 (31,244), `packages` 45,799 (31,450),
+`apps/phone` 1,736 (1,580). The crate grew 26,000 lines in three days while the plan said to split it.
+
+Circular imports (section 6, same `madge` command; the web was not re-run):
+
+| app | 7 Dec | 10 Dec |
+|---|---:|---:|
+| `apps/desktop` | 22 (2,103 files now, 1,945 then) | **6**: `tasks/pulls.ts` and `tasks/host.ts` with `pullReview.ts` and `pullStack.ts` (3 cycles), `chat/box/contextReader.ts` and `scope.ts` with `sessions/sessions.ts` (2), `code/Lanes.tsx` with `LaneRowLine.tsx` (1) |
+| `apps/api` | 11 | **1**: `chat-store.ts` and `chat-link-store.ts` |
+| `packages/machine-client` | 1 | 0 (rfmc) |
+
+### 9.2 Tests and CI, before and after
+
+Vitest, local (load 4 to 15, not comparable with the baseline's 18 to 36; the test counts are exact):
+
+| package | 7 Dec: wall s, tests, files | 10 Dec: wall s, tests, files |
+|---|---|---|
+| `apps/desktop` | 108.3, 13,774, 888 | **58.4**, 15,893, 1,022 |
+| `apps/phone` | 44.1, 217, 22 | **13.6**, 261, 25 |
+| `apps/api` | 43.2, 2,315, 127 (1 timing failure) | **29.0**, 2,620, 147 (all pass) |
+| `apps/web` | 19.0, 2,054, 88 | 15.9, 2,233, 98 |
+| the 24 `packages/*` | 35.6 | 23.0 |
+
+The slowest files now: desktop `boxView.generated.test.ts` 17.3 s (the same cases as the old 84.7 s file, in three files
+that run side by side, with `boxView.seeded.test.ts` 10.0), web `WebSearch.test.tsx` 13.3, phone `PhoneSettings.test.tsx`
+11.7 (12.1 before, untouched), api `growth-check.test.ts` 6.1, `shop-feed.test.ts` 5.8 (21.4), `chat-links.test.ts` 4.1
+(4.2, and its `< 1000` ms assertion is gone), then nothing above 5 s. `PhoneFrame.test.tsx` (39.6) and
+`MakeRoutineForm.test.tsx` (15.2, now 2.6) left the top 20. Every test passed. The stderr files of api, phone and the packages
+were empty; web's holds one jsdom canvas note, and desktop's holds 174 KB of the tests' own console output (not read through).
+
+Desktop Playwright (the slowest files, 2,734 tests in 324 spec files and 6,768 test-seconds in all, run 48505492406; it
+was 2,565 tests, 301 files, 6,229 s): `panel-max.ts` 420.1 s (422.8; the slide specs are now four files, but the sum of
+their bodies is the same, the gain is that shards can place them), `chat-drawing.ts` 167.1 (173.4), `team-page.spec.ts`
+117.2 (80.7, it grew), `runs.spec.ts` 88.9 (107.5), `panel-max.spec.ts` 79.3, `term-park.spec.ts` 75.4. The twelve
+"20 actual hits" tests still take 34 to 38 s each.
+
+Web on phones, the same run: WebKit 916 tests, 847 test-seconds (it was 874 tests, 1,693 s): `owner-pages.spec.ts` **337.6 s
+(675.6)**, `link-languages.spec.ts` 151.6 (251.0), `shell.spec.ts` 38.1 (105.9). Chromium 557 test-seconds, `owner-pages` 246.1.
+
+CI jobs, mean of the three full runs (range in brackets; baseline is the mean of the six full runs of 6 to 7 Dec):
+
+| job | 7 Dec | 10 Dec |
+|---|---:|---:|
+| **Web on phones (WebKit)** | 594 | **328** (313 to 356) |
+| **Web on phones (Chromium)** | 570 | **236** (220 to 266) |
+| Desktop Playwright, slowest shard | 320 | 359 (345 to 376; the eight shards' mean was 322, 352 and 322 in the three runs) |
+| Desktop Playwright, mean of the other shards | 262 to 312 | 292 to 358 |
+| Desktop Rust (macOS, 1 of 2) | 288 | **356** (337 to 387) |
+| Desktop Rust (macOS, 2 of 2) | 252 | 295 (268 to 310) |
+| Desktop Rust (Linux) | 228 | 275 (248 to 320) |
+| Desktop tests | 173 | **234** (231 to 237) |
+| API tests | 78 | 115 (91 to 161) |
+| Web tests | 83 | 74 (64 to 89) |
+| Package tests | 34 | 44 (35 to 57) |
+| Lint | 32 | 46 (39 to 58) |
+| Typecheck | 31 | 42 (31 to 60) |
+| a whole full run | 10 min 38 s (longest), 8 to 10 min typical | 6 min 22 s and 6 min 30 s (the quiet two), 12 min 25 s (the queued one) |
+
+Alpha's own pushes (only the Rust halves ran; the last four, 48507030286, 48504503102, 48499805035, 48497375649):
+macOS 1 of 2 372, 307, 382, 309 s (mean 343; 295 before), macOS 2 of 2 284, 310, 307, 267 (292; 255), Linux 248, 243, 245, 240
+(244; 227).
+
+Inside the jobs: "Desktop tests" spends 156 to 164 s in vitest (146 before) **and a new step, `node --test` of the
+`.github/scripts/*.test.mjs` files, takes 54 to 58 s**, which is most of the job's rise from 173 to 234 s. Locally, run one file at a time
+at load 8, `lead-merge.test.mjs` took 185 s and `auto-merge.test.mjs` 34 s; every other file took 7 s or less. "Web on phones (WebKit)" spends 285 to 290 s in "Run the specs" (572 before). The Rust jobs spend 306 to 314
+s in `cargo test` (half 1 of 2).
+
+### 9.3 What each merged refactor predicted, and what it gave
+
+| # | what | predicted (section 7) | measured on 10 Dec |
+|---|---|---|---|
+| 1 | Strip the release binary (#667) | 39.5 to about 28 MiB, build time unchanged | **As predicted**, per its own title: 27.1 MiB. Not re-measured here (no release build) |
+| 2 | Split `boxView.test.ts` (#668) | Desktop vitest 108 s toward 7 s of the next file; "Desktop tests" shorter by up to 75 s | **Local: yes** (the file went from 84.7 s to three files of 17.3, 10.0 and under 5 s; desktop 108 to 58 s, 15 percent more tests, quieter Mac). **CI: no.** The job rose from 173 to 234 s and its vitest step from 146 to 156 to 164 s, because the suite grew from 13,774 to 15,893 tests and a 54 to 58 s `node --test` step was added. The refactor gave nothing visible in the job's time |
+| 3 | Shard Web on phones | Longest job 594 to about 300 s | **Not done, and its goal is met without it**: item rfwe (a pre-built in-memory server, DOM read caching) and the test-seconds halving took WebKit to 328 s and Chromium to 236 s |
+| 4 | Load other languages when chosen (rfb1) | First-render JS 5.3 to about 3.9 MiB (minus 1.4 MiB) | **Partly.** `base` fell from 2,083 to 306 KiB and the page loads 558 KiB less in the first-run harness (minus 10 percent), 731 KiB less if the three languages stay unloaded. The first run's picker preloads all four, so the 1.4 MiB saving only appears for a person who never opens a picker |
+| 5 | Keep mocks out of production (#776, rfb6 for the web) | Desktop minus about 160 KiB; web minus 65 KiB each | **Desktop: about 90 of 160.** `host.mock.ts`, `mockAcpRegistry` and `mockMoved` are gone from a Tauri build (the `host` chunk is 0.1 KiB), but `runtime/mock/*` (103 KiB) is still shipped. **Web: more than predicted**, the practice mode is lazy (107 KiB `fake` chunk), part of the 652 and 192 KiB cuts below |
+| 6 | Cut the cycle edges (rf6c, rfb2, rfc2, rfcycles, rfmc) | Desktop 22 to 14, api 11 to 3 | **Better**: desktop 22 to 6, api 11 to 1, machine-client 1 to 0. But the Rolldown warning count for ineffective dynamic imports **rose from 3 to 12** |
+| 7 | Terminal view really lazy (rfb3, #738) | First-render JS minus about 190 KiB | **Done.** `SplitView` is in the `SessionView` chunk (92 KiB), which is not in the first load. `splitActions.tsx` holds what the sidebar needs |
+| 8 | Re-encode sounds and the Nerd Font (#764) | About 2 MiB less in `dist` | **As predicted**: 2,018 KiB (1,267 sounds, 751 fonts) |
+| 9 | Lazy pages (#770) | First-render JS minus about 150 KiB at least | **Done and larger than the floor.** `Settings.slot` (359 KiB), `CustomizePage` (72), `TeamPage` (59), `PeoplePane` (48), `TasksPage` (43) and others are separate chunks; together with 5 and 7 the first-load JS without the dictionaries went from about 4,004 to 3,273 KiB. The split between 5, 7 and 9 was not measured one by one |
+| 10 | Web shared chunk and `words.ts` (#774) | `/app/` minus about 70 KiB, `/` minus about 100 | **Much more than predicted**: `/app/` minus 192 KiB, `/` minus 652 KiB (with rfb6) |
+| 11 | Timing-bound tests and three slow files (#775 and the rf*t series) | Phone 44 to about 20 s, api 43 to about 30 s | **Met or beaten** (local): phone 13.6 s, api 29.0 s, web 15.9 s; `shop-feed` 21.4 to 5.8, `MakeRoutineForm` 15.2 to 2.6, `PhoneFrame` out of the top 20; `chat-links`'s time limit is gone |
+| 12 | Refresh `timings.json`, split `panel-max.ts` (#768) | Slowest shard 320 s toward about 290 s | **No gain.** The slowest shard is 345 to 376 s and the shard mean 322 to 352 s (shards of the older runs were 262 to 312). The suite grew by 169 tests and 23 spec files, so the spread to the mean is smaller than it was, but the job did not get shorter. `timings.json` should be refreshed again |
+| A1 | API worker minified (#729, not in the plan) | none stated | 1,567,085 to 959,458 B (minus 39 percent) |
+| A, B, C, D series, the rest | Dead exports, warnings, file splits (rfc6a, b, c), phone and web imports | Structure | Not size or time. `rfa5`, `rfa5b` and `rfa5c` made the crate build with no warnings; CI now fails on a new one |
+
+Where it gave less than predicted, or nothing: item 2 in CI (the job grew, see 9.2), item 5 on the desktop (about 90 KiB,
+not 160), item 12 (no change in the slowest shard), the Rolldown warning count (3 to 12), and the Rust jobs, which got
+**slower** (macOS 1 of 2 from 288 to 356 s, Linux from 228 to 275 s) while the crate grew from 154,238 to 180,491 lines. No
+refactor in the series was aimed at them; item 13 is.
+
+### 9.4 What is left, ranked again
+
+The wall time of a full run is now flat, not set by one job: Desktop Rust (macOS, 1 of 2) 337 to 387 s, the slowest Playwright
+shard 345 to 376 s, WebKit 313 to 356 s, and "Desktop tests" 231 to 237 s, with the rest under 120 s. Taking any single job
+down by half moves the whole run by 10 to 30 s only, so items that cut one job are worth less than they were on 7 Dec. In
+order of gain per risk:
+
+| # | PR | The one idea | Expected gain | Risk | Files |
+|---|---|---|---|---|---|
+| 1 | **Do not preload every language at the first run** (new) | `usePreloadLangs` fetches `ja`, `ko` and `zh` (1,606 KiB raw, 459 KiB gzip) as soon as the Welcome picker shows. Fetch them when the picker opens or a person points at it, and one language at a time, so the page the person starts on holds only English | First load 4,880 to about 3,273 KiB raw (minus 33 percent) on every first run, without touching rfb1's switching. A first-run person on a slow disk also parses 1.6 MiB less | Low to medium: the picker's switch must still be instant (a wait on first pick of one language, shown with the existing loading state); needs a test that the dictionaries are not requested at the Welcome screen and that a pick still shows words, not key names | `apps/desktop/src/i18n/index.ts` (`preloadLangs`, `usePreloadLangs`), the Welcome screen, `i18n/*.test.ts` |
+| 2 | **Time the 54 to 58 s `node --test` step** (new) | `lead-merge.test.mjs` took 185 s locally under load and `auto-merge.test.mjs` 34 s. Find what they wait on (a real timer, a spawned `git` or `gh`) and fake it, or run the step as its own CI job beside "Desktop tests" | "Desktop tests" 234 to about 180 s (back to what it was); the run's wall time unchanged while Rust is the longest, so the gain is cheaper reruns and runner minutes, not minutes of waiting | Low: test-only, scripts under `.github/scripts`; keep every case | `.github/scripts/lead-merge.test.mjs`, `auto-merge.test.mjs`, `.github/workflows/ci.yml` |
+| 3 | **Refresh `e2e/timings.json` again** (12 repeated) | Run `node .github/scripts/e2e-timings.mjs 48505492406 48501427774 48498423902` and commit the file. The suite grew 169 tests and 23 files since the last write on 7 Dec, so the shards are unbalanced again (slowest 345 to 376 s, mean 322 to 352) | Slowest shard toward its mean: minus 15 to 30 s on the longest shard | Very low: a data file | `apps/desktop/e2e/timings.json` |
+| 4 | **Break the `manut` crate up** (13, same idea, now bigger) | Pure, widely used modules into one or two workspace crates so rustc compiles them in parallel and CI reuses their cache. Start with what has no Tauri types | The Rust jobs are now the longest of a full run (macOS 1 of 2 at 356 s, Linux 275 s, 306 to 314 s of it in `cargo test`) and the crate is 17 percent bigger than on 7 Dec. Perhaps minus a quarter, 356 to about 270 s, which is the one change that shortens a whole full run by more than 30 s | **High**: a large mechanical move that conflicts with every open Rust pull request; do it last, one crate per PR, when none is open | `apps/desktop/src-tauri/Cargo.toml`, new `crates/*`, moved `src/*.rs` |
+| 5 | **Make the twelve ineffective dynamic imports honest** (new) | Rolldown names 12: `lib/notify.ts`, `state/store.ts`, `terminal/state.ts`, `sessions/agents.ts`, `host.ts`, `sessions.ts`, `termActivity.ts`, `term/history.ts`, `code/laneScripts.ts`, `windows/display.ts`, `windows/openInWindow.ts`, `machines/client.ts`. For each, either make the one dynamic import static (it splits nothing) or remove the static importers behind the lazy page. Three need a decision: `notify.ts` was left by rfb3 for a stated reason | Structure and a smaller `main` (2,215 KiB), by up to about 100 KiB if `windows/*` and `machines/client` go out of `main`; mostly clearer code, since a dynamic import that splits nothing says something false | Medium: each one changes init order. One PR per import, the whole desktop suite for each | the files named, each importer |
+| 6 | **Drop `runtime/mock/*` from a Tauri build** (5, the rest) | `mock-*.js` (103 KiB) is still in the first load of every build. Keep it behind `__MANUT_MOCKS__` like `host.mock.ts` | First load minus 103 KiB raw, about 3 percent | Medium: the browser harness and Playwright keep it, and the mock runtime is also the browser build's runtime, so the Tauri build must have no path that falls back to it | `apps/desktop/src/runtime/*`, `vite.config.ts` |
+| 7 | **Split the biggest files** (14) | `lane.rs` 5,114, `lib.rs` 4,708 (4,054 before), `agent_chat/live.rs` 4,542, `acp_chat.rs` 4,485, `mcp_servers.rs` 4,425, `sessions.rs` 4,280, `sessions/sessions.ts` 4,164, `windows.rs` 4,001, `task-object.ts` 3,163 (2,749). Also new in the top 30: `preview.rs` 2,485, `runtime/mock/host.ts` 2,560, `boxView.ts` 2,091, `PhoneFrame.tsx` 1,927 | Structure: files under about 1,500 lines. `lib.rs` grew by 16 percent in three days, the fastest of them. After 13, one file per PR | High for conflicts, low for behavior | the files named |
+| 8 | **Shard Web on phones** (3) | Not worth it now: WebKit is 328 s, level with Rust and the shards. Reopen only if it grows past 400 s | None on the run's wall time | n/a | n/a |
+
+Two things the numbers show that were not in the plan: the Rust jobs are the only ones that got slower by a large
+margin (macOS 1 of 2 plus 68 s), and the last four alpha pushes show the same, so the cost is the crate's growth and not
+one run; and the whole-folder size is lower by 1.5 MiB while what a person can load is bigger (JS 6.9 to 7.5 MiB), which
+is the right trade only while the first load keeps falling, so item 1 here is the one to keep measuring.
+
+Order: 1 to 3 first (each small, independent, and none touches Rust), then 5 and 6 together as the last of the lighter
+start, then 4 and 7 only when no Rust pull request is open. Measure again after 4, and after 1 (section 1 and 5 commands)
+before updating this file.
