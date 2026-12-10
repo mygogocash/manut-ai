@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-// My team reading the ask for Pause everyone that Settings > Security makes (item 359, TeamPage.tsx `ShopTeam`). The ask is Pause
-// everyone's own question, opened through the page's own place: it waits while the team is being read (or a switch of workspaces is on its
-// way), opens once for the workspace shown, and is gone after that whether the question opened or not, so a pause that is not offered
-// now (paused already, nobody to pause, offline, a person who only helps) never opens its question later. An ask for another workspace is
-// left for the switch to clear, and an ask the page never read is cleared when it is left.
+// My team reading the asks other places make of it (item 359, TeamPage.tsx `ShopTeam`).
+// The ask for Pause everyone that Settings > Security makes is Pause everyone's own question, opened through the page's own place: it waits
+// while the team is being read (or a switch of workspaces is on its way), opens once for the workspace shown, and is gone after that
+// whether the question opened or not, so a pause that is not offered now (paused already, nobody to pause, offline, a person who only
+// helps) never opens its question later. The ask for a member's page that the command menu makes needs no read of the team and is gone
+// the same way. An ask for another workspace is left for the switch to clear, and an ask the page never read is cleared when it is left.
 import { act, useMemo, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,9 +27,15 @@ const fixture = vi.hoisted(() => {
         { id: "pilot:b", name: "Shop B", owner: "Fon", role: "owner" as "owner" | "helper" },
       ],
     },
-    bots: [bot("buddy", "Manut", "Lead"), bot("nam", "Nam", "Replies")],
+    bots: [bot("buddy", "Manut", "Lead"), bot("nam", "Nam", "Replies"), bot("pim", "Pim", "Content")],
     chats: {} as Record<string, unknown>,
-    ui: { addMemberDraft: null, pauseAsk: null as { shop: string | null; seq: number } | null, pinned: [] as string[], roster: ["buddy", "nam"] as string[] },
+    ui: {
+      addMemberDraft: null,
+      pauseAsk: null as { shop: string | null; seq: number } | null,
+      memberOpen: null as { shop: string | null; bot: string; seq: number } | null,
+      pinned: [] as string[],
+      roster: ["buddy", "nam", "pim"] as string[],
+    },
   };
   const emit = () => listeners.forEach((l) => l());
   return {
@@ -41,6 +48,10 @@ const fixture = vi.hoisted(() => {
     // The store's own: the ask is gone, and the page that reads the store draws again.
     clearPauseAsk: vi.fn(() => {
       st.ui.pauseAsk = null;
+      emit();
+    }),
+    clearMemberOpen: vi.fn(() => {
+      st.ui.memberOpen = null;
       emit();
     }),
   };
@@ -63,6 +74,7 @@ vi.mock("../state/store", async (original) => {
         reloadBots: vi.fn(async () => undefined),
         clearAddMemberDraft: vi.fn(),
         clearPauseAsk: fixture.clearPauseAsk,
+        clearMemberOpen: fixture.clearMemberOpen,
         openBot: vi.fn(),
         teamPause: vi.fn(async () => fixture.team),
         teamResume: vi.fn(async () => fixture.team),
@@ -81,6 +93,7 @@ vi.mock("../state/store", async (original) => {
         teamState: vi.fn(() => fixture.read()),
         teamAdd: vi.fn(async () => fixture.team),
         clearPauseAsk: fixture.clearPauseAsk,
+        clearMemberOpen: fixture.clearMemberOpen,
         onBridgeEvent: vi.fn(() => () => undefined),
       },
     }),
@@ -108,11 +121,14 @@ const { sharedPause } = await import("./pauseShared");
 
 const teamOf = (over: Partial<TeamState> = {}): TeamState => ({ paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team", ...over });
 
-describe("My team reading the ask for Pause everyone from Settings (item 359)", () => {
+describe("My team reading the asks other places make of it (item 359)", () => {
   let host: HTMLDivElement;
   let root: Root;
   const at = (id: string) => host.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+  /** The ask for Pause everyone's question that Settings › Security makes. */
   const ask = (shop: string | null = "pilot:a") => void (fixture.st.ui.pauseAsk = { shop, seq: 1 });
+  /** The ask for a member's page that the command menu makes. */
+  const askMember = (bot: string, shop: string | null = "pilot:a") => void (fixture.st.ui.memberOpen = { shop, bot, seq: 1 });
   /** Draws the page, and lets its read of the team and its effects run. */
   const draw = () => act(async () => root.render(<TeamPage />));
   /** Lets what is on its way settle: one turn of the clock, so a question that would open late has had its chance to. */
@@ -129,7 +145,9 @@ describe("My team reading the ask for Pause everyone from Settings (item 359)", 
     fixture.st.shops.switching = null;
     fixture.st.shops.list[0]!.role = "owner";
     fixture.st.ui.pauseAsk = null;
+    fixture.st.ui.memberOpen = null;
     fixture.clearPauseAsk.mockClear();
+    fixture.clearMemberOpen.mockClear();
     fixture.team = teamOf();
     fixture.read = async () => fixture.team;
     host = document.createElement("div");
@@ -301,5 +319,96 @@ describe("My team reading the ask for Pause everyone from Settings (item 359)", 
     });
     await vi.waitFor(() => expect(at("pause-dialog")).not.toBeNull());
     expect(at("member-page")).toBeNull();
+  });
+
+  describe("the command menu's ask for a member's page", () => {
+    const page = () => at("member-page")?.getAttribute("data-member") ?? null;
+
+    it("opens the member's page once and takes the ask, so Back leaves nothing to open it again", async () => {
+      askMember("nam");
+      await draw();
+      await vi.waitFor(() => expect(page()).toBe("nam"));
+      expect(fixture.clearMemberOpen).toHaveBeenCalledTimes(1);
+      expect(fixture.st.ui.memberOpen).toBeNull();
+      act(() => at("member-back")!.click());
+      expect(page()).toBeNull();
+      await settle();
+      expect(page()).toBeNull();
+      expect(fixture.clearMemberOpen).toHaveBeenCalledTimes(1);
+    });
+
+    it("needs no read of the team: the page opens while that read is still on its way", async () => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      fixture.read = async () => (await gate, fixture.team);
+      askMember("pim");
+      await draw();
+      await vi.waitFor(() => expect(page()).toBe("pim"));
+      await act(async () => release());
+    });
+
+    it("opens another member's page over the one that is open", async () => {
+      await draw();
+      await vi.waitFor(() => expect(at("team-nam")).not.toBeNull());
+      act(() => at("team-nam")!.click());
+      expect(page()).toBe("nam");
+      await act(async () => {
+        askMember("pim");
+        fixture.emit();
+      });
+      await vi.waitFor(() => expect(page()).toBe("pim"));
+    });
+
+    it("opens nothing for a member this page does not list, and not later either, when one of that name turns up", async () => {
+      const ghost = { name: "ghost", display_name: "Ghost", description: "Not here", status: "idle", running: false, paused: false, busy: false, jobs: 0, skills: [] };
+      askMember("ghost");
+      await draw();
+      await vi.waitFor(() => expect(fixture.clearMemberOpen).toHaveBeenCalledTimes(1));
+      expect(page()).toBeNull();
+      const bots = fixture.st.bots;
+      const roster = fixture.st.ui.roster;
+      try {
+        await act(async () => {
+          fixture.st.bots = [...bots, ghost];
+          fixture.st.ui.roster = [...roster, "ghost"];
+          fixture.emit();
+        });
+        await settle();
+        expect(at("team-ghost")).not.toBeNull();
+        expect(page()).toBeNull();
+      } finally {
+        fixture.st.bots = bots;
+        fixture.st.ui.roster = roster;
+      }
+    });
+
+    it("opens nothing for a person who only helps at the workspace, and takes the ask", async () => {
+      fixture.st.shops.list[0]!.role = "helper";
+      askMember("nam");
+      await draw();
+      await vi.waitFor(() => expect(fixture.clearMemberOpen).toHaveBeenCalledTimes(1));
+      expect(page()).toBeNull();
+    });
+
+    it("leaves an ask for another workspace alone, opens nothing for it, and takes it when the page is left", async () => {
+      askMember("nam", "pilot:b");
+      await draw();
+      await settle();
+      expect(page()).toBeNull();
+      expect(fixture.clearMemberOpen).not.toHaveBeenCalled();
+      expect(fixture.st.ui.memberOpen).not.toBeNull();
+      act(() => root.unmount());
+      expect(fixture.clearMemberOpen).toHaveBeenCalledTimes(1);
+      expect(fixture.st.ui.memberOpen).toBeNull();
+      root = createRoot(host);
+    });
+
+    it("is its own slot: it neither opens Pause everyone's question nor takes the ask for it", async () => {
+      askMember("nam");
+      await draw();
+      await vi.waitFor(() => expect(page()).toBe("nam"));
+      expect(at("pause-dialog")).toBeNull();
+      expect(fixture.clearPauseAsk).not.toHaveBeenCalled();
+    });
   });
 });

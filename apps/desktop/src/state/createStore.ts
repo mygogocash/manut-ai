@@ -222,6 +222,10 @@ export interface Actions {
    *  paused until Pause is pressed in the question there, which is the one way the team is paused. */
   openPauseAsk(): void;
   clearPauseAsk(): void;
+  /** Shows My team of the viewed shop with `bot`'s own page open (item 359, the command menu's member rows). The page is a view inside My
+   *  team, not a route, so this is an ask My team reads once; a member My team does not list opens nothing. */
+  openMemberPage(bot: string): void;
+  clearMemberOpen(): void;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
    *  its way, and waited for by one. */
   teamRename(member: string, name: string): Promise<void>;
@@ -1665,6 +1669,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     clearAddMemberDraft: () => dispatch({ type: "ui.addMemberDraft.clear" }),
     openPauseAsk: () => dispatch({ type: "ui.pauseAsk", shop: state.shops.current }),
     clearPauseAsk: () => dispatch({ type: "ui.pauseAsk.clear" }),
+    openMemberPage: (bot) => dispatch({ type: "ui.memberOpen", shop: state.shops.current, bot }),
+    clearMemberOpen: () => dispatch({ type: "ui.memberOpen.clear" }),
     teamAdd: (member, addId) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not

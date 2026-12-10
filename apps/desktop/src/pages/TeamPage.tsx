@@ -842,6 +842,19 @@ function ShopTeam({ shop }: { shop: string | null }) {
   }, [pauseAsk, shop, readingTeam, loadState, pausePlace]);
   // An ask this page never got to read (it was left first) is not kept for a later visit.
   useEffect(() => () => getStore().actions.clearPauseAsk(), []);
+  // A member found by name in the command menu opens their page here (item 359; the flow's "⌘K, then type a member's name"), read once. It
+  // needs no read of the team: the page is drawn from the members the store lists, which are the ones the menu found them among. It is taken
+  // whether or not the page could open (a person who only helps has no members here, and the menu opens their chat), so an ask that could not
+  // be met opens nothing on a later quiet moment. An ask for another shop is left for the switch to clear, as the pause ask is.
+  const memberOpen = s.ui.memberOpen;
+  useEffect(() => {
+    if (!memberOpen || memberOpen.shop !== shop) return;
+    s.clearMemberOpen();
+    if (!helped && rows.some((r) => r.name === memberOpen.bot)) setViewing(memberOpen.bot);
+    // `s` is the store handle, and `rows` and `helped` are read as this draw has them, which is the draw the ask arrived in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberOpen, shop]);
+  useEffect(() => () => getStore().actions.clearMemberOpen(), []);
   // Picks a currently laid-out element so narrow-viewport focus recovery lands on the visible overflow trigger when desktop buttons are hidden.
   const visibleEl = (selector: string): HTMLElement | null => {
     const el = document.querySelector<HTMLElement>(selector);

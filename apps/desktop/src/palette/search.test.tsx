@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { buildGroups, flat, noneWords, RECENT_LIMIT, resultCount, type Group } from "./groups";
-import { memberRows, moreRoutes, type PaletteCtx } from "./registry";
+import { memberRoute, memberRows, moreRoutes, type PaletteCtx } from "./registry";
 import { moreEntries } from "../sidebar/menu";
 import { PaletteView } from "./Palette";
 
@@ -83,7 +83,7 @@ describe("before anything is typed", () => {
 });
 
 describe("typed", () => {
-  it("finds a member by the name shown, says Team member beside them, and opens their chat", () => {
+  it("finds a member by the name shown, says Team member beside them, and opens them by the name the runtime knows them by", () => {
     const nam = flat(buildGroups(ctx(), "nam", [])).find((r) => r.id === "member:nam")!;
     expect(nam.label).toBe("Nam");
     expect(nam.hint).toBe("Team member");
@@ -94,6 +94,19 @@ describe("typed", () => {
   it("finds a member by the name the runtime knows them by too", () => {
     const c = ctx({ bots: [{ name: "kai-shop", displayName: "Kai" }] });
     expect(ids(buildGroups(c, "kai-shop", []))).toContain("member:kai-shop");
+  });
+
+  // "⌘K, then type a member's name" is a way in to the member's page (item 359, flows/team.md); only a person who helps at the shop has
+  // no such page, and goes on getting the member's main chat.
+  it("sends a found member to their page, and to their main chat where the person only helps", () => {
+    const opened: string[] = [];
+    const open = { page: (bot: string) => void opened.push(`page:${bot}`), chat: (bot: string) => void opened.push(`chat:${bot}`) };
+    for (const helper of [false, true]) {
+      flat(buildGroups(ctx({ openMember: memberRoute(helper, open) }), "nam", []))
+        .find((r) => r.id === "member:nam")!
+        .run();
+    }
+    expect(opened).toEqual(["page:nam", "chat:nam"]);
   });
 
   it("does not list the whole team for the words beside them", () => {

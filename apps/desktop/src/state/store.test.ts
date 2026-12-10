@@ -1407,6 +1407,32 @@ describe("store", () => {
       expect(store.getState().ui.pauseAsk).toBeNull();
     });
 
+    it("opens My team with a member's own page asked for from the command menu, keeps one ask, and drops it on a shop switch (item 359)", async () => {
+      const { store } = await shops();
+      expect(store.getState().ui.memberOpen).toBeNull();
+      store.actions.openMemberPage("nam");
+      // My team opens over whatever the menu was pressed on, with nothing to go back to
+      expect(store.getState().ui).toMatchObject({ view: "team", back: "chat", memberOpen: { shop: "a", bot: "nam", seq: 1 } });
+      // a second member found before My team has read the first is the one ask: the slot holds the newest, as the draft's does
+      store.actions.openMemberPage("pim");
+      expect(store.getState().ui.memberOpen).toMatchObject({ shop: "a", bot: "pim", seq: 2 });
+      store.actions.clearMemberOpen();
+      expect(store.getState().ui.memberOpen).toBeNull();
+      // clearing nothing changes nothing: the same state object comes back, so no page draws again for it
+      const before = store.getState();
+      store.actions.clearMemberOpen();
+      expect(store.getState()).toBe(before);
+      // an ask for shop a that My team never read is gone once the owner switches to shop b, so b opens no member's page nobody asked for
+      store.actions.openMemberPage("nam");
+      expect(store.getState().ui.memberOpen).toMatchObject({ shop: "a", bot: "nam" });
+      await store.actions.switchShop("b");
+      expect(store.getState().ui.memberOpen).toBeNull();
+      // the pause ask is its own slot: asking for a member's page neither makes nor takes it
+      store.actions.openPauseAsk();
+      store.actions.openMemberPage("nam");
+      expect(store.getState().ui).toMatchObject({ pauseAsk: { shop: "b" }, memberOpen: { shop: "b", bot: "nam" } });
+    });
+
     it("forwards addId on teamAdd and distinguishes lost-reply replay from another device's race win (item 327b)", async () => {
       const { f, store } = await shops();
       const baseReq = f.bridge.request;
