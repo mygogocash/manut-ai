@@ -113,9 +113,10 @@ export function preloadLangs(): void {
   for (const l of LANGS) void loadLang(l);
 }
 
-/** Preload the dictionaries while a language picker shows (Settings › General, the account menu's languages, the first
- *  run's Welcome), so the language a person picks there switches at once, as it did before item rfb1, while a window
- *  that never shows a picker never fetches them. */
+/** Preload the dictionaries while a language picker shows (Settings › General, the account menu's languages), so the
+ *  language a person picks there switches at once, as it did before item rfb1, while a window that never shows a picker
+ *  never fetches them. The first run's Welcome does not use this: it calls `preloadLangs` only when the picker is focused
+ *  or a pointer is over it (item rfc1), so the first load fetches nothing but the active language. */
 export function usePreloadLangs(): void {
   useEffect(preloadLangs, []);
 }

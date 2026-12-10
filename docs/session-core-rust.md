@@ -541,7 +541,9 @@ this computer until main takes them, and journals each decision of an ask (`ask.
 keeps a question's answer words on its `ask.decided` line (`docs/decisions/221e-window-turn-stop.md`). Item 221f makes the turn-bound stop
 one function for the window's Stop through the core and through main (`ChatSessions::stop_turn`, `chat_stop_turn`), has each chat's
 reader take the stop gate so a turn the agent starts by itself is read either before a Stop's check or after its interrupt, and expires a
-held message main has not taken in `HELD_WAIT` (two minutes) so it is never sent late (`docs/decisions/221f-window-core-rest.md`).
+held message main has not taken in `HELD_WAIT` (two minutes) so it is never sent late (`docs/decisions/221f-window-core-rest.md`). Item
+221g makes the stop gate each chat's own (`ChatSessions::gate`, dropped with its chat) and stamps each turn's row id (`turn_id`,
+`Turns::observe_stamp`, `turns::row_id`), which main's store and the window's fold both use (`docs/decisions/221g-gate-row-ids.md`).
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 

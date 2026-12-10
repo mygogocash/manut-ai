@@ -17,7 +17,7 @@
 // drawn (rule 3).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ApprovalChoice } from "../lib/protocol";
-import { answersSummary, asClarifyAnswers } from "../state/helpers";
+import { answersSummary, asClarifyAnswers, isCoreRow } from "../state/helpers";
 import { foldJournalItems } from "../sessions/journalFold";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
@@ -572,12 +572,36 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
 /** The lane's rows while main's snapshot is not answering (`stale`): the snapshot's rows older than the first one the core's fold also
  *  holds, then the fold's rows, which are this run's and newer, then the snapshot's asks after that point, which the fold keeps no card
  *  of. With no row in common the fold is wholly newer than the snapshot (a restored chat's rows carry other ids), so it follows all of
- *  it. Nothing is shown twice: a row the fold holds is drawn from the fold alone. At most `LIMITS.items` rows, the newest. */
+ *  it. Nothing is shown twice: a row the fold holds is drawn from the fold alone. At most `LIMITS.items` rows, the newest.
+ *
+ *  Item 221g: a turn's rows are named by the core (`isCoreRow`), alike in main's store and the fold, so a row of such a turn that only
+ *  main holds after that point (the answer a turn stopped halfway kept, which no journal line holds, since what streams is never
+ *  journalled; a turn main heard of before the fold read it) is known to be no row of the fold's, and is kept, right after the nearest
+ *  earlier row of main's the fold holds too. Any other row of main's there is left out as before: with an id of main's own count (a
+ *  snapshot from before the change, a turn the core did not number) it cannot be told from a fold row named otherwise, so keeping it
+ *  could draw one turn twice. */
 export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]): readonly ViewItem[] {
   if (!rows.length) return items;
   const folded = new Set(rows.map((r) => r.itemId));
   const first = items.findIndex((i) => folded.has(i.itemId));
   const older = (first === -1 ? items : items.slice(0, first)).filter((i) => !folded.has(i.itemId));
-  const asks = first === -1 ? [] : items.slice(first).filter((i) => i.kind === "ask" && !folded.has(i.itemId));
-  return [...older, ...rows, ...asks].slice(-LIMITS.items);
+  if (first === -1) return [...older, ...rows].slice(-LIMITS.items);
+  const asks: ViewItem[] = [];
+  // main's own core-named rows, by the id of the fold's row they follow
+  const after = new Map<string, ViewItem[]>();
+  let anchor = items[first]!.itemId;
+  for (const i of items.slice(first + 1)) {
+    if (folded.has(i.itemId)) anchor = i.itemId;
+    else if (i.kind === "ask") asks.push(i);
+    else if (isCoreRow(i.itemId)) after.set(anchor, [...(after.get(anchor) ?? []), i]);
+  }
+  const merged: ViewItem[] = [];
+  for (const r of rows) {
+    merged.push(r);
+    // taken once, so a fold that held one id twice still draws main's rows after it once
+    const mine = after.get(r.itemId);
+    if (mine) merged.push(...mine);
+    after.delete(r.itemId);
+  }
+  return [...older, ...merged, ...asks].slice(-LIMITS.items);
 }
