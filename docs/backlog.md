@@ -6,15 +6,16 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 1, waiting on another item 5, waiting on the owner 26, later 22, parked 4.
+In flight 2, ready to build 1, waiting on another item 5, waiting on the owner 26, later 22, parked 4.
 
-## In flight (1)
+## In flight (2)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 221k | `feat/window-helper-turns` | What 221j left (`docs/decisions/221j-window-stream.md`, its "Left" row): a terminal-helper lane's turns in a lane's window while main's page is away. Their events reach ... | Opus |
+| 358 | `fix/review-leftovers` | What the 8 Dec review of the desktop against AI IDEs left (#819, "Found and not fixed"; the owner's request of 8 Dec 2026 to align the desktop with AI IDEs ... | Sonnet |
 
 ## Ready to build (1)
 
