@@ -263,6 +263,8 @@ export function TerminalPanel() {
   const h = panelHeightIn(scope);
   const [winH, setWinH] = useState(() => window.innerHeight);
   const [drag, setDrag] = useState<number | null>(null);
+  // the tab row's place for Scripts… while no script is saved (item 358), handed to ScriptBar, which draws the button there
+  const [scriptSlot, setScriptSlot] = useState<HTMLElement | null>(null);
   // a drag writes to the project it began in, even if the view changed under it before it ended (rule 4)
   const start = useRef<{ y: number; h: number; scope: SizeScope } | null>(null);
   const height = clampPanelH(drag ?? h, winH);
@@ -386,7 +388,7 @@ export function TerminalPanel() {
           set(clampPanelH(panelHeightIn(scope), window.innerHeight) + (e.key === "ArrowUp" ? step : -step));
         }}
       />
-      <ScriptBar />
+      <ScriptBar slot={scriptSlot} />
       <div className="termpanel-bar">
         <div className="termpanel-tabs" role="tablist" aria-label={t("termpanel.tabs")}>
           {p.tabs.map((tab) => {
@@ -425,6 +427,10 @@ export function TerminalPanel() {
             <PlusIcon />
           </button>
         </div>
+        {/* Where Scripts… stands, right after the new-terminal button, while no script is saved (ScriptBar.tsx); outside the tab strip,
+            which scrolls and would clip the sheet that opens from it */}
+        <span className="termpanel-script-slot" ref={setScriptSlot} />
+        <span className="termpanel-fill" aria-hidden="true" />
         <button
           type="button"
           className="termpanel-ib"
