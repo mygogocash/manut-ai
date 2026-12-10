@@ -19,6 +19,7 @@ import { maskSecrets } from "../lib/secrets";
 import { watchFirstPaint } from "../measures/start";
 import { codeView } from "../code/codeView";
 import { inTauri } from "../lib/tauri";
+import { resumeMachines } from "../machines/client";
 
 let started = false;
 
@@ -68,7 +69,9 @@ function afterResume(): void {
   // else this reads one saved choice and does nothing (src/remote/state.ts).
   void import("../remote/state").then((m) => m.resumeRemote());
   // the machines this desktop paired with (item 108e): the client is built, and dials, only when the keychain holds one
-  void import("../machines/client").then((m) => m.resumeMachines());
+  // It is a static import now (the module is in the first load through the sidebar anyway), but it still runs after this function has
+  // finished, as the dynamic import made it, so the first render is not held for the keychain read.
+  queueMicrotask(() => void resumeMachines());
   // A lane window the page before this one left open when it loaded again (item 221) is shown from this page now, once the lane is back
   // in the list read above. Only the desktop app keeps such a window; elsewhere there is none to ask about.
   if (inTauri()) void import("./display").then((m) => m.adoptCarriedWindow());
