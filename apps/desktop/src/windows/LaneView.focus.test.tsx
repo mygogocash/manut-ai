@@ -41,7 +41,7 @@ describe("a card in the lane's window", () => {
   let root: Root;
   const draw = (item: ViewItem, opts: { core?: { asks: string[] } | null; answer?: LaneActions["answer"] } = {}) => {
     const core = opts.core
-      ? { state: { status: "live", rows: [item], cut: false, older: "none", asks: new Set(opts.core.asks), answers: { answering: [], notes: {} } } as FeedState, answer: (async () => "unavailable") as CoreFeed["answer"] }
+      ? { state: { status: "live", rows: [item], cut: false, older: "none", asks: new Set(opts.core.asks), answers: { answering: [], notes: {} }, olderRead: "idle", canOlder: false } as FeedState, answer: (async () => "unavailable") as CoreFeed["answer"], showOlder: async () => {} }
       : null;
     act(() => {
       root.render(
