@@ -18,14 +18,17 @@
 /// gap is two calls racing past the check at once, which can overshoot the allowance (never the shop's cap) by at most one
 /// call's worst case; that is a few satang of Haiku and is accepted for a free allowance.
 ///
-/// The allowance is counted against all of the shop's model spend this month, the team's calls included, because the meter
-/// keeps no per-feature total.
+/// The allowance is counted against all of the shop's model spend this month, the team's calls included. The meter keeps a
+/// total per feature since item 304f, and the status read shows it (`byFeature`), but which features the allowance should
+/// count is the owner's call with the allowance's size, so the check still reads the whole.
+///
+/// Each route names its own feature to the gateway (model-features.ts): `buddy_chat`, `buddy_stream` and `buddy_routine`.
 
 import { readJsonBody } from "./body";
 import { shopConsented } from "./chat";
 import { createRoutine, proposedTiming, readRoutineAnswer } from "@manut/routine-rules";
-import { callModel, callModelNamed, streamModel, type ModelCallResult, type ModelGatewayEnv, type StreamOpenResult } from "./model-gateway";
-import type { UsageState } from "./model-meter";
+import { callModel, callModelNamed, featureView, streamModel, type ModelCallResult, type ModelGatewayEnv, type StreamOpenResult } from "./model-gateway";
+import type { FeatureShares, UsageState } from "./model-meter";
 import {
   bangkokMonth,
   ceilSatang,
@@ -132,7 +135,7 @@ export async function buddyHostedRoute(request: Request, url: URL, env: BuddyHos
   return chatting ? chat(request, env, caller.shop, provider, options) : status(env, caller.shop, options.now ?? Date.now);
 }
 
-type Month = { capSatang: number; spentMillisatang: number; heldMillisatang: number };
+type Month = { capSatang: number; spentMillisatang: number; heldMillisatang: number; features: FeatureShares };
 
 /// The shop's month as the meter holds it, or a refusal to send.
 async function readMonth(env: BuddyHostedEnv, shop: string, now: () => number): Promise<Month | Response> {
@@ -155,6 +158,8 @@ async function readMonth(env: BuddyHostedEnv, shop: string, now: () => number): 
       capSatang: shownCap(env, settings.settings.defaultCapSatang, state).capSatang,
       spentMillisatang: state.totals.spentMillisatang,
       heldMillisatang: state.holds.reduce((sum, hold) => sum + hold.worstMillisatang, 0),
+      // From the same read as the whole, so the shares add up to it (model-meter.ts, `featureShares`).
+      features: state.totals.features,
     };
   } catch {
     return json({ error: "hosted_unavailable" }, 503);
@@ -169,7 +174,9 @@ function effectiveAllowance(env: BuddyHostedEnv, month: Month): number {
 async function status(env: BuddyHostedEnv, shop: string, now: () => number): Promise<Response> {
   const month = await readMonth(env, shop, now);
   if (month instanceof Response) return month;
-  return json({ on: true, allowanceSatang: effectiveAllowance(env, month), spentSatang: ceilSatang(month.spentMillisatang) });
+  // The month's spend by feature (item 304f), each share in whole satang rounded up as the whole is.
+  const byFeature = featureView(month.features).map(({ feature, spentSatang }) => ({ feature, spentSatang }));
+  return json({ on: true, allowanceSatang: effectiveAllowance(env, month), spentSatang: ceilSatang(month.spentMillisatang), byFeature });
 }
 
 /// The conversation as the gateway takes it, or null when the body is not a bounded `{ system, messages }`.
@@ -247,7 +254,7 @@ async function chat(request: Request, env: BuddyHostedEnv, shop: string, provide
   Promise<Response> {
   const ready = await checked(request, env, shop, options, false);
   if (ready instanceof Response) return ready;
-  const answered = await callModel(env, shop, ready.built, { provider, ...(options.now ? { now: options.now } : {}) });
+  const answered = await callModel(env, shop, "buddy_chat", ready.built, { provider, ...(options.now ? { now: options.now } : {}) });
   if (!answered.ok) return refusal(answered);
   return json({ text: answered.text });
 }
@@ -301,7 +308,7 @@ async function routine(request: Request, env: BuddyHostedEnv, shop: string, prov
   };
   const refused = await allowed(env, shop, built, options);
   if (refused) return refused;
-  const answered = await callModelNamed(env, shop, built, {
+  const answered = await callModelNamed(env, shop, "buddy_routine", built, {
     provider,
     requestKey: body.requestId,
     ...(options.now ? { now: options.now } : {}),
@@ -328,7 +335,7 @@ async function stream(request: Request, env: BuddyHostedEnv, shop: string, provi
   Promise<Response> {
   const ready = await checked(request, env, shop, options, true);
   if (ready instanceof Response) return ready;
-  const opened: StreamOpenResult = await streamModel(env, shop, ready.built, {
+  const opened: StreamOpenResult = await streamModel(env, shop, "buddy_stream", ready.built, {
     provider,
     requestKey: ready.requestId!,
     // The person's closed connection stops the call even before the provider's first answer, when the body's cancel hook

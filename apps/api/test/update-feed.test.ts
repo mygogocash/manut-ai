@@ -438,7 +438,7 @@ describe("the producers", () => {
     };
     const spend = async (millisatang: number) => {
       const nowMs = Date.now();
-      const { callId } = await meter("/model/reserve", { model: "claude-sonnet-5-5", worstMillisatang: millisatang,
+      const { callId } = await meter("/model/reserve", { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: millisatang,
         defaultCapSatang: 20_000, nowMs });
       await meter("/model/settle", { callId, inputTokens: 1, outputTokens: 1, millisatang, nowMs });
     };

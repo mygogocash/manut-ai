@@ -5046,10 +5046,16 @@ the allowance's size and the prices are the owner's decisions, not made yet (`ap
 the switch. `BUDDY_FREE_ALLOWANCE_SATANG` (a string of digits, whole satang a shop a Bangkok month) sets the allowance; the
 constant of the same name is 0 until the owner sets it, and a value that is not a whole number reads as 0.
 
-**`GET /v1/buddy/hosted`** answers `{ on, allowanceSatang, spentSatang }` with `cache-control: no-store`, so the desktop can
+**`GET /v1/buddy/hosted`** answers `{ on, allowanceSatang, spentSatang, byFeature }` with `cache-control: no-store`, so the desktop can
 show the hosted choice as "coming soon" or available. Off, it answers `{ on: false, allowanceSatang: null, spentSatang: null }`
 and reads nothing, not even a session. On, it needs the owner's session (401 without one, 403 `owner_only` for a helper) and
 answers the smaller of the shop's cap and the allowance, and the shop's spend this month in whole satang (rounded up).
+`byFeature` (item 304f) is that month's spend by what made each call, read in the same read as `spentSatang`:
+`[{ feature, spentSatang }]`, only the features that made a call, in the order `manut_chat`, `team_work`, `daily_summary`,
+`buddy_chat`, `buddy_stream`, `buddy_routine`, then `before_features` (spend from before features were counted), each in
+whole satang rounded up (so the shares can add up to a satang or two more than `spentSatang`, never less). A month with no
+call answers `[]`. The list may grow: a reader that meets a feature it does not know says it could not read the
+breakdown rather than guess (`docs/model-gateway.md`, "Spend by feature").
 
 **`POST /v1/buddy/hosted/chat`** with `{ system, messages: [{ role: "user" | "assistant", text }] }`: `system` and each text
 are non-empty (at most 16,000 and 20,000 characters), at most 100 messages, the first from the user, no other keys, the body
@@ -5065,8 +5071,8 @@ gateway holds the worst case before the provider is asked and settles at the pro
 same meter and month just before the gateway's own hold: the month's spend, plus holds, plus this call's worst case must be
 within the allowance, else 402 before anything is held. The gateway's hold then guards the shop's cap as always. Two calls
 racing past the check can overshoot the allowance (never the cap) by one call's worst case, a fraction of a satang. The
-allowance counts all of the shop's model spend this month, the team's calls included, since the meter keeps no per-feature
-total. While on, every try counts in `CHAT_LIMITER`; while off nothing does.
+allowance counts all of the shop's model spend this month, the team's calls included. The meter keeps the spend by feature
+since item 304f, but which features the allowance counts is the owner's call with its size, so the check reads the whole. While on, every try counts in `CHAT_LIMITER`; while off nothing does.
 
 ### Buddy's hosted allowance, streamed (item 304c)
 

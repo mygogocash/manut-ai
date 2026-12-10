@@ -236,7 +236,7 @@ export async function runDailySummary(env: SummaryEnv, tenant: string, day: Summ
     await skippedForBudget(env, tenant, now());
     return "budget";
   }
-  const answered = await callModel(env, tenant, request, options);
+  const answered = await callModel(env, tenant, "daily_summary", request, options);
   if (!answered.ok) {
     if (answered.status === 402) {
       await skippedForBudget(env, tenant, now());

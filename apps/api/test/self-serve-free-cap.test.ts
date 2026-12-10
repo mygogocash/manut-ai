@@ -96,7 +96,7 @@ const usage = (target: Env, tenant: string) => callWith(target, `/v1/admin/model
 async function reserve(tenant: string, worstMillisatang: number, freeCapSatang?: unknown) {
   const response = await tenantCall(bindings, tenant, "/model/reserve", { method: "POST",
     headers: { "content-type": "application/json", "x-model": "1" },
-    body: JSON.stringify({ tenant, model: WORKER_MODEL, worstMillisatang, defaultCapSatang: DEFAULT_CAP_SATANG,
+    body: JSON.stringify({ tenant, model: WORKER_MODEL, feature: "team_work", worstMillisatang, defaultCapSatang: DEFAULT_CAP_SATANG,
       ...(freeCapSatang === undefined ? {} : { freeCapSatang }), nowMs: Date.now() }) });
   return { status: response.status, body: (await response.json()) as Record<string, unknown> };
 }
@@ -105,7 +105,7 @@ describe("with the free cap off", () => {
   it("unset: a waiting team makes no call and its budget page reads exactly as before", async () => {
     const team = await waitingTeam();
     const model = recording();
-    expect(await callModel(withCap(undefined), team.tenant, REQUEST, { provider: model.provider }))
+    expect(await callModel(withCap(undefined), team.tenant, "manut_chat", REQUEST, { provider: model.provider }))
       .toEqual({ ok: false, status: 403, error: "not_counted_in" });
     expect(model.requests).toEqual([]);
     // The page shows the counted-in cap it always showed, with no word of a free cap.
@@ -118,7 +118,7 @@ describe("with the free cap off", () => {
 
   it("0 is off as unset is", async () => {
     const team = await waitingTeam();
-    expect(await callModel(withCap("0"), team.tenant, REQUEST, { provider: recording().provider }))
+    expect(await callModel(withCap("0"), team.tenant, "manut_chat", REQUEST, { provider: recording().provider }))
       .toMatchObject({ ok: false, status: 403, error: "not_counted_in" });
     expect((await budget(withCap(0), team.owner)).body).not.toHaveProperty("freeCap");
   });
@@ -130,11 +130,11 @@ describe("with the free cap off", () => {
     const unset = (await budget(withCap(undefined), waiting.owner)).body;
     for (const value of BAD) {
       const model = recording();
-      expect(await callModel(withCap(value), waiting.tenant, REQUEST, { provider: model.provider }), String(value))
+      expect(await callModel(withCap(value), waiting.tenant, "manut_chat", REQUEST, { provider: model.provider }), String(value))
         .toEqual({ ok: false, status: 403, error: "not_counted_in" });
       expect(model.requests, String(value)).toEqual([]);
       expect((await budget(withCap(value), waiting.owner)).body, String(value)).toEqual(unset);
-      expect(await callModel(withCap(value), counted.tenant, REQUEST, { provider: model.provider }), String(value))
+      expect(await callModel(withCap(value), counted.tenant, "manut_chat", REQUEST, { provider: model.provider }), String(value))
         .toMatchObject({ ok: true });
     }
   });
@@ -145,7 +145,7 @@ describe("with the free cap on", () => {
     const team = await waitingTeam();
     const target = withCap(String(FREE));
     const model = recording();
-    const answered = await callModel(target, team.tenant, REQUEST, { provider: model.provider });
+    const answered = await callModel(target, team.tenant, "manut_chat", REQUEST, { provider: model.provider });
     expect(answered).toMatchObject({ ok: true });
     expect(model.requests).toHaveLength(1);
     const spent = answered.ok ? answered.costSatang : NaN;
@@ -170,7 +170,7 @@ describe("with the free cap on", () => {
   it("says freeCap on the gateway's refusal, so the chat can say the free allowance is used", async () => {
     const team = await waitingTeam();
     const big: ChatRequest = { ...REQUEST, maxOutputTokens: 16_000 };
-    const refused = await callModel(withCap("1"), team.tenant, big, { provider: recording().provider });
+    const refused = await callModel(withCap("1"), team.tenant, "manut_chat", big, { provider: recording().provider });
     expect(refused).toMatchObject({ ok: false, status: 402, error: "budget_exceeded", capSatang: 1, freeCap: true });
   });
 

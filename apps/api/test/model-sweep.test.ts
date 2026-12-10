@@ -29,7 +29,7 @@ async function meter<T = Record<string, unknown>>(tenant: string, path: string, 
 
 async function reserve(tenant: string, worstMillisatang: number, nowMs: number): Promise<string> {
   const answer = await meter<{ callId: string }>(tenant, "/model/reserve",
-    { model: "claude-sonnet-5-5", worstMillisatang, defaultCapSatang: 20_000, nowMs });
+    { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang, defaultCapSatang: 20_000, nowMs });
   expect(answer.status).toBe(200);
   return answer.body.callId;
 }

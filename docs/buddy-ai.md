@@ -100,7 +100,11 @@ from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers c
   is shown.
 - **Settings › Manut's AI in Connected** reads `GET /v1/buddy/hosted` when it opens: on, the allowance is a road and the row
   says how much of this month's allowance is used, in baht from whole satang; a read that fails says it could not tell, and
-  never that the allowance is closed. Practice has no backend and keeps it as "Coming soon".
+  never that the allowance is closed. Practice has no backend and keeps it as "Coming soon". Under the row it lists this
+  month's spend by what made each call (item 304f, the read's `byFeature`): the chat with Manut, the team's work, the daily
+  summary, the allowance's answers whole and streamed, routines read from the owner's words, and spend from before features
+  were counted. A month with no call says nothing was spent; a breakdown it cannot read (missing, or naming a feature this
+  app does not know) says it could not tell, never zero.
 - **Where it answers.** `ChoosingBuddy` takes the allowance only when a runtime hands it a hosted Buddy. Practice hands none.
   Connected's Buddy chat is the workspace's kept conversation on `POST /v1/chat/messages`, which already answers on Manut AI's
   own model through the same gateway and meter; whether the allowance's route should take its place there, losing the kept
@@ -131,6 +135,6 @@ gives these roads tools, each tool call goes through approval-core's ask as the 
 4. Tools on the own-key and hosted roads, each through approval-core.
 5. The hosted allowance inside the meter's own hold (today it is read first and held after, so overlapping calls can pass it
    together; the shop cap is still enforced atomically), and the month of the check carried into the hold.
-6. A per-feature total in the meter, so the allowance counts Buddy's calls alone and not the team's too, and Settings ›
-   Manut's AI shows the month's use by feature (304c's step 3, left for its own pull request).
+6. The allowance counting Buddy's calls alone and not the team's too: the meter keeps the spend by feature and Settings ›
+   Manut's AI shows it (item 304f), but which features the allowance counts is the owner's call with its size.
 7. A model menu for the allowance, once the gateway offers it more than one model (today `BUDDY_HOSTED_MODEL` alone).
