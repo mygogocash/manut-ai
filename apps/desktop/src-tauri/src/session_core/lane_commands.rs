@@ -1,6 +1,7 @@
 //! What a lane's own window sent and stopped through the core (item 221d), and the receipts it was given. A window's send names a
-//! command id of its own, recorded here before the message goes, so the same id sent again (a retry of a call whose answer was
-//! lost, a double press that reached the shell twice) is answered with the first one's receipt and never sends a second message.
+//! command id of its own, recorded here before the message is held for main (item 221e, `lane_held.rs`), so the same id sent again (a
+//! retry of a call whose answer was lost, a double press that reached the shell twice) is answered with the first one's receipt and
+//! never holds a second message.
 //! A press whose first call is still going is told so, and sends nothing either.
 //!
 //! The record is the shell's memory of this run only: a send is never sent again from it, by the shell or the window, and a window
@@ -19,14 +20,17 @@ pub const COMMAND_ID_MAX: usize = 128;
 /// `windows/laneActions.ts`), and one unit is at most three bytes, so every message the box can hold fits.
 pub const LANE_SEND_BYTES: usize = 60_000;
 
-/// What the core said of a window's send or stop. `refused` changed nothing; its `code` says why: `invalid` (no id, an id too long,
-/// no words, too many), `busy` (a turn runs: the window does not queue a message, as main does), `not_running` (a stop with no turn
-/// to stop), `in_progress` (the same id's first call is still going), `not_shown` (the window no longer shows the lane) and
-/// `not_taken` (the chat refused the input, so the agent never got it).
+/// What the core said of a window's send or stop. `held` (item 221e): the message waits for main's page, which sends it through its own
+/// send ([`crate::session_core::lane_held`]). `refused` changed nothing; its `code` says why: `invalid` (no id, an id too long, no
+/// words, too many), `full` (the lane holds as many messages as it may), `not_running` (a stop with no turn to stop), `ended` (a stop
+/// naming a turn that has ended, while another runs), `in_progress` (the same id's first call is still going), `not_shown` (the window
+/// no longer shows the lane), `gone` (the lane has no running chat) and `not_taken` (the chat refused the input, so the agent never
+/// got it).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum LaneReceipt {
-    Sent,
+
+    Held,
     Stopped,
     Refused { code: String },
 }
@@ -101,8 +105,8 @@ mod tests {
         let mut r = LaneCommands::default();
         assert_eq!(r.begin("s1", "w-1"), Begun::New);
         assert_eq!(r.begin("s1", "w-1"), Begun::Seen(LaneReceipt::refused("in_progress")), "a second call while the first goes sends nothing");
-        r.finish("s1", "w-1", LaneReceipt::Sent);
-        assert_eq!(r.begin("s1", "w-1"), Begun::Seen(LaneReceipt::Sent));
+        r.finish("s1", "w-1", LaneReceipt::Held);
+        assert_eq!(r.begin("s1", "w-1"), Begun::Seen(LaneReceipt::Held));
         assert_eq!(r.begin("s2", "w-1"), Begun::New, "another lane's id is its own");
     }
 
@@ -111,12 +115,12 @@ mod tests {
         let mut r = LaneCommands::default();
         for i in 0..=LANE_COMMANDS {
             assert_eq!(r.begin("s1", &format!("w-{i}")), Begun::New);
-            r.finish("s1", &format!("w-{i}"), LaneReceipt::Sent);
+            r.finish("s1", &format!("w-{i}"), LaneReceipt::Held);
         }
         assert_eq!(r.by_id.len(), LANE_COMMANDS);
-        assert_eq!(r.begin("s1", &format!("w-{LANE_COMMANDS}")), Begun::Seen(LaneReceipt::Sent), "the newest is kept");
+        assert_eq!(r.begin("s1", &format!("w-{LANE_COMMANDS}")), Begun::Seen(LaneReceipt::Held), "the newest is kept");
         // the oldest went: its finish records nothing, and its id is new again (never sent again by anyone by itself)
-        r.finish("s1", "w-0", LaneReceipt::Sent);
+        r.finish("s1", "w-0", LaneReceipt::Held);
         assert!(!r.by_id.contains_key(&("s1".into(), "w-0".into())));
     }
 

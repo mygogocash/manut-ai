@@ -28,7 +28,7 @@ interface Options {
   interruptResult?: boolean;
   settle?: () => Promise<"accepted" | "elsewhere">;
   /** What the window passes besides (item 221d): the core it sends and stops through while `away`, and where it keeps its words. */
-  extra?: Pick<Parameters<typeof createLaneActions>[0], "core" | "away" | "kept">;
+  extra?: Pick<Parameters<typeof createLaneActions>[0], "core" | "away" | "kept" | "onHeld">;
 }
 
 let shell: FakeShell;
@@ -627,12 +627,12 @@ describe("every action is one operation of its own", () => {
   });
 });
 
-describe("while main is away, Send and Stop go through the core, and the words are kept (item 221d)", () => {
+describe("while main is away, Send and Stop go through the core, and the words are kept (items 221d and 221e)", () => {
   type Sent = Awaited<ReturnType<CoreActs["send"]>>;
   type Stopped = Awaited<ReturnType<CoreActs["stopTurn"]>>;
   type CoreActs = NonNullable<Parameters<typeof createLaneActions>[0]["core"]>;
   /** A core the window sends and stops through, each answer given by the test. */
-  const core = (send: () => Promise<Sent> = async () => "sent", stop: () => Promise<Stopped> = async () => "stopped") => {
+  const core = (send: () => Promise<Sent> = async () => "held", stop: () => Promise<Stopped> = async () => "stopped") => {
     const sent: string[] = [];
     let stops = 0;
     const acts: CoreActs = {
@@ -647,7 +647,7 @@ describe("while main is away, Send and Stop go through the core, and the words a
     return { m, storage: { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) } };
   };
 
-  it("sends through the core once, never asks main, and clears the box", async () => {
+  it("holds the message in the core for main once, never asks main, clears the box, and reads the held list again", async () => {
     let away = true;
     const c = core();
     const { actions } = await rig({}, undefined, { core: c.acts, away: () => away });
@@ -664,6 +664,36 @@ describe("while main is away, Send and Stop go through the core, and the words a
     expect(effects.filter((e) => e.op === "send")).toEqual([{ op: "send", text: "and this" }]);
   });
 
+  it("tells the held list when a message was held, or may have been, and not when nothing was", async () => {
+    for (const [answer, told] of [["held", 1], ["unconfirmed", 1], ["full", 0], ["not_sent", 0]] as const) {
+      let reads = 0;
+      const c = core(async () => answer);
+      const { actions } = await rig({}, undefined, { core: c.acts, away: () => true, onHeld: () => (reads += 1) });
+      types(actions, "words");
+      await drive(actions.send());
+      expect(reads, answer).toBe(told);
+      actions.dispose();
+    }
+  });
+
+  it("puts a held message back in the box only when it fits, asking the core only then", async () => {
+    const { actions } = await rig({}, undefined, { core: core().acts, away: () => true });
+    types(actions, "typed since");
+    let asked = 0;
+    const take = async () => ((asked += 1), "taken back");
+    expect(await actions.putBack("taken back", take)).toBe(true);
+    expect(actions.getState().text).toBe("typed since\n\ntaken back");
+    // no room: the core is not asked, so the words stay held there and are not lost
+    types(actions, "x".repeat(MAX_DRAFT_CHARS - 5));
+    expect(await actions.putBack("taken back", take)).toBe(false);
+    expect(asked).toBe(1);
+    expect(actions.getState().note).toBe("no_room");
+    // the core did not give it back (main has it now): nothing changes in the box
+    types(actions, "");
+    expect(await actions.putBack("gone", async () => null)).toBe(false);
+    expect(actions.getState().text).toBe("");
+  });
+
   it("sends a doubled press once", async () => {
     let release!: (s: Sent) => void;
     const c = core(() => new Promise<Sent>((done) => (release = done)));
@@ -671,13 +701,13 @@ describe("while main is away, Send and Stop go through the core, and the words a
     types(actions, "once only");
     const first = actions.send();
     expect((await actions.send()).kind).toBe("unavailable");
-    release("sent");
+    release("held");
     expect((await first).kind).toBe("done");
     expect(c.sent).toEqual(["once only"]);
   });
 
   it.each([
-    ["busy", "busy"],
+    ["full", "held_full"],
     ["not_sent", "not_sent"],
     ["unavailable", "not_sent"],
   ] as const)("keeps the words when the core says %s, and says %s", async (answer, note) => {
@@ -706,7 +736,7 @@ describe("while main is away, Send and Stop go through the core, and the words a
     const going = actions.send();
     const before = actions.getState();
     actions.dispose();
-    release("sent");
+    release("held");
     await going;
     expect(actions.getState()).toBe(before);
   });
@@ -717,6 +747,7 @@ describe("while main is away, Send and Stop go through the core, and the words a
     ["not_stopped", "not_stopped"],
     ["unavailable", "not_stopped"],
     ["unconfirmed", "stop_unconfirmed"],
+    ["ended", "turn_ended"],
   ] as const)("stops through the core: %s is said as %s, and main is asked nothing", async (answer, note) => {
     const c = core(undefined, async () => answer);
     const { actions } = await rig({}, undefined, { core: c.acts, away: () => true });

@@ -31,7 +31,7 @@ import { NO_SKIPS, type ImportFound } from "../importPast/offer";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
-import { CORE_AGENTS, MOCK_PLAIN_CHAT_BASE, MockCore } from "./mockCore";
+import { CORE_AGENTS, CORE_HELD_KEY, MOCK_PLAIN_CHAT_BASE, MockCore, readHeld } from "./mockCore";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
 
@@ -518,6 +518,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   journalRead?: SessionHost["journalRead"];
   journalPrune?: SessionHost["journalPrune"];
   chatNotice?: SessionHost["chatNotice"];
+  laneTake?: SessionHost["laneTake"];
+  laneSettle?: SessionHost["laneSettle"];
+  onLaneHeld?: SessionHost["onLaneHeld"];
   constructor(private g: MockGlobals = globalThis as MockGlobals) {
     if (!g.__manutMockCore || typeof sessionStorage === "undefined" || typeof localStorage === "undefined") return;
     const core = new MockCore(sessionStorage, localStorage);
@@ -546,6 +549,19 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.outboxDone = async (ids) => {
       this.log({ op: "outbox.done", keep: [...ids] });
       core.doneWork(ids);
+    };
+    // item 221e: what a lane's own window held for main, taken from the store the window's stood-in shell writes, and the shell's
+    // `lane-held` heard as a change of that store from the other page
+    this.laneTake = async (session, page) => core.laneTake(session, page);
+    this.laneSettle = async (session, commandId, page, sent) => core.laneSettle(session, commandId, page, sent);
+    this.onLaneHeld = (fn) => {
+      if (typeof window === "undefined") return () => {};
+      const heard = (e: StorageEvent) => {
+        if (e.key !== CORE_HELD_KEY) return;
+        for (const s of new Set(readHeld(localStorage).filter((r) => r.state === "held").map((r) => r.session))) fn(s);
+      };
+      window.addEventListener("storage", heard);
+      return () => window.removeEventListener("storage", heard);
     };
     this.journalRead = async (session, before) => core.journalRead(session, before);
     this.journalPrune = async (keep) => core.journalPrune(keep);
@@ -1200,7 +1216,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // an answer is decided in the core, which journals the decision before the agent hears it, and keeps it decided even when the
     // delivery then fails (item 221d)
     if (input.kind === "approve") this.core?.decided(id, input.request_id, input.choice);
-    if (input.kind === "clarify") this.core?.decided(id, input.request_id, "answer");
+    if (input.kind === "clarify") this.core?.decided(id, input.request_id, "answer", input.answer);
     c.input(input, journal);
   }
   async chatClose(id: number) {

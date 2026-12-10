@@ -110,6 +110,34 @@
   flex: 1;
   color: var(--muted);
 }
+/* the messages the window held for main while main was away (item 221e): above the box, each with where it is and a way to take it back */
+.lane-held {
+  list-style: none;
+  margin: 0;
+  padding: 8px 16px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  max-height: 30vh;
+  overflow-y: auto;
+}
+.lane-held-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+}
+.lane-held-words {
+  margin: 0;
+  flex-basis: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .lane-box {
   display: flex;
   flex-direction: column;

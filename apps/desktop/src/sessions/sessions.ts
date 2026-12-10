@@ -44,6 +44,7 @@ import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifyErrorsEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
 import { createSteerQueue } from "./steerQueue";
+import { createWindowHeld, pageName } from "./windowHeld";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
 import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
 import type { TermOwner } from "./termOwner";
@@ -1469,6 +1470,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // an exit replayed in the adoption has ended the row already
     if (rec(id)?.status === "starting") patchRec(id, { status: "running", paused: undefined });
+    // what the lane's own window sent while this page was away goes now, through this page's own send (item 221e)
+    void windowHeld.take(id);
     return true;
   };
 
@@ -1735,6 +1738,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return false;
     }
   };
+
+  /** The messages a lane's own window held for main while this page was away (item 221e, windowHeld.ts): taken once and sent through
+   *  `send`, queued behind a running turn and never steered in, so each gets the notes, title and snapshot every message of the person's
+   *  gets here. */
+  const windowHeld = createWindowHeld({
+    host,
+    page: pageName(),
+    send: (id, text) => send(id, text, "queue"),
+    ready: (id) => {
+      const p = procs.get(id);
+      return p?.kind === "agent" && p.hostId !== undefined && keys.has(id);
+    },
+  });
+  // a window that holds a message while this page answers tells it at once; it lives as long as the store, as the bridge's listeners do
+  host.onLaneHeld?.((session) => void windowHeld.take(session));
 
   /**
    * A message from another chat into session `id`'s chat (item 102k, after Send there on that chat's card): marked by the caller as

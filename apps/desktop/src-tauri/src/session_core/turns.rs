@@ -8,9 +8,14 @@
 //!
 //! The edge goes to [`crate::power::Power`] as a source of its own, beside the page's (a TERMINALS agent printing, a bot's turn),
 //! so neither can end the other's hold.
+//!
+//! Each turn also gets a number here (item 221e), one count for every chat of the process, so no two turns of this run share one, a
+//! chat started again for the same session included. It is stamped on the turn's `turn.start` and `turn.end` events before any page
+//! or the journal hears them, and a lane's own window names the number it was shown when it presses Stop: the core stops only that
+//! turn ([`Turns::running`]), so a Stop that arrives after it ended never stops the next one.
 
-use serde_json::Value;
-use std::collections::HashSet;
+use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 type Edge = Box<dyn Fn(bool) + Send>;
@@ -19,6 +24,10 @@ type Edge = Box<dyn Fn(bool) + Send>;
 struct Inner {
     busy: HashSet<u32>,
     edge: Option<Edge>,
+    /// The number of each chat's latest turn, kept after it ends so its `turn.end` names it too. Taken from `counted`.
+    latest: HashMap<u32, u64>,
+    /// How many turns of every chat have started in this run: the next turn is numbered one past it.
+    counted: u64,
 }
 
 /// The chats mid-turn, and where their edges go.
@@ -42,6 +51,7 @@ impl Turns {
     }
 
     /// One event chat `chat`'s adapter emitted: a turn's start marks it busy, a turn's end idle.
+    #[cfg(test)]
     pub fn observe(&self, chat: u32, event: &Value) {
         match event.get("event").and_then(Value::as_str) {
             Some("turn.start") => self.set(chat, true),
@@ -50,14 +60,49 @@ impl Turns {
         }
     }
 
+    /// [`Turns::observe`], and the turn's number stamped on its `turn.start` and `turn.end` (item 221e), as `turn`. Every `turn.start`
+    /// is a new turn with the next number, since a page reads it as one; a `turn.end` names the chat's latest turn, and one of a chat
+    /// that never started a turn names none.
+    pub fn observe_stamp(&self, chat: u32, event: &mut Value) {
+        let kind = event.get("event").and_then(Value::as_str).map(str::to_string);
+        match kind.as_deref() {
+            Some("turn.start") => {
+                let n = {
+                    let mut i = self.inner();
+                    i.counted += 1;
+                    let n = i.counted;
+                    i.latest.insert(chat, n);
+                    n
+                };
+                self.set(chat, true);
+                event["turn"] = json!(n);
+            }
+            Some("turn.end") => {
+                let n = self.inner().latest.get(&chat).copied();
+                self.set(chat, false);
+                if let Some(n) = n {
+                    event["turn"] = json!(n);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Chat `chat`'s program ended: whatever its adapter said last, it works no more.
     pub fn ended(&self, chat: u32) {
         self.set(chat, false);
+        self.inner().latest.remove(&chat);
     }
 
     /// Whether chat `chat` is mid-turn now, for a phone's list (item 222).
     pub fn is_busy(&self, chat: u32) -> bool {
         self.inner().busy.contains(&chat)
+    }
+
+    /// Whether turn `turn` of chat `chat` is the one it runs now (item 221e): false once it ended, and false for any other turn.
+    pub fn running(&self, chat: u32, turn: u64) -> bool {
+        let i = self.inner();
+        i.busy.contains(&chat) && i.latest.get(&chat) == Some(&turn)
     }
 
     /// How many chats are mid-turn now.
@@ -133,6 +178,34 @@ mod tests {
         t.observe(1, &end());
         t.ended(1);
         assert_eq!(*seen.lock().unwrap(), [true, false]);
+    }
+
+    #[test]
+    fn each_turn_is_numbered_once_for_the_process_and_only_the_running_one_is_running() {
+        let t = Turns::default();
+        let mut s1 = start();
+        t.observe_stamp(1, &mut s1);
+        let mut s2 = start();
+        t.observe_stamp(2, &mut s2);
+        assert_eq!((s1["turn"].as_u64(), s2["turn"].as_u64()), (Some(1), Some(2)), "two chats' turns never share a number");
+        assert!(t.running(1, 1) && !t.running(1, 2), "only chat 1's own turn");
+        let mut e1 = end();
+        t.observe_stamp(1, &mut e1);
+        assert_eq!(e1["turn"].as_u64(), Some(1), "the end names the turn it ends");
+        assert!(!t.running(1, 1), "a turn that ended is not running");
+        let mut s3 = start();
+        t.observe_stamp(1, &mut s3);
+        assert_eq!(s3["turn"].as_u64(), Some(3));
+        assert!(!t.running(1, 1) && t.running(1, 3), "a Stop of the turn that ended does not reach the next one");
+        // a chat whose program ended forgets its turn, and an end it never started names none
+        t.ended(1);
+        assert!(!t.running(1, 3));
+        let mut stray = end();
+        t.observe_stamp(1, &mut stray);
+        assert!(stray.get("turn").is_none());
+        let mut other = json!({"event": "message", "text": "hi"});
+        t.observe_stamp(2, &mut other);
+        assert!(other.get("turn").is_none());
     }
 
     #[test]
