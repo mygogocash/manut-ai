@@ -49,4 +49,6 @@ export const pause = {
   "pause.say": "Everyone is paused.",
   // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
   "pause.resuming": "Resuming…",
+  // Pause everyone's confirm, while the request is on its way (item 359)
+  "pause.pausing": "Pausing…",
 };

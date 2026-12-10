@@ -30,7 +30,7 @@ import { keyResult } from "./filter";
 import { chatRows } from "./chats";
 import { buildGroups, flat, noneWords, resultCount, type Group } from "./groups";
 import { HOME_BOX, kitOf } from "../pages/home";
-import { moreRoutes, type PaletteCtx, type Row } from "./registry";
+import { memberRoute, moreRoutes, type PaletteCtx, type Row } from "./registry";
 import { helpedShop } from "../lib/shops";
 import { Icon } from "../ui/icons";
 import { AgentIcon } from "../ui/AgentIcon";
@@ -284,8 +284,9 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
         s.openSettings("workflows");
         void getWorkflows().runNow(file);
       },
-      // a member found by name opens their main chat, as My team's list does (item 323)
-      openMember: (bot) => void s.selectBot(bot),
+      // a member found by name opens their page on My team, the flow's "⌘K, then type a member's name" (item 359); Message there opens their
+      // main chat. A person who only helps has no members page to open (My team says it is the owner's), so their chat opens, as it did.
+      openMember: memberRoute(!!helpedShop(s.shops), { page: (bot) => s.openMemberPage(bot), chat: (bot) => void s.selectBot(bot) }),
       // More's Activity and Automations, as its menu opens them and to the same people: none to a helper
       ...moreRoutes(!!helpedShop(s.shops), { activity: () => s.openActivity(), automations: () => s.openAutomations() }),
       // nothing matched: Home's box takes the words, unsent, as a chip of Home's puts its words there. The person sends them from the

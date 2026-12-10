@@ -1,14 +1,17 @@
-// A team member's own page (the redesign's team flow, "Open a member"; item 237l): its face, name, role and status, what it may do
-// (its powers, read only, from the rules the Add dialog also reads) and its last jobs. A tile on My team opens it; Message opens the
-// member's chat, and Back returns to the grid with the focus on that tile (TeamPage.tsx).
+// A team member's own page (the redesign's team flow, "Open a member"; item 237l): its face, name, role and status, what it is doing
+// now (the line its tile says, item 359), what it may do (its powers, read only, from the rules the Add dialog also reads) and its last
+// jobs. A tile on My team opens it; Message opens the member's chat, and Back returns to the grid with the focus on that tile
+// (TeamPage.tsx).
 //
 // Nothing here grants or changes a power: a power is chosen where the member is added, through its own rules, and the page says so.
-// The jobs are the runtime's own list for this member; a read that failed says it could not be read, which is not "no jobs".
+// The jobs are the runtime's own list for this member; a read that failed says it could not be read, which is not "no jobs". For a
+// member that needs a look the page also reads its newest job, when that failed, for the reason its steps give (memberWhy.ts).
 import { useEffect, useRef, useState } from "react";
 import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
 import type { JobRow } from "../runtime/mission";
 import { focusIfLost } from "../lib/focusLost";
+import { AskLine } from "../sidebar/Needs";
 import { getStore } from "../state/store";
 import { ArrowLeft, Avatar, IconButton } from "../ui";
 import { stageTag, whenText } from "./job";
@@ -16,13 +19,20 @@ import { LOADING, type Load } from "./load";
 import { MenuPageFrame } from "./MenuPage";
 import { powerRows, type PowerRow } from "./addMemberRules";
 import { readMemberJobs } from "./memberJobs";
+import { failedJobOf, readMemberWhy } from "./memberWhy";
 import type { MemberStatus } from "./team";
 import { faceState } from "../ui/face";
-import { TILE_TONE, tileWord } from "./teamTiles";
+import type { TeamLine } from "./teamLine";
+import { TILE_TONE, tileDetail, tileWord } from "./teamTiles";
 
 export interface MemberPageProps {
   /** the member, as its tile names it */
   member: { name: string; displayName: string; role: string; status: MemberStatus };
+  /** What the member is doing, what waits for them or why they are not at work: the line its tile says (teamLine.ts), so that the two never
+   *  differ. None for a member the runtime cannot reach, or whose status is not known yet. */
+  line?: TeamLine | null;
+  /** The reason the failed job of a member that needs a look gives (memberWhy.ts): drawn once read, and never for another status. */
+  why?: Load<string | null> | null;
   powers: readonly PowerRow[];
   jobs: Load<JobRow[]>;
   /** The jobs read were only the runtime's newest across every member, so older ones of this member may be missing (memberJobs.ts). */
@@ -36,8 +46,13 @@ export interface MemberPageProps {
 
 const standingWord = (p: PowerRow) => t(p.standing === "allowed" ? "addm.allowed" : "addm.ask");
 
-export function MemberPageView({ member, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry }: MemberPageProps) {
+export function MemberPageView({ member, line = null, why = null, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry }: MemberPageProps) {
   const name = member.displayName;
+  // The tile's own words for the line, so the page says what the tile says. A reason read from a job's steps is added for a member that needs
+  // a look, once it is read, and when it is not the words the line already says: a read still on its way, one that was refused and a job
+  // with no failed step add nothing, and take nothing back from what is already said.
+  const detail = tileDetail(line, nowMs);
+  const reason = member.status === "stuck" && why?.kind === "ready" && why.value && why.value !== detail?.words ? why.value : null;
   const back = (
     <IconButton label={t("member.back")} className="head-back" onClick={onBack} data-testid="member-back">
       <ArrowLeft />
@@ -46,30 +61,53 @@ export function MemberPageView({ member, powers, jobs, more = false, nowMs, onBa
   return (
     <MenuPageFrame page="team" title={name} lead={back}>
       <div className="teamp tp">
-        <div className="pane mp" data-testid="member-page" data-member={member.name}>
-          <div className="mp-head">
+        {/* The page's classes are `mem`, with their rules in teamTiles.css. They were `mp`, the model picker's, whose global rules drew this
+            whole page as a 26px pill (item 359). */}
+        <div className="pane mem" data-testid="member-page" data-member={member.name}>
+          <div className="mem-head">
             <Avatar bot={member.name} size={56} state={faceState(member.status) ?? undefined} />
-            <div className="mp-id">
-              <span className="mp-role" data-testid="member-role">
+            <div className="mem-id">
+              <span className="mem-role" data-testid="member-role">
                 {member.role}
               </span>
               <span data-testid="member-status">
                 <Tag tone={TILE_TONE[member.status]}>{tileWord(member.status)}</Tag>
               </span>
+              {/* One polite region, there before anything is in it, so a change of what the member is doing is said once and the page's
+                  opening says nothing. How long the turn has run moves with the clock, so it is beside the region and not in it. */}
+              <div className="mem-line" data-kind={detail?.kind ?? "none"} data-testid="member-line">
+                <div role="status" aria-live="polite" className="mem-said">
+                  {detail?.words && (
+                    <span className="words" data-testid="member-line-words">
+                      {detail.kind === "asks" ? <AskLine text={detail.words} /> : detail.words}
+                    </span>
+                  )}
+                  {reason && (
+                    <span className="why" data-testid="member-why">
+                      {t("member.why", { reason })}
+                    </span>
+                  )}
+                </div>
+                {detail?.meta && (
+                  <span className="when" data-testid="member-line-meta">
+                    {detail.meta}
+                  </span>
+                )}
+              </div>
             </div>
             <Button kind="primary" onClick={onMessage} testId="member-message">
               {t("member.message", { name })}
             </Button>
           </div>
 
-          <h2 className="mp-h">{t("member.powers", { name })}</h2>
+          <h2 className="mem-h">{t("member.powers", { name })}</h2>
           {powers.length === 0 ? (
-            <p className="mp-note" data-testid="member-powers-none">
+            <p className="mem-note" data-testid="member-powers-none">
               {t("member.powersNone", { name })}
             </p>
           ) : (
             <>
-              <ul className="mp-list" data-testid="member-powers">
+              <ul className="mem-list" data-testid="member-powers">
                 {powers.map((p) => (
                   <li key={p.id} data-testid={`member-power-${p.id}`}>
                     <span className="grow">{p.label}</span>
@@ -77,24 +115,24 @@ export function MemberPageView({ member, powers, jobs, more = false, nowMs, onBa
                   </li>
                 ))}
               </ul>
-              <p className="mp-note">{t("member.powersNote", { name })}</p>
+              <p className="mem-note">{t("member.powersNote", { name })}</p>
             </>
           )}
 
           {/* tabIndex -1: Try again hands the focus to this heading before it is removed (CodeRabbit on #849) */}
-          <h2 className="mp-h" tabIndex={-1} data-testid="member-jobs-h">
+          <h2 className="mem-h" tabIndex={-1} data-testid="member-jobs-h">
             {t("member.jobs")}
           </h2>
           {/* One polite region for the read's whole life, loading, failed or empty, so a change is said once and never as an interruption;
               Try again is outside it, a control and not a status (CodeRabbit on #849) */}
-          <div className="mp-note" role="status" aria-live="polite" data-testid="member-jobs-status">
+          <div className="mem-note" role="status" aria-live="polite" data-testid="member-jobs-status">
             {jobs.kind === "loading" && <span data-testid="member-jobs-loading">{t("member.jobsLoading")}</span>}
             {jobs.kind === "unavailable" && <span data-testid="member-jobs-failed">{t("member.jobsFailed", { name })}</span>}
             {jobs.kind === "ready" && jobs.value.length === 0 && !more && <span data-testid="member-jobs-none">{t("member.jobsNone", { name })}</span>}
             {jobs.kind === "ready" && more && <span data-testid="member-jobs-older">{t("member.jobsOlder", { name })}</span>}
           </div>
           {jobs.kind === "unavailable" && (
-            <Button kind="quiet" onClick={onRetry} testId="member-jobs-retry">
+            <Button kind="quiet" className="mem-retry" onClick={onRetry} testId="member-jobs-retry">
               {t("member.retry")}
             </Button>
           )}
@@ -123,10 +161,29 @@ export function MemberPageView({ member, powers, jobs, more = false, nowMs, onBa
 }
 
 /** The page for one member of the workspace shown. Its jobs are read for this workspace and member alone: a switch of workspace or a
- *  later read leaves an answer that lands late unused (`readMemberJobs`), and leaving the page drops the one on its way. */
-export function MemberPage({ shop, switching, row, onBack, onMessage }: { shop: string | null; switching: boolean; row: MemberPageProps["member"]; onBack: () => void; onMessage: () => void }) {
+ *  later read leaves an answer that lands late unused (`readMemberJobs`), and leaving the page drops the one on its way. The jobs are
+ *  read again when the member's status changes, so what the page says of its last jobs, and why a member needs a look, is never from
+ *  before it did. `line` is the member's tile's line and `nowMs` the clock it is told against (the page's own when not given). */
+export function MemberPage({
+  shop,
+  switching,
+  row,
+  line = null,
+  nowMs,
+  onBack,
+  onMessage,
+}: {
+  shop: string | null;
+  switching: boolean;
+  row: MemberPageProps["member"];
+  line?: TeamLine | null;
+  nowMs?: number;
+  onBack: () => void;
+  onMessage: () => void;
+}) {
   const key = `${shop ?? ""}\u0000${row.name}`;
-  const [done, setDone] = useState<{ key: string; jobs: Load<JobRow[]>; more: boolean } | null>(null);
+  // `status` is the member's when the read began: a list read before the member stopped is not asked why it stopped
+  const [done, setDone] = useState<{ key: string; status: MemberStatus; jobs: Load<JobRow[]>; more: boolean } | null>(null);
   const [reads, setReads] = useState(0);
   const turn = useRef(0);
   useEffect(() => {
@@ -142,26 +199,51 @@ export function MemberPage({ shop, switching, row, onBack, onMessage }: { shop: 
       latest: () => turn.current === mine,
       switching: () => getStore().getState().shops.switching !== null,
     }).then((r) => {
-      if (r) setDone({ key, jobs: r, more: "more" in r && r.more === true });
+      if (r) setDone({ key, status: row.status, jobs: r, more: "more" in r && r.more === true });
     });
     return () => {
-      // unmount or another member: the read on its way is no longer wanted
+      // unmount, another member or a change of status: the read on its way is no longer wanted
       turn.current += 1;
     };
-  }, [key, reads, shop, row.name, switching]);
+  }, [key, reads, shop, row.name, row.status, switching]);
+  // Why a member needs a look (item 359): the steps of its newest job, when that one failed, read only while the member needs a look and
+  // from a list of jobs read while it did. A read that is refused, or a job with no failed step, leaves the page saying what its tile says.
+  const failedId = !switching && row.status === "stuck" && done?.key === key && done.status === "stuck" && done.jobs.kind === "ready" ? (failedJobOf(done.jobs.value)?.id ?? null) : null;
+  const [whyDone, setWhyDone] = useState<{ key: string; job: string; why: Load<string | null> } | null>(null);
+  const whyTurn = useRef(0);
+  useEffect(() => {
+    const mine = ++whyTurn.current;
+    if (!failedId) return;
+    void readMemberWhy({
+      shop,
+      ask: () => getStore().actions.missionJob(failedId),
+      shown: () => getStore().getState().shops.current,
+      latest: () => whyTurn.current === mine,
+      switching: () => getStore().getState().shops.switching !== null,
+    }).then((r) => {
+      if (r) setWhyDone({ key, job: failedId, why: r });
+    });
+    return () => {
+      // unmount, another member or a job that is no longer the one: the read on its way is no longer wanted
+      whyTurn.current += 1;
+    };
+  }, [key, failedId, shop]);
   // Entering the page removed the tile that was focused: Back takes the focus, unless the person already moved on (CodeRabbit on #849)
   useEffect(() => {
     focusIfLost(document.querySelector<HTMLElement>('[data-testid="member-back"]'));
   }, []);
   // what was read for another workspace or member is never shown for this one
   const jobs = !switching && done?.key === key ? done.jobs : LOADING;
+  const why = failedId && whyDone?.key === key && whyDone.job === failedId ? whyDone.why : null;
   return (
     <MemberPageView
       member={row}
+      line={line}
+      why={why}
       powers={powerRows(row.name)}
       jobs={jobs}
       more={!switching && done?.key === key && done.more}
-      nowMs={Date.now()}
+      nowMs={nowMs ?? Date.now()}
       onBack={onBack}
       onMessage={onMessage}
       onOpenJob={(id) => getStore().actions.openJob(id)}

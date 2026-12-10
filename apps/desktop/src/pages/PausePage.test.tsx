@@ -124,6 +124,17 @@ describe("the question", () => {
     expect(html.indexOf('data-testid="pause-keep"')).toBeGreaterThan(html.indexOf('data-testid="pause-confirm"'));
   });
 
+  // Item 359, gap 6 (flows/team.md "Pause everyone", Loading): the confirm says what it is doing while the request is on its way, as the
+  // removal's says "Removing…" and the banner's Resume "Resuming…". A held button with the same words reads as one that did nothing.
+  it("says Pausing… on the confirm while the request is on its way, and its own name again when it is not", async () => {
+    const rt = await demoRuntime();
+    const state: Load<TeamState> = { kind: "ready", value: await rt.request("team.state", {}) };
+    expect(draw(state, { ui: ui({ ask: true, busy: true }) })).toMatch(/<button[^>]*class="btn danger solid"[^>]*disabled=""[^>]*data-testid="pause-confirm"[^>]*>Pausing…<\/button>/);
+    expect(draw(state, { ui: ui({ ask: true }) })).toMatch(/<button[^>]*class="btn danger solid"[^>]*data-testid="pause-confirm"[^>]*>Pause everyone<\/button>/);
+    // the safe answer is never held or renamed by the wait: it stays pressable, as the removal's Keep does
+    expect(draw(state, { ui: ui({ ask: true, busy: true }) })).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-keep"[^>]*>Keep working<\/button>/);
+  });
+
   it("holds the Pause button while the request is on its way, and says why the last one did not go", async () => {
     const rt = await demoRuntime();
     const state: Load<TeamState> = { kind: "ready", value: await rt.request("team.state", {}) };
