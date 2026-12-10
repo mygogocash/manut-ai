@@ -71,7 +71,7 @@ whole flow in workerd with a deterministic stand-in worker (`apps/api/test/stand
 - **Cost.** `callModel` goes only through the model gateway (`model-gateway.ts`, `callModel`), metered against the
   shop's cap. A 402 `budget_exceeded` ends the attempt, failed with the reason `budget`: the control plane ends it,
   not the worker, so a worker that ignores the refusal still cannot go on.
-- **Drafts.** `draft` keeps what the worker wrote on the task for the owner to read (`DraftJSON` in task-object.ts:
+- **Drafts.** `draft` keeps what the worker wrote on the task for the owner to read (`DraftJSON` in task-types.ts:
   who wrote it and for which job as codes, the words, what it is about as ids, and what sending it would take). One per
   attempt, so a retried write never leaves two (`draft_exists`). A draft is not an action: it proposes nothing and opens
   no request. The task object lists them (`GET /drafts`) and the task export carries them.

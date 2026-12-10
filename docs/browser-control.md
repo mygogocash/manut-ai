@@ -613,7 +613,7 @@ The outpost's smaller slices (4 Dec 2026; item 275, "Next slices" item 4):
 
 The outpost, the rest (9 Dec 2026; item 275b; `docs/decisions/275b-outpost-rest.md`):
 
-- **Every step's row ends** (`OutpostRowJSON`, `alarm` and `/attempts/:id/outpost-close` in `task-object.ts`;
+- **Every step's row ends** (`OutpostRowJSON` in `task-types.ts`, `alarm` and `/attempts/:id/outpost-close` in `task-object.ts`;
   `closeRow` in `browser-control.ts`; `cutOff` on `ToolUpdate` in `packages/agent-events`). The task object keeps a
   record of each row an outpost's events start (`outpostRow:<stepId>`), with a close time, the step's own expiry, and
   ends each row once, whoever gets there first: the report that landed (`completed`, or `failed` with the outpost's
