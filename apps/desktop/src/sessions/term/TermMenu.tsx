@@ -20,6 +20,7 @@ import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { getTerminalSelectionForCopy } from "./engine-copy";
 import { historyChanged } from "./history";
 import { useSecondWindowOn } from "../../windows/secondWindowSetting";
+import { openTerminalInItsWindow, terminalTargetAt } from "../../windows/openInWindow";
 
 type ItemKey = "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown" | "openWindow";
 
@@ -77,9 +78,8 @@ async function changed(term: TermMenuRequest["term"]): Promise<void> {
   historyChanged(term);
 }
 
-/** Opens the terminal the menu was asked for in its own window (item 163n), loading the window's code only now. */
+/** Opens the terminal the menu was asked for in its own window (item 163n). */
 async function openWindow(host: Element): Promise<void> {
-  const { openTerminalInItsWindow, terminalTargetAt } = await import("../../windows/openInWindow");
   const target = terminalTargetAt(host);
   if (target) await openTerminalInItsWindow(target);
 }
