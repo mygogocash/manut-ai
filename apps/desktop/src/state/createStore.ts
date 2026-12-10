@@ -14,7 +14,8 @@ import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "..
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
-import { getDraft } from "../app/drafts";
+import { getDraft, setDraft } from "../app/drafts";
+import { setDraftShop, shopOf } from "../app/draftScope";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -611,6 +612,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shop.switched") navigation.clear();
     else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     state = next;
+    // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
+    // must already read the new workspace's. A null (signed out, no list) leaves the workspace that was open.
+    if (a.type === "shops") setDraftShop(state.shops.current);
     if (a.type === "event" && a.ev.event === "turn.start") {
       clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
     }
@@ -2321,6 +2325,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async removeThread(bot, thread, approval) {
       const key = threadKey(bot, thread);
+      // The workspace the thread is in: a switch while the removal is on its way must not hand what the thread held to another workspace's box
+      // (item 361).
+      const shop = shopOf();
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
       goneThreads.add(key);
@@ -2332,8 +2339,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
-        const typed = getDraft(key).trim();
-        if (texts.length) dispatch({ type: "ui.draft", bot: key, text: [...texts, ...(typed ? [typed] : [])].join("\n") });
+        const typed = getDraft(key, shop).trim();
+        if (texts.length) {
+          const back = [...texts, ...(typed ? [typed] : [])].join("\n");
+          // another workspace is shown: no box there has this thread's key, so the words wait in the draft of the thread's own workspace
+          if (shopOf(shop) === shopOf()) dispatch({ type: "ui.draft", bot: key, text: back });
+          else setDraft(key, back, shop);
+        }
         if (state.ui.thread === thread) void loadThread(bot, thread);
         throw e;
       }

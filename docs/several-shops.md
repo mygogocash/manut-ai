@@ -238,6 +238,14 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   opens the account menu (Settings, Language, Help and, while signed in, Sign out…). The shop viewed is not remembered
   between starts: the app opens on the first one listed. Until item 323 the account row named the person and the shop,
   opened Settings, and held a small "Switch shop" button at its end when there were two shops or more.
+- **A draft stays with its workspace (item 361).** What is typed in a box is kept by the shop and the chat together
+  (`app/draftScope.ts`), so a member who is in two shops has a box in each, the box of the shop not shown keeps its words, and
+  the box of a shop with none is empty. The same goes for the words of files attached as text and not yet sent, for the mark
+  that a draft came back short, and for the Drafts on Home, which hold at most five for each shop. A coding chat belongs to no
+  shop, so its box is the same in every one. A draft kept before item 361 names no shop: it goes to the first shop the app
+  learns, once. The restart snapshot (`manut.resume`) names the shop it closed on and also holds the words of the other shops,
+  at most 50 drafts and as many files' words in all, the newest kept, so a shop that was not shown when the app closed finds
+  its words when it is shown. Signing out does not clear any shop's drafts, as before.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

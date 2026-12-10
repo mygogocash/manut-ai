@@ -3,8 +3,9 @@
 // list a draft is taken into a chat or a project's box, words and files, where the person sends it or not. Nothing here
 // ever sends anything.
 //
-// A chat's own unsent text stays that chat's (drafts.ts), as before. This list holds at most five; a sixth lets the oldest
-// go, with an Undo while its line shows. Each draft's pictures and files are saved where pasted files already go
+// A chat's own unsent text stays that chat's (drafts.ts), as before. This list holds at most five for each workspace, and Home
+// shows the open workspace's alone (item 361: a draft stays with its workspace); a sixth lets the oldest of its workspace go, with an
+// Undo while its line shows. Each draft's pictures and files are saved where pasted files already go
 // (src-tauri/src/session_files.rs, `~/.manut/session-files/<folder>/`), in a folder of the draft's own, and that folder
 // is removed with the draft: when it is deleted, let go, or taken into a box (the box then holds the files itself).
 // A draft's folder is named as a session's is (`s` and nine digits, starting with 9), so the shell's own checks hold;
@@ -17,11 +18,12 @@ import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
 import { cutDraft } from "./draftCut";
+import { isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "./draftScope";
 import { getDraft, setDraft } from "./drafts";
 import { changes } from "../lib/changes";
 
 export const STASH_KEY = "manut.drafts.new";
-/** The list holds this many; a sixth lets the oldest go, with an Undo. */
+/** Each workspace's list holds this many; a sixth lets the oldest of that workspace go, with an Undo. */
 export const STASH_MAX = 5;
 /** How long the Undo for a draft let go stays offered before its files go. */
 export const UNDO_MS = 10_000;
@@ -49,6 +51,9 @@ export interface Stashed {
   folder: string | null;
   /** Where it was written: `home`, or the chat key of the box it left. */
   from: string;
+  /** The workspace it was kept in, whose Home lists it: "" when none was known, or when it was kept before drafts knew their workspace,
+   *  until the first workspace shown takes it (draftScope.ts). */
+  shop: string;
 }
 
 /** Where a draft's files are kept and read back (the shell's session files; tests hand in a stand-in). */
@@ -87,7 +92,15 @@ export function parseStash(raw: string | null): Stashed[] {
     const kept = e.files.filter(isFile);
     if (!e.text.trim() && !kept.length) continue;
     if (out.some((o) => o.id === e.id)) continue;
-    out.push({ id: e.id, text: cutDraft(e.text), files: kept, at: e.at, folder: typeof e.folder === "string" ? e.folder : null, from: typeof e.from === "string" ? e.from : "home" });
+    out.push({
+      id: e.id,
+      text: cutDraft(e.text),
+      files: kept,
+      at: e.at,
+      folder: typeof e.folder === "string" ? e.folder : null,
+      from: typeof e.from === "string" ? e.from : "home",
+      shop: typeof e.shop === "string" && isShopId(e.shop) ? e.shop : "",
+    });
   }
   return out.sort((a, b) => b.at - a.at);
 }
@@ -107,17 +120,24 @@ const storage = (): Storage | null => {
   }
 };
 
+/** Every workspace's list, newest first. A page shows the open workspace's alone (`view`). */
 let list: Stashed[] = parseStash(storage()?.getItem(STASH_KEY) ?? null);
-/** The draft let go to make room, while its Undo is offered. */
-let dropped: Stashed | null = null;
-let dropTimer: ReturnType<typeof setTimeout> | null = null;
-let snap: { list: readonly Stashed[]; dropped: Stashed | null } = { list, dropped };
+/** The draft each workspace let go to make room, by workspace, while its Undo is offered: one at a time for each, and the timer that ends
+ *  its Undo is the workspace's own, so a draft set aside in another workspace neither brings it back nor ends it. */
+const dropped = new Map<string, Stashed>();
+const dropTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** What a page shows: the open workspace's list, and the draft that workspace let go. */
+const view = (): { list: readonly Stashed[]; dropped: Stashed | null } => {
+  const at = shopOf();
+  return { list: list.filter((e) => e.shop === at), dropped: dropped.get(at) ?? null };
+};
+let snap = view();
 const listeners = changes();
 
-function set(next: Stashed[], gone: Stashed | null = dropped): void {
+/** Keeps `next` as every workspace's list, and tells the pages. A change to `dropped` is made before it, so the pages read it too. */
+function set(next: Stashed[]): void {
   list = next;
-  dropped = gone;
-  snap = { list, dropped };
+  snap = view();
   try {
     storage()?.setItem(STASH_KEY, JSON.stringify(list));
   } catch {
@@ -126,9 +146,37 @@ function set(next: Stashed[], gone: Stashed | null = dropped): void {
   listeners.emitSnapshot();
 }
 
-export const stashed = (): readonly Stashed[] => list;
+/** Ends the Undo timer of workspace `shop`, if one runs. */
+function stopTimer(shop: string): void {
+  const timer = dropTimers.get(shop);
+  if (timer) clearTimeout(timer);
+  dropTimers.delete(shop);
+}
 
-/** The list and the draft whose Undo is offered, for a page. */
+/** The open workspace's list. */
+export const stashed = (): readonly Stashed[] => snap.list;
+
+// The first workspace shown takes the Drafts kept before they knew their workspace, or while none was known (draftScope.ts), so nothing
+// kept is lost and none is listed in two workspaces. The draft let go under none, and its running Undo, go with them. Whenever a workspace
+// is shown, the pages that list Drafts read the list again.
+onAdopt((shop) => {
+  const take = (e: Stashed): Stashed => (e.shop === "" ? { ...e, shop } : e);
+  const letDown = dropped.get("");
+  if (letDown) {
+    dropped.delete("");
+    dropped.set(shop, take(letDown));
+    const timer = dropTimers.get("");
+    dropTimers.delete("");
+    if (timer) dropTimers.set(shop, timer);
+  }
+  if (letDown || list.some((e) => e.shop === "")) set(list.map(take));
+});
+onShopMoved(() => {
+  snap = view();
+  listeners.emitSnapshot();
+});
+
+/** The open workspace's list and the draft whose Undo is offered, for a page. */
 export function useStash(): { list: readonly Stashed[]; dropped: Stashed | null } {
   return useSyncExternalStore(
     (l) => {
@@ -142,7 +190,7 @@ export function useStash(): { list: readonly Stashed[]; dropped: Stashed | null 
 /** Every folder a kept draft's files are in (and the one whose Undo is offered): SESSIONS keeps them when it clears the
  *  folders of sessions that are gone. */
 export function draftFolders(): string[] {
-  return [...list, ...(dropped ? [dropped] : [])].flatMap((e) => (e.folder ? [e.folder] : []));
+  return [...list, ...dropped.values()].flatMap((e) => (e.folder ? [e.folder] : []));
 }
 
 let seq = 0;
@@ -160,23 +208,26 @@ const removeFolder = (folder: string | null) => {
   if (folder) void files().removeFiles(folder).catch(() => undefined);
 };
 
-/** The draft let go is gone for good: its files go now. */
-export function letGo(): void {
-  if (dropTimer) clearTimeout(dropTimer);
-  dropTimer = null;
-  if (!dropped) return;
-  const gone = dropped;
-  set(list, null);
+/** The draft let go is gone for good: its files go now. The open workspace's, unless `shop` names another (the timer that ends an Undo names the
+ *  workspace it was started for, which may not be the open one when it runs). */
+export function letGo(shop?: string): void {
+  const at = shopOf(shop);
+  stopTimer(at);
+  const gone = dropped.get(at);
+  if (!gone) return;
+  dropped.delete(at);
+  set(list);
   removeFolder(gone.folder);
 }
 
-/** Bring back the draft let go to make room. It joins the list even past five: the person chose to keep it. */
+/** Bring back the draft the open workspace let go to make room. It joins the list even past five: the person chose to keep it. */
 export function undoLetGo(): void {
-  if (!dropped) return;
-  if (dropTimer) clearTimeout(dropTimer);
-  dropTimer = null;
-  const back = dropped;
-  set([...list, back].sort((a, b) => b.at - a.at), null);
+  const at = shopOf();
+  const back = dropped.get(at);
+  if (!back) return;
+  stopTimer(at);
+  dropped.delete(at);
+  set([...list, back].sort((a, b) => b.at - a.at));
 }
 
 /**
@@ -184,7 +235,9 @@ export function undoLetGo(): void {
  * draft, or null when there was nothing to keep. Throws, keeping nothing, when a file cannot be saved, so the box that
  * asked can keep its draft.
  */
-export async function stashDraft(d: { text: string; files?: readonly OutFile[]; from: string }, now = Date.now()): Promise<Stashed | null> {
+export async function stashDraft(d: { text: string; files?: readonly OutFile[]; from: string; shop?: string }, now = Date.now()): Promise<Stashed | null> {
+  // before the first await: a draft is kept for the workspace it was set aside in, even when another is shown by the time its files are saved
+  const shop = shopOf(d.shop);
   const text = cutDraft(d.text);
   const outs = d.files ?? [];
   if (!text.trim() && !outs.length) return null;
@@ -199,18 +252,28 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
     removeFolder(folder);
     throw e;
   }
-  const entry: Stashed = { id: newId(), text, files: kept, at: now, folder, from: d.from };
-  // a draft already let go and not brought back goes for good before another takes its place
-  if (dropped) letGo();
-  const r = keepNewest(list, entry);
-  set(r.list, r.dropped);
-  if (r.dropped) dropTimer = setTimeout(letGo, UNDO_MS);
+  // None known when it began means the workspace that has taken what was filed under none since, if one has: that happens once, so an entry
+  // filed under none now would be listed by no workspace (draftScope.ts `shopOf`).
+  const at = shopOf(shop);
+  const entry: Stashed = { id: newId(), text, files: kept, at: now, folder, from: d.from, shop: at };
+  // a draft this workspace already let go and did not bring back goes for good before another takes its place
+  if (dropped.has(at)) letGo(at);
+  // the five are the workspace's own: another workspace's drafts are neither counted nor let go
+  const r = keepNewest(
+    list.filter((e) => e.shop === at),
+    entry,
+  );
+  if (r.dropped) dropped.set(at, r.dropped);
+  set([...r.list, ...list.filter((e) => e.shop !== at)].sort((a, b) => b.at - a.at));
+  // the timer names the workspace it was started for: it may run when another is shown
+  if (r.dropped) dropTimers.set(at, setTimeout(() => letGo(at), UNDO_MS));
   return entry;
 }
 
-/** Delete a draft from the list, and its files. */
+/** Delete a draft from the list, and its files. Only a draft of the open workspace: the rows on a page are its own, and a row left from
+ *  before a switch must not delete another workspace's. */
 export function dropDraft(id: string): void {
-  const e = list.find((x) => x.id === id);
+  const e = list.find((x) => x.id === id && x.shop === shopOf());
   if (!e) return;
   set(list.filter((x) => x.id !== id));
   removeFolder(e.folder);
@@ -218,25 +281,28 @@ export function dropDraft(id: string): void {
 
 // ---- taking a draft into a box ------------------------------------------------------------------------------------
 
-/** Drafts on their way into a chat's box, by chat key: the box takes its files when it shows (Composer.tsx). */
+/** Drafts on their way into a chat's box, by workspace and chat key (draftScope.ts `slotOf`): the box takes its files when it shows
+ *  (Composer.tsx). A member's key is the same in every workspace, and files are not another workspace's to take. */
 const handed = new Map<string, Stashed>();
 
-/** Take a draft out of the list. Its files stay on disk until the box that receives it has read them. */
+/** Take a draft out of the list. Its files stay on disk until the box that receives it has read them. Only a draft of the open workspace:
+ *  a row left from before a switch must not carry another workspace's words into this one's box. */
 export function takeDraft(id: string): Stashed | null {
-  const e = list.find((x) => x.id === id) ?? null;
+  const e = list.find((x) => x.id === id && x.shop === shopOf()) ?? null;
   if (e) set(list.filter((x) => x.id !== id));
   return e;
 }
 
-/** Hand a taken draft's files to chat `key`'s box; the box reads them with `filesOf` when it shows. */
+/** Hand a taken draft's files to chat `key`'s box (the open workspace's); the box reads them with `filesOf` when it shows. */
 function handFiles(key: string, e: Stashed): void {
-  if (e.files.length) handed.set(key, e);
+  if (e.files.length) handed.set(slotOf(key), e);
 }
 
-/** The draft handed to chat `key`, once. */
-export function takeHanded(key: string): Stashed | null {
-  const e = handed.get(key) ?? null;
-  handed.delete(key);
+/** The draft handed to chat `key` (of `shop`, as the box was opened: the open workspace's when none is named), once. */
+export function takeHanded(key: string, shop?: string): Stashed | null {
+  const slot = slotOf(key, shop);
+  const e = handed.get(slot) ?? null;
+  handed.delete(slot);
   return e;
 }
 
@@ -244,14 +310,35 @@ export function takeHanded(key: string): Stashed | null {
  *  computer/snapshot.ts). The box takes them once, as it takes a draft's files. */
 const loose = new Map<string, File[]>();
 
-export function handLoose(key: string, files: readonly File[]): void {
-  if (files.length) loose.set(key, [...(loose.get(key) ?? []), ...files]);
+// Files handed to a box while none was known go to the first workspace learnt with the rest of what was filed under none (draftScope.ts):
+// the box that takes them opens after, and names that workspace. One handed since to the same chat in that workspace is newer, so it stays.
+onAdopt((shop) => {
+  for (const [slot, e] of [...handed]) {
+    if (!isUnfiled(slot)) continue;
+    handed.delete(slot);
+    const to = slotOf(slot, shop);
+    if (!handed.has(to)) handed.set(to, e);
+  }
+  for (const [slot, files] of [...loose]) {
+    if (!isUnfiled(slot)) continue;
+    loose.delete(slot);
+    const to = slotOf(slot, shop);
+    loose.set(to, [...files, ...(loose.get(to) ?? [])]);
+  }
+});
+
+/** Hands `files` to chat `key`'s box in `shop` (the open workspace when none is named: a caller that waited before it hands them names the
+ *  workspace it began in). */
+export function handLoose(key: string, files: readonly File[], shop?: string): void {
+  const slot = slotOf(key, shop);
+  if (files.length) loose.set(slot, [...(loose.get(slot) ?? []), ...files]);
 }
 
 /** The files handed to chat `key`'s box as they are, once. */
-export function takeLoose(key: string): File[] {
-  const f = loose.get(key) ?? [];
-  loose.delete(key);
+export function takeLoose(key: string, shop?: string): File[] {
+  const slot = slotOf(key, shop);
+  const f = loose.get(slot) ?? [];
+  loose.delete(slot);
   return f;
 }
 
@@ -294,11 +381,11 @@ export function intoChat(store: { dispatch(a: { type: "ui.draft"; bot: string; t
 
 /** Tests: start again from what storage holds, with nothing handed and nothing let go. */
 export function reloadStash(): void {
-  if (dropTimer) clearTimeout(dropTimer);
-  dropTimer = null;
+  for (const timer of dropTimers.values()) clearTimeout(timer);
+  dropTimers.clear();
   handed.clear();
   loose.clear();
   list = parseStash(storage()?.getItem(STASH_KEY) ?? null);
-  dropped = null;
-  snap = { list, dropped };
+  dropped.clear();
+  snap = view();
 }

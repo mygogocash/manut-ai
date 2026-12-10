@@ -1,7 +1,8 @@
 // Pick up where the person left off after manut restarts (an update, a quit and reopen, a crash): one snapshot
 // under `manut.resume` in this computer's storage, with a version and a time. In the desktop app the SESSIONS list part of it is
 // held by the app's process since item 218 (`coreSessions.ts`, `joinResume`), and the page's storage keeps the view alone. It holds the selected bot, and the
-// session or Home when one of them filled the main column, the right panel, the Plans full view, the composers' unsent text, and the SESSIONS list (agent,
+// session or Home when one of them filled the main column, the right panel, the Plans full view, the composers' unsent text (the open workspace's,
+// and each other workspace's kept apart, item 361), and the SESSIONS list (agent,
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which manut draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
 import type { PanelTabId, Ui } from "../state/store";
@@ -11,7 +12,8 @@ import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
 import { isSafeKey } from "../lib/safeKey";
-import { boundWords, cutDraft } from "./draftCut";
+import { boundWords, cutDraft, MAX_OTHER_DRAFTS, MAX_SHOP_ID } from "./draftCut";
+import type { KeptBoxes } from "./drafts";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
 import { isWorkflowLevel, type WorkflowLevel } from "../workflows/level";
@@ -168,7 +170,8 @@ export interface ResumeSnap {
   panelTab: PanelTabId;
   runsFull: boolean;
   runId: string | null;
-  /** Unsent composer text by chat key (a bot's name, or a session chat's `agent:<id>`). */
+  /** Unsent composer text by chat key (a bot's name, or a session chat's `agent:<id>`). The members' are the open workspace's (`shop`);
+   *  a coding chat's belongs to no workspace. */
   drafts: Record<string, string>;
   /** The chats among `drafts` whose draft was put back short of some of its words (item 324, drafts.ts `draftLeftOut`), so the box
    *  still says so after a restart. Absent in a snapshot written before it was kept, and then no draft says so. */
@@ -176,22 +179,76 @@ export interface ResumeSnap {
   /** The words of files made by Attach as file that were in a chat's box unsent (drafts.ts `setUnsentWords`), by chat key: a restart
    *  puts them in front of that chat's draft, as leaving the chat does. Absent when there are none, and in older snapshots. */
   unsent?: Record<string, string>;
+  /** The workspace that was open when this was written, which `drafts`, `leftOut` and `unsent` are the members' words of (item 361,
+   *  draftScope.ts). Absent when no workspace was known (a runtime that lists none, or the list not read yet) and in a snapshot written
+   *  before drafts knew their workspace: those words then belong to none, and the first workspace shown takes them. */
+  shop?: string;
+  /** What each of the other workspaces keeps in its boxes, by workspace id (drafts.ts `otherDrafts`), so a draft typed in a workspace that
+   *  was not open when the app closed is there when it opens. At most `MAX_OTHER_DRAFTS` drafts. Absent when there are none, and in older
+   *  snapshots. */
+  others?: Record<string, KeptBoxes>;
   sessions: SavedSession[];
 }
 
 /** The chats in `v` (a list of keys) that have a draft in `drafts`: the mark that a draft came back short means nothing without it. */
 const shortOf = (v: unknown, drafts: Record<string, string>): string[] =>
   Array.isArray(v) ? [...new Set(v.filter((k): k is string => typeof k === "string" && Object.hasOwn(drafts, k)))] : [];
-/** The unsent words in `v` (chat key to words) of the chats `keep` says are known, each bounded as the store bounds them (`boundWords`): no more of
- *  it can come back (drafts.ts `setUnsentWords`). */
-const wordsOf = (v: unknown, keep: (k: string) => boolean): Record<string, string> => {
+/** The drafts in `v` (chat key to text), each cut as the store cuts it (`cutDraft`), up to `room` of them. */
+const draftsOf = (v: unknown, room = Infinity): Record<string, string> => {
   if (!isObj(v)) return {};
   const out: Record<string, string> = {};
-  for (const [k, w] of Object.entries(v)) if (isSafeKey(k) && keep(k) && typeof w === "string" && w.trim()) out[k] = boundWords(w);
+  let n = 0;
+  for (const [k, d] of Object.entries(v)) {
+    if (n >= room) break;
+    if (isSafeKey(k) && typeof d === "string" && d) {
+      out[k] = cutDraft(d);
+      n += 1;
+    }
+  }
+  return out;
+};
+/** The unsent words in `v` (chat key to words) of the chats `keep` says are known, each bounded as the store bounds them (`boundWords`): no more of
+ *  it can come back (drafts.ts `setUnsentWords`). At most `room` of them. */
+const wordsOf = (v: unknown, keep: (k: string) => boolean, room = Infinity): Record<string, string> => {
+  if (!isObj(v)) return {};
+  const out: Record<string, string> = {};
+  let n = 0;
+  for (const [k, w] of Object.entries(v)) {
+    if (n >= room) break;
+    if (isSafeKey(k) && keep(k) && typeof w === "string" && w.trim()) {
+      out[k] = boundWords(w);
+      n += 1;
+    }
+  }
   return out;
 };
 /** `{ unsent }` when there are any, so a snapshot with none is as it was before they were kept. */
 const withUnsent = (unsent: Record<string, string>) => (Object.keys(unsent).length ? { unsent } : {});
+/** A workspace's id as the snapshot keeps it, or undefined when it cannot name one (empty, `__proto__`, past `MAX_SHOP_ID`). The draft store
+ *  checks it again as it takes it (draftScope.ts `isShopId`). */
+const shopIdOf = (v: unknown): string | undefined => (typeof v === "string" && isSafeKey(v) && v.length <= MAX_SHOP_ID ? v : undefined);
+/** What the other workspaces keep in their boxes, read from `v` (`others`): each workspace's id and chat keys checked, each draft cut as the
+ *  store cuts it, a workspace with nothing left out, and no more than `MAX_OTHER_DRAFTS` drafts, and as many of their files' words, all told,
+ *  in the order written (`otherDrafts` writes the newest first). So a snapshot that was changed to hold more cannot bring back more than the
+ *  store keeps. Undefined when there is nothing. */
+function othersOf(v: unknown): Record<string, KeptBoxes> | undefined {
+  if (!isObj(v)) return undefined;
+  const out: Record<string, KeptBoxes> = {};
+  let drafts = 0;
+  let words = 0;
+  for (const [id, box] of Object.entries(v)) {
+    const shop = shopIdOf(id);
+    if (!shop || !isObj(box)) continue;
+    const mine = draftsOf(box.drafts, MAX_OTHER_DRAFTS - drafts);
+    const unsent = wordsOf(box.unsent, () => true, MAX_OTHER_DRAFTS - words);
+    drafts += Object.keys(mine).length;
+    words += Object.keys(unsent).length;
+    if (!Object.keys(mine).length && !Object.keys(unsent).length) continue;
+    const short = shortOf(box.leftOut, mine);
+    out[shop] = { drafts: mine, ...(short.length ? { leftOut: short } : {}), ...withUnsent(unsent) };
+  }
+  return Object.keys(out).length ? out : undefined;
+}
 const str = (v: unknown, max = 4096): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 const withoutMessages = ({ messages: _, ...s }: SavedSession): SavedSession => s;
@@ -316,9 +373,10 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   if (!Array.isArray(v.sessions) || !isObj(v.drafts)) return null;
   const sessions: SavedSession[] = [];
   for (const s of v.sessions.map(parseSession)) if (s && !sessions.some((x) => x.id === s.id)) sessions.push(s);
-  const drafts: Record<string, string> = {};
-  for (const [k, d] of Object.entries(v.drafts)) if (isSafeKey(k) && typeof d === "string" && d) drafts[k] = cutDraft(d);
+  const drafts = draftsOf(v.drafts);
   const leftOut = shortOf(v.leftOut, drafts);
+  const shop = shopIdOf(v.shop);
+  const others = othersOf(v.others);
   // A snapshot whose sessions the core holds (item 218) names the session shown without listing it: the store reads the view from
   // here alone, and the core's list was saved with it in the same write.
   const inCore = v.sessionsIn === SESSIONS_IN_CORE && sessions.length === 0;
@@ -336,6 +394,8 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     drafts,
     ...(leftOut.length ? { leftOut } : {}),
     ...withUnsent(wordsOf(v.unsent, () => true)),
+    ...(shop ? { shop } : {}),
+    ...(others ? { others } : {}),
     sessions: sessions.map((s, n) => (n < MAX_CHATS ? s : withoutMessages(s))),
   };
 }
@@ -416,6 +476,11 @@ export interface ResumeInput {
   leftOut?: readonly string[];
   /** The words of files made by Attach as file, unsent, by chat key (drafts.ts `allUnsentWords`). */
   unsent?: Record<string, string>;
+  /** The workspace the members' drafts above are the open ones of (draftScope.ts `draftShop`); none when no workspace is known. */
+  shop?: string;
+  /** What the other workspaces keep in their boxes (drafts.ts `otherDrafts`). The open workspace's members are the only ones whose team is
+   *  known, so these are kept as they are, and a member that has left is left out when that workspace is open and the snapshot is built. */
+  others?: Record<string, KeptBoxes>;
   sessions: Omit<SavedSession, "messages">[];
   /** A session chat's messages by session id. */
   messages: (id: string) => SavedMsg[] | undefined;
@@ -436,6 +501,8 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   const keep = (k: string) => i.bots.includes(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
   const drafts = Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cutDraft(d)]));
   const leftOut = shortOf(i.leftOut, drafts);
+  const shop = shopIdOf(i.shop);
+  const others = othersOf(i.others);
   return {
     v: RESUME_VERSION,
     at: now,
@@ -451,6 +518,8 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     drafts,
     ...(leftOut.length ? { leftOut } : {}),
     ...withUnsent(wordsOf(i.unsent, keep)),
+    ...(shop ? { shop } : {}),
+    ...(others ? { others } : {}),
     sessions,
   };
 }

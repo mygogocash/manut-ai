@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { buildResume, continuesItself, forBots, MAX_QUEUED_FIRST, parseResume, RESUME_VERSION, type ResumeInput, type ResumeSnap } from "./resume";
 import { allDrafts, clearDrafts, getDraft, loadDrafts, setDraft } from "./drafts";
+import { MAX_OTHER_DRAFTS, MAX_SHOP_ID } from "./draftCut";
 import { createSessions } from "../sessions/sessions";
 import { MockHost } from "../sessions/host";
 import { createStore, type BridgeLike } from "../state/store";
@@ -297,6 +298,102 @@ describe("drafts", () => {
     expect(parseResume(JSON.stringify({ ...snap, unsent: { kami: 4 } }))?.unsent).toBeUndefined();
     expect("unsent" in buildResume(input(), T)).toBe(false);
     expect(forBots(parseResume(JSON.stringify(snap))!, ["friren"]).unsent).toBeUndefined();
+  });
+});
+
+// Item 361: a draft stays with its workspace, across a restart too. The snapshot holds the open workspace's drafts (`shop` says which) and what
+// each of the other workspaces keeps (`others`), each read back as strictly as the open ones, and no more than the store keeps.
+describe("drafts by workspace (item 361)", () => {
+  // "nobody" is on no roster here: only the open workspace's team is known, so what the others keep is not held to it
+  const kept = { "shop-b": { drafts: { nobody: "typed in b" }, leftOut: ["nobody"], unsent: { nobody: "words of a file" } } };
+  /** `n` drafts named `<prefix><i>`, each one word. */
+  const many = (n: number, prefix: string) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${prefix}${i}`, "w"]));
+  const valid = () => JSON.parse(JSON.stringify(buildResume(input(), T))) as Record<string, unknown>;
+
+  it("round-trips the open workspace and what the others keep, and leaves both to a bot that is gone", () => {
+    const snap = buildResume(input({ shop: "shop-a", others: kept }), T);
+    expect(snap.shop).toBe("shop-a");
+    expect(snap.others).toEqual(kept);
+    expect(parseResume(JSON.stringify(snap))).toEqual(snap);
+    // the roster is the open workspace's: it takes none of the others' drafts away
+    const left = forBots(parseResume(JSON.stringify(snap))!, ["friren"]);
+    expect(left.shop).toBe("shop-a");
+    expect(left.others).toEqual(kept);
+  });
+
+  it("is as a snapshot was before when no workspace is known and the others keep nothing", () => {
+    for (const snap of [buildResume(input({ shop: "", others: {} }), T), buildResume(input(), T)]) {
+      expect("shop" in snap).toBe(false);
+      expect("others" in snap).toBe(false);
+      const back = parseResume(JSON.stringify(snap))!;
+      expect("shop" in back).toBe(false);
+      expect("others" in back).toBe(false);
+    }
+    // a snapshot written before drafts knew their workspace reads as it did
+    const old = parseResume(JSON.stringify(valid()))!;
+    expect(old.drafts).toEqual({ kami: "half a thought", "agent:s1": "next step" });
+    expect(old.shop).toBeUndefined();
+    expect(old.others).toBeUndefined();
+  });
+
+  it("reads each workspace's boxes strictly: ids that name none, boxes that hold nothing, text that is not text and marks without a draft are left out", () => {
+    const tooLong = "x".repeat(MAX_SHOP_ID + 1);
+    const raw = {
+      ...valid(),
+      shop: tooLong,
+      others: {
+        "shop-b": { drafts: { friren: "typed in b", ghost: "", other: 7 }, leftOut: ["friren", "ghost", 3], unsent: { friren: "  ", kami: "words" } },
+        "": { drafts: { kami: "no workspace" } },
+        [tooLong]: { drafts: { kami: "an id past what a workspace has" } },
+        "shop-c": "not a box",
+        "shop-d": { drafts: {} },
+        "shop-e": { drafts: { kami: "e" }, unsent: { kami: "only words" } },
+      },
+    };
+    const back = parseResume(JSON.stringify(raw))!;
+    // a workspace id past the bound names none, as one the runtime would not list
+    expect(back.shop).toBeUndefined();
+    expect(back.others).toEqual({
+      "shop-b": { drafts: { friren: "typed in b" }, leftOut: ["friren"], unsent: { kami: "words" } },
+      "shop-e": { drafts: { kami: "e" }, unsent: { kami: "only words" } },
+    });
+    // the longest id there is stays, and `others` that is no object reads as none
+    expect(parseResume(JSON.stringify({ ...valid(), shop: "y".repeat(MAX_SHOP_ID) }))?.shop).toBe("y".repeat(MAX_SHOP_ID));
+    expect(parseResume(JSON.stringify({ ...valid(), others: ["shop-b"] }))?.others).toBeUndefined();
+  });
+
+  it("cuts a workspace's draft where the box does, and bounds its files' words as the store does", () => {
+    const raw = { ...valid(), others: { "shop-b": { drafts: { friren: "\u{1F600}".repeat(20_001) }, unsent: { friren: "a".repeat(30_000) } } } };
+    const box = parseResume(JSON.stringify(raw))!.others!["shop-b"];
+    expect(box.drafts.friren).toBe("\u{1F600}".repeat(20_000));
+    expect(box.unsent?.friren).toBe("a".repeat(20_000) + ".");
+  });
+
+  it("drops __proto__ as a workspace and as a chat, and keeps a plain object either way", () => {
+    const raw = JSON.stringify({ ...valid(), others: { "shop-b": { drafts: { friren: "typed in b" } } } }).replace(
+      '"others":{',
+      '"others":{"__proto__":{"drafts":{"kami":"pwn"}},"shop-p":{"drafts":{"__proto__":"pwn","prototype":"a member called that"}},',
+    );
+    const others = parseResume(raw)!.others!;
+    expect(Object.keys(others)).toEqual(["shop-p", "shop-b"]);
+    expect(Object.getPrototypeOf(others)).toBe(Object.prototype);
+    expect(Object.keys(others["shop-p"].drafts)).toEqual(["prototype"]);
+    expect(Object.getPrototypeOf(others["shop-p"].drafts)).toBe(Object.prototype);
+  });
+
+  it("keeps no more of the others' drafts than the store keeps, and of their files' words, whether it reads or builds: the limit, and one more", () => {
+    const boxes = (second: number) => ({
+      "shop-b": { drafts: many(MAX_OTHER_DRAFTS - 1, "b"), unsent: many(MAX_OTHER_DRAFTS - 1, "b") },
+      "shop-c": { drafts: many(second, "c"), unsent: many(second, "c") },
+    });
+    const counts = (others: ResumeSnap["others"]) => ["shop-b", "shop-c"].map((s) => [Object.keys(others?.[s]?.drafts ?? {}).length, Object.keys(others?.[s]?.unsent ?? {}).length]);
+    // exactly at the limit nothing is left out
+    expect(counts(parseResume(JSON.stringify({ ...valid(), others: boxes(1) }))!.others)).toEqual([[MAX_OTHER_DRAFTS - 1, MAX_OTHER_DRAFTS - 1], [1, 1]]);
+    expect(counts(buildResume(input({ others: boxes(1) }), T).others)).toEqual([[MAX_OTHER_DRAFTS - 1, MAX_OTHER_DRAFTS - 1], [1, 1]]);
+    // one more is left out: the ones written last (the first listed are the newest) are what is kept
+    expect(counts(parseResume(JSON.stringify({ ...valid(), others: boxes(2) }))!.others)).toEqual([[MAX_OTHER_DRAFTS - 1, MAX_OTHER_DRAFTS - 1], [1, 1]]);
+    expect(counts(buildResume(input({ others: boxes(2) }), T).others)).toEqual([[MAX_OTHER_DRAFTS - 1, MAX_OTHER_DRAFTS - 1], [1, 1]]);
+    expect(Object.keys(parseResume(JSON.stringify({ ...valid(), others: boxes(2) }))!.others!["shop-c"].drafts)).toEqual(["c0"]);
   });
 });
 
