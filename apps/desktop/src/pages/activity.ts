@@ -239,15 +239,26 @@ function dayOf(ms: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** The file: a header row and one row per event (its day and time, who, what, the item, who approved, how it ended, where,
- *  whether it can be undone, a note and the words). The words column holds the shop's own post text always and a customer's
- *  message text only when the export was asked to include it, so the message stays out of a file unless it is chosen. */
+/** A moment (seconds) as ISO 8601 in UTC to the second, `2026-11-22T02:14:30Z`: the file's UTC column, beside the local time
+ *  (flows/more.md, Activity: "the CSV adds the UTC time in a second column"; item 360). It carries its own date, since the UTC
+ *  day is not always this computer's, and it cuts a fraction of a second instead of rounding it up to a later moment than the
+ *  event holds. A time that is not a time is an empty cell: one odd event must not fail the whole file (`toISOString` throws). */
+function utcOf(atSec: number): string {
+  const d = new Date(atSec * 1000);
+  return Number.isNaN(d.getTime()) ? "" : `${d.toISOString().slice(0, 19)}Z`;
+}
+
+/** The file: a header row and one row per event (its day and time on this computer, the same moment in UTC, who, what, the item,
+ *  who approved, how it ended, where, whether it can be undone, a note and the words). The words column holds the shop's own post
+ *  text always and a customer's message text only when the export was asked to include it, so the message stays out of a file
+ *  unless it is chosen. `words.header` has one cell for each of these, in this order. */
 export function exportCsv(events: readonly ActivityEvent[], x: ExportState, nowMs: number, words: ExportWords): string {
   const rows = exportEvents(events, x, nowMs).map((e) => {
     const d = new Date(e.at * 1000);
     return [
       dayOf(e.at * 1000),
       hhmm(d),
+      utcOf(e.at),
       words.who(e.who),
       words.kind(e.kind),
       e.title,
