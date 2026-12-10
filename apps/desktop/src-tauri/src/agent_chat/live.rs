@@ -96,6 +96,11 @@ pub struct ChatSessions {
     /// tests: runs after an input was sent and before what the person sent is journalled, as a slow thread would pause there
     #[cfg(test)]
     pub(crate) after_input: Mutex<Option<Box<dyn Fn(&ChatSessions) + Send>>>,
+    /// tests: runs with the chat's id right after a message was handed over and before its stop gate goes, as a slow send (a remote
+    /// host's over the network) would hold the gate there (item 221g). Cloned out before it runs, so another chat's send never waits
+    /// on this lock.
+    #[cfg(test)]
+    pub(crate) in_send: Mutex<Option<Arc<dyn Fn(u32) + Send + Sync>>>,
     /// What the core does at each turn's end of a chat a page may take up (item 219, `session_core/turn_end.rs`). None for
     /// Manut's chats and in tests that do not ask for one.
     turn_end: Mutex<Option<Arc<crate::session_core::turn_end::TurnEnd>>>,
@@ -118,7 +123,12 @@ pub struct ChatSessions {
     /// which then finds it is not the turn named, or after the interrupt was handed over. What the agent printed and the reader has
     /// not read yet is no turn the core knows of: an agent that begins a turn by itself in that moment is the agent's own doing, and
     /// the interrupt reaches it as it would reach any turn the agent runs (the decisions file, item 221f).
-    pub(super) stop_gate: Arc<Mutex<()>>,
+    ///
+    /// One gate per chat, by chat id (item 221g): a Stop of one chat, a message to it (a remote host's send over the network among
+    /// them) and its reader take only its own, so nothing of another chat's waits on them. A gate is made with its chat (the reader's
+    /// at [`ChatSessions::spawn`], the others' at first use while the chat is open) and goes when its chat closes, so the map holds
+    /// at most the open chats and the one being added ([`ChatSessions::gate`], [`ChatSessions::prune_gates`]).
+    stop_gates: Mutex<HashMap<u32, Arc<Mutex<()>>>>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -556,6 +566,33 @@ impl ChatSessions {
         self.live.lock().unwrap().contains_key(&id) || self.dsh.lock().unwrap().contains_key(&id)
     }
 
+    /// Chat `id`'s stop gate (item 221g). While the chat is open the same gate is handed to every caller. A chat that is not open
+    /// gets a gate of its own that no one else holds and is not kept: whatever it orders (a send or a Stop) is refused by the chat
+    /// being gone, and a map entry for it would never be removed. The open check runs under the map's lock, and a close removes its
+    /// chat from its store before it prunes here, so a gate is never kept for a chat that closed between the check and the insert.
+    pub(super) fn gate(&self, id: u32) -> Arc<Mutex<()>> {
+        let mut gates = self.stop_gates.lock().unwrap();
+        if let Some(g) = gates.get(&id) {
+            return g.clone();
+        }
+        if !self.is_open(id) {
+            return Arc::default();
+        }
+        // a new gate is rare (once a chat), so the ones of chats that ended without a close are dropped here too
+        gates.retain(|g, _| self.is_open(*g));
+        gates.entry(id).or_default().clone()
+    }
+
+    /// Drop the gate of every chat that is no longer open (item 221g), after a close took it out of its store.
+    fn prune_gates(&self) {
+        self.stop_gates.lock().unwrap().retain(|g, _| self.is_open(*g));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gates_kept(&self) -> usize {
+        self.stop_gates.lock().unwrap().len()
+    }
+
     /// Chat `id` is closed: nothing more of it is journalled, an exit that arrives late included.
     fn forget_journal(&self, id: u32) {
         if let Some((_, page)) = self.journaled.lock().unwrap().remove(&id) {
@@ -767,7 +804,9 @@ impl ChatSessions {
     /// the check and the interrupt being handed to the agent. `not_running` with no turn running, `ended` with another one running.
     pub fn stop_turn(&self, id: u32, turn: u64, shows: &dyn Fn() -> bool) -> crate::session_core::lane_commands::LaneReceipt {
         use crate::session_core::lane_commands::LaneReceipt;
-        let _gate = self.stop_gate.lock().unwrap_or_else(|e| e.into_inner());
+        // this chat's gate only (item 221g): another chat's messages and reader never wait on this Stop
+        let gate = self.gate(id);
+        let _gate = gate.lock().unwrap_or_else(|e| e.into_inner());
         if !self.turns.running(id, turn) {
             return LaneReceipt::refused(if self.turns.is_busy(id) { "ended" } else { "not_running" });
         }
@@ -833,6 +872,7 @@ impl ChatSessions {
                 if let Some(c) = chat { c.stop(Duration::from_millis(400)); }
             })
         }).collect();
+        self.prune_gates();
         for h in handles {
             let _ = h.join();
         }
@@ -1448,6 +1488,7 @@ impl ChatSessions {
         deliver(&sink, first.events);
 
         let reader_done = Arc::new(AtomicBool::new(false));
+        let stop_gate: Arc<Mutex<()>> = Arc::default();
         {
             // stdout: one thread reads, another merges what arrives within COALESCE_WINDOW (as PTY output is),
             // splits it on LF only (JSON strings may hold U+2028) and runs one adapter step per line.
@@ -1466,7 +1507,8 @@ impl ChatSessions {
                 }
             });
             let (adapter, stdin, sink, done, answered) = (adapter.clone(), stdin.clone(), sink.clone(), reader_done.clone(), answered.clone());
-            let stop_gate = self.stop_gate.clone();
+            // the chat's own gate (item 221g), kept for it with its record below
+            let stop_gate = stop_gate.clone();
             thread::spawn(move || {
                 let mut pending: Vec<u8> = Vec::new();
                 let run = |lines: &mut dyn Iterator<Item = &[u8]>| {
@@ -1590,7 +1632,12 @@ impl ChatSessions {
                 }
             });
         }
+        // The gate the reader holds is the chat's from the moment it is listed: both go in under the gates' lock, so no caller can
+        // find the chat open and make another gate for it in between (item 221g).
+        let mut gates = self.stop_gates.lock().unwrap();
+        gates.insert(id, stop_gate);
         self.live.lock().unwrap().insert(id, ChatLive { stdin, adapter, sink, child, pid, started, tree, exited, cwd: cwd.to_path_buf() });
+        drop(gates);
         Ok(id)
     }
 
@@ -1625,7 +1672,9 @@ impl ChatSessions {
     pub fn input(&self, id: u32, input: Input) -> Result<(), String> {
         // A message waits while a window's Stop checks its turn and hands the interrupt over (item 221e, [`ChatSessions::lane_stop`]), so
         // it cannot start the next turn in between. Only a message takes the gate: the Stop's own interrupt goes through here under it.
-        let _gate = matches!(input, Input::Send { .. } | Input::Steer { .. }).then(|| self.stop_gate.lock().unwrap_or_else(|e| e.into_inner()));
+        // The gate is chat `id`'s own (item 221g), so a slow send (a remote host's over the network) holds up only this chat.
+        let gate = matches!(input, Input::Send { .. } | Input::Steer { .. }).then(|| self.gate(id));
+        let _gate = gate.as_ref().map(|g| g.lock().unwrap_or_else(|e| e.into_inner()));
         // what the person sent joins the chat's journal (item 217) once the chat has taken it, since an agent's events never
         // repeat the person's message and a journal without them could not draw the chat again
         let sent = match &input {
@@ -1642,6 +1691,13 @@ impl ChatSessions {
             None => (None, None),
         };
         let taken = self.input_now(id, input);
+        #[cfg(test)]
+        if _gate.is_some() {
+            let slow = self.in_send.lock().unwrap().clone();
+            if let Some(f) = slow {
+                f(id);
+            }
+        }
         // The message is with the agent now, so no Stop's check can be passed by it any more: the gate goes before the journal's
         // record is waited on, and the chat's reader (which takes the gate since item 221f) reads the agent's answer meanwhile.
         drop(_gate);
@@ -1776,7 +1832,7 @@ impl ChatSessions {
         #[cfg(target_os = "macos")]
         if let Some(result) = self.checked_remote_close(id) {
             // a closed chat journals nothing more, a late exit included; a refused close keeps recording
-            if result.is_ok() { self.forget_journal(id); }
+            if result.is_ok() { self.forget_journal(id); self.prune_gates(); }
             return result;
         }
         self.close(id);
@@ -1786,7 +1842,7 @@ impl ChatSessions {
     pub fn close(&self, id: u32) {
         self.forget_journal(id);
         #[cfg(target_os = "macos")]
-        if self.close_remote(id) { return; }
+        if self.close_remote(id) { self.prune_gates(); return; }
         if let Some(chat) = self.dsh.lock().unwrap().remove(&id) {
             thread::spawn(move || chat.stop(Duration::from_millis(1500)));
         }
@@ -1795,6 +1851,8 @@ impl ChatSessions {
         // again, now the chat is out of `live`: a route registered since the first call is seen by [`ChatSessions::keep_page`]'s
         // own check or by this one, never by neither
         self.forget_journal(id);
+        // its gate goes with it (item 221g); a Stop or send that holds it still finishes on its own copy
+        self.prune_gates();
         if let Some(s) = live {
             thread::spawn(move || stop(s, Duration::from_millis(1500)));
         }
@@ -1811,6 +1869,7 @@ impl ChatSessions {
         let dsh: Vec<DshChat> = self.dsh.lock().unwrap().drain().map(|(_, c)| c).collect();
         let mut handles: Vec<_> = all.into_iter().map(|s| thread::spawn(move || stop(s, Duration::from_millis(400)))).collect();
         handles.extend(dsh.into_iter().map(|c| thread::spawn(move || c.stop(Duration::from_millis(400)))));
+        self.prune_gates();
         for h in handles {
             let _ = h.join();
         }
