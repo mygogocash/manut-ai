@@ -63,9 +63,28 @@ export function rewind(c: Chat, id?: string): Chat {
 /** How long a status that came before its turn still opens that turn (Hermes sends it right before). */
 export const EARLY_STATUS_MS = 5_000;
 
-export function newTurn(chat: Chat, bot: string, now: number, status = ""): [Chat, Turn] {
+/** A row id the session core gave a turn (item 221g, `row_id` in `session_core/turns.rs`): `ct-`, the run's sixteen hex digits, a dash
+ *  and the turn's number. Exact, so nothing an agent or a page could send is read as one. */
+const CORE_ROW = /^ct-[0-9a-f]{16}-[1-9][0-9]{0,19}$/;
+
+/** The core's row id `v`, or null when it is none. */
+export function coreRowId(v: unknown): string | null {
+  return typeof v === "string" && CORE_ROW.test(v) ? v : null;
+}
+
+/** Whether row `id` was named by the core (item 221g): a turn's activity row, or its kept answer (`-a`, `onTurnEnd`). Main's store and
+ *  a lane's own window give such a row the same id, so the window can tell which of main's rows its own fold holds. */
+export function isCoreRow(id: string): boolean {
+  return coreRowId(id.endsWith("-a") ? id.slice(0, -2) : id) !== null;
+}
+
+/** A new turn of `chat`. Its row is named by `rowId`, the core's id for it (item 221g), so main's store and a lane's own window name it
+ *  alike; with none (a runtime the core does not number, a chat found running on open), or one the chat already holds (a turn's start
+ *  heard again), by the chat's own count, as before. */
+export function newTurn(chat: Chat, bot: string, now: number, status = "", rowId: string | null = null): [Chat, Turn] {
   const seq = chat.turnSeq + 1;
-  const turn: Turn = { id: `${bot}-t${seq}`, startedAt: now, status, steps: [], skills: [], streaming: "" };
+  const id = rowId && !chat.items.some((i) => i.id === rowId || i.id === `${rowId}-a`) ? rowId : `${bot}-t${seq}`;
+  const turn: Turn = { id, startedAt: now, status, steps: [], skills: [], streaming: "" };
   const item: ActivityItem = { kind: "activity", id: turn.id, ts: now / 1000, turn };
   return [{ ...withItems(chat, [...chat.items, item]), turn, turnSeq: seq }, turn];
 }
