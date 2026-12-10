@@ -105,13 +105,21 @@ worktrees from before 4 Dec. In order:
 4. **The items' worktrees.** `new-mac.sh` names them `pr<N>-<branch>`, and `finish-item.sh` merges only from a folder
    named `cc-item…`, so they were made by hand, one per open pull request the queue would take:
    `git -C ~/Developer/manut-ai worktree add --track -b <branch> ~/.t3/worktrees/manut-ai/cc-item<id>-<name> origin/<branch>`,
-   then `pnpm install --frozen-lockfile --prefer-offline` in each.
+   then `pnpm install --frozen-lockfile --prefer-offline` in each. Where the clone already has a local branch of that
+   name, `-b` stops with "a branch named ... already exists": compare it with `origin/<branch>` first
+   (`git log --oneline origin/<branch>..<branch>` lists commits only the local one has), keep any such commits, and add
+   the worktree from the local branch without `-b`, as `new-mac.sh` does:
+   `git -C ~/Developer/manut-ai worktree add ~/.t3/worktrees/manut-ai/cc-item<id>-<name> <branch>`.
 5. **`/tmp/lead-cc`.** Made private (mode 700) with `claude/`, `briefs/` and `merge-msgs/` inside, the detached
    `alpha-sync` checkout that `github-backlog.py` runs from (step 3 of the `lead-merge` skill), and the queue started
    again from the lead's worktree:
    `LEAD_WORKTREE=$HOME/.t3/worktrees/manut-ai/lead CR_GATE=off nohup bash $HOME/.t3/worktrees/manut-ai/lead/.claude/skills/lead-merge/scripts/pipeline-q.sh > /tmp/lead-cc/pipeline-q.out 2>&1 < /dev/null &`,
-   with entries added by `q-add.sh`. The queue writes a merge message for an entry that has none in `merge-msgs/`, so
-   the old Mac's message files were not needed.
+   with entries added by `q-add.sh`. Before starting it, alpha's own run on its newest head must be finished and green
+   (`gh run list --branch alpha --limit 3`): `merge-merged.txt`, the record of an alpha head merged with no run of its
+   own, stays on the old Mac, and without it a fresh queue would not wait for that run before merging another entry
+   the same way. Copy the file over, or wait for that run. The queue writes a merge message for an entry that has none
+   in `merge-msgs/`, saying what checked it: with `CR_GATE=off` it says CodeRabbit's review was not waited for, never
+   that its findings were answered. Write the message yourself for anything more to say.
 6. **Claude accounts.** Each folder was asked for a one-word reply with `claude -p`, and the hashes of their sign-ins
    compared. Only `~/.claude-info` answered; the other ten folders refused with "Your organization has disabled Claude
    subscription access for Claude Code", so helpers ran on `info` alone, two at a time. The lead's thread runs on an
@@ -121,3 +129,19 @@ worktrees from before 4 Dec. In order:
 
 `new-mac.sh` itself is unchanged: steps 3 and 4 are what it would need to do, and it has no tests yet to change it
 against.
+
+### After a reboot (10 Dec 2026, 21:30)
+
+The Mac Studio reset itself (`Boot faults: wdog` in `/Library/Logs/DiagnosticReports/ResetCounter-*`) while two helpers'
+cargo builds ran at once with the disk at 98%. A reboot clears `/tmp`, so `/tmp/lead-cc` went (the queue's files,
+`merge-merged.txt` among them, the briefs, the reports, `alpha-sync`), and every helper and the queue stopped. What the
+helpers had written was still in their worktrees, committed or not. To carry on:
+
+1. Make `/tmp/lead-cc` again as in step 5, after `git -C ~/Developer/manut-ai worktree prune` drops the lost
+   `alpha-sync`, and check alpha's newest run is green before starting the queue (step 5 says why).
+2. Resume each helper with its own context rather than start it again: its session is the newest `.jsonl` in
+   `~/.claude-info/projects/<its worktree's path, each / as ->/`, and `claude -p --resume <session id>` in its worktree,
+   with `CLAUDE_CONFIG_DIR` and the flags of `claude-run.sh`, continues it. Tell it the Mac reset and to read
+   `git status` first.
+3. One Rust build at a time from then on: every cargo command runs through `lockf -k /tmp/lead-cc/cargo.lock` (the
+   `helper` skill).

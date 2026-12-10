@@ -38,6 +38,11 @@ agent in a mode that skips its asks, never force a removal or a push.
   wait on another helper's. Write `$HOME`, never `~`. Leave the keychain tests to CI: run beside another cargo, they put
   a keychain password dialog on the owner's screen on 1 Dec 2026. Never a release build, never `tauri dev`, never open
   the app's window.
+- One Rust build at a time on the whole Mac: run every cargo command through the shared lock,
+  `lockf -k /tmp/lead-cc/cargo.lock cargo <args>`, and expect to wait while another helper builds (run it in the
+  background). On 10 Dec 2026 the Mac Studio, 64 GB of RAM with its disk at 98%, reset itself (a watchdog reset) while two
+  helpers' builds ran at once, and every helper and the merge queue were lost with it. If `df -h ~` shows under 8 GB free,
+  stop building and report.
 - Rust warnings: CI fails on any warning in the crate's own code with `RUSTFLAGS="-D warnings" cargo check --locked`.
   Both platforms check it only on a push to `main` or `alpha` (the workflow's `push` trigger names no other branch), on a
   run started by hand on `main`, `alpha` or a `pilot/` branch, and on a pull request into `main`; an item branch's run,
