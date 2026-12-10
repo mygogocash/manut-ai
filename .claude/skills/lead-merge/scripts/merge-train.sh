@@ -104,8 +104,9 @@ eligible() {
   msg="$qd/merge-msgs/$pr.txt"
   if [ ! -s "$msg" ]; then
     msg="$work/$pr.txt"
-    printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: CI green on a merge train from\nalpha %s that held this merge and those before it in the same push, the review findings\nanswered on the pull request.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' \
-      "$pr" "$item" "$title" "${alpha:0:8}" > "$msg" || { why="could not write #$pr's merge message"; return 1; }
+    # review_words (pipeline-q.sh) says what was known of CodeRabbit's review, which CR_GATE=off does not wait for.
+    printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: CI green on a merge train from\nalpha %s that held this merge and those before it in the same push, %s.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' \
+      "$pr" "$item" "$title" "${alpha:0:8}" "$(review_words)" > "$msg" || { why="could not write #$pr's merge message"; return 1; }
   fi
   grep -q '^Co-Authored-By: ' "$msg" || { why="#$pr's merge message has no Co-Authored-By line"; return 1; }
   # merge-tree exits 1 on a conflict; with pipefail the assignment carries that status. A clean merge prints the tree alone.

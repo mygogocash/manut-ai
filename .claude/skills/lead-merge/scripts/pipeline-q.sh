@@ -387,6 +387,18 @@ refresh() {
   return 1
 }
 
+# What a merge message the queue writes may say of CodeRabbit's review. With the gate on, the queue merges only on
+# cr-state.sh's "clean", so the findings were answered. With CR_GATE=off (the owner, 6 Dec 2026) the queue does not wait
+# for the review at all, and a message that said its findings were answered would say what nobody checked (CodeRabbit on
+# #1063): it says instead that the review was not waited for, and where its findings go.
+review_words() {
+  if [ "${CR_GATE:-on}" = off ]; then
+    printf "CodeRabbit's review not waited for (CR_GATE=off), its findings fixed in\nfollow-up pull requests"
+  else
+    printf 'the review findings\nanswered on the pull request'
+  fi
+}
+
 # The merge message of entry #<pr> (item <item>, <title>), written once unless the lead wrote one; <how> says what checked
 # it. Prints its path.
 msg_for() {
@@ -397,7 +409,7 @@ msg_for() {
     else
       why="CI green on the merged head"
     fi
-    printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: %s, the review findings\nanswered on the pull request.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" "$why" > "$m"
+    printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: %s, %s.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" "$why" "$(review_words)" > "$m"
   fi
   echo "$m"
 }
