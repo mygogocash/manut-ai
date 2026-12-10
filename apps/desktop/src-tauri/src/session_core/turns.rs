@@ -51,6 +51,21 @@ pub fn row_id(n: u64) -> String {
     id
 }
 
+/// The id of turn `n` of the lane the terminal helper keeps as `lane` (item 221k): `cl-`, the first sixteen hex digits of the SHA-256 of
+/// the lane's record id, a dash, and the turn's number in the lane, which the app counts from the start of the lane's history. That
+/// history is the helper's record, which keeps its prefix and never drops its oldest bytes, and every replay rebuilds the same events
+/// from it, so a turn has the same id live, after any reconnect and after a restart of the app. The lane's record id is random for each
+/// process the helper starts, so two lanes, or two processes of one session, never share one; `cl-` is never a `ct-` of the app's own
+/// chats. The digest makes it one length whatever the lane's id, so it stays within [`ROW_ID_MAX`].
+pub fn lane_row_id(lane: &str, n: u64) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(lane.as_bytes());
+    let mark: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let id = format!("cl-{mark}-{n}");
+    debug_assert!(id.len() <= ROW_ID_MAX);
+    id
+}
+
 #[derive(Default)]
 struct Inner {
     busy: HashSet<u32>,
@@ -245,6 +260,26 @@ mod tests {
         let mut other = json!({"event": "message", "text": "hi"});
         t.observe_stamp(2, &mut other);
         assert!(other.get("turn").is_none());
+    }
+
+    /// Item 221k: a kept lane's turn's id is the lane's and the turn's alone, so the same lane and number give the same id in any run;
+    /// another lane or another number gives another; it is never one of the app's own chats', and the longest fits the named limit.
+    #[test]
+    fn a_kept_lanes_turn_id_depends_on_the_lane_and_the_number_alone() {
+        let lane = "lane-s153-0123456789abcdef";
+        let id = lane_row_id(lane, 3);
+        assert_eq!(id, lane_row_id(lane, 3), "the same turn of the same lane, read again");
+        assert!(id.starts_with("cl-") && id.ends_with("-3") && id[3..19].bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()), "{id}");
+        assert_ne!(lane_row_id(lane, 4), id, "the next turn");
+        assert_ne!(lane_row_id("lane-s153-fedcba9876543210", 3), id, "another process of the same session (a Resume)");
+        assert_ne!(lane_row_id("lane-s154-0123456789abcdef", 3), id, "another session's lane");
+        assert!(!id.starts_with("ct-") && row_id(3) != id);
+        // the digest keeps a long session key from making a long id
+        let long = format!("lane-s{}-0123456789abcdef", "9".repeat(63));
+        assert_eq!(lane_row_id(&long, u64::MAX).len(), ROW_ID_MAX, "the longest id is the named limit");
+        // a fixed lane's id, worked out apart from this code (`shasum -a 256`), so a change to how it is made fails here: every
+        // journal and window that holds the old one would no longer name the same row
+        assert_eq!(lane_row_id(lane, 1), "cl-f2b67f72a1d3ee5f-1");
     }
 
     #[test]

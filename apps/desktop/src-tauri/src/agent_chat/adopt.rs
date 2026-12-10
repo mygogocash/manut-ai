@@ -83,6 +83,41 @@ struct GateState {
     /// How many callers wait in [`JournalGate::hold`] right now. A test reads it to know a thread has reached the wait, where a
     /// sleep would only guess.
     waiting: usize,
+    /// What the gate heard of the lane the terminal helper keeps for the chat (item 221k); none for any other chat.
+    lane: Option<LaneMark>,
+}
+
+/// The newest ordinal a chat's journal gate heard of the lane the terminal helper keeps for it (item 221k): the lane process
+/// (`daemon_event` up to its last colon) and the ordinal, which only grows, live and in every replay of the lane.
+struct LaneMark {
+    process: String,
+    heard: u64,
+}
+
+impl GateState {
+    /// Whether the gate hears `event`, its stream and the journal both (item 221k). An event heard live is heard: the chat's reader
+    /// gives each once. A replayed event of a kept lane is heard only past the newest ordinal the gate heard of the lane: of a
+    /// reconnect's replay, only what the lane did while the connection was down, in order, so the stream never takes back words a
+    /// window read. A new gate's first replay (a reloaded page's attach, or a restarted app's) is heard whole, which gives the stream
+    /// the running turn's words wherever they start, and no window reads the gate before that attach is done
+    /// (`ChatSessions::keep_page` lists it after). Any other replayed event is passed over, as the journal holds it from the run
+    /// that lived it.
+    fn admit(&mut self, event: &Value) -> bool {
+        let replayed = event.get("replay") == Some(&Value::Bool(true));
+        let Some((process, n)) = crate::session_core::journal::lane_ordinal(event) else { return !replayed };
+        match self.lane.as_mut() {
+            Some(mark) if mark.process == process => {
+                let fresh = !replayed || n > mark.heard;
+                mark.heard = mark.heard.max(n);
+                fresh
+            }
+            // the first event of the lane, or of another process of it, which the gate has heard nothing of
+            _ => {
+                self.lane = Some(LaneMark { process: process.to_string(), heard: n });
+                true
+            }
+        }
+    }
 }
 
 /// An input being sent to the chat, from [`JournalGate::hold`]. Settled once: with the person's message when the chat took it
@@ -97,10 +132,12 @@ impl JournalGate {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Journal `event`, or hold it back behind the input being sent.
+    /// Journal `event`, or hold it back behind the input being sent: once, as [`GateState::admit`] says (item 221k). A replayed event
+    /// the gate admits goes to the journal with its `replay` mark, and the journal refuses it when it holds it already, by its ordinal
+    /// (`Journal::append`), so the replay of a reloaded page or a restarted app keeps only what the lane did while no page held it.
     fn keep(&self, event: Value) {
         let mut g = self.lock();
-        if g.to.is_none() {
+        if g.to.is_none() || !g.admit(&event) {
             return;
         }
         // The running turn's words are kept beside the journal, masked and bounded (item 221j), for a lane's window while main's page
@@ -485,11 +522,10 @@ impl Held {
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
-                // a daemon replay of a kept chat's history (marked `replay`) is what the journal already holds from the run that
-                // lived it: journalling it again would store each event twice and fold doubles into the restored timeline
-                if e.get("replay") != Some(&Value::Bool(true)) {
-                    self.gate.keep(e.clone());
-                }
+                // A daemon replay of a kept chat's history (marked `replay`) is mostly what the journal already holds from the run that
+                // lived it, and journalling that again would store each event twice and fold doubles into the restored timeline. The
+                // gate admits only what it, and the journal, have not heard of the lane by its ordinals (item 221k).
+                self.gate.keep(e.clone());
                 if self.recording {
                     self.seq += 1;
                     let n = self.seq;
@@ -656,6 +692,48 @@ mod tests {
 
     fn line(text: &str) -> ChatOut {
         ChatOut::Event(ev("message", json!({"text": text})))
+    }
+
+    /// The lane process of the kept lane the item 221k tests stand in for, shaped as `agent_chat/daemon.rs` makes one.
+    const KEPT: &str = "lane-s153-0123456789abcdef";
+
+    /// Event `n` of kept lane `process` (its `daemon_event`), heard live or replayed, as `agent_chat/daemon.rs` sends it.
+    fn kept_event(process: &str, n: usize, replayed: bool, (kind, fields): &(&str, Value)) -> ChatOut {
+        let mut e = ev(kind, fields.clone());
+        e["daemon_event"] = json!(format!("{process}:{n}"));
+        if replayed {
+            e["replay"] = json!(true);
+        }
+        ChatOut::Event(e)
+    }
+
+    /// A kept lane's chat as `ChatSessions::start_lane_with` makes one: journalled, with its events passed straight to the page.
+    fn kept_page(session: &str, j: &Arc<crate::session_core::journal::Journal>) -> (Page, impl FnMut(ChatOut) + Send + 'static) {
+        let p = Page::new("claude", Some(session)).with_journal(Some(j.clone()));
+        let sink = p.recorder(|_| {});
+        p.pass_through();
+        (p, sink)
+    }
+
+    /// The replay the terminal helper's attach gives a kept lane (`State::replay` in `agent_chat/daemon.rs`): its markers around every
+    /// event of `script` from the history's start, each replayed with its ordinal.
+    fn replay_into(sink: &mut impl FnMut(ChatOut), process: &str, script: &[(&str, Value)]) {
+        sink(ChatOut::Event(ev("session.kept", json!({"history_missing": false, "idle": false, "adopted": true}))));
+        for (i, step) in script.iter().enumerate() {
+            sink(kept_event(process, i + 1, true, step));
+        }
+        sink(ChatOut::Event(ev("session.live", json!({}))));
+    }
+
+    /// Each journalled event of `session` but the markers, as its kind and ordinal, and that none is kept as a replay.
+    fn kept_steps(j: &crate::session_core::journal::Journal, session: &str) -> Vec<(String, String)> {
+        let entries = j.read(session, None, crate::session_core::journal::READ_MAX).unwrap().entries;
+        assert!(entries.iter().all(|e| e.event.get("replay").is_none()), "the journal keeps what the lane lived, not a replay");
+        entries.iter().filter(|e| !s(&e.event, "event").starts_with("session.")).map(|e| (s(&e.event, "event"), s(&e.event, "daemon_event"))).collect()
+    }
+
+    fn step(kind: &str, process: &str, n: usize) -> (String, String) {
+        (kind.to_string(), format!("{process}:{n}"))
     }
 
     /// CodeRabbit on #419: a delta that arrives while an input is being sent is not buffered for the journal at all.
@@ -1557,6 +1635,125 @@ mod tests {
         assert_eq!(c.streamed("s32"), None, "closed");
         assert_eq!(gate.streamed(), None, "and its gate keeps nothing");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Item 221k: a reconnect replays a kept lane's whole history into the same gate (item 267). The gate hears only what the lane did
+    /// while the connection was down: a window reading the running turn's words while the replay runs never sees them taken back, the
+    /// words go on whole afterwards, and the journal keeps each event once, the missed ones included.
+    #[test]
+    fn a_kept_lanes_reconnect_mid_turn_is_heard_once_by_the_stream_and_the_journal() {
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let (p, mut sink) = kept_page("s41", &j);
+        let gate = p.journal_gate();
+        let (one, two) = (crate::session_core::turns::lane_row_id(KEPT, 1), crate::session_core::turns::lane_row_id(KEPT, 2));
+        let script = [
+            ("turn.start", json!({"turn_id": one})),
+            ("message", json!({"id": "a1", "text": "one"})),
+            ("turn.end", json!({"outcome": "done", "turn_id": one})),
+            ("turn.start", json!({"turn_id": two})),
+            ("delta", json!({"text": "Hello "})),
+            // the connection is cut here, and the lane says these while no page hears it
+            ("message", json!({"id": "a2", "text": "Hello"})),
+            ("delta", json!({"text": "wor"})),
+        ];
+        let cut = 5;
+        for (i, e) in script.iter().take(cut).enumerate() {
+            sink(kept_event(KEPT, i + 1, false, e));
+        }
+        let before = gate.streamed().expect("the words");
+        assert_eq!((before.turn_id.as_str(), before.text.as_str()), (two.as_str(), "Hello "));
+        sink(ChatOut::Event(ev("session.kept", json!({"history_missing": false, "idle": false, "adopted": true}))));
+        for (i, e) in script.iter().enumerate() {
+            sink(kept_event(KEPT, i + 1, true, e));
+            if i < cut {
+                assert_eq!(gate.streamed().as_ref(), Some(&before), "replaying event {} takes back no word", i + 1);
+            }
+        }
+        sink(ChatOut::Event(ev("session.live", json!({}))));
+        sink(kept_event(KEPT, script.len() + 1, false, &("delta", json!({"text": "ld"}))));
+        let after = gate.streamed().expect("the words");
+        assert_eq!((after.turn_id.as_str(), after.after, after.text.as_str()), (two.as_str(), 1, "world"));
+        assert_eq!(
+            kept_steps(&j, "s41"),
+            [step("turn.start", KEPT, 1), step("message", KEPT, 2), step("turn.end", KEPT, 3), step("turn.start", KEPT, 4), step("message", KEPT, 6)]
+        );
+    }
+
+    /// Item 221k: a reloaded page's attach (or a restarted app's) replays a kept lane into a new gate, which hears it whole, so the
+    /// running turn's words are back before any window reads the gate; and the journal keeps only what the lane did while no page held
+    /// it, never a second copy of what the page before kept.
+    #[test]
+    fn a_new_gates_first_replay_restores_the_running_words_and_journals_only_what_was_missed() {
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let (one, two) = (crate::session_core::turns::lane_row_id(KEPT, 1), crate::session_core::turns::lane_row_id(KEPT, 2));
+        let script = [
+            ("turn.start", json!({"turn_id": one})),
+            ("message", json!({"id": "a1", "text": "one"})),
+            // the page reloads here: the lane is let go of (`close_remotes(true)`) and goes on alone
+            ("turn.end", json!({"outcome": "done", "turn_id": one})),
+            ("turn.start", json!({"turn_id": two})),
+            ("delta", json!({"text": "Hel"})),
+        ];
+        let (_before, mut sink) = kept_page("s42", &j);
+        for (i, e) in script.iter().take(2).enumerate() {
+            sink(kept_event(KEPT, i + 1, false, e));
+        }
+        let (again, mut sink) = kept_page("s42", &j);
+        replay_into(&mut sink, KEPT, &script);
+        let read = again.journal_gate().streamed().expect("the running turn's words");
+        assert_eq!((read.turn_id.as_str(), read.after, read.text.as_str()), (two.as_str(), 0, "Hel"));
+        sink(kept_event(KEPT, script.len() + 1, false, &("delta", json!({"text": "lo"}))));
+        assert_eq!(again.journal_gate().streamed().map(|r| r.text), Some("Hello".into()));
+        assert_eq!(kept_steps(&j, "s42"), [step("turn.start", KEPT, 1), step("message", KEPT, 2), step("turn.end", KEPT, 3), step("turn.start", KEPT, 4)]);
+    }
+
+    /// Item 221k: two kept lanes at once, each with its own gate and session, and the same ordinals: one's replay, interleaved with the
+    /// other's live events, changes nothing of the other's words or journal.
+    #[test]
+    fn two_kept_lanes_at_once_keep_their_own_words_and_journals() {
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let (a, b) = ("lane-s43-00000000000000aa", "lane-s44-00000000000000bb");
+        let (pa, mut sa) = kept_page("s43", &j);
+        let (pb, mut sb) = kept_page("s44", &j);
+        let lane = |process: &str, word: &str| [("turn.start", json!({"turn_id": crate::session_core::turns::lane_row_id(process, 1)})), ("delta", json!({"text": word}))];
+        let (script_a, script_b) = (lane(a, "alpha "), lane(b, "beta "));
+        sa(kept_event(a, 1, false, &script_a[0]));
+        sb(kept_event(b, 1, false, &script_b[0]));
+        sa(kept_event(a, 2, false, &script_a[1]));
+        // b's connection was cut before its first words: its reconnect replays both, while a goes on live between them
+        sb(kept_event(b, 1, true, &script_b[0]));
+        sa(kept_event(a, 3, false, &("delta", json!({"text": "goes on"}))));
+        sb(kept_event(b, 2, true, &script_b[1]));
+        sb(kept_event(b, 3, false, &("delta", json!({"text": "too"}))));
+        let (wa, wb) = (pa.journal_gate().streamed().unwrap(), pb.journal_gate().streamed().unwrap());
+        assert_eq!((wa.turn_id, wa.text), (crate::session_core::turns::lane_row_id(a, 1), "alpha goes on".to_string()));
+        assert_eq!((wb.turn_id, wb.text), (crate::session_core::turns::lane_row_id(b, 1), "beta too".to_string()));
+        assert_eq!(kept_steps(&j, "s43"), [step("turn.start", a, 1)]);
+        assert_eq!(kept_steps(&j, "s44"), [step("turn.start", b, 1)]);
+    }
+
+    /// Item 221k with item 221j's limit: a kept lane's running turn restored by a new gate's first replay keeps at most `STREAM_MAX`
+    /// bytes of words, and one byte more cuts the oldest line and says so.
+    #[test]
+    fn a_kept_lanes_restored_words_keep_their_limit() {
+        use crate::agent_chat::stream::STREAM_MAX;
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let id = crate::session_core::turns::lane_row_id(KEPT, 1);
+        // lines of 64 bytes, plain words the masker leaves as they are, STREAM_MAX bytes in all
+        let mut script = vec![("turn.start", json!({"turn_id": id}))];
+        script.extend((0..STREAM_MAX / 64).map(|i| ("delta", json!({"text": format!("{:<63}\n", format!("plain words of line {i}"))}))));
+        let (p, mut sink) = kept_page("s45", &j);
+        replay_into(&mut sink, KEPT, &script);
+        let whole = p.journal_gate().streamed().unwrap();
+        assert_eq!((whole.turn_id.as_str(), whole.text.len(), whole.cut), (id.as_str(), STREAM_MAX, false));
+        sink(kept_event(KEPT, script.len() + 1, false, &("delta", json!({"text": "y"}))));
+        let over = p.journal_gate().streamed().unwrap();
+        assert!(over.cut && over.text.len() <= STREAM_MAX && over.text.ends_with("y"), "{} bytes, cut {}", over.text.len(), over.cut);
+        assert!(over.text.starts_with("plain words of line 1 "), "the oldest whole line went: {:?}", &over.text[..40]);
     }
 
     /// Item 217: every event of a SESSIONS chat goes into the journal, adopted or not, its exit included, and a chat with no
