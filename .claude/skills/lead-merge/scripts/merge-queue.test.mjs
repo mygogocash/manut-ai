@@ -1342,6 +1342,45 @@ describe("q-add.sh's queue directory (item 299e)", () => {
     assert.equal(readFileSync(join(dir, "merge-queue.txt"), "utf8"), "w:1:x:T\n");
     assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
   });
+
+  // start-item.sh prints the worktree's full path, and the queue looks the name up under the worktrees folder, so a full
+  // path held #1035 on 10 Dec 2026. The script cuts a path to its folder name.
+  it("cuts a worktree's full path to its folder name", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    const out = spawnSync("bash", [qadd, "/Users/x/.t3/worktrees/manut-ai/cc-itemx-y/:7:x:Title: with a colon"], {
+      env: { ...process.env, MERGE_QUEUE_DIR: dir },
+      encoding: "utf8",
+    });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readFileSync(join(dir, "merge-queue.txt"), "utf8"), "cc-itemx-y:7:x:Title: with a colon\n");
+  });
+
+  it("refuses an entry with no pull request number, and adds none of the batch", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    const out = spawnSync("bash", [qadd, "w:1:x:T", "w:abc:x:T"], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+    assert.equal(out.status, 2);
+    assert.match(out.stderr, /not a pull request number/);
+    assert.ok(!existsSync(join(dir, "merge-queue.txt")), "nothing is written");
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock was never taken");
+  });
+
+  it("adds nothing when the lock stays taken", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    mkdirSync(join(dir, "merge-queue.lock"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    const bin = mkdtempSync(join(scratch, "qadd-bin-"));
+    // A stand-in sleep, so the hundred tries take no time.
+    writeFileSync(join(bin, "sleep"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    const out = spawnSync("bash", [qadd, "w:1:x:T"], {
+      env: { ...process.env, MERGE_QUEUE_DIR: dir, PATH: `${bin}:${process.env.PATH}` },
+      encoding: "utf8",
+    });
+    assert.equal(out.status, 1);
+    assert.match(out.stderr, /could not take/);
+    assert.ok(!existsSync(join(dir, "merge-queue.txt")), "nothing is written");
+  });
 });
 
 // The sweep run whole on a queue folder of its own, with a stand-in gh and a stand-in for claude-run.sh: a clean entry
