@@ -238,14 +238,17 @@ function actionKind(a: ShopAction, kinds: Map<string, string>): ActivityKind {
 /** How it was allowed, in words, from who decided it (the action's `approval.by`, approval-core's decider). A decision an allowance
  *  settled names itself `allowance:<id>` (allowance.ts `deciderOf`), and an allowance's id must follow that prefix, so a bare prefix
  *  names none. The owner's own is the link, the shop's own session or their account (`owner…`). Anyone else is a helper or a decider
- *  this app cannot place, and is said as approved with no name given: never as the owner's and never as an allowance's.
+ *  this app cannot place, and is said as approved with no name given: never as the owner's and never as an allowance's. That one
+ *  says "before it went out" only for a line that went out; on one that failed or is not confirmed it says "before we tried it",
+ *  since the line beside it must not be contradicted.
  *
  *  There is no "Automatic" here because there is nothing to read it from. An action that goes out is approved first, and
  *  task-object.ts records a decider where it writes `approved` (`settleSync` and `decideAction`, the only two). What needs no
  *  approval at all, a member's draft, says so in its own words (`draftEvent`, `rt.ev.inApp`). */
-function approvedWords(a: ShopAction): string {
+function approvedWords(a: ShopAction, wentOut: boolean): string {
   if (allowanceIdOf(a.approvedBy)) return t("rt.ev.allowance");
-  return a.approvedBy.startsWith("owner") ? t("rt.ev.youApproved") : t("rt.ev.approved");
+  if (a.approvedBy.startsWith("owner")) return t("rt.ev.youApproved");
+  return t(wentOut ? "rt.ev.approved" : "rt.ev.approvedTried");
 }
 
 /** An action as an event: one waiting for the owner, one that went out, or one that was approved and did not end as sent: refused
@@ -272,7 +275,7 @@ function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map
   const at = a.dispatchedAt ?? a.approvedAt;
   if (WENT_OUT.has(a.state) && at !== null) {
     const status = base.kind === "post" ? "posted" : "sent";
-    return { ...base, at: sec(at), title: t(line ? "rt.ev.sentReply" : "rt.ev.did", name), approval: approvedWords(a), status, undo: line ? t("rt.ev.undoLine") : "" };
+    return { ...base, at: sec(at), title: t(line ? "rt.ev.sentReply" : "rt.ev.did", name), approval: approvedWords(a, true), status, undo: line ? t("rt.ev.undoLine") : "" };
   }
   // Failures are lines of the log too (flows/more.md, Activity: "Failures are listed too, in red words"): it answers "did that
   // actually send?", and "it did not", or "nobody can tell", is an answer. The time is when the action was handed to its provider,
@@ -281,7 +284,7 @@ function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map
   const tried = a.dispatchedAt ?? a.approvedAt ?? a.proposedAt;
   if (tried !== null && a.state === "failed") {
     // The connectors keep `failed` for "nothing happened" (connectors/line.ts `pushLineMessage`), so nothing of it went out.
-    return { ...base, at: sec(tried), title: t(line ? "rt.ev.failedReply" : "rt.ev.failed", name), approval: approvedWords(a), status: "failed", undo: t("rt.ev.undoFailed") };
+    return { ...base, at: sec(tried), title: t(line ? "rt.ev.failedReply" : "rt.ev.failed", name), approval: approvedWords(a, false), status: "failed", undo: t("rt.ev.undoFailed") };
   }
   if (tried !== null && a.state === "unknown") {
     // `unknown` is a call whose answer was lost or doubtful, and the broker never sends it again by itself. It is said as not
@@ -290,7 +293,7 @@ function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map
       ...base,
       at: sec(tried),
       title: t(line ? "rt.ev.unsureReply" : "rt.ev.unsure", name),
-      approval: approvedWords(a),
+      approval: approvedWords(a, false),
       status: "unconfirmed",
       undo: line ? t("rt.ev.undoLine") : "",
       note: t("rt.ev.checkFirst"),

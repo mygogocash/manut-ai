@@ -196,4 +196,5 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.unsure": "{who}が実行したかどうか、確認できませんでした：{action}",
   "rt.ev.undoFailed": "取り消すものはありません。外には出ていません。",
   "rt.ev.checkFirst": "もう一度試す前に確かめてください。二重に送られないようにするためです。",
+  "rt.ev.approvedTried": "実行を試みる前に承認されました",
 };

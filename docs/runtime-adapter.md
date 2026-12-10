@@ -570,7 +570,8 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   inspector's Recent work, still reads an `unknown` action as `failed`: `actionStage`'s `DID_NOT`.) A line that was
   approved says how, from the decider the API recorded (`approval.by`): "You approved it" for the owner's own, "Allowance:
   you said this may go out without asking" for `allowance:<id>` (approval-core's `allowanceIdOf`), and "Approved before it
-  went out" for a helper or a decider the app cannot place. There is no "Automatic" line: task-object.ts records a decider
+  went out" for a helper or a decider the app cannot place ("Approved before we tried it" on a failed or unconfirmed line,
+  which must not say it went out). There is no "Automatic" line: task-object.ts records a decider
   wherever it writes `approved`, and a member's draft already says it needs no approval. A failed or unconfirmed line is
   dated when the action was handed to its provider, else when it was approved, else when it was proposed, so that it does
   not drop out of the log for want of a time. The log is newest first, and it claims no span (`keptMonths: null`), since

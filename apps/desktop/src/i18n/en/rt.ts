@@ -200,4 +200,6 @@ export const rt = {
   "rt.ev.unsure": "We could not confirm that {who} did: {action}",
   "rt.ev.undoFailed": "Nothing to undo. It did not go out.",
   "rt.ev.checkFirst": "Check it before you try again, so it does not go out twice.",
+  // An approval with no name given, on a line that did not go out or is not confirmed: "before it went out" would contradict the line.
+  "rt.ev.approvedTried": "Approved before we tried it",
 };

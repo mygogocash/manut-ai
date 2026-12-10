@@ -196,4 +196,5 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.unsure": "无法确认{who}是否已完成：{action}",
   "rt.ev.undoFailed": "无需撤销。没有任何内容发出。",
   "rt.ev.checkFirst": "再试之前请先确认，以免重复发出。",
+  "rt.ev.approvedTried": "尝试前已获批准",
 };

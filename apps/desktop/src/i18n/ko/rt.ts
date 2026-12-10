@@ -196,4 +196,5 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.unsure": "{who}의 작업이 이루어졌는지 확인하지 못했어요: {action}",
   "rt.ev.undoFailed": "되돌릴 것이 없어요. 밖으로 나가지 않았어요.",
   "rt.ev.checkFirst": "다시 시도하기 전에 먼저 확인해 주세요. 같은 것이 두 번 나가지 않도록요.",
+  "rt.ev.approvedTried": "시도하기 전에 승인됐어요",
 };

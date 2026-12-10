@@ -213,8 +213,22 @@ describe("the activity log lists how each action ended and how it was allowed (i
     // a helper's id, a bare prefix that names no allowance, and no recorded decider are each an approval with no name given:
     // none is read as the owner's, and none is read as an allowance's
     for (const other of ["helper-7", "allowance:", "Allowance:alw-1", ""]) expect(await how(other), other).toBe(t("rt.ev.approved"));
-    // a failure or an unknown outcome says how it was allowed too: the allowance said yes, and what came of it is the status
-    for (const state of ["failed", "unknown"]) expect(await how("allowance:alw-night-1", state), state).toBe(t("rt.ev.allowance"));
+    // a failure or an unknown outcome says how it was allowed too: the owner and the allowance said yes, and what came of it is the status
+    for (const state of ["failed", "unknown"]) {
+      expect(await how("allowance:alw-night-1", state), state).toBe(t("rt.ev.allowance"));
+      expect(await how("owner-session", state), state).toBe(t("rt.ev.youApproved"));
+    }
+  });
+
+  it("does not say it went out on a line that did not: an approval with no name given reads 'before we tried it' there", async () => {
+    const how = async (by: string, state: string) => (await listed(settled("t", state, { approval: { by, at: iso(T0 + 300_000) } })))[0].approval;
+    for (const state of ["failed", "unknown"]) {
+      for (const other of ["helper-7", "allowance:", ""]) expect(await how(other, state), `${state} by "${other}"`).toBe(t("rt.ev.approvedTried"));
+    }
+    // and the line that did go out keeps the words that say so
+    expect(await how("helper-7", "confirmed")).toBe(t("rt.ev.approved"));
+    for (const l of ["en", "ko", "ja", "zh"] as const) expect(t("rt.ev.approvedTried", undefined, l).trim(), l).not.toBe("");
+    expect(t("rt.ev.approvedTried", undefined, "en")).not.toMatch(/went out|sent/i);
   });
 
   it("says Allowance in every language, and states only that it was allowed, not that it went out", () => {
