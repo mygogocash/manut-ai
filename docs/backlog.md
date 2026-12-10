@@ -6,15 +6,16 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 1, ready to build 1, waiting on another item 6, waiting on the owner 26, later 22, parked 4.
+In flight 2, ready to build 1, waiting on another item 7, waiting on the owner 26, later 22, parked 4.
 
-## In flight (1)
+## In flight (2)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
 | 221g | `feat/gate-row-ids` | What 221f left (`docs/decisions/221f-window-core-rest.md`, its "Left" row) and the lead's review of #1033: the stop gate per chat, so one chat's send or Stop (a remote ... | Opus |
+| 221h | `feat/window-feed-rest` | What 221e left in the window's feed (`apps/desktop/src/windows/coreFeed.ts`; CodeRabbit on #1030): older history paged past the one page the window reads now ... | Sonnet |
 
 ## Ready to build (1)
 
@@ -24,11 +25,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 
-## Waiting on another item (6)
+## Waiting on another item (7)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 221h | What 221e left in the window's feed (`apps/desktop/src/windows/coreFeed.ts`; CodeRabbit on #1030): older history paged past the one page the window reads now ... | 221g | Sonnet |
+| 221i | What 221h left (`docs/decisions/221h-window-feed-rest.md`): Kit's words under a command in a lane's window. The core's journal carries no Kit reading: main reads it from ... | 221h | Sonnet |
+| 221j | What 221g left (`docs/decisions/221g-gate-row-ids.md`): a lane's window draws a running turn's words as they stream, as main does. Streamed text is never written to the ... | 221g | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |

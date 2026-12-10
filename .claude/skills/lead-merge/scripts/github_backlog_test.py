@@ -168,6 +168,14 @@ class CommandLine(unittest.TestCase):
         with mock.patch.object(gb.subprocess, "run", side_effect=run):
             self.assertEqual(gb.checkout_problem(), "this checkout is at old000000 and origin/alpha at new111111")
 
+    def test_the_fetch_names_the_tracking_ref_it_compares(self):
+        """CodeRabbit on #1039: a bare `fetch origin alpha` under a refspec naming only main moves FETCH_HEAD and leaves
+        an old origin/alpha, which a stale checkout then matches."""
+        with self._git({"fetch": (0, ""), "rev-parse": (0, "a\n"), "status": (0, "")}) as run:
+            gb.checkout_problem()
+        fetch = next(c.args[0] for c in run.call_args_list if c.args[0][3] == "fetch")
+        self.assertIn("+refs/heads/alpha:refs/remotes/origin/alpha", fetch)
+
     def test_a_failed_fetch_is_a_problem(self):
         with self._git({"fetch": (128, "", "no network"), "rev-parse": (0, "a\n"), "status": (0, "")}):
             self.assertEqual(gb.checkout_problem(), "could not fetch origin/alpha: no network")

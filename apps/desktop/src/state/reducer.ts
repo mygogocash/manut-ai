@@ -62,6 +62,7 @@ import {
   rewind,
   EARLY_STATUS_MS,
   newTurn,
+  coreRowId,
   patchTurn,
   patchTurnById,
   withSubagent,
@@ -403,7 +404,8 @@ function onTurnStart(state: AppState, ev: Ev<"turn.start">, now: number): AppSta
     const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
     // its turn started: the bot has the person's last sent message
     const got = markRead(c, lastSent(c)?.id, now);
-    const started = newTurn(endTurn(got, now, "done"), ev.bot, now, early)[0];
+    // the turn's row takes the id the core gave it (item 221g), the one a lane's own window's fold gives it too
+    const started = newTurn(endTurn(got, now, "done"), ev.bot, now, early, coreRowId(ev.turn_id))[0];
     // a lead lane's turn with Helpers on: its helper blocks are hidden and read by the app (item 102e)
     // a coding chat's turn with chats on its "Kit may reach" list: its reach blocks likewise (item 102k)
     // and one while sharing a file is offered there: its share block likewise (item 246)
