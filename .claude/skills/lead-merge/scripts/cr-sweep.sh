@@ -75,8 +75,14 @@ for _ in $(seq 1 "${1:-400}"); do
       clean)
         msg="$qd/merge-msgs/$pr.txt"
         [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nReviewed by CodeRabbit, its threads answered; CI green on the merged head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" | write_into "$msg"
-        MERGE_QUEUE_DIR="$qd" bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null && unwait "$wt:$pr:$item:$title"
-        log "#$pr ($item): CodeRabbit clean, queued" ;;
+        # Queued only once q-add.sh took the entry: a refusal (a line break in the entry, a malformed field, the lock not
+        # got) leaves it waiting here and says so, never "queued" for an entry that is not in the queue (CodeRabbit on #1062).
+        if MERGE_QUEUE_DIR="$qd" bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null; then
+          unwait "$wt:$pr:$item:$title"
+          log "#$pr ($item): CodeRabbit clean, queued"
+        else
+          log "#$pr ($item): CodeRabbit clean, but q-add.sh refused the entry (exit $?): left in cr-wait.txt"
+        fi ;;
       open*)
         head=$(git -C "$T/$wt" rev-parse HEAD 2>/dev/null) || continue
         mark="$qd/cr-fixed-$pr-$head"
