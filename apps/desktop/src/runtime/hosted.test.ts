@@ -348,10 +348,11 @@ describe("Buddy on the allowance, streamed (item 304c)", () => {
     expect(after.seen.said).toEqual([t("bai.h.signedOut")]);
   });
 
-  it("keeps what came of a broken or cut answer and says why after it", async () => {
+  it("keeps what came of a broken, cut or limited answer and says why after it, each in its own words", async () => {
     const cases: [HostedEnd, string][] = [
       [{ kind: "broken" }, t("bai.h.broken")],
       [{ kind: "cut" }, t("bai.h.cut")],
+      [{ kind: "limit" }, t("bai.h.limit")],
     ];
     for (const [end, why] of cases) {
       const l = streamingLink();
@@ -417,25 +418,25 @@ describe("reading the streamed answer's lines", () => {
     expect(got.taken).toEqual([false, false]);
   });
 
-  it("takes a line of exactly the line limit, and reads one byte more as broken", () => {
+  it("takes a line of exactly the line limit, and stops one byte more at the limit", () => {
     const sized = (bytes: number) => {
       const bare = JSON.stringify({ type: "text", text: "" });
       return JSON.stringify({ type: "text", text: "a".repeat(bytes - bare.length) });
     };
     expect(new TextEncoder().encode(sized(HOSTED_MAX_LINE_BYTES)).byteLength).toBe(HOSTED_MAX_LINE_BYTES);
     expect(read([`${sized(HOSTED_MAX_LINE_BYTES)}\n`, end("done")]).end).toBe("done");
-    expect(read([`${sized(HOSTED_MAX_LINE_BYTES + 1)}\n`, end("done")])).toMatchObject({ texts: [], end: "broken" });
+    expect(read([`${sized(HOSTED_MAX_LINE_BYTES + 1)}\n`, end("done")])).toMatchObject({ texts: [], end: "limit" });
     // The same, with the line still arriving.
-    expect(read([sized(HOSTED_MAX_LINE_BYTES + 1), `\n${end("done")}`]).end).toBe("broken");
+    expect(read([sized(HOSTED_MAX_LINE_BYTES + 1), `\n${end("done")}`]).end).toBe("limit");
   });
 
-  it("reads an answer past the whole stream's limit as broken", () => {
+  it("stops an answer past the whole stream's limit at the limit", () => {
     const piece = text("a".repeat(60_000));
     const count = Math.floor(HOSTED_MAX_STREAM_BYTES / piece.length);
     const within = read([...Array.from({ length: count }, () => piece), end("done")]);
     expect(within.end).toBe("done");
     const over = read([...Array.from({ length: count + 1 }, () => piece), end("done")]);
-    expect(over.end).toBe("broken");
+    expect(over.end).toBe("limit");
     expect(over.texts).toHaveLength(count);
   });
 });
