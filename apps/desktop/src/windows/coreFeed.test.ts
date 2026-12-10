@@ -6,7 +6,7 @@ import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
+import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, SAYS_UNITS, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
 import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
 import { type ViewItem } from "./protocol";
@@ -887,6 +887,39 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     core.keep("s1", { event: "ask.decided", request_id: "r2", ask_gen: 4, option: "deny" });
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "open" });
     expect([...feed.getSnapshot().asks]).toEqual(["approval-r1"]);
+  });
+
+  // item 221i: Kit's words under a command, kept by the core from main's page as an `ask.says` line
+  it("draws Kit's line under the command once the core keeps it for that ask and generation, and the plain card without it", async () => {
+    const { core, feed } = await open(waiting(approval("r1", 4)));
+    const text = () => cards(feed.getSnapshot().rows)[0]!.exactAction;
+    expect(text()).not.toContain("Kit says");
+    const plainOptions = cards(feed.getSnapshot().rows)[0]!.options;
+    // a line for another generation, or another ask, is no line of this ask
+    core.keep("s1", { event: "ask.says", request_id: "r1", ask_gen: 3, says: ["Kit says: old"] });
+    core.keep("s1", { event: "ask.says", request_id: "r2", ask_gen: 4, says: ["Kit says: other"] });
+    expect(text()).not.toContain("Kit says");
+    core.keep("s1", { event: "ask.says", request_id: "r1", ask_gen: 4, says: ["Kit says: this runs the build", 7, "", "Kit key: .env"] });
+    const lines = text().split("\n");
+    // under the command, before the folder, with what is not a line of text dropped
+    expect(lines.indexOf("Kit says: this runs the build")).toBe(lines.indexOf("rm -rf build") + 1);
+    expect(lines).toContain("Kit key: .env");
+    expect(lines.indexOf("Kit key: .env")).toBeLessThan(lines.findIndex((l) => l.includes("/home/you/app")));
+    // words only: the buttons are the plain card's, and the ask is answered as before
+    expect(cards(feed.getSnapshot().rows)[0]!.options).toEqual(plainOptions);
+    expect(await feed.answer("approval-r1", "once")).toBe("accepted");
+  });
+
+  it("draws no line of Kit's for an ask the core decided, and keeps what a masked line left masked", async () => {
+    const { core, feed } = await open(waiting(approval("r1", 4)));
+    core.keep("s1", { event: "ask.says", request_id: "r1", ask_gen: 4, says: [`Runs a script with ${MASK}`, "x".repeat(SAYS_UNITS + 40), "b", "c", "d"] });
+    const lines = cards(feed.getSnapshot().rows)[0]!.exactAction.split("\n");
+    expect(lines).toContain(`Runs a script with ${MASK}`);
+    expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(SAYS_UNITS);
+    expect(lines.filter((l) => l === "b" || l === "c" || l === "d")).toEqual(["b", "c"]);
+    core.keep("s1", { event: "ask.decided", request_id: "r1", ask_gen: 4, option: "deny" });
+    expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled" });
+    expect(JSON.stringify(cards(feed.getSnapshot().rows)[0])).not.toContain("Runs a script");
   });
 
   it("draws a question the core decided with the words it was answered with, and an approval decided with a choice it does not offer as words", async () => {

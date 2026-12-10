@@ -55,7 +55,7 @@ pub(crate) use subagents::{call_detail, command_end, exit_turn_end, exit_why, la
 pub use claude::{CLAUDE_EFFORTS, Claude};
 pub use stream::Streamed;
 pub use adopt::{Listed, Notice};
-pub use live::{ChatOut, ChatSessions};
+pub use live::{ChatOut, ChatSessions, SaysKept};
 pub(crate) use live::command_for;
 use codex::Codex;
 use pi::Pi;

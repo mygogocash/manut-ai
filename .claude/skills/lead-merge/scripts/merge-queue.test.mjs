@@ -1376,6 +1376,20 @@ describe("q-add.sh's queue directory (item 299e)", () => {
     assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock was never taken");
   });
 
+  // CodeRabbit on #1045: the queue reads one entry a line, and `read` checked only an argument's first line, so the second
+  // line went into the queue as an entry of its own that no check had seen.
+  it("refuses an entry with a line break or a carriage return, and adds none of the batch", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    for (const bad of ["w:7:x:Title\nv:8:y:Second", "w:7:x:Title\r"]) {
+      const out = spawnSync("bash", [qadd, "w:1:x:T", bad], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+      assert.equal(out.status, 2, JSON.stringify(bad));
+      assert.match(out.stderr, /line break/);
+      assert.ok(!existsSync(join(dir, "merge-queue.txt")), "nothing is written");
+      assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock was never taken");
+    }
+  });
+
   it("adds nothing when the lock stays taken", () => {
     const dir = mkdtempSync(join(scratch, "qadd-"));
     mkdirSync(join(dir, "merge-queue.lock"));

@@ -1263,6 +1263,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 221i: the words main's page reads under a command are kept once per ask and generation, masked and bounded, only while the
+    /// ask is open, and change nothing of what an answer does.
+    #[cfg(unix)]
+    #[test]
+    fn the_pages_words_for_an_ask_are_journalled_once_masked_and_only_while_it_is_open() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::live::{SaysKept, SAYS_LINES, SAYS_LINE_UNITS};
+        use crate::session_core::journal::READ_MAX;
+        use crate::session_core::agent_asks::{Answer, Receipt};
+        let base = std::env::temp_dir().join(format!("manut-ask-says-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s26");
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(wait_for(|| !c.asks.open_asks(id).is_empty(), 10), "the agent never asked");
+        let (rid, generation) = c.asks.open_asks(id).remove(0);
+        let lines = |ev: &str| j.read("s26", None, READ_MAX).unwrap().entries.into_iter().filter(|e| s(&e.event, "event") == ev).map(|e| e.event).collect::<Vec<Value>>();
+        let key = "ghp_notreallyatokenbutlongenough0123456789";
+        let says = vec![format!("Runs the build with {key}"), String::new(), "x".repeat(SAYS_LINE_UNITS + 50), "three".into(), "four".into(), "five".into()];
+        assert_eq!(c.lane_says("s27", &rid, generation, &says), SaysKept::Gone, "no chat of another row");
+        assert_eq!(c.lane_says("s26", &rid, generation + 1, &says), SaysKept::Gone, "not the ask of that generation");
+        assert_eq!(c.lane_says("s26", &rid, generation, &[String::new()]), SaysKept::Empty);
+        assert_eq!(c.lane_says("s26", &rid, generation, &says), SaysKept::Kept);
+        assert_eq!(c.lane_says("s26", &rid, generation, &says), SaysKept::Already, "a second delivery keeps nothing more");
+        let kept = lines("ask.says");
+        assert_eq!(kept.len(), 1, "one line for the ask");
+        assert_eq!(kept[0]["request_id"], json!(rid));
+        assert_eq!(kept[0]["ask_gen"], json!(generation));
+        let words = kept[0]["says"].as_array().unwrap();
+        assert!(words.len() <= SAYS_LINES && words.len() == 4, "the empty line is dropped and the rest cut at the limit: {words:?}");
+        assert!(!kept[0].to_string().contains(key), "the key is not in what the core keeps: {}", kept[0]);
+        assert!(words[1].as_str().unwrap().encode_utf16().count() <= SAYS_LINE_UNITS, "a long line is cut");
+        // words change nothing of an answer: it is decided and delivered once as before, and a settled ask keeps no more words
+        let press = Answer { command_id: "w-1".into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen: Some(generation), by: "local:owner".into() };
+        assert_eq!(c.lane_answer("s26", &press, &|| true).unwrap(), Receipt::Accepted);
+        assert_eq!(c.lane_says("s26", &rid, generation, &says), SaysKept::Gone, "a settled ask keeps none");
+        assert_eq!(lines("ask.says").len(), 1);
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn seq_of(e: &Event) -> u64 {
         e["chat_seq"].as_u64().unwrap()
     }
