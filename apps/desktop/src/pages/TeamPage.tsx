@@ -33,7 +33,7 @@ import "./teamTiles.css";
 import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
-import type { TeamState } from "../runtime/mission";
+import type { PausedJob, TeamState } from "../runtime/mission";
 import { leftOpen, RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can, createRuntime, runtimeKind } from "../runtime";
@@ -50,7 +50,7 @@ import { useFocusBack } from "./focusBack";
 import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
-import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, type PauseUi } from "./pause";
+import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, REMOVE_JOBS_SHOWN, routinesLine, type PauseUi } from "./pause";
 import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
@@ -231,8 +231,12 @@ function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamSt
         </p>
       )}
       <div className="chips">
+        {/* Pausing… while the request is on its way, as Remove says Removing…: a held button that keeps its name reads as one that did
+            nothing (flows/team.md, "Pause everyone", Loading; item 359). The question is drawn only while the team is not paused, so a
+            request on its way is the pause, bar a Resume still out when another device resumed the team, which closes the question as
+            it answers. */}
         <button type="button" className="btn danger solid" disabled={p.ui.busy || offline} onClick={p.onPause} data-testid="pause-confirm">
-          {t("pause.button")}
+          {p.ui.busy ? t("pause.pausing") : t("pause.button")}
         </button>
         {/* The safe answer has the focus, so a stray Enter keeps the team working. */}
         <button type="button" className="btn" autoFocus onClick={p.onKeep} data-testid="pause-keep">
@@ -269,14 +273,35 @@ export interface TeamAddProps {
 }
 
 /** The question before a member leaves the team, as the People page asks before a helper does: it names the member, says what
- *  stays, and the safe answer holds the focus. */
-function RemoveQuestion({ r }: { r: TeamRosterProps }) {
+ *  stays, and the safe answer holds the focus. `jobs` are the member's running jobs, as the team's last read has them (Pause everyone's
+ *  question is drawn from the same read). Removing a member takes them off the team and starts nothing new for them, and does not end a
+ *  job that is running (only a pause does: apps/api/src/job-flow.ts `pausedStop`), so a member in the middle of a job is not told they
+ *  "stop working": the question names the job, says it goes on, and says how to stop it first (flows/team.md, "Busy member"; item 359).
+ *  Whether the job's asks still wait for the owner is not said, since nothing here reads it. */
+function RemoveQuestion({ r, jobs }: { r: TeamRosterProps; jobs: readonly PausedJob[] }) {
   if (!r.removing) return null;
   const name = r.removing.displayName;
+  const shown = jobs.slice(0, REMOVE_JOBS_SHOWN);
+  const more = jobs.length - shown.length;
   return (
     <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
-      <p>{t("team.members.removeBody", { name })}</p>
+      {jobs.length === 0 ? (
+        <p>{t("team.members.removeBody", { name })}</p>
+      ) : (
+        <>
+          <p data-testid="team-remove-busy">{jobs.length === 1 ? t("team.members.removeBusy1", { name }) : t("team.members.removeBusy", { name, n: jobs.length })}</p>
+          {/* the list the pause question's lines use: a plain list in the dialog */}
+          <ul className="gone" data-testid="team-remove-jobs">
+            {shown.map((j) => (
+              <li key={j.id}>{j.title}</li>
+            ))}
+            {more > 0 && <li>{t("team.members.removeBusyMore", { n: more })}</li>}
+          </ul>
+          <p>{t("team.members.removeBusyBody", { name })}</p>
+          <p className="mut small">{t("team.members.removeBusyStop", { keep: t("team.members.keep", { name }), stop: t("job.stop") })}</p>
+        </>
+      )}
       {r.offline && (
         <p className="mut small" role="status" data-testid="team-remove-offline">
           {t("team.why.offline")}
@@ -441,7 +466,7 @@ export function TeamView({
             </div>
           )}
           {notice}
-          {roster && <RemoveQuestion r={roster} />}
+          {roster && <RemoveQuestion r={roster} jobs={state && roster.removing ? jobsOfMember(state.running, roster.removing.name) : []} />}
           {states}
           {state && paused && loadState !== "error" && loadState !== "loading" && <PauseSide p={pause} state={state} />}
           {people}

@@ -51,4 +51,5 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.say": "所有人已暂停。",
   // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
   "pause.resuming": "正在恢复…",
+  "pause.pausing": "正在暂停…",
 };
