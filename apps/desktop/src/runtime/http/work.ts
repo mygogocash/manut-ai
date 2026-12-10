@@ -283,8 +283,13 @@ function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map
   // drops out of the log for want of one.
   const tried = a.dispatchedAt ?? a.approvedAt ?? a.proposedAt;
   if (tried !== null && a.state === "failed") {
-    // The connectors keep `failed` for "nothing happened" (connectors/line.ts `pushLineMessage`), so nothing of it went out.
-    return { ...base, at: sec(tried), title: t(line ? "rt.ev.failedReply" : "rt.ev.failed", name), approval: approvedWords(a, false), status: "failed", undo: t("rt.ev.undoFailed") };
+    // A LINE reply is said not to have gone out: its `failed` is a refusal before sending (connectors/line.ts `pushLineMessage`: an
+    // invalid payload, or a 4xx, of which LINE documents that the messages are not sent). The broker settles other actions failed
+    // on weaker evidence: a browser write the site answered with the form kept, after the press (the outpost's `submit_refused`),
+    // and a Linear create answered with no issue (broker-actions.ts `createLinearIssue`). So of those the line says only that
+    // nothing is known to have gone out, never that nothing did or that there is nothing to undo (rule 7).
+    const undo = t(line ? "rt.ev.undoFailed" : "rt.ev.undoFailedOther");
+    return { ...base, at: sec(tried), title: t(line ? "rt.ev.failedReply" : "rt.ev.failed", name), approval: approvedWords(a, false), status: "failed", undo };
   }
   if (tried !== null && a.state === "unknown") {
     // `unknown` is a call whose answer was lost or doubtful, and the broker never sends it again by itself. It is said as not

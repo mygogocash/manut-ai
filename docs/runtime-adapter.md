@@ -563,8 +563,11 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   missing), and one trace step per run in the API's own codes. No recipient is listed: the API names a customer only by a
   LINE id. The activity log is each draft a member wrote (`drafted`, a new status; a reply's words private), each action
   waiting for the owner (`needs_you`), each one that went out (`sent`, or `posted` for a post), and each one that was
-  approved and did not end as sent (item 360): `failed`, the API's `failed`, which its LINE push and its browser writes keep
-  for a call known not to have been applied, so the line says it did not go out and shows a red tag; and `unconfirmed`, the
+  approved and did not end as sent (item 360): `failed`, the API's `failed`, with a red tag. A
+  failed LINE reply says it did not go out, since LINE documents that a refused push sends nothing (`pushLineMessage`);
+  any other failed action says only that nothing is known to have gone out, because the broker also settles as failed a
+  browser write the site answered with its form kept after the press (the outpost's `submit_refused`) and a Linear create
+  answered with no issue (`createLinearIssue`), neither of which proves that nothing was applied. `unconfirmed` is the
   API's `unknown`, a call whose answer was lost or is doubtful, which the line says as "We could not confirm" with an amber
   tag and a note to check before trying again, never as failed and never as done. (The job's own stage, in History and the
   inspector's Recent work, still reads an `unknown` action as `failed`: `actionStage`'s `DID_NOT`.) A line that was

@@ -197,4 +197,5 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.undoFailed": "되돌릴 것이 없어요. 밖으로 나가지 않았어요.",
   "rt.ev.checkFirst": "다시 시도하기 전에 먼저 확인해 주세요. 같은 것이 두 번 나가지 않도록요.",
   "rt.ev.approvedTried": "시도하기 전에 승인됐어요",
+  "rt.ev.undoFailedOther": "나간 것으로 확인된 것은 없어요.",
 };

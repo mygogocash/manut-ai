@@ -171,6 +171,12 @@ describe("the activity log lists how each action ended and how it was allowed (i
       where: "linear.issue.create",
       text: null,
     });
+    // LINE's own refusals are documented as "not sent" (connectors/line.ts), but a browser write is also settled failed when the
+    // site kept the form after the press, and a Linear create answered "success" without an issue is too (the broker's
+    // `ProviderFault`, CodeRabbit's review of #1093). So of an action that is not a LINE reply the line says only that nothing is
+    // known to have gone out, and never that it did not go out or that there is nothing to undo.
+    expect(failed.undo).toBe(t("rt.ev.undoFailedOther"));
+    expect(`${failed.title} ${failed.undo}`).not.toMatch(/did not go out|nothing to undo/i);
     const [unsure] = await listed(settled("m", "unknown", LINEAR));
     expect(unsure).toMatchObject({
       kind: "code",
@@ -229,6 +235,12 @@ describe("the activity log lists how each action ended and how it was allowed (i
     expect(await how("helper-7", "confirmed")).toBe(t("rt.ev.approved"));
     for (const l of ["en", "ko", "ja", "zh"] as const) expect(t("rt.ev.approvedTried", undefined, l).trim(), l).not.toBe("");
     expect(t("rt.ev.approvedTried", undefined, "en")).not.toMatch(/went out|sent/i);
+  });
+
+  it("says in every language that nothing is known to have gone out, without saying that it did not or that there is nothing to undo", () => {
+    for (const l of ["en", "ko", "ja", "zh"] as const) expect(t("rt.ev.undoFailedOther", undefined, l).trim(), l).not.toBe("");
+    expect(t("rt.ev.undoFailedOther", undefined, "en")).toMatch(/^Nothing is known to have gone out/);
+    expect(t("rt.ev.undoFailedOther", undefined, "en")).not.toMatch(/did not go out|nothing to undo/i);
   });
 
   it("says Allowance in every language, and states only that it was allowed, not that it went out", () => {

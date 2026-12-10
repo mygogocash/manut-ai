@@ -123,8 +123,9 @@ export const ACTIVITY_KINDS = ["msg", "money", "post", "code", "signin", "settin
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 
 /** `drafted`: a member wrote something for the owner to read in the app, and nothing left it. `failed`: an approved action the
- *  provider refused, so nothing of it went out (item 360). `unconfirmed`: an approved action that was handed to its provider and
- *  whose outcome nobody can state, because the answer was lost or doubtful (the API's `unknown`); it is neither failed nor done, and the log never says either. */
+ *  API settled as refused (item 360): of a LINE reply, nothing went out; of any other, nothing is known to have. `unconfirmed`:
+ *  an approved action that was handed to its provider and whose outcome nobody can state, because the answer was lost or
+ *  doubtful (the API's `unknown`); it is neither failed nor done, and the log never says either. */
 type ActivityStatus = "sent" | "checked" | "posted" | "used" | "changed" | "needs_you" | "drafted" | "failed" | "unconfirmed";
 
 /** The words an event holds: a customer's message (private, hidden until the owner shows it and kept out of exports

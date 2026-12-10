@@ -202,4 +202,7 @@ export const rt = {
   "rt.ev.checkFirst": "Check it before you try again, so it does not go out twice.",
   // An approval with no name given, on a line that did not go out or is not confirmed: "before it went out" would contradict the line.
   "rt.ev.approvedTried": "Approved before we tried it",
+  // What a failed action that is not a LINE reply says of itself. Only LINE's refusals are documented as "not sent"; a browser write
+  // is also settled failed when the site kept the form after the press, so "did not go out" would claim more than is known.
+  "rt.ev.undoFailedOther": "Nothing is known to have gone out.",
 };
