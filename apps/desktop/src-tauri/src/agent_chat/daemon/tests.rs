@@ -795,8 +795,13 @@ fn norm(event: &Event) -> Event {
     }
     e
 }
+/// A card the page is shown: an ask, but not a question a replay left out for the chat's stream alone (item 221k).
 fn is_ask(e: &Event) -> bool {
-    matches!(s(e, "event").as_str(), "approval.request" | "clarify.request")
+    matches!(s(e, "event").as_str(), "approval.request" | "clarify.request") && !for_the_stream(e)
+}
+/// A question a replay left out, marked for the chat's journal gate's stream alone (item 221k, `adopt::STREAM_ONLY`).
+fn for_the_stream(e: &Event) -> bool {
+    e.get(crate::agent_chat::adopt::STREAM_ONLY) == Some(&json!(true))
 }
 fn sorted(mut v: Vec<String>) -> Vec<String> {
     v.sort();
@@ -815,10 +820,20 @@ fn prove(seed: &Seed, acts: Vec<Act>) -> (State, State, Vec<Event>) {
     assert!(!replayed.history_missing);
     assert_eq!(kept(&events)["history_missing"], false);
     assert!(events.iter().any(|e| s(e, "event") == "session.live"));
-    let rebuilt: Vec<Event> = events.iter().filter(|e| !is_ask(e) && !matches!(s(e, "event").as_str(), "session.kept" | "session.live")).map(norm).collect();
+    let rebuilt: Vec<Event> =
+        events.iter().filter(|e| !is_ask(e) && !for_the_stream(e) && !matches!(s(e, "event").as_str(), "session.kept" | "session.live")).map(norm).collect();
     let shown: Vec<Event> = live_events.iter().filter(|e| !is_ask(e)).map(norm).collect();
     assert_eq!(rebuilt, shown, "the replay's events are not the live ones");
     let open = sorted(live.adapter.pending_requests());
+    // A question the replay leaves out goes on for the chat's stream alone (item 221k): one the live lane asked, as it asked it and at
+    // its ordinal, that is no longer open.
+    for q in events.iter().filter(|e| for_the_stream(e)) {
+        assert_eq!((s(q, "event").as_str(), &q["replay"]), ("clarify.request", &json!(true)));
+        assert!(!open.contains(&s(q, "request_id")), "an open question is a card");
+        let mut bare = norm(q);
+        bare.as_object_mut().unwrap().remove(crate::agent_chat::adopt::STREAM_ONLY);
+        assert!(live_events.iter().any(|e| norm(e) == bare), "the question is not one the live lane asked");
+    }
     assert_eq!(sorted(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect()), open, "one card for each open request");
     assert_eq!(sorted(replayed.adapter.pending_requests()), open);
     for card in events.iter().filter(|e| is_ask(e)) {
@@ -1647,4 +1662,189 @@ fn item_267b_an_input_event_before_the_gate_opens_arrives_after_the_held_replay(
     gate.open();
     (input.lock().unwrap())(ChatOut::Event(json!({"event": "after"})));
     assert_eq!(*seen.lock().unwrap(), ["replayed", "input", "after"]);
+}
+
+// ---- Item 221k: a kept lane's turns carry row ids of their own, the same live and in every replay ------------------------------
+
+/// A Claude Code line of streamed words.
+fn words(text: &str) -> String {
+    json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}}}).to_string()
+}
+const RESULT: &str = r#"{"type":"result","subtype":"success","is_error":false}"#;
+
+/// Each `turn.start` and `turn.end` among `events`, with the row id it carries ("" for none).
+fn turn_ids(events: &[Event]) -> Vec<(String, String)> {
+    events
+        .iter()
+        .filter(|e| matches!(s(e, "event").as_str(), "turn.start" | "turn.end"))
+        .map(|e| (s(e, "event"), s(e, "turn_id")))
+        .collect()
+}
+
+fn row(n: u64) -> String {
+    crate::session_core::turns::lane_row_id(LANE_ID, n)
+}
+
+/// Item 221k: a kept lane numbers its turns from its history's start, live and in every replay of its tape, so a turn has the same
+/// row id however often the app attaches again (a reconnect, a reload, a restart): a turn the person started, one Claude Code started
+/// by itself, and one still running. A replay leaves the count where the live lane has it, so the running turn's end and the next
+/// turn are numbered alike through both.
+#[test]
+fn item_221k_a_kept_lanes_turns_have_the_same_row_ids_live_and_in_every_replay() {
+    let seed = seed("claude");
+    let acts = vec![
+        Act::Do(Input::send("one")),
+        Act::Line(words("Hi")),
+        Act::Line(RESULT.into()),
+        // a turn Claude Code starts by itself, which no input of the app's begins
+        Act::Line(r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"m2","content":[{"type":"text","text":"The task finished."}]}}"#.into()),
+        Act::Line(r#"{"type":"result","subtype":"success","is_error":false,"terminal_reason":"completed","origin":{"kind":"task-notification"}}"#.into()),
+        Act::Do(Input::send("three")),
+        Act::Line(words("Wor")),
+    ];
+    let named: Vec<(String, String)> = [("turn.start", 1), ("turn.end", 1), ("turn.start", 2), ("turn.end", 2), ("turn.start", 3)]
+        .into_iter()
+        .map(|(kind, n)| (kind.to_string(), row(n)))
+        .collect();
+    let (mut live, tape, history, live_events) = record(&seed, acts);
+    assert_eq!(turn_ids(&live_events), named);
+    // the running turn ends, and the person's next message starts the fourth
+    let next = |st: &mut State| {
+        let mut events = vec![];
+        for (_, step) in st.lines(format!("{RESULT}\n").as_bytes(), false) {
+            events.extend(st.stamp(step.events));
+        }
+        let step = st.adapter.on_input(Input::send("four")).unwrap();
+        events.extend(st.stamp(step.events));
+        turn_ids(&events)
+    };
+    let after = [("turn.end".to_string(), row(3)), ("turn.start".to_string(), row(4))];
+    // each attach rebuilds a fresh adapter from the tape alone, whether a reconnect, a reload or a restarted app asked for it
+    for attach in ["first", "second"] {
+        let (mut replayed, events) = replay(&seed, &tape, &history, true);
+        assert_eq!(turn_ids(&events), named, "the {attach} replay");
+        assert!(events.iter().filter(|e| s(e, "event").starts_with("turn.")).all(|e| e["replay"] == true));
+        assert_eq!(next(&mut replayed), after, "after the {attach} replay");
+    }
+    assert_eq!(next(&mut live), after);
+}
+
+/// Item 221k: a turn's own `turn_id`, which no adapter should set, is never kept: only the core names a row. An end before any start
+/// names none.
+#[test]
+fn item_221k_only_the_core_names_a_kept_lanes_turn() {
+    let (mut state, _) = State::new(seed("claude"), false).unwrap();
+    state.id = LANE_ID.into();
+    let stamped = state.stamp(vec![ev("turn.end", json!({"outcome": "done", "turn_id": "ct-0000000000000001-1"}))]);
+    assert_eq!(turn_ids(&stamped), [("turn.end".to_string(), String::new())]);
+    let stamped = state.stamp(vec![ev("turn.start", json!({"turn_id": "ct-0000000000000001-9"}))]);
+    assert_eq!(turn_ids(&stamped), [("turn.start".to_string(), row(1))]);
+}
+
+/// Item 221k: an agent that ends in the middle of a turn ends that turn's row: the end the lane gives for it names the turn, as the
+/// turn's own end would have.
+#[test]
+fn item_221k_an_exit_in_the_middle_of_a_turn_ends_that_turns_row() {
+    let _turn = crate::term_daemon::serial();
+    let (mut state, _) = State::new(seed("claude"), false).unwrap();
+    state.id = LANE_ID.into();
+    let started = state.adapter.on_input(Input::send("go")).unwrap();
+    assert_eq!(turn_ids(&state.stamp(started.events)), [("turn.start".to_string(), row(1))]);
+    let seen: Seen = Arc::new(Mutex::new(vec![]));
+    receive(&Arc::new(Mutex::new(state)), &collect(seen.clone()), &ended_client(), LANE_ID, LaneOut::Exit(Some(1)));
+    assert_eq!(turn_ids(&events(&seen)), [("turn.end".to_string(), row(1))]);
+    assert!(seen.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(..))));
+}
+
+/// Item 221k (CodeRabbit on #1073): a question the person answered in the turn comes back in the replay as no card, yet still goes on,
+/// marked for the chat's stream alone, at the ordinal the live lane gave it, so a reloaded page's stream counts it as the live one did.
+/// Claude Code's own recording of a question (`claude-5-question.jsonl`), asked, answered and the turn ended.
+#[test]
+fn item_221k_a_question_answered_in_the_turn_is_replayed_for_the_stream_alone() {
+    let claude = seed("claude");
+    let lines = crate::agent_chat::tests::real("claude-5-question.jsonl");
+    let at = lines.iter().position(|l| l.contains("\"can_use_tool\"")).unwrap();
+    let asked = || {
+        let mut acts = vec![Act::Do(Input::send("ask"))];
+        acts.extend(lines[..=at].iter().cloned().map(Act::Line));
+        acts
+    };
+    let (_, _, _, so_far) = record(&claude, asked());
+    let question = so_far.iter().find(|e| s(e, "event") == "clarify.request").expect("the question").clone();
+    let mut acts = asked();
+    acts.push(Act::Do(Input::Clarify { request_id: s(&question, "request_id"), answer: json!("hi") }));
+    acts.extend(lines[at + 1..].iter().cloned().map(Act::Line));
+    let (_, _, events) = prove(&claude, acts);
+    let left: Vec<&Event> = events.iter().filter(|e| for_the_stream(e)).collect();
+    assert_eq!(left.len(), 1, "{events:?}");
+    assert_eq!((s(left[0], "request_id"), s(left[0], "daemon_event")), (s(&question, "request_id"), s(&question, "daemon_event")));
+    assert!(!events.iter().any(is_ask), "no card comes back of an answered question");
+}
+
+/// Claude Code's start as a stand-in, then a turn that streams words, more words once `go` is there (the test makes it while the
+/// connection is down), and the turn's end once `end` is there.
+fn streaming_turn() -> String {
+    format!(
+        "{STANDIN_START}{}",
+        r#"
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello "}}}'
+: > said-hello
+while ! test -f go; do sleep 0.01; done
+printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"wor"}}}'
+: > said-wor
+while ! test -f end; do sleep 0.01; done
+printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+exec cat >> received
+"#
+    )
+}
+
+/// Item 221k with item 267: a turn keeps its row id through a reconnect in the middle of it. The replay names the running turn as the
+/// live lane did, the words said while the connection was down come in it after the ones heard live, the turn's end names the same
+/// turn, and the next turn is the second.
+#[test]
+fn item_221k_a_turn_keeps_its_row_id_through_a_reconnect_in_the_middle_of_it() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("turn-ids");
+    let helper = Arc::new(crate::term_daemon::terminals::TestHelper::new());
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    // the helper is reached again only once the agent has said more while the connection was down, so those words are the replay's
+    let (dial, said) = (helper.clone(), home.0.join("said-wor"));
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), move || said.exists().then(|| dial.connect())));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s221", &streaming_turn(), live.clone());
+    home.wait("ready");
+    chats.input(id, Input::send("work")).unwrap();
+    home.wait("said-hello");
+    until("the live words", || events(&live).iter().any(|e| s(e, "event") == "delta"));
+    let lane = chats.remote.lock().unwrap().get(&id).unwrap().record.id.clone();
+    let start = events(&live).into_iter().find(|e| s(e, "event") == "turn.start").unwrap();
+    assert_eq!(s(&start, "turn_id"), crate::session_core::turns::lane_row_id(&lane, 1));
+    let hello = events(&live).into_iter().find(|e| s(e, "event") == "delta").unwrap();
+
+    helper.cut();
+    until("the reconnecting row", || kept_events(&live).iter().any(|e| e["reconnecting"] == true));
+    std::fs::write(home.0.join("go"), b"go").unwrap();
+    home.wait("said-wor");
+    until("the replay to end", || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 2);
+    let replayed: Vec<Event> = events(&live).into_iter().filter(|e| e["replay"] == true).collect();
+    let starts: Vec<&Event> = replayed.iter().filter(|e| s(e, "event") == "turn.start").collect();
+    assert_eq!(starts.len(), 1, "{replayed:?}");
+    assert_eq!((&starts[0]["turn_id"], &starts[0]["daemon_event"]), (&start["turn_id"], &start["daemon_event"]), "named as the live lane named it");
+    let said: Vec<(String, String)> = replayed.iter().filter(|e| s(e, "event") == "delta").map(|e| (s(e, "text"), s(e, "daemon_event"))).collect();
+    let ordinal = |e: &str| e.rsplit_once(':').unwrap().1.parse::<u64>().unwrap();
+    assert_eq!(said.iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["Hello ", "wor"]);
+    assert_eq!(said[0].1, s(&hello, "daemon_event"), "the words heard live keep their ordinal");
+    assert_eq!(ordinal(&said[1].1), ordinal(&said[0].1) + 1);
+
+    std::fs::write(home.0.join("end"), b"end").unwrap();
+    until("the turn's end", || events(&live).iter().any(|e| s(e, "event") == "turn.end"));
+    let end = events(&live).into_iter().find(|e| s(e, "event") == "turn.end").unwrap();
+    assert!(end.get("replay").is_none());
+    assert_eq!(end["turn_id"], start["turn_id"]);
+    chats.input(id, Input::send("next")).unwrap();
+    let next = events(&live).into_iter().filter(|e| s(e, "event") == "turn.start").last().unwrap();
+    assert_eq!(s(&next, "turn_id"), crate::session_core::turns::lane_row_id(&lane, 2));
+    chats.close_all();
 }
