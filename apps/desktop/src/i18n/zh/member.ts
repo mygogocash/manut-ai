@@ -12,4 +12,5 @@ export const member: Record<keyof typeof en, string> = {
   "member.jobsFailed": "无法读取{name}的工作。这并不表示没有工作。",
   "member.jobsOlder": "只读取了最新的工作，因此{name}较早的工作可能没有显示。",
   "member.retry": "重试",
+  "member.why": "原因：{reason}",
 };

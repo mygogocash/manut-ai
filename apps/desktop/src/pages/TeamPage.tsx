@@ -905,6 +905,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
           shop={shop}
           switching={unsure}
           row={{ name: viewedRow.name, displayName: tileName(viewedRow, twice), role: viewedRow.description, status: viewedRow.status }}
+          line={viewedRow.line ?? null}
+          nowMs={now}
           onBack={() => setViewing(null)}
           onMessage={() => void s.selectBot(viewedRow.name)}
         />
