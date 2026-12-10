@@ -18,6 +18,7 @@ import { focusPane, getTermPanel, splitPane } from "../../terminal/state";
 import { MAX_PANES, panesOf } from "../../terminal/layout";
 import { TERM_MENU_EVENT, type TermMenuRequest } from "./menu-event";
 import { getTerminalSelectionForCopy } from "./engine-copy";
+import { historyChanged } from "./history";
 import { useSecondWindowOn } from "../../windows/secondWindowSetting";
 
 type ItemKey = "copy" | "paste" | "selectAll" | "find" | "clear" | "reset" | "splitRight" | "splitDown" | "openWindow";
@@ -73,7 +74,6 @@ function splitFull(to: { session: string } | { pane: number }): boolean {
 
 /** Clear or Reset changed the screen without the program printing: the kept history follows (history.ts). */
 async function changed(term: TermMenuRequest["term"]): Promise<void> {
-  const { historyChanged } = await import("./history");
   historyChanged(term);
 }
 
