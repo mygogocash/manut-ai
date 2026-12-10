@@ -29,6 +29,7 @@ import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { currentKeys, isMacHere, type Keys } from "../app/keys";
 import { paneView, setPaneView, usePane, type PaneView } from "./paneState";
+import { usePaneHint } from "./paneHint";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { DiffFile } from "../lib/protocol";
@@ -115,6 +116,11 @@ export interface LanePaneProps {
   /** What the link in the line under the chips does: opens Settings › Code, where "Show the code" is (item 251b). Without it the line is
    *  drawn with no link. */
   onSettings?: () => void;
+  /** Whether the line under the chips is drawn: until the person closes it (item 358, `code/paneHint.ts`), which is for good on this Mac. */
+  hintShown?: boolean;
+  /** What the line's close does, given the button that was pressed so focus can leave it first. Without it the line is drawn with no close,
+   *  as it has no link without `onSettings`. */
+  onHintClose?: (opener: HTMLElement) => void;
 }
 
 function PreviewPane({ needs, asked, onAdd, preview, samples }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples">) {
@@ -210,7 +216,7 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -226,18 +232,28 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
       </div>
       {running}
       {/* The canvas's Code board ends on this line (docs/decisions/archive.md:541, left out until there was an owner's view). The pane is
-          drawn only in the developer's view, so the line is the developer's, and its link is the way to the owner's. */}
-      <p className="mut lp-hint" data-testid="lane-pane-hint">
-        {t("lane.pane.viewHint")}
-        {onSettings && (
-          <>
-            {" "}
-            <button type="button" className="lk" onClick={onSettings} data-testid="lane-pane-hint-link">
-              {t("lane.pane.viewLink")}
+          drawn only in the developer's view, so the line is the developer's, and its link is the way to the owner's. Since item 358 the
+          person can close it, and a closed line stays closed on this Mac (`code/paneHint.ts`); the link stays for as long as it shows. */}
+      {hintShown && (
+        <p className="mut lp-hint" data-testid="lane-pane-hint">
+          <span className="lp-hint-t">
+            {t("lane.pane.viewHint")}
+            {onSettings && (
+              <>
+                {" "}
+                <button type="button" className="lk" onClick={onSettings} data-testid="lane-pane-hint-link">
+                  {t("lane.pane.viewLink")}
+                </button>
+              </>
+            )}
+          </span>
+          {onHintClose && (
+            <button type="button" className="lp-hint-x" onClick={(e) => onHintClose(e.currentTarget)} aria-label={t("lane.pane.viewClose")} title={t("lane.pane.viewClose")} data-testid="lane-pane-hint-close">
+              ×
             </button>
-          </>
-        )}
-      </p>
+          )}
+        </p>
+      )}
       <div className="lp-view" data-testid={`lane-view-${view}`}>
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} commitWords={commitWords} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} samples={samples} />}
@@ -279,6 +295,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   useLanesVersion();
   usePreviewVersion();
   usePane();
+  // the standing line under the chips: the same flag and the same close the lane's own window uses (item 358)
+  const hint = usePaneHint();
   const view = paneView(chatKey);
   const keys = useKeys();
   const [asked, setAsked] = useState<string | null>(null);
@@ -397,6 +415,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       running={<SessionRunning chatKey={chatKey} />}
       cost={<CostLine spent={chat?.spent} />}
       onSettings={openCodeSettings}
+      hintShown={hint.shown}
+      onHintClose={hint.close}
     />
   );
 }

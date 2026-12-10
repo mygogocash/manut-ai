@@ -47,7 +47,9 @@
     .termpanel-tab-x,
     .st-find-x,
     .keys-x,
-    .sw-x
+    .sw-x,
+    .lp-hint-x,
+    .second-pane-hint-x
   ) {
   transition: scale var(--tr-press);
 }
@@ -91,7 +93,9 @@
     .termpanel-tab-x,
     .st-find-x,
     .keys-x,
-    .sw-x
+    .sw-x,
+    .lp-hint-x,
+    .second-pane-hint-x
   ):active:not(:disabled, [aria-disabled="true"]) {
   scale: var(--press-by);
 }

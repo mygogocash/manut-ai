@@ -1,6 +1,7 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { PageFrame } from "../code/designFrame";
 import { designNoteText, type DesignPick } from "../code/designPick";
+import { usePaneHint } from "../code/paneHint";
 import { frameHere, framePlan, type FrameHere, type NoFrame } from "../code/previewFrame";
 import { useDesignFrame } from "../code/useDesignFrame";
 import { t, type Key } from "../i18n";
@@ -249,6 +250,7 @@ export function PaneView({ pane, scope, onNote }: { pane: PaneActions; scope: st
   // where the page runs does not change while the window is open
   const here = useMemo(() => frameHere(), []);
   const { chip, page, file } = state;
+  const hint = usePaneHint();
   return (
     <aside className="second-pane" data-testid="second-pane" data-view={chip} aria-label={t("lane.pane.title")}>
       <div className="second-chips" role="group" aria-label={t("lane.pane.title")}>
@@ -260,10 +262,16 @@ export function PaneView({ pane, scope, onNote }: { pane: PaneActions; scope: st
       </div>
       {/* the board's last line, as the main window's pane draws it under its chips (item 251b). The pane is drawn only in the developer's view,
           so the line is only ever the developer's. It has no link here: this window holds no store and cannot open Settings, and the person
-          has the main window, where the setting is, beside it. */}
-      <p className="second-pane-hint" data-testid="second-pane-hint">
-        {t("lane.pane.viewHint")}
-      </p>
+          has the main window, where the setting is, beside it. It can be closed, as the main window's can (item 358), through the one
+          function both call (`code/paneHint.ts`): a close here is a close there, and it stays closed on this Mac. */}
+      {hint.shown && (
+        <p className="second-pane-hint" data-testid="second-pane-hint">
+          <span className="second-pane-hint-t">{t("lane.pane.viewHint")}</span>
+          <button type="button" className="second-pane-hint-x" onClick={(e) => hint.close(e.currentTarget)} aria-label={t("lane.pane.viewClose")} title={t("lane.pane.viewClose")} data-testid="second-pane-hint-close">
+            ×
+          </button>
+        </p>
+      )}
       <div className="second-pane-body" data-testid={`second-view-${chip}`}>
         {state.asking && (
           <p className="second-pane-note" role="status" data-testid="second-pane-asking">
