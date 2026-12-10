@@ -2767,6 +2767,15 @@ async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, window
         .map_err(|e| e.to_string())
 }
 
+/// Main's page stops turn `turn` of chat `id` and no other (item 221f): how main carries out a lane's own window's Stop, which names the
+/// turn the window was shown, through the one turn-bound stop the window's own `core_lane_stop` takes
+/// ([`agent_chat::ChatSessions::stop_turn`]). Main's alone: no window's list names it (`CORE_WINDOW_COMMANDS`).
+#[tauri::command]
+async fn chat_stop_turn(shell: State<'_, Shell>, id: u32, turn: u64) -> Result<session_core::lane_commands::LaneReceipt, String> {
+    let chats = shell.chats.clone();
+    tauri::async_runtime::spawn_blocking(move || chats.stop_turn(id, turn, &|| true)).await.map_err(|e| e.to_string())
+}
+
 /// Where each message the lane's own window holds for main is (item 221e), for that window only, checked as `core_lane_send` is.
 #[tauri::command]
 fn core_lane_held(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64) -> Result<Vec<session_core::lane_held::HeldView>, String> {
@@ -3542,6 +3551,11 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("chat-pages")
         .on_page_load(|webview, payload| {
             if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
+                // Item 221f: the second window learns that main is going now, and is answered as main being away until the new page
+                // asks who it is, so a snapshot of the going page is never read as main being up and a press goes one way only.
+                if let Some(windows) = webview.try_state::<windows::Windows>() {
+                    windows::main_page_loading(&windows);
+                }
                 if let Some(shell) = webview.try_state::<Shell>() {
                     shell.chats.detach_pages();
                     // Detach preview sinks on main reload so live previews keep running until the new page adopts or reaps them (item 269b).
@@ -3760,6 +3774,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_lane_answer,
         core_lane_send,
         core_lane_stop,
+        chat_stop_turn,
         core_lane_held,
         core_lane_unsend,
         core_lane_take,
