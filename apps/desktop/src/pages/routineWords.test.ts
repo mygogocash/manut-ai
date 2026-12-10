@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
-import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
+import { lastRunLine, pressNeedsReread, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
 
 const BOOT = Date.UTC(2026, 10, 22, 3, 0) / 1000;
 /** A press's time, sent unchanged with every retry of that press, as the page sends it. */
@@ -196,6 +196,14 @@ describe("Run it again", () => {
     expect(sent).toEqual([["p1", 2_000], ["p1", 2_000], ["p2", 3_000]]);
   });
 
+  it("reads the routines again after a lost answer and after a press refused as taken or too old, and after no other refusal", () => {
+    expect(pressNeedsReread({ kind: "lost", message: "m" })).toBe(true);
+    expect(pressNeedsReread({ kind: "refused", code: "already_pressed", message: "m" })).toBe(true);
+    expect(pressNeedsReread({ kind: "refused", code: "press_expired", message: "m" })).toBe(true);
+    expect(pressNeedsReread({ kind: "refused", code: "running", message: "m" })).toBe(false);
+    expect(pressNeedsReread({ kind: "refused", code: "not_found", message: "m" })).toBe(false);
+  });
+
   it("drops an expired press after its refusal, sends nothing by itself, and makes the next press a new one", async () => {
     let n = 0;
     let clock = 1_000;
@@ -280,7 +288,7 @@ describe("the retry messages of a refused press (CodeRabbit on #1014, #1020)", (
     },
     ja: {
       alreadyPressed: "この実行リクエストはすでに使われていますが、結果を確認できません。ここに表示されている最新の実行は、後から送られたリクエストのものかもしれません。もう一度実行する前に確認してください。",
-      expired: "この実行リクエストは古すぎて、ルーティンを開始できません。前のリクエストですでに開始されている可能性があります。ここに表示されている最新の実行を確認してから、もう一度実行してください。",
+      expired: "この実行リクエストは古すぎて、ルーティンを開始できません。前のリクエストですでに開始されている可能性があり、ここに表示されている最新の実行は、後から送られたリクエストのものかもしれません。もう一度実行する前に確認してください。",
       tooMany: "直近1時間に開始された回数が多すぎるため、ルーティンを開始できませんでした。しばらくしてからお試しください。",
     },
     ko: {

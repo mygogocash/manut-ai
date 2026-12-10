@@ -1339,9 +1339,10 @@ impl Windows {
 /// (`core_lane_send`, `core_lane_stop`), each checked as the answer is. Item 221e: a send is held for main's page, which sends it through its own
 /// send, a Stop names the turn it was shown, and the window reads where its held messages are and takes one back before main took it
 /// (`core_lane_held`, `core_lane_unsend`), each narrowed to that lane and its display. Taking held messages and settling them
-/// (`core_lane_take`, `core_lane_settle`) is main's alone. Nothing else of the
+/// (`core_lane_take`, `core_lane_settle`) is main's alone. Item 221j: the running turn's streamed words of that lane, which the journal
+/// never keeps (`core_lane_stream`), checked as `core_lane_held` is. Nothing else of the
 /// core: no other write, send or act, and no mode, model or picture.
-pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"];
+pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend", "core_lane_stream"];
 // Adding any application command elsewhere never adds secondary authority.
 pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_bootstrap",

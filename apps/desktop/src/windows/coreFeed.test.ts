@@ -6,10 +6,10 @@ import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn } from "./coreFeed";
+import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, rowsOf, START_TRIES, STREAM_POLL_MS, withCore, withStream, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn, type Streamed } from "./coreFeed";
 import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
-import { LIMITS, type ViewItem } from "./protocol";
+import { type ViewItem } from "./protocol";
 import { PROTOCOL_VERSION, type SnapshotIdentity } from "./types";
 
 const T0 = 1_800_000_000_000;
@@ -34,6 +34,9 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
     sends: [] as string[],
     sent: (_id: string): Promise<LaneReceipt> | LaneReceipt => ({ status: "held" }),
     stopped: (): Promise<LaneReceipt> | LaneReceipt => ({ status: "stopped" }),
+    /** Item 221j: what `core_lane_stream` answers now, and how many times it was asked (apart from `calls`, whose order other tests hold). */
+    streamNow: (): Promise<Streamed | null> | Streamed | null => null,
+    streamReads: [] as string[],
     /** An entry the core keeps now, sent to every live subscription. */
     keep(session: string, event: Record<string, unknown>) {
       const d: Delivered = { cursor: ++cursor, session, seq: cursor, at: T0 + cursor, event: event as Delivered["event"], replay: false };
@@ -83,6 +86,10 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
       },
       async unsend(): Promise<HeldView | null> {
         return null;
+      },
+      async stream(session: string, display: number): Promise<Streamed | null> {
+        core.streamReads.push(`${session}:${display}`);
+        return core.streamNow();
       },
     } satisfies CoreReader,
   };
@@ -228,7 +235,7 @@ describe("the window's feed of the core", () => {
     core.keep("s1", { event: "message", id: "one-past", text: "one past" });
     expect(feed.getSnapshot().cut).toBe(true);
     const rows = feed.getSnapshot().rows;
-    expect(rows).toHaveLength(LIMITS.items);
+    expect(rows).toHaveLength(FEED_ROWS);
     expect(texts(rows).at(-1)).toBe("one past");
   });
 
@@ -470,6 +477,152 @@ describe("what came before this run, and a cut", () => {
   });
 });
 
+describe("paging back through older history (item 221h)", () => {
+  const thisRun = (from: number, events: Record<string, unknown>[]) => events.map((e, i) => ({ ...at(i + 1, e), seq: from + i }));
+  const earlier = (n: number): Entry[] => Array.from({ length: n }, (_, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + i, event: { event: "message", id: `old-${i + 1}`, text: `old ${i + 1}` } }));
+  const words = (rows: readonly ViewItem[]) => rows.map((r) => (r.kind === "text" ? r.text : `[${r.itemId}]`)).filter((w) => !w.startsWith("Worked"));
+  const longHistory = (page: number, n = 10) => {
+    const core = standIn(thisRun(n + 1, [{ event: "message", id: "m1", text: "new" }]));
+    core.older = earlier(n);
+    core.page = page;
+    return core;
+  };
+
+  it("reads the page before the oldest one held on each press, puts it above, and stops at the journal's start", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot()).toMatchObject({ canOlder: true, olderRead: "idle", older: "in_main" });
+    await feed.showOlder();
+    expect(words(feed.getSnapshot().rows)).toEqual(["old 3", "old 4", "old 5", "old 6", "old 7", "old 8", "old 9", "old 10", "new"]);
+    await feed.showOlder();
+    expect(words(feed.getSnapshot().rows)).toEqual(["old 1", "old 2", ...["old 3", "old 4", "old 5", "old 6", "old 7", "old 8", "old 9", "old 10"], "new"]);
+    expect(feed.getSnapshot()).toMatchObject({ canOlder: false, older: "none", cut: false });
+    // each read names the oldest seq held, so no page is read twice
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toEqual(["journal_read:11", "journal_read:7", "journal_read:3"]);
+    await feed.showOlder();
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toHaveLength(3);
+  });
+
+  it("draws no row twice when a page overlaps one already held", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    // a core that answers with entries it already gave: they are merged by seq and not held twice
+    const read = core.reader.read;
+    core.reader.read = async (session, before) => {
+      const got = await read(session, before);
+      return { ...got, entries: [...got.entries, ...core.older.filter((e) => e.seq >= 9)] };
+    };
+    await feed.showOlder();
+    const ids = feed.getSnapshot().rows.map((r) => r.itemId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("keeps what it shows when a page cannot be read, says so, and reads the same page again on the next press", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    const before = words(feed.getSnapshot().rows);
+    core.readFails = true;
+    await feed.showOlder();
+    expect(feed.getSnapshot()).toMatchObject({ olderRead: "failed", canOlder: true, older: "in_main" });
+    expect(words(feed.getSnapshot().rows)).toEqual(before);
+    core.readFails = false;
+    await feed.showOlder();
+    expect(feed.getSnapshot().olderRead).toBe("idle");
+    expect(words(feed.getSnapshot().rows)).toHaveLength(before.length + 4);
+    expect(core.calls.filter((c) => c.startsWith("journal_read")).slice(-2)).toEqual(["journal_read:7", "journal_read:7"]);
+  });
+
+  it("lets a first page that failed at the start be read by a press, and never empties what is shown", async () => {
+    const core = longHistory(4);
+    core.readFails = true;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot()).toMatchObject({ olderRead: "failed", canOlder: true, older: "in_main" });
+    expect(words(feed.getSnapshot().rows)).toEqual(["new"]);
+    core.readFails = false;
+    await feed.showOlder();
+    expect(words(feed.getSnapshot().rows).at(0)).toBe("old 7");
+  });
+
+  it("reads one page at a time: a second press while one is going reads nothing more", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    const read = core.reader.read;
+    let release: () => void = () => {};
+    core.reader.read = (session, before) => new Promise((resolve) => (release = () => resolve(read(session, before))));
+    const first = feed.showOlder();
+    expect(feed.getSnapshot()).toMatchObject({ olderRead: "reading", canOlder: false });
+    await feed.showOlder();
+    release();
+    await first;
+    // the first page, and the one press's page: the second press read nothing
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toEqual(["journal_read:11", "journal_read:7"]);
+  });
+
+  it("drops a page that comes after the feed stopped, and one that began under an earlier run of the app", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    const read = core.reader.read;
+    let release: () => void = () => {};
+    core.reader.read = (session, before) => new Promise((resolve) => (release = () => resolve(read(session, before))));
+    const press = feed.showOlder();
+    const seen = feed.getSnapshot().rows.length;
+    feed.stop();
+    release();
+    await press;
+    expect(feed.getSnapshot().rows).toHaveLength(seen);
+    expect(await (async () => (await feed.showOlder(), core.calls.filter((c) => c.startsWith("journal_read")).length))()).toBe(2);
+  });
+
+  it(`reads no more than 3 pages, the first one included, and says the rest is in main; one past is refused`, async () => {
+    const core = longHistory(2, 20);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), pagesMax: 3 });
+    await settle();
+    await feed.showOlder();
+    expect(feed.getSnapshot().canOlder).toBe(true);
+    await feed.showOlder();
+    expect(feed.getSnapshot()).toMatchObject({ canOlder: false, older: "in_main" });
+    await feed.showOlder();
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toHaveLength(3);
+    expect(words(feed.getSnapshot().rows)).toHaveLength(7);
+  });
+
+  it(`reads no page once ${FEED_ENTRIES} entries are held`, async () => {
+    const core = standIn(thisRun(11, Array.from({ length: FEED_ENTRIES - 10 }, (_, i) => ({ event: "message", id: `n${i}`, text: `n ${i}` }))));
+    core.older = earlier(10);
+    core.page = 5;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot().canOlder).toBe(false);
+    await feed.showOlder();
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toHaveLength(1);
+  });
+
+  it("folds a turn that spans two pages as one turn, by the id the core gave it, and draws it once", async () => {
+    const run = thisRun(7, [{ event: "message", id: "m9", text: "after" }]);
+    const core = standIn(run);
+    core.older = [
+      { cursor: 1, session: "s1", seq: 1, at: T0, event: { event: "user.message", id: "local-1", text: "question" } },
+      { cursor: 2, session: "s1", seq: 2, at: T0 + 1, event: { event: "turn.start", turn: 1, turn_id: "t1" } },
+      { cursor: 3, session: "s1", seq: 3, at: T0 + 2, event: { event: "message", id: "m1", text: "first half" } },
+      { cursor: 4, session: "s1", seq: 4, at: T0 + 3, event: { event: "message", id: "m2", text: "second half" } },
+      { cursor: 5, session: "s1", seq: 5, at: T0 + 4, event: { event: "turn.end", outcome: "done", turn: 1 } },
+      { cursor: 6, session: "s1", seq: 6, at: T0 + 5, event: { event: "message", id: "m3", text: "between" } },
+    ];
+    core.page = 3;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    await feed.showOlder();
+    const ids = feed.getSnapshot().rows.map((r) => r.itemId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
 describe("the window's words and main's", () => {
   type Replay = { name: string; events: Record<string, unknown>[] };
   const identity: SnapshotIdentity = { version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: { kind: "lane", laneId: "s1" }, sequence: 1 };
@@ -577,13 +730,13 @@ describe("what the journal masked and what the rows could not hold", () => {
     expect(core.answers[0]).toMatchObject({ answer: "hello" });
   });
 
-  it(`says older history shows in main when only the newest ${LIMITS.items} rows are kept, and not when every row fits`, async () => {
+  it(`says older history shows in main when only the newest ${FEED_ROWS} rows are kept, and not when every row fits`, async () => {
     const messages = (n: number) => kept(Array.from({ length: n }, (_, i) => ({ event: "message", id: `m${i}`, text: `t ${i}` })));
-    const over = createCoreFeed("s1", standIn(messages(LIMITS.items + 1)).reader, { later: (f) => f() });
+    const over = createCoreFeed("s1", standIn(messages(FEED_ROWS + 1)).reader, { later: (f) => f() });
     await settle();
-    expect(over.getSnapshot().rows).toHaveLength(LIMITS.items);
-    expect(over.getSnapshot()).toMatchObject({ older: "in_main", cut: false });
-    const fits = createCoreFeed("s1", standIn(messages(LIMITS.items)).reader, { later: (f) => f() });
+    expect(over.getSnapshot().rows).toHaveLength(FEED_ROWS);
+    expect(over.getSnapshot()).toMatchObject({ older: "in_main", cut: false, canOlder: false });
+    const fits = createCoreFeed("s1", standIn(messages(FEED_ROWS)).reader, { later: (f) => f() });
     await settle();
     expect(fits.getSnapshot()).toMatchObject({ older: "none" });
   });
@@ -621,10 +774,10 @@ describe("the lane's rows while main is not answering", () => {
     expect(withCore(main, [])).toBe(main);
   });
 
-  it(`draws at most ${LIMITS.items} rows, the newest`, () => {
-    const main = Array.from({ length: LIMITS.items }, (_, i) => text(`r-${i}`));
+  it(`draws at most ${FEED_ROWS} rows, the newest`, () => {
+    const main = Array.from({ length: FEED_ROWS }, (_, i) => text(`r-${i}`));
     const got = withCore(main, [text("new")]);
-    expect(got).toHaveLength(LIMITS.items);
+    expect(got).toHaveLength(FEED_ROWS);
     expect(got.at(-1)).toEqual(text("new"));
     expect(got[0]).toEqual(text("r-1"));
   });
@@ -767,5 +920,162 @@ describe("the window's send, stop and an ask settled elsewhere, through the core
     // the words it chose are its own to show; the core's line, which keeps none, does not replace them
     expect(cards(feed.getSnapshot().rows)[0]).toMatchObject({ state: "settled", options: [{ id: "answered", label: "hello" }] });
     expect(feed.getSnapshot().answers.notes).toEqual({});
+  });
+});
+
+// Item 221j: a running turn's streamed words, which the journal never keeps, read from the core beside it and drawn where the core heard them.
+describe("the running turn's words in the window", () => {
+  const ID = "ct-00000000000000aa-1";
+  const running = (): Record<string, unknown>[] => [
+    { event: "user.message", id: "local-1", text: "clean the build" },
+    { event: "turn.start", turn: 1, turn_id: ID },
+  ];
+  const words = (text: string, after = 0, cut = false): Streamed => ({ turn_id: ID, after, text, cut });
+  /** The rows that hold `text`, each by its id. */
+  const holding = (rows: readonly ViewItem[], text: string) => rows.filter((r) => r.kind === "text" && r.text.includes(text)).map((r) => r.itemId);
+  const entries = (events: Record<string, unknown>[]): Entry[] => events.map((e, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + i + 1, event: e as Entry["event"] }));
+
+  it("draws them on the turn's row as main does, a whole line at a time, and nothing for another turn or a point not reached", () => {
+    const all = entries(running());
+    const rows = rowsOf(withStream(all, words("Reading the files.\nFound the script.\nNow runn")));
+    expect(holding(rows, "Reading the files.\nFound the script.")).toEqual([ID]);
+    // the line still being written is not shown, as in main's chat
+    expect(holding(rows, "Now runn")).toEqual([]);
+    // another turn's words, or words after a point the window has not heard yet, go nowhere
+    expect(withStream(all, { ...words("x\n"), turn_id: "ct-00000000000000aa-9" })).toBe(all);
+    expect(withStream(all, words("x\n", 1))).toBe(all);
+    expect(withStream(all, null)).toBe(all);
+    // past the core's limit the newest come with the mark above them
+    const cut = rowsOf(withStream(all, words("newest line\nnext\n", 0, true)));
+    expect(holding(cut, "…\nnewest line\nnext")).toEqual([ID]);
+  });
+
+  it("goes in after the point the core counted, so words after a tool call are not drawn before it", () => {
+    const all = entries([...running(), { event: "tool.start", tool_id: "t1", name: "read", detail: "build.sh" }, { event: "tool.end", tool_id: "t1", ok: true }]);
+    const shown = withStream(all, words("It is the cache.\n", 1));
+    expect(shown.map((e) => (e.event as { event: string }).event)).toEqual(["user.message", "turn.start", "tool.start", "tool.end", "delta"]);
+    expect(holding(rowsOf(shown), "It is the cache.")).toEqual([ID]);
+  });
+
+  it("reads them while the lane is drawn from the core and a turn runs, and stops reading when either ends", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("Reading the files.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    await vi.advanceTimersByTimeAsync(0);
+    // no one draws the feed (main answers): nothing is read
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toEqual([]);
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.streamReads).toEqual(["s1:3"]);
+    expect(holding(feed.getSnapshot().rows, "Reading the files.")).toEqual([ID]);
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.streamReads).toHaveLength(2);
+    // main answers again: the reads stop
+    off();
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toHaveLength(2);
+    // drawn again, and the turn ends: one read in flight at most, then none
+    feed.subscribe(() => {});
+    core.keep("s1", { event: "turn.end", outcome: "done", turn: 1, turn_id: ID });
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toHaveLength(2);
+    feed.stop();
+  });
+
+  it("reads nothing with no display to name", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS * 3);
+    expect(core.streamReads).toEqual([]);
+    feed.stop();
+  });
+
+  it("gives way to the final words with no blink and no row drawn twice", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("Reading the files.\nFound it.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual([ID]);
+    // the core moved the words into the message, and the window reads before its subscription brings the message: the words stay
+    core.streamNow = () => null;
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual([ID]);
+    // the message comes: its row holds the words, and the turn's row no longer does
+    core.keep("s1", { event: "message", id: "m1", text: "Reading the files.\nFound it." });
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual(["m1"]);
+    core.keep("s1", { event: "turn.end", outcome: "done", turn: 1, turn_id: ID });
+    expect(holding(feed.getSnapshot().rows, "Found it.")).toEqual(["m1"]);
+    feed.stop();
+  });
+
+  it("keeps a stopped turn's words as main's kept answer, under the row id main's store gives it, drawn once beside main's snapshot", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("First step done.\nSecond half");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    core.streamNow = () => null;
+    core.keep("s1", { event: "turn.end", outcome: "interrupted", turn: 1, turn_id: ID });
+    const rows = feed.getSnapshot().rows;
+    expect(holding(rows, "First step done.")).toEqual([`${ID}-a`]);
+    // main's snapshot from before it went holds the same kept answer: one row, the fold's
+    const mainRows: ViewItem[] = [{ kind: "text", itemId: "local-1", text: "clean the build" }, { kind: "text", itemId: `${ID}-a`, text: "First step done." }];
+    expect(holding(withCore(mainRows, rows), "First step done.")).toEqual([`${ID}-a`]);
+    feed.stop();
+  });
+
+  it("drops a late answer from before the feed stopped, or from a read that was let go", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    let release: (s: Streamed | null) => void = () => {};
+    core.streamNow = () => new Promise<Streamed | null>((done) => (release = done));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    const off = feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(core.streamReads).toHaveLength(1);
+    const late = release;
+    // main answered again (no one draws the feed), then went once more: a new read goes out, and answers first
+    off();
+    feed.subscribe(() => {});
+    core.streamNow = () => words("newer words\n");
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "newer words")).toEqual([ID]);
+    // the read that was let go answers last, with older words: they change nothing
+    late(words("older words\n"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(holding(feed.getSnapshot().rows, "older words")).toEqual([]);
+    expect(holding(feed.getSnapshot().rows, "newer words")).toEqual([ID]);
+    // and an answer that comes after the feed stopped changes nothing either
+    core.streamNow = () => new Promise<Streamed | null>((done) => (release = done));
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    const before = feed.getSnapshot();
+    feed.stop();
+    release(words("after the stop\n"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(feed.getSnapshot()).toBe(before);
+  });
+
+  it("keeps the words it had when a read fails", async () => {
+    vi.useFakeTimers();
+    const core = standIn(kept(running()));
+    core.streamNow = () => words("Kept words.\n");
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 3 });
+    feed.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    core.streamNow = () => Promise.reject(new Error(NOT_SHOWN));
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Kept words.")).toEqual([ID]);
+    // and reads again after it
+    core.streamNow = () => words("Kept words.\nMore.\n");
+    await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
+    expect(holding(feed.getSnapshot().rows, "Kept words.\nMore.")).toEqual([ID]);
+    feed.stop();
   });
 });
