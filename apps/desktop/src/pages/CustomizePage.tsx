@@ -53,7 +53,7 @@ import {
 import { checkOffer } from "./offers";
 import { RoutineFormView } from "./RoutineFormView";
 export { RoutineFormView };
-import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, WordsReads, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
+import { lastRunLine, pressNeedsReread, ranNote, RunPresses, Turns, WORDS_START, WordsReads, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
 import { Icon } from "../ui/icons";
 
 /** A fact's words with each run of Thai set in its own language, as the canvas does for "ค่ะ", so it is drawn in a Thai face.
@@ -1067,7 +1067,7 @@ export function CustomizePage() {
       return;
     }
     setRunNote({ routine: row.id, text: outcome.message, bad: true });
-    if (outcome.kind === "lost") void rereadRows(at);
+    if (pressNeedsReread(outcome)) void rereadRows(at);
     if (outcome.kind === "refused" && outcome.code === "not_found") {
       setRows((now) => (now.kind === "ready" && now.value.shop === shop ? { kind: "ready", value: { shop, items: now.value.items.filter((r) => r.id !== row.id) } } : now));
     }

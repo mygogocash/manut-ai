@@ -103,7 +103,8 @@ describe("the one note that says Manut AI still runs", () => {
     const calls: string[] = [];
     const store: Record<string, string> = {};
     vi.resetModules();
-    vi.doMock("./notify", () => ({
+    vi.doMock("./notify", async (importOriginal) => ({
+      ...(await importOriginal<typeof import("./notify")>()),
       showNote: async (n: { tag: string }) => {
         calls.push(n.tag);
         return shown;

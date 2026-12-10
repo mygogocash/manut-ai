@@ -47,6 +47,7 @@ export const bai = {
   "bai.f.line": "{feature}: {spent}",
   "bai.f.none": "Nothing spent this month yet.",
   "bai.f.unread": "Manut AI could not say what this month's spend was for. Open this page again to check.",
+  "bai.h.useUnread": "{spent} of {allowance} used this month. Manut AI could not say what this month's spend was for. Open this page again to check.",
   "bai.f.manutChat": "Chat with Manut",
   "bai.f.teamWork": "Team jobs",
   "bai.f.dailySummary": "Daily summary",

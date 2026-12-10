@@ -18,7 +18,9 @@
 //! TypeScript is generated from them (`src/sessions/journalProtocol.gen.ts`, by the test `the_page_types_are_current`).
 //!
 //! Streamed `delta` events are not journalled: each is a piece of an answer the `message` event after it repeats whole, so
-//! keeping them would only multiply the file, and a piece masked alone could hold half of a key the whole message masks.
+//! keeping them would only multiply the file, and a piece masked alone could hold half of a key the whole message masks. A running
+//! turn's words are kept beside the journal instead, in memory, masked and bounded, for a lane's own window (item 221j,
+//! `agent_chat/stream.rs`).
 
 use crate::mask::mask_secrets;
 use serde::{Deserialize, Serialize};
