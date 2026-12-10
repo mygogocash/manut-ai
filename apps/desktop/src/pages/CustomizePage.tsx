@@ -53,7 +53,7 @@ import {
 import { checkOffer } from "./offers";
 import { RoutineFormView } from "./RoutineFormView";
 export { RoutineFormView };
-import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
+import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, WordsReads, answerOf, wordsProblem, wordsReduce, type WordsAction, type WordsUi } from "./routineWords";
 import { Icon } from "../ui/icons";
 
 /** A fact's words with each run of Thai set in its own language, as the canvas does for "ค่ะ", so it is drawn in a Thai face.
@@ -774,6 +774,7 @@ export function CustomizePage() {
   const wordsTurns = useRef(new Turns());
   const wordsInput = useRef<HTMLInputElement | null>(null);
   const presses = useRef(new RunPresses(() => crypto.randomUUID()));
+  const wordsReads = useRef(new WordsReads(() => crypto.randomUUID()));
   const [running, setRunning] = useState<readonly string[]>([]);
   const [runNote, setRunNote] = useState<{ routine: string; text: string; bad: boolean } | null>(null);
   /** The runtime's word on what the team knows, and on its routines, as the page keeps them: the list with the shop it was read for. */
@@ -795,12 +796,14 @@ export function CustomizePage() {
     // The two guards are made once and never replaced, so the cleanup acts on the same ones the reads below were started under.
     const turns = wordsTurns.current;
     const runs = presses.current;
+    const reads = wordsReads.current;
     setFacts(LOADING);
     setRows(LOADING);
     memoryDispatch({ type: "reset" });
     routinesDispatch({ type: "reset" });
     wordsDispatch({ type: "reset" });
     wordsTurns.current.drop();
+    wordsReads.current.reset();
     presses.current.reset();
     setRunning([]);
     setRunNote(null);
@@ -810,6 +813,7 @@ export function CustomizePage() {
       live = false;
       // Unmounting, or the switcher moving on, drops every words read, add and Run it again still on its way (rule 1).
       turns.drop();
+      reads.reset();
       runs.reset();
     };
     // `readFacts` and `readRows` only ask the store, which is the same whenever they are called.
@@ -989,18 +993,24 @@ export function CustomizePage() {
     }
   };
 
-  /** Reads the owner's words as a routine (item 237t): a card to confirm, or why not in the runtime's words (on Connected, that it
-   *  needs a model). Nothing is kept. */
+  /** Reads the owner's words as a routine (item 237t): a card to confirm, or why not in the runtime's words (on Connected, read through
+   *  the workspace's allowance, item 237t2). Nothing is kept. Each Enter is one request with its own id (`WordsReads`). */
   const readWords = async () => {
     if (rows.kind !== "ready" || wordsUi.reading || wordsUi.adding) return;
     const problem = wordsProblem(wordsUi.text);
     if (problem) return wordsDispatch({ type: "refused", message: problem });
     const { shop } = rows.value;
     const text = wordsUi.text;
-    wordsDispatch({ type: "read" });
-    const latest = wordsTurns.current.take();
-    const answer = await answerOf(() => s.routinePropose(shop, text));
-    if (!latest()) return;
+    // The turn is taken only once the read is sure to go: an Enter while one is on its way takes none, so it never drops the
+    // answer of the read it waits for.
+    let latest: () => boolean = () => false;
+    const answer = await wordsReads.current.read(shop, (request) => {
+      wordsDispatch({ type: "read" });
+      latest = wordsTurns.current.take();
+      return s.routinePropose(shop, text, request);
+    });
+    // A read already on its way for this workspace answers for this Enter too; a dropped one was for a page that is gone.
+    if (answer === "busy" || answer === "dropped" || !latest()) return;
     wordsDispatch(answer.ok ? { type: "proposed", proposal: answer.value.proposal } : { type: "refused", message: refusalText(answer.code, answer.message) || t("rt.change.refused") });
   };
 
