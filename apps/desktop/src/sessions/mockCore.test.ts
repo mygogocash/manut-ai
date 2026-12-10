@@ -16,6 +16,8 @@ import {
   MOCK_PULL_COMMANDS,
   MOCK_PULL_OUTPUT,
   MOCK_SESSION_EFFECTS,
+  MOCK_STREAM_HOLD,
+  MOCK_STREAM_HOLD_MAX,
   MOCK_STREAM_MAX,
   MockCore,
   pullCandidate,
@@ -574,15 +576,52 @@ describe("the running turn's words", () => {
     expect(readStreams(w.disk)).toEqual({});
   });
 
-  it("keeps the newest MOCK_STREAM_MAX and says it was cut one past it", () => {
+  it("keeps the newest MOCK_STREAM_MAX, from a whole line, and says it was cut one past it", () => {
     const w = world();
     const a = w.page();
     const id = a.start("claude", "s1", () => undefined);
     a.record(id, { event: "turn.start" });
-    a.record(id, { event: "delta", text: "a".repeat(MOCK_STREAM_MAX) });
+    const line = `${"a".repeat(63)}\n`;
+    a.record(id, { event: "delta", text: line.repeat(MOCK_STREAM_MAX / line.length) });
     expect([readStreams(w.disk).s1!.text.length, readStreams(w.disk).s1!.cut]).toEqual([MOCK_STREAM_MAX, false]);
     a.record(id, { event: "delta", text: "b" });
     const cut = readStreams(w.disk).s1!;
-    expect([cut.text.length, cut.cut, cut.text.endsWith("ab")]).toEqual([MOCK_STREAM_MAX, true, true]);
+    expect([cut.text.length <= MOCK_STREAM_MAX, cut.cut, cut.text.startsWith("a"), cut.text.endsWith("\nb")]).toEqual([true, true, true, true]);
+  });
+
+  // crpm9a (CodeRabbit on #1055): the words a turn streams were kept whole in the process state, which every record saves, however long
+  // the answer. Now the newest MOCK_STREAM_HOLD_MAX are held and older lines settled, masked, bounded by MOCK_STREAM_MAX, as the shell does.
+  it("keeps the process state bounded however long the answer streams, with a key split across pieces still masked", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    const line = "plain words of an answer\n";
+    for (let i = 0; i < 40; i++) a.record(id, { event: "delta", text: line.repeat(MOCK_STREAM_HOLD / line.length) });
+    a.record(id, { event: "delta", text: "the key sk-ant-api03-AbCdEfGhIj" });
+    a.record(id, { event: "delta", text: "KlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl\n" });
+    const saved = JSON.parse(w.process.getItem(CORE_PROCESS_KEY)!) as { chats: { session: string; stream?: { settled: string; raw: string } }[] };
+    const stream = saved.chats.find((c) => c.session === "s1")?.stream;
+    expect(stream?.raw.length).toBeLessThanOrEqual(MOCK_STREAM_HOLD_MAX);
+    expect(JSON.stringify(stream).length).toBeLessThan(MOCK_STREAM_MAX + MOCK_STREAM_HOLD_MAX + 1024);
+    const kept = readStreams(w.disk).s1!;
+    expect(kept.cut).toBe(true);
+    expect(kept.text.length).toBeLessThanOrEqual(MOCK_STREAM_MAX);
+    expect(kept.text).toContain("the key ");
+    expect(kept.text).not.toContain("AbCdEfGhIjKlMn");
+  });
+
+  // crpm9a (CodeRabbit on #1092): its two deltas. The login line was settled before its password came, and the password, masked with
+  // nothing before it, was written where the window reads. A settle now leaves MOCK_SETTLE_LINES whole lines after it, the login's
+  // among them, so nothing the window can read holds the password.
+  it("masks a password that comes after a settle with its login, in everything the window reads", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "delta", text: `${"plain words of an answer\n".repeat(1024)}machine example.com login alice\n${" ".repeat(8193)}` });
+    a.record(id, { event: "delta", text: "password hunter2secret\n" });
+    expect(readStreams(w.disk).s1!.text).toContain("password ••••");
+    expect([...w.disk.map.values()].some((v) => v.includes("hunter2secret"))).toBe(false);
   });
 });

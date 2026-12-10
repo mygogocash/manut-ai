@@ -366,6 +366,20 @@ pub fn mask_spans(t: &str) -> Vec<std::ops::Range<usize>> {
     masked(t, true).1
 }
 
+/// Each pattern [`mask_secrets`]' passes run, as the regex crate reads it, and whether it is a private key block's: a running turn's
+/// settle counts the line ends one match of each can hold (`agent_chat/stream.rs` `SETTLE_LINES`, crpm9a).
+#[cfg(test)]
+pub(crate) fn pass_sources() -> Vec<(String, bool)> {
+    let s = secrets();
+    let named = |rx: &Pattern| (rx.rx.as_str().to_string(), false);
+    s.whole
+        .iter()
+        .map(|(rx, kind)| (rx.rx.as_str().to_string(), kind == "block"))
+        .chain(s.split.iter().map(|(rx, _)| named(rx)))
+        .chain([&s.tokens].into_iter().chain(&s.kept).chain([&s.assigned]).map(named))
+        .collect()
+}
+
 /// A pattern of secrets.json as the package compiles it: `{names}` and `{prefixes}` filled in, its flags (`i`, `m`), and
 /// its source read as JavaScript reads it ([`js`]).
 fn pattern(p: &str, flags: &str, names: &str, prefixes: &str) -> Pattern {
@@ -657,11 +671,30 @@ fn js_class(c: &[char], mut i: usize, fold: bool) -> (String, usize, bool) {
     (format!("[{}{body}]", if negated { "^" } else { "" }), i, wide)
 }
 
-/// Whether `line` opens a private key block (secrets.json `blockBegin`) that it does not also close (`blockEnd`), so the
-/// lines after it are its body. The terminal's stream masker masks such a body a line at a time as it streams (item 205b).
+/// Whether `line` opens a private key block (secrets.json `blockBegin`) that it does not also close (`blockEnd`): a BEGIN marker
+/// after its last END marker ([`key_block_begin`]), so the lines after it are its body. The terminal's stream masker masks such a
+/// body a line at a time as it streams (item 205b), as do its alternate screen and the file preview.
 pub fn opens_key_block(line: &str) -> bool {
+    key_block_begin(line).is_some()
+}
+
+/// Where in `line` the BEGIN marker of the private key block it opens is, when it opens one ([`opens_key_block`]): the first
+/// BEGIN marker after the line's last END marker. A line may hold whole blocks, their line ends escaped as in a JSON value, and
+/// then begin another, whose body follows on the next lines; reading only its first BEGIN marker, which the END after it
+/// refused, left that block's body to show as it streamed (crpm9a). A running turn's words are never settled between a block's
+/// marker and its END marker (`agent_chat/stream.rs`), as the shared `whole` pattern masks everything between the two, however
+/// far apart.
+pub fn key_block_begin(line: &str) -> Option<std::ops::Range<usize>> {
     let s = secrets();
-    s.block_begin.find(line).is_some_and(|m| !s.block_end.is_match(&line[m.end()..]))
+    let from = s.block_end.find_iter(line).last().map_or(0, |m| m.end());
+    // `find_at` reads from there with the whole line around it, so a pattern that looks behind still sees what came before
+    s.block_begin.find_at(line, from).map(|m| m.range())
+}
+
+/// Where in `text` the first END marker of a private key block is (secrets.json `blockEnd`), so a running turn's words know
+/// where the block a BEGIN marker opened ends ([`key_block_begin`]).
+pub fn key_block_end(text: &str) -> Option<std::ops::Range<usize>> {
+    secrets().block_end.find(text).map(|m| m.range())
 }
 
 /// The mask a masked secret becomes (`••••`, secrets.json `mask`), so a caller can count what [`mask_secrets`] hid.
@@ -1380,6 +1413,30 @@ mod tests {
         let spans = mask_spans(t);
         assert_eq!(spliced(t, &spans), mask_secrets(t));
         assert_eq!(spans.iter().map(|s| &t[s.clone()]).collect::<Vec<_>>(), ["alpha", "beta"]);
+    }
+
+    /// Where a private key block's markers are (crpm9a), the cases the package's `keyBlockBegin` and `keyBlockEnd` run, so the
+    /// shell and the desktop's stand-in core find the same blocks in a running turn's words.
+    #[test]
+    fn a_key_blocks_markers_are_found_as_the_package_finds_them() {
+        let begin = "-----BEGIN RSA PRIVATE KEY-----";
+        assert_eq!(key_block_begin(begin), Some(0..begin.len()));
+        assert_eq!(key_block_begin(&format!("The key: {begin}\n")), Some(9..9 + begin.len()));
+        assert_eq!(key_block_begin(&format!("{begin} MIIEvQ -----END RSA PRIVATE KEY-----")), None);
+        assert_eq!(key_block_begin("-----BEGIN PUBLIC KEY-----"), None);
+        assert_eq!(key_block_begin("a private key begins with BEGIN"), None);
+        // A line may hold a whole block, its line ends escaped as in a JSON value, and then begin another, whose body follows on
+        // the next lines: the line opens that one. Only the first BEGIN marker was read before, and the END after it refused it.
+        let whole = format!("{begin}\\nMIIEvQ\\n-----END RSA PRIVATE KEY-----");
+        let at = whole.len() + 1;
+        assert_eq!(key_block_begin(&format!("{whole} {begin}\n")), Some(at..at + begin.len()));
+        assert!(opens_key_block(&format!("{{\"key\": \"{whole}\"}} {begin}")));
+        assert_eq!(key_block_begin(&format!("-----END RSA PRIVATE KEY----- {begin}")), Some(30..30 + begin.len()));
+        assert_eq!(key_block_begin(&format!("{whole} {whole}")), None);
+        assert_eq!(key_block_begin(&format!("{begin} {begin} -----END RSA PRIVATE KEY-----")), None);
+        let end = "-----END PRIVATE KEY-----";
+        assert_eq!(key_block_end(&format!("MIIEvQ\n{end}\nafter\n{end}")), Some(7..7 + end.len()));
+        assert_eq!(key_block_end("MIIEvQ\n-----END PUBLIC KEY-----"), None);
     }
 
     /// The package's own cases that are not in the shared table (packages/mask-secrets/test/secrets.test.ts), so the core

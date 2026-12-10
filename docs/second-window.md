@@ -244,12 +244,16 @@ window keeps a turn's row only main holds (a stopped turn's answer, which stream
 row both hold; a row of main's own count there (a snapshot from before, a runtime the core does not number) is left out as before.
 Since item 221j the window also draws a running turn's words as they stream while main is away: the journal never keeps a `delta`, so
 each chat's journal gate keeps its numbered running turn's words in memory (`agent_chat/stream.rs`), masked by the journal's masker
-before they are kept (the newest 8 KiB to 32 KiB stay unsettled and are masked whole at each read, so a key split across pieces is
-masked), at most `STREAM_MAX` (64 KiB of UTF-8) with the newest kept and a cut mark, and dropped at the turn's end, the chat's exit and
-close, and with the app's process. The window reads them with `core_lane_stream` (its own lane and display, read again after the words
-are taken), every `STREAM_POLL_MS` (500 ms) while a numbered turn runs and the lane is drawn from the core, and puts them in its fold
-where the core heard them (after the turn's `after`-th message, tool call or question), so the message that repeats them takes their
-place with no blink and no row drawn twice. Since item 221k a terminal-helper lane's turns carry a core id too, `cl-` with sixteen hex
+before they are kept, with an unended private key block's body masked beside it a line at a time as the terminal masks one (the newest
+8 KiB to 32 KiB stay unsettled and are masked whole at each read, so a key split across pieces is masked; older whole lines are
+settled only at a line end no masking reads across, with at least four whole lines after it and outside any private key block, and
+with none in reach the hold expires and reads as one mask mark until the answer starts again, crpm9a), at most `STREAM_MAX` (64 KiB of
+UTF-8) with the newest kept and a cut mark, and dropped at the turn's end, the chat's exit and close, and with the app's process. The
+window reads them with `core_lane_stream` (its own lane and display, read again after the words are taken), every `STREAM_POLL_MS`
+(500 ms) while a numbered turn runs and the lane is drawn from the core, and puts them in its fold where the core heard them (after the
+turn's `after`-th message, tool call or question), so the message that repeats them takes their place with no blink and no row drawn
+twice. A running turn's row keeps its newest whole lines within the row's 32 KiB, with a mark above them where older ones were left
+out (crpm9a). Since item 221k a terminal-helper lane's turns carry a core id too, `cl-` with sixteen hex
 digits of the lane's record id and the turn's number counted from the lane's history's start, the same live and in every replay, so the
 window draws such a lane's streamed words as it draws the app's own chats' (an older page's turn start counts, for a turn that runs across
 a restart of the app) and keeps its rows only main holds past the meeting point, from the first of the lane's turns the fold names as the

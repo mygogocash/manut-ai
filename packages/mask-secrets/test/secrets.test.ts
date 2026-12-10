@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskCommand, maskSecrets, revealHidden, sameShape, shellWords, showCommand } from "../src/index";
+import { keyBlockBegin, keyBlockEnd, MASK, maskCommand, maskSecrets, type MaskSpan, maskSpans, revealHidden, sameShape, shellWords, showCommand } from "../src/index";
 import table from "./secrets.cases.json";
 import tableText from "./secrets.cases.json?raw";
 
@@ -110,5 +110,86 @@ describe("maskSecrets (the one masker; patterns in secrets.json)", () => {
     for (const s of ["task-management works", "a risk-assessment", "ghp_ short", "the token is in the vault", "password: see wiki", "desk-lamp-shopping-list"]) {
       expect(maskSecrets(s)).toBe(s);
     }
+  });
+});
+
+// crpm9a: a running turn's words find their private key blocks by these, as the shell's mask.rs twins do.
+describe("keyBlockBegin and keyBlockEnd (where a private key block's markers are)", () => {
+  it("finds a BEGIN marker a line opens a block with, and none when its END follows on the line", () => {
+    const begin = "-----BEGIN RSA PRIVATE KEY-----";
+    expect(keyBlockBegin(begin)).toEqual({ from: 0, to: begin.length });
+    expect(keyBlockBegin(`The key: ${begin}\n`)).toEqual({ from: 9, to: 9 + begin.length });
+    expect(keyBlockBegin(`${begin} MIIEvQ -----END RSA PRIVATE KEY-----`)).toBeNull();
+    expect(keyBlockBegin("-----BEGIN PUBLIC KEY-----")).toBeNull();
+    expect(keyBlockBegin("a private key begins with BEGIN")).toBeNull();
+    // A line may hold a whole block, its line ends escaped as in a JSON value, and then begin another, whose body follows on
+    // the next lines: the line opens that one, as the shell's `key_block_begin` reads it.
+    const whole = `${begin}\\nMIIEvQ\\n-----END RSA PRIVATE KEY-----`;
+    const at = whole.length + 1;
+    expect(keyBlockBegin(`${whole} ${begin}\n`)).toEqual({ from: at, to: at + begin.length });
+    expect(keyBlockBegin(`-----END RSA PRIVATE KEY----- ${begin}`)).toEqual({ from: 30, to: 30 + begin.length });
+    expect(keyBlockBegin(`${whole} ${whole}`)).toBeNull();
+    expect(keyBlockBegin(`${begin} ${begin} -----END RSA PRIVATE KEY-----`)).toBeNull();
+  });
+
+  it("finds the first END marker in a text", () => {
+    const text = "MIIEvQ\n-----END PRIVATE KEY-----\nafter\n-----END PRIVATE KEY-----";
+    expect(keyBlockEnd(text)).toEqual({ from: 7, to: 7 + "-----END PRIVATE KEY-----".length });
+    expect(keyBlockEnd("MIIEvQ\n-----END PUBLIC KEY-----")).toBeNull();
+  });
+});
+
+// crpm9a: the twin of the shell's `mask_spans` and its tests (mask.rs `mask_spans_are_mask_secrets_exactly`,
+// `a_span_never_covers_the_framing_between_two_masks`).
+describe("maskSpans (what maskSecrets replaces, as ranges of the text handed in)", () => {
+  /** `t` with each of `spans` replaced by the mask: what `maskSpans` says `maskSecrets` does. */
+  const spliced = (t: string, spans: readonly MaskSpan[]): string => {
+    let out = "";
+    let last = 0;
+    for (const { from, to } of spans) {
+      out += t.slice(last, from) + MASK;
+      last = to;
+    }
+    return out + t.slice(last);
+  };
+
+  it("is maskSecrets exactly, in order and never overlapping, on every text of the shared table and on generated ones", () => {
+    const all = [...table.cases, ...table.command, ...table.reveal].map((row) => texts(row)[0]);
+    const bodies = ["AbCdEfGh0123456789AbCdEfGh0123456789AbCd", "0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b", "xY9_zW8-vU7tS6rQ5pO4nM3lK2jI1hG0fE9dC8bA"];
+    // the characters JavaScript and Rust read differently around a key: a line end of either kind, a character outside the BMP,
+    // Thai, a line separator, and one glued to the key
+    const around = ["", "\n", "\r\n", "x=", "ไทย ", "emoji \u{1F600} ", "a\u{2028}b ", "word-"];
+    for (const body of bodies) {
+      const keys = [
+        `ghp_${body.slice(0, 36)}`,
+        `ghp_${body.slice(0, 12)}\n${body.slice(12, 36)}`,
+        `eyJ${body}.eyJ${body}.${body}`,
+        `token=${body}`,
+        `"password": "${body}"`,
+        `-----BEGIN RSA PRIVATE KEY-----\r\n${body}\r\n-----END RSA PRIVATE KEY-----`,
+        `AKIA${X(16)} sk-ant-${body}`,
+        `Authorization: Bearer ${body}`,
+        `machine example.com login alice\npassword ${body}`,
+        `curl --password alpha -u user:${body}`,
+      ];
+      for (const key of keys) for (const before of around) for (const after of around) all.push(`${before}${key}${after}`, `${before}${key} ${key}\n${after}`);
+    }
+    for (const t of all) {
+      const spans = maskSpans(t);
+      expect(spans.every((s, i) => s.from <= s.to && (i === 0 || spans[i - 1]!.to <= s.from)), JSON.stringify(t)).toBe(true);
+      expect(spliced(t, spans), JSON.stringify(t)).toBe(maskSecrets(t));
+    }
+  });
+
+  it("keeps the framing between two masks out of both spans", () => {
+    const t = "curl --password alpha -u user:beta";
+    expect(spliced(t, maskSpans(t))).toBe(maskSecrets(t));
+    expect(maskSpans(t).map(({ from, to }) => t.slice(from, to))).toEqual(["alpha", "beta"]);
+  });
+
+  it("finds nothing in a text with no key, and a masked value's place in one with keys", () => {
+    expect(maskSpans("plain words of an answer\n")).toEqual([]);
+    const t = "machine example.com login alice\npassword hunter2secret\n";
+    expect(maskSpans(t).map(({ from, to }) => t.slice(from, to))).toEqual(["hunter2secret"]);
   });
 });

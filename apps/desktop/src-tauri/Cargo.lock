@@ -2189,6 +2189,7 @@ dependencies = [
  "plist",
  "portable-pty",
  "regex",
+ "regex-syntax",
  "ring",
  "rustls",
  "rustls-platform-verifier",
