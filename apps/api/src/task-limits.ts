@@ -80,3 +80,5 @@ export const ABOUT_KEY = /^[a-z][A-Za-z0-9]{0,31}$/;
 export const ABOUT_ID = /^[A-Za-z0-9._:-]{1,128}$/;
 export const MAX_ABOUT = 8;
 
+/// A standing allowance's id as routine-store.ts mints it (`alw-` and a UUID).
+export const ALLOWANCE_ID = /^alw-[0-9a-f-]{36}$/;

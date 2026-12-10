@@ -16,6 +16,7 @@ import {
 import { BOOKS_KIND, SHEETS_APPEND } from "./books-detail";
 import { isValidLinePushProposal, LINE_PUSH_OPERATION, lineReplyText } from "./connectors/line";
 import { actionHashable, payloadHash } from "./task-hash";
+import { ALLOWANCE_ID } from "./task-limits";
 import type { ActionProposalJSON, HashedActionFields, ProposalFields, ReplyClaim } from "./task-types";
 
 /// External operations the pilot may perform after exact approval. Anything
@@ -37,9 +38,6 @@ export function replyClaimOf(value: unknown): ReplyClaim | null {
   }
   return { routineId: claim.routineId, topic: "order_status", orderId: claim.orderId, orderFound: true };
 }
-
-/// A standing allowance's id as routine-store.ts mints it (`alw-` and a UUID).
-export const ALLOWANCE_ID = /^alw-[0-9a-f-]{36}$/;
 
 /// A standing allowance as the routine's own record holds it (routine-store.ts, `GET /routines/allowance`), or null when
 /// it is not one. Checked for shape only: what it covers is approval-core's to decide (`allowanceCovers`).

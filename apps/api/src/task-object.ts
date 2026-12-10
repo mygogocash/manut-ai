@@ -34,6 +34,7 @@ import { tenantCall, type TenantDataEnv } from "./tenant-data";
 import { tallyOutcome } from "@manut/member-grants";
 import { actionHashable, payloadHash, requestHash } from "./task-hash";
 import {
+  ALLOWANCE_ID,
   DEFAULT_MAX_ACTIVE_SECONDS,
   DEFAULT_MAX_STEPS,
   DEFAULT_OUTPOST_ROW_OPEN_MS,
@@ -63,7 +64,6 @@ import {
   REASON_CODE,
 } from "./task-limits";
 import {
-  ALLOWANCE_ID,
   isReply,
   isRole,
   JOB_REQUEST_OPTIONS,
