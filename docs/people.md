@@ -153,6 +153,15 @@ limit cannot seat a fourth helper either: opening it answers 409 `{ answer: "hel
 the join page says the shop already has 3 helpers. A shop that had more before keeps them. Nothing is charged, and no
 price but "free" is shown.
 
+**Not yourself** (item 359; the redesign's team flow: "You can't invite yourself; the field says so"). The rules refuse an
+invite for the owner's own identity, `is_owner`, before `already_helper` and `helper_limit`, when the caller says who the
+owner is (the optional `owner` of `invite` in `@manut/people-rules`). With none they refuse nothing on this ground, and the
+API says none: the shop's record holds the owner's account only as `ownerAccount.subject`, an opaque sign-in subject and not
+an address, so `POST /v1/people/invites` still takes the owner's own address and never answers `is_owner`. Giving it one
+means keeping the owner's verified address on the shop's record, which item 359 did not do (`docs/decisions/359-team-pages.md`
+says why).
+Practice says who the owner is (Fon, `fon@example.com`), so there the rules refuse it and the desktop's invite card says so.
+
 Accepting needs a signed-in session whose verified identity matches. The answers are `@manut/people-rules`':
 
 - `joined`: the helper's id, the shop, and the device's first helper session;
@@ -282,6 +291,21 @@ Item 237k (the owner, 4 Dec 2026, on row 237i: "ok"; `docs/decisions/237k-helper
   session exactly as the device's own sign-out does (`rules.endSession`): its token is unknown from then on, the helper's
   other devices stay signed in, and they can sign in on it again. It is logged as `helper.device_signed_out`. Removing a
   helper altogether is still People's Remove.
+- **Pause everyone on the Security page** (item 359, `docs/decisions/359-team-pages.md`). The page ends with a section under
+  "My team" that has a Pause everyone button and the hint's words, as the redesign's "Pause everyone" lists Settings ›
+  Security among its ways in. Pressing it pauses nothing: it asks My team for its own question (`openPauseAsk` in the
+  store) and Settings closes. Where My team offers Pause (see below), it opens with "Pause everyone now?" open and Keep
+  working holding the keyboard. The desktop pauses the whole team from one place, that question's Pause (`s.teamPause`
+  has no other caller), so there is one way to pause in the desktop whoever asks; the operator's console (`pauseTeam` in
+  `apps/web`) has its own. My team reads the ask once, when it knows what it offers: it waits for its own read of
+  the team and for a switch of workspaces to end, and an ask for another workspace is left alone, for the switch or for
+  leaving the page to clear. After that the ask is gone whether or not the question opened, so a pause that is not offered (already paused, only
+  Manut on the team, offline, or a shop the person only helps at) opens no question then or later. The row is drawn from the
+  team as the app last read it for the workspace shown, so a workspace nobody has read yet still offers the button and My
+  team reads it. While the team is paused the row says so in the banner's words and offers nothing (Resume stays the
+  banner's and My team's), where only Manut is on the team there is no row, and the button is held while offline and while
+  a switch of workspaces is on its way. It is a button and not a switch because pressing it flips nothing here. The flow's
+  other switch there, "Ask on this device for payments", is not drawn: the app has no such setting.
 - **Practice** has all of it: Mint may set her hours and has 18:00 to 22:00, she is signed in on an iPhone and the app, and
   at Ran Pa Noi the person may write their own.
 
@@ -315,7 +339,11 @@ changes, for the shop the switcher shows, with that shop's own owner session (`d
   yourself. Manut AI does not send it."). Where it matters the page says that an invite for a LINE ID cannot be opened yet,
   because nothing signs in as a LINE account until LINE Login exists: in the form as soon as a LINE ID is typed, and in the invite's
   row. For an email it says the invite opens only for someone who signs in with an Apple ID that uses that address. The link is
-  held by the page while it is open and nowhere else.
+  held by the page while it is open and nowhere else. When the runtime says what the owner's own account is
+  (`ShopPeople.owner.identity`, which Practice sets and the connected API does not), typing it in full, in any letters for an
+  email and exactly for a LINE ID, makes the field say "That is your own account. You can't invite yourself. Write your helper's
+  LINE ID or email address." at once, and holds Make invite link with that reason. Where the runtime does not say, the field
+  says nothing of it.
 - **Remove.** Asks first in the helper's row ("Remove Mint?", with Remove Mint and Keep Mint, the safe answer holding the focus),
   then says that Mint "was removed and signed out on every device", with the invites for them and the cover that the API says it
   also ended. **There is no Undo**: removing a helper ends every session of theirs in one write and the API has no way to bring

@@ -212,6 +212,11 @@ export type Action =
   /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds silently. */
   | { type: "ui.addMemberDraft"; template: string | null; shop: string | null }
   | { type: "ui.addMemberDraft.clear" }
+  /** Shows My team with Pause everyone's own question open, asked for from Settings › Security (item 359); it pauses nothing. */
+  | { type: "ui.pauseAsk"; shop: string | null }
+  | { type: "ui.pauseAsk.clear" }
+  | { type: "ui.memberOpen"; shop: string | null; bot: string }
+  | { type: "ui.memberOpen.clear" }
   | { type: "ui.session"; id: string | null }
   /** After a restart: the panel, Plans view and open session as they were (resume.ts). */
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
@@ -1076,8 +1081,8 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
-      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null, customizeNight: null };
+      // A job of the last shop is not one of this shop's, so its canvas, any Add-member draft and any Pause everyone ask close.
+      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, pauseAsk: null, memberOpen: null, customizeTab: null, customizeNight: null };
       return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "elsewhere":
@@ -1255,6 +1260,16 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
       };
     case "ui.addMemberDraft.clear":
       return state.ui.addMemberDraft === null ? state : { ...state, ui: { ...state.ui, addMemberDraft: null } };
+    case "ui.pauseAsk":
+      // Like a menu page, My team keeps no way back: it is a place of its own, and the window that asked for it is gone.
+      return { ...state, ui: { ...state.ui, view: "team", back: "chat", pauseAsk: { shop: a.shop, seq: (state.ui.pauseAsk?.seq ?? 0) + 1 } } };
+    case "ui.pauseAsk.clear":
+      return state.ui.pauseAsk === null ? state : { ...state, ui: { ...state.ui, pauseAsk: null } };
+    case "ui.memberOpen":
+      // My team is a place of its own, as a menu page is (`ui.page`): the page the ask was made from is left.
+      return { ...state, ui: { ...state.ui, view: "team", back: "chat", memberOpen: { shop: a.shop, bot: a.bot, seq: (state.ui.memberOpen?.seq ?? 0) + 1 } } };
+    case "ui.memberOpen.clear":
+      return state.ui.memberOpen === null ? state : { ...state, ui: { ...state.ui, memberOpen: null } };
     default:
       return undefined;
   }

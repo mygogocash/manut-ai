@@ -108,7 +108,7 @@ export function emptyPeople(shop: string, ownerId: string): PeopleState {
 
 // ---------------------------------------------------------------- invites
 
-export type InviteRefusal = "bad_identity" | "bad_id" | "already_helper" | "already_invited" | "helper_limit";
+export type InviteRefusal = "bad_identity" | "bad_id" | "is_owner" | "already_helper" | "already_invited" | "helper_limit";
 
 export type InviteResult =
   | { readonly ok: true; readonly state: PeopleState; readonly invite: Invite }
@@ -117,9 +117,17 @@ export type InviteResult =
 /// The owner invites one person. An invite is for one identity, works once, and lasts 7 days. Past `MAX_HELPERS` places
 /// (helpers and invites that wait) it is refused `helper_limit`, after the refusals that say something about this person,
 /// so an owner inviting someone who is already a helper hears that first.
-export function invite(state: PeopleState, id: string, identity: Identity, now: number): InviteResult {
+///
+/// The owner cannot invite themselves (item 359: "You can't invite yourself; the field says so"): an invite for the
+/// owner's own identity is refused `is_owner`, before what is true of a helper and before the limit, because it is the
+/// most that can be said of this person. The state holds the owner only as `ownerId`, an id and not an identity, so the
+/// caller says who the owner is, when it knows, in `owner`. With none, or one that is not a readable identity, the rules
+/// have nothing to compare and refuse nothing on this ground: a caller that cannot name the owner's account gets the
+/// answers it always got. A malformed identity is `bad_identity` whoever the owner is.
+export function invite(state: PeopleState, id: string, identity: Identity, now: number, owner?: Identity | null): InviteResult {
   if (typeof id !== "string" || id.length === 0 || state.invites.some((i) => i.id === id)) return { ok: false, refused: "bad_id" };
   if (!validIdentity(identity)) return { ok: false, refused: "bad_identity" };
+  if (owner && validIdentity(owner) && sameIdentity(owner, identity)) return { ok: false, refused: "is_owner" };
   if (state.helpers.some((h) => sameIdentity(h.identity, identity))) return { ok: false, refused: "already_helper" };
   const open = state.invites.some((i) => i.status === "pending" && now < i.expiresAt && sameIdentity(i.identity, identity));
   if (open) return { ok: false, refused: "already_invited" };

@@ -2,13 +2,16 @@
 // jobs, which drops an answer that lands after another workspace is shown.
 import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import type { JobRow } from "../runtime/mission";
 import { withoutTags } from "../withoutTags";
 import { LOADING, type Load } from "./load";
+import { whenText } from "./job";
 import { MemberPageView, type MemberPageProps } from "./MemberPage";
 import { lastJobs, MEMBER_JOBS_SHOWN, readMemberJobs } from "./memberJobs";
 import { powerRows } from "./addMemberRules";
+import type { MemberStatus } from "./team";
+import type { TeamLine } from "./teamLine";
 
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
 const job = (id: string, bot: string, at: number): JobRow => ({ id, title: `Job ${id}`, bot, stage: "checked", at });
@@ -90,6 +93,115 @@ describe("the member's page", () => {
     const html = draw(props(LOADING, { powers: powerRows("someone-new") }));
     expect(has(html, "member-powers-none")).toBe(true);
     expect(html.toLowerCase()).not.toContain("shop");
+  });
+});
+
+// Item 359 (flows/team.md, "Open a member": "what it is doing now"; "A member with a failed job shows Needs a look in red words, with the
+// reason on its page"). The line is the tile's own, decided once (teamLine.ts), so the page and the tile never disagree; the reason a
+// failed job's steps give (memberWhy.ts) is drawn under it only for a member that needs a look.
+describe("what the member is doing now, and why it needs a look (item 359)", () => {
+  const as = (status: MemberStatus) => ({ name: "nam", displayName: "Nam", role: "Customer replies", status });
+  /** The words of the element whose opening tag holds `mark`, from the end of that tag to the next `close`, or null when there is none. */
+  const inner = (html: string, mark: string, close: string) => {
+    const at = html.indexOf(mark);
+    if (at < 0) return null;
+    const from = html.indexOf(">", at) + 1;
+    return words(html.slice(from, html.indexOf(close, from)));
+  };
+  /** The words inside the page's polite region for the line, and the quiet time beside it, which is outside that region. */
+  const said = (html: string) => inner(html, 'class="mem-said"', "</div>");
+  const meta = (html: string) => inner(html, 'data-testid="member-line-meta"', "</span>");
+  const stuck = (reason: string): TeamLine => ({ kind: "stuck", reason });
+  const draws = (status: MemberStatus, line: TeamLine | null, why?: Load<string | null> | null) => draw(props(LOADING, { member: as(status), line, ...(why !== undefined ? { why } : {}) }));
+
+  it("says what the member is doing, and how long the turn has run beside it, outside the polite region", () => {
+    const html = draws("working", { kind: "doing", text: "Replying to Khun Fon", since: NOW - 3 * 60_000 });
+    expect(said(html)).toBe("Replying to Khun Fon");
+    expect(meta(html)).toBe(t("unit.m", { n: 3 }));
+    // the elapsed time moves with the clock: said in the region it would be read out at every step
+    expect(html.indexOf('data-testid="member-line-meta"')).toBeGreaterThan(html.indexOf("</div>", html.indexOf('class="mem-said"')));
+  });
+
+  it("keeps one polite region for the line, there before there is anything in it, so a change is said once", () => {
+    for (const line of [null, { kind: "idle", last: null } as TeamLine, { kind: "doing", text: "Writing", since: null } as TeamLine]) {
+      const html = draws("idle", line);
+      expect(html.match(/class="mem-said"/g)).toHaveLength(1);
+      expect(html).toMatch(/<div role="status" aria-live="polite" class="mem-said">/);
+    }
+  });
+
+  it("says nothing of its work for a member that has no line: the status already says all there is", () => {
+    for (const status of ["offline", "checking"] as const) {
+      const html = draws(status, null);
+      expect(said(html)).toBe("");
+      expect(has(html, "member-line-meta")).toBe(false);
+    }
+    // an idle member that has finished no job has nothing more to say than Free
+    expect(said(draws("idle", { kind: "idle", last: null }))).toBe("");
+  });
+
+  it("says that a member at work with nothing to say of it is Working, and only how long it has run", () => {
+    const html = draws("working", { kind: "doing", text: "", since: NOW - 90_000 });
+    expect(said(html)).toBe("");
+    expect(meta(html)).toBe(t("unit.m", { n: 1 }));
+  });
+
+  it("says what waits for the person, and how many more behind it", () => {
+    const html = draws("needs", { kind: "asks", text: "Send the order list?", more: 2 });
+    expect(said(html)).toBe("Send the order list?");
+    expect(meta(html)).toBe(t("needs.more", { n: 2 }));
+  });
+
+  it("says that the member is paused, and by whom, when the runtime says", () => {
+    expect(said(draws("paused", { kind: "paused", since: null }))).toBe("Paused. Starts nothing new.");
+    expect(said(draws("paused", { kind: "paused", since: null, alone: true }))).toBe("Paused by you. Starts nothing new.");
+  });
+
+  it("says when the member's last job was, for one with nothing to do", () => {
+    const last = NOW / 1000 - 3600;
+    expect(said(draws("idle", { kind: "idle", last }))).toBe(`Nothing to do right now. Last job: ${whenText(last, NOW)}.`);
+  });
+
+  it("marks a member that needs a look, so its words can be red, and says why it stopped as the tile does", () => {
+    const html = draws("stuck", stuck("The LINE sign-in ran out"));
+    expect(html).toContain('data-kind="stuck"');
+    expect(said(html)).toBe("The LINE sign-in ran out");
+    // a turn that gave no reason says the tile's own words
+    expect(said(draws("stuck", stuck("")))).toBe("The last job stopped part way.");
+  });
+
+  it("adds the reason a failed job's steps give, in the same region, for a member that needs a look", () => {
+    const html = draws("stuck", stuck(""), { kind: "ready", value: "Not sent: the customer's number is missing" });
+    expect(has(html, "member-why")).toBe(true);
+    expect(said(html)).toBe("The last job stopped part way. Why: Not sent: the customer's number is missing");
+  });
+
+  it("does not say the same words twice", () => {
+    const html = draws("stuck", stuck("The LINE sign-in ran out"), { kind: "ready", value: "The LINE sign-in ran out" });
+    expect(has(html, "member-why")).toBe(false);
+    expect(said(html)).toBe("The LINE sign-in ran out");
+  });
+
+  it("says no reason it has not read: while reading, when the read failed, when no step failed, and for a member that does not need a look", () => {
+    const notRead: (Load<string | null> | null | undefined)[] = [LOADING, { kind: "unavailable", code: "internal", message: "x" }, { kind: "ready", value: null }, null, undefined];
+    for (const why of notRead) {
+      const html = draws("stuck", stuck("The LINE sign-in ran out"), why);
+      expect(has(html, "member-why")).toBe(false);
+      // what is already known stays said: a refused read of one more detail takes nothing back
+      expect(said(html)).toBe("The LINE sign-in ran out");
+    }
+    // a reason read for a member that has since gone back to work is not drawn under its new line
+    const working = draws("working", { kind: "doing", text: "Writing", since: null }, { kind: "ready", value: "Not sent" });
+    expect(has(working, "member-why")).toBe(false);
+  });
+
+  it("is said in the other languages, with the reason inside the sentence's own words", () => {
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const html = draws("stuck", stuck(""), { kind: "ready", value: "REASON" });
+      expect(said(html), lang).toContain(t("member.why", { reason: "REASON" }));
+      expect(t("member.why", { reason: "REASON" }), lang).toContain("REASON");
+    }
   });
 });
 

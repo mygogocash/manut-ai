@@ -212,6 +212,37 @@ test("the invite is a dialog: its focus, what makes it ready, the link to send, 
   await expect(open).not.toHaveAttribute("aria-disabled", "true");
 });
 
+test("the invite's field says you can't invite yourself, at once and in its own line, and Enter makes nothing (item 359)", async ({ page }) => {
+  await openTeam(page);
+  await page.getByTestId("team-people-invite-open").click();
+  const contact = page.getByTestId("team-people-contact");
+  const make = page.getByTestId("team-people-make");
+  await page.getByTestId("team-people-name").fill("Me");
+  // The sample owner's own address, in other letters, as one typing their usual address would write it. The field has not been left.
+  await contact.fill("FON@Example.com");
+  await expect(contact).toBeFocused();
+  // The sentence replaces the help under the field, so it is the field's description and is said once, as a polite line.
+  await expect(contact).toHaveAttribute("aria-invalid", "true");
+  await expect(contact).toHaveAccessibleDescription("That is your own account. You can't invite yourself. Write your helper's LINE ID or email address.");
+  await expect(make).toHaveAttribute("aria-disabled", "true");
+  await shot(page, "invite-yourself");
+  // Enter in the field submits the form: nothing is made and no approval opens, so nobody is asked to approve inviting themselves.
+  await contact.press("Enter");
+  await expect(page.getByTestId("team-people-invite-approval")).toHaveCount(0);
+  await expect(page.getByTestId("team-people-invite-form")).toBeVisible();
+  await expect(page.locator('[data-testid="team-people-invite"]')).toHaveCount(1);
+  // Another address takes the sentence away, and the invite can be made.
+  await contact.fill("tum@example.com");
+  await expect(contact).not.toHaveAttribute("aria-invalid", "true");
+  await expect(make).not.toHaveAttribute("aria-disabled", "true");
+  await contact.fill("FON@Example.com");
+  await expect(make).toHaveAttribute("aria-disabled", "true");
+  // Escape still closes the card and gives the focus back to the button that opened it.
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("team-people-invite-form")).toHaveCount(0);
+  await expect(page.getByTestId("team-people-invite-open")).toBeFocused();
+});
+
 test("Practice has a fixed team: Add says so and opens nothing, and nothing suggests roles", async ({ page }) => {
   await openTeam(page);
   await expect(page.getByTestId("team-add-open")).toHaveAttribute("aria-disabled", "true");

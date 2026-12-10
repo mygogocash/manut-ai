@@ -1,4 +1,6 @@
 .script-anchor { position: relative; flex: none; }
+/* the anchor of Scripts… in the tab row (item 358): the button and the sheet that opens above it, one flex item of the row */
+.script-anchor-tab { display: flex; align-items: center; }
 .script-bar { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line); }
 .script-buttons { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; }
 .script-run { display: inline-flex; align-items: center; gap: 7px; flex-shrink: 0; }

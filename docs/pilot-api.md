@@ -2688,7 +2688,10 @@ the owner's to grant (the lead's ruling on #425).
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
   same identity, 409 `already_helper` for a current helper, then 409 `helper_limit` once the shop's helpers and its
-  invites that still wait take all three places (item 237i; `MAX_HELPERS` in `@manut/people-rules`). The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
+  invites that still wait take all three places (item 237i; `MAX_HELPERS` in `@manut/people-rules`). The rules also refuse an
+  invite for the owner's own identity (`is_owner`, item 359), but only when told who the owner is, and this API tells them
+  none (it holds the owner's account as an opaque subject, not an address), so it never answers `is_owner` today
+  (`docs/people.md`, "Invites"). The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
   for the operator to copy: **the API never sends it** (LINE and email sending are parked). 503 `not_configured` with
   `setting` when `WEB_ORIGIN` or `APPROVAL_LINK_SECRET` is missing.
 - **The invite token** is an HMAC-SHA256 under `APPROVAL_LINK_SECRET` in its own domain, `manut-ai/pilot-invite/v1.`,

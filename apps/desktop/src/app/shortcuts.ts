@@ -272,9 +272,14 @@ export function onShortcutKey(e: KeyboardEvent): void {
     return;
   }
   if (hit.kind === "quick-open") {
-    if (e.defaultPrevented || e.repeat || !getPlaces().laneFiles) return;
+    if (e.defaultPrevented || e.repeat) return;
+    // Quick open lists the open lane's files. Where no lane offers them (none is open, or it is the owner's view, which draws no files:
+    // item 251b) there is nothing to list, and this key did nothing at all, which reads as a broken key. So there it opens the palette as
+    // ⌘K does (item 358). Only Quick open's own key gets here: a key the person saved for another action is that action's,
+    // since `shortcutFor` returns it first, and a person who moved Quick open to another key has that key do this, not ⌘P.
     e.preventDefault();
-    openQuickOpen();
+    if (getPlaces().laneFiles) openQuickOpen();
+    else togglePalette();
     return;
   }
   if (hit.kind === "find") {

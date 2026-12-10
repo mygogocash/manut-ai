@@ -2,7 +2,9 @@
 // signed in and when it was last seen, and "Sign out this device". Signing out asks once more in the device's row, with the safe
 // answer holding the focus, and then ends that one session through the API's own session ending (the same one a device's own
 // sign-out uses), so the helper's other devices stay signed in and they can sign in on it again. Nothing here removes a helper:
-// that is People's, which says it signs them out everywhere.
+// that is People's, which says it signs them out everywhere. Last on the page is Pause everyone (item 359): a button that asks My team
+// for its own question and pauses nothing itself (`PauseSwitchView`). The flow's other big switch there, "Ask on this device for
+// payments", is not drawn: no such setting exists in the app yet.
 //
 // Only the owner reads or changes this. The page is listed only while the switcher shows a shop the person owns, and the API answers a
 // helper's session 403 `owner_only` whatever is asked. Like People, the page has its own client of the runtime, and the helpers' names
@@ -10,12 +12,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
+import type { TeamState } from "../runtime/mission";
 import { createRuntime, type RuntimeAdapter } from "../runtime";
 import type { HelperDevice, ShopSecurity } from "../runtime/people";
 import { useStore } from "../state/store";
 import { formKeys } from "./formKeys";
 import { Loading } from "./Loading";
 import { LOADING, load, unavailable, type Load } from "./load";
+import { pauseWords, sinceText } from "./pause";
+import { useSharedPause } from "./pauseShared";
 import { deviceLines, deviceName, MOVED_ON, nameOrHelper, refusalText } from "./people";
 import { OwnDevicesView, useOwnDevices } from "./OwnDevices";
 import { peopleOffered } from "./PeoplePane";
@@ -87,8 +92,55 @@ function DeviceRow({ helper, name, d, p }: { helper: string; name: string; d: He
   );
 }
 
+/** Pause everyone on this page (item 359; the flow's "Security: ... the two big switches: Pause everyone"). The page has no way to pause: its
+ *  button asks My team for its own question (`openPauseAsk`), which is the one place the team is paused and where Pause is pressed, so there
+ *  is one way to pause whoever asks. It is drawn as a button and not as a switch because pressing it flips nothing here: the team is paused
+ *  only once the question is answered on My team, and the banner over every page says so. While the team is paused the row says so in the
+ *  banner's own words and offers nothing (Resume is the banner's). Where the team is Manut alone there is nobody to pause, and My team offers
+ *  no button either (teamParts.tsx `teamActs`), so there is no row. `team` is what the app last read for this workspace (null: not read
+ *  yet), which the button does not need: My team reads it and says what it cannot do. */
+export function PauseSwitchView({ team, online, held = false, nowMs, onAsk }: { team: TeamState | null; online: boolean; held?: boolean; nowMs: number; onAsk: () => void }) {
+  if (team && team.members.length === 0) return null;
+  const words = pauseWords(team);
+  const paused = !!team?.paused;
+  return (
+    <section className="part" aria-label={t("menu.myTeam")} data-testid="security-pause">
+      {/* A band of its own, as each helper's devices have: the row is the whole team's, not one more device of the last helper's */}
+      <div className="band">
+        <h2 className="bh">{t("menu.myTeam")}</h2>
+      </div>
+      <div className="rowl">
+        <span className="grow">
+          <span className="nm">{t("pause.button")}</span>
+          <span className="mut sub" data-testid="security-pause-words">
+            {paused ? t(words.banner, { since: sinceText(team?.since ?? nowMs / 1000, nowMs) }) : t(words.hint)}
+          </span>
+          {!paused && !online && (
+            <span className="mut sub" data-testid="security-pause-offline">
+              {t("team.why.offline")}
+            </span>
+          )}
+        </span>
+        {!paused && (
+          <button type="button" className="btn" disabled={!online || held} onClick={onAsk} data-testid="security-pause-open">
+            {t("pause.button")}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** The row for the workspace shown: its team as the app last read it (the banner and My team keep it), and the one press. A workspace switch
+ *  on its way holds the button, as it holds the page's reads, so the ask is never made for a workspace that is about to be left. */
+export function PauseSwitch({ settled }: { settled: boolean }) {
+  const s = useStore();
+  const team = useSharedPause(s.shops.current);
+  return <PauseSwitchView team={team} online={s.conn === "open"} held={!settled} nowMs={Date.now()} onAsk={() => s.openPauseAsk()} />;
+}
+
 /** The page: its name and what it does, then each helper with their devices, or why the devices could not be read. */
-export function SecurityView({ p, own }: { p: SecurityProps; own?: ReactNode }) {
+export function SecurityView({ p, own, pause }: { p: SecurityProps; own?: ReactNode; pause?: ReactNode }) {
   const { state, ui } = p;
   return (
     <div className="st-page st-wide people" data-testid="security" aria-busy={state.kind === "loading" || undefined}>
@@ -141,6 +193,8 @@ export function SecurityView({ p, own }: { p: SecurityProps; own?: ReactNode }) 
             </section>
           );
         })}
+      {/* The flow's order: the devices, then the people's, then the big switches (item 359) */}
+      {pause}
     </div>
   );
 }
@@ -348,5 +402,5 @@ export function useSecurity(shop: string | null, settled = true): SecurityProps 
 export function SecurityPage() {
   const s = useStore();
   const settled = s.shops.switching === null;
-  return <SecurityView p={useSecurity(s.shops.current, settled)} own={<OwnDevicesView p={useOwnDevices(s.shops.current, settled)} />} />;
+  return <SecurityView p={useSecurity(s.shops.current, settled)} own={<OwnDevicesView p={useOwnDevices(s.shops.current, settled)} />} pause={<PauseSwitch settled={settled} />} />;
 }

@@ -30,8 +30,9 @@ const FINISHED: ReadonlySet<JobStage> = new Set<JobStage>(["sent", "checked", "f
 /** The longest reason a line keeps. The row cuts what its width cannot show; this only keeps a long error short. */
 const REASON_MAX = 140;
 
-/** The first line of an error, trimmed and cut with an ellipsis when it is long. */
-function reasonOf(error: string | undefined): string {
+/** The first line of an error, trimmed and cut with an ellipsis when it is long. A member's page cuts a failed step's words the same way
+ *  (memberWhy.ts), so its reason and its tile's are one length. */
+export function reasonOf(error: string | undefined): string {
   const first =
     (error ?? "")
       .split("\n")

@@ -75,7 +75,8 @@ export interface PaletteCtx {
   workflows: { file: string; name: string }[];
   /** Settings › Workflows' Run now for workflow `file`, on its page */
   runWorkflow(file: string): void;
-  /** A member's main chat, as My team's list and the sidebar's Manut open it (item 323): Search finds the members by name. */
+  /** A member's own page on My team (item 359), or their main chat where the person only helps (item 323): Search finds the members by
+   *  name. */
   openMember?(bot: string): void;
   /** More's Activity and Automations (item 323), which were reached from History and Customize: Go to lists them with the pages. */
   openActivity?(): void;
@@ -326,12 +327,20 @@ export function doRows(c: PaletteCtx): Row[] {
   return ACTIONS.flatMap((a) => a.offer(c));
 }
 
-/** The team's members, each opening their main chat (item 323): found by name when something is typed. */
+/** The team's members, each opening their page on My team (item 359; their main chat, where the person only helps at the shop, item 323):
+ *  found by name when something is typed. */
 export function memberRows(c: PaletteCtx): Row[] {
   if (!c.openMember) return [];
   // found by the name shown and the one the runtime knows them by; "Team member" is said beside them, not searched, or typing
   // "team" would list the whole team
   return c.bots.map((b) => ({ id: `member:${b.name}`, label: b.displayName, hint: t("pal.member"), keywords: [b.name], icon: "user", run: () => c.openMember!(b.name) }));
+}
+
+/** Where a member found by name goes (item 359): their page on My team, which the flow's "⌘K, then type a member's name" names. A person who
+ *  only helps at the shop has no member's page to open (My team there says it is the owner's), so they get the member's main chat, as every
+ *  person got before. */
+export function memberRoute(helper: boolean, open: { page: (bot: string) => void; chat: (bot: string) => void }): (bot: string) => void {
+  return helper ? open.chat : open.page;
 }
 
 /** More's Activity and Automations as Search offers them: to the people More's menu lists them for, by the same rule

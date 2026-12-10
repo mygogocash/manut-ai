@@ -33,7 +33,7 @@ import "./teamTiles.css";
 import { t } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
-import type { TeamState } from "../runtime/mission";
+import type { PausedJob, TeamState } from "../runtime/mission";
 import { leftOpen, RemovalIntent, RemovalSlot } from "../runtime/removalIntent";
 import { useNow } from "../elsewhere/useNow";
 import { can, createRuntime, runtimeKind } from "../runtime";
@@ -50,7 +50,7 @@ import { useFocusBack } from "./focusBack";
 import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
-import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, routinesLine, type PauseUi } from "./pause";
+import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, REMOVE_JOBS_SHOWN, routinesLine, type PauseUi } from "./pause";
 import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
@@ -231,8 +231,12 @@ function PauseQuestion({ p, state, offline }: { p: TeamPauseProps; state: TeamSt
         </p>
       )}
       <div className="chips">
+        {/* Pausing… while the request is on its way, as Remove says Removing…: a held button that keeps its name reads as one that did
+            nothing (flows/team.md, "Pause everyone", Loading; item 359). The question is drawn only while the team is not paused, so a
+            request on its way is the pause, bar a Resume still out when another device resumed the team, which closes the question as
+            it answers. */}
         <button type="button" className="btn danger solid" disabled={p.ui.busy || offline} onClick={p.onPause} data-testid="pause-confirm">
-          {t("pause.button")}
+          {p.ui.busy ? t("pause.pausing") : t("pause.button")}
         </button>
         {/* The safe answer has the focus, so a stray Enter keeps the team working. */}
         <button type="button" className="btn" autoFocus onClick={p.onKeep} data-testid="pause-keep">
@@ -269,14 +273,35 @@ export interface TeamAddProps {
 }
 
 /** The question before a member leaves the team, as the People page asks before a helper does: it names the member, says what
- *  stays, and the safe answer holds the focus. */
-function RemoveQuestion({ r }: { r: TeamRosterProps }) {
+ *  stays, and the safe answer holds the focus. `jobs` are the member's running jobs, as the team's last read has them (Pause everyone's
+ *  question is drawn from the same read). Removing a member takes them off the team and starts nothing new for them, and does not end a
+ *  job that is running (only a pause does: apps/api/src/job-flow.ts `pausedStop`), so a member in the middle of a job is not told they
+ *  "stop working": the question names the job, says it goes on, and says how to stop it first (flows/team.md, "Busy member"; item 359).
+ *  Whether the job's asks still wait for the owner is not said, since nothing here reads it. */
+function RemoveQuestion({ r, jobs }: { r: TeamRosterProps; jobs: readonly PausedJob[] }) {
   if (!r.removing) return null;
   const name = r.removing.displayName;
+  const shown = jobs.slice(0, REMOVE_JOBS_SHOWN);
+  const more = jobs.length - shown.length;
   return (
     <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
-      <p>{t("team.members.removeBody", { name })}</p>
+      {jobs.length === 0 ? (
+        <p>{t("team.members.removeBody", { name })}</p>
+      ) : (
+        <>
+          <p data-testid="team-remove-busy">{jobs.length === 1 ? t("team.members.removeBusy1", { name }) : t("team.members.removeBusy", { name, n: jobs.length })}</p>
+          {/* the list the pause question's lines use: a plain list in the dialog */}
+          <ul className="gone" data-testid="team-remove-jobs">
+            {shown.map((j) => (
+              <li key={j.id}>{j.title}</li>
+            ))}
+            {more > 0 && <li>{t("team.members.removeBusyMore", { n: more })}</li>}
+          </ul>
+          <p>{t("team.members.removeBusyBody", { name })}</p>
+          <p className="mut small">{t("team.members.removeBusyStop", { keep: t("team.members.keep", { name }), stop: t("job.stop") })}</p>
+        </>
+      )}
       {r.offline && (
         <p className="mut small" role="status" data-testid="team-remove-offline">
           {t("team.why.offline")}
@@ -441,7 +466,7 @@ export function TeamView({
             </div>
           )}
           {notice}
-          {roster && <RemoveQuestion r={roster} />}
+          {roster && <RemoveQuestion r={roster} jobs={state && roster.removing ? jobsOfMember(state.running, roster.removing.name) : []} />}
           {states}
           {state && paused && loadState !== "error" && loadState !== "loading" && <PauseSide p={pause} state={state} />}
           {people}
@@ -800,6 +825,36 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // The question lives in the grid: from a member's page the palette's Pause goes back to the grid first, so it is seen (CodeRabbit on #849)
   const pausePlace = useMemo(() => (offersPause ? { ask: () => (setViewing(null), askRef.current()) } : null), [offersPause]);
   usePlace("pause", pausePlace);
+  // Pause everyone asked for from Settings › Security (item 359) is this same question, opened through this same place: Security has no way
+  // to pause of its own and the pause is still pressed here. The ask is read once, at the first moment the page can say what it offers (a read
+  // that is on its way is waited for, and so is a switch of workspaces, which holds that read and may end showing another team), and is gone
+  // after that whether the question opened or not: a pause that is not offered now (paused already, nobody to pause, offline, a person who
+  // only helps) must not open its question later on a quiet moment. An ask for another shop is left for the switch to clear
+  // (`shop.switched`).
+  const pauseAsk = s.ui.pauseAsk;
+  const readingTeam = !helped && online && (unsure || state.kind === "loading");
+  useEffect(() => {
+    if (!pauseAsk || pauseAsk.shop !== shop || readingTeam || loadState === "loading") return;
+    s.clearPauseAsk();
+    pausePlace?.ask();
+    // `s` is the store handle; `pausePlace` follows what the page offers now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseAsk, shop, readingTeam, loadState, pausePlace]);
+  // An ask this page never got to read (it was left first) is not kept for a later visit.
+  useEffect(() => () => getStore().actions.clearPauseAsk(), []);
+  // A member found by name in the command menu opens their page here (item 359; the flow's "⌘K, then type a member's name"), read once. It
+  // needs no read of the team: the page is drawn from the members the store lists, which are the ones the menu found them among. It is taken
+  // whether or not the page could open (a person who only helps has no members here, and the menu opens their chat), so an ask that could not
+  // be met opens nothing on a later quiet moment. An ask for another shop is left for the switch to clear, as the pause ask is.
+  const memberOpen = s.ui.memberOpen;
+  useEffect(() => {
+    if (!memberOpen || memberOpen.shop !== shop) return;
+    s.clearMemberOpen();
+    if (!helped && rows.some((r) => r.name === memberOpen.bot)) setViewing(memberOpen.bot);
+    // `s` is the store handle, and `rows` and `helped` are read as this draw has them, which is the draw the ask arrived in.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [memberOpen, shop]);
+  useEffect(() => () => getStore().actions.clearMemberOpen(), []);
   // Picks a currently laid-out element so narrow-viewport focus recovery lands on the visible overflow trigger when desktop buttons are hidden.
   const visibleEl = (selector: string): HTMLElement | null => {
     const el = document.querySelector<HTMLElement>(selector);
@@ -880,6 +935,8 @@ function ShopTeam({ shop }: { shop: string | null }) {
           shop={shop}
           switching={unsure}
           row={{ name: viewedRow.name, displayName: tileName(viewedRow, twice), role: viewedRow.description, status: viewedRow.status }}
+          line={viewedRow.line ?? null}
+          nowMs={now}
           onBack={() => setViewing(null)}
           onMessage={() => void s.selectBot(viewedRow.name)}
         />

@@ -134,7 +134,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | State | Desktop | Where |
 | --- | --- | --- |
 | Open an existing project: from GitHub or a folder on this Mac; Kit reads it first and changes nothing | Part: a folder can be added and sessions start in it, and plan mode reads without changing. Since item 258, New project's panel also has Open a project from GitHub: a checked GitHub address (or `owner/repo`) cloned by the app's git, with fixed arguments and no shell string, into a new or empty folder inside home, with a running line and git's own words on failure; a private repository needs git's own sign-in. Tried only against a local bare repository, never a real GitHub account (Owner: a real GitHub account; a list of the person's own repositories waits on `gh` signed in) | `sessions/folders.ts`, `src-tauri/src/repo_clone.rs`, `code/NewProject.tsx`, `code/cloneFrom.ts` |
-| The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the list's row of each lane whose own base moved has a small mark ("main changed while Kit worked" as its tooltip and label, item 353), and the note "main changed while Kit worked. 1 file needs both changes." is drawn once, at the top of the open lane (`code/LaneMovedBox.tsx`), with the files, read in the lane's own folder. The Board's card still draws the note. Let Kit merge is also in the row's menu, the same handler. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
+| The main branch moved: "1 file needs both changes", Let Kit merge, Show me both | Has (this branch): the list's row of each lane whose own base moved has a small mark ("main changed while Kit worked" as its tooltip and label, item 353), and the note "main changed while Kit worked. 1 file needs both changes." is drawn once, at the top of the open lane (`code/LaneMovedBox.tsx`), with the files, read in the lane's own folder. The Board's card draws the note too, and there its Let Kit merge is a secondary button, since a lane card holds one primary button at most (`docs/design/redesign/flows/code.md`); the open lane's box keeps its primary one (item 358). A lane with nothing of its own to merge (no commit and no changed file) has no note in its row, in the open lane or on its card, because `movedOf` finds no file both sides changed; Practice's stand-in (`MockHost.mainMoved`) used to give every lane the canvas's three files as its own, and now gives a lane the files its agent edited (its own and its sub-agents', kept across an adopted chat's replay and into a fork's copy), plus the canvas's three where a spec staged commits or changed files for that folder (`__manutLaneAhead`, `__manutLaneChanged`); the shipped app never had the fault, since it reads git. Let Kit merge is also in the row's menu, the same handler. Show me both draws what the lane's base changed beside what Kit changed. Let Kit merge sends Kit the ask as a message, to the lane of the row it was pressed on when that lane runs as a chat in the project, else to the project's newest chat (none running: a new session with the ask in its box); Kit's steps then ask through their own cards. The developer's folder keeps a note under Kit's dial, read for the project's default base, while Kit works in it (a session with no folder of its own). See [How the main branch moving is read](#how-the-main-branch-moving-is-read) | `src-tauri/src/git_moved.rs`, `code/moved.ts`, `code/MainMoved.tsx`, `code/useMoved.ts`, `code/Lanes.tsx`, `code/askKit.ts` |
 | A check failed after the pull request: "Pull request 12: lint failed. Tests passed." | Part: Tasks reads a pull request's checks through `gh`, and the lane's top bar says them beside Merge (item 167e) as a count ("2 failing", "1 running", "Checks passed", "No checks"), not each check by name as the board does (Owner: a real GitHub account to try it) | `tasks/TasksPage.tsx`, `tasks/board.ts` (`checksWord`), `code/LaneStep.tsx` |
 | Rewind: pick a turn; the files and the chat go back together | Has (this branch): see [Rewind to before a turn](#rewind-to-before-a-turn) | `sessions/RewindPanel.tsx`, `sessions/rewind.ts`, `src-tauri/src/turn_files.rs` |
 
@@ -1853,7 +1853,9 @@ thing it starts is the lane's preview, when the person presses Start.
     lead, kept as at most 100 relative names per lane on this computer (`manut.lane.files.recent`); contents never go into
     storage. Typed queries rank with VS Code's scorer, lifted whole as Paradev ported it with both MIT notices (CREDITS.md).
     The palette draws its first 100 results; typing narrows all listed paths. Older user-assigned chords take precedence
-    over the new default. A terminal off macOS keeps Ctrl+P for its program.
+    over the new default. A terminal off macOS keeps Ctrl+P for its program. Where no lane offers its files (none is open,
+    or the owner's view, which draws none) the same key opens the command palette as ⌘K does, and a second press closes it
+    (item 358); it did nothing there before.
   - **Find in files.** A fixed-string query is given to the same Git runner, never a shell string: `git grep --no-ext-grep
     --no-textconv --no-recurse-submodules --no-color --no-heading --no-break --no-column --no-full-name --untracked --exclude-standard -I -F -z -n -H --threads=1 -e <query> --
     <checked paths>`. `-e` consumes a query beginning with `-`; `--` ends options and revisions before literal pathspecs
@@ -2332,7 +2334,8 @@ another's files or the developer's folder.
   landing. Its chat shows the earlier discussion and an empty box, leaving any unsent text in the source's box. Nothing is
   sent until the person writes a message. The project's setup commands (item 145) are asked for the copy's folder as for any
   new lane, before its agent starts, since a snapshot holds nothing git ignores (installed packages included); the row menu
-  closes at the click so that card is never under it.
+  closes at the click so that card is never under it. Its button in the header and its row in the menu are drawn with a fork
+  (`git-fork` in `src/ui/icons.tsx`, item 358), since the two sheets it drew before are the chat's Copy button's own icon.
   Claude Code continues a copy with `--resume <id> --fork-session`; Codex's chat runs `app-server`, whose `thread/fork`
   accepts the source thread and the new working folder (checked against the installed 0.169.0 schema). `chat_start` with
   `fork` set is the ordinary start path with one difference: it ignores any mode the caller names and starts in the agent's
@@ -4436,7 +4439,11 @@ is never put into a shell string, and nothing is run in it.
 
 ## Saved terminal scripts (item 160)
 
-The bottom terminal panel has a Scripts… button and a bar above its tabs. Scripts… opens a small sheet to add a
+The bottom terminal panel has a Scripts… button, and a bar above its tabs once a script is saved. With none saved there is no
+bar (item 358: it was a row of about 45px for one button) and Scripts… is a small button in the tab row, right after the
+new-terminal button; saving the first script draws the bar, with Scripts… in it, and removing the last takes the bar away and
+puts the button back in the tab row. Wherever the button is, the focus returns to it when its sheet closes by any way: Escape,
+a press outside, Cancel, Save, or the button again. A refusal of a run is still drawn above the tabs, with no bar. Scripts… opens a small sheet to add a
 script, pick a saved one to edit, or remove it. A script has a name, commands with one command per line, a folder
 picked from known projects, lanes and saved script folders, or the focused terminal's folder, and two ways to open:
 
@@ -4995,10 +5002,19 @@ was, with one new line, and a switch changes what is drawn and nothing that is a
   card under the header (`LaneTop`) are drawn in both views.
 - **The developer's lane** is as it was, and the board's last line is a paragraph of its own under the pane's chips: "An owner sees only
   Kit's note. A developer gets the Diff, the Preview and the Tests.", with a link that opens Settings › Under the hood › Code, where the
-  switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms.
+  switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms. Since item 358 it can be
+  closed, with an × at its end named "Close this tip", and a closed line stays closed on this Mac: one flag, `manut.code.paneHint`, in
+  local storage, read and written by the one module both windows use (`code/paneHint.ts`), so a close that storage takes in either
+  window is a close in both. The link stays for as long as the line shows. Before the line goes, focus goes to the chip the pane is
+  showing, else the first chip that can take it, else the pane itself (a tab stop of -1, no key reaches it), not to the page; a close
+  heard from the other window does the same when the focus is on the line (both panes mark it with `data-pane-hint`). Storage that cannot
+  be read shows the line, since a failed read is not a close, and a close that storage refuses holds in the window that made it alone,
+  until that window is closed, and the other window keeps showing the line. Nothing in the app brings a closed line back; the switch's
+  own row in Settings says what the two views draw in its hint.
 - **What only the pane had goes with it.** The palette's Show the Diff, Preview and Tests, the same three entries in a lane's More
   menu, the pane's keys (show or hide, and its three chips) and Quick open are not offered in the owner's view: a press that shows
-  nothing, or a key that sets a chip nobody sees, would be a defect. The keys do nothing there and set nothing the person chose. The
+  nothing, or a key that sets a chip nobody sees, would be a defect. The pane's keys do nothing there and set nothing the person
+  chose; Quick open's key opens the command palette there, with no Quick open row in it (item 358). The
   More menu's Fork and Open in a window, the palette's window row and the open-window key are left as they were: the row names the
   header, and whether those go too is the owner's.
 - **A switch changes no ask.** `LaneSplitView` (`src/code/ownerLane.tsx`) keeps `LaneTop` and the chat in slots that are the same in
@@ -5009,7 +5025,11 @@ was, with one new line, and a switch changes what is drawn and nothing that is a
 - **The lane's own window** follows the same choice but only reads it (`windows/codeViewRead.ts`): when another window writes it (the
   `storage` event) and when the window is brought to the front (`focus`). It draws the pane, with the same line without the link, in
   the developer's view only; a value that is absent, unreadable or neither view draws the owner's. It never loads `codeView.ts`, which
-  can write a default, and `windows/secondary.test.ts` pins that. The names both windows use are in the pure `code/viewChoice.ts`.
+  can write a default, and `windows/secondary.test.ts` pins that. The names both windows use are in the pure `code/viewChoice.ts`. The
+  window never writes the choice itself, but it does write the close of that line (item 358, beside the words it keeps for main in
+  `windows/windowDraft.ts`): `code/paneHint.ts` imports React and nothing of the app, is on the pinned list, and the window hears a
+  close made in main by the same two events, as main hears one made in the window (when storage took the flag; a refused write is
+  heard by no one).
 - **The view is read when the app starts** (`startMain`), so a lane started before Code was ever opened cannot make a new person a
   developer. Every spec before this row starts as a developer, through the seed in `playwright.config.ts`.
 - **Tests.** `code/ownerLane.test.tsx` (both views drawn from props, the slots of a switch, and an ask's record in approval-core through
@@ -5123,7 +5143,10 @@ what each may do is as before, and no lane does anything new.
   or a log; a screen reader hears its title, state and progress, and a polite line when a card comes to rest wanting the person, again the second time.
 - **The box** stands under the cards (`NextStep` with `simple`): with no lane it is the empty room, "Nothing is being built", with three
   starters that fill it and send nothing; under cards it does not take the focus, so the room opens on the work. Its folder chip names
-  the folder and never its path or branch.
+  the folder and never its path or branch. The room's drawing (the tile over a centred heading and line) is the empty room's alone
+  (item 358): under cards the head is a compact one, "What should Kit build?" and its line in an owner's words, left-aligned with no tile
+  (`simpleHead` in `code/NextStep.tsx`, `compact`). The developer's box keeps its own head, which is the room's drawing too, since it is
+  shown there only while the project has nothing in it.
 - **The room's states** (`src/code/roomStates.tsx`): two card-shaped skeletons while the agent look-up the box needs has not answered
   (after 300 ms), "Couldn't load the Code room. Kit keeps working." with Try again if Kit's panel throws, and "You are offline. Kit needs
   a connection to keep building." while the window is offline (`src/lib/online.ts`).

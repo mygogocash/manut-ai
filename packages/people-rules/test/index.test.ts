@@ -59,6 +59,56 @@ describe("invite", () => {
   });
 });
 
+describe("inviting yourself (item 359: the owner cannot invite themselves)", () => {
+  const owner: Identity = { kind: "email", address: "Owner@Shop.example" };
+  const ownerLine: Identity = { kind: "line", id: "Uowner" };
+
+  it("refuses the owner's own email, in any case and with outer spaces, and makes no invite", () => {
+    expect(invite(base(), "i1", { kind: "email", address: "owner@shop.example" }, 0, owner)).toEqual({ ok: false, refused: "is_owner" });
+    expect(invite(base(), "i1", { kind: "email", address: "  OWNER@SHOP.EXAMPLE " }, 0, owner)).toEqual({ ok: false, refused: "is_owner" });
+  });
+  it("refuses the owner's own LINE account, compared exactly", () => {
+    expect(invite(base(), "i1", { kind: "line", id: "Uowner" }, 0, ownerLine)).toEqual({ ok: false, refused: "is_owner" });
+    expect(invite(base(), "i1", { kind: "line", id: "uowner" }, 0, ownerLine).ok).toBe(true);
+  });
+  it("never takes an email for a LINE account or the other way round", () => {
+    expect(invite(base(), "i1", { kind: "email", address: "Uowner@shop.example" }, 0, ownerLine).ok).toBe(true);
+    expect(invite(base(), "i1", { kind: "line", id: "Owner@Shop.example" }, 0, owner).ok).toBe(true);
+  });
+  it("invites anyone else as before when it is told who the owner is", () => {
+    const r = invite(base(), "i1", nam, 100, owner);
+    expect(r.ok && r.invite).toMatchObject({ status: "pending", identity: nam, createdAt: 100 });
+  });
+  it("refuses nothing it was not told: with no owner identity it has nothing to compare, so the same address is invited", () => {
+    const same: Identity = { kind: "email", address: "owner@shop.example" };
+    expect(invite(base(), "i1", same, 0).ok).toBe(true);
+    expect(invite(base(), "i1", same, 0, null).ok).toBe(true);
+    expect(invite(base(), "i1", same, 0, undefined).ok).toBe(true);
+  });
+  it("does not throw on an owner identity it cannot read, and takes it for none (no function here throws)", () => {
+    // Each is the same kind as the identity invited, so a comparison that read it would have thrown on the missing text.
+    const unreadable: [Identity, unknown][] = [
+      [email, { kind: "email" }],
+      [email, { kind: "email", address: 7 }],
+      [nam, { kind: "line", id: 7 }],
+      [nam, { kind: "line", id: "" }],
+    ];
+    for (const [who, owner] of unreadable) expect(invite(base(), "i1", who, 0, owner as Identity).ok).toBe(true);
+  });
+  it("says a malformed identity or a bad id first, then that this is the owner, before what is true of a helper or the limit", () => {
+    expect(invite(base(), "i1", { kind: "email", address: "nope" }, 0, { kind: "email", address: "nope" })).toEqual({ ok: false, refused: "bad_identity" });
+    expect(invite(base(), "", owner, 0, owner)).toEqual({ ok: false, refused: "bad_id" });
+    // The owner is also an open invite, and a helper, and the shop is full: the owner's own account is what is said.
+    let s = invited(base(), "i1", owner);
+    s = invited(s, "i2", nam);
+    s = joined(s, "i2", nam, "h-nam", "s-nam-1");
+    s = invited(s, "i3", { kind: "email", address: "a@x.example" });
+    expect(placesTaken(s, 1)).toBe(MAX_HELPERS);
+    expect(invite(s, "i4", owner, 1, owner)).toEqual({ ok: false, refused: "is_owner" });
+    expect(invite(s, "i4", { kind: "email", address: "b@x.example" }, 1, owner)).toEqual({ ok: false, refused: "helper_limit" });
+  });
+});
+
 describe("acceptInvite", () => {
   it("joins the right account once and records the session", () => {
     const s = invited(base(), "i1", nam);
