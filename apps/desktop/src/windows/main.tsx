@@ -20,6 +20,7 @@ import { watchFirstPaint } from "../measures/start";
 import { codeView } from "../code/codeView";
 import { inTauri } from "../lib/tauri";
 import { resumeMachines } from "../machines/client";
+import { adoptCarriedWindow } from "./display";
 
 let started = false;
 
@@ -74,7 +75,7 @@ function afterResume(): void {
   queueMicrotask(() => void resumeMachines());
   // A lane window the page before this one left open when it loaded again (item 221) is shown from this page now, once the lane is back
   // in the list read above. Only the desktop app keeps such a window; elsewhere there is none to ask about.
-  if (inTauri()) void import("./display").then((m) => m.adoptCarriedWindow());
+  if (inTauri()) queueMicrotask(() => void adoptCarriedWindow());
   // pages that name their moves (rows arriving once, rows sliding to a new place) are looked after in one place
   startMotionDriver();
   // a hidden window holds its loops still (item 136)
