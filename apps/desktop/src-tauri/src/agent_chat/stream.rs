@@ -35,8 +35,8 @@ use crate::term_daemon::mask_stream::block_body;
 /// The most masked words kept for one running turn, in UTF-8 bytes. Past it the oldest whole lines go and the read says it was cut.
 pub const STREAM_MAX: usize = 64 * 1024;
 /// The fewest newest words a settle leaves unsettled, in UTF-8 bytes: every line settled is masked with at least this much of what
-/// follows it. That is more than any masking the shared patterns do across lines needs, but a private key block's, which a settle
-/// never cuts ([`key_blocks`]).
+/// follows it, far more than a key the shared patterns follow across lines takes (a few pieces of one key). A private key block can
+/// be longer, and a settle never cuts one ([`key_blocks`]).
 pub const STREAM_HOLD: usize = 8 * 1024;
 /// The most unsettled words, in UTF-8 bytes. One byte past it the oldest are settled, at the newest clean line end that leaves between
 /// [`STREAM_HOLD`] and this many held ([`Stream::settle`]); with none in reach (one line longer than the reach, a key block open across
