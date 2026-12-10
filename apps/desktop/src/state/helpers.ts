@@ -2,7 +2,7 @@
 // ended, a subagent's event placed in its fan-out, and a chat read again merged with what it already shows. Split
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
-import type { Away, EventOf, ChatOpenResult, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
+import type { Away, ClarifyAnswers, EventOf, ChatOpenResult, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
 import type { Turn, SubagentRow, MessageItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
 import { addUsage } from "./usage";
@@ -306,4 +306,19 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     next = endTurn(next, now, "done");
   }
   return next;
+}
+
+/** The words an interview's card reads once it is answered, "2 of 3": how many questions were answered of how many. Main's store keeps them
+ *  as the question's answer, and a lane's own window draws the same from the core's record of the decision (item 221f), so the two windows
+ *  say the same to the person. It holds none of the answers' own text. */
+export function answersSummary(answers: ClarifyAnswers): string {
+  const given = Object.values(answers).filter((v) => v !== null).length;
+  return `${given} of ${Object.keys(answers).length}`;
+}
+
+/** `v` read as an interview's answers: a non-empty object whose every value is text or null; anything else is none. */
+export function asClarifyAnswers(v: unknown): ClarifyAnswers | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const entries = Object.entries(v);
+  return entries.length > 0 && entries.every(([, x]) => x === null || typeof x === "string") ? (v as ClarifyAnswers) : null;
 }

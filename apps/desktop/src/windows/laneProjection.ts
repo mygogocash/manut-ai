@@ -15,6 +15,9 @@ export interface LanePresentation {
   /** The shop the app shows now. An ask that names another shop is not part of this lane's view. */
   readonly shop: string | null;
   readonly items: readonly ChatItem[];
+  /** The core's number of the turn the lane runs now (item 221f), which the window's Stop names; absent when none runs or the lane's
+   *  runtime numbers none. */
+  readonly turn?: number;
 }
 
 // The snapshot's framing (its keys, braces and the offset's digits) is a few hundred bytes. The rows get what the cap leaves.
@@ -123,5 +126,5 @@ function projectWith(identity: SnapshotIdentity, lane: LanePresentation, asks: A
   // the rows older than the page that the view could have shown: Show older is a later item's, but the page says they exist
   let omitted = 0;
   for (let j = 0; j <= i; j++) if (shownKinds.has(lane.items[j].kind) && !ids.has(lane.items[j].id)) omitted++;
-  return decodeSnapshot({ kind: "snapshot", identity, view: { kind: "lane", title, draft, offset: omitted, hasMore: omitted > 0, items: page, ...(side ? { side } : {}) } });
+  return decodeSnapshot({ kind: "snapshot", identity, view: { kind: "lane", title, draft, offset: omitted, hasMore: omitted > 0, items: page, ...(side ? { side } : {}), ...(lane.turn !== undefined ? { turn: lane.turn } : {}) } });
 }

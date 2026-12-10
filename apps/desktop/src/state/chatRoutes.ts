@@ -15,6 +15,9 @@ import type { AppState } from "./types";
 export interface ChatRoute {
   send(text: string): Promise<void>;
   interrupt(): Promise<void>;
+  /** Stops the turn the session core numbered `turn` and no other (item 221f): a lane's own window's Stop names it. Only a chat the core
+   *  numbers turns for has it. */
+  stopTurn?(turn: number): Promise<"stopped" | "ended" | "not_running">;
   /** `by`: who decided when it was not the person at this Mac (a paired phone's device id), for the record that settles it. */
   approve(requestId: string, choice: ApprovalChoice, by?: string, askGen?: number): Promise<void>;
   /** `askGen` (approve and clarify): the core's stamp on the ask the answering surface showed, never one read from the store later. */

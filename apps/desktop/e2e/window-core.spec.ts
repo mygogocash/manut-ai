@@ -175,7 +175,7 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
               const all = heldAll();
               const r = all.find((x) => x.session === lane && x.command_id === args.commandId);
               if (!r) return null;
-              if (!["held", "not_sent", "unconfirmed"].includes(r.state)) return { command_id: r.command_id, state: r.state };
+              if (!["held", "not_sent", "unconfirmed", "expired"].includes(r.state)) return { command_id: r.command_id, state: r.state };
               const text = r.text;
               r.state = "cancelled";
               delete r.text;
@@ -350,11 +350,27 @@ test("main away: the window's message is held once, taken back or sent by main w
   await shellSet(win, { sendLost: false });
   expect(new Set((await sends(win)).map((s) => s.commandId)).size).toBe(4);
 
+  // one that waited past the core's time (item 221f, `HELD_WAIT`) is said so, never sent later, and its words go back in the box by keyboard
+  await win.evaluate((lane) => {
+    const all = JSON.parse(localStorage.getItem("__manutMockLaneHeld") ?? "[]");
+    all.push({ session: lane, command_id: "window-old", state: "expired", text: "too late" });
+    localStorage.setItem("__manutMockLaneHeld", JSON.stringify(all));
+  }, id);
+  const expired = win.locator('[data-testid="second-held-row"][data-state="expired"]');
+  await expect(expired).toHaveCount(1);
+  await expect(expired.getByTestId("second-held-state")).toHaveText("Not sent: the main window did not come back in time, so it will not be sent later.");
+  await expired.getByTestId("second-held-back").focus();
+  await win.keyboard.press("Enter");
+  await expect(input).toHaveValue("kept\n\nnot this one\n\ntoo late");
+  await expect(input).toBeFocused();
+  await expect(expired).toHaveCount(0);
+
   // main is back: it takes the chat up and sends the held message through its own send, once
   await page.goto("/");
   await expect(page.getByTestId("menu-code")).toBeVisible();
   await expect.poll(async () => said(await journal(page, id), "check the totals").length).toBe(1);
   expect(said(await journal(page, id), "not this one")).toEqual([]);
+  expect(said(await journal(page, id), "too late")).toEqual([]);
   // under main's own id: it went the way every message of main's goes
   expect(said(await journal(page, id), "check the totals")[0]!.event.id).toMatch(/^local-s/);
   // main has it: the window lists it no more

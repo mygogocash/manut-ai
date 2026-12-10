@@ -45,6 +45,7 @@ export interface MockCall {
     | "close"
     | "chat.start"
     | "chat.input"
+    | "chat.stopTurn"
     | "chat.close"
     | "file.save"
     | "saveCsv"
@@ -142,6 +143,8 @@ export interface MockCall {
   terminals?: string[];
   account?: string;
   input?: ChatInput | BuddyChatInput;
+  // the turn a Stop named (item 221f, `chatStopTurn`)
+  turn?: number;
   /** buddy.start: Buddy's instructions as the page handed them over */
   prompt?: string;
   session?: string;
@@ -1197,6 +1200,14 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.chats.set(id, c);
     c.boot();
     return id;
+  }
+  /** `chat_stop_turn` (item 221f): the mock core judges the turn, as `ChatSessions::stop_turn` does, and only then is the interrupt given. */
+  async chatStopTurn(id: number, turn: number) {
+    this.log({ op: "chat.stopTurn", id, turn });
+    const said = this.core ? this.core.stopTurn(id, turn) : "not_running";
+    if (said !== "stop") return said;
+    await this.chatInput(id, { kind: "interrupt" });
+    return "stopped" as const;
   }
   async chatInput(id: number, input: ChatInput) {
     this.log({ op: "chat.input", id, input });

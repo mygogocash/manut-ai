@@ -257,6 +257,8 @@ const HELD_WORDS: Record<HeldView["state"], Key> = {
   going: "second.heldGoing",
   not_sent: "second.heldNotSent",
   unconfirmed: "second.heldUnconfirmed",
+  // main's page did not take it within the core's wait (item 221f, `HELD_WAIT`): never sent later, and the words are the person's
+  expired: "second.heldExpired",
   // the core lists neither of these two; a list from an older read may still hold one for a moment
   with_main: "second.heldGoing",
   cancelled: "second.heldGoing",
@@ -271,7 +273,7 @@ function HeldMessages({ list, putBack }: { list: HeldList; putBack: (m: HeldView
   return (
     <ul className="lane-held" aria-label={t("second.heldList")} data-testid="second-held">
       {list.items.map((m) => {
-        const back = typeof m.text === "string" && (m.state === "held" || m.state === "not_sent" || m.state === "unconfirmed");
+        const back = typeof m.text === "string" && (m.state === "held" || m.state === "not_sent" || m.state === "unconfirmed" || m.state === "expired");
         return (
           <li key={m.command_id} className="lane-held-row" data-testid="second-held-row" data-state={m.state}>
             {m.text && <p className="lane-held-words">{m.text}</p>}

@@ -538,7 +538,10 @@ it drew from it through `core_lane_answer` (`docs/decisions/221b-window-core-res
 this computer until main takes them, and journals each decision of an ask (`ask.decided`) so the window reads a card settled elsewhere
 (`docs/decisions/221d-window-send-core.md`). Item 221e holds a window's send for main's page to send through its own send
 (`session_core/lane_held.rs`, `core_lane_take`), numbers each turn and binds a window's Stop to the one it names (`Turns::running`), and
-keeps a question's answer words on its `ask.decided` line (`docs/decisions/221e-window-turn-stop.md`).
+keeps a question's answer words on its `ask.decided` line (`docs/decisions/221e-window-turn-stop.md`). Item 221f makes the turn-bound stop
+one function for the window's Stop through the core and through main (`ChatSessions::stop_turn`, `chat_stop_turn`), has each chat's
+reader take the stop gate so a turn the agent starts by itself is read either before a Stop's check or after its interrupt, and expires a
+held message main has not taken in `HELD_WAIT` (two minutes) so it is never sent late (`docs/decisions/221f-window-core-rest.md`).
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 
