@@ -1465,6 +1465,19 @@ describe("cr-sweep.sh on a queue folder of its own (CodeRabbit on #605)", () => 
     assert.equal(launches.length, 1, "one launch in two sweeps");
   });
 
+  it("says queued only when q-add.sh took the entry, and leaves a refused one waiting (CodeRabbit on #1062)", () => {
+    const w = world("sweep-refused-");
+    // A carriage return in the title: q-add.sh refuses the entry, as the queue reads one entry a line.
+    writeFileSync(join(w.q, "cr-wait.txt"), "wt-clean:51:x:Clean\r\n");
+    const out = w.run();
+    assert.equal(out.status, 0, out.stdout + out.stderr);
+    const queued = join(w.q, "merge-queue.txt");
+    assert.equal(existsSync(queued) ? readFileSync(queued, "utf8") : "", "", "nothing reached the queue");
+    assert.equal(readFileSync(join(w.q, "cr-wait.txt"), "utf8"), "wt-clean:51:x:Clean\r\n", "the entry still waits");
+    assert.doesNotMatch(out.stdout, /CodeRabbit clean, queued/);
+    assert.match(out.stdout, /#51 \(x\): CodeRabbit clean, but q-add\.sh refused the entry \(exit 2\): left in cr-wait\.txt/);
+  });
+
   it("leaves the head to be tried again when its brief could not be written, and marks it only once it was (CodeRabbit on #605)", () => {
     const w = world("sweep-retry-");
     // A stand-in mv that fails while its flag exists makes write_into fail, as a full disk would.
@@ -1683,5 +1696,32 @@ describe("github-backlog.py's unit tests", () => {
     const out = spawnSync("python3", [test], { encoding: "utf8" });
     assert.equal(out.status, 0, out.stdout + out.stderr);
     assert.match(out.stderr, /^OK$/m);
+  });
+});
+
+describe("the queue's own merge message says what checked it (CodeRabbit on #1063)", () => {
+  /** The message msg_for writes for an entry with none of the lead's, with CR_GATE as given (unset when undefined). */
+  const message = (gate) => {
+    const dir = mkdtempSync(join(scratch, "msg-"));
+    mkdirSync(join(dir, "q", "merge-msgs"), { recursive: true });
+    const env = { ...process.env, MERGE_QUEUE_DIR: join(dir, "q"), MERGE_QUEUE_SOURCED: "1", HOME: dir };
+    delete env.CR_GATE;
+    if (gate !== undefined) env.CR_GATE = gate;
+    const out = spawnSync("bash", ["-c", '. "$0"; cat "$(msg_for 51 x Clean disjoint)"', queue], { env, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    return out.stdout;
+  };
+
+  it("with CR_GATE=off, says CodeRabbit's review was not waited for, and never that its findings were answered", () => {
+    const m = message("off");
+    assert.match(m, /^Merge #51 \(item x\): Clean\n\n/);
+    assert.match(m, /CodeRabbit's review not waited for \(CR_GATE=off\), its findings fixed in\nfollow-up pull requests\.\n\nCo-Authored-By: /);
+    assert.doesNotMatch(m, /answered/);
+  });
+
+  it("with the gate on, says the findings were answered, as the queue then merges only on CodeRabbit's clean", () => {
+    const m = message(undefined);
+    assert.match(m, /the merged tree type-checked, the review findings\nanswered on the pull request\.\n\nCo-Authored-By: /);
+    assert.doesNotMatch(m, /not waited for/);
   });
 });
