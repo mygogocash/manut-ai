@@ -38,7 +38,7 @@ export const MAX_DRAFT_CHARS = 20_000;
 export const carriesMask = (words: string): boolean => words.includes(MASK);
 
 /** What a person is told beside the box, by the key `second.note*` of its words. */
-export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed" | "busy" | "not_stopped" | "stop_unconfirmed";
+export type BoxNote = "not_sent" | "unconfirmed" | "not_saved" | "not_kept" | "nothing_to_stop" | "return_failed" | "held_full" | "not_stopped" | "stop_unconfirmed" | "turn_ended" | "no_room";
 /** What a person is told beside an ask's buttons. */
 export type AskNote = "not_taken" | "unconfirmed";
 
@@ -75,6 +75,9 @@ export interface LaneActions {
   /** Answers an ask with one of the choices it offers. One at a time for each ask. `text` is the person's own words, for a question's text
    *  option only (item 265); main refuses words with any other choice. */
   answer(itemId: string, choiceId: string, text?: string): Promise<Outcome>;
+  /** Puts a message the window held for main back in the box (item 221e): `words` are checked for room first, and only then is the core
+   *  asked (`take`) to give it back, so words taken back are never lost. False when there was no room or the core did not give it back. */
+  putBack(words: string, take: () => Promise<string | null>): Promise<boolean>;
   /** Passes on any words not yet held by main, then asks main to give the lane back. The lane is not returned when the words could not be
    *  passed on, since the window would take them with it. */
   giveBack(): Promise<Outcome>;
@@ -106,6 +109,9 @@ interface LaneActionsDeps {
   readonly core?: { send(text: string): Promise<CoreSendOutcome>; stopTurn(): Promise<CoreStopOutcome> } | null;
   /** Whether main is not answering now, read at the moment of each press. */
   readonly away?: () => boolean;
+  /** Told when a send through the core was held for main, or may have been (its answer was lost), so the list of held messages is read
+   *  again (item 221e, `heldSends.ts`). */
+  readonly onHeld?: () => void;
   /** Where the words main has not taken yet are kept, so a reload of either page loses none (`windowDraft.ts`). None in a test that
    *  keeps nothing. */
   readonly kept?: WindowDraft | null;
@@ -234,26 +240,34 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
    *  by itself; the person may press Send again knowingly, which is a new send. */
   async function sendThroughCore(words: string): Promise<Outcome> {
     const said = await deps.core!.send(words);
-    const outcome: Outcome = said === "sent" ? { kind: "done" } : said === "unconfirmed" ? { kind: "unknown" } : { kind: "unavailable" };
+    const outcome: Outcome = said === "held" ? { kind: "done" } : said === "unconfirmed" ? { kind: "unknown" } : { kind: "unavailable" };
     // a page that went meanwhile changes nothing (rule 1)
     if (disposed) return outcome;
-    if (said === "sent") {
+    if (said === "held") {
+      // the core holds the words for main (item 221e), and the window lists them where they can be taken back, so the box is cleared
       held = null;
       set({ sending: false, ...(state.text === words ? { text: "" } : {}) });
       keep();
+      deps.onHeld?.();
     } else {
-      set({ sending: false, note: said === "busy" ? "busy" : said === "unconfirmed" ? "unconfirmed" : "not_sent" });
+      set({ sending: false, note: said === "full" ? "held_full" : said === "unconfirmed" ? "unconfirmed" : "not_sent" });
+      // a send whose answer was lost may be held: the list is read again, and says so if it is
+      if (said === "unconfirmed") deps.onHeld?.();
     }
     schedule(0);
     return outcome;
   }
 
-  /** A Stop while main is away, through the core. */
+  /** A Stop while main is away, through the core, of the turn the window shows running (item 221e). */
   async function stopThroughCore(): Promise<Outcome> {
     const said = await deps.core!.stopTurn();
-    if (!disposed) set({ stopping: false, note: said === "stopped" ? null : said === "nothing_to_stop" ? "nothing_to_stop" : said === "unconfirmed" ? "stop_unconfirmed" : "not_stopped" });
+    const notes: Record<CoreStopOutcome, BoxNote | null> = { stopped: null, nothing_to_stop: "nothing_to_stop", ended: "turn_ended", unconfirmed: "stop_unconfirmed", not_stopped: "not_stopped", unavailable: "not_stopped" };
+    if (!disposed) set({ stopping: false, note: notes[said] });
     return said === "stopped" ? { kind: "done" } : said === "unconfirmed" ? { kind: "unknown" } : { kind: "unavailable" };
   }
+
+  /** Whether `words` fit after what the box holds, as `append` would put them. */
+  const fits = (words: string) => (state.text.trim() ? `${state.text.trimEnd()}\n\n${words}` : words).length <= MAX_DRAFT_CHARS;
 
   const actions: LaneActions = {
     getState: () => state,
@@ -266,15 +280,29 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       const words = text.length > MAX_DRAFT_CHARS ? text.slice(0, MAX_DRAFT_CHARS) : text;
       if (words === state.text) return;
       // a note about the last send is about words that are not the words in the box any more
-      set({ text: words, ...(state.note === "not_sent" || state.note === "unconfirmed" || state.note === "busy" ? { note: null } : {}) });
+      set({ text: words, ...(state.note === "not_sent" || state.note === "unconfirmed" || state.note === "held_full" || state.note === "no_room" ? { note: null } : {}) });
       keep();
       typed();
     },
     append(words) {
       if (disposed || state.locked || !words) return false;
-      const next = state.text.trim() ? `${state.text.trimEnd()}\n\n${words}` : words;
-      if (next.length > MAX_DRAFT_CHARS) return false;
-      actions.type(next);
+      if (!fits(words)) return false;
+      actions.type(state.text.trim() ? `${state.text.trimEnd()}\n\n${words}` : words);
+      return true;
+    },
+    async putBack(words, take) {
+      // checked before the core is asked, so words taken back always have room in the box and are never lost between the two
+      if (disposed || state.locked || !fits(words)) {
+        if (!disposed) set({ note: state.locked ? "not_sent" : "no_room" });
+        return false;
+      }
+      const back = await take();
+      if (disposed || back === null) return false;
+      // what the core gave back is what goes in the box; typed words since stay ahead of it
+      if (!actions.append(back)) {
+        set({ note: "no_room" });
+        return false;
+      }
       return true;
     },
     async send() {

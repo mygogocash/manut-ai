@@ -1299,9 +1299,12 @@ impl Windows {
 /// which `core_subscribe` narrows by `Windows::shown_lane`. Item 221c: the older pages of that session's journal (`journal_read`, refused
 /// for any other session) and an answer to one of its asks (`core_lane_answer`), which checks the lane and its display before and
 /// right before the answer, and goes through the core's one answer path. Item 221d: a message to that lane and a Stop of its turn
-/// (`core_lane_send`, `core_lane_stop`), each checked as the answer is and going through the one input path main's take. Nothing else of the
+/// (`core_lane_send`, `core_lane_stop`), each checked as the answer is. Item 221e: a send is held for main's page, which sends it through its own
+/// send, a Stop names the turn it was shown, and the window reads where its held messages are and takes one back before main took it
+/// (`core_lane_held`, `core_lane_unsend`), each narrowed to that lane and its display. Taking held messages and settling them
+/// (`core_lane_take`, `core_lane_settle`) is main's alone. Nothing else of the
 /// core: no other write, send or act, and no mode, model or picture.
-pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"];
+pub const CORE_WINDOW_COMMANDS: &[&str] = &["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"];
 // Adding any application command elsewhere never adds secondary authority.
 pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_bootstrap",
@@ -1671,8 +1674,9 @@ mod tests {
         assert!(w.allows(SECONDARY, "core_subscribe") && w.allows(SECONDARY, "core_hello"));
         assert!(w.allows(SECONDARY, "journal_read") && w.allows(SECONDARY, "core_lane_answer"));
         assert!(w.allows(SECONDARY, "core_lane_send") && w.allows(SECONDARY, "core_lane_stop"));
+        assert!(w.allows(SECONDARY, "core_lane_held") && w.allows(SECONDARY, "core_lane_unsend"));
         // main's answer path, which names any chat, and every other of the core's commands stay main's
-        for other in ["core_answer", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune"] {
+        for other in ["core_answer", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune", "core_lane_take", "core_lane_settle"] {
             assert!(!w.allows(SECONDARY, other), "{other}");
         }
         w.0.lock().unwrap().revoke_secondary();
@@ -3876,10 +3880,11 @@ mod tests {
     #[test]
     fn every_app_event_the_shell_emits_is_known_and_classed() {
         // (file, the event as its emit names it, what it carries)
-        let classed: [(&str, &str, &str); 11] = [
+        let classed: [(&str, &str, &str); 12] = [
             ("chat_link.rs", "\"chat-link\"", "data: the workspace and chat ids a `manut://chat/` link named, sent to main"),
             ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
             ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
+            ("lib.rs", "LANE_HELD_EVENT", "data: the SESSIONS id of a lane whose own window held a message for main (`lane-held`, item 221e), never its words"),
             ("remote_sim_acts.rs", "HOLDS_EVENT", "nothing (`remote-sim-holds`): main's hint to read which simulators a phone holds"),
             ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
             ("term_link.rs", "\"term-link\"", "data: the terminal id a `manut://` link named, sent to main"),
@@ -3893,6 +3898,7 @@ mod tests {
         assert_eq!(crate::tray::HIDDEN_EVENT, "window-hidden");
         assert_eq!(crate::remote_sim_acts::HOLDS_EVENT, "remote-sim-holds");
         assert_eq!(focus::MENU_HINT, "menu-close");
+        assert_eq!(crate::LANE_HELD_EVENT, "lane-held");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         walk(&root, &mut files);

@@ -2750,9 +2750,10 @@ fn still_shows(app: &tauri::AppHandle, label: &str, wanted: &(String, u64)) -> b
 
 /// Send `text` to the lane a second window shows (item 221d), from that window, while main's page may be reloading. As
 /// `core_lane_answer`: the window names the session and the display generation it was shown the lane under, which are checked
-/// before and again right before the send, and a command id of its own, which the core records before the send so the same id
-/// sends once ([`agent_chat::ChatSessions::lane_send`], through the one input path main's messages take). Only the words: no
-/// picture, mode or model. Main sends through `chat_input`.
+/// before and again right before the message is held, and a command id of its own, which the core records first so the same id
+/// holds once ([`agent_chat::ChatSessions::lane_send`]). Since item 221e the message is held for main's page, which is told at once
+/// (`lane-held`) and sends it through its own send when it answers; the core never sends it. Only the words: no picture, mode or
+/// model. Main sends through `chat_input`.
 #[tauri::command]
 async fn core_lane_send(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64, command_id: String, text: String) -> Result<session_core::lane_commands::LaneReceipt, String> {
     let wanted = (session.clone(), display);
@@ -2762,15 +2763,26 @@ async fn core_lane_send(webview: tauri::Webview, shell: State<'_, Shell>, window
     let chats = shell.chats.clone();
     let app = webview.app_handle().clone();
     let label = webview.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || chats.lane_send(&session, &command_id, &text, &|| still_shows(&app, &label, &wanted)))
+    let held_for = session.clone();
+    let receipt = tauri::async_runtime::spawn_blocking(move || chats.lane_send(&session, &command_id, &text, &|| still_shows(&app, &label, &wanted)))
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    // Main's page, if it answers now, takes it at once; one that is loading takes it when it takes its chats up. Only the session
+    // goes with the event, never the words. A repeat of the same id tells main again, which then finds nothing more to take.
+    if receipt == session_core::lane_commands::LaneReceipt::Held {
+        let _ = webview.app_handle().emit_to(MAIN, LANE_HELD_EVENT, held_for);
+    }
+    Ok(receipt)
 }
 
-/// Stop the turn of the lane a second window shows (item 221d), from that window, checked as `core_lane_send` is. A turn that is
-/// not running is not stopped, and the window is told so ([`agent_chat::ChatSessions::lane_stop`]).
+/// The event main's page hears when a lane's own window held a message for it (item 221e). Its payload is the session's id alone.
+pub(crate) const LANE_HELD_EVENT: &str = "lane-held";
+
+/// Stop turn `turn` of the lane a second window shows (items 221d and 221e), from that window, checked as `core_lane_send` is. The
+/// window names the turn it was shown; one that has ended is not stopped, nor is the turn after it, and the window is told so
+/// ([`agent_chat::ChatSessions::lane_stop`]).
 #[tauri::command]
-async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64) -> Result<session_core::lane_commands::LaneReceipt, String> {
+async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64, turn: u64) -> Result<session_core::lane_commands::LaneReceipt, String> {
     let wanted = (session.clone(), display);
     if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
         return Err(NOT_SHOWN.into());
@@ -2778,9 +2790,51 @@ async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, window
     let chats = shell.chats.clone();
     let app = webview.app_handle().clone();
     let label = webview.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || chats.lane_stop(&session, &|| still_shows(&app, &label, &wanted)))
+    tauri::async_runtime::spawn_blocking(move || chats.lane_stop(&session, turn, &|| still_shows(&app, &label, &wanted)))
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Where each message the lane's own window holds for main is (item 221e), for that window only, checked as `core_lane_send` is.
+#[tauri::command]
+fn core_lane_held(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64) -> Result<Vec<session_core::lane_held::HeldView>, String> {
+    let wanted = (session.clone(), display);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    let app = webview.app_handle().clone();
+    shell.chats.lane_held(&session, &|| still_shows(&app, webview.label(), &wanted)).map_err(|_| NOT_SHOWN.into())
+}
+
+/// The person takes back a message the lane's own window holds for main, before main took it (item 221e), from that window only. Its
+/// words come back once; one main took is not taken back. None for an id the core does not hold.
+#[tauri::command]
+fn core_lane_unsend(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64, command_id: String) -> Result<Option<session_core::lane_held::HeldView>, String> {
+    let wanted = (session.clone(), display);
+    if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
+        return Err(NOT_SHOWN.into());
+    }
+    let app = webview.app_handle().clone();
+    shell.chats.lane_unsend(&session, &command_id, &|| still_shows(&app, webview.label(), &wanted)).map_err(|_| NOT_SHOWN.into())
+}
+
+/// Main's page takes SESSIONS row `session`'s messages a lane's own window held for it (item 221e), each handed once; `page` names this
+/// load of main's page (at most `lane_held::PAGE_MAX` bytes). Main's page alone.
+#[tauri::command]
+fn core_lane_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String, page: String) -> Result<Vec<session_core::lane_held::Taken>, String> {
+    main_only(&webview)?;
+    if page.is_empty() || page.len() > session_core::lane_held::PAGE_MAX {
+        return Err("invalid page".into());
+    }
+    Ok(shell.chats.lane_take(&session, &page))
+}
+
+/// Main's page says what became of a held message it took (item 221e): `with_main` (sent, or waiting in its queue) or `not_sent`.
+#[tauri::command]
+fn core_lane_settle(webview: tauri::Webview, shell: State<'_, Shell>, session: String, command_id: String, page: String, sent: bool) -> Result<bool, String> {
+    main_only(&webview)?;
+    let how = if sent { session_core::lane_held::HeldOutcome::WithMain } else { session_core::lane_held::HeldOutcome::NotSent };
+    Ok(shell.chats.lane_settle(&session, &command_id, &page, how))
 }
 
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
@@ -2790,6 +2844,8 @@ async fn journal_prune(webview: tauri::Webview, shell: State<'_, Shell>, keep: V
     main_only(&webview)?;
     // a closed row's turn-end work goes with its journal (item 219)
     shell.outbox.prune(&keep);
+    // and so do the messages a lane's own window held for main, with their words (item 221e)
+    shell.chats.lane_prune(&keep);
     let journal = shell.journal.clone();
     tauri::async_runtime::spawn_blocking(move || journal.prune(&keep)).await.map_err(|e| e.to_string())?
 }
@@ -3735,6 +3791,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_lane_answer,
         core_lane_send,
         core_lane_stop,
+        core_lane_held,
+        core_lane_unsend,
+        core_lane_take,
+        core_lane_settle,
         buddy_start,
         buddy_input,
         buddy_file_save,
@@ -4230,9 +4290,10 @@ mod tests {
         assert_eq!(bridge, reaches);
         // and since item 221b the core's two reads, which `core_subscribe` narrows to the lane the window shows; since item 221c the
         // journal's older pages of that lane alone and the answer to its asks, bound to it, its display and the ask's generation; since
-        // item 221d a send and a stop of that lane, bound to it and its display
-        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"]);
-        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop"]);
+        // item 221d a send and a stop of that lane, bound to it and its display; since item 221e the read of its held messages and the
+        // taking back of one, bound the same way
+        assert_eq!(super::windows::CORE_WINDOW_COMMANDS, ["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
+        reaches.extend(["core_hello", "core_subscribe", "journal_read", "core_lane_answer", "core_lane_send", "core_lane_stop", "core_lane_held", "core_lane_unsend"]);
         reaches.sort();
         let listen = ("plugin:event|listen", json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7}));
         // every plugin a page could name: the core ones `core:default` would grant, and the ones main's own file grants
