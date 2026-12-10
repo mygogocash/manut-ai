@@ -51,6 +51,7 @@ impl Turns {
     }
 
     /// One event chat `chat`'s adapter emitted: a turn's start marks it busy, a turn's end idle.
+    #[cfg(test)]
     pub fn observe(&self, chat: u32, event: &Value) {
         match event.get("event").and_then(Value::as_str) {
             Some("turn.start") => self.set(chat, true),

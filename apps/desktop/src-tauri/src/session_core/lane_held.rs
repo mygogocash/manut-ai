@@ -74,7 +74,7 @@ struct Record {
 
 /// What became of a held message main took, as main's page says it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Settled {
+pub enum HeldOutcome {
     WithMain,
     NotSent,
 }
@@ -124,17 +124,17 @@ impl LaneHeld {
 
     /// Main's page load `page` says what became of a message it took. Only the page that took it settles it, once; anything else
     /// is ignored and answers false. Once main has it, its words are dropped here.
-    pub fn settle(&mut self, session: &str, command_id: &str, page: &str, how: Settled) -> bool {
+    pub fn settle(&mut self, session: &str, command_id: &str, page: &str, how: HeldOutcome) -> bool {
         let Some(r) = self.records.iter_mut().find(|r| r.session == session && r.command_id == command_id) else { return false };
         if r.state != HeldState::Going || r.page != page {
             return false;
         }
         match how {
-            Settled::WithMain => {
+            HeldOutcome::WithMain => {
                 r.state = HeldState::WithMain;
                 r.text = None;
             }
-            Settled::NotSent => r.state = HeldState::NotSent,
+            HeldOutcome::NotSent => r.state = HeldState::NotSent,
         }
         true
     }
@@ -162,6 +162,7 @@ impl LaneHeld {
     }
 
     /// Whether `session` has a message held for main, which main's page takes when it answers.
+    #[cfg(test)]
     pub fn any_held(&self, session: &str) -> bool {
         self.records.iter().any(|r| r.session == session && r.state == HeldState::Held)
     }
@@ -187,9 +188,9 @@ mod tests {
         assert!(h.take("s1", "p7").is_empty(), "a second take, from the same page, hands nothing again");
         assert_eq!(h.states("s1")[0].state, HeldState::Going);
         assert_eq!(h.states("s1")[0].text, None, "words are not shown while main has them in hand");
-        assert!(!h.settle("s1", "w-1", "p6", Settled::WithMain), "another page cannot settle it");
-        assert!(h.settle("s1", "w-1", "p7", Settled::WithMain));
-        assert!(!h.settle("s1", "w-1", "p7", Settled::NotSent), "settled once");
+        assert!(!h.settle("s1", "w-1", "p6", HeldOutcome::WithMain), "another page cannot settle it");
+        assert!(h.settle("s1", "w-1", "p7", HeldOutcome::WithMain));
+        assert!(!h.settle("s1", "w-1", "p7", HeldOutcome::NotSent), "settled once");
         assert!(h.states("s1").is_empty(), "main has it: the window is told nothing more of it");
         assert_eq!(h.take("s2", "p7").len(), 1, "another lane's message is its own");
     }
@@ -202,7 +203,7 @@ mod tests {
         // main's page reloads before it said what became of it: the newer page is handed nothing, and the message reads unknown
         assert!(h.take("s1", "p2").is_empty());
         assert_eq!(h.states("s1"), [HeldView { command_id: "w-1".into(), state: HeldState::Unconfirmed, text: Some("hello".into()) }]);
-        assert!(!h.settle("s1", "w-1", "p1", Settled::WithMain), "the page that went cannot settle it after");
+        assert!(!h.settle("s1", "w-1", "p1", HeldOutcome::WithMain), "the page that went cannot settle it after");
         assert!(h.take("s1", "p3").is_empty());
     }
 
@@ -220,7 +221,7 @@ mod tests {
         h.take("s1", "p1");
         assert_eq!(h.cancel("s1", "w-3").unwrap(), HeldView { command_id: "w-3".into(), state: HeldState::Going, text: None });
         // one main could not take is given back
-        h.settle("s1", "w-3", "p1", Settled::NotSent);
+        h.settle("s1", "w-3", "p1", HeldOutcome::NotSent);
         assert_eq!(h.cancel("s1", "w-3").unwrap().text.as_deref(), Some("again"));
     }
 

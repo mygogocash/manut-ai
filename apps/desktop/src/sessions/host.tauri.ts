@@ -20,7 +20,7 @@ import { readCloneProgress, readGithubRepoList, type CloneProgress } from "../co
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, OutboxEffect, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, HeldTaken, JournalRead, OutboxEffect, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
 
@@ -89,6 +89,30 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   async coreAnswer(id: number, command: CoreAnswer) {
     const { invoke } = await this.core();
     return invoke<CoreReceipt>("core_answer", { id, command });
+  }
+  async laneTake(session: string, page: string) {
+    const { invoke } = await this.core();
+    return invoke<HeldTaken[]>("core_lane_take", { session, page });
+  }
+  async laneSettle(session: string, commandId: string, page: string, sent: boolean) {
+    const { invoke } = await this.core();
+    await invoke("core_lane_settle", { session, commandId, page, sent });
+  }
+  onLaneHeld(fn: (session: string) => void) {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<unknown>("lane-held", (e) => {
+          if (typeof e.payload === "string") fn(e.payload);
+        }),
+      )
+      .then((un) => (gone ? un() : (stop = un)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
   }
   async daemonEnabled() {
     const { invoke } = await this.core();

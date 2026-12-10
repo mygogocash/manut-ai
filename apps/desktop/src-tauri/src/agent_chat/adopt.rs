@@ -1715,7 +1715,7 @@ mod tests {
         use crate::session_core::agent_asks::{Answer, Receipt};
         use crate::session_core::journal::READ_MAX;
         use crate::session_core::lane_commands::LaneReceipt;
-        use crate::session_core::lane_held::{HeldState, Settled};
+        use crate::session_core::lane_held::{HeldOutcome, HeldState};
         use std::sync::atomic::{AtomicBool, Ordering};
         let base = std::env::temp_dir().join(format!("manut-lane-send-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
@@ -1750,7 +1750,7 @@ mod tests {
         assert_eq!(taken.len(), 1);
         assert!(c.lane_take("s23", "main-1").is_empty(), "taken once");
         c.input(id, Input::Send { text: taken[0].text.clone(), images: vec![], id: "local-s1".into() }).unwrap();
-        assert!(c.lane_settle("s23", "w-2", "main-1", Settled::WithMain));
+        assert!(c.lane_settle("s23", "w-2", "main-1", HeldOutcome::WithMain));
         assert!(c.lane_held("s23", &shows).unwrap().is_empty(), "main has it: nothing more to tell the window");
         assert!(wait_for(|| count("sent standin-ask-") == 1, 10));
         assert_eq!(count("took message"), 1);
@@ -1758,6 +1758,7 @@ mod tests {
         // a turn runs: a message the window sends now is held too, and not sent
         assert_eq!(c.lane_send("s23", "w-3", "and another", &shows), LaneReceipt::Held);
         assert_eq!(c.lane_held("s23", &shows).unwrap()[0].state, HeldState::Held);
+        assert!(wait_for(|| kinds().iter().any(|e| s(e, "event") == "approval.request"), 10), "the turn and its ask are journalled");
         let first = newest_turn().expect("the core numbers the turn on its start");
         assert_eq!(c.lane_stop("s23", first + 1, &shows), refused("ended"), "a Stop of another turn stops nothing");
         shown.store(false, Ordering::SeqCst);
@@ -1776,6 +1777,8 @@ mod tests {
         // a second turn, started by main: the Stop the window pressed for the first one stops nothing of it
         c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-s2".into() }).unwrap();
         assert!(wait_for(|| count("sent standin-ask-") == 2, 10));
+        // the agent's note is written as it answers, and its events reach the journal a moment later: wait for the second ask there
+        assert!(wait_for(|| kinds().iter().filter(|e| s(e, "event") == "approval.request").count() == 2, 10));
         let second = newest_turn().unwrap();
         assert!(second > first);
         assert_eq!(c.lane_stop("s23", first, &shows), refused("ended"), "the Stop that came late for the first turn");

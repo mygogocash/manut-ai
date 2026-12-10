@@ -2748,7 +2748,7 @@ async fn core_lane_send(webview: tauri::Webview, shell: State<'_, Shell>, window
 }
 
 /// The event main's page hears when a lane's own window held a message for it (item 221e). Its payload is the session's id alone.
-const LANE_HELD_EVENT: &str = "lane-held";
+pub(crate) const LANE_HELD_EVENT: &str = "lane-held";
 
 /// Stop turn `turn` of the lane a second window shows (items 221d and 221e), from that window, checked as `core_lane_send` is. The
 /// window names the turn it was shown; one that has ended is not stopped, nor is the turn after it, and the window is told so
@@ -2805,7 +2805,7 @@ fn core_lane_take(webview: tauri::Webview, shell: State<'_, Shell>, session: Str
 #[tauri::command]
 fn core_lane_settle(webview: tauri::Webview, shell: State<'_, Shell>, session: String, command_id: String, page: String, sent: bool) -> Result<bool, String> {
     main_only(&webview)?;
-    let how = if sent { session_core::lane_held::Settled::WithMain } else { session_core::lane_held::Settled::NotSent };
+    let how = if sent { session_core::lane_held::HeldOutcome::WithMain } else { session_core::lane_held::HeldOutcome::NotSent };
     Ok(shell.chats.lane_settle(&session, &command_id, &page, how))
 }
 

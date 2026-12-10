@@ -3878,10 +3878,11 @@ mod tests {
     #[test]
     fn every_app_event_the_shell_emits_is_known_and_classed() {
         // (file, the event as its emit names it, what it carries)
-        let classed: [(&str, &str, &str); 11] = [
+        let classed: [(&str, &str, &str); 12] = [
             ("chat_link.rs", "\"chat-link\"", "data: the workspace and chat ids a `manut://chat/` link named, sent to main"),
             ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
             ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
+            ("lib.rs", "LANE_HELD_EVENT", "data: the SESSIONS id of a lane whose own window held a message for main (`lane-held`, item 221e), never its words"),
             ("remote_sim_acts.rs", "HOLDS_EVENT", "nothing (`remote-sim-holds`): main's hint to read which simulators a phone holds"),
             ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
             ("term_link.rs", "\"term-link\"", "data: the terminal id a `manut://` link named, sent to main"),
@@ -3895,6 +3896,7 @@ mod tests {
         assert_eq!(crate::tray::HIDDEN_EVENT, "window-hidden");
         assert_eq!(crate::remote_sim_acts::HOLDS_EVENT, "remote-sim-holds");
         assert_eq!(focus::MENU_HINT, "menu-close");
+        assert_eq!(crate::LANE_HELD_EVENT, "lane-held");
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         walk(&root, &mut files);

@@ -709,7 +709,7 @@ impl ChatSessions {
     }
 
     /// Main's page `page` says what became of a held message it took (item 221e). False when it was not that page's to settle.
-    pub fn lane_settle(&self, session: &str, command_id: &str, page: &str, how: crate::session_core::lane_held::Settled) -> bool {
+    pub fn lane_settle(&self, session: &str, command_id: &str, page: &str, how: crate::session_core::lane_held::HeldOutcome) -> bool {
         self.lane_held.lock().unwrap().settle(session, command_id, page, how)
     }
 
@@ -730,6 +730,7 @@ impl ChatSessions {
     }
 
     /// Whether SESSIONS row `session` has a message held for main's page (item 221e).
+    #[cfg(test)]
     pub fn lane_any_held(&self, session: &str) -> bool {
         self.lane_held.lock().unwrap().any_held(session)
     }

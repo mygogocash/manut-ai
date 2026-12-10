@@ -3,7 +3,8 @@ import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
-import { askKey, CLOSING_NOTES, withCore, type CoreAskNote, type CoreFeed, type FeedState } from "./coreFeed";
+import { askKey, CLOSING_NOTES, withCore, type CoreAskNote, type CoreFeed, type FeedState, type HeldView } from "./coreFeed";
+import { createHeldSends, type HeldList, type HeldSends } from "./heldSends";
 import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
 import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
@@ -26,9 +27,11 @@ const BOX_NOTES: Record<BoxNote, Key> = {
   not_kept: "second.fileNotKept",
   nothing_to_stop: "second.noteNothingToStop",
   return_failed: "second.noteReturnFailed",
-  busy: "second.noteBusy",
+  held_full: "second.noteHeldFull",
   not_stopped: "second.noteNotStopped",
   stop_unconfirmed: "second.noteStopUnconfirmed",
+  turn_ended: "second.noteTurnEnded",
+  no_room: "second.noteNoRoom",
 };
 const ASK_NOTES: Record<AskNote, Key> = { not_taken: "second.askNotTaken", unconfirmed: "second.askUnconfirmed" };
 // What the window says of an answer it sent through the core (item 221c): the card's own words where main's card says the same.
@@ -204,6 +207,59 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
   );
 }
 
+// What the window says of each message it held for main (item 221e), by where the core says it is.
+const HELD_WORDS: Record<HeldView["state"], Key> = {
+  held: "second.heldWaiting",
+  going: "second.heldGoing",
+  not_sent: "second.heldNotSent",
+  unconfirmed: "second.heldUnconfirmed",
+  // the core lists neither of these two; a list from an older read may still hold one for a moment
+  with_main: "second.heldGoing",
+  cancelled: "second.heldGoing",
+};
+/** The box's field, which a held message put back is given focus in. */
+const BOX_FIELD = "second-box-field";
+
+/** The messages this window held for main while main was away (item 221e, `heldSends.ts`): each with where it is, and, while main has not
+ *  taken it or could not, a button that puts its words back in the box. Nothing here sends: main sends what it takes. */
+function HeldMessages({ list, putBack }: { list: HeldList; putBack: (m: HeldView) => void }) {
+  if (!list.items.length) return null;
+  return (
+    <ul className="lane-held" aria-label={t("second.heldList")} data-testid="second-held">
+      {list.items.map((m) => {
+        const back = typeof m.text === "string" && (m.state === "held" || m.state === "not_sent" || m.state === "unconfirmed");
+        return (
+          <li key={m.command_id} className="lane-held-row" data-testid="second-held-row" data-state={m.state}>
+            {m.text && <p className="lane-held-words">{m.text}</p>}
+            <p className="lane-note" data-testid="second-held-state">
+              {t(HELD_WORDS[m.state])}
+            </p>
+            {back && (
+              <button
+                type="button"
+                className="lane-act"
+                data-testid="second-held-back"
+                onClick={() => {
+                  // the button goes with the row once its words are back, so the box takes focus first, where the words land
+                  document.getElementById(BOX_FIELD)?.focus();
+                  putBack(m);
+                }}
+              >
+                {t(m.state === "held" ? "second.heldTakeBack" : "second.heldPutBack")}
+              </button>
+            )}
+          </li>
+        );
+      })}
+      {list.stale && (
+        <li className="lane-note" data-testid="second-held-stale">
+          {t("second.heldStale")}
+        </li>
+      )}
+    </ul>
+  );
+}
+
 /** The box: the owner's draft, typed here. Enter sends and Shift+Enter breaks the line, as in the main window's box, and Enter that
  *  commits an input method's composition sends nothing. Send is offered once for each message: it is off while one goes. */
 function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; actions: LaneActions }) {
@@ -221,6 +277,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
     >
       <textarea
         ref={field}
+        id={BOX_FIELD}
         className="lane-input"
         rows={3}
         value={state.text}
@@ -258,7 +315,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
  *  person's choice of what to see of Kit's work (item 251b): the owner's view is the conversation and its box alone, so the pane beside
  *  the lane is drawn only in the developer's, as the main window draws it. The pane's own state is not touched by it: a switch to the
  *  developer's view shows the pane at once, from what main already published. */
-export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null, acts = false }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null; acts?: boolean }) {
+export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null, acts = false, heldList = NO_HELD_LIST, heldSends = null }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null; acts?: boolean; heldList?: HeldList; heldSends?: HeldSends | null }) {
   const withPane = showsCode(codeView) && !!pane && !!view.side;
   return (
     <main className="second lane" data-testid="second-window" data-screen="ready" aria-busy={waiting}>
@@ -278,6 +335,8 @@ export function LaneView({ view, state, waiting, actions, pane, scope = "lane", 
       <div className={withPane ? "lane-body with-pane" : "lane-body"} data-code-view={codeView}>
         <div className="lane-col">
           <Transcript view={view} state={state} waiting={waiting} actions={actions} core={core} />
+          {/* what this window held for main while main was away (item 221e), drawn whether or not main answers now */}
+          <HeldMessages list={heldList} putBack={(m) => void (heldSends && m.text && actions.putBack(m.text, () => heldSends.takeBack(m.command_id)))} />
           {/* while main is away and the window reads the core, Send and Stop go through it and do not wait (item 221d) */}
           <Box state={state} waiting={waiting && !acts} actions={actions} />
         </div>
@@ -314,7 +373,7 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
   useLayoutEffect(() => {
     awayRef.current = stale;
   }, [stale]);
-  const [kit] = useState<{ actions: LaneActions; pane: PaneActions; runner: IntentRunner } | null>(() => {
+  const [kit] = useState<{ actions: LaneActions; pane: PaneActions; runner: IntentRunner; heldSends: HeldSends | null } | null>(() => {
     const view = held.snapshot?.view;
     if (view?.kind !== "lane") return null;
     const runner = createIntentRunner({ client, bridge });
@@ -324,19 +383,24 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
     const kept = identity.target.kind === "lane" ? createWindowDraft(identity.scopeGeneration, identity.target.laneId) : null;
     // while main is not answering, Send and Stop go through the core the window reads, read at each press (item 221d)
     const core = feed ? { send: (text: string) => feed.send(text), stopTurn: () => feed.stopTurn() } : null;
-    return { pane, runner, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush(), core, away: () => awayRef.current, kept }) };
+    // what the window held for main, read from the core so a reload finds it again (item 221e)
+    const heldReader = feed?.heldReader() ?? null;
+    const heldSends = heldReader ? createHeldSends({ reader: heldReader }) : null;
+    return { pane, runner, heldSends, actions: createLaneActions({ client, bridge, draft: view.draft, runner, beforeReturn: () => pane.flush(), core, away: () => awayRef.current, kept, onHeld: () => heldSends?.refresh() }) };
   });
   const actions = kit?.actions ?? null;
   // Close Window (⌘W) in this window is Return (item 163l): the box's words and an edit not yet in main go first, as the button's do, and
   // a return that could not pass them on leaves the lane here and says so. Registered while the lane view is mounted, and no longer.
   useEffect(() => (kit ? onCloseRequest(() => kit.actions.giveBack()) : undefined), [kit]);
   const state = useSyncExternalStore(actions?.subscribe ?? NO_SUBSCRIPTION, actions?.getState ?? NO_STATE, actions?.getState ?? NO_STATE);
+  const heldList = useSyncExternalStore(kit?.heldSends?.subscribe ?? NO_SUBSCRIPTION, kit?.heldSends?.getSnapshot ?? NO_HELD, kit?.heldSends?.getSnapshot ?? NO_HELD);
   useEffect(
     () => () => {
       kit?.actions.dispose();
       kit?.pane.dispose();
       // the runner is the window's, lent to both: its receipt poll ends with the page (item 163o)
       kit?.runner.dispose();
+      kit?.heldSends?.dispose();
     },
     [kit],
   );
@@ -347,11 +411,13 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
   const cards = drawn && reading ? { state: core, answer: reading.answer.bind(reading) } : null;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
-  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} acts={stale && !!feed} />;
+  return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} acts={stale && !!feed} heldList={heldList} heldSends={kit.heldSends} />;
 }
 
 const NO_SUBSCRIPTION = () => () => {};
 const NO_STATE = (): LaneState => EMPTY;
 const NO_FEED = (): FeedState => QUIET;
+const NO_HELD_LIST: HeldList = Object.freeze({ items: Object.freeze([]), stale: false });
+const NO_HELD = (): HeldList => NO_HELD_LIST;
 const QUIET: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: new Set<string>(), answers: { answering: [], notes: {} } });
 const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false });
