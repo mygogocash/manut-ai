@@ -58,15 +58,23 @@ interface CoreCards {
 
 /** One ask as a card with its buttons: the card's title, the whole of what it asks for, and the choices main offers the window, in the words
  *  main gave them. An ask that is going or settled has no buttons and says which. Everything drawn is text, and nothing of the action is cut. */
-function AskCard({ row, how }: { row: AskRow; how: AskHow }) {
+function AskCard({ row, how, words, setWords }: { row: AskRow; how: AskHow; words: string; setWords(words: string): void }) {
   const { busy, note, waiting } = how;
+  // An answer disables the buttons that were just pressed, and one the core says is over takes them away: focus goes to the title first
+  // (CodeRabbit on #969), so a keyboard user is never left on a control that is gone.
+  const title = useRef<HTMLHeadingElement>(null);
+  const answer = (choiceId: string, text?: string) => {
+    title.current?.focus();
+    how.answer(choiceId, text);
+  };
   // a question's own words (item 265): typed here and sent with its text option, kept while an answer that was not taken is tried again
   const question = row.askKind === "clarification";
   const own = question ? row.options.find((o) => o.id === OWN_WORDS) : undefined;
-  const [words, setWords] = useState("");
   return (
     <li className="lane-row lane-ask" data-testid="second-ask" data-state={row.state} data-item={row.itemId}>
-      <h2 className="lane-ask-title">{row.title}</h2>
+      <h2 ref={title} tabIndex={-1} className="lane-ask-title">
+        {row.title}
+      </h2>
       {row.exactAction && (
         <pre className="lane-ask-action" data-testid="second-ask-action">
           {row.exactAction}
@@ -84,7 +92,7 @@ function AskCard({ row, how }: { row: AskRow; how: AskHow }) {
                 className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
                 disabled={busy || waiting}
                 data-testid={`second-ask-${option.id}`}
-                onClick={() => how.answer(option.id)}
+                onClick={() => answer(option.id)}
               >
                 {option.label}
               </button>
@@ -96,7 +104,7 @@ function AskCard({ row, how }: { row: AskRow; how: AskHow }) {
           className="lane-ask-own"
           onSubmit={(e) => {
             e.preventDefault();
-            if (words.trim()) how.answer(OWN_WORDS, words.trim());
+            if (words.trim()) answer(OWN_WORDS, words.trim());
           }}
         >
           <input
@@ -157,6 +165,39 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
     const said = state.askNotes[row.itemId];
     return { busy: state.answering.includes(row.itemId), note: said ? ASK_NOTES[said] : null, closed: false, waiting, answer: (choiceId, text) => void actions.answer(row.itemId, choiceId, text) };
   };
+  // The words typed for an ask live here, not in the card, so a card that is drawn from the other source keeps them (CodeRabbit on
+  // #969). Main counts an ask's `presentationVersion` from 1 and the core stamps its own `ask_gen`, so the two differ for one ask and
+  // the version is compared only within one source: the same source with a new version is a replaced ask, and starts empty.
+  const [typed, setTyped] = useState<Record<string, { source: string; version: number; words: string }>>({});
+  const sourceOf = (row: AskRow) => (core?.state.asks.has(row.itemId) ? "core" : "main");
+  const wordsOf = (row: AskRow) => {
+    const kept = typed[row.itemId];
+    return kept && (kept.source !== sourceOf(row) || kept.version === row.presentationVersion) ? kept.words : "";
+  };
+  // An ask that is no longer in the list leaves no words behind, and the words of one that moved to the other source are stamped with
+  // the new source and version, so a later replacement by that source is told apart from the move.
+  useEffect(() => {
+    const asks = new Map(view.items.flatMap((i) => (i.kind === "ask" ? [[i.itemId, i] as const] : [])));
+    setTyped((now) => {
+      let changed = false;
+      const next: typeof now = {};
+      for (const [k, kept] of Object.entries(now)) {
+        const row = asks.get(k);
+        if (!row) {
+          changed = true;
+          continue;
+        }
+        const source = sourceOf(row);
+        if (kept.source !== source) {
+          changed = true;
+          next[k] = { source, version: row.presentationVersion, words: kept.words };
+        } else next[k] = kept;
+      }
+      return changed ? next : now;
+    });
+    // sourceOf reads `core`, which is a dependency
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.items, core]);
   const list = useRef<HTMLOListElement>(null);
   const atFoot = useRef(true);
   useLayoutEffect(() => {
@@ -192,8 +233,7 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
       )}
       {view.items.map((row) =>
         row.kind === "ask" ? (
-          // keyed by the generation too, so the words typed for an ask the agent replaced are not carried to the new one
-          <AskCard key={`${row.itemId}:${row.presentationVersion}`} row={row} how={howOf(row)} />
+          <AskCard key={row.itemId} row={row} how={howOf(row)} words={wordsOf(row)} setWords={(words) => setTyped((now) => ({ ...now, [row.itemId]: { source: sourceOf(row), version: row.presentationVersion, words } }))} />
         ) : (
           <li key={row.itemId} className="lane-row" data-testid="second-row">
             {row.text}
@@ -344,7 +384,9 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
   const drawn = stale && sent?.kind === "lane" && core.rows.length > 0;
   const view = drawn ? { ...sent, items: withCore(sent.items, core.rows) } : sent;
   // the cards drawn from the core, answered through it, and what the core could not give: only while its rows are drawn (item 221c)
-  const cards = drawn && reading ? { state: core, answer: reading.answer.bind(reading) } : null;
+  // The feed's own words about its history (a read that failed, a cut) reach the transcript even when no core row is drawn (CodeRabbit on
+  // #969); with no rows it holds no ask, so no card is answered through it.
+  const cards = stale && reading ? { state: core, answer: reading.answer.bind(reading) } : null;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
   return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} acts={stale && !!feed} />;

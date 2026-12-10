@@ -7,6 +7,7 @@ import { initialState, reduce, type Action, type AppState } from "../state/store
 import type { BridgeEvent } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import { createCoreFeed, FEED_ENTRIES, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type LaneReceipt } from "./coreFeed";
+import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
 import { LIMITS, type ViewItem } from "./protocol";
 import { PROTOCOL_VERSION, type SnapshotIdentity } from "./types";
@@ -458,7 +459,8 @@ describe("what came before this run, and a cut", () => {
     atLimit.older = earlier(10);
     const whole = createCoreFeed("s1", atLimit.reader, { later: (f) => f() });
     await settle();
-    expect(whole.getSnapshot()).toMatchObject({ older: "none", cut: false });
+    // no entry was dropped at the limit, but that many entries are more rows than the window draws, so the rest is in main's view
+    expect(whole.getSnapshot()).toMatchObject({ older: "in_main", cut: false });
   });
 });
 
@@ -514,6 +516,44 @@ describe("the window's words and main's", () => {
     const { main, window } = asksOf(asking(ask));
     expect(main).toHaveLength(1);
     expect(window).toEqual(main);
+  });
+});
+
+// CodeRabbit on #969 and #959: what the journal changed is not offered as an action, and a feed that kept only the newest rows says so.
+describe("what the journal masked and what the rows could not hold", () => {
+  const cards = (rows: readonly ViewItem[]) => rows.filter((r) => r.kind === "ask");
+  const entries = (events: Record<string, unknown>[]): Entry[] => events.map((e, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + i, event: e as Entry["event"] }));
+
+  it("draws an approval whose command the journal masked as words only, and one it left whole as a card", () => {
+    const masked = rowsOf(entries([approval("r1", 2, `PASSWORD="${MASK}" echo ok`)]), 0);
+    expect(cards(masked)).toHaveLength(0);
+    expect(masked).toHaveLength(1);
+    expect(masked[0]).toMatchObject({ kind: "text" });
+    expect(cards(rowsOf(entries([approval("r2", 3)]), 0))).toHaveLength(1);
+  });
+
+  it("leaves out a choice the journal masked, keeps the others answerable, and refuses a press on the masked one", async () => {
+    const ask = { event: "clarify.request", request_id: "q1", question: "Which key?", choices: ["hello", MASK], ask_gen: 5 };
+    const [card] = cards(rowsOf(entries([ask]), 0)) as Extract<ViewItem, { kind: "ask" }>[];
+    expect(card.options.map((o) => o.id)).toEqual(["c0", "other"]);
+    const core = standIn(kept([ask]));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 7 });
+    await settle();
+    expect(await feed.answer(card.itemId, "c1")).toBe("unavailable");
+    expect(core.answers).toHaveLength(0);
+    expect(await feed.answer(card.itemId, "c0")).toBe("accepted");
+    expect(core.answers[0]).toMatchObject({ answer: "hello" });
+  });
+
+  it(`says older history shows in main when only the newest ${LIMITS.items} rows are kept, and not when every row fits`, async () => {
+    const messages = (n: number) => kept(Array.from({ length: n }, (_, i) => ({ event: "message", id: `m${i}`, text: `t ${i}` })));
+    const over = createCoreFeed("s1", standIn(messages(LIMITS.items + 1)).reader, { later: (f) => f() });
+    await settle();
+    expect(over.getSnapshot().rows).toHaveLength(LIMITS.items);
+    expect(over.getSnapshot()).toMatchObject({ older: "in_main", cut: false });
+    const fits = createCoreFeed("s1", standIn(messages(LIMITS.items)).reader, { later: (f) => f() });
+    await settle();
+    expect(fits.getSnapshot()).toMatchObject({ older: "none" });
   });
 });
 

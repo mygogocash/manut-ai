@@ -7,7 +7,7 @@ import { computerWords } from "../chat/cards/computerCard";
 import { plainAsk } from "../chat/cards/plain";
 import { computerAsk } from "../computer/computerAsk";
 import { t } from "../i18n";
-import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
+import { MASK, maskSecrets, revealHidden, showCommand } from "../lib/secrets";
 import { askOpen } from "../state/selectors";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
@@ -91,6 +91,10 @@ export interface AskStamper {
   questions?: boolean;
   /** False when approvals stay words only, for a lane whose access answers questions alone. */
   approvals?: boolean;
+  /** True when the asks come from the journal, which masks every string as prose (`journal.rs`), not as a command. A command it changed
+   *  is not the command the agent asked to run, and an answer settles the original, so such an approval is words only; a question's
+   *  choice it changed is left out of the card, since the answer would carry the mask and not the choice. */
+  journalMasked?: boolean;
   /** What main's card reads of the approval (its buttons and Kit's words); the plain card's when absent. */
   card?(item: ApprovalItem): CardReading;
 }
@@ -100,6 +104,9 @@ export interface AskStamper {
 export function askRow(item: ApprovalItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
   const parts = asks && asks.approvals !== false ? askParts(item, asks.card?.(item)) : null;
   if (!asks || !parts || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  // what the card would show is not what is pending once the journal masked it: no button may stand for the original action
+  // (the raw fields are read, since the card's own masking of a key it was given whole also writes the mask)
+  if (asks.journalMasked && [item.command, item.plan, item.title, item.cwd, item.tool?.line, item.tool?.shownLine].some((f) => typeof f === "string" && f.includes(MASK))) return null;
   const ref = { kind: "ask", askKind: "approval", itemId: item.id, requestId: item.request_id, title: parts.title, exactAction: parts.exactAction } as const;
   if (askOpen(items as ChatItem[], item)) return { ...ref, ...asks.live(item, parts, shop), options: parts.options, state: asks.pending(item) ? "pending" : "open" };
   // what settled it is its one option, in the card's own words for it: the view shows no buttons and says what was chosen
@@ -109,8 +116,10 @@ export function askRow(item: ApprovalItem, shop: string | null, items: readonly 
 
 /** A question as a card with its choices while it is open, and as its answer once it has one (item 265); null otherwise, and it is words. */
 export function questionRow(item: ClarifyItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
-  const parts = asks?.questions ? questionParts(item) : null;
-  if (!asks || !parts || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  const found = asks?.questions ? questionParts(item) : null;
+  if (!asks || !found || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  // a choice the journal masked is not offered: pressing it would answer with the mask. The ones it left whole stay answerable.
+  const parts = asks.journalMasked ? { ...found, options: found.options.filter((o) => !o.label.includes(MASK)) } : found;
   const ref = { kind: "ask", askKind: "clarification", itemId: item.id, requestId: item.request_id, title: parts.title, exactAction: parts.exactAction } as const;
   if (item.answer === undefined && askOpen(items as ChatItem[], item)) return { ...ref, ...asks.live(item, parts, shop), options: parts.options, state: asks.pending(item) ? "pending" : "open" };
   if (item.answer !== undefined) {

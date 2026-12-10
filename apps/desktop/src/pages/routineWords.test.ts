@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
-import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
+import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
 
 const BOOT = Date.UTC(2026, 10, 22, 3, 0) / 1000;
 /** A press's time, sent unchanged with every retry of that press, as the page sends it. */
@@ -28,6 +28,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** One Enter's request id, as the page makes one. */
+const REQUEST = "enter-0000000000000001";
+
 const PROPOSAL: RoutineProposal = { name: "Every Friday at 16:00 post the stall", action: "send", trigger: { kind: "weekly", weekdays: [5], at: "16:00" }, when: "Every Friday at 16:00", timeZone: ZONE, asksFirst: true };
 
 beforeEach(() => setLang("en"));
@@ -38,7 +41,7 @@ describe("the words box and its card", () => {
     const rt = await demo();
     const { shop } = await rt.request("routine.list", {});
     const before = (await rt.request("routine.list", {})).routines;
-    const { proposal } = await rt.request("routine.propose", { shop, words: "Every Friday at 4pm, post where the stall will be" });
+    const { proposal } = await rt.request("routine.propose", { shop, words: "Every Friday at 4pm, post where the stall will be", request: REQUEST });
     expect(proposal).toMatchObject({ action: "send", asksFirst: true, when: "Every Friday at 16:00" });
     expect((await rt.request("routine.list", {})).routines).toEqual(before);
 
@@ -61,7 +64,7 @@ describe("the words box and its card", () => {
     const rt = await demo();
     const { shop } = await rt.request("routine.list", {});
     const before = (await rt.request("routine.list", {})).routines;
-    const { proposal } = await rt.request("routine.propose", { shop, words: "Every day at 9 reply to messages" });
+    const { proposal } = await rt.request("routine.propose", { shop, words: "Every day at 9 reply to messages", request: REQUEST });
     const open: WordsUi = { ...WORDS_START, text: "Every day at 9 reply to messages", proposal };
     expect(wordsReduce(open, { type: "cancel" })).toEqual({ ...open, proposal: null });
     expect((await rt.request("routine.list", {})).routines).toEqual(before);
@@ -88,8 +91,8 @@ describe("the words box and its card", () => {
   it("says in Practice what it could not read, in words, never a card", async () => {
     const rt = await demo();
     const { shop } = await rt.request("routine.list", {});
-    await expect(rt.request("routine.propose", { shop, words: "Post the new arrivals" })).rejects.toMatchObject({ code: "unclear_when", message: "I could not tell when it should run. Try: every day at 9." });
-    await expect(rt.request("routine.propose", { shop, words: "x".repeat(81) })).rejects.toMatchObject({ code: "too_long", message: "Keep it to 80 characters." });
+    await expect(rt.request("routine.propose", { shop, words: "Post the new arrivals", request: REQUEST })).rejects.toMatchObject({ code: "unclear_when", message: "I could not tell when it should run. Try: every day at 9." });
+    await expect(rt.request("routine.propose", { shop, words: "x".repeat(81), request: REQUEST })).rejects.toMatchObject({ code: "too_long", message: "Keep it to 80 characters." });
   });
 
   it("drops an answer that lands after a newer turn was taken, as a workspace switch takes one", async () => {
@@ -263,5 +266,45 @@ describe("Run it again", () => {
     expect(run).toMatchObject({ status: "done", reason: null });
     expect(await rt.request("jobs.get", { job: run.job! })).toMatchObject({ stage: "drafted" });
     expect(asks).toEqual([]);
+  });
+});
+
+describe("one request per Enter (item 237t2)", () => {
+  it("makes one id per Enter, sends nothing for a second Enter while the first is on its way, and a new one after", async () => {
+    let n = 0;
+    const reads = new WordsReads(() => `enter-${String(++n).padStart(16, "0")}`);
+    const sent: string[] = [];
+    const first = deferred<string>();
+    const pending = reads.read("shop-a", (request) => (sent.push(request), first.promise));
+    expect(await reads.read("shop-a", (request) => (sent.push(request), Promise.resolve("again")))).toBe("busy");
+    first.resolve("card");
+    expect(await pending).toEqual({ ok: true, value: "card" });
+    expect(sent).toEqual(["enter-0000000000000001"]);
+    // The owner's next Enter is a new request, a lost answer before it included: nothing is asked again by itself.
+    await reads.read("shop-a", (request) => (sent.push(request), Promise.reject(new Error("lost"))));
+    await reads.read("shop-a", (request) => (sent.push(request), Promise.resolve("card")));
+    expect(sent).toEqual(["enter-0000000000000001", "enter-0000000000000002", "enter-0000000000000003"]);
+  });
+
+  it("keys the read by workspace: one on its way in one leaves the other free", async () => {
+    const reads = new WordsReads(() => crypto.randomUUID());
+    const held = deferred<string>();
+    void reads.read("shop-a", () => held.promise);
+    expect(await reads.read("shop-b", () => Promise.resolve("b"))).toEqual({ ok: true, value: "b" });
+    held.resolve("a");
+  });
+
+  it("drops an answer that lands after a reset, as a workspace switch, sign-out or leaving the page makes one", async () => {
+    const reads = new WordsReads(() => crypto.randomUUID());
+    const late = deferred<string>();
+    const pending = reads.read("shop-a", () => late.promise);
+    reads.reset();
+    // A read after the reset goes at once, and the old one's late answer is dropped, never applied.
+    const fresh = deferred<string>();
+    const next = reads.read("shop-a", () => fresh.promise);
+    late.resolve("old card");
+    expect(await pending).toBe("dropped");
+    fresh.resolve("new card");
+    expect(await next).toEqual({ ok: true, value: "new card" });
   });
 });
