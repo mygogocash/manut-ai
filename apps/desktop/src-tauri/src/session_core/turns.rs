@@ -56,7 +56,9 @@ pub fn row_id(n: u64) -> String {
 /// history is the helper's record, which keeps its prefix and never drops its oldest bytes, and every replay rebuilds the same events
 /// from it, so a turn has the same id live, after any reconnect and after a restart of the app. The lane's record id is random for each
 /// process the helper starts, so two lanes, or two processes of one session, never share one; `cl-` is never a `ct-` of the app's own
-/// chats. The digest makes it one length whatever the lane's id, so it stays within [`ROW_ID_MAX`].
+/// chats. The digest makes it one length whatever the lane's id, so it stays within [`ROW_ID_MAX`]. Built where the terminal helper's
+/// lanes are (`agent_chat::daemon`, macOS alone) and in tests, so a build for another system holds no code it never calls.
+#[cfg(any(target_os = "macos", test))]
 pub fn lane_row_id(lane: &str, n: u64) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(lane.as_bytes());
