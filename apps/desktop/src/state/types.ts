@@ -568,6 +568,10 @@ export interface Ui {
   /** Pre-filled Add-member handoff opened from chat (item 327b): opens My team with AddMember on `template` for `shop`,
    *  never adding silently and always cleared on workspace switch. */
   addMemberDraft: { template: string | null; shop: string | null; seq: number } | null;
+  /** One-shot ask from Settings › Security (item 359): show My team and open its own Pause everyone question, for `shop`. It only asks:
+   *  nothing is paused until the question's own Pause is pressed on My team. Cleared once My team has read it (whether it could open the
+   *  question or not), when My team is left unread, and on a workspace switch. */
+  pauseAsk: { shop: string | null; seq: number } | null;
   /** One-shot Customize tab hint when opening Customize directly to Connections (e.g. from a tile's Connect button). */
   customizeTab: "connections" | null;
   /** One-shot hint from the Manut page's allowance offer (item 237p): open Customize with this routine's night-replies confirm open,

@@ -1385,6 +1385,28 @@ describe("store", () => {
       expect(store.getState().ui.addMemberDraft).toBeNull();
     });
 
+    it("opens My team with Pause everyone's question asked for from Settings, keeps one ask for the shop shown, and drops it on a shop switch (item 359)", async () => {
+      const { store } = await shops();
+      expect(store.getState().ui.pauseAsk).toBeNull();
+      store.actions.openPauseAsk();
+      // The page the question lives on opens, over Chat: the window that asked for it is gone, so there is nothing to go back to.
+      expect(store.getState().ui).toMatchObject({ view: "team", back: "chat", pauseAsk: { shop: "a", seq: 1 } });
+      // A second press before the page has read the first is one more ask for the same page, not a second question: the ask is a single slot.
+      store.actions.openPauseAsk();
+      expect(store.getState().ui.pauseAsk).toMatchObject({ shop: "a", seq: 2 });
+      store.actions.clearPauseAsk();
+      expect(store.getState().ui.pauseAsk).toBeNull();
+      // Clearing nothing changes nothing: the same state object comes back, so no page draws again for it.
+      const before = store.getState();
+      store.actions.clearPauseAsk();
+      expect(store.getState()).toBe(before);
+      // An ask for shop a that My team never read is gone once the owner switches to shop b, so b does not open a question nobody asked for.
+      store.actions.openPauseAsk();
+      expect(store.getState().ui.pauseAsk).toMatchObject({ shop: "a" });
+      await store.actions.switchShop("b");
+      expect(store.getState().ui.pauseAsk).toBeNull();
+    });
+
     it("forwards addId on teamAdd and distinguishes lost-reply replay from another device's race win (item 327b)", async () => {
       const { f, store } = await shops();
       const baseReq = f.bridge.request;

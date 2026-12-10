@@ -86,6 +86,7 @@ export function blankState(kept: Kept = NOTHING_KEPT): AppState {
       firstRun: kept.firstRun,
       hello: null,
       addMemberDraft: null,
+      pauseAsk: null,
       customizeTab: null,
       customizeNight: null,
       firstRunAsk: kept.firstRunAsk,

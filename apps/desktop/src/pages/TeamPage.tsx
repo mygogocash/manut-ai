@@ -825,6 +825,23 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // The question lives in the grid: from a member's page the palette's Pause goes back to the grid first, so it is seen (CodeRabbit on #849)
   const pausePlace = useMemo(() => (offersPause ? { ask: () => (setViewing(null), askRef.current()) } : null), [offersPause]);
   usePlace("pause", pausePlace);
+  // Pause everyone asked for from Settings › Security (item 359) is this same question, opened through this same place: Security has no way
+  // to pause of its own and the pause is still pressed here. The ask is read once, at the first moment the page can say what it offers (a read
+  // that is on its way is waited for, and so is a switch of workspaces, which holds that read and may end showing another team), and is gone
+  // after that whether the question opened or not: a pause that is not offered now (paused already, nobody to pause, offline, a person who
+  // only helps) must not open its question later on a quiet moment. An ask for another shop is left for the switch to clear
+  // (`shop.switched`).
+  const pauseAsk = s.ui.pauseAsk;
+  const readingTeam = !helped && online && (unsure || state.kind === "loading");
+  useEffect(() => {
+    if (!pauseAsk || pauseAsk.shop !== shop || readingTeam || loadState === "loading") return;
+    s.clearPauseAsk();
+    pausePlace?.ask();
+    // `s` is the store handle; `pausePlace` follows what the page offers now.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pauseAsk, shop, readingTeam, loadState, pausePlace]);
+  // An ask this page never got to read (it was left first) is not kept for a later visit.
+  useEffect(() => () => getStore().actions.clearPauseAsk(), []);
   // Picks a currently laid-out element so narrow-viewport focus recovery lands on the visible overflow trigger when desktop buttons are hidden.
   const visibleEl = (selector: string): HTMLElement | null => {
     const el = document.querySelector<HTMLElement>(selector);

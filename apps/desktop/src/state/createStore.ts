@@ -218,6 +218,10 @@ export interface Actions {
   /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds a member silently. */
   openAddMember(template?: string | null): void;
   clearAddMemberDraft(): void;
+  /** Shows My team of the viewed shop with Pause everyone's own question open (item 359, Settings › Security). It only asks: nothing is
+   *  paused until Pause is pressed in the question there, which is the one way the team is paused. */
+  openPauseAsk(): void;
+  clearPauseAsk(): void;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
    *  its way, and waited for by one. */
   teamRename(member: string, name: string): Promise<void>;
@@ -1659,6 +1663,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamResumeMember: (member) => whileShown(() => memberHold(member, false)),
     openAddMember: (template = null) => dispatch({ type: "ui.addMemberDraft", template, shop: state.shops.current }),
     clearAddMemberDraft: () => dispatch({ type: "ui.addMemberDraft.clear" }),
+    openPauseAsk: () => dispatch({ type: "ui.pauseAsk", shop: state.shops.current }),
+    clearPauseAsk: () => dispatch({ type: "ui.pauseAsk.clear" }),
     teamAdd: (member, addId) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
