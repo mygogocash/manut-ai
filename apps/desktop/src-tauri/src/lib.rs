@@ -1,6 +1,7 @@
 mod accounts;
 mod acp_agents;
 mod api_link;
+mod api_stream;
 mod acp_chat;
 mod acp_mcp;
 mod acp_env;
@@ -154,6 +155,9 @@ struct Shell {
     buddy: Arc<ChatSessions>,
     /// Buddy's answers through the person's own AI key (own_key.rs), so Stop can end one.
     own_key: Arc<own_key::Chats>,
+    /// The allowance's streamed answers (api_stream.rs), so Stop can end one. A registry of its own, so an id of the key's
+    /// road can never stop one of these.
+    hosted_streams: Arc<own_key::Chats>,
     /// The lanes' previews (preview.rs): each a project's dev server, started by the page in a lane's own folder.
     previews: Arc<preview::Previews>,
     /// Every event of each SESSIONS chat, kept with its place and a cursor, in memory and on disk (item 217,
@@ -748,6 +752,28 @@ async fn api_request(url: String, method: String, bearer: Option<String>, body: 
         .await
         .map_err(|_| "failed".to_string())?
         .map_err(api_link::LinkError::wire)
+}
+
+/// The allowance's answer streamed as it is written (api_stream.rs): the page names the address, the owner session's token
+/// and the body, as for `api_request`, and gets back an id for Stop at once. Events come on `on_event`: a status, the body's
+/// pieces, and one end. The shell reaches only `POST /v1/buddy/hosted/stream`, whatever the page sends, and the page only
+/// ever learns `failed` if it is refused.
+#[tauri::command]
+async fn api_stream(shell: State<'_, Shell>, url: String, bearer: String, body: String, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+    let streams = shell.hosted_streams.clone();
+    let bearer = Zeroizing::new(bearer);
+    tauri::async_runtime::spawn_blocking(move || api_stream::start(&streams, &url, &bearer, &body, move |event| {
+        let _ = on_event.send(event.wire());
+    }))
+    .await
+    .map_err(|_| "failed".to_string())?
+}
+
+/// Stop the allowance's answer `id`: curl is killed and its stream ends `stopped`. One that already ended is not an error.
+#[tauri::command]
+async fn api_stream_stop(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
+    shell.hosted_streams.stop(id);
+    Ok(())
 }
 
 /// The API session the keychain holds for the connected runtime, or none (api_link.rs). Off the main thread: a locked
@@ -2553,6 +2579,8 @@ async fn buddy_close_all(shell: State<'_, Shell>) -> Result<(), String> {
     let buddy = shell.buddy.clone();
     // a reload leaves a reply that used the person's own key running, and no page would receive it
     shell.own_key.stop_all();
+    // and one on the allowance, which spends the workspace's
+    shell.hosted_streams.stop_all();
     tauri::async_runtime::spawn_blocking(move || buddy.close_all()).await.map_err(|e| e.to_string())
 }
 
@@ -3424,6 +3452,7 @@ pub fn run() {
                 chats,
                 buddy: ChatSessions::new(),
                 own_key: own_key::Chats::new(),
+                hosted_streams: own_key::Chats::new(),
                 previews: preview::Previews::new(),
                 journal,
                 table,
@@ -3474,6 +3503,8 @@ pub fn run() {
                 shell.buddy.close_all();
                 // a provider request outlives its page unless it is killed, and it spends the person's own key
                 shell.own_key.stop_all();
+                // and an allowance's answer spends the workspace's
+                shell.hosted_streams.stop_all();
                 shell.previews.close_all();
                 shell.logins.cancel_all();
             }
@@ -3860,6 +3891,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         machine_set,
         update_channel::check_update_channel,
         api_request,
+        api_stream,
+        api_stream_stop,
         api_session_read,
         api_session_write,
         api_session_clear,
@@ -4203,7 +4236,7 @@ mod tests {
         };
         let names = command_names();
         assert!(names.len() >= 90, "{}", names.len());
-        for name in ["preview_open", "preview_start", "open_external", "api_request", "chat_start"] {
+        for name in ["preview_open", "preview_start", "open_external", "api_request", "api_stream", "api_stream_stop", "chat_start"] {
             assert!(names.iter().any(|n| n == name), "{name}");
         }
         // The app's own page reaches each command and a core plugin: the refusals below are the origin's alone.

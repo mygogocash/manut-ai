@@ -70,6 +70,14 @@ export function listsPartial(machines: Pick<Machines, "entries">): boolean {
   return machines.entries.some(({ remote }) => remote.view.phase === "paired" && remote.view.partial === true);
 }
 
+/** Each paired Mac's id with whether its newest list is partial (item 222b), so a change in the whole can be told from a Mac going
+ *  away: forgetting a partial Mac makes `listsPartial` false though no list was restored (CodeRabbit on #987). */
+export function partialHosts(machines: Pick<Machines, "entries">): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  for (const { id, remote } of machines.entries) if (remote.view.phase === "paired") out.set(id, remote.view.partial === true);
+  return out;
+}
+
 /** The chat the app opens on (the design's "the last chat"): the newest that needs the person, so a notification, which
  *  says only that a Mac needs them, lands on what it was about; else the newest chat. Null opens Manut's page, the greeting. */
 export function firstChat(chats: readonly PhoneChat[]): PhoneChat | null {

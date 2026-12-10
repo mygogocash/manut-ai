@@ -42,7 +42,7 @@ describe("security-read authority histories in real workerd", () => {
         state.storage.kv.put(pilotShopKey(tenant), { selfServe: true });
         state.storage.kv.put(routineStateKey(tenant), { ...emptyState(), routines: [routine] });
       });
-      const reservation = { model, worstMillisatang, defaultCapSatang: 100_000, nowMs: NOW + offset };
+      const reservation = { model, feature: "team_work", worstMillisatang, defaultCapSatang: 100_000, nowMs: NOW + offset };
       const held = await tenantPost(tenant, "/model/reserve", "x-model", reservation);
       expect(held.status).toBe(403);
       expect(await held.json()).toEqual({ error: "not_counted_in" });

@@ -64,7 +64,7 @@ async function meter<T = Record<string, unknown>>(tenant: string, path: string, 
 
 async function reserve(tenant: string, worstMillisatang: number, nowMs = NOW): Promise<string> {
   const answer = await meter<{ callId: string }>(tenant, "/model/reserve",
-    { model: "claude-sonnet-5-5", worstMillisatang, defaultCapSatang: 20_000, nowMs });
+    { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang, defaultCapSatang: 20_000, nowMs });
   expect(answer.status).toBe(200);
   return answer.body.callId;
 }
@@ -170,7 +170,7 @@ describe("crossings of a shop's cap", () => {
       { percent: 100, at: new Date(NOW + 2_000).toISOString(), capSatang: 10, spentMillisatang: 10_000 },
     ]);
     // At the cap, the next call is refused, which notes nothing more.
-    expect((await meter(tenant, "/model/reserve", { model: "claude-sonnet-5-5", worstMillisatang: 1,
+    expect((await meter(tenant, "/model/reserve", { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 1,
       defaultCapSatang: 20_000, nowMs: NOW + 3_000 })).status).toBe(402);
 
     const entries = await crossingEntries(tenant);

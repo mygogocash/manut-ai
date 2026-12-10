@@ -153,8 +153,9 @@ export interface OwnerLink {
    *  try after a 401. */
   writeOnce(shop: string | null, path: string, body: unknown): Promise<ShopAnswer>;
   /** `write`, sent through `through` rather than the page's request command: registering this Mac goes through the shell's
-   *  own command, which keeps the credential its answer holds (outpost.ts). */
-  writeVia(shop: string | null, path: string, body: unknown, through: FetchLike): Promise<ShopAnswer>;
+   *  own command, which keeps the credential its answer holds (outpost.ts), and the allowance's streamed answer goes through the
+   *  shell's streaming command (hostedLink.ts). `signal` is read as `write` reads it. */
+  writeVia(shop: string | null, path: string, body: unknown, through: FetchLike, signal?: AbortSignal): Promise<ShopAnswer>;
   /** The person's place in `shop` ended: the host says so, and this is what the op is refused with. */
   departed(shop: string, departure: Departure): OpError;
 }

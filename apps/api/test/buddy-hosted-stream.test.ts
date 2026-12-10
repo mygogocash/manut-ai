@@ -89,7 +89,7 @@ async function lines(response: Response): Promise<Record<string, unknown>[]> {
   return text.trimEnd().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-type Call = { outcome: string; model: string; inputTokens: number; outputTokens: number; millisatang: number };
+type Call = { outcome: string; model: string; feature: string; inputTokens: number; outputTokens: number; millisatang: number };
 type Usage = { counts: { ok: number; unreadable: number; failed: number; abandoned: number }; calls: Call[]; holds: unknown[] };
 
 async function usage(tenant: string): Promise<Usage> {
@@ -128,7 +128,7 @@ describe("a whole stream", () => {
     ]);
     await opened.settled();
     const call = await settledOnce(shop.tenant);
-    expect(call).toMatchObject({ outcome: "ok", model: BUDDY_HOSTED_MODEL, inputTokens: 40, outputTokens: 20 });
+    expect(call).toMatchObject({ outcome: "ok", model: BUDDY_HOSTED_MODEL, feature: "buddy_stream", inputTokens: 40, outputTokens: 20 });
     expect(Number.isSafeInteger(call.millisatang) && call.millisatang > 0).toBe(true);
     expect(provider.calls).toBe(1);
   });
@@ -263,7 +263,7 @@ describe("the gateway's stream, stopped before a single read", () => {
       await aborted(signal);
     });
     const opened = await streamModel(bindings, shop.tenant,
-      { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
+      "buddy_stream", { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
       { provider });
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
@@ -316,7 +316,7 @@ describe("CodeRabbit's findings on merged #883", () => {
       yield { type: "text", text: "never read" };
     });
     const opened = await streamModel(bindings, shop.tenant,
-      { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
+      "buddy_stream", { model: BUDDY_HOSTED_MODEL, system: "You are Buddy.", messages: [{ role: "user", content: "hello" }], maxOutputTokens: 64 },
       { provider });
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;

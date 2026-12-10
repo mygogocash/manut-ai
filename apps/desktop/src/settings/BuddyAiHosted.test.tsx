@@ -40,14 +40,63 @@ const draw = async (hosted: (() => Promise<HostedRead>) | null) => {
   await act(async () => root.render(<BuddyAiPage host={keys} hosted={hosted} />));
 };
 const row = () => el.querySelector('[data-testid="bai-hosted"]');
+const byFeature = () => el.querySelector<HTMLElement>('[data-testid="bai-by-feature"]');
+const features = () => [...el.querySelectorAll<HTMLLIElement>('[data-testid="bai-by-feature"] li')];
 
 describe("the free allowance in Settings", () => {
   it("is a road once the backend says it is on, with this month's use in baht", async () => {
-    await draw(async () => ({ on: true, allowanceSatang: 5000, spentSatang: 1250 }));
+    await draw(async () => ({ on: true, allowanceSatang: 5000, spentSatang: 1250, byFeature: [] }));
     expect(el.querySelector('[data-testid="bai-hosted-on"]')).not.toBeNull();
     expect(el.querySelector('[data-testid="bai-hosted-soon"]')).toBeNull();
     expect(row()?.textContent).toContain(t("bai.h.use", { spent: satangText(1250), allowance: satangText(5000) }));
     expect([...el.querySelectorAll('[role="radio"]')].map((r) => r.textContent)).toContain(t("bai.hosted"));
+  });
+
+  it("shows this month's spend by feature from the same read, in the API's order, each in baht from whole satang", async () => {
+    await draw(async () => ({ on: true, allowanceSatang: 5000, spentSatang: 1252, byFeature: [
+      { feature: "before_features", spentSatang: 2 }, { feature: "buddy_routine", spentSatang: 50 }, { feature: "manut_chat", spentSatang: 1200 },
+    ] }));
+    expect(byFeature()?.dataset.state).toBe("read");
+    expect(byFeature()?.textContent).toContain(t("bai.f.title"));
+    expect(features().map((li) => li.textContent)).toEqual([
+      t("bai.f.line", { feature: t("bai.f.manutChat"), spent: satangText(1200) }),
+      t("bai.f.line", { feature: t("bai.f.buddyRoutine"), spent: satangText(50) }),
+      t("bai.f.line", { feature: t("bai.f.before"), spent: satangText(2) }),
+    ]);
+  });
+
+  it("says nothing was spent for a month with no call, and that it could not tell for a breakdown it could not read, never zero", async () => {
+    await draw(async () => ({ on: true, allowanceSatang: 5000, spentSatang: 0, byFeature: [] }));
+    expect(byFeature()?.dataset.state).toBe("none");
+    expect(byFeature()?.textContent).toContain(t("bai.f.none"));
+    act(() => root.unmount());
+    root = createRoot(el);
+    await draw(async () => ({ on: true, allowanceSatang: 5000, spentSatang: 1250, byFeature: "unknown" }));
+    expect(byFeature()?.dataset.state).toBe("unknown");
+    expect(byFeature()?.textContent).toContain(t("bai.f.unread"));
+    expect(byFeature()?.textContent).not.toContain(satangText(0));
+    expect(features()).toEqual([]);
+    // The whole is still shown: only its breakdown could not be read.
+    expect(row()?.textContent).toContain(t("bai.h.use", { spent: satangText(1250), allowance: satangText(5000) }));
+  });
+
+  it("shows no breakdown while the allowance is off or its read failed", async () => {
+    for (const hosted of [async () => ({ on: false }) as HostedRead, async () => ({ on: "unknown" }) as HostedRead]) {
+      await draw(hosted);
+      expect(byFeature()).toBeNull();
+      act(() => root.unmount());
+      root = createRoot(el);
+    }
+  });
+
+  it("names every feature in every language", () => {
+    for (const lang of ["en", "ja", "ko", "zh"] as const) {
+      setLang(lang);
+      for (const key of ["bai.f.manutChat", "bai.f.teamWork", "bai.f.dailySummary", "bai.f.buddyChat", "bai.f.buddyStream",
+        "bai.f.buddyRoutine", "bai.f.before"] as const) {
+        expect(t(key), `${lang} ${key}`).not.toBe(key);
+      }
+    }
   });
 
   it("stays coming soon while it is off", async () => {
@@ -88,10 +137,12 @@ describe("the free allowance in Settings", () => {
     await act(async () => shops("b"));
     expect(finish).toHaveLength(2);
     // the first workspace's answer comes last: nothing of it is shown in the second
-    await act(async () => finish[1]!({ on: true, allowanceSatang: 100, spentSatang: 10 }));
-    await act(async () => finish[0]!({ on: true, allowanceSatang: 9900, spentSatang: 9000 }));
+    await act(async () => finish[1]!({ on: true, allowanceSatang: 100, spentSatang: 10, byFeature: [{ feature: "buddy_chat", spentSatang: 10 }] }));
+    await act(async () => finish[0]!({ on: true, allowanceSatang: 9900, spentSatang: 9000, byFeature: [{ feature: "team_work", spentSatang: 9000 }] }));
     expect(row()?.textContent).toContain(t("bai.h.use", { spent: satangText(10), allowance: satangText(100) }));
     expect(row()?.textContent).not.toContain(satangText(9000));
+    // The spend by feature is the second workspace's too, never the first's.
+    expect(features().map((li) => li.dataset.feature)).toEqual(["buddy_chat"]);
   });
 
   it("moves focus off the hosted road before a switch of workspace removes it", async () => {
@@ -99,7 +150,7 @@ describe("the free allowance in Settings", () => {
     const shops = (current: string) => store.dispatch({ type: "shops", list: [], current, left: [] });
     shops("a");
     let n = 0;
-    await draw(() => (n++ === 0 ? Promise.resolve({ on: true, allowanceSatang: 100, spentSatang: 10 } as HostedRead) : new Promise<HostedRead>(() => {})));
+    await draw(() => (n++ === 0 ? Promise.resolve({ on: true, allowanceSatang: 100, spentSatang: 10, byFeature: [] } as HostedRead) : new Promise<HostedRead>(() => {})));
     const radios = () => [...el.querySelectorAll<HTMLButtonElement>('[data-testid="bai-road"] [role="radio"]')];
     radios().find((r) => r.textContent === t("bai.hosted"))!.focus();
     await act(async () => shops("b"));

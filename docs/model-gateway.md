@@ -207,12 +207,32 @@ email sending is off. The crossing is noted, logged and listed.
 
 ## The metering record
 
-One record per call, stored under the shop: `id`, `at` (when the budget was reserved), `model`, `inputTokens`,
-`outputTokens`, `millisatang`, `satang` (rounded up, for reading) and `outcome` (`ok`, `failed`, `unreadable` or
-`abandoned`). Token counts are zero for the last three. Each month also keeps a total: millisatang spent, calls by
-outcome, `refused`, tokens, the cap it was last measured against (`capSatang`) and its `crossings` of it. The records
+One record per call, stored under the shop: `id`, `at` (when the budget was reserved), `model`, `feature` (what made
+the call, below), `inputTokens`, `outputTokens`, `millisatang`, `satang` (rounded up, for reading) and `outcome` (`ok`,
+`failed`, `unreadable` or `abandoned`). Token counts are zero for the last three. Each month also keeps a total:
+millisatang spent, calls by outcome, `refused`, tokens, the cap it was last measured against (`capSatang`), its
+`crossings` of it, and its spend by feature (`features`). The records
 are metadata only. No prompt or answer text is ever sent to the ledger, and a test checks that the export holds
 neither.
+
+### Spend by feature (item 304f)
+
+Every caller of the gateway names what made the call, from the closed list in `apps/api/src/model-features.ts`:
+`manut_chat` (the owner's chat with Manut, `POST /v1/chat/messages`), `team_work` (a worker of the team doing a job),
+`daily_summary`, `buddy_chat` (`POST /v1/buddy/hosted/chat`), `buddy_stream` (`POST /v1/buddy/hosted/stream`) and
+`buddy_routine` (`POST /v1/buddy/hosted/routine`). The route names it in code, never a body field or the page: `callModel`,
+`callModelNamed` and `streamModel` take it as a required argument, so a new caller without one does not compile, and a
+value off the list (a cast, plain JavaScript) is 400 `invalid_request` before anything is held. The meter refuses a
+reservation without one too (400), so no call is held without a feature.
+
+Each month keeps one share per feature, `{ spentMillisatang, calls }` (`calls` counts the calls that ended: settled,
+released or abandoned; refusals at the cap stay in the month's `refused`). The share is written in the same storage
+transaction as the whole, by the one step every way a call ends goes through, so the shares always add up to the month's
+`spentMillisatang` and to its ended calls. A record, a hold or a month written before item 304f has no feature: it reads as
+`before_features`, a bucket of its own that no caller can name. A month's spend that is in no share (a month kept from
+before, or written by a Worker from before) reads as `before_features` too, never dropped and never put into a feature it
+was not, and the next settle writes those shares as they read. A share under a name no longer on the list reads as
+`before_features` as well.
 
 Tenant export includes the meter as `model`: `{ capOverride, months, calls, holds }`, each month with its cap and
 crossings. Tenant deletion wipes it with the rest of the TenantObject, before the tombstone, along with the notice
@@ -221,7 +241,7 @@ waiting to be sent, and clears the object's alarm; AuthObject's row goes with th
 ## Calling a model from code
 
 ```ts
-const result = await callModel(env, tenant, {
+const result = await callModel(env, tenant, "manut_chat", {
   model: "claude-haiku-5-5",
   system: "You are Nam, the shop's sales chat.",
   messages: [{ role: "user", content: "มีไซซ์ M ไหมคะ" }],
@@ -280,12 +300,16 @@ A shop's spend, cap and calls for one Bangkok month: the current one, unless `mo
   "counts": { "ok": 2, "failed": 0, "unreadable": 0, "abandoned": 0, "refused": 0 },
   "tokens": { "input": 2000, "output": 1000 },
   "crossings": [],
-  "calls": [{ "id": "call-…", "at": "2026-11-23T03:00:01.000Z", "model": "claude-sonnet-5-5",
+  "byFeature": [{ "feature": "manut_chat", "spentSatang": 49, "spentMillisatang": 49000, "calls": 2 }],
+  "calls": [{ "id": "call-…", "at": "2026-11-23T03:00:01.000Z", "model": "claude-sonnet-5-5", "feature": "manut_chat",
               "inputTokens": 1000, "outputTokens": 500, "millisatang": 24500, "satang": 25, "outcome": "ok" }],
   "holds": []
 }
 ```
 
+`byFeature` lists the month's spend by feature ("Spend by feature"), only the features that made a call, in the list's
+order with `before_features` last: each share's exact `spentMillisatang`, which add up to the month's, and its
+`spentSatang` rounded up, so the rounded shares can add up to a satang or two more than the rounded whole, never less.
 `calls` lists the month's newest 200 records first. `holds` lists the reservations still open, each with its
 `worstMillisatang` and when it `expiresAt`. `crossings` lists the thresholds the month's charged spend has reached,
 lowest first, each `{ percent, at, capSatang, spentSatang, spentMillisatang }`: 80 or 100, when it was noted, the cap

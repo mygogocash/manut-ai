@@ -675,7 +675,7 @@ describe("pings", () => {
       { method: "POST", headers: { "content-type": "application/json", "x-model": "1" },
         body: JSON.stringify({ tenant: shop.tenant, ...body }) })).json() as Promise<{ callId: string }>;
     const nowMs = Date.UTC(2027, 0, 10);
-    const { callId } = await meter("/model/reserve", { model: "claude-sonnet-5-5", worstMillisatang: 17_000_000,
+    const { callId } = await meter("/model/reserve", { model: "claude-sonnet-5-5", feature: "manut_chat", worstMillisatang: 17_000_000,
       defaultCapSatang: 20_000, nowMs });
     await meter("/model/settle", { callId, inputTokens: 1, outputTokens: 1, millisatang: 17_000_000, nowMs });
     expect(await feed.next()).toEqual(PING);
