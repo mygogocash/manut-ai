@@ -818,8 +818,9 @@ export type BridgeEvent =
    *  set by the app on a coding chat's turn that starts with chats on its "Kit may reach" list (item 102k). `share`: set by the app on
    *  a coding chat's turn that starts while sharing a file is offered there (item 246). `since` (ms): when the work this turn shows
    *  began, from a runtime that learns there is a turn only once its answer came (Connected's chat: the API answers a message whole,
-   *  and a refused message is no turn), so the line says how long the answer took, not "0s". */
-  | (EventBase & { event: "turn.start"; helpers?: true; reach?: true; share?: true; since?: number; turn?: number })
+   *  and a refused message is no turn), so the line says how long the answer took, not "0s". `turn` and `turn_id`: the session core's
+   *  number for the turn (item 221e) and the id its row takes in main's store and in a lane's own window alike (item 221g). */
+  | (EventBase & { event: "turn.start"; helpers?: true; reach?: true; share?: true; since?: number; turn?: number; turn_id?: string })
   /** `retry`: the agent tries the turn again by itself (OmO's `auto_retry_start`); the line says which try. */
   | (EventBase & { event: "status"; text: string; retry?: { attempt: number; max: number } })
   /** The agent is thinking; `text` is what it thought, when the agent sends it (SESSIONS agents). */

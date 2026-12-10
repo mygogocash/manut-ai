@@ -237,7 +237,12 @@ through `chat_stop_turn`, the same turn-bound check the core's `core_lane_stop` 
 turn runs. A lane whose runtime numbers no turns stops unnamed, as before. A held message main does not take within `HELD_WAIT`
 (two minutes) reads expired: it is never handed to a page that comes back later, and its words can be put back in the box. A structured
 answer (several questions in one ask) reads as main's card reads it, how many of how many ("2 of 3"), with none of the answers' own
-words. The words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
+words. Since item 221g the stop gate is each chat's own, so one chat's send or Stop never holds up another chat's output, and the core
+gives each turn's row an id (`turn_id`, `ct-` with the run's mark and the turn's number, on `turn.start` and `turn.end`) that main's
+store and the window's fold both name the turn's row by (and its kept answer, the same id with `-a`). While main is not answering, the
+window keeps a turn's row only main holds (a stopped turn's answer, which streamed and is in no journal line) right after the nearest
+row both hold; a row of main's own count there (a snapshot from before, a runtime the core does not number) is left out as before. The
+words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
 window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)
 (`windows/windowDraft.ts`, at
 most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes
