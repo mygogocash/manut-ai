@@ -48,6 +48,7 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.f.line": "{feature}：{spent}",
   "bai.f.none": "本月还没有花费。",
   "bai.f.unread": "无法从 Manut AI 读取本月花费的用途。请重新打开此页面查看。",
+  "bai.h.useUnread": "本月已用 {spent}，共 {allowance}。无法从 Manut AI 读取本月花费的用途。请重新打开此页面查看。",
   "bai.f.manutChat": "与 Manut 聊天",
   "bai.f.teamWork": "团队工作",
   "bai.f.dailySummary": "每日总结",

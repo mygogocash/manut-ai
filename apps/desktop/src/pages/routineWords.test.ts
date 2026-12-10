@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
-import { lastRunLine, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
+import { lastRunLine, pressNeedsReread, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
 
 const BOOT = Date.UTC(2026, 10, 22, 3, 0) / 1000;
 /** A press's time, sent unchanged with every retry of that press, as the page sends it. */
@@ -194,6 +194,14 @@ describe("Run it again", () => {
     });
     // The retry sends the first press's own time, not the time of the second press: the API refuses an id sent with another time.
     expect(sent).toEqual([["p1", 2_000], ["p1", 2_000], ["p2", 3_000]]);
+  });
+
+  it("reads the routines again after a lost answer and after a press refused as taken or too old, and after no other refusal", () => {
+    expect(pressNeedsReread({ kind: "lost", message: "m" })).toBe(true);
+    expect(pressNeedsReread({ kind: "refused", code: "already_pressed", message: "m" })).toBe(true);
+    expect(pressNeedsReread({ kind: "refused", code: "press_expired", message: "m" })).toBe(true);
+    expect(pressNeedsReread({ kind: "refused", code: "running", message: "m" })).toBe(false);
+    expect(pressNeedsReread({ kind: "refused", code: "not_found", message: "m" })).toBe(false);
   });
 
   it("drops an expired press after its refusal, sends nothing by itself, and makes the next press a new one", async () => {
