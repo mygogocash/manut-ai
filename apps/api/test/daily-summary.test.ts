@@ -537,8 +537,11 @@ describe("the daily run", () => {
     const summaries = (await posts(shop.tenant)).filter((post) => post.kind === "summary");
     expect(summaries).toEqual([expect.objectContaining({ kind: "summary", member: "manut", params: { day },
       text: "A calm day: the team finished two jobs.", opens: { page: "team" } })]);
-    const usage = await admin<{ counts: { ok: number } }>("GET", `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`);
+    const usage = await admin<{ counts: { ok: number }; calls: { feature: string }[] }>("GET",
+      `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`);
     expect(usage.body.counts.ok).toBe(1);
+    // The summary names its feature to the gateway (item 304f).
+    expect(usage.body.calls.map((call) => call.feature)).toEqual(["daily_summary"]);
   });
 
   it("writes nothing and calls nothing for a day with no posts", async () => {

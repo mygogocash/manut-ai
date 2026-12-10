@@ -2,14 +2,15 @@
 //
 // The road: Automatic, your own key, or a coding agent on this computer; Manut AI's free allowance is shown as coming soon
 // until the backend says it is on (`hostedOn`). In Connected the page asks the backend (`GET /v1/buddy/hosted`, item 304b)
-// and, when it is on, says how much of this month's allowance is used; a read that fails says it could not tell. The keys: one row per provider, with a password field to paste a key, Save,
+// and, when it is on, says how much of this month's allowance is used, and this month's spend by what made each call (item
+// 304f), from the same read; a read that fails says it could not tell. The keys: one row per provider, with a password field to paste a key, Save,
 // Test and Remove. A pasted key goes to the shell once (`ownKeySave`), which keeps it in the keychain, and the field is
 // emptied: the page never holds it after that and is never handed it back, only whether one is kept.
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
 import { useEffect, useState } from "react";
 import { useStore } from "../state/store";
-import { t } from "../i18n";
+import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { Modes } from "../ui/Modes";
 import { getHost } from "../sessions/host";
@@ -22,8 +23,11 @@ import {
   PROVIDER_NAME,
   PROVIDERS,
   setAiChoice,
+  METER_FEATURES,
   type AiChoice,
+  type FeatureSpend,
   type KeyTest,
+  type MeterFeature,
   type OwnKeyHost,
   type Provider,
   type Runtime,
@@ -43,8 +47,9 @@ export type KeyNote = { kind: "ok" | "error"; text: string } | null;
 export interface BuddyAiViewProps {
   choice: AiChoice;
   hostedOn: boolean;
-  /** this month's allowance and spend, in whole satang, where the backend said it is on (Connected) */
-  hostedUse?: { allowanceSatang: number; spentSatang: number } | null;
+  /** this month's allowance and spend, in whole satang, where the backend said it is on (Connected), and the spend by
+   *  feature from the same read, or "unknown" when that part could not be read */
+  hostedUse?: { allowanceSatang: number; spentSatang: number; byFeature: FeatureSpend[] | "unknown" } | null;
   /** the backend's word on the allowance could not be read: the row says so, rather than that it is closed */
   hostedUnknown?: boolean;
   /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
@@ -59,6 +64,41 @@ export interface BuddyAiViewProps {
   onTest: (provider: Provider) => void;
   onRemove: (provider: Provider) => void;
   onGetKey: (provider: Provider) => void;
+}
+
+/** Each feature's name on the page (item 304f). */
+const FEATURE_NAME: Record<MeterFeature, Key> = {
+  manut_chat: "bai.f.manutChat",
+  team_work: "bai.f.teamWork",
+  daily_summary: "bai.f.dailySummary",
+  buddy_chat: "bai.f.buddyChat",
+  buddy_stream: "bai.f.buddyStream",
+  buddy_routine: "bai.f.buddyRoutine",
+  before_features: "bai.f.before",
+};
+
+/** This month's spend by feature, under the allowance's row: one line a feature in the API's order, or that nothing was
+ *  spent, or that this part could not be read. Never a zero for a read that failed. */
+export function FeatureSpendList({ byFeature }: { byFeature: FeatureSpend[] | "unknown" }) {
+  const shown = byFeature === "unknown" ? null : [...byFeature].sort((a, b) => METER_FEATURES.indexOf(a.feature) - METER_FEATURES.indexOf(b.feature));
+  return (
+    <div className="st-note" data-testid="bai-by-feature" data-state={shown === null ? "unknown" : shown.length === 0 ? "none" : "read"}>
+      <b>{t("bai.f.title")}</b>
+      {shown === null ? (
+        <div>{t("bai.f.unread")}</div>
+      ) : shown.length === 0 ? (
+        <div>{t("bai.f.none")}</div>
+      ) : (
+        <ul aria-label={t("bai.f.title")}>
+          {shown.map((one) => (
+            <li key={one.feature} data-feature={one.feature}>
+              {t("bai.f.line", { feature: t(FEATURE_NAME[one.feature]), spent: satangText(one.spentSatang) })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
 }
 
 const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" } as const;
@@ -81,11 +121,14 @@ export function BuddyAiView(p: BuddyAiViewProps) {
           <Modes label={t("bai.road")} value={p.choice.runtime} onChange={(v) => p.onRuntime(v as Runtime)} options={roads} testId="bai-road" />
         </Row>
         {p.hostedOn && p.hostedUse ? (
-          <Row title={t("bai.hosted")} hint={t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) })} testId="bai-hosted">
-            <span className="st-tag" data-testid="bai-hosted-on">
-              {t("bai.h.on")}
-            </span>
-          </Row>
+          <>
+            <Row title={t("bai.hosted")} hint={t("bai.h.use", { spent: satangText(p.hostedUse.spentSatang), allowance: satangText(p.hostedUse.allowanceSatang) })} testId="bai-hosted">
+              <span className="st-tag" data-testid="bai-hosted-on">
+                {t("bai.h.on")}
+              </span>
+            </Row>
+            <FeatureSpendList byFeature={p.hostedUse.byFeature} />
+          </>
         ) : !p.hostedOn ? (
           // A read that failed says it could not tell and shows no badge: "Coming soon" would say the allowance is closed.
           <Row title={t("bai.hosted")} hint={p.hostedUnknown ? t("bai.h.unread") : t("bai.hostedHint")} testId="bai-hosted">
@@ -226,7 +269,7 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- only a switch of workspace or runtime starts a read; the prop is read once at that moment
   }, [hosted, shop]);
-  const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang } : null;
+  const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | "unavailable">(null);
   const [drafts, setDrafts] = useState(none);
   const [notes, setNotes] = useState(noNotes);

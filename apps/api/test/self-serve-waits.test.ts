@@ -153,7 +153,7 @@ describe("a shop its owner made, until an operator counts it in", () => {
     const model = recording();
     const request: ChatRequest = { model: WORKER_MODEL, system: "You write posts.", maxOutputTokens: 200,
       messages: [{ role: "user", content: "Draft a post." }] };
-    expect(await callModel(bindings, shop.tenant, request, { provider: model.provider }))
+    expect(await callModel(bindings, shop.tenant, "manut_chat", request, { provider: model.provider }))
       .toEqual({ ok: false, status: 403, error: "not_counted_in" });
     // Pim's post job would put the routine's topic, the shop's name and what the team knows in front of the model.
     const topic = "our new mango sticky rice";

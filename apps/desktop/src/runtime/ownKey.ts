@@ -441,17 +441,47 @@ export function decodeHosted(json: unknown): boolean {
   return !!json && typeof json === "object" && (json as { on?: unknown }).on === true;
 }
 
-/** The allowance's state: off, or on with this month's allowance and spend in whole satang. */
-export type HostedStatus = { on: false } | { on: true; allowanceSatang: number; spentSatang: number };
+/** What made a model call, as the API's meter names it (item 304f; apps/api/src/model-features.ts), in the order the API
+ *  lists them, and `before_features` for spend from before features were counted. */
+export const METER_FEATURES = ["manut_chat", "team_work", "daily_summary", "buddy_chat", "buddy_stream", "buddy_routine", "before_features"] as const;
+export type MeterFeature = (typeof METER_FEATURES)[number];
+/** One feature's part of this month's spend, in whole satang rounded up. */
+export type FeatureSpend = { feature: MeterFeature; spentSatang: number };
+
+/** The allowance's state: off, or on with this month's allowance and spend in whole satang, and the spend by feature, or
+ *  "unknown" when the answer's breakdown could not be read (missing, from an older API, or with a feature this app does
+ *  not know). */
+export type HostedStatus = { on: false } | { on: true; allowanceSatang: number; spentSatang: number; byFeature: FeatureSpend[] | "unknown" };
 const isSatang = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 /** `GET /v1/buddy/hosted`'s answer read strictly: on only with both amounts as whole, non-negative satang; null for anything
  *  that is not one of the two shapes, which the reader says it could not tell. */
 export function decodeHostedStatus(json: unknown): HostedStatus | null {
   if (!json || typeof json !== "object") return null;
-  const v = json as { on?: unknown; allowanceSatang?: unknown; spentSatang?: unknown };
+  const v = json as { on?: unknown; allowanceSatang?: unknown; spentSatang?: unknown; byFeature?: unknown };
   if (v.on === false) return { on: false };
-  if (v.on === true && isSatang(v.allowanceSatang) && isSatang(v.spentSatang)) return { on: true, allowanceSatang: v.allowanceSatang, spentSatang: v.spentSatang };
+  if (v.on === true && isSatang(v.allowanceSatang) && isSatang(v.spentSatang)) {
+    return { on: true, allowanceSatang: v.allowanceSatang, spentSatang: v.spentSatang, byFeature: decodeByFeature(v.byFeature) };
+  }
   return null;
+}
+
+/** `byFeature` read strictly: an array of at most one entry per known feature, each exactly `{ feature, spentSatang }` with a
+ *  feature this app knows, once, and whole non-negative satang. Anything else is "unknown", never a guess and never zero: a
+ *  feature the API added after this app is not put under another's name. */
+export function decodeByFeature(json: unknown): FeatureSpend[] | "unknown" {
+  if (!Array.isArray(json) || json.length > METER_FEATURES.length) return "unknown";
+  const seen = new Set<string>();
+  const out: FeatureSpend[] = [];
+  for (const one of json) {
+    if (!one || typeof one !== "object" || Array.isArray(one) || Object.keys(one).length !== 2) return "unknown";
+    const { feature, spentSatang } = one as { feature?: unknown; spentSatang?: unknown };
+    if (typeof feature !== "string" || !(METER_FEATURES as readonly string[]).includes(feature) || seen.has(feature) || !isSatang(spentSatang)) {
+      return "unknown";
+    }
+    seen.add(feature);
+    out.push({ feature: feature as MeterFeature, spentSatang });
+  }
+  return out;
 }
 
 /** The choice as page storage keeps it, read and written safely: a storage that is missing or refused keeps the default. */

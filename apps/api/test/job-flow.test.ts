@@ -180,7 +180,10 @@ describe("the job flow end to end", () => {
     // The one model call was metered against the shop's cap.
     const usage = await tenantCall(bindings, s.tenant,
       `/model/usage?tenant=${encodeURIComponent(s.tenant)}&month=${bangkokMonth(Date.now())}`);
-    expect(((await usage.json()) as { totals: { ok: number } }).totals.ok).toBe(1);
+    const metered = (await usage.json()) as { totals: { ok: number }; calls: { feature: string }[] };
+    expect(metered.totals.ok).toBe(1);
+    // A worker's call counts as the team's work (item 304f).
+    expect(metered.calls.map((call) => call.feature)).toEqual(["team_work"]);
 
     const system = { kind: "system" };
     const worker1 = { kind: "worker", attemptId: j.attemptId };
