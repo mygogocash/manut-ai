@@ -118,6 +118,9 @@ interface Process {
   askGen?: number;
   /** How many turns of every chat have started (item 221e, `Turns`); absent in a process kept before it, and read as 0. */
   turns?: number;
+  /** This process's mark in each turn's row id (item 221g, `row_id` in `turns.rs`): sixteen hex digits, drawn once; absent in a process kept
+   *  before it, and drawn then. */
+  mark?: string;
 }
 
 type Journal = Record<string, { seq: number; entries: Entry[] }>;
@@ -318,9 +321,13 @@ export class MockCore {
       c.turn = this.proc.turns = (this.proc.turns ?? 0) + 1;
       c.running = true;
       e.turn = c.turn;
+      e.turn_id = this.rowId(c.turn);
     } else if (e.event === "turn.end") {
       c.running = false;
-      if (typeof c.turn === "number") e.turn = c.turn;
+      if (typeof c.turn === "number") {
+        e.turn = c.turn;
+        e.turn_id = this.rowId(c.turn);
+      }
     }
     this.append(c.session, e);
     c.seq += 1;
@@ -362,6 +369,12 @@ export class MockCore {
 
   /** How a Stop that names turn `turn` of chat `id` is judged (item 221f, `ChatSessions::stop_turn`): `stop` only while that very turn
    *  runs, `ended` while another runs, `not_running` with none. */
+  /** Turn `n`'s row id, as the Rust core gives it (item 221g): main's store and the window's fold both name the turn's row by it. */
+  private rowId(n: number): string {
+    this.proc.mark ??= Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+    return `ct-${this.proc.mark}-${n}`;
+  }
+
   stopTurn(id: number, turn: number): "stop" | "ended" | "not_running" {
     const c = this.chat(id);
     if (!c?.running) return "not_running";
