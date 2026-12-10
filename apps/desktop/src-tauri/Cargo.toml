@@ -138,6 +138,10 @@ tauri = { version = "2", features = ["test"] }
 # their TypeScript for the page (src/sessions/journalProtocol.gen.ts) and fails when the file in the repository differs, as
 # codex-rs does with ts-rs (MIT). Being a development dependency, it never reaches the app. It adds ts-rs, its macros and termcolor.
 ts-rs = "12.0.1"
+# Only mask.rs's tests (crpm9a): reading each shared pattern's syntax tree to count the most line ends one match can hold, which a
+# running turn's settle waits for (agent_chat/stream.rs SETTLE_LINES). The regex crate is built on it already, at this version, so
+# it adds no crate.
+regex-syntax = "0.8"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Only api_link.rs's tests: they make a throwaway keychain and must take it off the search list again (the sys crate is a

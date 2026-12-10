@@ -610,4 +610,18 @@ describe("the running turn's words", () => {
     expect(kept.text).toContain("the key ");
     expect(kept.text).not.toContain("AbCdEfGhIjKlMn");
   });
+
+  // crpm9a (CodeRabbit on #1092): its two deltas. The login line was settled before its password came, and the password, masked with
+  // nothing before it, was written where the window reads. A settle now leaves MOCK_SETTLE_LINES whole lines after it, the login's
+  // among them, so nothing the window can read holds the password.
+  it("masks a password that comes after a settle with its login, in everything the window reads", () => {
+    const w = world();
+    const a = w.page();
+    const id = a.start("claude", "s1", () => undefined);
+    a.record(id, { event: "turn.start" });
+    a.record(id, { event: "delta", text: `${"plain words of an answer\n".repeat(1024)}machine example.com login alice\n${" ".repeat(8193)}` });
+    a.record(id, { event: "delta", text: "password hunter2secret\n" });
+    expect(readStreams(w.disk).s1!.text).toContain("password ••••");
+    expect([...w.disk.map.values()].some((v) => v.includes("hunter2secret"))).toBe(false);
+  });
 });

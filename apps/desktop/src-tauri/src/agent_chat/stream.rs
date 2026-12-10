@@ -9,15 +9,15 @@
 //!   being written again (`state/reducer.ts`: a `message`, which repeats the words whole; a `tool.start`, after which what came before
 //!   is commentary on the call; a `clarify.request`, whose note takes the words). [`Streamed::after`] counts those points in the turn,
 //!   so the window puts the words exactly where the core heard them, and never beside the message that already holds them.
-//! - **Masked before it is kept**, by the journal's own masker ([`crate::mask::mask_secrets`]), with the body of a private key block
-//!   not ended yet masked a line at a time as it streams, as the terminal masks one ([`shown`]). A key can arrive split across two
-//!   pieces, so the newest words stay unsettled ([`STREAM_HOLD`] bytes at least, [`STREAM_HOLD_MAX`] at most) and are masked whole each
-//!   time they are read. Older whole lines are settled as masked text only at a clean line end ([`Stream::settle`]): one no masking
-//!   reads across, outside any key block, so the lines before it are masked with everything after them in reach and the words after it
-//!   need nothing before it. With no clean line end in reach the hold expires ([`Stream::expire`]): what it holds becomes one mask
-//!   line, never let out as it is, and the stretch keeps nothing more until the answer starts again (crpm9a,
-//!   `docs/decisions/crpm9a-stream-mask.md`). The unsettled words are the masker's state: they never leave this module unmasked, and
-//!   are wiped with the rest.
+//! - **Masked before it is kept**: what the journal's own masker masks of the words as they are ([`crate::mask::mask_spans`]), and
+//!   besides it the body of each private key block a line at a time, as the terminal masks one ([`shown`]). A key can arrive split
+//!   across two pieces, so the newest words stay unsettled ([`STREAM_HOLD`] bytes at least, [`STREAM_HOLD_MAX`] at most) and are masked
+//!   whole each time they are read. Older whole lines are settled as masked text only at a clean line end ([`Stream::settle`]): outside
+//!   any key block, with at least [`SETTLE_LINES`] whole lines after it, and one no masking reads across, so the lines before it are
+//!   masked with everything after them in reach and the words after it need nothing before it, now or once more words come. With no
+//!   clean line end in reach the hold expires ([`Stream::expire`]): what it holds becomes one mask line, never let out as it is, and the
+//!   stretch keeps nothing more until the answer starts again (crpm9a, `docs/decisions/crpm9a-stream-mask.md`). The unsettled words
+//!   are the masker's state: they never leave this module unmasked, and are wiped with the rest.
 //! - **Bounded** at [`STREAM_MAX`] UTF-8 bytes of masked words: past it the oldest whole lines go and [`Streamed::cut`] says so, as the
 //!   journal's own limits keep the newest.
 //! - **Dropped** at the turn's end (the journal then holds the final words, or the kept answer main's reducer makes from them), at the
@@ -29,14 +29,14 @@ use serde::Serialize;
 use serde_json::Value;
 use zeroize::Zeroizing;
 
-use crate::mask::{key_block_begin, key_block_end, mask_mark, mask_secrets};
-use crate::term_daemon::mask_stream::block_body;
+use crate::mask::{key_block_begin, key_block_end, mask_mark, mask_secrets, mask_spans};
+use crate::term_daemon::mask_stream::{block_body, merged};
 
 /// The most masked words kept for one running turn, in UTF-8 bytes. Past it the oldest whole lines go and the read says it was cut.
 pub const STREAM_MAX: usize = 64 * 1024;
 /// The fewest newest words a settle leaves unsettled, in UTF-8 bytes: every line settled is masked with at least this much of what
-/// follows it, far more than a key the shared patterns follow across lines takes (a few pieces of one key). A private key block can
-/// be longer, and a settle never cuts one ([`key_blocks`]).
+/// follows it. What the shared patterns read across a line end is counted in lines, not bytes ([`SETTLE_LINES`]), and a private key
+/// block can be longer still: a settle never cuts one ([`key_blocks`]).
 pub const STREAM_HOLD: usize = 8 * 1024;
 /// The most unsettled words, in UTF-8 bytes. One byte past it the oldest are settled, at the newest clean line end that leaves between
 /// [`STREAM_HOLD`] and this many held ([`Stream::settle`]); with none in reach (one line longer than the reach, a key block open across
@@ -44,6 +44,13 @@ pub const STREAM_HOLD: usize = 8 * 1024;
 pub const STREAM_HOLD_MAX: usize = 32 * 1024;
 /// How many line ends a settle tries, newest first, before the hold expires.
 const SETTLE_TRIES: usize = 32;
+/// The fewest whole lines a settle leaves after the line end it settles at. No shared pattern but a key block's reads across more line
+/// ends than this (a `ghp_…` or a key broken over lines takes four, `login` and its `password` on two lines one; the test
+/// `no_pattern_but_a_key_blocks_reads_across_more_line_ends_than_a_settle_leaves` below holds it on every pattern), but one may
+/// wait any distance along a line (`login alice`, a line of spaces, then `password …`). So a settle checked only against the words so
+/// far would let a later piece finish a masking across it, with its first part settled out of reach (CodeRabbit on #1092). With this
+/// many whole lines after it, all such a masking could read has come, and the check sees it.
+pub(crate) const SETTLE_LINES: usize = 4;
 
 /// What a lane's window reads of its lane's running turn (`core_lane_stream`).
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -96,6 +103,15 @@ fn key_blocks(text: &str) -> Vec<Block> {
     if !text.contains("PRIVATE KEY") {
         return blocks;
     }
+    // Every END marker, found in one walk of the words, so each block finds the first one after its marker's line by a search
+    // rather than by reading the rest of the words again (CodeRabbit on #1092). A marker never holds a line end, so none starts
+    // before a line's start and ends after it: the first found from a line on is the first `key_block_end` finds there.
+    let mut ends: Vec<Range<usize>> = Vec::new();
+    let mut from = 0;
+    while let Some(m) = key_block_end(&text[from..]) {
+        ends.push(from + m.start..from + m.end);
+        from += m.end;
+    }
     let (mut at, mut in_body) = (0, false);
     for line in text.split_inclusive('\n') {
         let next = at + line.len();
@@ -107,7 +123,7 @@ fn key_blocks(text: &str) -> Vec<Block> {
             in_body = false;
             if let Some(marker) = key_block_begin(line) {
                 // the marker's own line has no END marker after it, so the end is looked for from the next line on
-                let end = key_block_end(&text[next..]).map_or(text.len(), |m| next + m.end);
+                let end = ends.get(ends.partition_point(|e| e.start < next)).map_or(text.len(), |e| e.end);
                 blocks.push(Block { marker: at + marker.start..at + marker.end, body: next, end });
                 in_body = true;
             }
@@ -117,42 +133,54 @@ fn key_blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
-/// `text` as a read shows it: masked by the journal's masker, after the body of each key block in it is masked a line at a time.
-/// The masker masks an ended block whole, but of a block whose END marker has not come it masks only base64 lines right after the
-/// BEGIN marker, so a PEM header, or a body after one, would show while it streams. Masking the body first changes nothing once
-/// the END marker comes: the block is still masked whole.
+/// `text` as a read shows it: what the journal's masker masks of it, read from the words as they are ([`mask_spans`]), and besides
+/// that the body of each key block in it, a line at a time. The masker masks an ended block whole, but of a block whose END marker
+/// has not come it masks only base64 lines right after the BEGIN marker, so a PEM header, or a body after one, would show while it
+/// streams. The two are joined, not done one after the other: masking the body first took from the masker what it reads beside the
+/// body, a `login` on the BEGIN marker's line before a `password` on the next or a key's first part before its rest, and the
+/// password showed (CodeRabbit on #1092). So every byte either masks is masked, and once the END marker comes the block is masked
+/// whole, as the journal masks it.
 fn shown(text: &str) -> String {
     let blocks = key_blocks(text);
     if blocks.is_empty() {
         return mask_secrets(text);
     }
-    let mut copy = Zeroizing::new(String::with_capacity(text.len()));
-    let mut at = 0;
+    let mut spans = mask_spans(text);
     for block in &blocks {
-        copy.push_str(&text[at..block.marker.end]);
+        let mut at = block.marker.end;
         for line in text[block.marker.end..block.body].split_inclusive('\n') {
-            let words = line.trim_end_matches(['\n', '\r']);
-            if !words.trim().is_empty() {
-                copy.push_str(mask_mark());
+            let words = line.trim_end_matches(['\n', '\r']).len();
+            if !line[..words].trim().is_empty() {
+                spans.push(at..at + words);
             }
-            copy.push_str(&line[words.len()..]);
+            at += line.len();
         }
-        at = block.body;
     }
-    copy.push_str(&text[at..]);
-    mask_secrets(&copy)
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for span in merged(spans) {
+        out.push_str(&text[last..span.start]);
+        out.push_str(mask_mark());
+        last = span.end;
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 /// The line ends of `text` from `from` to `to` bytes, newest first, but those inside a key block ([`Block::end`]).
-fn line_ends<'a>(text: &'a str, from: usize, to: usize, blocks: &'a [Block]) -> impl Iterator<Item = usize> + 'a {
+fn line_ends<'a>(text: &'a str, from: usize, to: usize, blocks: &[Block]) -> impl Iterator<Item = usize> + 'a {
     // a line end is one byte that is never part of another character, so the place after it is always a character's start
     let bytes = &text.as_bytes()[..to.min(text.len())];
-    (0..bytes.len())
-        .rev()
-        .filter(move |&i| bytes[i] == b'\n')
-        .map(|i| i + 1)
-        .take_while(move |&p| p >= from)
-        .filter(move |&p| !blocks.iter().any(|b| b.marker.start < p && p < b.end))
+    // The blocks' places, made one where they overlap, are walked newest first beside the line ends, so each line end is checked
+    // against one place, not against every block before it (CodeRabbit on #1092): `k` counts the places that start before it.
+    let inside = merged(blocks.iter().map(|b| b.marker.start..b.end).collect());
+    let mut k = inside.len();
+    (0..bytes.len()).rev().filter(move |&i| bytes[i] == b'\n').map(|i| i + 1).take_while(move |&p| p >= from).filter(move |&p| {
+        while k > 0 && inside[k - 1].start >= p {
+            k -= 1;
+        }
+        !(k > 0 && p < inside[k - 1].end)
+    })
 }
 
 impl Stream {
@@ -208,17 +236,20 @@ impl Stream {
     }
 
     /// Settle the older unsettled words as masked text, at the newest clean line end that leaves between [`STREAM_HOLD`] and
-    /// [`STREAM_HOLD_MAX`] bytes held: outside every key block ([`key_blocks`]), and where masking the lines before it and the words
-    /// after it apart gives exactly what masking them together does, so no masking reads across it. A line end only: a pattern
-    /// may wait any distance along one line for what it masks (a value after its name and a run of spaces, a password at the end of
-    /// a long command), so a line is settled only when it has ended. With no clean line end in reach, the hold expires.
+    /// [`STREAM_HOLD_MAX`] bytes held: outside every key block ([`key_blocks`]), with at least [`SETTLE_LINES`] whole lines after it,
+    /// and where masking the lines before it and the words after it apart gives exactly what masking them together does, so no
+    /// masking reads across it, now or once more words come. A line end only: a pattern may wait any distance along one line for
+    /// what it masks (a value after its name and a run of spaces, a password at the end of a long command), so a line is settled
+    /// only when it has ended. With no clean line end in reach, the hold expires.
     fn settle(&mut self) {
         let text = &*self.open;
         let (lo, hi) = (text.len() - STREAM_HOLD_MAX, text.len() - STREAM_HOLD);
         let blocks = key_blocks(text);
         let whole = shown(text);
+        // the newest line end with SETTLE_LINES whole lines after it, or none (0) while fewer have ended
+        let decided = text.bytes().enumerate().rev().filter(|&(_, b)| b == b'\n').nth(SETTLE_LINES).map_or(0, |(i, _)| i + 1);
         let mut clean = None;
-        for p in line_ends(text, lo, hi, &blocks).take(SETTLE_TRIES) {
+        for p in line_ends(text, lo, hi.min(decided), &blocks).take(SETTLE_TRIES) {
             let tail = shown(&text[p..]);
             if !whole.ends_with(&tail) {
                 continue;
@@ -316,7 +347,11 @@ fn newest(text: &str, max: usize) -> (&str, bool) {
         from += 1;
     }
     let rest = &text[from..];
-    // whole lines are what the window shows of an answer being written, so a cut starts at the next line when there is one
+    // whole lines are what the window shows of an answer being written, so a cut starts at a line: here when one starts here (the
+    // first line that fits is kept, CodeRabbit on #1092), else at the next one when there is one
+    if text.as_bytes()[from - 1] == b'\n' {
+        return (rest, true);
+    }
     let rest = match rest.find('\n') {
         Some(i) if i + 1 < rest.len() => &rest[i + 1..],
         _ => rest,
@@ -664,6 +699,145 @@ mod tests {
         delta(&mut s, end);
         let all = format!("The key:\n{begin}{body}{body}{end}");
         assert_eq!(s.read().expect("words").text, crate::mask::mask_secrets(&all));
+    }
+
+    /// CodeRabbit on #1092: a `.netrc` login on a private key block's BEGIN line and its password on the next line, which ends the
+    /// block's body. Masking the body first took the login from the masker, and the password showed. Joined, the password is masked
+    /// as the journal masks it, and the BEGIN line's rest as a body is; so is a key's first part on that line before its rest on the
+    /// next, which is no line of a body.
+    #[test]
+    fn what_the_masker_reads_beside_a_key_blocks_body_stays_masked() {
+        let m = mask_mark();
+        let netrc = "-----BEGIN PRIVATE KEY----- machine example.com login alice\npassword hunter2secret\n";
+        assert!(!crate::mask::mask_secrets(netrc).contains("hunter2secret"), "the journal's masker masks it");
+        let mut s = started("ct-0000000000000001-19");
+        delta(&mut s, netrc);
+        assert_eq!(s.read().expect("words").text, format!("{m}\npassword {m}\n"));
+        let piece = "Ij_Kl0123456789AbCd";
+        let split = format!("-----BEGIN PRIVATE KEY----- {}\n{piece}\n", &KEY[..24]);
+        assert!(!block_body(&format!("{piece}\n")) && !crate::mask::mask_secrets(&split).contains(piece), "a key's rest the masker masks");
+        let mut s = started("ct-0000000000000001-19");
+        delta(&mut s, &split);
+        let read = s.read().expect("words").text;
+        assert!(!read.contains(piece) && !shows_key(&read), "{read:?}");
+    }
+
+    /// CodeRabbit on #1092, the order things come in: lines, a `.netrc` login line and a line of spaces with no end yet, past the hold's
+    /// most, then the password in the next piece. The login line's end was a clean place to settle while the password had not come, so
+    /// it was settled, and the password, masked with nothing before it, showed. A settle now leaves SETTLE_LINES whole lines after it,
+    /// the login's among them, so the password is masked with its login.
+    #[test]
+    fn a_password_that_comes_after_a_settle_is_masked_with_its_login() {
+        let said = format!("{}machine example.com login alice\n{}", "plain words of an answer\n".repeat(1024), " ".repeat(8193));
+        assert!(said.len() > STREAM_HOLD_MAX);
+        let mut s = started("ct-0000000000000001-20");
+        delta(&mut s, &said);
+        assert!(!s.settled.is_empty() && !s.closed, "the hold settled");
+        delta(&mut s, "password hunter2secret\n");
+        let read = s.read().expect("words").text;
+        assert!(!read.contains("hunter2secret"), "{:?}", read.trim_start_matches("plain words of an answer\n").trim_start());
+        assert_eq!(read, crate::mask::mask_secrets(&format!("{said}password hunter2secret\n")));
+    }
+
+    /// The settle's line limit: a line end with exactly SETTLE_LINES whole lines after it is settled at. With one line fewer after it,
+    /// no line end in reach has enough, and the hold expires, keeping the whole lines before it.
+    #[test]
+    fn a_settle_leaves_settle_lines_whole_lines_and_one_fewer_expires() {
+        let first = format!("{}\n", "a".repeat(4096));
+        for after in [SETTLE_LINES, SETTLE_LINES - 1] {
+            let ended = "x\n".repeat(after);
+            let rest = words(STREAM_HOLD_MAX + 1 - first.len() - ended.len());
+            let mut s = started("ct-0000000000000001-21");
+            delta(&mut s, &format!("{first}{ended}{rest}"));
+            if after == SETTLE_LINES {
+                assert_eq!((s.settled.as_str(), s.closed, s.open.len()), (first.as_str(), false, ended.len() + rest.len()));
+            } else {
+                assert_eq!((s.settled.clone(), s.closed), (format!("{first}{ended}{}\n", mask_mark()), true));
+            }
+        }
+    }
+
+    /// The blocks' ends found in one walk are the ends a search from each block's next line finds, and the line ends a settle may
+    /// take, walked beside the blocks' merged places, are the line ends outside every block (CodeRabbit on #1092): on ended blocks,
+    /// unended ones, an END before the next BEGIN and after it, and many blocks before a long open one.
+    #[test]
+    fn the_blocks_and_line_ends_found_in_one_walk_are_those_a_search_finds() {
+        let (begin, end, body) = ("-----BEGIN PRIVATE KEY-----\n", "-----END PRIVATE KEY-----\n", "MIIEvQIBADANBgkqhkiG9w0B\n");
+        let mut texts = vec![
+            format!("a\n{begin}{body}{end}b\n{begin}{body}c\n"),
+            format!("{begin}{body}{begin}{body}{end}after\n{end}"),
+            format!("{begin}x\n{end}{end}{begin}{body}"),
+            format!("{}{begin}{}", format!("w\n{begin}{body}{end}").repeat(300), body.repeat(200)),
+        ];
+        texts.push(texts.concat());
+        for text in &texts {
+            let blocks = key_blocks(text);
+            let mut at = 0;
+            let mut seen = 0;
+            for line in text.split_inclusive('\n') {
+                let next = at + line.len();
+                if let Some(b) = blocks.iter().find(|b| b.body >= next && b.marker.start >= at && b.marker.start < next) {
+                    assert_eq!(b.end, key_block_end(&text[next..]).map_or(text.len(), |m| next + m.end), "{text:?}");
+                    seen += 1;
+                }
+                at = next;
+            }
+            assert_eq!(seen, blocks.len());
+            let slow: Vec<usize> = (1..=text.len()).rev().filter(|&p| text.as_bytes()[p - 1] == b'\n').filter(|&p| !blocks.iter().any(|b| b.marker.start < p && p < b.end)).collect();
+            assert_eq!(line_ends(text, 0, text.len(), &blocks).collect::<Vec<_>>(), slow, "{text:?}");
+        }
+    }
+
+    /// A cut that falls where a line starts keeps that line (CodeRabbit on #1092): one line of 64 bytes past `STREAM_MAX` keeps the
+    /// newest `STREAM_MAX / 64` whole lines, not one fewer; a cut inside a line still starts at the next.
+    #[test]
+    fn a_cut_where_a_line_starts_keeps_that_line() {
+        let line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.\n";
+        let text = line.repeat(STREAM_MAX / 64 + 1);
+        assert_eq!(newest(&text, STREAM_MAX), (&text[64..], true));
+        // one byte more puts the cut one byte into the second line, so it starts at the third
+        let text = format!("{text}!");
+        assert_eq!(newest(&text, STREAM_MAX), (&text[128..], true));
+    }
+
+    /// The most line ends one match of `hir` can hold, or none when there is no most: a repeat with no most of anything that can
+    /// hold one has none.
+    fn most_line_ends(hir: &regex_syntax::hir::Hir) -> Option<u32> {
+        use regex_syntax::hir::{Class, HirKind};
+        match hir.kind() {
+            HirKind::Empty | HirKind::Look(_) => Some(0),
+            HirKind::Literal(l) => Some(l.0.iter().filter(|&&b| b == b'\n').count() as u32),
+            HirKind::Class(Class::Unicode(c)) => Some(u32::from(c.ranges().iter().any(|r| r.start() <= '\n' && '\n' <= r.end()))),
+            HirKind::Class(Class::Bytes(c)) => Some(u32::from(c.ranges().iter().any(|r| r.start() <= b'\n' && b'\n' <= r.end()))),
+            HirKind::Repetition(r) => match (most_line_ends(&r.sub)?, r.max) {
+                (0, _) => Some(0),
+                (n, Some(max)) => Some(n * max),
+                (_, None) => None,
+            },
+            HirKind::Capture(c) => most_line_ends(&c.sub),
+            HirKind::Concat(all) => all.iter().map(most_line_ends).sum(),
+            HirKind::Alternation(all) => all.iter().map(most_line_ends).try_fold(0, |most, n| n.map(|n| most.max(n))),
+        }
+    }
+
+    /// No shared pattern but a key block's reads across more line ends than a settle leaves whole after it ([`SETTLE_LINES`]): each
+    /// pattern the journal's masker runs, read as the regex crate reads it, holds at most that many in one match, and a key broken over
+    /// lines takes all of them. A key block's has no most (it is masked whole however long), which is why a settle never cuts a block.
+    /// A pattern added or changed to read across more fails here until the settle waits for it.
+    #[test]
+    fn no_pattern_but_a_key_blocks_reads_across_more_line_ends_than_a_settle_leaves() {
+        let mut most = 0;
+        for (source, block) in crate::mask::pass_sources() {
+            let n = most_line_ends(&regex_syntax::parse(&source).expect("a pattern the regex crate built"));
+            if block {
+                assert_eq!(n, None, "{source}");
+                continue;
+            }
+            let n = n.unwrap_or_else(|| panic!("a pattern with no most line ends: {source}")) as usize;
+            assert!(n <= SETTLE_LINES, "{n} line ends: {source}");
+            most = most.max(n);
+        }
+        assert_eq!(most, SETTLE_LINES, "a settle waits for no more lines than a pattern can read across");
     }
 
     /// The limit: the newest `STREAM_MAX` bytes, from a whole line, with the cut said; at the limit nothing is cut.

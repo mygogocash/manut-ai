@@ -366,6 +366,20 @@ pub fn mask_spans(t: &str) -> Vec<std::ops::Range<usize>> {
     masked(t, true).1
 }
 
+/// Each pattern [`mask_secrets`]' passes run, as the regex crate reads it, and whether it is a private key block's: a running turn's
+/// settle counts the line ends one match of each can hold (`agent_chat/stream.rs` `SETTLE_LINES`, crpm9a).
+#[cfg(test)]
+pub(crate) fn pass_sources() -> Vec<(String, bool)> {
+    let s = secrets();
+    let named = |rx: &Pattern| (rx.rx.as_str().to_string(), false);
+    s.whole
+        .iter()
+        .map(|(rx, kind)| (rx.rx.as_str().to_string(), kind == "block"))
+        .chain(s.split.iter().map(|(rx, _)| named(rx)))
+        .chain([&s.tokens].into_iter().chain(&s.kept).chain([&s.assigned]).map(named))
+        .collect()
+}
+
 /// A pattern of secrets.json as the package compiles it: `{names}` and `{prefixes}` filled in, its flags (`i`, `m`), and
 /// its source read as JavaScript reads it ([`js`]).
 fn pattern(p: &str, flags: &str, names: &str, prefixes: &str) -> Pattern {

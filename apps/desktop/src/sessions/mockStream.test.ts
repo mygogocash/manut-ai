@@ -1,7 +1,7 @@
 // crpm9a: the stand-in core's running-turn masker, held to the shell's `agent_chat/stream.rs` tests of the same names.
 import { describe, expect, it } from "vitest";
 import { MASK, maskSecrets } from "../lib/secrets";
-import { emptyStream, MOCK_STREAM_HOLD, MOCK_STREAM_HOLD_MAX, MOCK_STREAM_MAX, newest, pushStream, readStream, type MockStream } from "./mockStream";
+import { emptyStream, MOCK_SETTLE_LINES, MOCK_STREAM_HOLD, MOCK_STREAM_HOLD_MAX, MOCK_STREAM_MAX, newest, pushStream, readStream, type MockStream } from "./mockStream";
 
 /** A provider-prefixed key, built here so no scanner reads the source as holding one. */
 const KEY = ["sk", "ant", "api03", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl"].join("-");
@@ -115,5 +115,46 @@ describe("the stand-in core's running-turn masker", () => {
     // a cut never keeps the second half of a character
     const [kept, cut] = newest("\u{1F600}".repeat(MOCK_STREAM_MAX), MOCK_STREAM_MAX - 1);
     expect([cut, kept.length <= MOCK_STREAM_MAX - 1, kept.codePointAt(0)]).toEqual([true, true, 0x1f600]);
+  });
+
+  // CodeRabbit on #1092: the shell's `what_the_masker_reads_beside_a_key_blocks_body_stays_masked`.
+  it("masks what the masker reads beside a key block's body: a password after a login on the BEGIN line, a key's rest after its first part", () => {
+    const netrc = "-----BEGIN PRIVATE KEY----- machine example.com login alice\npassword hunter2secret\n";
+    expect(maskSecrets(netrc)).not.toContain("hunter2secret");
+    expect(text(push(netrc))).toBe(`${MASK}\npassword ${MASK}\n`);
+    const piece = "Ij_Kl0123456789AbCd";
+    const split = `-----BEGIN PRIVATE KEY----- ${KEY.slice(0, 24)}\n${piece}\n`;
+    expect(maskSecrets(split)).not.toContain(piece);
+    expect(text(push(split))).not.toContain(piece);
+    expect(showsKey(text(push(split)))).toBe(false);
+  });
+
+  // CodeRabbit on #1092, its input to the stand-in core: the shell's `a_password_that_comes_after_a_settle_is_masked_with_its_login`.
+  it("masks a password that comes after a settle with its login: a settle leaves MOCK_SETTLE_LINES whole lines after it", () => {
+    const said = `${"plain words of an answer\n".repeat(1024)}machine example.com login alice\n${" ".repeat(8193)}`;
+    const settled = push(said);
+    expect([settled.settled === "", settled.closed]).toEqual([false, false]);
+    const read = text(pushStream(settled, "password hunter2secret\n"));
+    expect(read).not.toContain("hunter2secret");
+    expect(read).toBe(maskSecrets(`${said}password hunter2secret\n`));
+  });
+
+  it("settles at a line end with exactly MOCK_SETTLE_LINES whole lines after it, and with one fewer expires, keeping the lines before", () => {
+    const first = `${"a".repeat(4096)}\n`;
+    for (const after of [MOCK_SETTLE_LINES, MOCK_SETTLE_LINES - 1]) {
+      const ended = "x\n".repeat(after);
+      const rest = words(MOCK_STREAM_HOLD_MAX + 1 - first.length - ended.length);
+      const s = push(first + ended + rest);
+      if (after === MOCK_SETTLE_LINES) expect([s.settled, s.closed, s.raw.length]).toEqual([first, false, ended.length + rest.length]);
+      else expect([s.settled, s.closed]).toEqual([`${first}${ended}${MASK}\n`, true]);
+    }
+  });
+
+  // CodeRabbit on #1092: 1,025 lines of 64 units kept 1,023, skipping the first line that fits.
+  it("keeps the line a cut falls at the start of, and starts at the next line when a cut falls inside one", () => {
+    const line = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.\n";
+    const all = line.repeat(MOCK_STREAM_MAX / 64 + 1);
+    expect(newest(all, MOCK_STREAM_MAX)).toEqual([all.slice(64), true]);
+    expect(newest(`${all}!`, MOCK_STREAM_MAX)).toEqual([`${all}!`.slice(128), true]);
   });
 });
