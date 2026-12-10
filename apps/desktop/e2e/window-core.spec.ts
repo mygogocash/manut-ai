@@ -433,3 +433,61 @@ test("a card main settles while the window reads the core reads settled in the w
   await expect(win.getByTestId("second-ask-once")).toHaveCount(0);
   expect(await answers(win)).toEqual([]);
 });
+
+// Item 221h: a long history is paged back, a page at a time, above what the window shows, and nothing is drawn twice.
+test("the window pages back through a long history by the button and by scrolling to the top, and says nothing of older once it reached the start", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "first");
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
+  // 120 earlier entries in the journal's file: the real ones move up behind them, so this run begins at seq 121 and the mock core's page of
+  // 50 makes three pages of older history (50, 50 and 20)
+  const OLD = 120;
+  await page.evaluate(
+    ([key, session, n]) => {
+      const j = JSON.parse(localStorage.getItem(key as string) || "{}");
+      const mine = j[session as string].entries as { cursor: number; seq: number; at: number; session: string; event: unknown }[];
+      const shifted = mine.map((e) => ({ ...e, cursor: e.cursor + (n as number), seq: e.seq + (n as number) }));
+      const old = Array.from({ length: n as number }, (_, i) => ({ cursor: i + 1, session, seq: i + 1, at: 1_700_000_000_000 + i, event: { event: "message", id: `old-${i + 1}`, text: `old ${i + 1}` } }));
+      j[session as string].entries = [...old, ...shifted];
+      localStorage.setItem(key as string, JSON.stringify(j));
+    },
+    [DISK_KEY, id, OLD],
+  );
+  const win = await context.newPage();
+  await openWindow(win, id, { runFrom: OLD + 1 });
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await expect(win.getByTestId("second-waiting")).toBeVisible();
+
+  const row = (words: string) => win.getByTestId("second-row").filter({ hasText: new RegExp(`^${words}$`) });
+  // the first page is read at the start: 71 to 120, and the rest is one press away, not said as only in main's window
+  await expect(row("old 120")).toHaveCount(1);
+  await expect(row("old 71")).toHaveCount(1);
+  await expect(row("old 70")).toHaveCount(0);
+  await expect(win.getByTestId("second-older-show")).toBeVisible();
+  await expect(win.getByTestId("second-older-in-main")).toHaveCount(0);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221h/older-button.png" });
+
+  // the button reads the page before the oldest one held: 21 to 70, above, and the rows the person was reading have not moved apart
+  await win.getByTestId("second-older-show").click();
+  await expect(row("old 21")).toHaveCount(1);
+  await expect(row("old 20")).toHaveCount(0);
+  await expect(row("old 71")).toHaveCount(1);
+
+  // scrolling to the top reads the last page, which reaches the session's start
+  await win.getByTestId("second-transcript").evaluate((el) => {
+    el.scrollTop = 0;
+    el.dispatchEvent(new Event("scroll"));
+  });
+  await expect(row("old 1")).toHaveCount(1);
+  await expect(row("old 20")).toHaveCount(1);
+  await expect(win.getByTestId("second-older-show")).toHaveCount(0);
+  await expect(win.getByTestId("second-older-in-main")).toHaveCount(0);
+  // each row once, whatever the page it came on
+  for (const n of [1, 20, 21, 70, 71, 120]) await expect(row(`old ${n}`)).toHaveCount(1);
+  await win.screenshot({ path: "/tmp/lead-cc/shots/221h/older-paged.png" });
+  // one read for the first page and one for each press; the shell was asked for nothing a lane's window may not ask
+  expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).filter((c) => c === "journal_read").length)).toBe(3);
+  for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
+});

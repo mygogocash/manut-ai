@@ -35,9 +35,14 @@ export const FEED_ENTRIES = 2_000;
  *  before the shell registered it is refused at first, and the next try is answered. */
 export const START_TRIES = 5;
 export const RETRY_MS = 1_000;
-/** Pages of the journal from before this run that the window reads: one, of at most `journal::READ_MAX` bytes. Older than that, the window
- *  says the main window shows it (item 221c). */
-export const OLDER_PAGES = 1;
+/** The most pages of the journal from before this run that the window keeps, the first read at the start included. A page is at most
+ *  `journal::READ_MAX` bytes of entries (the core's cut, not the window's). Past it, or past `FEED_ENTRIES` entries or `FEED_ROWS` rows, the
+ *  window reads no more by itself or by a press, and says the main window shows the rest (items 221c and 221h). */
+export const OLDER_PAGES_MAX = 20;
+/** The most rows the window draws from the core: the newest. It is the window's own limit and not `LIMITS.items`, which bounds a snapshot
+ *  main sends, so that paging back can show more than the newest hundred (item 221h). Twice `FEED_ENTRIES` would never be reached, since a
+ *  row is made of at least one entry. */
+export const FEED_ROWS = 1_000;
 
 /** What the core answered a press with (`session_core/agent_asks.rs`, `Receipt`). */
 export type CoreReceipt =
@@ -127,7 +132,7 @@ export interface CoreAskState {
 }
 
 /** What the feed holds: `reading` until the core answered, `live` after, `failed` once every try was refused. `rows` is the newest
- *  `LIMITS.items` rows of words and cards. `cut` says entries between the first row and the last are missing (a limit was hit, or the
+ *  `FEED_ROWS` rows of words and cards. `cut` says entries between the first row and the last are missing (a limit was hit, or the
  *  core's sequence has a gap); `older` says what came before the first row: nothing (`none`), or more than this window read, which the
  *  main window shows (`in_main`). `asks` are the ask cards this window can answer, by item id. */
 export interface FeedState {
@@ -137,6 +142,10 @@ export interface FeedState {
   readonly older: "none" | "in_main";
   readonly asks: ReadonlySet<string>;
   readonly answers: CoreAskState;
+  /** Item 221h: the read of an older page, if one is going (`reading`) or the last one failed (`failed`, and `showOlder` tries again),
+   *  and whether a page before the first row can be read now: the journal has more, and no limit was met. */
+  readonly olderRead: "idle" | "reading" | "failed";
+  readonly canOlder: boolean;
 }
 
 export interface CoreFeed {
@@ -152,6 +161,9 @@ export interface CoreFeed {
   /** Stops the turn this feed shows running, by the number the core gave it (item 221e). A turn already over is not stopped, nor is the
    *  turn after it, and said so. */
   stopTurn(): Promise<CoreStopOutcome>;
+  /** Reads the page of the journal before the oldest row drawn and puts it above (item 221h), one at a time and only while `canOlder`. A
+   *  read that fails changes nothing drawn and says so in `olderRead`; the next press tries again. */
+  showOlder(): Promise<void>;
   /** The core's reads of the messages this window held for main, and the taking back of one, bound to the lane and the display this feed
    *  names (item 221e, `heldSends.ts`). Null with no display to name. */
   heldReader(): { held(): Promise<HeldView[]>; unsend(commandId: string): Promise<HeldView | null> } | null;
@@ -161,7 +173,7 @@ export interface CoreFeed {
 
 const NO_ASKS: ReadonlySet<string> = Object.freeze(new Set<string>());
 const NO_ANSWERS: CoreAskState = Object.freeze({ answering: Object.freeze([]), notes: Object.freeze({}) });
-const READING: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: NO_ASKS, answers: NO_ANSWERS });
+const READING: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: NO_ASKS, answers: NO_ANSWERS, olderRead: "idle", canOlder: false });
 
 export interface FeedOptions {
   readonly retryMs?: number;
@@ -171,6 +183,8 @@ export interface FeedOptions {
   readonly display?: number;
   /** A command id for one press. */
   readonly commandId?: () => string;
+  /** The most older pages kept; a test sets a small one to try the limit and one past it. */
+  readonly pagesMax?: number;
 }
 
 type Ask = ApprovalItem | ClarifyItem;
@@ -226,6 +240,9 @@ const STAMP: AskStamper = {
   questions: true,
   // the journal masks as prose, so a command or a choice it changed is not offered as a button (askRows.ts)
   journalMasked: true,
+  // No `card`: the plain card's buttons and no line of Kit's under a command. Kit's reading is main's (the session's folder, its keys and
+  // the project's settings, through `code/kitAsks.ts`), the core's journal carries none of it, and the window's own checks keep the command
+  // reader out of its bundle (`secondary.test.ts`), so the window draws what main's card draws for an ask Kit's words do not cover (item 221h).
 };
 
 /** An ask the window cannot draw as a card, as words: whole when they fit a row, else cut with a mark. It has no buttons, so nothing is
@@ -235,7 +252,7 @@ function askWordsRow(item: Ask): ViewItem | null {
   return text && item.id && byteLength(item.id) <= LIMITS.idBytes ? { kind: "text", itemId: item.id, text: clip(text, LIMITS.textBytes) } : null;
 }
 
-/** The rows the window draws from the fold's `items`, oldest first, at most `LIMITS.items`, the newest; and the asks among them it can
+/** The rows the window draws from the fold's `items`, oldest first, at most `FEED_ROWS`, the newest; and the asks among them it can
  *  answer. An ask with no generation from the core (an event no core stamped) is words only, since an answer could not name it. Another
  *  shop's ask is no part of a lane's view, as in main's projection. */
 export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(), byCore: ReadonlyMap<string, ByCore> = new Map()): { rows: ViewItem[]; asks: Map<string, Ask>; truncated: boolean } {
@@ -278,10 +295,10 @@ export function coreRows(items: readonly ChatItem[], decided: Decided = new Map(
     if (row) rows.push(row);
   }
   // `truncated`: the newest rows are all that are kept, so the older ones went to main's view alone and the feed must say so
-  return { rows: rows.slice(-LIMITS.items), asks, truncated: rows.length > LIMITS.items };
+  return { rows: rows.slice(-FEED_ROWS), asks, truncated: rows.length > FEED_ROWS };
 }
 
-/** The rows the window draws from `entries` of one session, oldest first: at most `LIMITS.items`, the newest. Asks are folded from position
+/** The rows the window draws from `entries` of one session, oldest first: at most `FEED_ROWS`, the newest. Asks are folded from position
  *  `asksFrom` on (this run's entries), as `foldJournalItems` says. */
 export function rowsOf(entries: readonly Entry[], asksFrom: number = Infinity): ViewItem[] {
   return coreRows(foldJournalItems(entries, asksFrom)).rows;
@@ -308,14 +325,20 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
   const later = options.later ?? queueMicrotask;
   const display = options.display;
   const commandId = options.commandId ?? newCommandId;
+  const pagesMax = options.pagesMax ?? OLDER_PAGES_MAX;
   let state = READING;
   let status: FeedState["status"] = "reading";
-  // this run's entries, as the subscription delivered them, and the page of older ones read once for this run
+  // this run's entries, as the subscription delivered them, and the older ones read before them, oldest first, by `seq` and each once
   let entries: Entry[] = [];
   let older: Entry[] = [];
   let olderMore = false;
-  // whether the older page was read for this run (or could not be): read once per run
+  // whether the first older page was asked for in this run: the start asks for it, and a press asks for each page after
   let olderAsked = false;
+  // pages read for this run, and where the read of the next one is (one at a time)
+  let olderPages = 0;
+  let olderRead: FeedState["olderRead"] = "idle";
+  // the fold's rows reached `FEED_ROWS`, so a page before them would only be cut off
+  let rowsFull = false;
   // the newest cursor folded, of run `started`: an entry at or before it was had already and is passed over
   let last = 0;
   let started: string | null = null;
@@ -360,25 +383,40 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     dirty = true;
     changed(mine);
   };
-  // One page of what the journal holds before this run's first entry, read once for each run. A read that fails is said as more that
-  // main shows, never as nothing (rule 2).
+  // Whether a page before the oldest entry held can be read now: the core said there is more, no limit is met and none is going. A limit
+  // met is said as older history in main (rule 6).
+  const canPage = () => olderAsked && olderMore && olderPages < pagesMax && older.length + entries.length < FEED_ENTRIES && !rowsFull && olderRead !== "reading";
+  // One page of what the journal holds before the oldest entry held (this run's first, or the oldest older one), merged by `seq` so no
+  // entry, and so no row, is held twice. A read that fails changes nothing held and is said as more that main shows, never as nothing
+  // (rule 2); a read from before a stop or a new run is dropped (rule 1).
   const readOlder = async (mine: number) => {
     olderAsked = true;
+    olderRead = "reading";
+    dirty = true;
+    tell();
+    const before = older[0]?.seq ?? entries[0]?.seq;
     try {
-      const page = await reader.read(session, entries[0]?.seq);
+      const page = await reader.read(session, before);
       if (mine !== generation) return;
-      older = page.entries.filter((e) => e.session === session);
+      const edge = older[0]?.seq ?? Infinity;
+      const fresh = page.entries.filter((e) => e.session === session && e.seq < edge).sort((a, b) => a.seq - b.seq);
+      // the newest the limit allows stay; the cursor then stops moving, since no page is read past the limit
+      older = [...fresh, ...older].slice(-FEED_ENTRIES);
       olderMore = page.more;
+      olderPages++;
+      olderRead = "idle";
     } catch {
       if (mine !== generation) return;
-      older = [];
       olderMore = true;
+      olderRead = "failed";
     }
     dirty = true;
     tell();
   };
   const start = async (tries: number) => {
     const mine = ++generation;
+    // a read of an older generation is dropped when it answers, so it no longer holds the next one up
+    olderRead = "idle";
     try {
       const hello = await reader.hello();
       if (mine !== generation) return;
@@ -388,6 +426,8 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         older = [];
         olderMore = false;
         olderAsked = false;
+        olderPages = 0;
+        rowsFull = false;
         last = 0;
         dropped = false;
         missing = false;
@@ -454,6 +494,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     }
     const built = coreRows(items, decided, byCore);
     asks = built.asks;
+    rowsFull = built.truncated;
     const reachesStart = (all[0]?.seq ?? 1) <= 1;
     return {
       status,
@@ -462,6 +503,8 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       older: olderAsked && !olderMore && reachesStart && !trimmed && !dropped && !built.truncated ? "none" : "in_main",
       asks: new Set(asks.keys()),
       answers,
+      olderRead,
+      canOlder: canPage(),
     };
   };
 
@@ -525,6 +568,11 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       }
       return result;
     },
+    async showOlder() {
+      if (dirty) this.getSnapshot();
+      if (stopped || status !== "live" || !canPage()) return;
+      await readOlder(generation);
+    },
     async send(text) {
       if (stopped || display === undefined || !text.trim()) return "unavailable";
       try {
@@ -572,7 +620,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
 /** The lane's rows while main's snapshot is not answering (`stale`): the snapshot's rows older than the first one the core's fold also
  *  holds, then the fold's rows, which are this run's and newer, then the snapshot's asks after that point, which the fold keeps no card
  *  of. With no row in common the fold is wholly newer than the snapshot (a restored chat's rows carry other ids), so it follows all of
- *  it. Nothing is shown twice: a row the fold holds is drawn from the fold alone. At most `LIMITS.items` rows, the newest.
+ *  it. Nothing is shown twice: a row the fold holds is drawn from the fold alone. At most `FEED_ROWS` rows, the newest.
  *
  *  Item 221g: a turn's rows are named by the core (`isCoreRow`), alike in main's store and the fold, so a row of such a turn that only
  *  main holds after that point (the answer a turn stopped halfway kept, which no journal line holds, since what streams is never
@@ -585,7 +633,7 @@ export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]):
   const folded = new Set(rows.map((r) => r.itemId));
   const first = items.findIndex((i) => folded.has(i.itemId));
   const older = (first === -1 ? items : items.slice(0, first)).filter((i) => !folded.has(i.itemId));
-  if (first === -1) return [...older, ...rows].slice(-LIMITS.items);
+  if (first === -1) return [...older, ...rows].slice(-FEED_ROWS);
   const asks: ViewItem[] = [];
   // main's own core-named rows, by the id of the fold's row they follow
   const after = new Map<string, ViewItem[]>();
@@ -603,5 +651,5 @@ export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]):
     if (mine) merged.push(...mine);
     after.delete(r.itemId);
   }
-  return [...older, ...merged, ...asks].slice(-LIMITS.items);
+  return [...older, ...merged, ...asks].slice(-FEED_ROWS);
 }

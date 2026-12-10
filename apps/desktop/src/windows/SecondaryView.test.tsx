@@ -292,8 +292,8 @@ describe("the words", () => {
 describe("the lane while main is not answering", () => {
   const feedOf = (rows: ViewItem[], more: Partial<FeedState> = {}) => {
     let reads = 0;
-    const state: FeedState = { status: "live", rows, cut: false, older: "none", asks: new Set(), answers: { answering: [], notes: {} }, ...more };
-    const feed: CoreFeed = { getSnapshot: () => (reads++, state), subscribe: () => () => {}, answer: async () => "unavailable", send: async () => "unavailable", stopTurn: async () => "unavailable", heldReader: () => null, stop() {} };
+    const state: FeedState = { status: "live", rows, cut: false, older: "none", asks: new Set(), answers: { answering: [], notes: {} }, olderRead: "idle", canOlder: false, ...more };
+    const feed: CoreFeed = { getSnapshot: () => (reads++, state), subscribe: () => () => {}, answer: async () => "unavailable", send: async () => "unavailable", stopTurn: async () => "unavailable", showOlder: async () => {}, heldReader: () => null, stop() {} };
     return { feed, reads: () => reads };
   };
   const page = lanePage([{ kind: "text", itemId: "q1", text: "what is 2+2?" }, { kind: "text", itemId: "act-1", text: "Working" }]);

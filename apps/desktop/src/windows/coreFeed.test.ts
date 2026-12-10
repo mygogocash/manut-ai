@@ -6,10 +6,10 @@ import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
-import { createCoreFeed, FEED_ENTRIES, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn } from "./coreFeed";
+import { createCoreFeed, FEED_ENTRIES, FEED_ROWS, NOT_SHOWN, rowsOf, START_TRIES, withCore, type CoreAnswer, type CoreReader, type CoreReceipt, type HeldView, type LaneReceipt, runningTurn } from "./coreFeed";
 import { MASK } from "../lib/secrets";
 import { projectLane } from "./laneProjection";
-import { LIMITS, type ViewItem } from "./protocol";
+import { type ViewItem } from "./protocol";
 import { PROTOCOL_VERSION, type SnapshotIdentity } from "./types";
 
 const T0 = 1_800_000_000_000;
@@ -228,7 +228,7 @@ describe("the window's feed of the core", () => {
     core.keep("s1", { event: "message", id: "one-past", text: "one past" });
     expect(feed.getSnapshot().cut).toBe(true);
     const rows = feed.getSnapshot().rows;
-    expect(rows).toHaveLength(LIMITS.items);
+    expect(rows).toHaveLength(FEED_ROWS);
     expect(texts(rows).at(-1)).toBe("one past");
   });
 
@@ -470,6 +470,152 @@ describe("what came before this run, and a cut", () => {
   });
 });
 
+describe("paging back through older history (item 221h)", () => {
+  const thisRun = (from: number, events: Record<string, unknown>[]) => events.map((e, i) => ({ ...at(i + 1, e), seq: from + i }));
+  const earlier = (n: number): Entry[] => Array.from({ length: n }, (_, i) => ({ cursor: i + 1, session: "s1", seq: i + 1, at: T0 + i, event: { event: "message", id: `old-${i + 1}`, text: `old ${i + 1}` } }));
+  const words = (rows: readonly ViewItem[]) => rows.map((r) => (r.kind === "text" ? r.text : `[${r.itemId}]`)).filter((w) => !w.startsWith("Worked"));
+  const longHistory = (page: number, n = 10) => {
+    const core = standIn(thisRun(n + 1, [{ event: "message", id: "m1", text: "new" }]));
+    core.older = earlier(n);
+    core.page = page;
+    return core;
+  };
+
+  it("reads the page before the oldest one held on each press, puts it above, and stops at the journal's start", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot()).toMatchObject({ canOlder: true, olderRead: "idle", older: "in_main" });
+    await feed.showOlder();
+    expect(words(feed.getSnapshot().rows)).toEqual(["old 3", "old 4", "old 5", "old 6", "old 7", "old 8", "old 9", "old 10", "new"]);
+    await feed.showOlder();
+    expect(words(feed.getSnapshot().rows)).toEqual(["old 1", "old 2", ...["old 3", "old 4", "old 5", "old 6", "old 7", "old 8", "old 9", "old 10"], "new"]);
+    expect(feed.getSnapshot()).toMatchObject({ canOlder: false, older: "none", cut: false });
+    // each read names the oldest seq held, so no page is read twice
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toEqual(["journal_read:11", "journal_read:7", "journal_read:3"]);
+    await feed.showOlder();
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toHaveLength(3);
+  });
+
+  it("draws no row twice when a page overlaps one already held", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    // a core that answers with entries it already gave: they are merged by seq and not held twice
+    const read = core.reader.read;
+    core.reader.read = async (session, before) => {
+      const got = await read(session, before);
+      return { ...got, entries: [...got.entries, ...core.older.filter((e) => e.seq >= 9)] };
+    };
+    await feed.showOlder();
+    const ids = feed.getSnapshot().rows.map((r) => r.itemId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("keeps what it shows when a page cannot be read, says so, and reads the same page again on the next press", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    const before = words(feed.getSnapshot().rows);
+    core.readFails = true;
+    await feed.showOlder();
+    expect(feed.getSnapshot()).toMatchObject({ olderRead: "failed", canOlder: true, older: "in_main" });
+    expect(words(feed.getSnapshot().rows)).toEqual(before);
+    core.readFails = false;
+    await feed.showOlder();
+    expect(feed.getSnapshot().olderRead).toBe("idle");
+    expect(words(feed.getSnapshot().rows)).toHaveLength(before.length + 4);
+    expect(core.calls.filter((c) => c.startsWith("journal_read")).slice(-2)).toEqual(["journal_read:7", "journal_read:7"]);
+  });
+
+  it("lets a first page that failed at the start be read by a press, and never empties what is shown", async () => {
+    const core = longHistory(4);
+    core.readFails = true;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot()).toMatchObject({ olderRead: "failed", canOlder: true, older: "in_main" });
+    expect(words(feed.getSnapshot().rows)).toEqual(["new"]);
+    core.readFails = false;
+    await feed.showOlder();
+    expect(words(feed.getSnapshot().rows).at(0)).toBe("old 7");
+  });
+
+  it("reads one page at a time: a second press while one is going reads nothing more", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    const read = core.reader.read;
+    let release: () => void = () => {};
+    core.reader.read = (session, before) => new Promise((resolve) => (release = () => resolve(read(session, before))));
+    const first = feed.showOlder();
+    expect(feed.getSnapshot()).toMatchObject({ olderRead: "reading", canOlder: false });
+    await feed.showOlder();
+    release();
+    await first;
+    // the first page, and the one press's page: the second press read nothing
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toEqual(["journal_read:11", "journal_read:7"]);
+  });
+
+  it("drops a page that comes after the feed stopped, and one that began under an earlier run of the app", async () => {
+    const core = longHistory(4);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    const read = core.reader.read;
+    let release: () => void = () => {};
+    core.reader.read = (session, before) => new Promise((resolve) => (release = () => resolve(read(session, before))));
+    const press = feed.showOlder();
+    const seen = feed.getSnapshot().rows.length;
+    feed.stop();
+    release();
+    await press;
+    expect(feed.getSnapshot().rows).toHaveLength(seen);
+    expect(await (async () => (await feed.showOlder(), core.calls.filter((c) => c.startsWith("journal_read")).length))()).toBe(2);
+  });
+
+  it(`reads no more than 3 pages, the first one included, and says the rest is in main; one past is refused`, async () => {
+    const core = longHistory(2, 20);
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), pagesMax: 3 });
+    await settle();
+    await feed.showOlder();
+    expect(feed.getSnapshot().canOlder).toBe(true);
+    await feed.showOlder();
+    expect(feed.getSnapshot()).toMatchObject({ canOlder: false, older: "in_main" });
+    await feed.showOlder();
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toHaveLength(3);
+    expect(words(feed.getSnapshot().rows)).toHaveLength(7);
+  });
+
+  it(`reads no page once ${FEED_ENTRIES} entries are held`, async () => {
+    const core = standIn(thisRun(11, Array.from({ length: FEED_ENTRIES - 10 }, (_, i) => ({ event: "message", id: `n${i}`, text: `n ${i}` }))));
+    core.older = earlier(10);
+    core.page = 5;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    expect(feed.getSnapshot().canOlder).toBe(false);
+    await feed.showOlder();
+    expect(core.calls.filter((c) => c.startsWith("journal_read"))).toHaveLength(1);
+  });
+
+  it("folds a turn that spans two pages as one turn, by the id the core gave it, and draws it once", async () => {
+    const run = thisRun(7, [{ event: "message", id: "m9", text: "after" }]);
+    const core = standIn(run);
+    core.older = [
+      { cursor: 1, session: "s1", seq: 1, at: T0, event: { event: "user.message", id: "local-1", text: "question" } },
+      { cursor: 2, session: "s1", seq: 2, at: T0 + 1, event: { event: "turn.start", turn: 1, turn_id: "t1" } },
+      { cursor: 3, session: "s1", seq: 3, at: T0 + 2, event: { event: "message", id: "m1", text: "first half" } },
+      { cursor: 4, session: "s1", seq: 4, at: T0 + 3, event: { event: "message", id: "m2", text: "second half" } },
+      { cursor: 5, session: "s1", seq: 5, at: T0 + 4, event: { event: "turn.end", outcome: "done", turn: 1 } },
+      { cursor: 6, session: "s1", seq: 6, at: T0 + 5, event: { event: "message", id: "m3", text: "between" } },
+    ];
+    core.page = 3;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f() });
+    await settle();
+    await feed.showOlder();
+    const ids = feed.getSnapshot().rows.map((r) => r.itemId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
 describe("the window's words and main's", () => {
   type Replay = { name: string; events: Record<string, unknown>[] };
   const identity: SnapshotIdentity = { version: PROTOCOL_VERSION, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1, target: { kind: "lane", laneId: "s1" }, sequence: 1 };
@@ -577,13 +723,13 @@ describe("what the journal masked and what the rows could not hold", () => {
     expect(core.answers[0]).toMatchObject({ answer: "hello" });
   });
 
-  it(`says older history shows in main when only the newest ${LIMITS.items} rows are kept, and not when every row fits`, async () => {
+  it(`says older history shows in main when only the newest ${FEED_ROWS} rows are kept, and not when every row fits`, async () => {
     const messages = (n: number) => kept(Array.from({ length: n }, (_, i) => ({ event: "message", id: `m${i}`, text: `t ${i}` })));
-    const over = createCoreFeed("s1", standIn(messages(LIMITS.items + 1)).reader, { later: (f) => f() });
+    const over = createCoreFeed("s1", standIn(messages(FEED_ROWS + 1)).reader, { later: (f) => f() });
     await settle();
-    expect(over.getSnapshot().rows).toHaveLength(LIMITS.items);
-    expect(over.getSnapshot()).toMatchObject({ older: "in_main", cut: false });
-    const fits = createCoreFeed("s1", standIn(messages(LIMITS.items)).reader, { later: (f) => f() });
+    expect(over.getSnapshot().rows).toHaveLength(FEED_ROWS);
+    expect(over.getSnapshot()).toMatchObject({ older: "in_main", cut: false, canOlder: false });
+    const fits = createCoreFeed("s1", standIn(messages(FEED_ROWS)).reader, { later: (f) => f() });
     await settle();
     expect(fits.getSnapshot()).toMatchObject({ older: "none" });
   });
@@ -621,10 +767,10 @@ describe("the lane's rows while main is not answering", () => {
     expect(withCore(main, [])).toBe(main);
   });
 
-  it(`draws at most ${LIMITS.items} rows, the newest`, () => {
-    const main = Array.from({ length: LIMITS.items }, (_, i) => text(`r-${i}`));
+  it(`draws at most ${FEED_ROWS} rows, the newest`, () => {
+    const main = Array.from({ length: FEED_ROWS }, (_, i) => text(`r-${i}`));
     const got = withCore(main, [text("new")]);
-    expect(got).toHaveLength(LIMITS.items);
+    expect(got).toHaveLength(FEED_ROWS);
     expect(got.at(-1)).toEqual(text("new"));
     expect(got[0]).toEqual(text("r-1"));
   });
