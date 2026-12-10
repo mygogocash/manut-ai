@@ -113,8 +113,12 @@ pub struct ChatSessions {
     lane_held: Mutex<crate::session_core::lane_held::LaneHeld>,
     /// Held by a window's Stop from its check of the turn it names until the interrupt is handed over, and by every message sent in
     /// that time (item 221e): no message can start the next turn between the check and the stop, so a Stop reaches only the turn it
-    /// named. A turn the agent starts by itself is not held back by it.
-    stop_gate: Mutex<()>,
+    /// named. Since item 221f each chat's reader takes it too, around reading what the agent printed and telling the core and the
+    /// pages, so a turn the agent starts by itself (a watcher, a background task's notice) is numbered either before the Stop's check,
+    /// which then finds it is not the turn named, or after the interrupt was handed over. What the agent printed and the reader has
+    /// not read yet is no turn the core knows of: an agent that begins a turn by itself in that moment is the agent's own doing, and
+    /// the interrupt reaches it as it would reach any turn the agent runs (the decisions file, item 221f).
+    pub(super) stop_gate: Arc<Mutex<()>>,
     /// DSH chats: no process between messages, a run per message ([`DshChat`])
     dsh: Mutex<HashMap<u32, DshChat>>,
     pub(super) next: AtomicU32,
@@ -720,7 +724,10 @@ impl ChatSessions {
         if !shows() {
             return Err("not_shown".into());
         }
-        Ok(self.lane_held.lock().unwrap().states(session))
+        // one that waited past its time reads expired, not waiting (item 221f)
+        let mut held = self.lane_held.lock().unwrap();
+        held.expire(std::time::Instant::now());
+        Ok(held.states(session))
     }
 
     /// The person takes back a message the window holds for main, before main took it (item 221e); `shows` is read right before.
@@ -750,6 +757,16 @@ impl ChatSessions {
     pub fn lane_stop(&self, session: &str, turn: u64, shows: &dyn Fn() -> bool) -> crate::session_core::lane_commands::LaneReceipt {
         use crate::session_core::lane_commands::LaneReceipt;
         let Some(id) = self.lane_chat(session) else { return LaneReceipt::refused("gone") };
+        self.stop_turn(id, turn, shows)
+    }
+
+    /// Stop turn `turn` of chat `id` and no other (items 221e and 221f): the one turn-bound stop, which a lane's own window's Stop takes
+    /// through the core ([`ChatSessions::lane_stop`]) and through main (`chat_stop_turn`, main's handling of the window's Stop names the
+    /// turn the window was shown). The turn and `shows` are read right before the interrupt, under the stop gate, which every message
+    /// and every turn the agent starts by itself waits on (the chat's reader takes it too), so neither can start the next turn between
+    /// the check and the interrupt being handed to the agent. `not_running` with no turn running, `ended` with another one running.
+    pub fn stop_turn(&self, id: u32, turn: u64, shows: &dyn Fn() -> bool) -> crate::session_core::lane_commands::LaneReceipt {
+        use crate::session_core::lane_commands::LaneReceipt;
         let _gate = self.stop_gate.lock().unwrap_or_else(|e| e.into_inner());
         if !self.turns.running(id, turn) {
             return LaneReceipt::refused(if self.turns.is_busy(id) { "ended" } else { "not_running" });
@@ -1449,9 +1466,14 @@ impl ChatSessions {
                 }
             });
             let (adapter, stdin, sink, done, answered) = (adapter.clone(), stdin.clone(), sink.clone(), reader_done.clone(), answered.clone());
+            let stop_gate = self.stop_gate.clone();
             thread::spawn(move || {
                 let mut pending: Vec<u8> = Vec::new();
                 let run = |lines: &mut dyn Iterator<Item = &[u8]>| {
+                    // A turn the agent starts by itself waits on a window's Stop as a person's message does (item 221f): taken before
+                    // the adapter reads the lines and held until their events reached the core's count of turns. The order is the
+                    // gate, then the adapter, then the sink, as a message's send takes them, so the two never wait on each other.
+                    let _gate = stop_gate.lock().unwrap_or_else(|e| e.into_inner());
                     let mut out = Step::default();
                     {
                         let mut a = adapter.lock().unwrap();
@@ -1620,6 +1642,9 @@ impl ChatSessions {
             None => (None, None),
         };
         let taken = self.input_now(id, input);
+        // The message is with the agent now, so no Stop's check can be passed by it any more: the gate goes before the journal's
+        // record is waited on, and the chat's reader (which takes the gate since item 221f) reads the agent's answer meanwhile.
+        drop(_gate);
         #[cfg(test)]
         if let Some(f) = self.after_input.lock().unwrap().as_ref() {
             f(self);
@@ -1630,7 +1655,7 @@ impl ChatSessions {
         taken
     }
 
-    fn input_now(&self, id: u32, input: Input) -> Result<(), String> {
+    pub(super) fn input_now(&self, id: u32, input: Input) -> Result<(), String> {
         #[cfg(target_os = "macos")]
         if let Some(result) = self.remote_input(id, input.clone()) { return result; }
         let dsh = self.dsh.lock().unwrap().get(&id).cloned();

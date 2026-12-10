@@ -9,14 +9,22 @@
 //! Each message goes once (rule 3): the command id is recorded before it is held ([`crate::session_core::lane_commands`]), and a take
 //! hands each held message to one page and marks it handed before the page sees it. A page that took messages and went before it said
 //! what became of them leaves them unknown (rule 7): a newer page's take marks them `unconfirmed`, and nobody sends them again. A held
-//! message the person cancels before main takes it is never handed over.
+//! message the person cancels before main takes it is never handed over, and one main does not take within [`HELD_WAIT`] expires and is
+//! never handed over after (item 221f), so a page that comes back late never sends words the person wrote for a moment that has passed.
 //!
 //! The words are the person's private text: they are kept in this process's memory only (never the journal, a log or a file), only
-//! while the window may still need them back (held, not sent, unconfirmed), and are dropped once main has them or the person took them
+//! while the window may still need them back (held, not sent, unconfirmed, expired), and are dropped once main has them or the person took them
 //! back, and with the session when main prunes it.
 
 use serde::Serialize;
 use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// How long a message waits for main's page to take it (item 221f). Main's page reloads in seconds, and one WebKit loads again after
+/// a crash in about as long, so two minutes is many reloads. Past it the message is not handed to main any more: a page that comes back
+/// later never sends words the person wrote for a moment that has passed, without them. It reads `expired`, its words stay the
+/// person's to put back in the box, and nothing sends it.
+pub const HELD_WAIT: Duration = Duration::from_secs(120);
 
 /// The most messages one lane may hold for main at once. A person types them one at a time while main's page reloads, so a handful
 /// is plenty; past it a send is refused `full` and its words stay in the window's box.
@@ -43,6 +51,8 @@ pub enum HeldState {
     Unconfirmed,
     /// The person took it back before main took it.
     Cancelled,
+    /// Main's page did not take it within [`HELD_WAIT`] (item 221f): nothing was sent, and it is never handed to main after.
+    Expired,
 }
 
 /// One held message as the window that sent it is told of it: its id, where it is, and its words while the window may need them back.
@@ -70,6 +80,8 @@ struct Record {
     /// The load of main's page that took it, while `Going`.
     page: String,
     text: Option<String>,
+    /// When it was held, which [`HELD_WAIT`] counts from (item 221f).
+    held_at: Instant,
 }
 
 /// What became of a held message main took, as main's page says it.
@@ -87,13 +99,30 @@ pub struct LaneHeld {
 impl LaneHeld {
     /// Hold `text` for `session` under `command_id`, whose id the caller recorded before calling. Refused `full` at the lane's limit.
     pub fn hold(&mut self, session: &str, command_id: &str, text: &str) -> Result<(), &'static str> {
+        self.hold_at(session, command_id, text, Instant::now())
+    }
+
+    /// [`LaneHeld::hold`] at `now`, which its wait counts from.
+    pub fn hold_at(&mut self, session: &str, command_id: &str, text: &str, now: Instant) -> Result<(), &'static str> {
+        // one that waited too long is no longer held, so it does not count against the lane's limit
+        self.expire(now);
         let open = self.records.iter().filter(|r| r.session == session && matches!(r.state, HeldState::Held | HeldState::Going)).count();
         if open >= HELD_PER_LANE {
             return Err("full");
         }
-        self.records.push_back(Record { session: session.into(), command_id: command_id.into(), state: HeldState::Held, page: String::new(), text: Some(text.into()) });
+        self.records.push_back(Record { session: session.into(), command_id: command_id.into(), state: HeldState::Held, page: String::new(), text: Some(text.into()), held_at: now });
         self.trim();
         Ok(())
+    }
+
+    /// Every message held longer than [`HELD_WAIT`] at `now` and not taken by main is expired (item 221f): never handed to main after,
+    /// its words kept for the person to put back. Exactly `HELD_WAIT` is still held. One main took is main's, however long it took.
+    pub fn expire(&mut self, now: Instant) {
+        for r in self.records.iter_mut().filter(|r| r.state == HeldState::Held) {
+            if now.saturating_duration_since(r.held_at) > HELD_WAIT {
+                r.state = HeldState::Expired;
+            }
+        }
     }
 
     /// Drops the oldest finished records past `HELD_KEPT`. A message still held or going is kept, whatever the count.
@@ -107,6 +136,8 @@ impl LaneHeld {
     /// Main's page load `page` takes `session`'s held messages, oldest first, each marked going before it is returned, so no
     /// later take returns it again. A message an older page took and never settled is marked unconfirmed first.
     pub fn take(&mut self, session: &str, page: &str) -> Vec<Taken> {
+        // a message that waited past its time is never handed over (item 221f), however late main's page comes back
+        self.expire(Instant::now());
         let mut out = Vec::new();
         for r in self.records.iter_mut().filter(|r| r.session == session) {
             match r.state {
@@ -139,12 +170,12 @@ impl LaneHeld {
         true
     }
 
-    /// The person takes back a message main has not taken (held), or one that was not sent or not confirmed, from the window that sent it:
+    /// The person takes back a message main has not taken (held), or one that was not sent, not confirmed or expired, from the window that sent it:
     /// it is cancelled, and its words are given back once. One main took (going, with main) or one already taken back is not, and
     /// answers where it is with no words; an id this record does not hold is None.
     pub fn cancel(&mut self, session: &str, command_id: &str) -> Option<HeldView> {
         let r = self.records.iter_mut().find(|r| r.session == session && r.command_id == command_id)?;
-        if matches!(r.state, HeldState::Held | HeldState::NotSent | HeldState::Unconfirmed) {
+        if matches!(r.state, HeldState::Held | HeldState::NotSent | HeldState::Unconfirmed | HeldState::Expired) {
             r.state = HeldState::Cancelled;
             return Some(HeldView { command_id: r.command_id.clone(), state: HeldState::Cancelled, text: r.text.take() });
         }
@@ -241,6 +272,33 @@ mod tests {
         }
         assert!(h.records.len() <= HELD_KEPT);
         assert_eq!(h.states("s1").len(), HELD_PER_LANE, "every held message of s1 is still there");
+    }
+
+    /// Item 221f: a message main's page never takes has an end. At exactly `HELD_WAIT` it still waits; a millisecond past, it is expired:
+    /// never handed to a page that comes back later, out of the lane's count, and its words are the person's to put back once.
+    #[test]
+    fn a_message_main_never_takes_expires_and_is_never_handed_over_late() {
+        let mut h = LaneHeld::default();
+        let t0 = Instant::now();
+        h.hold_at("s1", "w-1", "hello", t0).unwrap();
+        h.expire(t0 + HELD_WAIT);
+        assert_eq!(h.states("s1")[0].state, HeldState::Held, "the limit itself still waits");
+        h.expire(t0 + HELD_WAIT + Duration::from_millis(1));
+        assert_eq!(h.states("s1"), [HeldView { command_id: "w-1".into(), state: HeldState::Expired, text: Some("hello".into()) }]);
+        assert!(h.take("s1", "p9").is_empty(), "a page that comes back late is handed nothing");
+        assert!(!h.any_held("s1"));
+        // the lane's limit counts only what still waits
+        for i in 0..HELD_PER_LANE {
+            h.hold_at("s1", &format!("w-n{i}"), "x", t0 + HELD_WAIT * 2).unwrap();
+        }
+        assert_eq!(h.hold_at("s1", "w-over", "x", t0 + HELD_WAIT * 2), Err("full"));
+        // one main took is main's however long it takes
+        h.take("s1", "p9");
+        h.expire(t0 + HELD_WAIT * 10);
+        assert!(h.states("s1").iter().filter(|v| v.command_id.starts_with("w-n")).all(|v| v.state == HeldState::Going));
+        // and the expired one's words go back once
+        assert_eq!(h.cancel("s1", "w-1").unwrap().text.as_deref(), Some("hello"));
+        assert_eq!(h.cancel("s1", "w-1").unwrap().text, None);
     }
 
     #[test]

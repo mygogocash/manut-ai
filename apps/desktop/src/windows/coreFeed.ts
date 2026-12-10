@@ -17,6 +17,7 @@
 // drawn (rule 3).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ApprovalChoice } from "../lib/protocol";
+import { answersSummary, asClarifyAnswers } from "../state/helpers";
 import { foldJournalItems } from "../sessions/journalFold";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
@@ -61,7 +62,7 @@ export type CoreStopOutcome = "stopped" | "nothing_to_stop" | "ended" | "not_sto
  *  back. */
 export interface HeldView {
   readonly command_id: string;
-  readonly state: "held" | "going" | "not_sent" | "unconfirmed" | "cancelled" | "with_main";
+  readonly state: "held" | "going" | "not_sent" | "unconfirmed" | "cancelled" | "with_main" | "expired";
   readonly text?: string;
 }
 
@@ -196,9 +197,13 @@ function settledByCore(item: Ask, core: ByCore): Ask | null {
   return item.choices.includes(core.option as ApprovalChoice) ? { ...item, resolved: core.option as ApprovalChoice } : null;
 }
 
-/** A question's answer as a decision line carries it: its words, or, for a structured answer, nothing the window can draw. */
-function answerWords(v: unknown): string | undefined {
-  return typeof v === "string" ? v : undefined;
+/** A question's answer as a decision line carries it: its words; for a structured answer (several questions in one ask, item 221f), the
+ *  words main's card reads once it is answered, "2 of 3" (`answersSummary`), which hold none of the answers' own text; anything else, nothing
+ *  the window can draw. */
+export function answerWords(v: unknown): string | undefined {
+  if (typeof v === "string") return v;
+  const answers = asClarifyAnswers(v);
+  return answers ? answersSummary(answers) : undefined;
 }
 
 /** The turn the window is shown running (item 221e): the number the core stamped on this run's newest `turn.start`, when no `turn.end` of it

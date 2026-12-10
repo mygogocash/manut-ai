@@ -30,8 +30,10 @@ export interface LaneAccess {
    *  attempted and its end is not known. (163d held a false answer as unknown too; that held the shell's one slot for ever after a send
    *  to a lane whose agent had gone, and a window that cannot be answered cannot even ask to be given back: item 163g.) */
   send(target: LaneTarget, text: string): Promise<boolean>;
-  /** False when there was nothing to stop, so nothing was attempted; a throw means it was attempted and its end is not known. */
-  interrupt(target: LaneTarget): Promise<boolean>;
+  /** False when there was nothing to stop, so nothing was attempted; a throw means it was attempted and its end is not known.
+   *  `turn`: the core's number of the turn the window was shown running (item 221f), which alone is stopped; none for a lane whose
+   *  runtime numbers no turns. */
+  interrupt(target: LaneTarget, turn?: number): Promise<boolean>;
   // What answering an ask from the window needs (163e). A lane whose access gives none of the three answers no ask: every answer is
   // refused with no effect, as in 163d.
   /** The approval `itemId` as the lane's chat holds it right now, with the shop the app shows and whether it is still open to answer.
@@ -270,7 +272,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           if (!(await access.send(target, intent.action.text))) return refused("not_available");
           break;
         case "interrupt":
-          if (!(await access.interrupt(target))) return refused("not_available");
+          // the turn the window named, checked right before the stop (item 221f): one that ended stops nothing, and is refused
+          if (!(await access.interrupt(target, intent.action.turn))) return refused("not_available");
           break;
         // An answer to an ask goes through its render receipt and the one settlement entry (163e), with every button main's card shows (item
         // 265); a question's, below, through the question's. A return is 163g's, below, and the pane's reads and a file's edit, save, load from

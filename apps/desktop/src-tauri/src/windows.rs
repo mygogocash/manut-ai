@@ -333,7 +333,15 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
             "draftBytes",
             kind == "send",
         ),
-        "interrupt" => object(v, &["kind"]).map(|_| ()),
+        // A Stop names the turn the window was shown running (item 221f), which main stops and no other; one with no number is a Stop of
+        // a lane whose runtime numbers no turns, carried out as before.
+        "interrupt" => {
+            if v.as_object().is_some_and(|o| o.contains_key("turn")) {
+                integer(&object(v, &["kind", "turn"])?["turn"], 1, SAFE_INTEGER).map(|_| ())
+            } else {
+                object(v, &["kind"]).map(|_| ())
+            }
+        }
         "pane-read" => {
             let o = object(v, &["kind", "pane", "resourceId", "offset"])?;
             choice(&o["pane"], &["diff", "preview", "tests", "files"])?;
@@ -502,14 +510,20 @@ fn validate_view(v: &Value, target: &Target) -> Result<()> {
             // `side` is the pane beside the lane (item 163h): absent when main publishes none, and when there it is a pane page or a
             // file, never another lane view and never null, so a view has one way to say it has no pane
             let has_side = v.as_object().is_some_and(|o| o.contains_key("side"));
-            let o = if has_side {
-                object(
-                    v,
-                    &["kind", "title", "draft", "offset", "hasMore", "items", "side"],
-                )?
-            } else {
-                object(v, &["kind", "title", "draft", "offset", "hasMore", "items"])?
-            };
+            // `turn` is the core's number of the turn the lane runs now (item 221f): absent when none runs or main knows no number, and
+            // never null, so the window's Stop through main names exactly the turn it was shown, as its Stop through the core does
+            let has_turn = v.as_object().is_some_and(|o| o.contains_key("turn"));
+            let mut keys = vec!["kind", "title", "draft", "offset", "hasMore", "items"];
+            if has_side {
+                keys.push("side");
+            }
+            if has_turn {
+                keys.push("turn");
+            }
+            let o = object(v, &keys)?;
+            if has_turn {
+                integer(&o["turn"], 1, SAFE_INTEGER)?;
+            }
             text(&o["title"], "labelBytes", false)?;
             text(&o["draft"], "draftBytes", false)?;
             integer(&o["offset"], 0, limit("viewBytes") as u64)?;
@@ -717,6 +731,11 @@ pub struct Registry {
     /// (`HINT_CHANGED`, `HINT_MENU`), and never as an app event, so the window needs no grant to listen to events at all. A new window, or
     /// a page of it loaded again, replaces it; a revoked window has none.
     hear: Option<tauri::ipc::Channel<String>>,
+    /// Main's page has begun loading another and has not asked who it is yet (item 221f, `main_page_loading`). Until its
+    /// `windows_bootstrap`, what main published last is a page that is going, so the second window is answered `not_available` for a
+    /// snapshot and for an intent: it reads main as away, sends and stops through the core, and nothing it asks reaches main's queue,
+    /// where a page that is going could never carry it out.
+    main_loading: bool,
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -735,6 +754,7 @@ impl Default for Registry {
             focus: focus::Focus::default(),
             started: false,
             hear: None,
+            main_loading: false,
         }
     }
 }
@@ -791,6 +811,8 @@ impl Registry {
     /// never moves the epoch.
     fn owner_start(&mut self, caller: &str) -> Result<(Registration, OwnerStart)> {
         self.owner(caller)?;
+        // the page that was loading answers now (item 221f): what it publishes from here is its own, under the epoch set below
+        self.main_loading = false;
         if !std::mem::replace(&mut self.started, true) {
             return Ok((self.main.clone(), OwnerStart::First));
         }
@@ -1035,9 +1057,18 @@ impl Registry {
         s.snapshot = Some(snapshot);
         Ok(())
     }
+    /// Main's page has begun loading another (item 221f, `chat_pages` in lib.rs, on main's `PageLoadEvent::Started`): from now until its
+    /// `windows_bootstrap` the second window is told main is away, never handed the going page's last snapshot as main being up.
+    pub(crate) fn main_page_loading(&mut self) {
+        self.main_loading = true;
+    }
     fn snapshot(&mut self, caller: &str, seen: &Identity) -> Result<Snapshot> {
         self.child(caller)?;
         seen.validate()?;
+        // a page of main that is going is not main answering (item 221f): what it published last is not handed over as if it were
+        if self.main_loading {
+            return Err(Refusal::NotAvailable);
+        }
         let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
         seen.generation(&s.assigned())?;
         let snapshot = s.snapshot.clone().ok_or(Refusal::SnapshotRequired)?;
@@ -1049,6 +1080,12 @@ impl Registry {
     fn enqueue(&mut self, caller: &str, input: Value, now: u64) -> Result<Receipt> {
         self.child(caller)?;
         let intent = decode_intent(input)?;
+        // Item 221f: an intent made while main's page is going is refused before anything of it is recorded, so the window knows it
+        // reached nobody and may take the core's path for that press instead. Queued here, the new page would refuse it as the old
+        // owner's, and the window could not tell in the meantime whether main or the core should carry it.
+        if self.main_loading {
+            return Err(Refusal::NotAvailable);
+        }
         let s = self.secondary.as_mut().ok_or(Refusal::NotAvailable)?;
         intent.seen.generation(&s.assigned())?;
         let current = s
@@ -1472,6 +1509,19 @@ pub fn windows_hint<R: Runtime>(
         .map_err(|_| Refusal::NotAvailable)
 }
 
+/// Main's page has begun loading another (item 221f): the registry answers the second window as main being away until the new page's
+/// `windows_bootstrap`, and the window is told to read again now, over its own hint channel, so it learns in the moment and not at its
+/// next timed read. Called from main's `PageLoadEvent::Started` alone (`chat_pages` in lib.rs). No lock is held while the hint goes.
+pub fn main_page_loading(windows: &Windows) {
+    let channel = windows.lock().ok().and_then(|mut r| {
+        r.main_page_loading();
+        r.hearing()
+    });
+    if let Some(c) = channel {
+        let _ = c.send(HINT_CHANGED.to_string());
+    }
+}
+
 /// What the second window's hint channel carries: the other window's hint to read again, and the menu's hint that a request waits. Only
 /// these two words ever go down it, with no data, as the events did.
 pub const HINT_CHANGED: &str = "changed";
@@ -1676,7 +1726,7 @@ mod tests {
         assert!(w.allows(SECONDARY, "core_lane_send") && w.allows(SECONDARY, "core_lane_stop"));
         assert!(w.allows(SECONDARY, "core_lane_held") && w.allows(SECONDARY, "core_lane_unsend"));
         // main's answer path, which names any chat, and every other of the core's commands stay main's
-        for other in ["core_answer", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune", "core_lane_take", "core_lane_settle"] {
+        for other in ["core_answer", "core_outbox_take", "core_outbox_settle", "chat_input", "chat_adopt", "core_sessions_save", "journal_prune", "core_lane_take", "core_lane_settle", "chat_stop_turn"] {
             assert!(!w.allows(SECONDARY, other), "{other}");
         }
         w.0.lock().unwrap().revoke_secondary();
@@ -2181,6 +2231,7 @@ mod tests {
             json!({"kind":"draft","text":""}),
             json!({"kind":"send","text":"hello"}),
             json!({"kind":"interrupt"}),
+            json!({"kind":"interrupt","turn":7}),
             json!({"kind":"pane-read","pane":"diff","resourceId":"r","offset":0}),
             json!({"kind":"file-edit","bufferId":"b","bufferVersion":1,"offset":0,"totalBytes":3,"text":"猫"}),
             json!({"kind":"file-save","bufferId":"b","bufferVersion":1,"conflict":"check"}),
@@ -2199,6 +2250,20 @@ mod tests {
             assert!(decode_intent(input.clone()).is_ok(), "{input}");
             input["action"]["rawCommand"] = json!("arbitrary");
             assert_eq!(decode_intent(input), Err(Refusal::Malformed));
+        }
+        // a Stop names a turn by a whole number from one, or names none (item 221f); never null, zero, a word or a fraction
+        for turn in [json!(null), json!(0), json!("7"), json!(1.5), json!(SAFE_INTEGER + 1)] {
+            let mut input = intent(&i, 1);
+            input["action"] = json!({"kind":"interrupt","turn":turn});
+            assert_eq!(decode_intent(input), Err(Refusal::Malformed), "{turn}");
+        }
+        // and the lane's view says which turn runs the same way, or says nothing
+        let mut lane = snapshot(&i);
+        lane["view"]["turn"] = json!(3);
+        assert!(decode_snapshot(lane.clone()).is_ok());
+        for turn in [json!(null), json!(0), json!("3")] {
+            lane["view"]["turn"] = turn.clone();
+            assert_eq!(decode_snapshot(lane.clone()), Err(Refusal::Malformed), "{turn}");
         }
         for target in [
             Target::SessionTerminal {
@@ -3254,6 +3319,34 @@ mod tests {
         assert_eq!(receipt_of(&r, 11), pair("unknown", "outcome_unknown"));
         assert!(r.secondary.as_ref().unwrap().active.is_none());
         assert!(r.register_secondary(target()).is_ok());
+    }
+
+    /// Item 221f: from main's page beginning to load another until the new page asks who it is, the window is answered as main being
+    /// away. The going page's last snapshot is not handed over as main being up, and an intent is refused before anything of it is
+    /// recorded, so the window may take the core's path for that press and nothing reaches both. The new page's bootstrap ends it.
+    #[test]
+    fn while_mains_page_loads_the_window_reads_main_as_away_and_nothing_it_asks_is_queued() {
+        let mut r = Registry::default();
+        r.owner_start(crate::MAIN).unwrap();
+        r.register_secondary(target()).unwrap();
+        let i = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&i)).unwrap();
+        r.snapshot(SECONDARY, &i).unwrap();
+        r.main_page_loading();
+        assert_eq!(r.snapshot(SECONDARY, &i).unwrap_err(), Refusal::NotAvailable);
+        assert_eq!(r.enqueue(SECONDARY, intent(&i, 1), 1000).unwrap_err(), Refusal::NotAvailable);
+        // nothing was recorded: no entry, no queue, and the id is not spent
+        let s = r.secondary.as_ref().unwrap();
+        assert!(s.entries.is_empty() && s.queue.is_empty() && s.high_water == 0);
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_none());
+        // the new page asks who it is: the window is carried under the new epoch, and reads again once that page publishes
+        let (next, start) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!(start, OwnerStart::Carried);
+        let now = Identity { owner_epoch: next.owner_epoch, ..i.clone() };
+        assert_eq!(r.snapshot(SECONDARY, &now).unwrap_err(), Refusal::SnapshotRequired);
+        r.publish(crate::MAIN, snapshot(&now)).unwrap();
+        assert!(r.snapshot(SECONDARY, &now).is_ok());
+        assert!(r.enqueue(SECONDARY, intent(&now, 1), 1000).is_ok());
     }
 
     /// Item 221: a lane window whose page was given its view outlives a page of main that starts again. What the old page held for it

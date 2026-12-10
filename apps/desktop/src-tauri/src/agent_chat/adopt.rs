@@ -1838,4 +1838,34 @@ mod tests {
         c.close(id);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// Item 221f: what the agent prints, a turn it begins by itself among it (Claude Code's `begin` with `auto`, Codex's and pi's turn
+    /// from their own output), waits on a Stop's gate as a person's message does. While a Stop holds the gate the chat's reader reads
+    /// nothing, so no turn the agent printed can be numbered between the Stop's check and its interrupt; once the gate goes, it is read.
+    /// The agent's ask stands for that output here: only the reader can deliver it. The message reaches the agent without the gate
+    /// (`input_now`), so nothing but the reader waits on it.
+    #[cfg(unix)]
+    #[test]
+    fn what_the_agent_prints_waits_while_a_stop_holds_the_gate() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::session_core::journal::READ_MAX;
+        use crate::session_core::lane_commands::LaneReceipt;
+        let base = std::env::temp_dir().join(format!("manut-stop-gate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s25");
+        let note = || std::fs::read_to_string(dir.join("agent.note")).unwrap_or_default();
+        let asked = || j.read("s25", None, READ_MAX).unwrap().entries.iter().any(|e| s(&e.event, "event") == "approval.request");
+        let gate = c.stop_gate.lock().unwrap();
+        c.input_now(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "agent-own".into() }).unwrap();
+        assert!(wait_for(|| note().contains("sent standin-ask-"), 10), "the agent printed its turn to its ask");
+        assert!(!wait_for(asked, 2), "nothing the agent printed is read while the gate is held");
+        drop(gate);
+        assert!(wait_for(asked, 10), "read once the gate went");
+        // and a Stop that names a turn the core never numbered stops nothing
+        assert_eq!(c.stop_turn(id, 99, &|| true), LaneReceipt::refused("ended"));
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

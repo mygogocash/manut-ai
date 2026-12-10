@@ -51,6 +51,7 @@ import type {
   PluginRow,
   Msg,
 } from "../lib/protocol";
+import { answersSummary } from "./helpers";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import {
@@ -1608,9 +1609,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
           return;
         }
-        const given = Object.values(answer).filter((v) => v !== null).length;
-        const total = Object.keys(answer).length;
-        const summary = `${given} of ${total}`;
+        // the same words a lane's own window draws of it (item 221f)
+        const summary = answersSummary(answer);
         dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
       } catch (e) {
         fail(e);

@@ -157,6 +157,14 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const { invoke } = await this.core();
     await invoke("chat_input", { id, input });
   }
+  async chatStopTurn(id: number, turn: number) {
+    const { invoke } = await this.core();
+    const said = await invoke<{ status: "stopped" } | { status: "refused"; code: string }>("chat_stop_turn", { id, turn });
+    if (said.status === "stopped") return "stopped";
+    if (said.code === "ended" || said.code === "not_running") return said.code;
+    // the interrupt was refused by the chat (`not_taken`), or an answer this build does not know: not known to have stopped anything
+    throw new Error(said.code);
+  }
   async chatClose(id: number) {
     const { invoke } = await this.core();
     await invoke("chat_close", { id });
