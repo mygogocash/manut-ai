@@ -14,8 +14,8 @@ Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 221e | `feat/window-turn-stop` | What 221d left (`docs/decisions/221d-window-send-core.md`, its "Left" row): a Stop bound to one turn (the core keeps a turn number the window names, and a Stop that ... | Opus |
-| 304d | `feat/buddy-stream-shell` | What 304c (#883) left (`docs/decisions/304c-buddy-roads-rest.md`): the shell command that streams a request (a Tauri channel, Stop ending curl, its own limits) so the ... | Opus |
+| 221f | `feat/window-core-rest` | What 221e and #1016 left (`docs/decisions/221e-window-turn-stop.md`, its "Left" row; `crpm4-window-findings.md`): the window knows when main's page is loading (the shell ... | Opus |
+| 304f | `feat/meter-by-feature` | What 304d left (`docs/decisions/304d-buddy-stream-shell.md`): the allowance's meter by feature: every call record names what made the call (Buddy's chat, its streamed ... | Opus |
 
 ## Ready to build (1)
 
