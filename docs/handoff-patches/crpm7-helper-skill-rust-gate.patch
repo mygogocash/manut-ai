@@ -1,0 +1,27 @@
+diff --git a/.claude/skills/helper/SKILL.md b/.claude/skills/helper/SKILL.md
+index 83f1722fa..61ff9dd82 100644
+--- a/.claude/skills/helper/SKILL.md
++++ b/.claude/skills/helper/SKILL.md
+@@ -38,11 +38,17 @@ agent in a mode that skips its asks, never force a removal or a push.
+   wait on another helper's. Write `$HOME`, never `~`. Leave the keychain tests to CI: run beside another cargo, they put
+   a keychain password dialog on the owner's screen on 1 Dec 2026. Never a release build, never `tauri dev`, never open
+   the app's window.
+-- Rust warnings: CI fails on any warning in the crate's own code with `RUSTFLAGS="-D warnings" cargo check --locked`,
+-  once on macOS and once on Linux; run that before you push. CI runs no clippy, and the crate has many old clippy
+-  findings, so `cargo clippy -- -D warnings` fails on lines you never wrote and is no gate (10 Dec 2026: three helpers
+-  lost time on it). Code that only macOS uses takes `#[cfg_attr(not(target_os = "macos"), allow(dead_code))]`, or
+-  Linux fails on it (#911).
++- Rust warnings: CI fails on any warning in the crate's own code with `RUSTFLAGS="-D warnings" cargo check --locked`.
++  Both platforms check it only on a push to `main`, `alpha` or a `pilot/` branch (or a run started by hand on one) and on
++  a pull request into `main`; an item branch's run and a pull request into `alpha` check Linux alone
++  (`rustLegs` in `.github/scripts/changed-areas.mjs`), so a green item run is no macOS check. Run it yourself before you
++  push, on this Mac. CI runs no clippy, and the crate has many old clippy findings, so `cargo clippy -- -D warnings`
++  fails on lines you never wrote and is no gate (10 Dec 2026: three helpers lost time on it). Code that only macOS uses
++  takes `#[cfg(any(target_os = "macos", test))]`, not `allow(dead_code)` (`docs/decisions/rfa5c-rust-warnings-linux.md`):
++  the `test` half keeps its logic compiled and tested on Linux. Code that calls a crate only macOS depends on (such as
++  `security-framework`, `Cargo.toml`'s macOS-only dependencies) cannot take that gate, because Linux then compiles a call
++  to a crate it does not have, in its test build too: gate that code with `#[cfg(target_os = "macos")]` alone and give
++  the other platforms a stand-in (#911).
+ - Playwright: update and run only the specs you change. If you change a menu, a Settings page, the chat box or a
+   lane's life, find the specs that assert it (`grep -rl` in `apps/desktop/e2e`) and run those.
+ - Lint: `pnpm lint` (oxlint, type-aware, the three apps and every package) must exit 0 before you push. It takes about
