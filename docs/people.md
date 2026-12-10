@@ -294,11 +294,12 @@ Item 237k (the owner, 4 Dec 2026, on row 237i: "ok"; `docs/decisions/237k-helper
 - **Pause everyone on the Security page** (item 359, `docs/decisions/359-team-pages.md`). The page ends with a section under
   "My team" that has a Pause everyone button and the hint's words, as the redesign's "Pause everyone" lists Settings ›
   Security among its ways in. Pressing it pauses nothing: it asks My team for its own question (`openPauseAsk` in the
-  store), Settings closes, and My team opens with "Pause everyone now?" open and Keep working holding the keyboard. The
-  whole team is paused from one place in the app, that question's Pause (`s.teamPause` has no other caller), so there is
-  one way to pause whoever asks. My team reads the ask once, when it knows what it offers: it waits for its own read of
-  the team and for a switch of workspaces to end, and an ask for another workspace waits for the switch to clear it.
-  After that the ask is gone whether or not the question opened, so a pause that is not offered (already paused, only
+  store) and Settings closes. Where My team offers Pause (see below), it opens with "Pause everyone now?" open and Keep
+  working holding the keyboard. The desktop pauses the whole team from one place, that question's Pause (`s.teamPause`
+  has no other caller), so there is one way to pause in the desktop whoever asks; the operator's console (`pauseTeam` in
+  `apps/web`) has its own. My team reads the ask once, when it knows what it offers: it waits for its own read of
+  the team and for a switch of workspaces to end, and an ask for another workspace is left alone, for the switch or for
+  leaving the page to clear. After that the ask is gone whether or not the question opened, so a pause that is not offered (already paused, only
   Manut on the team, offline, or a shop the person only helps at) opens no question then or later. The row is drawn from the
   team as the app last read it for the workspace shown, so a workspace nobody has read yet still offers the button and My
   team reads it. While the team is paused the row says so in the banner's words and offers nothing (Resume stays the
