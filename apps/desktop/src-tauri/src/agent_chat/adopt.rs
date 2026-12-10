@@ -77,6 +77,9 @@ struct GateState {
     /// An input is being sent: the agent's events wait in `held_back` until it is settled.
     holding: bool,
     held_back: Vec<Value>,
+    /// The running turn's streamed words (item 221j, [`super::stream`]), kept as the agent sends them, which is before the journal
+    /// keeps the events around them when an input holds those back. A lane's window reads it beside the journal.
+    stream: super::stream::Stream,
     /// How many callers wait in [`JournalGate::hold`] right now. A test reads it to know a thread has reached the wait, where a
     /// sleep would only guess.
     waiting: usize,
@@ -96,13 +99,16 @@ impl JournalGate {
 
     /// Journal `event`, or hold it back behind the input being sent.
     fn keep(&self, event: Value) {
+        let mut g = self.lock();
+        if g.to.is_none() {
+            return;
+        }
+        // The running turn's words are kept beside the journal, masked and bounded (item 221j), for a lane's window while main's page
+        // is away; the stream itself is never journalled.
+        g.stream.observe(&event);
         // A streamed piece of an answer is never journalled (the `message` after it repeats it whole), so it is dropped before
         // the hold-back buffer too: a long send would otherwise keep every piece in memory outside the journal's own bounds.
         if event.get("event").and_then(Value::as_str) == Some("delta") {
-            return;
-        }
-        let mut g = self.lock();
-        if g.to.is_none() {
             return;
         }
         if g.holding {
@@ -145,6 +151,14 @@ impl JournalGate {
         let mut g = self.lock();
         g.to = None;
         g.held_back.clear();
+        g.stream.drop_turn();
+    }
+
+    /// The running turn's words as a lane's window reads them (item 221j): taken under the lock, masked after it, so the chat's reader
+    /// never waits on the masker. None for a closed chat, or while no numbered turn has words.
+    pub(crate) fn streamed(&self) -> Option<super::stream::Streamed> {
+        let taken = self.lock().stream.take();
+        taken.and_then(super::stream::Taken::read)
     }
 
     fn settle(&self, message: Option<Value>) {
@@ -1249,6 +1263,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 221i: the words main's page reads under a command are kept once per ask and generation, masked and bounded, only while the
+    /// ask is open, and change nothing of what an answer does.
+    #[cfg(unix)]
+    #[test]
+    fn the_pages_words_for_an_ask_are_journalled_once_masked_and_only_while_it_is_open() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::live::{SaysKept, SAYS_LINES, SAYS_LINE_UNITS};
+        use crate::session_core::journal::READ_MAX;
+        use crate::session_core::agent_asks::{Answer, Receipt};
+        let base = std::env::temp_dir().join(format!("manut-ask-says-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s26");
+        c.input(id, Input::Send { text: "write note.txt".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(wait_for(|| !c.asks.open_asks(id).is_empty(), 10), "the agent never asked");
+        let (rid, generation) = c.asks.open_asks(id).remove(0);
+        let lines = |ev: &str| j.read("s26", None, READ_MAX).unwrap().entries.into_iter().filter(|e| s(&e.event, "event") == ev).map(|e| e.event).collect::<Vec<Value>>();
+        let key = "ghp_notreallyatokenbutlongenough0123456789";
+        let says = vec![format!("Runs the build with {key}"), String::new(), "x".repeat(SAYS_LINE_UNITS + 50), "three".into(), "four".into(), "five".into()];
+        assert_eq!(c.lane_says("s27", &rid, generation, &says), SaysKept::Gone, "no chat of another row");
+        assert_eq!(c.lane_says("s26", &rid, generation + 1, &says), SaysKept::Gone, "not the ask of that generation");
+        assert_eq!(c.lane_says("s26", &rid, generation, &[String::new()]), SaysKept::Empty);
+        assert_eq!(c.lane_says("s26", &rid, generation, &says), SaysKept::Kept);
+        assert_eq!(c.lane_says("s26", &rid, generation, &says), SaysKept::Already, "a second delivery keeps nothing more");
+        let kept = lines("ask.says");
+        assert_eq!(kept.len(), 1, "one line for the ask");
+        assert_eq!(kept[0]["request_id"], json!(rid));
+        assert_eq!(kept[0]["ask_gen"], json!(generation));
+        let words = kept[0]["says"].as_array().unwrap();
+        assert!(words.len() <= SAYS_LINES && words.len() == 4, "the empty line is dropped and the rest cut at the limit: {words:?}");
+        assert!(!kept[0].to_string().contains(key), "the key is not in what the core keeps: {}", kept[0]);
+        assert!(words[1].as_str().unwrap().encode_utf16().count() <= SAYS_LINE_UNITS, "a long line is cut");
+        // words change nothing of an answer: it is decided and delivered once as before, and a settled ask keeps no more words
+        let press = Answer { command_id: "w-1".into(), request_id: rid.clone(), option: "once".into(), answer: None, seen_revision: 1, ask_gen: Some(generation), by: "local:owner".into() };
+        assert_eq!(c.lane_answer("s26", &press, &|| true).unwrap(), Receipt::Accepted);
+        assert_eq!(c.lane_says("s26", &rid, generation, &says), SaysKept::Gone, "a settled ask keeps none");
+        assert_eq!(lines("ask.says").len(), 1);
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn seq_of(e: &Event) -> u64 {
         e["chat_seq"].as_u64().unwrap()
     }
@@ -1439,6 +1495,68 @@ mod tests {
         c.close(id);
         assert!(c.notice(id, offered[0]).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Item 221j: the running turn's words are kept beside the journal, masked, and the journal still holds no piece of them; once the
+    /// message holds them, the turn ends or the chat closes, nothing is kept. A read twice gives the same words.
+    #[test]
+    fn a_running_turns_words_are_kept_beside_the_journal_and_never_in_it() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s31")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        let gate = p.journal_gate();
+        sink(ChatOut::Event(ev("turn.start", json!({"turn": 1, "turn_id": "ct-00000000000000aa-1"}))));
+        let key = "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKl";
+        sink(ChatOut::Event(ev("delta", json!({"text": format!("Working on it, key {}", &key[..18])}))));
+        sink(ChatOut::Event(ev("delta", json!({"text": format!("{}\nnext", &key[18..])}))));
+        let read = gate.streamed().expect("the words");
+        assert_eq!((read.turn_id.as_str(), read.after), ("ct-00000000000000aa-1", 0));
+        assert!(read.text.starts_with("Working on it") && !read.text.contains(&key[..18]) && !read.text.contains(&key[18..]), "masked across the pieces: {}", read.text);
+        assert_eq!(gate.streamed(), Some(read), "a second read gives the same words");
+        // held behind a send, the words are still kept as the agent sends them
+        let holding = gate.hold();
+        sink(ChatOut::Event(ev("delta", json!({"text": " more"}))));
+        assert!(gate.streamed().unwrap().text.ends_with("next more"));
+        holding.taken(json!({"event": "user.message", "text": "hi", "id": "local-1"}));
+        sink(line("Working on it.\nnext more"));
+        assert_eq!(gate.streamed(), None, "the message holds them now");
+        sink(ChatOut::Event(ev("delta", json!({"text": "tail"}))));
+        assert_eq!(gate.streamed().map(|r| r.after), Some(1));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done", "turn": 1}))));
+        assert_eq!(gate.streamed(), None, "the turn's end");
+        let kinds: Vec<String> = j.read("s31", None, READ_MAX).unwrap().entries.iter().map(|e| s(&e.event, "event")).collect();
+        assert!(!kinds.iter().any(|k| k == "delta"), "never journalled: {kinds:?}");
+        // a closed chat keeps nothing, and hears nothing more
+        sink(ChatOut::Event(ev("turn.start", json!({"turn": 2, "turn_id": "ct-00000000000000aa-2"}))));
+        sink(ChatOut::Event(ev("delta", json!({"text": "words"}))));
+        assert!(gate.streamed().is_some());
+        p.stop_journal();
+        assert_eq!(gate.streamed(), None, "the chat's close");
+        sink(ChatOut::Event(ev("delta", json!({"text": "late"}))));
+        assert_eq!(gate.streamed(), None);
+    }
+
+    /// Item 221j through the chats: a lane's window reads its row's chat's words (`ChatSessions::streamed`), only that row's, and none
+    /// once the chat is closed.
+    #[cfg(unix)]
+    #[test]
+    fn the_chats_give_a_rows_running_words_until_the_chat_closes() {
+        let base = std::env::temp_dir().join(format!("manut-stream-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, _j, id) = journalled_standin(&dir, "s32");
+        let gate = c.journal_gate_of(id).expect("a journalled chat");
+        assert_eq!(c.streamed("s32"), None);
+        gate.keep(json!({"event": "turn.start", "turn": 1, "turn_id": "ct-00000000000000bb-1"}));
+        gate.keep(json!({"event": "delta", "text": "Reading the files"}));
+        assert_eq!(c.streamed("s32").map(|r| r.text), Some("Reading the files".into()));
+        assert_eq!(c.streamed("s33"), None, "another row's words are not this one's");
+        c.close(id);
+        assert_eq!(c.streamed("s32"), None, "closed");
+        assert_eq!(gate.streamed(), None, "and its gate keeps nothing");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     /// Item 217: every event of a SESSIONS chat goes into the journal, adopted or not, its exit included, and a chat with no

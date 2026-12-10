@@ -285,8 +285,11 @@ entries on one run:
    `--dry-run` first if unsure; it reads the board once and edits only what differs, since every session shares the
    owner's hourly GraphQL limit, and `github_backlog_test.py` beside it tests that). The issues follow the plan the
    script reads, so run it from a checkout of `origin/alpha`'s newest commit that holds the marks: `git -C
-   /tmp/lead-cc/alpha-sync fetch origin alpha && git -C /tmp/lead-cc/alpha-sync checkout --detach origin/alpha` (made
-   once with `git worktree add --detach /tmp/lead-cc/alpha-sync origin/alpha`), then that checkout's copy of the
+   /tmp/lead-cc/alpha-sync fetch origin +refs/heads/alpha:refs/remotes/origin/alpha && git -C /tmp/lead-cc/alpha-sync
+   checkout --detach origin/alpha` (made once with `git -C "$HOME/Developer/manut-ai" fetch origin
+   +refs/heads/alpha:refs/remotes/origin/alpha && git -C "$HOME/Developer/manut-ai" worktree add --detach
+   /tmp/lead-cc/alpha-sync origin/alpha`; the refspec names the tracking ref, since a clone whose fetch line names only `main` would otherwise
+   move `FETCH_HEAD` and leave `origin/alpha` old), then that checkout's copy of the
    script. A live run refuses any other checkout, and an argument it does not know stops it (10 Dec 2026: a run from
    the main checkout, behind alpha, reopened two finished items' issues); a sync before the marks reach alpha leaves the
    merged item's issue open, and nothing runs it again. The gh token has no `read:project` scope yet, so `--project 20`

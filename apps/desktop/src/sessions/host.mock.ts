@@ -521,6 +521,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   journalRead?: SessionHost["journalRead"];
   journalPrune?: SessionHost["journalPrune"];
   chatNotice?: SessionHost["chatNotice"];
+  askSays?: SessionHost["askSays"];
   laneTake?: SessionHost["laneTake"];
   laneSettle?: SessionHost["laneSettle"];
   onLaneHeld?: SessionHost["onLaneHeld"];
@@ -555,6 +556,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     };
     // item 221e: what a lane's own window held for main, taken from the store the window's stood-in shell writes, and the shell's
     // `lane-held` heard as a change of that store from the other page
+    this.askSays = async (session, requestId, askGen, says) => core.says(session, requestId, askGen, says);
     this.laneTake = async (session, page) => core.laneTake(session, page);
     this.laneSettle = async (session, commandId, page, sent) => core.laneSettle(session, commandId, page, sent);
     this.onLaneHeld = (fn) => {

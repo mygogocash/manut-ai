@@ -227,7 +227,7 @@ away. The window lists what it holds (`core_lane_held`, `windows/heldSends.ts`):
 it is never sent. A lost answer is said as "could not confirm" and never sent again by itself. A Stop names the turn the window was shown
 running (the number the core stamps on each `turn.start` and `turn.end`); the core stops it only while that turn runs, under a gate no
 message passes meanwhile, and a Stop for a turn that ended, or with no turn running, does nothing and says so. A question the core
-decided reads with the words it was answered with, which its `ask.decided` line keeps beside the person's own messages. Since item 221f:
+decided reads with the words it was answered with, which its `ask.decided` line keeps beside the person's own messages. Since item 221i the window draws Kit's line under a command: main's page, which alone can read it (the session's folder, its keys, the project's settings and the command reader), gives the core the lines it draws for each open ask of a lane through `core_ask_says` (main's alone, not in `CORE_WINDOW_COMMANDS`), the core keeps them as one `ask.says` line of the chat's journal, masked and cut like any journalled text (at most 4 lines of 600 UTF-16 units), once per ask and ask generation and only while that ask is open, and the window draws them where main's card does. An ask that came while main's page was away has none and keeps the plain card; a line is words only and changes nothing of what an answer does. Since item 221f:
 the shell marks main as loading when main's page begins loading another (`PageLoadEvent::Started`, `Registry::main_page_loading`) and
 hints the window; until the new page's `windows_bootstrap`, the window's snapshot and every intent are refused `not_available` before
 anything is recorded, so a cached snapshot never reads as main being up. A Send or Stop pressed in that gap that main's shell refused
@@ -241,13 +241,22 @@ words. Since item 221g the stop gate is each chat's own, so one chat's send or S
 gives each turn's row an id (`turn_id`, `ct-` with the run's mark and the turn's number, on `turn.start` and `turn.end`) that main's
 store and the window's fold both name the turn's row by (and its kept answer, the same id with `-a`). While main is not answering, the
 window keeps a turn's row only main holds (a stopped turn's answer, which streamed and is in no journal line) right after the nearest
-row both hold; a row of main's own count there (a snapshot from before, a runtime the core does not number) is left out as before. The
+row both hold; a row of main's own count there (a snapshot from before, a runtime the core does not number) is left out as before.
+Since item 221j the window also draws a running turn's words as they stream while main is away: the journal never keeps a `delta`, so
+each chat's journal gate keeps its numbered running turn's words in memory (`agent_chat/stream.rs`), masked by the journal's masker
+before they are kept (the newest 8 KiB to 32 KiB stay unsettled and are masked whole at each read, so a key split across pieces is
+masked), at most `STREAM_MAX` (64 KiB of UTF-8) with the newest kept and a cut mark, and dropped at the turn's end, the chat's exit and
+close, and with the app's process. The window reads them with `core_lane_stream` (its own lane and display, read again after the words
+are taken), every `STREAM_POLL_MS` (500 ms) while a numbered turn runs and the lane is drawn from the core, and puts them in its fold
+where the core heard them (after the turn's `after`-th message, tool call or question), so the message that repeats them takes their
+place with no blink and no row drawn twice. A terminal-helper lane's turns carry no core id, so it draws neither its streamed words
+nor its rows of main's own count past the meeting point (`docs/decisions/221j-window-stream.md`). The
 words main has not taken are kept in the window's session storage under the scope and the lane, so they last as long as the
 window's webview and not past the app (emptied words are kept as a copy too, so a reload does not bring main's older draft back)
 (`windows/windowDraft.ts`, at
 most the box's 20,000 UTF-16 units and 16 lanes), and the box starts with them after a reload of either page. Every other card still goes
-through main and waits for it. The window reads one page of the journal from before this run (`journal_read`, its own lane only) and says when older
-messages show only in main, or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
+through main and waits for it. The window reads the newest page of the journal from before this run (`journal_read`, its own lane only) at its start, and then one page before the oldest it holds on each press of Show earlier messages or when the list is scrolled to its top, merged by the core's sequence number so no entry is held twice (item 221h; at most `OLDER_PAGES_MAX` pages, 20, the first included, and no page once `FEED_ENTRIES` entries or `FEED_ROWS` rows are held). A page that cannot be read leaves what is shown as it was and offers Try again. The window says when older
+messages show only in main (a limit was met), or when part of the conversation could not be shown (a limit, or a gap in the core's sequence). The view client listens for hints before its first read, reads on each hint, on focus, on coming
 back online and every second, takes only full shell snapshots, and sends only 163b intents. Main binds one lane with
 `windows/owner.ts` (`bindOwnerLane`, which the display of 163g, `windows/display.ts`, calls with the registration that 163f's
 `windows_open_secondary` returns for the window it makes; nothing calls the display yet). `laneOwner.ts` publishes that lane through `windows_publish`, at most every 100 ms for a changing lane,

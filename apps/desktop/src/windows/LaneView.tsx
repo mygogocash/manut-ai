@@ -57,6 +57,8 @@ interface AskHow {
 interface CoreCards {
   readonly state: FeedState;
   readonly answer: CoreFeed["answer"];
+  /** Reads the page before the oldest row drawn (item 221h). */
+  readonly showOlder: CoreFeed["showOlder"];
 }
 
 /** One ask as a card with its buttons: the card's title, the whole of what it asks for, and the choices main offers the window, in the words
@@ -207,9 +209,16 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
   }, [view.items, core]);
   const list = useRef<HTMLOListElement>(null);
   const atFoot = useRef(true);
+  // The first row and the height before an older page came, so the rows the person was reading stay where they were when a page is put
+  // above them (item 221h).
+  const above = useRef<{ first: string | undefined; height: number }>({ first: undefined, height: 0 });
   useLayoutEffect(() => {
     const el = list.current;
-    if (el && atFoot.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    const first = view.items[0]?.itemId;
+    if (atFoot.current) el.scrollTop = el.scrollHeight;
+    else if (above.current.height > 0 && above.current.first !== undefined && first !== above.current.first) el.scrollTop += el.scrollHeight - above.current.height;
+    above.current = { first, height: el.scrollHeight };
   }, [view.items]);
   return (
     <ol
@@ -220,6 +229,8 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
       onScroll={(e) => {
         const el = e.currentTarget;
         atFoot.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        // at the top, the page before what is drawn is read, as main's Show older is (item 221h); a failed read waits for its button
+        if (el.scrollTop < 48 && core?.state.canOlder && core.state.olderRead === "idle") void core.showOlder();
       }}
     >
       {view.hasMore && view.offset > 0 && (
@@ -228,10 +239,24 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
         </li>
       )}
       {/* what the window's own reading of the core could not draw (item 221c): said, never left as a silent gap */}
-      {core?.state.older === "in_main" && (
-        <li className="lane-older" role="status" data-testid="second-older-in-main">
-          {t("second.olderInMain")}
+      {core?.state.canOlder || core?.state.olderRead === "reading" ? (
+        <li className="lane-older" data-testid="second-older-page" data-state={core.state.olderRead}>
+          {core.state.olderRead !== "idle" && (
+            <p role={core.state.olderRead === "failed" ? "alert" : "status"} data-testid="second-older-line">
+              {t(core.state.olderRead === "failed" ? "second.olderFailed" : "second.olderReading")}
+            </p>
+          )}
+          {/* aria-disabled, not disabled, while a page is read, so focus stays on the button that was pressed */}
+          <button type="button" className="lane-act" aria-disabled={core.state.olderRead === "reading" || undefined} data-testid="second-older-show" onClick={() => void core.showOlder()}>
+            {t(core.state.olderRead === "failed" ? "second.olderAgain" : "second.olderShow")}
+          </button>
         </li>
+      ) : (
+        core?.state.older === "in_main" && (
+          <li className="lane-older" role="status" data-testid="second-older-in-main">
+            {t("second.olderInMain")}
+          </li>
+        )
       )}
       {core?.state.cut && (
         <li className="lane-older" role="status" data-testid="second-feed-cut">
@@ -456,7 +481,7 @@ export function LaneHost({ client, bridge, stale, feed = null }: { client: LaneC
   // the cards drawn from the core, answered through it, and what the core could not give: only while its rows are drawn (item 221c)
   // The feed's own words about its history (a read that failed, a cut) reach the transcript even when no core row is drawn (CodeRabbit on
   // #969); with no rows it holds no ask, so no card is answered through it.
-  const cards = stale && reading ? { state: core, answer: reading.answer.bind(reading) } : null;
+  const cards = stale && reading ? { state: core, answer: reading.answer.bind(reading), showOlder: reading.showOlder.bind(reading) } : null;
   // a view that is not a lane's (a terminal's, until item 163j) is an empty landmark, as the ready screen was
   if (!kit || view?.kind !== "lane") return <main className="second" data-testid="second-window" data-screen="ready" />;
   return <LaneView view={view} state={state} waiting={stale} actions={kit.actions} pane={kit.pane} scope={held.snapshot!.identity.target.kind === "lane" ? held.snapshot!.identity.target.laneId : "lane"} codeView={codeView} core={cards} acts={stale && !!feed} heldList={heldList} heldSends={kit.heldSends} />;
@@ -467,5 +492,5 @@ const NO_STATE = (): LaneState => EMPTY;
 const NO_FEED = (): FeedState => QUIET;
 const NO_HELD_LIST: HeldList = Object.freeze({ items: Object.freeze([]), stale: false });
 const NO_HELD = (): HeldList => NO_HELD_LIST;
-const QUIET: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: new Set<string>(), answers: { answering: [], notes: {} } });
+const QUIET: FeedState = Object.freeze({ status: "reading", rows: Object.freeze([]), cut: false, older: "none", asks: new Set<string>(), answers: { answering: [], notes: {} }, olderRead: "idle", canOlder: false });
 const EMPTY: LaneState = Object.freeze({ text: "", sending: false, stopping: false, returning: false, note: null, answering: [], askNotes: {}, locked: false });
