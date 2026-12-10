@@ -215,7 +215,8 @@ describe("the board's last line under the chips", () => {
     expect(out.match(/data-testid="lane-pane-hint"/g)).toHaveLength(1);
     expect(marked(out, "lane-chip-files")).toBeLessThan(marked(out, "lane-pane-hint"));
     expect(marked(out, "lane-pane-hint")).toBeLessThan(marked(out, "lane-view-diff"));
-    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint">/);
+    // the mark (`data-pane-hint`) is how a close heard from the other window finds out that the focus is on this line (code/paneHint.ts)
+    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint" data-pane-hint="">/);
     expect(words(props())).toContain("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
   });
 

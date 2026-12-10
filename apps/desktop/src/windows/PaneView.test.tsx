@@ -64,6 +64,8 @@ describe("the board's last line under the chips", () => {
       setLang(lang);
       const markup = draw(state());
       expect(markup.match(/data-testid="second-pane-hint"/g), lang).toHaveLength(1);
+      // the mark (`data-pane-hint`) is how a close heard from the main window finds out that the focus is on this line (code/paneHint.ts)
+      expect(markup, lang).toContain('data-testid="second-pane-hint" data-pane-hint=""');
       expect(markup, lang).toContain(`<span class="second-pane-hint-t">${escaped(DICT[lang]["lane.pane.viewHint"])}</span>`);
       expect(markup.indexOf('data-testid="second-chip-files"'), lang).toBeLessThan(markup.indexOf('data-testid="second-pane-hint"'));
       expect(markup.indexOf('data-testid="second-pane-hint"'), lang).toBeLessThan(markup.indexOf('data-testid="second-view-diff"'));

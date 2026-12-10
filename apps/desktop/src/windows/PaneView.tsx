@@ -265,7 +265,7 @@ export function PaneView({ pane, scope, onNote }: { pane: PaneActions; scope: st
           has the main window, where the setting is, beside it. It can be closed, as the main window's can (item 358), through the one
           function both call (`code/paneHint.ts`): a close here is a close there, and it stays closed on this Mac. */}
       {hint.shown && (
-        <p className="second-pane-hint" data-testid="second-pane-hint">
+        <p className="second-pane-hint" data-testid="second-pane-hint" data-pane-hint="">
           <span className="second-pane-hint-t">{t("lane.pane.viewHint")}</span>
           <button type="button" className="second-pane-hint-x" onClick={(e) => hint.close(e.currentTarget)} aria-label={t("lane.pane.viewClose")} title={t("lane.pane.viewClose")} data-testid="second-pane-hint-close">
             ×

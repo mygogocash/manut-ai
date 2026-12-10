@@ -4,7 +4,7 @@
 // nothing yet looked as if main had moved under it, in every lane's row and card. Its agent's answers come on timers, so the clock is faked.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
-import { movedOf, readMoved } from "../code/moved";
+import { movedOf, readMoved, readSides } from "../code/moved";
 import { MockHost, type MockCall } from "./host";
 
 beforeEach(() => {
@@ -18,13 +18,16 @@ function setup(extra: Record<string, unknown> = {}) {
   return { g, h: new MockHost(g as never) };
 }
 
-/** The lane's agent is started in its folder and asked to do `word` (`/kit pass` edits src/checkout.tsx, `/kit key` src/config.ts). */
-async function works(h: MockHost, dir: string, word: string): Promise<void> {
+/** The lane's agent is started in its folder and asked `text`, and the clock runs on until it has answered. */
+async function asks(h: MockHost, dir: string, text: string): Promise<void> {
   const id = await h.chatStart("claude", dir, () => {});
   await vi.advanceTimersByTimeAsync(2_000);
-  await h.chatInput(id, { kind: "send", text: `/kit ${word}`, id: "local-s1" });
+  await h.chatInput(id, { kind: "send", text, id: "local-s1" });
   await vi.advanceTimersByTimeAsync(6_000);
 }
+
+/** The lane's agent is asked to do `word` (`/kit pass` edits src/checkout.tsx, `/kit key` src/config.ts). */
+const works = (h: MockHost, dir: string, word: string) => asks(h, dir, `/kit ${word}`);
 
 /** What the page reads for a lane: the state of its note, which is null when no file needs both changes. */
 const noteOf = (h: MockHost, lane: { dir: string; branch: string }) => readMoved(h, lane.dir, { base: "main", branch: lane.branch });
@@ -89,5 +92,57 @@ describe("a lane's own work in the stand-in's answer", () => {
     const { h } = setup({ __manutMoved: { [MOCK_MOVED_ROOT]: staged } });
     const lane = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/promptpay-qr"]);
     expect((await h.mainMoved(lane.dir, { base: "main", branch: lane.branch }))?.ours).toEqual(["README.md"]);
+  });
+});
+
+// CodeRabbit's findings on the first push (item 358): the work of a lane is every way the stand-in's agent changes a file, it goes with the
+// folder when the lane is copied, and a file that came to overlap by a lane's own edit has two sides to show.
+describe("what counts as a lane's own work, and what goes with it", () => {
+  it("includes a sub-agent's edit, which comes as `subagent` with its diff, not as `tool.diff`", async () => {
+    const { h } = setup();
+    const lane = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/promptpay-qr"]);
+    await asks(h, lane.dir, "/subedit");
+    expect((await h.mainMoved(lane.dir, { base: "main", branch: lane.branch }))?.ours).toEqual(["README.md", "calc.py"]);
+    // README.md is a file main changed too
+    expect((await noteOf(h, lane))?.files).toEqual(["README.md"]);
+  });
+
+  it("gives Show me both two sides for a file only the lane's own edit made overlap, and still none for a file that does not overlap", async () => {
+    const { h } = setup();
+    const lane = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/promptpay-qr"]);
+    await asks(h, lane.dir, "/subedit");
+    const sides = await readSides(h, lane.dir, ["README.md"], "main", lane.branch);
+    expect(sides).toHaveLength(1);
+    expect(sides![0]!.path).toBe("README.md");
+    // each side is something to draw: one removed and one added line, not an empty area
+    for (const side of [sides![0]!.theirs, sides![0]!.ours]) expect([side.added, side.removed]).toEqual([1, 1]);
+    // the canvas's own file keeps the canvas's text, and calc.py (which main did not change) is not a file that needs both changes
+    const checkout = await readSides(h, MOCK_MOVED_ROOT, ["src/checkout.tsx"], "main");
+    expect(checkout![0]!.ours.added).toBe(6);
+    expect(await readSides(h, lane.dir, ["calc.py"], "main", lane.branch)).toEqual([]);
+  });
+
+  it("does not add sides to a staged answer: a spec's answer with no text for a path has none", async () => {
+    const staged = { ...MOCK_MOVED, ours: ["README.md"], both: [] };
+    const { h } = setup({ __manutMoved: { [MOCK_MOVED_ROOT]: staged } });
+    const lane = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/promptpay-qr"]);
+    expect(await readSides(h, lane.dir, ["README.md"], "main", lane.branch)).toEqual([]);
+  });
+
+  it("goes with the folder when the lane is copied (Try another way from here), in a set of the copy's own", async () => {
+    const { h } = setup();
+    const source = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/promptpay-qr"]);
+    await works(h, source.dir, "pass");
+    const copy = await h.laneForkWorktree(source.worktree, ["kit/promptpay-qr-2"]);
+    expect((await h.mainMoved(copy.dir, { base: "main", branch: copy.branch }))?.ours).toEqual(["src/checkout.tsx"]);
+    expect((await noteOf(h, copy))?.files).toEqual(["src/checkout.tsx"]);
+    // a later edit in the source is the source's: the copy's files are what it was made with
+    await works(h, source.dir, "key");
+    expect((await h.mainMoved(source.dir, { base: "main", branch: source.branch }))?.ours).toEqual(["src/checkout.tsx", "src/config.ts"]);
+    expect((await h.mainMoved(copy.dir, { base: "main", branch: copy.branch }))?.ours).toEqual(["src/checkout.tsx"]);
+    // a copy of a lane that had changed nothing has changed nothing
+    const bare = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/bare"]);
+    const bareCopy = await h.laneForkWorktree(bare.worktree, ["kit/bare-2"]);
+    expect(await noteOf(h, bareCopy)).toBeNull();
   });
 });

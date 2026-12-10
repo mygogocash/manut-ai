@@ -235,7 +235,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
           drawn only in the developer's view, so the line is the developer's, and its link is the way to the owner's. Since item 358 the
           person can close it, and a closed line stays closed on this Mac (`code/paneHint.ts`); the link stays for as long as it shows. */}
       {hintShown && (
-        <p className="mut lp-hint" data-testid="lane-pane-hint">
+        <p className="mut lp-hint" data-testid="lane-pane-hint" data-pane-hint="">
           <span className="lp-hint-t">
             {t("lane.pane.viewHint")}
             {onSettings && (

@@ -88,8 +88,9 @@ describe("closing it", () => {
 });
 
 /** A pane's chips as the close sees them: it asks the button's aside for its group, and the group for the picked chip that can take
- *  focus and then for the first chip that can, and it focuses what it is given. */
-function pane(chips: { picked?: HTMLElement | null; first?: HTMLElement | null }, log: string[]) {
+ *  focus and then for the first chip that can, and it focuses what it is given. With none, the aside itself takes the focus, after it is
+ *  given a tab stop of -1 unless it has one (`attrs` holds the aside's attributes). */
+function pane(chips: { picked?: HTMLElement | null; first?: HTMLElement | null }, log: string[], attrs: Record<string, string> = {}) {
   const group = {
     querySelector: (selector: string) => {
       log.push(`ask ${selector}`);
@@ -98,7 +99,15 @@ function pane(chips: { picked?: HTMLElement | null; first?: HTMLElement | null }
       return null;
     },
   };
-  const aside = { querySelector: (selector: string) => (selector === '[role="group"]' ? group : null) };
+  const aside = {
+    querySelector: (selector: string) => (selector === '[role="group"]' ? group : null),
+    getAttribute: (name: string) => attrs[name] ?? null,
+    setAttribute: (name: string, value: string) => {
+      log.push(`set ${name}=${value}`);
+      attrs[name] = value;
+    },
+    focus: () => log.push("focus pane"),
+  };
   return { closest: (selector: string) => (selector === "aside" ? aside : null) } as unknown as Element;
 }
 const chip = (name: string, log: string[]) => ({ focus: () => log.push(`focus ${name}`) }) as unknown as HTMLElement;
@@ -119,13 +128,27 @@ describe("where focus goes when it is closed", () => {
     expect(paneHintClosed()).toBe(true);
   });
 
-  it("is nowhere, and the line still closes, when the button is in no pane or the pane has no chip that can take it", () => {
-    vi.stubGlobal("localStorage", storage().api);
+  it("is the pane itself when every chip is disabled (the lane's own window holds them while a file is saved), made focusable first, and before the flag is written", () => {
     const log: string[] = [];
-    expect(() => closePaneHint(pane({}, log))).not.toThrow();
-    expect(log.filter((line) => line.startsWith("focus"))).toEqual([]);
+    vi.stubGlobal("localStorage", storage({}, log).api);
+    closePaneHint(pane({ picked: null, first: null }, log));
+    expect(log.filter((line) => /^(focus|set|write)/.test(line))).toEqual(["set tabindex=-1", "focus pane", `write ${PANE_HINT_KEY}=1`]);
     expect(paneHintClosed()).toBe(true);
+  });
+
+  it("leaves a tab stop the pane already has as it is, and never reaches the pane while a chip can take the focus", () => {
+    const log: string[] = [];
+    vi.stubGlobal("localStorage", storage({}, log).api);
+    closePaneHint(pane({}, log, { tabindex: "0" }));
+    expect(log.filter((line) => /^(focus|set)/.test(line))).toEqual(["focus pane"]);
     resetPaneHintForTests();
+    vi.stubGlobal("localStorage", storage({}, log).api);
+    const second: string[] = [];
+    closePaneHint(pane({ first: chip("first", second) }, second));
+    expect(second.filter((line) => /^(focus|set)/.test(line))).toEqual(["focus first"]);
+  });
+
+  it("is nowhere, and the line still closes, when the button is in no pane", () => {
     vi.stubGlobal("localStorage", storage().api);
     expect(() => closePaneHint({ closest: () => null } as unknown as Element)).not.toThrow();
     expect(paneHintClosed()).toBe(true);
@@ -156,6 +179,50 @@ describe("hearing a close made in the other window", () => {
     expect(changed).toHaveBeenCalledTimes(2);
     stop();
     expect([...handlers.values()].map((set) => set.size)).toEqual([0, 0]);
+  });
+
+  describe("with the focus on the line when the other window's close arrives", () => {
+    /** The window hears `storage` after the other window wrote the flag, with `active` as the element the document has focused (its
+     *  `closest` answers with the line, whose own `closest` finds the pane, when the focus is on the line). Returns what happened, in order. */
+    function arrives(event: "storage" | "focus", on: "the line" | "elsewhere", wrote = true) {
+      const log: string[] = [];
+      const s = storage();
+      vi.stubGlobal("localStorage", s.api);
+      const { handlers, win } = events();
+      vi.stubGlobal("window", win);
+      const line = pane({ picked: chip("picked", log) }, log);
+      vi.stubGlobal("document", { activeElement: { closest: (selector: string) => (selector === "[data-pane-hint]" && on === "the line" ? line : null) } });
+      subscribePaneHint(() => log.push("changed"));
+      if (wrote) s.kept.set(PANE_HINT_KEY, "1");
+      for (const fn of handlers.get(event)!) fn();
+      return log.filter((entry) => entry.startsWith("focus") || entry === "changed");
+    }
+
+    it("moves the focus to the chip the pane shows before the line is drawn away, on a storage event and on the window coming back", () => {
+      expect(arrives("storage", "the line")).toEqual(["focus picked", "changed"]);
+      resetPaneHintForTests();
+      expect(arrives("focus", "the line")).toEqual(["focus picked", "changed"]);
+    });
+
+    it("leaves the focus where it is when it is not on the line, so a person working elsewhere in the window is not moved", () => {
+      expect(arrives("storage", "elsewhere")).toEqual(["changed"]);
+    });
+
+    it("moves nothing before the flag says closed, since a window that only came back to the front has no close to hear", () => {
+      expect(arrives("focus", "the line", false)).toEqual(["changed"]);
+    });
+
+    it("moves nothing, and does not throw, with no document to ask", () => {
+      const s = storage({ [PANE_HINT_KEY]: "1" });
+      vi.stubGlobal("localStorage", s.api);
+      const { handlers, win } = events();
+      vi.stubGlobal("window", win);
+      vi.stubGlobal("document", undefined);
+      const changed = vi.fn();
+      subscribePaneHint(changed);
+      expect(() => handlers.get("storage")!.forEach((fn) => fn())).not.toThrow();
+      expect(changed).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("is drawn as closed once the other window wrote the flag, on whichever of the two it hears first", () => {

@@ -42,6 +42,17 @@ const CHECKOUT_OURS = [
   "",
 ].join("\n");
 
+/** Two short diffs of a path both sides changed that the canvas holds no text for, which a lane's own edit can make overlap (item 358): main's
+ *  change and the lane's, in the form git prints them, so "Show me both" has something to draw side by side. */
+export function mockSides(path: string): GitView["both"][number] {
+  const head = [`diff --git a/${path} b/${path}`, "index 3a4b5c6..7d8e9f0 100644", `--- a/${path}`, `+++ b/${path}`, "@@ -1,2 +1,2 @@", " # Northlight portal"];
+  return {
+    path,
+    theirs: [...head, "-Takes bank transfers.", "+Takes bank transfers and cards.", ""].join("\n"),
+    ours: [...head, "-Takes bank transfers.", "+Takes bank transfers and PromptPay.", ""].join("\n"),
+  };
+}
+
 export const MOCK_MOVED: GitView = {
   branch: "kit/promptpay-qr",
   base: "main",
