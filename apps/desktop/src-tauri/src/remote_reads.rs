@@ -245,6 +245,9 @@ pub struct Reads {
     pub(crate) tickets: AtomicU64,
     /// Whether a thread of its own pushes the changes; the tests push them by hand (`tick`).
     pub(crate) ticker: bool,
+    /// Held while a chat's changes are numbered and sent, and while a view is sent and its watch begins to be sent changes, so
+    /// a phone hears a chat's view and changes in the order they were numbered (`remote_live.rs`). Taken before `live`.
+    pub(crate) sending: Mutex<()>,
 }
 
 /// Reads the name of a message a road opened, and whether it is a request this module answers: an object whose `t` is
@@ -323,11 +326,13 @@ pub(crate) struct Said {
     pub asks: Vec<(String, u64)>,
     /// The rows a list answer carried, so the channel is sent their changes once it has them (item 222c).
     pub listed: Option<crate::remote_rows::Listed>,
+    /// The number of the watch a chat's view was answered under (`Reads::project`), which its send starts or lets go.
+    pub watch: Option<u64>,
 }
 
 impl Said {
     pub(crate) fn plain(message: Value) -> Said {
-        Said { message, front: None, asks: Vec::new(), listed: None }
+        Said { message, front: None, asks: Vec::new(), listed: None, watch: None }
     }
 }
 
@@ -344,6 +349,7 @@ impl Reads {
             live: Mutex::new(crate::remote_live::Live::default()),
             tickets: AtomicU64::new(1),
             ticker,
+            sending: Mutex::new(()),
         })
     }
 
@@ -388,24 +394,42 @@ impl Reads {
                     }
                     Some(Said::plain(answer))
                 }
-                read => reads.answer(&channel.device, id, read, reply.as_ref()),
+                read => reads.answer(&channel, id, read, &reply),
             };
             // A session that closed meanwhile is sent nothing; `send` checks it again under the road's lock.
             let Some(said) = said else { return };
             if !reply.alive() {
+                if let Some(order) = said.watch {
+                    reads.unwatch(&channel, order);
+                }
                 return;
             }
+            // A chat's view, and the changes held for it meanwhile, go out under `sending`, so no change of the chat reaches the
+            // phone before the view it follows.
+            let sending = said.watch.map(|_| reads.sending.lock_or_recover());
             // Recorded before the send, as the page's server records what it returns: the phone may press Allow the moment the
-            // view lands. A send the road then refuses ends the stream, and the next tick lets its watch go.
+            // view lands.
             reads.shown_now(&channel.device, said.front.as_deref(), &said.asks);
-            if let Some(front) = said.front.clone() {
-                reads.watch(&channel, front, reply.clone());
+            // A list or a view is the core's to send only while no page is attached, checked under the road's lock with the send:
+            // a page that attached while it was read answers from then on, and a view read before would replace the page's
+            // newer one on the phone. A refusal is sent either way.
+            let core_view = said.watch.is_some() || said.listed.is_some();
+            let message = bytes(&said.message);
+            let sent = if core_view { reply.send_unpaged(&message) } else { reply.send(&message) };
+            if let Some(order) = said.watch {
+                reads.sent_view(&channel, order, sent);
             }
-            let sent = reply.send(&bytes(&said.message));
+            drop(sending);
             // The rows' changes are sent from what the phone was sent, so the channel lists only once its list went: a row
             // that moves before then is compared with the rows the answer carried at the next tick. A refusal carries none.
             if let (true, Some(listed)) = (sent, said.listed) {
                 reads.list_sent(&channel, listed, reply.clone());
+            }
+            // Not sent while the session is still open: a page took the road over. The phone is told this request was not
+            // taken, so it is not left waiting out its deadline, and what it holds stays as it is; its next request reaches the
+            // page.
+            if core_view && !sent && reply.alive() && reply.page_attached() {
+                let _ = reply.send(&bytes(&refused(Some(id), name, "not_taken")));
             }
         });
         if spawned.is_err() {
@@ -438,10 +462,11 @@ impl Reads {
     }
 
     /// The answer to one read, or none for a session that closed meanwhile.
-    fn answer(&self, device: &str, id: u64, read: &Request, reply: &dyn Reply) -> Option<Said> {
+    fn answer(&self, channel: &Channel, id: u64, read: &Request, reply: &Arc<dyn Reply>) -> Option<Said> {
         let name = read.name();
+        let device = channel.device.as_str();
         let refuse = |reason: &'static str| (reason != "unknown_device" || reply.alive()).then(|| Said::plain(refused(Some(id), name, reason)));
-        if let Err(reason) = self.may_read(device, name, reply) {
+        if let Err(reason) = self.may_read(device, name, reply.as_ref()) {
             return refuse(reason);
         }
         let answer = match read {
@@ -450,12 +475,16 @@ impl Reads {
                 let chats: Vec<Value> = listed.rows.iter().map(crate::remote_rows::Row::json).collect();
                 Ok(Said { listed: Some(listed), ..Said::plain(json!({"t": "chats", "id": id, "chats": chats, "partial": true})) })
             }
-            Request::Chat { session, .. } => self.chat(id, session.as_deref()),
+            Request::Chat { session, .. } => self.chat(id, session.as_deref(), channel, reply.clone()),
             Request::Act(_) => Err("unknown_request"),
         };
         // Checked again after the read, right before the answer goes: the switch may have gone off, the phone been unpaired or
-        // narrowed, or its session closed while the journal was read.
-        if let Err(reason) = self.may_read(device, name, reply) {
+        // narrowed, or its session closed while the journal was read. A view refused here lets go of the watch it was
+        // answered under.
+        if let Err(reason) = self.may_read(device, name, reply.as_ref()) {
+            if let Some(order) = answer.as_ref().ok().and_then(|said| said.watch) {
+                self.unwatch(channel, order);
+            }
             return refuse(reason);
         }
         Some(answer.unwrap_or_else(|reason| Said::plain(refused(Some(id), name, reason))))
@@ -494,14 +523,17 @@ impl Reads {
         Ok((ChatView { title, state: state(chat), messages: fold(&entries), asks: asks(&entries, &chat.open_asks) }, ticket))
     }
 
-    /// One chat's whole view and its cursor, or why not.
-    fn chat(&self, id: u64, session: Option<&str>) -> Result<Said, &'static str> {
+    /// One chat's whole view and its cursor, or why not. The channel keeps the chat in front from here on, held until the view
+    /// is sent (`sent_view`).
+    fn chat(&self, id: u64, session: Option<&str>, channel: &Channel, reply: Arc<dyn Reply>) -> Result<Said, &'static str> {
         let session = session.ok_or("no_chat")?;
         let chat = self.find(session).ok_or("no_chat")?;
-        let (view, ticket) = self.view_of(&chat)?;
+        // The key before the read, as a tick takes it: an entry kept during the read then still differs from the key at the
+        // next tick, which reads it. Taken after, it could name an entry the view does not hold, and no tick would read it.
         let key = change_key(self.core.as_ref(), &chat);
+        let (view, ticket) = self.view_of(&chat)?;
         // The view numbered under the chat's projection: what the phone holds from here on, and the changes pushed after it.
-        let (view, cursor) = self.project(session, view, key, ticket);
+        let (view, cursor, order) = self.project(session, view, key, ticket, Some((channel, reply)));
         let mut shown = view.clone();
         let whole = |view: &ChatView| json!({"t": "chat", "id": id, "view": view.json(&format!("{KEY_PREFIX}{session}")), "cursor": cursor});
         let mut answer = whole(&shown);
@@ -514,7 +546,7 @@ impl Reads {
             }
             answer = whole(&shown);
         }
-        Ok(Said { message: answer, front: Some(session.to_owned()), asks: shown.asks.iter().filter_map(ask_shown).collect(), listed: None })
+        Ok(Said { message: answer, front: Some(session.to_owned()), asks: shown.asks.iter().filter_map(ask_shown).collect(), listed: None, watch: order })
     }
 
     /// Notes that `device` was sent the asks `asks` of the chat `session` (each request id with the generation it was shown

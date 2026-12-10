@@ -244,9 +244,16 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
   // the files sit under the person's bubble (6px), on its right edge: two pictures side by side, then one
   // compact row per file (icon, name, size)
   const box = (l: import("@playwright/test").Locator) => l.evaluate((e) => e.getBoundingClientRect().toJSON() as DOMRect);
-  // the row and the pictures arrive by moving (docs/motion.md: Rise, Arrive); measure where they come to rest
+  // the row and the pictures arrive by moving (docs/motion.md: Rise, Arrive); measure where they come to rest. A move cut
+  // short when the row draws again rejects its `finished` with an AbortError, which says nothing about where things rest
+  // (the polls below read that), so it is waited for and not thrown: QA's suite run of 9 Dec failed here once that way.
   await mine.evaluate((e) =>
-    Promise.all(e.getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity).map((a) => a.finished)),
+    Promise.all(
+      e
+        .getAnimations({ subtree: true })
+        .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity)
+        .map((a) => a.finished.catch(() => undefined)),
+    ),
   );
   const files = mine.getByTestId("sent-files");
   await expect(files).toHaveAttribute("data-grid", "2");

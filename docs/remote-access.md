@@ -909,7 +909,7 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     the pairing and the record again once the write is back, and only then tells the phone `paired`; a move the keychain
     refused, the switch gone, a cancel or an Unpair meanwhile forgets it and tells it `refused`, except when the move had already written the
     phone among the paired phones and the keychain then refuses its removal too: that phone stays paired (the pending
-    item's sweeps never reach the paired document) and shows in the paired list, where Unpair removes it. A quit between the two
+    item's sweeps never reach the paired document) and shows in the paired list, where Unpair removes it when the keychain permits the removal (while it keeps refusing, Unpair fails too and the phone stays paired). A quit between the two
     words leaves the phone pending, never paired, and the app's start sweeps what is pending (sparing an open pairing's
     own); so does each new pairing, which is refused (`invalid`) when its sweep cannot read or write the pending item.
     A sweep that fails leaves the phone pending, and the next start or pairing tries again. Unpair
@@ -1024,16 +1024,21 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
     leaves the shell's late press refused `ask_closed`.
   - While no page is attached, the chat each channel last opened or caught up on is pushed its changes as `event`s
     numbered under its projection, read from the journal every second when the chat's newest seq, title, turn or asks
-    moved. An ask that left is sent closed with nothing offered. A channel is let go when its stream closes, the switch
-    goes off, its phone is removed or narrowed past reading, or a page attaches to its road. Limits: 64 channels (the
-    oldest let go), 64 changes a chat a tick and none past 1 MiB (one not sent leaves a gap, and the phone takes the
-    whole chat). Since item 222c (`remote_rows.rs`, `docs/decisions/222c-phone-list-live.md`) every other row of the
+    moved (the key taken before the read, so an entry kept during it is read at the next tick). An ask that left is sent
+    closed with nothing offered. A channel's watch is made with the projection its view is numbered under, and a change
+    numbered before that view has been sent waits and goes right after it, in order. A channel is let go when its stream
+    closes, the switch goes off, its phone is removed or narrowed past reading, or a page attaches to its road; the last
+    is checked under the road's lock with each send (`Reply::send_unpaged`), and a view or list read while a page
+    attached is not sent: the phone is refused `not_taken` and asks the page. Limits: 64 channels (the oldest let go), 64
+    changes a chat a tick and none past 1 MiB. A change not sent, or a rewind or dropped send that takes messages away,
+    ends the push with the chat's state numbered past a number never sent, so the phone sees the gap at once and takes
+    the whole chat. Since item 222c (`remote_rows.rs`, `docs/decisions/222c-phone-list-live.md`) every other row of the
     list moves live too: a channel that was answered a list is sent, every second, a `state` event (the page's shape:
     title masked, state, no step) for each listed row whose title or state moved since it was sent the row, under a
     journal of the channel's own. Its own chat in front is left to the projection. Only the newest 200 rows that have
     said anything are looked at, and a chat new to the list waits for the next list read. Limits: 64 channels listing
     (the oldest let go) and 64 row changes a channel a tick (one not sent takes its number and is carried by the next
-    list read, at most 5 seconds later). Stopping is as for the chat in front, read at the tick's start and before each
+    list read, which the phone polls every 5 seconds while it is visible and connected, so the row is restored by the next successful list read and a slow or failed read delays it). Stopping is as for the chat in front, read at the tick's start and before each
     send.
   - The switch, the session still open on its stream and the gate's admission from the phone's keychain record are read
     when the request is taken and again after the journal read, right before the answer (`not_offered`,

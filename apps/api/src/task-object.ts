@@ -2426,18 +2426,17 @@ export class TaskObject extends DurableObject {
     };
     // The newest claim holds the task: a request asked in any other attempt is
     // superseded (`runningAttemptSync`).
-    await this.ctx.storage.put({
-      [`attempt:${attempt.id}`]: attempt,
-      "current-attempt": attempt.id,
-      writeStamps: stamps,
+    // The attempt, the current-attempt pointer and the claim's event go in one transaction. Written apart, a failed append
+    // left a current attempt with no claim event, which `claimOrder` (workers.ts) sorts as the oldest, so the job's newest
+    // attempt read as an older one and Retry and Skip answered `moved` while the unlogged attempt stayed current.
+    this.ctx.storage.transactionSync(() => {
+      const kv = this.ctx.storage.kv;
+      kv.put(`attempt:${attempt.id}`, attempt);
+      kv.put("current-attempt", attempt.id);
+      kv.put("writeStamps", stamps);
       // The press this claim is for now started, in the same write: forgetting it is refused from here on.
-      ...(pressRecord ? { [`next:${String(press)}`]: { ...pressRecord, claimed: attempt.id } } : {}),
-    });
-    await this.appendEvent(doc, {
-      kind: "updated",
-      to: doc.state,
-      rev: doc.rev,
-      via: `attempt:claim:${attempt.id}`,
+      if (pressRecord) kv.put(`next:${String(press)}`, { ...pressRecord, claimed: attempt.id });
+      this.appendEventsSync(kv, doc, [{ kind: "updated", via: `attempt:claim:${attempt.id}` }]);
     });
     return Response.json(attempt);
   }
