@@ -47,9 +47,9 @@ async function stubShell(page: Page) {
     const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
     const cache = new Map<string, string>();
-    const listed = (n: number) => {
+    const listed = (n: number, ago = n * 60_000) => {
       const id = `task-${n}`;
-      const at = now - n * 60_000;
+      const at = now - ago;
       return {
         task: { id, title: `Task ${n}`, objective: `Do task ${n}`, state: "completed", location: "cloud", funding: "managedAI", criteria: [], updatedAt: iso(at), tenantId: shop.id, schema: 1, rev: 3 },
         events: [{ seq: 1, kind: "created", at: iso(at - 1_000), rev: 1, via: "put" }],
@@ -85,7 +85,9 @@ async function stubShell(page: Page) {
           case "GET /v1/approvals":
             return reply(200, { state: "open", approvals: [] });
           case "GET /v1/tasks":
-            return reply(200, { tasks: [listed(1), listed(2)], next: null });
+            // the third is 8.5 hours back, 18:30 UTC the day before, which is 01:30 on the 24th in Bangkok: a moment whose UTC date
+            // is not its local date, for the UTC column's own test
+            return reply(200, { tasks: [listed(1), listed(2), listed(3, 8.5 * 3_600_000)], next: null });
           case "GET /v1/schedules":
             return reply(200, { schedules: [] });
           case "GET /v1/inbound/attention":
@@ -127,7 +129,26 @@ test.describe("Download CSV in the desktop app", () => {
     const [saved] = await saves(page);
     expect(saved.name).toBe("manut-activity-2026-11-24.csv");
     expect(saved.keys).toEqual(["name", "text"]);
-    expect(saved.text.startsWith("Date,Time,Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n")).toBe(true);
+    expect(saved.text.startsWith("Date,Time,Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n")).toBe(true);
+  });
+
+  // Item 360 (flows/more.md, Activity: "the CSV adds the UTC time in a second column"). The clock is fixed at 03:00 UTC on 24 November
+  // and the zone is Bangkok (UTC+7), so the local columns and the UTC one are exact.
+  test("holds each moment's UTC time, with its own date, beside the local time", async ({ page }) => {
+    await stubShell(page);
+    await openExport(page);
+    await page.getByTestId("act-export-go").click();
+    await expect(page.getByTestId("act-export-saved")).toHaveText("Downloaded");
+    const [saved] = await saves(page);
+    const [header, ...rows] = saved.text.split("\r\n");
+    expect(header.split(",").slice(0, 4)).toEqual(["Date", "Time", "Time (UTC)", "Who"]);
+    // 09:59 here is 02:59 UTC the same day. 01:30 here on the 24th is 18:30 UTC on the 23rd: a UTC time with no date of its own
+    // would read as the 24th, so the column holds the whole moment
+    expect(rows.map((row) => row.split(",").slice(0, 3).join(","))).toEqual([
+      "2026-11-24,09:59,2026-11-24T02:59:00Z",
+      "2026-11-24,09:58,2026-11-24T02:58:00Z",
+      "2026-11-24,01:30,2026-11-23T18:30:00Z",
+    ]);
   });
 
   test("a cancelled save leaves the export open and says nothing", async ({ page }) => {

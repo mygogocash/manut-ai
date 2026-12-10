@@ -335,7 +335,9 @@ describe("making the file", () => {
     expect(saved).toHaveLength(1);
     expect(saved[0].name).toBe("manut-activity-2026-11-22.csv");
     expect(saved[0].text.split("\r\n")).toHaveLength(1 + 12);
-    expect(saved[0].text.startsWith("Date,Time,Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n2026-11-22,09:30,Kit,Code,")).toBe(true);
+    expect(saved[0].text.startsWith("Date,Time,Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n")).toBe(true);
+    // the demo's clock is this computer's, so its UTC cell is that moment in UTC (the unit test in activity.test.ts fixes the instants)
+    expect(saved[0].text.split("\r\n")[1]).toMatch(/^2026-11-22,09:30,\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z,Kit,Code,/);
     expect(saved[0].text).not.toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
     expect(saved[0].text).toContain("The spring portfolio is almost here");
     expect(await downloadCsv(events, { ...EXPORT_START, kinds: [] }, NOW, words, save)).toBe("nothing");
@@ -384,6 +386,78 @@ describe("making the file", () => {
     expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("cancelled");
     g.__manutSaveCsv = "write_failed";
     expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("failed");
+  });
+});
+
+// Item 360: a failed action is a line of the log in red words, an action nobody can confirm is a line in amber that is neither
+// failed nor done, and the export says each in the same words and heads its UTC column (flows/more.md, Activity).
+describe("failures in the log (item 360)", () => {
+  const line = (over: Partial<ActivityEvent> = {}): ActivityEvent => ({
+    id: "x",
+    at: BOOT - 600,
+    who: "nam",
+    kind: "msg",
+    title: "Nam’s reply on LINE did not go out",
+    item: "Reply to Khun Nok",
+    job: "task-1",
+    approval: "You approved it",
+    status: "sent",
+    where: "LINE Official Account",
+    undo: "",
+    note: "",
+    text: null,
+    ...over,
+  });
+  const log = (...events: ActivityEvent[]): Ready => ({ kind: "ready", value: { events, keptMonths: null } });
+
+  it("draws a failed line in red words, one nobody can confirm in amber, and what went out in green", () => {
+    const html = draw({ load: log(line({ id: "a", status: "sent" }), line({ id: "b", status: "failed", at: BOOT - 500 }), line({ id: "c", status: "unconfirmed", at: BOOT - 400 })) });
+    expect(count(html, 'data-testid="act-row"')).toBe(3);
+    // the words are the app's, in the owner's language, never the runtime's own word for the status
+    expect(html).toMatch(/<span class="tag err">Failed<\/span>/);
+    expect(html).toMatch(/<span class="tag warn">Not confirmed<\/span>/);
+    expect(html).toMatch(/<span class="tag ok">Sent<\/span>/);
+    expect(html).not.toContain(">failed<");
+    expect(html).not.toContain(">unconfirmed<");
+    // red is for failed alone: an outcome nobody can confirm is never drawn as a failure, and never as done
+    expect(html).not.toMatch(/<span class="tag err">Not confirmed<\/span>/);
+    expect(html).not.toMatch(/<span class="tag ok">Not confirmed<\/span>/);
+  });
+
+  it("shows a failed line's tag, who allowed it and its undo in the details", () => {
+    const html = draw({ load: log(line({ id: "b", status: "failed", approval: "Allowance: you said this may go out without asking", undo: "Nothing to undo. It did not go out." })), pickedId: "b" });
+    const details = after(html, "act-details");
+    expect(details).toMatch(/<span class="tag err">Failed<\/span>/);
+    expect(words(details)).toContain("Allowance: you said this may go out without asking");
+    expect(words(details)).toContain("Nothing to undo. It did not go out.");
+  });
+
+  it("does not call a message that did not go out 'as sent'", () => {
+    const text = { body: "Your order ships tomorrow morning.", private: true };
+    const details = (status: ActivityEvent["status"]) => words(after(draw({ load: log(line({ id: "a", status, text })), pickedId: "a", shown: new Set(["a"]) }), "act-details"));
+    expect(details("sent")).toContain("The message as sent");
+    for (const status of ["failed", "unconfirmed", "needs_you"] as const) {
+      expect(details(status), status).not.toContain("as sent");
+      expect(details(status), status).toContain("The message");
+      expect(details(status), status).toContain("Your order ships tomorrow morning.");
+    }
+  });
+
+  it("says each status in the export in the same words, and heads the UTC column in every language", () => {
+    setLang("en");
+    const w = activityWords((who) => who);
+    expect([w.status("failed"), w.status("unconfirmed"), w.status("sent")]).toEqual(["Failed", "Not confirmed", "Sent"]);
+    expect(w.header.slice(0, 4)).toEqual(["Date", "Time", "Time (UTC)", "Who"]);
+    expect(w.header).toHaveLength(13);
+    for (const lang of ["en", "ja", "ko", "zh"] as const) {
+      setLang(lang);
+      // UTC is the one word the same everywhere, and the column must still be told from the local Time column beside it
+      const header = activityWords((who) => who).header;
+      expect(header[2], lang).toContain("UTC");
+      expect(header[2], lang).not.toBe(header[1]);
+      expect(activityWords((who) => who).status("failed").trim(), lang).not.toBe("");
+      expect(activityWords((who) => who).status("unconfirmed").trim(), lang).not.toBe("");
+    }
   });
 });
 
