@@ -395,8 +395,11 @@ request's rules (`open-pr.sh`, the check in `finish-item.sh`, `delete-merged.sh`
 
 ## Moving to another Mac, and the lead's own scripts (4 Dec 2026)
 
-`docs/moving-to-another-mac.md` is the move of 4 Dec, from the Mac Studio to the MacBook Pro, and `new-mac.sh` sets a Mac
-up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper accounts' folders).
+`docs/moving-to-another-mac.md` is the move of 4 Dec, from the Mac Studio to the MacBook Pro, and the move back of 10 Dec,
+and `new-mac.sh` sets a Mac up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper
+accounts' folders). On a Mac that already holds an old clone it falls short: that document's last section says what was
+done by hand on 10 Dec (a lead folder whose git link was gone, `alpha` held by the clone's own checkout, item worktrees
+that `finish-item.sh` would refuse by their names).
 The scripts the lead kept in `/tmp/lead-cc` until then are here now: `claude-resume.sh`, `merge-disjoint.sh`,
 `merge-queue.sh`, `day-scheduler.py` and `watch-helpers.sh`; that document says what each does.
 The other lead session's queue of 3 Dec is here too: `pipeline-q.sh` (the merge queue, looking ahead since item 299c:
