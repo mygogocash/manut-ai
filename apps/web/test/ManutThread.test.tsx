@@ -86,7 +86,7 @@ describe("the Manut tab's conversation", () => {
     expect(decide).not.toHaveBeenCalled();
 
     const late = screen.getAllByTestId("companion-ask").find((el) => el.querySelector("[data-ask=practice-bm-late]"))!;
-    fireEvent.click(within(late).getByRole("button", { name: s.approve }));
+    fireEvent.click(within(late).getByRole("button", { name: new RegExp(`^${s.approve}\\b`) }));
     expect(reopened.onAnswer).toHaveBeenCalledTimes(1);
     expect(reopened.onAnswer.mock.calls[0]![0].approval.record.request.id).toBe("practice-bm-late");
     expect(reopened.onAnswer.mock.calls[0]![1]).toBe("approve");
@@ -927,7 +927,7 @@ describe("item 342c: shared ManutThread workspace isolation", () => {
     // First workspace's card is settled (no buttons); second workspace's card with the identical request id stays open.
     const settledCard = cards.find((el) => el.textContent?.includes(first.shop.name))!;
     const openCard = cards.find((el) => el.textContent?.includes(second.shop.name))!;
-    expect(within(settledCard).queryByRole("button", { name: s.approve })).toBeNull();
-    expect(within(openCard).getByRole("button", { name: s.approve })).toBeTruthy();
+    expect(within(settledCard).queryByRole("button", { name: new RegExp(`^${s.approve}\\b`) })).toBeNull();
+    expect(within(openCard).getByRole("button", { name: new RegExp(`^${s.approve}\\b`) })).toBeTruthy();
   });
 });

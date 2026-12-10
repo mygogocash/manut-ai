@@ -85,7 +85,7 @@ describe("a read still out when the account is deleted", () => {
     for (const shop of session.shops) for (const state of ["open", "recent"] as const) before.set(`${shop.id}/${state}`, await real(shop.id, state));
     api.webApprovals = (shop, state) => Promise.resolve(before.get(`${shop}/${state}`)!);
     fireEvent.click(await screen.findByTestId("shell-tab-manut"));
-    const approve = await screen.findAllByRole("button", { name: "Approve" }, { timeout: 5000 });
+    const approve = await screen.findAllByRole("button", { name: /^Approve\b/ }, { timeout: 5000 });
     fireEvent.click(approve[0]!);
     await waitFor(() => expect(decide).toHaveBeenCalledTimes(1));
     fireEvent.click(await screen.findByTestId("shell-tab-more"));
@@ -105,7 +105,7 @@ describe("a read still out when the account is deleted", () => {
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
     await screen.findByRole("heading", { name: GREETING });
     fireEvent.click(await screen.findByTestId("shell-tab-manut"));
-    await screen.findAllByRole("button", { name: "Approve" }, { timeout: 5000 });
+    await screen.findAllByRole("button", { name: /^Approve\b/ }, { timeout: 5000 });
     expect(screen.queryByText(en.sendUnknown)).toBeNull();
     expect(within(document.body).queryByText(en.sendUnknown)).toBeNull();
   });
