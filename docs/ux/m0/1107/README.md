@@ -56,7 +56,7 @@ says so. The results in `results/7b3b0ee71/` were made with:
 node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71
 ```
 
-in the checkout `86d537258`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
+in the checkout `acd490866`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
 identical to 7b3b0ee71 (both recorded in `results/7b3b0ee71/runs.json`).
 
 For a facilitator, `--hand` opens one path's starting state in a visible window and measures nothing. It replaces the measuring
@@ -149,20 +149,20 @@ All nine runs, from `results/7b3b0ee71/runs.csv`. Each step of each run, with it
 
 | Run | Result | Steps | Elapsed ms | Context switches | App errors | Requests and sockets off this computer | Unsupported | Not as expected |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| first-reply-auto-1 | PARTIAL | 13 actions, 11 checks | 2506 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| first-reply-auto-2 | PARTIAL | 13 actions, 11 checks | 2483 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| first-reply-auto-3 | PARTIAL | 13 actions, 11 checks | 2470 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| owner-engineer-auto-1 | PARTIAL | 14 actions, 8 checks | 1327 | 8 | 0 | 0 | B3 B4 B17 | none |
-| owner-engineer-auto-2 | PARTIAL | 14 actions, 8 checks | 1275 | 8 | 0 | 0 | B3 B4 B17 | none |
-| owner-engineer-auto-3 | PARTIAL | 14 actions, 8 checks | 1313 | 8 | 0 | 0 | B3 B4 B17 | none |
-| parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 198 | 4 | 0 | 0 | none | C2 C5 |
-| parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 205 | 4 | 0 | 0 | none | C2 C5 |
-| parallel-auto-3 | PARTIAL | 6 actions, 7 checks | 207 | 4 | 0 | 0 | none | C2 C5 |
+| first-reply-auto-1 | PARTIAL | 13 actions, 11 checks | 2516 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| first-reply-auto-2 | PARTIAL | 13 actions, 11 checks | 2498 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| first-reply-auto-3 | PARTIAL | 13 actions, 11 checks | 2526 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| owner-engineer-auto-1 | PARTIAL | 16 actions, 9 checks | 1389 | 10 | 0 | 0 | B3 B4 B17 | none |
+| owner-engineer-auto-2 | PARTIAL | 16 actions, 9 checks | 1391 | 10 | 0 | 0 | B3 B4 B17 | none |
+| owner-engineer-auto-3 | PARTIAL | 16 actions, 9 checks | 1384 | 10 | 0 | 0 | B3 B4 B17 | none |
+| parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 203 | 4 | 0 | 0 | none | C2 C5 |
+| parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 200 | 4 | 0 | 0 | none | C2 C5 |
+| parallel-auto-3 | PARTIAL | 6 actions, 7 checks | 209 | 4 | 0 | 0 | none | C2 C5 |
 
 Elapsed is the sum of the actions' times, each from the runner's input to the app's answer. Most of it is the stand-in hosts'
-scripted delays: 0.66 to 0.81 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
-600 ms start, which the runner sets as the repository's design-mode helper does, in owner-engineer (B10, 0.84 seconds). It is a
-machine's time, not a person's, and is never compared with one. The load average was 1.58 at the start and 1.76 at the end, so the
+scripted delays: 0.67 to 0.81 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
+600 ms start, which the runner sets as the repository's design-mode helper does, in owner-engineer (B10, 0.84 to 0.85 seconds). It is a
+machine's time, not a person's, and is never compared with one. The load average was 1.89 at the start and 3.62 at the end, so the
 times are an upper bound for this machine (`docs/perf-baseline.md`).
 
 ## Method
@@ -194,7 +194,7 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
   is identical to 7b3b0ee71, whether that app code has uncommitted changes, and whether its own scripts and fixtures do. The
   checkout names the runner that made a result only when they do not.
 - **Machine.** darwin 27.2.0 arm64, 18 logical cores, 64 GiB of memory; Node v26.14.0, Playwright 1.65.1, Chromium 159.0.8154.6,
-  Vite 8.4.1; 14 December 2026, 20:55:52 to 20:56:24 UTC. Other helpers' sessions ran on the same machine.
+  Vite 8.4.1; 14 December 2026, 21:34:35 to 21:35:08 UTC. Other helpers' sessions ran on the same machine.
 
 ## What stays unmeasured
 
