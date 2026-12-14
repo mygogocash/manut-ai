@@ -1023,7 +1023,7 @@ read, which the page says as two different lines; a shop schedule has none and n
   | --- | --- |
   | 409 `already_known` | "Your team already knows this." |
   | 400 `invalid_text` | "Say it in 1 to 280 characters." |
-  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out." (and the same for a password or a PIN, and a full ID number) |
+  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | "That looks like a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out." (and the same for a password or a PIN, "the password out", and a full ID number); the ChatGPT check says it in its one polite line with the thing's number ("Thing 2: That looks like ...") |
   | the same, to "It's true", Still true or a pick (a fact kept before item 364) | "That fact looks like it holds a card number. Your team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the number if you need to." (and the same for a password or a PIN, and a full ID number); the doubt card offers Forget beside such a side, since one side of a disagreement cannot be corrected |
   | 409 `full` (memory) | "Your team already holds 200 facts. Forget one first." |
   | 404 `not_found` (a fact) | "That fact is gone already." |

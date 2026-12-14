@@ -257,11 +257,11 @@ describe("how a refusal reaches the owner", () => {
     expect(refusalText("invalid_text", "x")).toBe(`Say it in 1 to ${MAX_TEXT} characters.`);
     expect(refusalText("full", "x")).toBe(`Your team already holds ${MAX_FACTS} facts. Forget one first.`);
     expect(refusalText("not_found", "x")).toBe("That fact is gone already.");
-    // Item 364: what the words looked like, and why memory never keeps it, never the words.
+    // Item 364: what the words looked like, and that these words are not kept, never the words themselves.
     expect(refusalText("looks_like_card_number", "x")).toBe(
-      "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.");
-    expect(refusalText("looks_like_password", "x")).toMatch(/^That looks like a password or a PIN\. /);
-    expect(refusalText("looks_like_id_number", "x")).toMatch(/^That looks like a full ID number\. /);
+      "That looks like a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.");
+    expect(refusalText("looks_like_password", "x")).toMatch(/^That looks like a password or a PIN, so your team won't keep these words\. /);
+    expect(refusalText("looks_like_id_number", "x")).toMatch(/^That looks like a full ID number, so your team won't keep these words\. /);
   });
 
   it("shows the runtime's own words for any other refusal, such as the connected runtime's Not yet", () => {

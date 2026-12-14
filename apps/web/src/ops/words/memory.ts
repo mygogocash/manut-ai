@@ -68,13 +68,14 @@ export const memoryWords = {
   alreadyKnown: "The team already knows this: a fact says the same.",
   full: `The team already holds ${MAX_FACTS} facts. Forget one to make room.`,
   invalidText: `Write between 1 and ${MAX_TEXT} characters.`,
-  // What memory never keeps (item 364): the kind of thing the words looked like, never the words.
+  // Words given that look like they hold a password, a card number or a full ID number (item 364): the kind of thing they
+  // looked like, never the words, and that these words are not kept.
   looksLikePassword:
-    "That looks like a password or a PIN. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+    "That looks like a password or a PIN, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the password out.",
   looksLikeCardNumber:
-    "That looks like a card number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+    "That looks like a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.",
   looksLikeIdNumber:
-    "That looks like a full ID number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+    "That looks like a full ID number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.",
   // The same, of a fact kept before item 364 that "It's true" would let the team use: it is still kept, so these never say it
   // is not, and they say how to remove it.
   looksLikePasswordKept:

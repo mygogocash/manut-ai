@@ -100,12 +100,12 @@ describe("what ChatGPT remembers", () => {
     expect(long).toMatch(/disabled=""[^>]*data-testid="gpt-mem-save"/);
   });
 
-  // Item 364: what ChatGPT remembered can hold what memory never keeps (the number is made up).
+  // Item 364: what ChatGPT remembered can hold what memory refuses to keep (the number is made up).
   it("says why a line that looks like it holds a card number cannot be kept, and holds back Keep until it changes", () => {
     setLang("en");
     const html = renderToString(<MemoryView {...memProps({ at: "review", text: "", facts: ["Runs a bakery", "Pays with card 4111 1111 1111 1111"] })} />);
     expect(html.split('data-testid="gpt-mem-problem"').length - 1).toBe(1);
-    expect(words(html)).toContain("That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone.");
+    expect(words(html)).toContain("That looks like a card number, so your team won't keep these words. What it knows can end up in its answers to anyone.");
     expect(html).toMatch(/disabled=""[^>]*data-testid="gpt-mem-save"/);
   });
 

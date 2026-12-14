@@ -62,7 +62,7 @@ export interface ControlsWords {
   corrected: string;
   alreadyKnown: string;
   invalidText: string;
-  /** Words that look like they hold a password, a card number or a full ID number, which memory never keeps (item 364). */
+  /** Words given that look like they hold a password, a card number or a full ID number (item 364), none of which is kept. */
   looksLikePassword: string;
   looksLikeCardNumber: string;
   looksLikeIdNumber: string;

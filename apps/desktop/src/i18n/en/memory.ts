@@ -50,10 +50,11 @@ export const memory = {
   "memory.stillTrueLabel": "Still true: {text}",
   "memory.overruled.title": "Not used",
   "memory.overruled.note": "You picked the other one",
-  // What memory never keeps (item 364): words that look like they hold a password, a card number or a full ID number
-  "memory.refuse.looks_like_password": "That looks like a password or a PIN. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
-  "memory.refuse.looks_like_card_number": "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
-  "memory.refuse.looks_like_id_number": "That looks like a full ID number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  // Words given to remember, correct or answer that look like they hold a password, a card number or a full ID number (item
+  // 364): none of them is kept, so these say so of these words only
+  "memory.refuse.looks_like_password": "That looks like a password or a PIN, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the password out.",
+  "memory.refuse.looks_like_card_number": "That looks like a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.",
+  "memory.refuse.looks_like_id_number": "That looks like a full ID number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.",
   // The same, of words kept before item 364 that "It's true", Still true or a pick would let the team use: they are still
   // kept, so these never say they are not, and they say how to remove them
   "memory.refuse.kept_looks_like_password": "That fact looks like it holds a password or a PIN. Your team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the password if you need to.",

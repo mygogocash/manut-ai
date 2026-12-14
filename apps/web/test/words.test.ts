@@ -398,9 +398,9 @@ describe("the memory page's words", () => {
     expect(memoryErrorText(new ApiError(409, "full"))).toBe("The team already holds 200 facts. Forget one to make room.");
     expect(memoryErrorText(new ApiError(400, "invalid_text"))).toBe("Write between 1 and 280 characters.");
     expect(memoryErrorText(new ApiError(400, "looks_like_card_number"))).toBe(
-      "That looks like a card number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.");
-    expect(memoryErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That looks like a password or a PIN\. /);
-    expect(memoryErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That looks like a full ID number\. /);
+      "That looks like a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.");
+    expect(memoryErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That looks like a password or a PIN, so the team won't keep these words\. /);
+    expect(memoryErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That looks like a full ID number, so the team won't keep these words\. /);
     expect(questionErrorText(new ApiError(400, "looks_like_id_number"))).toBe(memoryErrorText(new ApiError(400, "looks_like_id_number")));
     expect(memoryErrorText(new ApiError(404, "not_found"))).toBe("That fact is already gone. The list was refreshed.");
     // "It's true" on a fact kept before item 364 whose words look private: still kept, so never said to be not kept.
