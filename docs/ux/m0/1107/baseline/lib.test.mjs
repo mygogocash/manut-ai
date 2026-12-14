@@ -10,6 +10,8 @@ import {
   COLUMNS,
   MAX_RUNS,
   PATH_NAMES,
+  away,
+  awaySocket,
   baseWords,
   checkoutWords,
   clip,
@@ -20,9 +22,11 @@ import {
   median,
   parseArgs,
   runOutcome,
+  stopAway,
   summaryMarkdown,
   toCsv,
   unmeasuredRows,
+  whereTo,
 } from "./lib.mjs";
 import { PATH_INFO } from "./paths.mjs";
 
@@ -186,6 +190,41 @@ test("baseWords says identical, different, or not compared", () => {
   assert.match(baseWords(true), /^identical to the M0 base 7b3b0ee71$/);
   assert.match(baseWords(false), /^differs from the M0 base 7b3b0ee71$/);
   assert.match(baseWords(null), /^not compared/);
+});
+
+test("away and awaySocket stop what would leave this computer, each for its own protocols", () => {
+  for (const u of ["https://api.example.com/v1", "http://example.com/", "http://127.0.0.2:5391/", "https://10.0.0.1/"]) assert.equal(away(new URL(u)), true, u);
+  for (const u of ["http://127.0.0.1:5391/src/x.ts", "http://localhost:5391/", "http://[::1]:5391/", "ws://example.com/", "data:text/plain,hi", "blob:http://127.0.0.1:5391/1"]) {
+    assert.equal(away(new URL(u)), false, u);
+  }
+  for (const u of ["wss://example.com/socket", "ws://example.com:8080/"]) assert.equal(awaySocket(new URL(u)), true, u);
+  for (const u of ["ws://127.0.0.1:5391/?token=abc", "ws://localhost:5391/", "ws://[::1]:5391/", "https://example.com/"]) assert.equal(awaySocket(new URL(u)), false, u);
+});
+
+test("stopAway stops and counts requests and sockets off this computer, and lets this computer's through", async () => {
+  // a stand-in context that keeps what stopAway registers, as Playwright's route and routeWebSocket take it
+  const registered = {};
+  const context = {
+    route: async (match, handler) => void (registered.route = { match, handler }),
+    routeWebSocket: async (match, handler) => void (registered.socket = { match, handler }),
+  };
+  const network = { blocked: [], sockets: [] };
+  await stopAway(context, network);
+  assert.equal(registered.route.match(new URL("https://api.example.com/v1")), true);
+  assert.equal(registered.route.match(new URL("http://127.0.0.1:5391/")), false);
+  assert.equal(registered.socket.match(new URL("wss://example.com/s")), true);
+  assert.equal(registered.socket.match(new URL("ws://127.0.0.1:5391/")), false);
+  const done = [];
+  await registered.route.handler({ request: () => ({ url: () => "https://api.example.com/v1?key=abc" }), abort: async () => done.push("aborted") });
+  await registered.socket.handler({ url: () => "wss://example.com/s?token=abc", close: async () => done.push("closed"), connectToServer: () => done.push("connected") });
+  assert.deepEqual(done, ["aborted", "closed"]);
+  assert.deepEqual(network.blocked, ["https://api.example.com/v1", "wss://example.com/s"]);
+});
+
+test("whereTo keeps only where a request went, never its sign-in, query or fragment", () => {
+  assert.equal(whereTo("https://user:secret@api.example.com/v1/x?key=abc#part"), "https://api.example.com/v1/x");
+  assert.equal(whereTo("ws://127.0.0.1:5391/?token=abc"), "ws://127.0.0.1:5391/");
+  assert.equal(whereTo("not an address"), "(an address that does not parse)");
 });
 
 test("checkoutWords says whether the app code or the runner's own files have uncommitted changes", () => {

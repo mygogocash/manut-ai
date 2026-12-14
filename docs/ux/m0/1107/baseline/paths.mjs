@@ -264,13 +264,13 @@ export function definePaths({ here, root }) {
           return { result: /practice/i.test(line) ? "PASS" : "FAIL", observed: `The line above the account row: "${line}"` };
         });
         await rec.check("A23", "Nothing left this computer during the run", {
-          expected: "No request to an address other than this computer",
-          evidence: "run.mjs blocks and counts every such request",
+          expected: "No request or socket to an address other than this computer",
+          evidence: "run.mjs stops and counts every such request and socket",
           owner: "none",
         }, async () => {
           const away = network.blocked.length;
           const sockets = network.sockets.filter((u) => !/^wss?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u));
-          return { result: away === 0 && sockets.length === 0 ? "PASS" : "FAIL", observed: `Requests to other addresses: ${away}${away ? ` (${network.blocked.slice(0, 3).join(", ")})` : ""}. Sockets to other addresses: ${sockets.length}.` };
+          return { result: away === 0 && sockets.length === 0 ? "PASS" : "FAIL", observed: `Requests and sockets to other addresses, stopped: ${away}${away ? ` (${network.blocked.slice(0, 3).join(", ")})` : ""}. Sockets to other addresses seen in the page: ${sockets.length}.` };
         });
         await rec.check("A24", "Nothing is left waiting in Needs you", {
           expected: "No count beside Needs you after the answer",

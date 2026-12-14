@@ -96,6 +96,46 @@ export function clip(text, max = OBSERVED_MAX) {
   return one.length <= max ? one : `${one.slice(0, max - 3)}...`;
 }
 
+/** The hosts that are this computer. A request or socket to any other host, another loopback address included, is stopped. */
+export const LOCAL_HOSTS = Object.freeze(["127.0.0.1", "localhost", "[::1]"]);
+
+/** A request that would leave this computer. Every one is stopped and counted; Practice should make none. */
+export function away(url) {
+  return (url.protocol === "http:" || url.protocol === "https:") && !LOCAL_HOSTS.includes(url.hostname);
+}
+
+/** A socket that would leave this computer. Playwright's request routing does not see sockets, so they are stopped apart. */
+export function awaySocket(url) {
+  return (url.protocol === "ws:" || url.protocol === "wss:") && !LOCAL_HOSTS.includes(url.hostname);
+}
+
+/** Where a request or socket was going, without its sign-in, query or fragment: each can carry a token, and the results are
+ *  published. */
+export function whereTo(raw) {
+  try {
+    const u = new URL(raw);
+    return `${u.protocol}//${u.host}${u.pathname}`;
+  } catch {
+    return "(an address that does not parse)";
+  }
+}
+
+/** Stops every request and every socket from a browser context that would leave this computer, before it leaves, and counts
+ *  each in `network.blocked` by where it was going. Call it before any page opens, so none is missed. It takes the context
+ *  rather than importing Playwright, so its wiring is tested here without a browser. */
+export async function stopAway(context, network) {
+  await context.route(away, (route) => {
+    network.blocked.push(whereTo(route.request().url()));
+    return route.abort();
+  });
+  // a routed socket whose handler never connects it to its server stays inside the page (Playwright's WebSocketRoute); it is
+  // closed there
+  await context.routeWebSocket(awaySocket, (ws) => {
+    network.blocked.push(whereTo(ws.url()));
+    return ws.close();
+  });
+}
+
 /** The median of a list of numbers (the mean of the middle two for an even count), or null for an empty list. */
 export function median(values) {
   const v = values.filter((x) => typeof x === "number" && Number.isFinite(x)).sort((a, b) => a - b);

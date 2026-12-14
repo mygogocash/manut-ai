@@ -17,7 +17,21 @@ import { arch, cpus, loadavg, platform, release, tmpdir, totalmem } from "node:o
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { BASE_REVISION, STEP_RESULTS, baseWords, checkoutWords, clip, countSwitches, parseArgs, runOutcome, summaryMarkdown, toCsv, unmeasuredRows } from "./lib.mjs";
+import {
+  BASE_REVISION,
+  STEP_RESULTS,
+  baseWords,
+  checkoutWords,
+  clip,
+  countSwitches,
+  parseArgs,
+  runOutcome,
+  stopAway,
+  summaryMarkdown,
+  toCsv,
+  unmeasuredRows,
+  whereTo,
+} from "./lib.mjs";
 import { PATH_INFO, definePaths } from "./paths.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -31,6 +45,9 @@ const SETUP_TIMEOUT_MS = 60_000;
 const SERVER_START_MS = 120_000;
 /** How often the runner asks the dev server whether it is up, while it starts. */
 const SERVER_POLL_MS = 250;
+/** How long one of those questions may wait for its answer, so a server that takes the connection and never answers cannot hold
+ *  the start: the start is refused at SERVER_START_MS, at most one question late. */
+const SERVER_ASK_MS = 5_000;
 /** How long the dev server may take to stop when asked, before it is killed. */
 const SERVER_STOP_MS = 5_000;
 /** The most app errors one run keeps word for word. The count is always complete. */
@@ -173,7 +190,7 @@ async function startServer(root, port, logPath) {
   for (;;) {
     if (exited) throw new Error(`the dev server stopped as it started (${exited.code ?? exited.signal}); its log: ${logPath}`);
     try {
-      const r = await fetch(`${url}/`);
+      const r = await fetch(`${url}/`, { signal: AbortSignal.timeout(SERVER_ASK_MS) });
       await r.arrayBuffer();
       if (r.ok) break;
     } catch {
@@ -186,11 +203,6 @@ async function startServer(root, port, logPath) {
     await new Promise((done) => setTimeout(done, SERVER_POLL_MS));
   }
   return { url, stop, startMs: performance.now() - started };
-}
-
-/** A request that would leave this computer. Every one is stopped and counted; Practice should make none. */
-function away(url) {
-  return (url.protocol === "http:" || url.protocol === "https:") && !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
 }
 
 /** Where the person is, as script.md's context-switch rule reads it: the page (a first-run screen, an open lane, or a menu page),
@@ -315,16 +327,13 @@ function pick(meta) {
   return out;
 }
 
-/** A fresh context as every run has it (window, language, zone, the path's stored data), with each request off this computer
- *  stopped and counted. A hand-over gets exactly the same, so a facilitator's starting state is the runner's. */
+/** A fresh context as every run has it (window, language, zone, the path's stored data), with each request and socket off this
+ *  computer stopped and counted. A hand-over gets exactly the same, so a facilitator's starting state is the runner's. */
 async function openContext(browser, base, def) {
   const storageState = def.storage ? { cookies: [], origins: [{ origin: base, localStorage: def.storage }] } : undefined;
   const context = await browser.newContext({ viewport: VIEWPORT, locale: LOCALE, timezoneId: TIMEZONE, storageState });
   const network = { blocked: [], sockets: [] };
-  await context.route(away, (route) => {
-    network.blocked.push(route.request().url());
-    return route.abort();
-  });
+  await stopAway(context, network);
   return { context, network };
 }
 
@@ -343,10 +352,7 @@ async function runOnce({ browser, base, name, def, n, shots }) {
     if (m.type() === "error") keep(`console error: ${clip(m.text(), 300)}`);
   });
   // the dev server's own socket carries a token in its query; only where a socket went is kept, never its query
-  page.on("websocket", (ws) => {
-    const u = new URL(ws.url());
-    network.sockets.push(`${u.protocol}//${u.host}${u.pathname}`);
-  });
+  page.on("websocket", (ws) => network.sockets.push(whereTo(ws.url())));
   const startedAt = new Date().toISOString();
   const rec = new Recorder({ page, context, shots, runId });
   let state = null;
@@ -404,7 +410,7 @@ function csvRowOf(run, meta) {
   const notes = [
     `Wall ${Math.round(run.wallMs)} ms; setup ${Math.round(run.setupMs)} ms, untimed.`,
     run.failedChecks.length ? `Checks not as expected: ${run.failedChecks.join(" ")}.` : "",
-    `Requests stopped on their way off this computer: ${run.network.blocked}.`,
+    `Requests and sockets stopped on their way off this computer: ${run.network.blocked}.`,
     run.setupErrorCount ? `App errors during setup: ${run.setupErrorCount}.` : "",
     meta.sameAsBase === true ? "" : `App code ${baseWords(meta.sameAsBase)}.`,
     // the revision column names the app code; this says when the checkout's commit does not hold the runner that made the row
@@ -499,7 +505,7 @@ async function main() {
     client = `Chromium ${browser.version()} (Playwright ${playwrightVersion}), the desktop app's browser build (Vite ${viteVersion}), Practice mode`;
     // the first load compiles the app's modules; it is made once here, untimed, so run 1 is not slower than the others for that alone
     const warm = await browser.newContext({ viewport: VIEWPORT });
-    await warm.route(away, (route) => route.abort());
+    await stopAway(warm, { blocked: [], sockets: [] });
     const wp = await warm.newPage();
     const w0 = performance.now();
     await wp.goto(`${server.url}/`);
@@ -580,7 +586,7 @@ async function handOver({ chromium, root, rev, opts, def }) {
       page.once("close", done);
       browser.once("disconnected", done);
     });
-    console.log(`Requests stopped on their way off this computer during the session: ${network.blocked.length}.`);
+    console.log(`Requests and sockets stopped on their way off this computer during the session: ${network.blocked.length}.`);
   } finally {
     await stopAll();
     process.removeListener("SIGINT", onSignal);

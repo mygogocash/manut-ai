@@ -40,7 +40,7 @@ copy a value from another run.
 | `recovery` | `none`, `self`, `with help`, or what the runner retried | the runner's own retries, or `none` | for each error |
 | `unsupported_steps` | The steps the app cannot do at the revision, by id | from the checks | the same ids, from what the participant met |
 | `evidence` | Where the run's detail is | `runs.json` and the run's id | the notes' file; a recording only if consented, and never published |
-| `notes` | Anything else that a reader needs | the wall time, the untimed setup, the failed checks and the stopped requests; whether the app code differs from the base, and whether the runner's own files had uncommitted changes | the participant's words that matter, with no name |
+| `notes` | Anything else that a reader needs | the wall time, the untimed setup, the failed checks and the stopped requests and sockets; whether the app code differs from the base, and whether the runner's own files had uncommitted changes | the participant's words that matter, with no name |
 
 ### The result column
 

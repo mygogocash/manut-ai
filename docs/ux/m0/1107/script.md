@@ -18,7 +18,7 @@ driving a browser, not a person, and they are never reported as an observation.
 - **Nothing is sent for real.** Run the desktop app's browser build in Practice mode, its in-process runtime, which needs no
   other process and no network (`apps/desktop/src/runtime/index.ts:1-8`). The rehearsal ends at the step that would send: in path
   A that is Save and send on the Practice card, which settles the scripted ask on this computer. The automated runs stop and
-  count every request to another computer, and saw none in any run (README.md).
+  count every request and socket to another computer, and saw none in any run (README.md).
 - **Publish only aggregates and made-up examples** (#1107). Use participant ids (P1 to P5, E1 to E5), never names. Keep no
   recording unless the participant agreed to it, and publish none.
 
@@ -42,7 +42,7 @@ driving a browser, not a person, and they are never reported as an observation.
    the session; the command then stops the app.
 3. Check the window before handing it over: for paths B and C, "Practice mode" is on the line above the account row in the
    sidebar. Path A starts on the first run's welcome, before the sidebar shows; the command starts the app with no bridge address
-   and a fresh browser profile, which is Practice, and it stops every request to another computer for the whole session.
+   and a fresh browser profile, which is Practice, and it stops every request and socket to another computer for the whole session.
 4. Put the card for the first step face down beside the participant.
 
 A new session starts from step 2 again, so nothing one participant typed is seen by the next.
