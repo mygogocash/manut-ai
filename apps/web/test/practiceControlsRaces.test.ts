@@ -39,7 +39,8 @@ describe("Remember", () => {
   // Item 364: practice refuses by shop-memory's own rule, as the API does (the numbers are made up).
   it("refuses words that look like a password, a card number or an ID number, keeping nothing", async () => {
     const { send } = world();
-    const before = body(await send("GET /v1/web/memory")).facts;
+    // A copy, since the practice store answers with its own array and facts, which a refused change must not have touched.
+    const before = structuredClone(body(await send("GET /v1/web/memory")).facts);
     const tried = [["Card 4111 1111 1111 1111", "looks_like_card_number"], ["ID 1-2345-67890-12-1", "looks_like_id_number"], ["Wifi password: cafe2026", "looks_like_password"]] as const;
     for (const [text, error] of tried) {
       const remembered = await send("POST /v1/web/memory/remember", { text });

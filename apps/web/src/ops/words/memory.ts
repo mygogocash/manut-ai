@@ -75,6 +75,14 @@ export const memoryWords = {
     "That looks like a card number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
   looksLikeIdNumber:
     "That looks like a full ID number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  // The same, of a fact kept before item 364 that "It's true" would let the team use: it is still kept, so these never say it
+  // is not, and they say how to remove it.
+  looksLikePasswordKept:
+    "That fact looks like it holds a password or a PIN. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the password if it's needed.",
+  looksLikeCardNumberKept:
+    "That fact looks like it holds a card number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.",
+  looksLikeIdNumberKept:
+    "That fact looks like it holds a full ID number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.",
   gone: "That fact is already gone. The list was refreshed.",
   saveUnavailable: "The API could not read or save what the team knows. Try again.",
 } as const;
@@ -135,4 +143,20 @@ export function memoryErrorText(error: unknown): string {
     }
   }
   return errorText(error);
+}
+
+/// What the API said to "It's true" that changed nothing. A fact kept before item 364 whose words look private is refused
+/// for them and is still kept, so that is said in words that never say it is not; the rest as `memoryErrorText`.
+export function confirmErrorText(error: unknown): string {
+  if (error instanceof ApiError && !isAuthError(error)) {
+    switch (error.code) {
+      case "looks_like_password":
+        return memoryWords.looksLikePasswordKept;
+      case "looks_like_card_number":
+        return memoryWords.looksLikeCardNumberKept;
+      case "looks_like_id_number":
+        return memoryWords.looksLikeIdNumberKept;
+    }
+  }
+  return memoryErrorText(error);
 }

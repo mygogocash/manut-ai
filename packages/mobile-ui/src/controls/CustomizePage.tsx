@@ -16,7 +16,14 @@ import { useList } from "./ScheduledPage";
 import type { ControlsWords } from "./words";
 import "./controls.css";
 
-function refusalWords(w: ControlsWords, code: string): string {
+/** What the API's refusal says to the owner. `kept`: the refusal is of a fact already kept (It's true), so one kept before item
+ *  364 whose words look private is said in words that never say it is not kept, with how to remove it. */
+function refusalWords(w: ControlsWords, code: string, kept = false): string {
+  if (kept) {
+    if (code === "looks_like_password") return w.looksLikePasswordKept;
+    if (code === "looks_like_card_number") return w.looksLikeCardNumberKept;
+    if (code === "looks_like_id_number") return w.looksLikeIdNumberKept;
+  }
   switch (code) {
     case "already_known":
       return w.alreadyKnown;
@@ -67,7 +74,7 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
   // Escape closes the forget panel without answering it: nothing is sent.
   useEscape(forgetting !== null, () => setForgetting(null));
 
-  async function run<T>(id: string, work: () => Promise<Done<T>>): Promise<Done<T>> {
+  async function run<T>(id: string, work: () => Promise<Done<T>>, kept = false): Promise<Done<T>> {
     setBusy(id);
     setNote(null);
     setSaid(null);
@@ -78,7 +85,7 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
       got = { ok: false, code: "network" };
     }
     setBusy(null);
-    if (!got.ok) setNote({ id, text: refusalWords(w, got.code) });
+    if (!got.ok) setNote({ id, text: refusalWords(w, got.code, kept) });
     return got;
   }
 
@@ -100,7 +107,7 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
 
   async function confirm(fact: FactItem) {
     if (busy) return;
-    const got = await run(fact.id, () => api.confirm(fact.id));
+    const got = await run(fact.id, () => api.confirm(fact.id), true);
     if (got.ok) put(got.value);
   }
 

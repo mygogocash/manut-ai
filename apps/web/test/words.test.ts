@@ -48,6 +48,7 @@ import {
   memberName,
   memberRole,
   memoryErrorText,
+  confirmErrorText,
   ownerAccountErrorText,
   memoryWords,
   questionErrorText,
@@ -402,6 +403,13 @@ describe("the memory page's words", () => {
     expect(memoryErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That looks like a full ID number\. /);
     expect(questionErrorText(new ApiError(400, "looks_like_id_number"))).toBe(memoryErrorText(new ApiError(400, "looks_like_id_number")));
     expect(memoryErrorText(new ApiError(404, "not_found"))).toBe("That fact is already gone. The list was refreshed.");
+    // "It's true" on a fact kept before item 364 whose words look private: still kept, so never said to be not kept.
+    expect(confirmErrorText(new ApiError(400, "looks_like_card_number"))).toBe(
+      "That fact looks like it holds a card number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.");
+    expect(confirmErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That fact looks like it holds a password or a PIN\. /);
+    expect(confirmErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That fact looks like it holds a full ID number\. /);
+    for (const code of ["looks_like_password", "looks_like_card_number", "looks_like_id_number"]) expect(confirmErrorText(new ApiError(400, code)), code).not.toMatch(/never keeps/);
+    expect(confirmErrorText(new ApiError(404, "not_found"))).toBe(memoryErrorText(new ApiError(404, "not_found")));
     expect(memoryErrorText(new ApiError(503, "memory_unavailable"))).toBe(
       "The API could not read or save what the team knows. Try again.");
     expect(memoryErrorText(new ApiError(403, "forbidden"))).toMatch(/^The API refused the operator key/);

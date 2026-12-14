@@ -102,6 +102,21 @@ describe("remember, confirm and correct", () => {
     expect(document.querySelectorAll("[data-fact]")).toHaveLength(3);
   });
 
+  // A fact kept before item 364 whose words look private: It's true is refused for them, and the row says so in words that never
+  // say it is not kept.
+  it.each([
+    ["looks_like_password", "looksLikePasswordKept"],
+    ["looks_like_card_number", "looksLikeCardNumberKept"],
+    ["looks_like_id_number", "looksLikeIdNumberKept"],
+  ] as const)("says It's true would not let Manut use a kept fact refused as %s, and leaves it waiting", async (code, word) => {
+    const { api } = host();
+    api.confirm.mockResolvedValueOnce({ ok: false, code });
+    await draw(api);
+    fireEvent.click(within(fact("f3")).getByTestId("fact-confirm"));
+    expect((await within(fact("f3")).findByTestId("fact-error")).textContent).toBe(w[word]);
+    expect(fact("f3").getAttribute("data-status")).not.toBe("confirmed");
+  });
+
   it("confirms a waiting fact with It's true, and only that one", async () => {
     const { api } = host();
     await draw(api);
