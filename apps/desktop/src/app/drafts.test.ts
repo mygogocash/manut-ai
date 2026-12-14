@@ -561,6 +561,43 @@ describe("drafts by workspace (item 361)", () => {
       expect(kept).not.toContain("k0");
     });
 
+    // The snapshot says which workspace has the newest draft and no more, so how drafts of two workspaces were written between each other
+    // does not come back after a restart. The limit then leaves out the oldest draft of the workspace written to least recently, which is
+    // the oldest of all unless the writes were interleaved (docs/decisions/361-drafts-by-workspace.md, 14 Dec 2026; CodeRabbit, 14 Dec).
+    describe("at the limit after a restart", () => {
+      const restart = () => {
+        const written = otherDrafts();
+        clearDrafts();
+        loadDrafts({}, [], {}, { shop: "shop-c", others: written });
+      };
+
+      it("leaves out the oldest of all when every draft of one workspace was written before any of the other's", () => {
+        setDraftShop("shop-c");
+        setDraft("a-old", "w", "shop-a");
+        for (let i = 1; i < MAX_OTHER_DRAFTS; i += 1) setDraft(`b${i}`, "w", "shop-b");
+        restart();
+        setDraft("fresh", "w", "shop-b");
+        // shop-a had only the oldest draft, and nothing of it is left
+        expect(Object.keys(otherDrafts())).toEqual(["shop-b"]);
+        expect(Object.keys(otherDrafts()["shop-b"].drafts)).toHaveLength(MAX_OTHER_DRAFTS);
+      });
+
+      it("leaves out the oldest of the workspace written to least recently when two workspaces' writes were interleaved, which is not the oldest of all", () => {
+        setDraftShop("shop-c");
+        setDraft("a-old", "w", "shop-a");
+        for (let i = 1; i < MAX_OTHER_DRAFTS - 1; i += 1) setDraft(`b${i}`, "w", "shop-b");
+        setDraft("a-new", "w", "shop-a");
+        expect(Object.keys(otherDrafts()["shop-a"].drafts)).toEqual(["a-new", "a-old"]);
+        restart();
+        setDraft("fresh", "w", "shop-b");
+        const kept = otherDrafts();
+        // the oldest of all, a-old, is kept, and the oldest of shop-b, which was written after it, goes in its place
+        expect(Object.keys(kept["shop-a"].drafts)).toEqual(["a-new", "a-old"]);
+        expect(Object.keys(kept["shop-b"].drafts)).not.toContain("b1");
+        expect(Object.keys(kept["shop-b"].drafts)).toHaveLength(MAX_OTHER_DRAFTS - 2);
+      });
+    });
+
     it("keeps a draft made only of the words of files in its place when the snapshot is read and written again", () => {
       setDraftShop("shop-a");
       setUnsentWords("friren", ["first file"], "box", "shop-b");

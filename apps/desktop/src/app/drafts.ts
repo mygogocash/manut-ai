@@ -215,7 +215,9 @@ export function otherDrafts(): Record<string, KeptBoxes> {
 /** Puts saved drafts under `shop` (none named: the open workspace, and the coding chats, which belong to none), leaving alone those whose
  *  slot is in `typedNow` (typed in this page load). `newestFirst` says the snapshot lists them the newest first, as `otherDrafts` writes
  *  them, while `drafts` holds the oldest first (its order is the order of the last write): they go in from the end, so what is written
- *  again lists the same drafts in the same order, and at the limit leaves out the same ones. */
+ *  again lists each workspace's drafts in the same order. The snapshot says which workspace has the newest draft and no more, so how
+ *  drafts of two workspaces were written between each other is not kept, and at the limit the one left out can be the oldest of the
+ *  workspace written to least recently, not the oldest of all (docs/decisions/361-drafts-by-workspace.md, 14 Dec 2026). */
 function putBack(
   shop: string | undefined,
   saved: Record<string, string>,
@@ -260,7 +262,8 @@ export function loadDrafts(
   const typedNow = new Set(drafts.keys());
   putBack(owner, saved, short, words, typedNow);
   // The workspace with the newest draft comes first in the snapshot (`otherDrafts`), so the last one is put back first, and each one's
-  // drafts from their end (`putBack`): what is written again is in the order it was read.
+  // drafts from their end (`putBack`): what is written again is in the order it was read, within each workspace and between them by
+  // their newest draft (`putBack` says what that leaves out at the limit).
   for (const [shop, kept] of Object.entries(at.others ?? {}).reverse()) {
     // an id that cannot name a workspace would file these under none, where the first workspace shown would take them as its own
     if (!isShopId(shop)) continue;
