@@ -14,7 +14,7 @@ import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
 import { draftLeftOut, getDraft, leftOfDraft, markLeftOut, putWordsBack, setDraft, setUnsentWords } from "../../app/drafts";
-import { draftShop, isCodingKey, slotOf, useDraftEpoch } from "../../app/draftScope";
+import { draftShop, isCodingKey, useDraftEpoch } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -235,8 +235,6 @@ function ComposerBox({
   // workspace is shown (`Composer`), so everything it writes names this one, however late it writes: the cleanup of a box that was left,
   // and a send that ends after a switch, must not land in the workspace that is open by then (CodeRabbit standard, rules 1 and 5).
   const [home] = useState(draftShop);
-  // where the words handed between boxes of this chat go (boxWords.ts): the same key in another workspace is another chat
-  const chan = slotOf(bot.name, home);
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat and its workspace)
   const [text, setText] = useState(() => getDraft(bot.name, home));
   /** The words a failed send handed this box (`takeWords`), while they are still in front of its text. The box shows them and what was
@@ -783,7 +781,9 @@ function ComposerBox({
     front.current = frontAfter(front.current, held, put);
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
   };
-  useEffect(() => listenForWords(chan, (words) => takeWords.current(words)), [chan]);
+  // This box listens as the one opened in `home`, here and for the spent words below: boxWords.ts reaches only the boxes of the workspace
+  // a hand-off names, so a send that ends in the other workspace cannot change what this one holds.
+  useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words), home), [bot.name, home]);
   // Words a send took after the box that began it had gone (boxWords.ts `handSpent`): this box opened again meanwhile and read its draft
   // while they were still in it. They come out of what it holds as they would have from the box that sent them (`spend`), so its next
   // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Mid-walk
@@ -794,11 +794,12 @@ function ComposerBox({
     const left = leftOfDraft(taken, held);
     if (left !== held) edit(left);
   };
-  useEffect(() => listenForSpent(chan, (taken) => takeSpent.current(taken)), [chan]);
-  /** A send went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if any. */
+  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken), home), [bot.name, home]);
+  /** A send went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if any, in the
+   *  workspace this box was opened in (a box of the other workspace is not this send's to change). */
   const wentFrom = (taken: string) => {
     if (mounted.current) spend(taken);
-    else handSpent(chan, taken);
+    else handSpent(bot.name, taken, home);
   };
   const add = useCallback(
     (files: File[]) => {
@@ -1017,7 +1018,7 @@ function ComposerBox({
       // read it again (its next edit would write what it holds over them), and what it holds may be longer than a draft: so it is
       // handed the words, to put in front of what it holds (`takeWords`). With no box open they are the draft, as a box left with the
       // file unsent would leave them: in front of what was typed, which is the draft already (it is written as it changes).
-      if (!handWords(chan, madeWords)) putWordsBack(bot.name, madeWords, getDraft(bot.name, home), home);
+      if (!handWords(bot.name, madeWords, home)) putWordsBack(bot.name, madeWords, getDraft(bot.name, home), home);
     };
     try {
       // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own

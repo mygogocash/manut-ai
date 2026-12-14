@@ -3,41 +3,58 @@
 // were in it and does not read it again, and what it holds may be longer than a draft is (a paste past the limit is kept whole in
 // a box, and cut to 20,000 characters in the draft), so the words are not written to the draft under it: they are handed to the box,
 // which puts them in front of what it holds. With no box open the caller keeps them as the draft instead.
+//
+// A chat's key is the same in every workspace (a member's name, Manut's own chat), so the box open for a chat is open in one workspace
+// (item 361, app/draftScope.ts), and words handed to the chat reach the boxes of that workspace only: a send that ends after a switch
+// must not put its words into the other workspace's box. A caller names the chat by its plain key, as before, and may name the
+// workspace as a trailing argument (a box names the one it was opened in, so what it hands on lands there however late it does); with
+// none named, it is the workspace that is open now.
+import { draftShop, isCodingKey, shopOf } from "../../app/draftScope";
+
 type Take = (words: readonly string[]) => void;
+
+/** A box open for a chat, with the workspace it was opened in ("" for none, which `shopOf` reads when something is handed: the first
+ *  workspace learnt takes the box that was open before one was known) and what it does when something is handed to it. */
+type Listener<F> = { readonly shop: string; readonly fn: F };
 
 /** The boxes open for each chat, each with what it does when something is handed to it. */
 function channel<F extends (arg: never) => void>() {
-  const boxes = new Map<string, Set<F>>();
+  const boxes = new Map<string, Set<Listener<F>>>();
   return {
-    listen(key: string, fn: F): () => void {
-      const set = boxes.get(key) ?? new Set<F>();
-      set.add(fn);
+    listen(key: string, fn: F, shop: string): () => void {
+      const listener: Listener<F> = { shop, fn };
+      const set = boxes.get(key) ?? new Set<Listener<F>>();
+      set.add(listener);
       boxes.set(key, set);
       return () => {
-        set.delete(fn);
+        set.delete(listener);
         // an empty set must not keep the key alive
         if (set.size === 0 && boxes.get(key) === set) boxes.delete(key);
       };
     },
-    hand(key: string, arg: Parameters<F>[0]): boolean {
-      const set = boxes.get(key);
-      if (!set?.size) return false;
-      set.forEach((fn) => fn(arg as never));
-      return true;
+    hand(key: string, arg: Parameters<F>[0], shop?: string): boolean {
+      const at = shopOf(shop);
+      // a coding chat belongs to no workspace, so its box is the same one whichever is open (draftScope.ts `isCodingKey`); the boxes
+      // are copied first, so one that is added while this goes on is not handed what is already being handed
+      const taking = [...(boxes.get(key) ?? [])].filter((box) => isCodingKey(key) || shopOf(box.shop) === at);
+      taking.forEach((box) => box.fn(arg as never));
+      return taking.length > 0;
     },
   };
 }
 
 const words = channel<Take>();
 
-/** The box of chat `key` takes words handed to it. Returns the way to stop, for an effect's cleanup. */
-export function listenForWords(key: string, take: Take): () => void {
-  return words.listen(key, take);
+/** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes words handed to it. Returns the way to
+ *  stop, for an effect's cleanup. */
+export function listenForWords(key: string, take: Take, shop: string = draftShop()): () => void {
+  return words.listen(key, take, shop);
 }
 
-/** Hands `words` to the box open for chat `key`. False when there is none, and then nothing was taken. */
-export function handWords(key: string, put: readonly string[]): boolean {
-  return words.hand(key, put);
+/** Hands `words` to the box open for chat `key` in workspace `shop` (the open one when none is named). False when there is none, and
+ *  then nothing was taken. */
+export function handWords(key: string, put: readonly string[], shop?: string): boolean {
+  return words.hand(key, put, shop);
 }
 
 // A send that went after the box that began it had gone (Home opens the chat it starts, and the person may come back to Home before
@@ -48,14 +65,16 @@ export function handWords(key: string, put: readonly string[]): boolean {
 type Spent = (taken: string) => void;
 const spent = channel<Spent>();
 
-/** The box of chat `key` takes out of what it holds the words a send took, when that send ends after the box that began it has gone. */
-export function listenForSpent(key: string, take: Spent): () => void {
-  return spent.listen(key, take);
+/** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes out of what it holds the words a send took,
+ *  when that send ends after the box that began it has gone. */
+export function listenForSpent(key: string, take: Spent, shop: string = draftShop()): () => void {
+  return spent.listen(key, take, shop);
 }
 
-/** Tells the box open for chat `key` that a send took `taken`. False when no box is open, and then there is nothing to take them from. */
-export function handSpent(key: string, taken: string): boolean {
-  return spent.hand(key, taken);
+/** Tells the box open for chat `key` in workspace `shop` (the open one when none is named) that a send took `taken`. False when no box
+ *  is open, and then there is nothing to take them from. */
+export function handSpent(key: string, taken: string, shop?: string): boolean {
+  return spent.hand(key, taken, shop);
 }
 
 // The box shows the handed words and what the person typed whole, but the draft it writes holds 20,000 characters, and what the person

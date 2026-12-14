@@ -1,6 +1,7 @@
 // Words handed to a chat's open box reach that box and no other, nothing is taken when none is open, and a box that holds them in front
 // of its text writes its draft from the two apart, so what the person typed keeps its room first.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { resetDraftShop, setDraftShop } from "../../app/draftScope";
 import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 describe("what a send took, told to a chat's box that opened again while it was on its way", () => {
@@ -66,6 +67,90 @@ describe("words handed to a chat's open box", () => {
     expect(handWords("kami", ["words"])).toBe(true);
     expect(heard).toEqual([["words"]]);
     again();
+  });
+});
+
+// Item 361: the same chat key is another chat in another workspace, so a hand-off reaches the boxes of one workspace only. The sender names
+// the chat by its plain key, and the workspace as a trailing argument, or none for the one that is open.
+describe("words handed to a chat's box, by the workspace the box was opened in", () => {
+  afterEach(resetDraftShop);
+
+  it("reach the boxes of the workspace that is open, or of the one the sender names, and no other's", () => {
+    setDraftShop("shop-a");
+    const a: string[][] = [];
+    const offA = listenForWords("kami", (w) => a.push([...w]));
+    setDraftShop("shop-b");
+    const b: string[][] = [];
+    const offB = listenForWords("kami", (w) => b.push([...w]));
+    // none named: the open workspace, which is shop-b
+    expect(handWords("kami", ["for b"])).toBe(true);
+    // a send that began in shop-a names the workspace its box was opened in
+    expect(handWords("kami", ["for a"], "shop-a")).toBe(true);
+    expect(a).toEqual([["for a"]]);
+    expect(b).toEqual([["for b"]]);
+    offA();
+    // shop-a has no box left, and shop-b's is not a stand-in for it: the sender keeps its words
+    expect(handWords("kami", ["gone"], "shop-a")).toBe(false);
+    expect(b).toEqual([["for b"]]);
+    offB();
+  });
+
+  it("say nothing was taken when the only box open for the chat is the other workspace's", () => {
+    setDraftShop("shop-a");
+    const a: string[][] = [];
+    const sent: string[] = [];
+    const offWords = listenForWords("kami", (w) => a.push([...w]));
+    const offSpent = listenForSpent("kami", (taken) => sent.push(taken));
+    setDraftShop("shop-b");
+    expect(handWords("kami", ["words"])).toBe(false);
+    expect(handSpent("kami", "sent")).toBe(false);
+    expect([a, sent]).toEqual([[], []]);
+    // back in shop-a, the same boxes are the ones that take them
+    setDraftShop("shop-a");
+    expect(handWords("kami", ["words"])).toBe(true);
+    expect(handSpent("kami", "sent")).toBe(true);
+    expect([a, sent]).toEqual([[["words"]], ["sent"]]);
+    offWords();
+    offSpent();
+  });
+
+  it("reach a box opened before any workspace was known once the first one is learnt, named or not", () => {
+    const seen: string[][] = [];
+    const off = listenForWords("kami", (w) => seen.push([...w]));
+    expect(handWords("kami", ["none known"])).toBe(true);
+    // the first workspace learnt takes what was filed under none, and this box with it
+    setDraftShop("shop-a");
+    expect(handWords("kami", ["open one"])).toBe(true);
+    expect(handWords("kami", ["named"], "shop-a")).toBe(true);
+    // a send from this very box names the workspace it was opened in, which was none
+    expect(handWords("kami", ["from this box"], "")).toBe(true);
+    expect(handWords("kami", ["other"], "shop-b")).toBe(false);
+    expect(seen).toEqual([["none known"], ["open one"], ["named"], ["from this box"]]);
+    off();
+  });
+
+  it("reach a coding chat's box whichever workspace is open, as its words belong to none", () => {
+    setDraftShop("shop-a");
+    const seen: string[][] = [];
+    const off = listenForWords("agent:s1", (w) => seen.push([...w]));
+    setDraftShop("shop-b");
+    expect(handWords("agent:s1", ["one"])).toBe(true);
+    expect(handWords("agent:s1", ["two"], "shop-a")).toBe(true);
+    expect(seen).toEqual([["one"], ["two"]]);
+    off();
+  });
+
+  it("do not reach a box that is added while they are being handed: it was not open for them", () => {
+    setDraftShop("shop-a");
+    const late: string[][] = [];
+    let offLate: () => void = () => undefined;
+    const offFirst = listenForWords("kami", () => {
+      offLate = listenForWords("kami", (w) => late.push([...w]));
+    });
+    expect(handWords("kami", ["in flight"])).toBe(true);
+    expect(late).toEqual([]);
+    offFirst();
+    offLate();
   });
 });
 
