@@ -189,4 +189,13 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.face.tooLarge": "That picture is too large.",
   "rt.face.memberOff": "That member is not on this team.",
   "rt.face.buddyKeeps": "Manut keeps its own name and picture.",
+  "rt.ev.allowance": "事前の許可：確認なしで送ってよいと、あなたが決めています",
+  "rt.ev.failedReply": "{who}の LINE での返信は送られませんでした",
+  "rt.ev.failed": "{who}は実行できませんでした：{action}",
+  "rt.ev.unsureReply": "{who}の LINE での返信が送られたかどうか、確認できませんでした",
+  "rt.ev.unsure": "{who}が実行したかどうか、確認できませんでした：{action}",
+  "rt.ev.undoFailed": "取り消すものはありません。外には出ていません。",
+  "rt.ev.checkFirst": "もう一度試す前に確かめてください。二重に送られないようにするためです。",
+  "rt.ev.approvedTried": "実行を試みる前に承認されました",
+  "rt.ev.undoFailedOther": "送られたことは確認されていません。",
 };

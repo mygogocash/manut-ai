@@ -159,7 +159,9 @@ describe("MockHost: a lane's folder, as the shell makes it", () => {
     const { h } = host({ __manutBranches: { [MOCK_MOVED_ROOT]: "main" } });
     const a = await h.laneWorktree(MOCK_MOVED_ROOT, ["kit/thai-date"]);
     const view = await h.mainMoved(a.dir, { base: "main" });
-    expect(view).toMatchObject({ branch: "kit/thai-date", base: "main", ours: MOCK_MOVED.ours, theirs: MOCK_MOVED.theirs });
+    // what main changed is the repository's, as it is for the developer's folder; what the lane changed is the lane's, and this one has
+    // changed nothing yet (item 358, mockMovedOwn.test.ts)
+    expect(view).toMatchObject({ branch: "kit/thai-date", base: "main", ours: [], theirs: MOCK_MOVED.theirs });
   });
 });
 

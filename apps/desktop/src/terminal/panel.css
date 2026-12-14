@@ -42,8 +42,10 @@
   border-bottom: 1px solid var(--line-soft);
   font-size: var(--fs-12);
 }
+/* The strip is as wide as its tabs and the new-terminal button, and shrinks (and scrolls) when they do not fit, so that what stands
+   after it (Scripts…, while no script is saved) is right beside that button; `.termpanel-fill` takes the rest of the row. */
 .termpanel-tabs {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
@@ -95,6 +97,27 @@
 }
 .termpanel-tab-x:hover,
 .termpanel-ib:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.termpanel-fill {
+  flex: 1;
+  min-width: 0;
+}
+/* where Scripts… stands in the row while no script is saved: no box of its own, so its button is a flex item of the row */
+.termpanel-script-slot {
+  display: contents;
+}
+/* Scripts… is words, not an icon: the same quiet button as the row's others, as wide as its words (the base rule is a 20px square). */
+.termpanel-ib.termpanel-text {
+  display: block;
+  width: auto;
+  padding: 0 6px;
+  font: inherit;
+  font-size: var(--fs-12);
+  white-space: nowrap;
+}
+.termpanel-ib.termpanel-text[aria-expanded="true"] {
   color: var(--ink);
   background: var(--hover);
 }

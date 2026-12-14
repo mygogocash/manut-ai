@@ -22,6 +22,12 @@ export const team = {
   "team.members.removeBody": "{name} stops working for you. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
   "team.members.removeYes": "Remove {name}",
   "team.members.keep": "Keep {name}",
+  // The removal's question for a member in the middle of a job (item 359): removing does not end a job that is running, so it says so
+  "team.members.removeBusy1": "{name} has a job running. Removing {name} does not stop it.",
+  "team.members.removeBusy": "{name} has {n} jobs running. Removing {name} does not stop them.",
+  "team.members.removeBusyMore": "and {n} more",
+  "team.members.removeBusyBody": "No new work starts for {name}. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
+  "team.members.removeBusyStop": "To stop a job first, choose {keep}, open the job and press {stop}.",
   "team.members.removed": "{name} was removed from the team.",
   "team.members.alreadyOn": "This member is already on the team.",
   "team.members.notOn": "This member is not on the team any more.",

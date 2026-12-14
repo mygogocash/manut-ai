@@ -30,17 +30,22 @@ export interface MainMovedProps {
   /** The open lane's box (item 353): the line and the two buttons share a row and the explaining note is left out, so the box leaves the chat
    *  its room. The files and the two sides are as in the card. */
   compact?: boolean;
+  /** The box sits on a lane's card on the Board (item 358). A lane card never holds more than one primary button
+   *  (`docs/design/redesign/flows/code.md`, "Edge cases"), and a card's one primary is the step the card itself wants of the person
+   *  (Put up for review's yes, once it is open), so here Let Kit merge is a secondary button. The open lane's box and the project's note
+   *  under the dial are not cards, and keep it primary. */
+  card?: boolean;
 }
 
 const sideView = (f: SideFile) => (f.binary ? <p className="mut">{t("kit.moved.binary")}</p> : f.lines.length ? <DiffView files={[f]} /> : <p className="mut">—</p>);
 
-export function MainMovedView({ moved, both, onMerge, onShow, compact = false }: MainMovedProps) {
+export function MainMovedView({ moved, both, onMerge, onShow, compact = false, card = false }: MainMovedProps) {
   const shown = moved.files.slice(0, LISTED);
   const rest = moved.files.length - shown.length;
   const open = both.state !== "closed";
   const buttons = (
     <div className="chips">
-      <Button kind="primary" onClick={onMerge} testId="kit-moved-merge">
+      <Button kind={card ? "secondary" : "primary"} onClick={onMerge} testId="kit-moved-merge">
         {t("kit.moved.merge")}
       </Button>
       <Button aria-expanded={open} onClick={onShow} testId="kit-moved-show">
@@ -105,6 +110,8 @@ export function MainMovedView({ moved, both, onMerge, onShow, compact = false }:
 export interface MainMovedWhere {
   /** See `MainMovedProps.compact`. */
   compact?: boolean;
+  /** See `MainMovedProps.card`. */
+  card?: boolean;
   root: string;
   dir?: string;
   base?: string;
@@ -119,7 +126,7 @@ export function letKitMerge(root: string, moved: Moved, lane?: string): void {
   void askKit(getSessions(), root, mergeAsk(moved), lane).then((a) => getStore().actions.openSession(a.session));
 }
 
-export function MainMoved({ root, dir, base, branch, lane, off, compact }: MainMovedWhere) {
+export function MainMoved({ root, dir, base, branch, lane, off, compact, card }: MainMovedWhere) {
   // a lane's branch is checked out in its own folder, so git is read there
   const at = dir ?? root;
   const moved = useMoved(at, getHost(), { base, branch, off });
@@ -162,6 +169,7 @@ export function MainMoved({ root, dir, base, branch, lane, off, compact }: MainM
       onShow={() => setOpen((o) => !o)}
       onMerge={() => letKitMerge(root, moved, lane)}
       compact={compact}
+      card={card}
     />
   );
 }

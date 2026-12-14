@@ -215,7 +215,8 @@ describe("the board's last line under the chips", () => {
     expect(out.match(/data-testid="lane-pane-hint"/g)).toHaveLength(1);
     expect(marked(out, "lane-chip-files")).toBeLessThan(marked(out, "lane-pane-hint"));
     expect(marked(out, "lane-pane-hint")).toBeLessThan(marked(out, "lane-view-diff"));
-    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint">/);
+    // the mark (`data-pane-hint`) is how a close heard from the other window finds out that the focus is on this line (code/paneHint.ts)
+    expect(out).toMatch(/<p class="mut lp-hint" data-testid="lane-pane-hint" data-pane-hint="">/);
     expect(words(props())).toContain("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
   });
 
@@ -256,6 +257,48 @@ describe("the board's last line under the chips", () => {
         expect(DICT[lang]["lane.pane.viewHint"], lang).not.toBe(DICT.en["lane.pane.viewHint"]);
         expect(DICT[lang]["lane.pane.viewLink"], lang).not.toBe(DICT.en["lane.pane.viewLink"]);
       }
+    }
+  });
+
+  // item 358: the line can be closed, and a closed line stays closed on this Mac (code/paneHint.ts, which the stateful pane reads)
+  it("has no close until the pane is told what closing does, and then one that gives the pressed button to it", () => {
+    expect(byId(props({ onSettings: vi.fn() }), "lane-pane-hint-close")).toHaveLength(0);
+    const onHintClose = vi.fn();
+    const close = byId(props({ onHintClose }), "lane-pane-hint-close");
+    expect(close).toHaveLength(1);
+    expect(close[0].type).toBe("button");
+    expect(close[0].props.type).toBe("button");
+    // a glyph on screen, and the words for a screen reader and the pointer's tooltip
+    expect(close[0].props.children).toBe("×");
+    expect(close[0].props["aria-label"]).toBe("Close this tip");
+    expect(close[0].props.title).toBe("Close this tip");
+    // it hands over the button that was pressed, so focus can leave it before the line goes
+    const pressed = { id: "the button" } as unknown as HTMLElement;
+    (close[0].props.onClick as (e: { currentTarget: HTMLElement }) => void)({ currentTarget: pressed });
+    expect(onHintClose).toHaveBeenCalledTimes(1);
+    expect(onHintClose).toHaveBeenCalledWith(pressed);
+  });
+
+  it("keeps its link beside the close while it shows, and the close is the line's last control", () => {
+    const out = html(props({ onSettings: vi.fn(), onHintClose: vi.fn() }));
+    expect(out).toContain('data-testid="lane-pane-hint-link"');
+    expect(marked(out, "lane-pane-hint-link")).toBeLessThan(marked(out, "lane-pane-hint-close"));
+  });
+
+  it("is not drawn once it is closed, with its link and its close, and the chips and the view are as they were", () => {
+    const shown = html(props({ onSettings: vi.fn(), onHintClose: vi.fn() }));
+    const out = html(props({ onSettings: vi.fn(), onHintClose: vi.fn(), hintShown: false }));
+    for (const gone of ["lane-pane-hint", "lane-pane-hint-link", "lane-pane-hint-close", "lp-hint"]) expect(out, gone).not.toContain(gone);
+    for (const kept of ["lane-chip-diff", "lane-chip-preview", "lane-chip-tests", "lane-chip-files", "lane-view-diff"]) expect(out, kept).toContain(`data-testid="${kept}"`);
+    // and the only difference is the line itself
+    expect(out.length).toBeLessThan(shown.length);
+  });
+
+  it("names its close in each language's own words", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(html(props({ onHintClose: vi.fn() })), lang).toContain(`aria-label="${DICT[lang]["lane.pane.viewClose"]}"`);
+      if (lang !== "en") expect(DICT[lang]["lane.pane.viewClose"], lang).not.toBe(DICT.en["lane.pane.viewClose"]);
     }
   });
 });

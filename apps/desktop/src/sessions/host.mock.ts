@@ -19,7 +19,7 @@ import type { ImportApp, ImportProfile } from "./term/import";
 import { KEPT_GONE, KEPT_UNREACHABLE, plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
 import { type GitView } from "../code/moved";
 import { gitDefaults, type GitSettings } from "../code/command";
-import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
+import { MOCK_MOVED, MOCK_MOVED_ROOT, mockSides } from "../code/mockMoved";
 import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
@@ -537,10 +537,18 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     this.chatList = async () => core.list();
     this.chatAdopt = async (id, session, onEvent) => {
       const replay = core.adopt(id, session, onEvent);
-      // the replay comes first, before the call returns, as the shell sends it; the chat then goes on live through the core's recorder
-      for (const ev of replay) onEvent(ev);
       const at = core.where(id)!;
-      const chat = new MockChat(at.agent as AgentId, (ev) => this.coreEmit(id, ev), core.agentSession(id), at.cwd, { seq: core.lastMessage(id) });
+      // the replay comes first, before the call returns, as the shell sends it; the chat then goes on live through the core's recorder. What
+      // the chat changed before this page took it up is the lane's work too, and this host starts with none recorded, so the replay is read
+      // for it, and what the chat changes from here on is recorded as in `chatStart` (item 358).
+      for (const ev of replay) {
+        this.noteEdits(at.cwd, ev);
+        onEvent(ev);
+      }
+      const chat = new MockChat(at.agent as AgentId, (ev) => {
+        this.noteEdits(at.cwd, ev);
+        this.coreEmit(id, ev);
+      }, core.agentSession(id), at.cwd, { seq: core.lastMessage(id) });
       this.chats.set(id, chat);
       return id;
     };
@@ -1187,7 +1195,11 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // conversation, never a copy and never a kept lane; Codex's Full access is never a start's mode
     if (skipsEveryAsk(agent, mode) && (agent !== "claude" || !resume || fork || savedKept)) throw new Error(`${mode} is turned on only from the lane's own approval menu in the main window, and never at a start`);
     if (recorded) this.core!.start(agent, session!, onEvent, cwd);
-    const c = new MockChat(agent, recorded ? (ev) => this.coreEmit(id, ev) : onEvent, fork ? undefined : resume, cwd, {
+    const out = recorded ? (ev: ChatEvent) => this.coreEmit(id, ev) : onEvent;
+    const c = new MockChat(agent, (ev) => {
+      this.noteEdits(cwd, ev);
+      out(ev);
+    }, fork ? undefined : resume, cwd, {
       mode: mode ?? MOCK_CAREFUL[agent],
       fork,
       noChat: !!this.g.__manutMockNoChat?.includes(agent),
@@ -1499,6 +1511,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     // as the shell does it: the copy keeps the source's own base (what the source was made from), not the source's branch, which a
     // pull request could never go into (src-tauri/src/lane_helper.rs `make_snapshot`)
     lanes.unshift({ worktree, dir, branch, base: rec.base, project: rec.project, made: Math.floor(Date.now() / 1000) });
+    // the copy has the source's files, so what the source's agent had edited is the copy's own work too, kept in a set of the copy's own
+    // (item 358); a lane made new has none
+    const edited = this.edited.get(source);
+    if (edited) this.edited.set(worktree, new Set(edited));
     this.log({ op: "lane.fork", cwd: source, branch, path: worktree });
     return { branch, base: rec.base, dir, worktree, left: 0, from: "", local: "", config: 0, stayed: 0 };
   }
@@ -1950,12 +1966,42 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
     if (this.g.__manutMovedOnly && !this.g.__manutMovedOnly.includes(o.branch ?? "")) return null;
-    // the diffs of the paths asked for, as the shell gives them (only a path both sides changed)
-    const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
+    // What the lane's own branch changed (the shell's `ours`) is the lane's, and the answer a spec staged is the spec's own to say. The
+    // default answer is the canvas's project, where the lane changed three files: that is said only of a lane that did change something
+    // (item 358), so a lane that has done nothing yet has no file that needs both changes, as in the shell, where `ours` is empty.
+    const lane = this.g.__manutMoved ? undefined : this.laneAt(cwd);
+    const ours = lane ? this.ownWork(lane, v.ours) : v.ours;
+    // the diffs of the paths asked for, as the shell gives them (only a path both sides changed). The canvas holds text for its own file
+    // alone, so a path only a lane's own edit made overlap (its agent edited README.md, which main changed too) is given two short diffs of
+    // its own, and "Show me both" is never an empty area; a spec's staged answer is not added to.
+    const both = (o.show ?? []).flatMap((p) => {
+      const given = v.both.filter((b) => b.path === p);
+      return given.length || !lane || !ours.includes(p) || !v.theirs.includes(p) ? given : [mockSides(p)];
+    });
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
     // page names as the base, else the answer's own
     const branch = o.branch || this.g.__manutBranches?.[cwd] || v.branch;
-    return { ...v, branch, base: o.base || v.base, both };
+    return { ...v, branch, base: o.base || v.base, ...(lane ? { ours } : {}), both };
+  }
+  /** The files each lane's agent has edited, by the lane's folder (a session in no lane's folder, by its own): the stand-in's way of knowing
+   *  what a lane's branch changed since it was made, which the shell reads from git. */
+  private readonly edited = new Map<string, Set<string>>();
+  private noteEdits(cwd: string, ev: ChatEvent) {
+    // An agent's own change comes as `tool.diff` (its `files`) and a sub-agent's as `subagent` (its `diff`): both are the lane's work. An
+    // event is loosely typed here (`ChatEvent`), so each file is checked for a path as `sessions.ts` checks the list before it counts it.
+    const list = ev.event === "tool.diff" ? ev.files : ev.event === "subagent" ? ev.diff : undefined;
+    if (!Array.isArray(list)) return;
+    const key = this.laneAt(cwd)?.worktree ?? cwd;
+    const files = this.edited.get(key) ?? new Set<string>();
+    for (const f of list as ({ path?: unknown } | null)[]) if (typeof f?.path === "string") files.add(f.path);
+    this.edited.set(key, files);
+  }
+  /** What `lane`'s own branch changed since it left its base, as far as the stand-in can tell: the files its agent edited, and, where a spec
+   *  staged commits or changed files on its folder (`__manutLaneAhead`, `__manutLaneChanged`, which the lane's own status reads say too),
+   *  the files `canned` names as the lane's. A lane with neither has changed nothing yet. */
+  private ownWork(lane: MockLane, canned: readonly string[]): string[] {
+    const staged = (this.g.__manutLaneAhead?.[lane.worktree] ?? 0) > 0 || (this.g.__manutLaneChanged?.[lane.worktree] ?? 0) > 0;
+    return [...new Set([...(this.edited.get(lane.worktree) ?? []), ...(staged ? canned : [])])];
   }
   /** As the shell answers: the address e2e gave for the folder, else none. */
   async projectIcon(cwd: string) {
@@ -2195,6 +2241,12 @@ const MOCK_WORK = {
   ],
   answer: "Done. `add` has a docstring, `mul(a, b)` is in calc.py, and README.md lists the functions:\n\n```python\ndef mul(a, b):\n    return a * b\n```",
 };
+
+/** The added and removed lines of one hunk (its header is the first line), as a file's `+n −m` counts them. */
+function hunkCounts(lines: readonly string[]): { added: number; removed: number } {
+  const body = lines.slice(1);
+  return { added: body.filter((l) => l.startsWith("+")).length, removed: body.filter((l) => l.startsWith("-")).length };
+}
 
 /** What vitest prints for the canvas's project when its 14 tests pass, and when one of them fails (`/kit pass`, `/kit fail`). */
 const MOCK_TESTS_PASS = [
@@ -2564,9 +2616,12 @@ class MockChat {
         };
         if (runs[word]) {
           const r = runs[word];
-          const lines = ["@@ -12,3 +12,9 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);"];
-          this.at(60, () => this.emit({ event: "tool.start", tool_id: "t-edit", name: "patch", detail: "src/checkout.tsx +6 -1" }));
-          this.at(80, () => this.emit({ event: "tool.diff", tool_id: "t-edit", files: [{ path: "src/checkout.tsx", kind: "update", lines, added: 6, removed: 1 }] }));
+          // One context line, one removed and one added: the header's range and the counts below are read from these lines, so the Diff's
+          // "+1 −1" and its hunk cannot disagree as they once did (a "+6 −1" over one added line, item 358).
+          const lines = ["@@ -12,2 +12,2 @@", "   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);"];
+          const { added, removed } = hunkCounts(lines);
+          this.at(60, () => this.emit({ event: "tool.start", tool_id: "t-edit", name: "patch", detail: `src/checkout.tsx +${added} -${removed}` }));
+          this.at(80, () => this.emit({ event: "tool.diff", tool_id: "t-edit", files: [{ path: "src/checkout.tsx", kind: "update", lines, added, removed }] }));
           this.at(120, () => this.emit({ event: "tool.end", tool_id: "t-edit", name: "", ok: true, ms: 60 }));
           this.at(200, () => this.emit({ event: "tool.start", tool_id: "t-test", name: "terminal", detail: "pnpm test" }));
           this.at(200 + r.ms, () => this.emit({ event: "tool.end", tool_id: "t-test", name: "", ok: r.ok, ms: r.ms, ...(r.output === undefined ? {} : { output: r.output }) }));

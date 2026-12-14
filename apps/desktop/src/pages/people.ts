@@ -211,8 +211,19 @@ export function contactKind(typed: string): "line" | "email" | null {
   return text === "" ? null : text.includes("@") ? "email" : "line";
 }
 
-/** Whether the form can be sent: a name the shop's record keeps and an account the rules accept. */
-export const inviteReady = (name: string, contact: string): boolean => helperNameOf(name) !== null && identityOk(identityOf(contact)) !== null;
+/** Whether what was typed is the owner's own account, as the runtime knows it (`owner`, from `ShopPeople.owner.identity`): the
+ *  comparison the rules make (`invite` in @manut/people-rules), a LINE ID exactly and an email without case, so the field says "You
+ *  can't invite yourself" before anything is sent (item 359). False when the runtime does not know the owner's account, which is
+ *  never a guess that it differs: the runtime's own refusal (`is_owner`) is what then stands. */
+export function isSelfInvite(typed: string, owner: PersonIdentity | null | undefined): boolean {
+  const who = identityOk(identityOf(typed));
+  const mine = identityOk(owner);
+  return who !== null && mine !== null && sameIdentity(who, mine);
+}
+
+/** Whether the form can be sent: a name the shop's record keeps and an account the rules accept that is not the owner's own. */
+export const inviteReady = (name: string, contact: string, owner?: PersonIdentity | null): boolean =>
+  helperNameOf(name) !== null && identityOk(identityOf(contact)) !== null && !isSelfInvite(contact, owner);
 
 /** Whether the name is too long to keep, for the line that says so. An empty name just waits. */
 export const nameTooLong = (name: string): boolean => [...name.normalize("NFC").trim()].length > MAX_HELPER_NAME;
@@ -347,6 +358,7 @@ const REFUSALS = new Map<string, () => string>([
   ["not_found", () => t("people.err.notFound")],
   ["invalid_name", () => t("people.err.name", { max: MAX_HELPER_NAME })],
   ["bad_identity", () => t("people.err.identity")],
+  ["is_owner", () => t("people.err.self")],
   ["invalid_request", () => t("people.err.invite")],
   ["already_invited", () => t("people.err.alreadyInvited")],
   ["already_helper", () => t("people.err.alreadyHelper")],

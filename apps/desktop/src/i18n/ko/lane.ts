@@ -301,6 +301,8 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "주인에게는 Kit의 메모만 보입니다. 개발자에게는 Diff, 미리보기, 테스트도 보입니다.",
   "lane.pane.viewLink": "보이는 내용을 설정에서 바꾸기",
+  // The button that closes that line for good, in the pane and in a lane's own window (item 358)
+  "lane.pane.viewClose": "이 안내 닫기",
   // 오너의 버튼, 그 한 줄과 "다시 확인", 확인 카드 위의 한 줄 (item 251d)
   "lane.owner.review": "리뷰 보내기",
   "lane.owner.merge": "이 변경 사용하기",

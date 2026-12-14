@@ -212,7 +212,7 @@ describe("a message's text", () => {
 
 describe("the export", () => {
   const words = {
-    header: ["Date", "Time", "Who", "Kind", "Event", "Item", "Approved", "Status", "Where", "Can it be undone", "Note", "Text"],
+    header: ["Date", "Time", "Time (UTC)", "Who", "Kind", "Event", "Item", "Approved", "Status", "Where", "Can it be undone", "Note", "Text"],
     who: (w: string) => (w === OWNER ? "You" : w.toUpperCase()),
     kind: kindLabel,
     status: (s: string) => s.toUpperCase(),
@@ -261,11 +261,53 @@ describe("the export", () => {
   it("is one header row and one row per event, a time and a date, the way a spreadsheet reads them", () => {
     const rows = exportCsv(events, start(), NOW, words).split("\r\n");
     expect(rows).toHaveLength(1 + 3);
-    expect(rows[0]).toBe("Date,Time,Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text");
-    expect(rows[1].startsWith("2026-11-22,09:14,NAM,Messages,Nam sent 3 LINE replies about late parcels,Replies about late parcels,You approved it,SENT,LINE Official Account,")).toBe(true);
+    expect(rows[0]).toBe("Date,Time,Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text");
+    // the events are built from this computer's own clock, so the UTC cell is whatever that instant is in UTC: its own test is below
+    expect(rows[1]).toMatch(
+      /^2026-11-22,09:14,\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z,NAM,Messages,Nam sent 3 LINE replies about late parcels,Replies about late parcels,You approved it,SENT,LINE Official Account,/,
+    );
     // the owner is "You", a status is in the owner's language, and an event that held no text has an empty last field
     expect(rows[3]).toContain(",You,Settings,");
     expect(rows[3].endsWith(",")).toBe(true);
+  });
+
+  // Item 360 (flows/more.md, Activity, "Times are in the shop's time zone; the CSV adds the UTC time in a second column"). The
+  // instants here are built from Date.UTC, so what each cell must say does not depend on the zone these tests run in.
+  describe("the UTC time column (item 360)", () => {
+    const utcCell = (atSec: number) => {
+      const [header, row] = exportCsv([ev({ at: atSec })], start({ range: "custom" }), NOW, words).split("\r\n");
+      expect(header.split(",").slice(0, 4)).toEqual(["Date", "Time", "Time (UTC)", "Who"]);
+      return row.split(",")[2];
+    };
+
+    it("sits beside the local time and holds the moment itself, with its own date, as ISO 8601 in UTC", () => {
+      expect(utcCell(Date.UTC(2026, 10, 22, 2, 14, 30) / 1000)).toBe("2026-11-22T02:14:30Z");
+      // the UTC date is its own: just after UTC midnight is a different UTC day from the one before, whatever day it is here
+      expect(utcCell(Date.UTC(2026, 10, 22, 0, 0, 0) / 1000)).toBe("2026-11-22T00:00:00Z");
+      expect(utcCell(Date.UTC(2026, 10, 21, 23, 59, 59) / 1000)).toBe("2026-11-21T23:59:59Z");
+      // a year's end, so month, day and year each carry over
+      expect(utcCell(Date.UTC(2026, 11, 31, 23, 59, 59) / 1000)).toBe("2026-12-31T23:59:59Z");
+    });
+
+    it("cuts a fraction of a second and never rounds it up to a later moment than the event holds", () => {
+      // the connected runtime holds a time as milliseconds divided by a thousand, so a fraction is normal
+      expect(utcCell(Date.UTC(2026, 10, 22, 2, 14, 30, 999) / 1000)).toBe("2026-11-22T02:14:30Z");
+    });
+
+    it("is an empty cell for a time that is not a time, so one odd event does not fail the whole file", () => {
+      expect(utcCell(Number.NaN)).toBe("");
+      // the rest of the file still holds the good event beside it
+      const csv = exportCsv([ev({ id: "bad", at: Number.NaN }), ev({ id: "ok", at: Date.UTC(2026, 10, 22, 2, 14, 30) / 1000 })], start({ range: "custom" }), NOW, words);
+      expect(csv).toContain(",2026-11-22T02:14:30Z,");
+    });
+
+    it("has as many cells in every row as the header has, so a column added to one is added to the other", () => {
+      // no field below holds a comma, a quote or a line break, so a row splits on its commas
+      const plain = events.filter((e) => e.id !== "c");
+      const [header, ...rows] = exportCsv(plain, start({ range: "30" }), NOW, words).split("\r\n");
+      expect(rows).toHaveLength(3);
+      for (const row of rows) expect(row.split(",")).toHaveLength(header.split(",").length);
+    });
   });
 
   it("leaves a customer's message text out unless it is chosen, and keeps the shop's own post text", () => {

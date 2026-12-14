@@ -116,6 +116,9 @@ test("with no project yet the page is the empty room: nothing is being built, th
   const empty = page.getByTestId("owner-empty");
   await expect(empty.getByTestId("next-step").getByRole("heading", { name: "Nothing is being built" })).toBeVisible();
   await expect(empty.getByTestId("next-step")).toContainText("Ask Kit for an order form, a page for what you offer or a price list.");
+  // the room's drawing, the tile over its centred heading, is for this room alone (item 358)
+  await expect(empty.getByTestId("next-step").locator(".empty.next-head .ico")).toHaveCount(1);
+  await expect(empty.getByTestId("next-head-compact")).toHaveCount(0);
   await expect(empty.getByTestId("next-step").getByTestId("composer")).toBeVisible();
   await expect(empty.getByRole("list", { name: "Starters" }).getByRole("button")).toHaveText(["An order form", "A page for what you offer", "A price list"]);
   // no project, so no dial and no cards; none of what the developer's empty page draws; and no branch under the box
@@ -186,6 +189,14 @@ test("a project's page is its lanes as cards, the box, then Kit's dial: the titl
   // the cards first, the box under them with no starters (they are the empty room's), then Kit's dial, with the sentence about going live
   const top = async (id: string) => (await page.getByTestId(id).boundingBox())!.y;
   await expect(page.getByTestId("next-step").getByRole("heading", { name: "What should Kit build?" })).toBeVisible();
+  // the empty room's drawing is the empty room's alone (item 358): under the cards the head is a compact heading and a line, with no tile,
+  // left-aligned as the cards are and well under the room's 44px tile and centred heading
+  const head = page.getByTestId("next-head-compact");
+  await expect(head).toBeVisible();
+  await expect(page.getByTestId("next-step").locator(".ico")).toHaveCount(0);
+  await expect(page.getByTestId("next-step").locator(".empty")).toHaveCount(0);
+  expect(await head.evaluate((e) => getComputedStyle(e).textAlign)).not.toBe("center");
+  expect((await head.boundingBox())!.height).toBeLessThan(80);
   await expect(page.getByTestId("next-suggestions")).toHaveCount(0);
   expect(await top("owner-work")).toBeLessThan(await top("next-step"));
   expect(await top("next-step")).toBeLessThan(await top("kit-dial"));
