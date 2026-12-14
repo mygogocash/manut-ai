@@ -9,7 +9,8 @@
 //   node docs/ux/m0/1109/tools/check.mjs --self-test  run each check against a fixture it must refuse and one it must accept
 //
 // It needs git and Python 3 (census.py runs through build-tables.mjs) and no network. A check that cannot read what it
-// needs fails; it never passes because nothing was found.
+// needs fails, and the five that count what they read (tables, links, cited paths, links into the repository and test-count
+// claims) also fail when they find none; the others read files that the files check requires to exist.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
