@@ -1322,6 +1322,103 @@ test.describe("A member's own page and Add a member from the command menu (item 
     await expect(page.getByTestId("team-pim")).toBeFocused();
   });
 
+  /** What the browser laid out for the member's page, not what the markup says: its box, whether its content fits in it, and where each of
+   *  its direct children is. A string render cannot tell the page from a 26px pill (item 359). */
+  async function laidOut(page: Page) {
+    return page.getByTestId("member-page").evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const kids = [...el.children].map((c) => c.getBoundingClientRect());
+      return {
+        height: box.height,
+        clippedY: el.scrollHeight > el.clientHeight + 1,
+        clippedX: el.scrollWidth > el.clientWidth + 1,
+        // a child that is drawn outside the page's own box
+        outside: kids.filter((k) => k.bottom > box.bottom + 1 || k.right > box.right + 1).length,
+        // the sections one under another, as a page reads: each starts where the one before it ends, not beside it
+        stacked: kids.every((k, i) => i === 0 || k.top >= kids[i - 1].bottom - 1),
+        children: kids.length,
+      };
+    });
+  }
+  const topOf = async (page: Page, id: string) => (await page.getByTestId(id).boundingBox())!.y;
+
+  test("the member's page is laid out as a page: its box holds its sections one under another, under the member's name (item 359)", async ({ page }) => {
+    await withPim(page);
+    await page.getByTestId("team-pim").click();
+    await expect(page.getByTestId("member-page")).toBeVisible();
+    // the jobs read has answered, so the page has the height it keeps
+    await expect(page.getByTestId("member-jobs-failed")).toBeVisible();
+    await shot(page, "member-page");
+    await expect(page.getByTestId("page-team").getByRole("heading", { level: 1 })).toHaveText(/Pim/);
+    const laid = await laidOut(page);
+    // the model picker's pill, whose class the page used to borrow, is 26px high and draws what it holds in one row
+    expect(laid.height).toBeGreaterThan(200);
+    expect(laid.clippedY, "the page's content fits in the page's box").toBe(false);
+    expect(laid.outside, "no section is drawn outside the page").toBe(0);
+    expect(laid.stacked, "the head, the powers and the jobs follow one another down the page").toBe(true);
+    expect(laid.children).toBeGreaterThanOrEqual(4);
+    // in reading order down the page: the role (in the head), what the member may do, then the last jobs
+    const member = page.getByTestId("member-page");
+    await expect(member.getByRole("heading", { level: 2 })).toHaveText([/What Pim may do/, /Last jobs/]);
+    const role = await topOf(page, "member-role");
+    const powers = await topOf(page, "member-powers");
+    const jobs = await topOf(page, "member-jobs-h");
+    expect(role).toBeLessThan(powers);
+    expect(powers).toBeLessThan(jobs);
+    // the role is written out in full: it wraps where it must and is not cut to one line by the page
+    const roleBox = await page.getByTestId("member-role").evaluate((el) => ({ clipped: el.scrollWidth > el.clientWidth + 1, right: el.getBoundingClientRect().right }));
+    expect(roleBox.clipped).toBe(false);
+    expect(roleBox.right).toBeLessThanOrEqual((await member.boundingBox())!.x + (await member.boundingBox())!.width + 1);
+  });
+
+  test("the member's page says what the tile says of what the member is doing, in one polite region (item 359)", async ({ page }) => {
+    await openTeam(page);
+    // The words of a tile's line, or "" when the tile has none (a member at work with nothing to say of it, or one that is free).
+    const tileWords = async (name: string) => (await page.locator(`[data-testid="team-line-${name}"] .words`).count()) ? ((await page.locator(`[data-testid="team-line-${name}"] .words`).textContent()) ?? "").trim() : "";
+    // Friren paused alone says who paused it, on its tile and on its page
+    await page.getByTestId("team-more-friren").click();
+    await page.getByTestId("team-menu-pause-friren").click();
+    await expect(page.getByTestId("team-line-friren")).toContainText("Paused by you");
+    const friren = await tileWords("friren");
+    const kami = await tileWords("kami");
+    await page.getByTestId("team-friren").click();
+    await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
+    await expect(page.getByTestId("member-line-words")).toContainText("Paused by you");
+    await expect(page.getByTestId("member-line-words")).toHaveText(friren);
+    // the words are in a polite status region that is on the page before anything is said; the clock beside it is not in it
+    const region = page.locator('[data-testid="member-page"] .mem-said');
+    await expect(region).toHaveAttribute("role", "status");
+    await expect(region).toHaveAttribute("aria-live", "polite");
+    await expect(region.locator('[data-testid="member-line-meta"]')).toHaveCount(0);
+    await shot(page, "member-line-paused");
+    // Kami is at work: its page says the same as its tile, which may be only how long it has run
+    await page.getByTestId("member-back").click();
+    await page.getByTestId("team-kami").click();
+    await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "kami");
+    await expect(page.getByTestId("member-status")).toHaveText("Working");
+    expect(((await page.getByTestId("member-line-words").count()) ? ((await page.getByTestId("member-line-words").textContent()) ?? "").trim() : "")).toBe(kami);
+    await shot(page, "member-line-working");
+  });
+
+  test("the member's page fits a phone's width: nothing runs past its edge, and Message stays inside it (item 359)", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await withPim(page);
+    await page.getByTestId("team-pim").click();
+    await expect(page.getByTestId("member-page")).toBeVisible();
+    await expect(page.getByTestId("member-jobs-failed")).toBeVisible();
+    await shot(page, "member-page-phone");
+    const laid = await laidOut(page);
+    expect(laid.height).toBeGreaterThan(200);
+    expect(laid.clippedX, "no section is wider than the page").toBe(false);
+    expect(laid.outside).toBe(0);
+    const member = (await page.getByTestId("member-page").boundingBox())!;
+    const message = (await page.getByTestId("member-message").boundingBox())!;
+    expect(message.x).toBeGreaterThanOrEqual(member.x - 1);
+    expect(message.x + message.width).toBeLessThanOrEqual(member.x + member.width + 1);
+    // the page itself is no wider than the window: the page does not scroll sideways
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  });
+
   test("Command menu, Pause everyone from a member's page goes back to the grid, where the question is (CodeRabbit on #849)", async ({ page }) => {
     await withPim(page);
     await page.getByTestId("team-pim").click();

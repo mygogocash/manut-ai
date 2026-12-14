@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import type { PausedJob } from "../runtime/mission";
-import { goneOut, jobsLine, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseWords, routinesLine, sinceText } from "./pause";
+import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseWords, REMOVE_JOBS_SHOWN, routinesLine, sinceText } from "./pause";
 
 const NOW = new Date(2026, 10, 22, 12, 0).getTime();
 const at = (day: number, h: number, m: number) => new Date(2026, 10, day, h, m).getTime() / 1000;
@@ -66,6 +66,17 @@ describe("what the page says", () => {
       { id: "weekend-replies", title: "Replies about weekend orders", sent: 1, total: 3 },
       { id: "x", title: "Done one", sent: 3, total: 3 },
     ]);
+  });
+
+  it("picks one member's own running jobs, by the member's id and by nothing else (item 359)", () => {
+    const running = [job({ id: "a", bot: "nam" }), job({ id: "b", bot: "pim" }), job({ id: "c", bot: "nam" })];
+    expect(jobsOfMember(running, "nam").map((j) => j.id)).toEqual(["a", "c"]);
+    expect(jobsOfMember(running, "kit")).toEqual([]);
+    // a display name is not an id: "Nam" is not "nam"
+    expect(jobsOfMember(running, "Nam")).toEqual([]);
+    expect(jobsOfMember([], "nam")).toEqual([]);
+    // the removal's question names this many, and counts the rest
+    expect(REMOVE_JOBS_SHOWN).toBe(3);
   });
 
   it("tells each stopped job's state: what went and what waits, or that its work is kept", () => {

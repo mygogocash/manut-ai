@@ -32,7 +32,8 @@ export function ForkLaneAction({ id, menu = false, done, onError }: { id: string
           }).finally(() => setBusy(false));
         }}
       >
-        <Icon name="copy" />
+        {/* a fork, never `copy`: that is the chat's Copy button's drawing, and this makes a lane of its own, not a copy of words (item 358) */}
+        <Icon name="git-fork" />
         {menu && t("lane.fork.action")}
       </button>
       {error && <span role="alert">{error}</span>}

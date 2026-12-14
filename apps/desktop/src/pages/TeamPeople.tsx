@@ -19,7 +19,7 @@ import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type InviteApproval, t
 import { useStore, viewedShopName } from "../state/store";
 import { useDialogFocus } from "../ui/ConfirmDialog";
 import { PersonFace } from "../ui";
-import { contactKind, helperLines, inviteLines, invitePending, inviteReady, nameOrHelper, nameTooLong, placesFull, refusalText, whenText } from "./people";
+import { contactKind, helperLines, inviteLines, invitePending, inviteReady, isSelfInvite, nameOrHelper, nameTooLong, placesFull, refusalText, whenText } from "./people";
 import { formKeys } from "./formKeys";
 import { useFocusBack } from "./focusBack";
 import { LinkBox, Said, usePeople, type PeopleProps } from "./PeoplePane";
@@ -246,10 +246,16 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
     else dispatch({ type: "cancel" });
   };
   useDialogFocus(box, approving ? firstApprove : firstForm, cancel);
-  const ready = inviteReady(ask.name, ask.contact);
+  // The owner's own account, when the runtime knows it (`ShopPeople.owner.identity`), so the field can say "You can't invite yourself"
+  // (item 359). While the list is loading or failed it is unknown, and the field then says nothing: the runtime's own refusal
+  // (`is_owner`, worded by `refusalText`) still stands when the invite is sent.
+  const owner = p.state.kind === "ready" ? (p.state.value.owner.identity ?? null) : null;
+  const self = isSelfInvite(ask.contact, owner);
+  const ready = inviteReady(ask.name, ask.contact, owner);
   const kind = contactKind(ask.contact);
   const long = nameTooLong(ask.name);
-  // The address is checked as the person leaves the field, never while they type (the kit's Field); the name is checked at once.
+  // A malformed address is told as the person leaves the field, never while they type (the kit's Field); the name is checked at
+  // once, and so is the owner's own account, which can only be said once it is typed in full and is then always true.
   const badContact = ask.contact.trim() !== "" && !inviteReady("x", ask.contact);
   const helperName = ask.name.trim() || t("people.form.aHelper");
   const contactLabel = kind === "line" ? t("people.identity.line", { id: ask.contact.trim() }) : ask.contact.trim();
@@ -356,7 +362,7 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
             value={ask.contact}
             onChange={(text) => dispatch({ type: "contact", text })}
             help={t("people.form.contactHelp")}
-            {...(badContact ? { error: t("people.err.identity") } : {})}
+            {...(self ? { error: t("people.err.self"), showError: true } : badContact ? { error: t("people.err.identity") } : {})}
             disabled={ui.busy}
             autoComplete="off"
             testId="team-people-contact"
@@ -373,7 +379,7 @@ export function InviteCard({ ask, p, online }: { ask: { name: string; contact: s
           <Button kind="quiet" disabled={ui.busy} onClick={cancel} testId="team-people-form-cancel">
             {t("people.form.cancel")}
           </Button>
-          <Button kind="primary" type="submit" busy={ui.busy} busyLabel={t("people.form.making")} why={!online ? t("team.why.offline") : ready ? undefined : t("people.err.invite")} testId="team-people-make">
+          <Button kind="primary" type="submit" busy={ui.busy} busyLabel={t("people.form.making")} why={!online ? t("team.why.offline") : ready ? undefined : self ? t("people.err.self") : t("people.err.invite")} testId="team-people-make">
             {t("people.form.make")}
           </Button>
         </div>

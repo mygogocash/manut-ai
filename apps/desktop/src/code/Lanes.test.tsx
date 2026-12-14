@@ -191,18 +191,18 @@ describe("the Lanes band", () => {
     expect(out.indexOf("New lane")).toBeLessThan(out.indexOf('data-testid="lanes"'));
   });
 
-  it("names the + menu's key in New lane's tooltip, and draws it beside the link only while the project has no lane (item 167d)", () => {
+  it("shows no key on New lane, with lanes or none: ⇧⌘N runs the plain + menu, which is another action (item 358)", () => {
+    // Item 167d drew the + menu's key beside this link and in its tooltip. New lane opens that menu on Chat with Kit for the project, while
+    // the key opens it plain (New chat or terminal), so the link has no key and a key names one action. The page hands it no key now, and
+    // one handed by an old caller is not drawn either.
     const key = { caps: ["⌘", "N"], text: "⌘N", aria: "Meta+N" };
-    const link = (rows: LaneRow[]) => drawn(LanesView({ rows, now: 100_000, onOpen: vi.fn(), onNew: vi.fn(), newKey: key })).filter((e) => e.props["data-testid"] === "lane-new")[0]!;
-    expect(link(canvas()).props.title).toBe("Start a lane: choose an agent and a folder. It starts with your first message. (⌘N)");
-    const caps = (rows: LaneRow[]) => renderToString(createElement(LanesView, { rows, now: 100_000, onOpen: vi.fn(), onNew: vi.fn(), newKey: key })).includes('data-testid="keycaps"');
-    // with lanes the key is in the tooltip only; with none, the empty state shows it beside what it opens
-    expect(caps(canvas())).toBe(false);
-    expect(caps([])).toBe(true);
-    expect(renderToString(createElement(LanesView, { rows: [], now: 100_000, onOpen: vi.fn(), onNew: vi.fn(), newKey: key }))).toMatch(/<kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"/);
-    // no key, no cap and the tooltip as it was
-    expect(drawn(LanesView({ rows: [], now: 100_000, onOpen: vi.fn(), onNew: vi.fn(), newKey: null })).filter((e) => e.props["data-testid"] === "keycaps")).toHaveLength(0);
-    expect(link([]).props.title).toContain("(⌘N)");
+    const asked = (rows: LaneRow[]) => ({ rows, now: 100_000, onOpen: vi.fn(), onNew: vi.fn(), newKey: key }) as unknown as Parameters<typeof LanesView>[0];
+    for (const rows of [canvas(), []]) {
+      const link = drawn(LanesView(asked(rows))).filter((e) => e.props["data-testid"] === "lane-new")[0]!;
+      expect(link.props.title).toBe("Start a lane: choose an agent and a folder. It starts with your first message.");
+      expect(link.props["aria-keyshortcuts"]).toBeUndefined();
+      expect(renderToString(createElement(LanesView, asked(rows)))).not.toContain('data-testid="keycaps"');
+    }
   });
 
   it("draws the band with only New lane while the project has no lane, since a person with none needs it most", () => {

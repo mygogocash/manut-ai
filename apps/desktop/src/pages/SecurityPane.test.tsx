@@ -5,10 +5,11 @@
 import { isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
+import type { TeamState } from "../runtime/mission";
 import type { ShopSecurity } from "../runtime/people";
 import { LOADING } from "./load";
-import { SECURITY_START, SecurityView, heldReadFailure, pendingSignOuts, securityOffered, signOutStep, type SecurityProps } from "./SecurityPane";
+import { PauseSwitchView, SECURITY_START, SecurityView, heldReadFailure, pendingSignOuts, securityOffered, signOutStep, type SecurityProps } from "./SecurityPane";
 
 const NOW = new Date(2026, 11, 4, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
@@ -148,5 +149,97 @@ describe("signing a device out", () => {
     expect(step.ui.error).toBe("That device is not signed in any more. The list was refreshed.");
     expect(step.data.helpers[0]?.devices).toHaveLength(2);
     expect(step.reread).toBe(true);
+  });
+});
+
+// Pause everyone on this page (item 359): a row that only asks My team for its own question. The row is a function of its props, so the
+// tests call it as a plain function; the hook that feeds it the store's workspace is in SecurityPane.pause.test.tsx.
+const teamOf = (over: Partial<TeamState> = {}): TeamState => ({ paused: false, since: null, members: ["nam", "pim"], routines: 2, running: [], holds: "team", ...over });
+type PauseRow = Parameters<typeof PauseSwitchView>[0];
+const rowOf = (over: Partial<PauseRow> = {}): PauseRow => ({ team: teamOf(), online: true, nowMs: NOW, onAsk: () => {}, ...over });
+const pauseBy = (id: string, over: Partial<PauseRow> = {}) => drawn(PauseSwitchView(rowOf(over))).filter((e) => e.props["data-testid"] === id);
+const pausedSince = (over: Partial<TeamState> = {}) => teamOf({ paused: true, since: at(12, 4, 9, 30), ...over });
+
+describe("Pause everyone on the Security page (item 359)", () => {
+  it("offers one button that only asks, with the hint's words, while the team is not paused", () => {
+    const asked: string[] = [];
+    const over = { onAsk: () => void asked.push("ask") };
+    expect(words(renderToString(<PauseSwitchView {...rowOf(over)} />))).toBe(
+      "My team Pause everyone One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first. Pause everyone",
+    );
+    const button = pauseBy("security-pause-open", over);
+    expect(button).toHaveLength(1);
+    expect(button[0]!.props.disabled).toBe(false);
+    (button[0]!.props.onClick as () => void)();
+    expect(asked).toEqual(["ask"]);
+  });
+
+  it("says the team is paused in the banner's words and offers nothing while it is paused", () => {
+    const paused = { team: pausedSince() };
+    expect(words(renderToString(<PauseSwitchView {...rowOf(paused)} />))).toBe("My team Pause everyone Everyone is paused since 09:30. Nothing is drafted, sent, posted or paid.");
+    expect(pauseBy("security-pause-open", paused)).toEqual([]);
+  });
+
+  it("words the hint and the banner by what a pause holds on this runtime, as My team and the banner do", () => {
+    expect(words(renderToString(<PauseSwitchView {...rowOf({ team: teamOf({ holds: "routines" }) })} />))).toContain("One button stops every routine of the team.");
+    expect(words(renderToString(<PauseSwitchView {...rowOf({ team: pausedSince({ holds: "routines" }) })} />))).toContain("No routine runs until you resume.");
+    expect(words(renderToString(<PauseSwitchView {...rowOf({ team: pausedSince({ holds: "jobs" }) })} />))).toContain("running jobs stop at the next safe point.");
+  });
+
+  it("still offers the button while the team has not been read: My team reads it and says what it cannot do", () => {
+    const unread = { team: null };
+    expect(words(renderToString(<PauseSwitchView {...rowOf(unread)} />))).toContain("One button stops the whole team at the next safe point.");
+    expect(pauseBy("security-pause-open", unread)[0]!.props.disabled).toBe(false);
+  });
+
+  it("draws no row where the team is Manut alone: nobody to pause, and My team offers no button either", () => {
+    expect(renderToString(<PauseSwitchView {...rowOf({ team: teamOf({ members: [] }) })} />)).toBe("");
+  });
+
+  it("holds the button and says why while offline, and says nothing of it once the team is paused or while online", () => {
+    const off = { online: false };
+    expect(pauseBy("security-pause-open", off)[0]!.props.disabled).toBe(true);
+    expect(pauseBy("security-pause-offline", off)).toHaveLength(1);
+    expect(words(renderToString(<PauseSwitchView {...rowOf(off)} />))).toContain("You're offline");
+    expect(pauseBy("security-pause-offline")).toEqual([]);
+    const pausedOff = { online: false, team: pausedSince() };
+    expect(pauseBy("security-pause-offline", pausedOff)).toEqual([]);
+    expect(pauseBy("security-pause-open", pausedOff)).toEqual([]);
+  });
+
+  it("holds the button while a switch of workspaces is on its way, so no ask is made for one about to be left", () => {
+    expect(pauseBy("security-pause-open", { held: true })[0]!.props.disabled).toBe(true);
+    expect(pauseBy("security-pause-offline", { held: true })).toEqual([]);
+  });
+
+  it("is a section of its own under a band that says whose it is, not one more device of the last helper's, and not a switch", () => {
+    const [section] = pauseBy("security-pause");
+    expect(section!.props["aria-label"]).toBe("My team");
+    const html = renderToString(<PauseSwitchView {...rowOf()} />);
+    expect(html).toContain('<div class="band"><h2 class="bh">My team</h2></div>');
+    // pressing it flips nothing here, so it is a button and does not claim to be a switch
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain("aria-checked");
+  });
+
+  it("speaks all four languages", () => {
+    const drawnIn = new Set<string>();
+    for (const lang of ["en", "ja", "ko", "zh"] as const) {
+      setLang(lang);
+      const html = words(renderToString(<PauseSwitchView {...rowOf()} />));
+      expect(html).toContain(t("pause.button"));
+      expect(html).toContain(t("pause.hint"));
+      drawnIn.add(html);
+    }
+    // four different drawings: no language fell back to another's words
+    expect(drawnIn.size).toBe(4);
+  });
+
+  it("comes last on the page, after each helper's devices, as the flow orders it", () => {
+    const html = renderToString(<SecurityView p={props()} pause={<PauseSwitchView {...rowOf()} />} />);
+    expect(html.lastIndexOf('data-testid="security-helper"')).toBeGreaterThan(-1);
+    expect(html.lastIndexOf('data-testid="security-helper"')).toBeLessThan(html.indexOf('data-testid="security-pause"'));
+    // a page given no row draws none
+    expect(renderToString(<SecurityView p={props()} />)).not.toContain("security-pause");
   });
 });

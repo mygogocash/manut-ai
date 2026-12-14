@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => {
       { name: "nam", display_name: "Nam", description: "Replies", status: "idle", running: false, paused: false, busy: false, jobs: 0, skills: [] },
     ],
     chats: {} as Record<string, unknown>,
-    ui: { addMemberDraft: null, pinned: [] as string[], roster: ["buddy", "nam"] as string[] },
+    ui: { addMemberDraft: null, pauseAsk: null, memberOpen: null, pinned: [] as string[], roster: ["buddy", "nam"] as string[] },
   };
   const listeners = new Set<() => void>();
   const team: TeamState = { paused: false, since: null, members: ["nam"], routines: 0, running: [], holds: "team", templates: ["pim", "ton"] };
@@ -45,6 +45,8 @@ vi.mock("../state/store", async (original) => {
         openPage: vi.fn(),
         reloadBots: vi.fn(async () => undefined),
         clearAddMemberDraft: vi.fn(),
+        clearPauseAsk: vi.fn(),
+        clearMemberOpen: vi.fn(),
         openBot: vi.fn(),
         teamPause: vi.fn(async () => fixture.team),
         teamResume: vi.fn(async () => fixture.team),
@@ -62,6 +64,8 @@ vi.mock("../state/store", async (original) => {
       actions: {
         teamState: vi.fn(async () => fixture.team),
         teamAdd: vi.fn(async () => fixture.team),
+        clearPauseAsk: vi.fn(),
+        clearMemberOpen: vi.fn(),
         onBridgeEvent: vi.fn(() => () => undefined),
       },
     }),

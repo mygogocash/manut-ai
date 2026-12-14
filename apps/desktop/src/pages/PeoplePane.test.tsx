@@ -27,6 +27,7 @@ import {
   identityOf,
   inviteLines,
   inviteReady,
+  isSelfInvite,
   nameTooLong,
   ownerLine,
   PEOPLE_START,
@@ -254,6 +255,62 @@ describe("what is typed", () => {
       expect(inviteReady(name, contact), `${name} / ${contact}`).toBe(false);
     }
     expect([nameTooLong("x".repeat(80)), nameTooLong("x".repeat(81)), nameTooLong("🙂".repeat(80)), nameTooLong("🙂".repeat(81)), nameTooLong("")]).toEqual([false, true, false, true, false]);
+  });
+
+  // Item 359 ("You can't invite yourself; the field says so"): the page compares what is typed with the owner's own account, as the
+  // rules do (`invite` in @manut/people-rules), when the runtime says what that account is.
+  describe("the owner's own account (item 359)", () => {
+    const owner = { kind: "email", address: "Fon@Example.com" } as const;
+    const lineOwner = { kind: "line", id: "fon.line" } as const;
+
+    it("takes the owner's own email in any letters, and with outer spaces, for the owner's", () => {
+      for (const typed of ["fon@example.com", "FON@EXAMPLE.COM", "  Fon@Example.com  "]) expect(isSelfInvite(typed, owner), typed).toBe(true);
+    });
+
+    it("takes the owner's own LINE ID, compared exactly, for the owner's", () => {
+      expect(isSelfInvite("fon.line", lineOwner)).toBe(true);
+      expect(isSelfInvite(" fon.line ", lineOwner)).toBe(true);
+      expect(isSelfInvite("Fon.Line", lineOwner)).toBe(false);
+    });
+
+    it("never takes another account, another kind of account, or a half-typed address for the owner's", () => {
+      expect(isSelfInvite("mint@example.com", owner)).toBe(false);
+      expect(isSelfInvite("fon@example.co", owner)).toBe(false);
+      expect(isSelfInvite("fon@example.com.au", owner)).toBe(false);
+      expect(isSelfInvite("fon", owner)).toBe(false);
+      expect(isSelfInvite("fon.line", owner)).toBe(false);
+      expect(isSelfInvite("fon@example.com", lineOwner)).toBe(false);
+      expect(isSelfInvite("", owner)).toBe(false);
+    });
+
+    it("says nothing when the runtime does not say who the owner is, which is not a guess that they differ", () => {
+      for (const unknown of [undefined, null]) {
+        expect(isSelfInvite("fon@example.com", unknown)).toBe(false);
+        expect(inviteReady("Fon", "fon@example.com", unknown)).toBe(true);
+      }
+      // an owner account it cannot read is no account, so it cannot match one and nothing throws
+      for (const unreadable of [{ kind: "email" }, { kind: "email", address: 7 }, { kind: "line", id: "" }, { kind: "sms", id: "x" }, "fon@example.com", 7]) {
+        expect(isSelfInvite("fon@example.com", unreadable as never), JSON.stringify(unreadable)).toBe(false);
+      }
+    });
+
+    it("holds the form's send for the owner's own account, and for nothing else it did not hold", () => {
+      expect(inviteReady("Me", "fon@example.com", owner)).toBe(false);
+      expect(inviteReady("Mint", "mint@example.com", owner)).toBe(true);
+      expect(inviteReady("Beam", "beam.baanmali", owner)).toBe(true);
+      // a malformed address is still not ready, whoever the owner is
+      expect(inviteReady("Mint", "no-at@", owner)).toBe(false);
+    });
+
+    it("words the runtime's refusal, in every language and with no slot left open", () => {
+      for (const lang of LANGS) {
+        setLang(lang);
+        expect(refusalText("is_owner", "x"), lang).toBe(t("people.err.self"));
+        expect(refusalText("is_owner", "x"), lang).not.toMatch(/\{\w+\}|^x$|people\.err/);
+      }
+      setLang("en");
+      expect(refusalText("is_owner", "x")).toBe("That is your own account. You can't invite yourself. Write your helper's LINE ID or email address.");
+    });
   });
 
   it("makes the end of the chosen day on this computer's calendar, and refuses what is not a day", () => {

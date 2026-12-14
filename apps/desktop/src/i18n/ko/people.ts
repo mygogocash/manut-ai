@@ -98,6 +98,7 @@ export const people: Record<keyof typeof en, string> = {
   "people.err.name": "이름은 1~{max}자예요.",
   "people.err.identity": "LINE ID나 name@example.com 같은 이메일 주소를 적으세요.",
   "people.err.invite": "이름과 LINE ID 또는 이메일 주소를 적으세요.",
+  "people.err.self": "그건 내 계정이에요. 나 자신을 초대할 수는 없어요. 도우미의 LINE ID나 이메일 주소를 적으세요.",
   "people.err.alreadyInvited": "그 계정에는 이미 기다리는 초대가 있어요. 그 링크를 보내거나, 먼저 취소하세요.",
   "people.err.alreadyHelper": "그분은 이미 도우미예요.",
   "people.err.inviteGone": "그 초대는 이미 없어요. 목록을 새로 읽었어요.",

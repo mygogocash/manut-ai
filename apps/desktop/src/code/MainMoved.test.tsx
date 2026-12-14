@@ -50,6 +50,23 @@ describe("the line, the files and the two buttons", () => {
     expect(html(props())).not.toContain("kitm-head");
   });
 
+  // item 358: a lane's card holds at most one primary button (docs/design/redesign/flows/code.md), and the card's own next step, Put up for
+  // review's yes once it is open, is the one that wants it, so the note's Let Kit merge is a secondary button on a card
+  it("makes Let Kit merge a secondary button on a Board card, and a primary one in the open lane and under the dial", () => {
+    const merge = (p: MainMovedProps) => html(p).match(/<button[^>]*data-testid="kit-moved-merge"[^>]*>/)![0];
+    expect(merge(props())).toContain("k-primary");
+    expect(merge(props({ compact: true }))).toContain("k-primary");
+    expect(merge(props({ card: true }))).not.toContain("k-primary");
+    // the words, the files and the other button are the same on a card
+    const card = html(props({ card: true }));
+    expect(card).toContain("Let Kit merge");
+    expect(card).toContain("Show me both");
+    expect(card).toContain("src/checkout.tsx");
+    expect(card).toContain("Kit can merge, and shows the result as a diff before anything is pushed.");
+    // and no button of the note is primary there, so the card's one primary is its own
+    expect(card.match(/k-primary/g)).toBeNull();
+  });
+
   it("counts the files when several need both changes, and names the branch the lane started from", () => {
     const out = html(props({ moved: { branch: "kit/x", base: "master", files: ["a.ts", "b.ts", "c.ts"] } }));
     expect(out).toContain("master changed while Kit worked. 3 files need both changes.");
