@@ -98,18 +98,30 @@ const TAX_BEFORE = wordsIn(String.raw`(?:${[
 /** The words in the scripts that write without spaces between words, read as runs: Thai, Chinese, Japanese and Korean. */
 const RUN_CHARS = String.raw`\p{Script=Thai}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}`;
 const RUN = new RegExp(`^[${RUN_CHARS}]+$`, "u");
-/** One piece of a sentence: a colon or an equals sign, a run of Thai, Chinese, Japanese or Korean, or anything else up to
- *  a space. */
-const TOKEN = new RegExp(`[:=]|[${RUN_CHARS}]+|[^\\s:=${RUN_CHARS}]+`, "gu");
+/** A value in quotes, read whole although it holds spaces, a colon or Thai, Chinese, Japanese or Korean ('Password:
+ *  "ab:cd"', '密码："阳光灿烂"'). It opens at a quote that starts a piece and closes at the first quote not followed by
+ *  a Latin letter or a digit, so an apostrophe inside a word ("the router's shelf") closes nothing. Lookahead only: macOS
+ *  11's WebKit cannot parse a lookbehind (`latin`). */
+const QUOTED_PIECE = String.raw`["'“‘„«「『][^\n]*?["'”’»」』](?![\p{Script=Latin}\p{N}])`;
+/** One piece of a sentence: a value in quotes, a colon or an equals sign, a run of Thai, Chinese, Japanese or Korean, or
+ *  anything else up to a space. */
+const TOKEN = new RegExp(`${QUOTED_PIECE}|[:=]|[${RUN_CHARS}]+|[^\\s:=${RUN_CHARS}]+`, "gu");
 /** Where a sentence ends: a full stop, a mark or a semicolon before a space or the end, a new line, or the Japanese and
  *  Chinese full stop. A full stop inside a word ("Shop.2026") does not end anything. */
 const SENTENCE_END = /[.!?;](?=\s|$)|[\n。]/u;
+/** A line ending in a colon or an equals sign, whose value a label written above it puts on the next line ("Wifi
+ *  password:" then "coffeelover2026"). */
+const MARK_ENDS_LINE = /[:=]\s*$/u;
 
 /** The words that join a password word to its value: "is", "was", "be", "'s", and, at the end of a run, Thai "คือ" and
  *  "เป็น", Japanese "は" and "が", Chinese "是", "为" and "為", and Korean "는", "은" and "가". A colon or an equals sign joins
  *  too, and more strongly (`givesPassword`). */
 const LATIN_LINKS: ReadonlySet<string> = new Set(["is", "was", "be", "'s", "’s"]);
 const RUN_LINK = /(?:คือ|เป็น|は|が|是|为|為|는|은|가)$/u;
+/** The links after which a plain word is not taken for a password: "be" joins a value with a digit, a symbol or quotes
+ *  ("will be Cafe2027"), but the one word after it is far more often what happens to a password ("Passwords must be
+ *  changed.", "the field must not be empty"). */
+const WEAK_LINKS: ReadonlySet<string> = new Set(["be"]);
 
 /** The words that name a password, and what its value may be: `any` for a password, or `digits` for a PIN, a one-time
  *  code or a door code, which are digits only. Longer words come first, so "pin code" is read before "pin". A word that
@@ -242,13 +254,26 @@ function isValue(token: string, value: "any" | "digits", plainWord: boolean): bo
   return plainWord && core.length >= MIN_PASSWORD && LETTERS.test(core);
 }
 
+/** The words after a password word that its value may be in: up to the end of the sentence, and when that is the end of a
+ *  line that ends in a colon or an equals sign, the next line with words on it, up to its own sentence's end. A sentence
+ *  after that is never read. */
+function valueSpan(tail: string): string {
+  const end = tail.search(SENTENCE_END);
+  if (end === -1) return tail;
+  const first = tail.slice(0, end);
+  if (tail[end] !== "\n" || !MARK_ENDS_LINE.test(first)) return first;
+  const rest = tail.slice(end + 1).replace(/^\s+/u, "");
+  const next = rest.search(SENTENCE_END);
+  return `${first} ${next === -1 ? rest : rest.slice(0, next)}`;
+}
+
 /** Whether the words after a password word, up to the end of its sentence, give the password. Its value is looked for
  *  straight after the word, straight after "is" and the like, and anywhere after a colon or an equals sign, which say that
- *  what follows is the value ("wifi password: sunny day 2026"). A sentence about passwords ("never ask a customer for
- *  their password", "change the password every 3 months", "wifi password: ask the staff") gives none. */
+ *  what follows is the value ("wifi password: sunny day 2026"), on the next line too when the colon ends a line
+ *  (`valueSpan`). A sentence about passwords ("never ask a customer for their password", "change the password every 3
+ *  months", "wifi password: ask the staff") gives none. */
 function givesPassword(tail: string, value: "any" | "digits"): boolean {
-  const end = tail.search(SENTENCE_END);
-  const tokens = (end === -1 ? tail : tail.slice(0, end)).match(TOKEN) ?? [];
+  const tokens = valueSpan(tail).match(TOKEN) ?? [];
   // Where the token stands: straight after the word, after a link, after a mark, or none of these (not looked at).
   let after: "next" | "link" | "mark" | null = "next";
   // The token comes straight after a link or a mark.
@@ -264,9 +289,10 @@ function givesPassword(tail: string, value: "any" | "digits"): boolean {
     }
     joined = false;
     if (after === "mark") continue;
-    const links = LATIN_LINKS.has(token.toLowerCase()) || (RUN.test(token) && RUN_LINK.test(token));
+    const lower = token.toLowerCase();
+    const links = LATIN_LINKS.has(lower) || (RUN.test(token) && RUN_LINK.test(token));
     after = links ? "link" : null;
-    joined = links;
+    joined = links && !WEAK_LINKS.has(lower);
   }
   return false;
 }

@@ -267,6 +267,28 @@ describe("what memory never keeps", () => {
     expect(pick(s, "f4", 2).ok).toBe(true);
     expect(confirm(s, "f1", 2).ok).toBe(true);
   });
+  it("does not confirm kept words that look private when the same words, spaced apart, are said again", () => {
+    // Kept before item 364 and still waiting: a customer's card, and a stale one from a document.
+    const at = { createdAt: 1, updatedAt: 1 };
+    const s: MemoryState = {
+      facts: [
+        { id: "f1", text: "Pay to card 4111 1111 1111 1111", status: "waiting", source: cust, ...at },
+        { id: "f2", text: "Card 5555 5555 5555 4444", status: "stale", source: doc, ...at },
+      ],
+      forgotten: [],
+      nextId: 3,
+    };
+    // Four spaces part the groups too far to be read as one number, so the words given pass, and they compare equal to the
+    // kept ones: what would be confirmed is the kept card number.
+    const spaced = "Pay to card 4111    1111 1111 1111";
+    expect(textRefusal(spaced)).toBeNull();
+    for (const r of [remember(s, spaced, 2), remember(s, "card 5555    5555 5555 4444", 2), propose(s, spaced, doc, 2)]) {
+      expect(refusalOf(r)).toBe("looks_like_card_number");
+      expect(r.state).toBe(s);
+    }
+    // A customer saying it again confirms nothing, as before.
+    expect(refusalOf(propose(s, spaced, cust, 2))).toBe("already_known");
+  });
   it("lets the owner correct or forget kept words that look private", () => {
     const s = keptBefore();
     const c = correct(s, "f2", "The owner's ID is on file at the bank", 2);

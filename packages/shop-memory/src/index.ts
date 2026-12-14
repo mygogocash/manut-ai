@@ -172,7 +172,8 @@ export function textRefusal(text: unknown): TextRefusal | null {
 
 /** The refusal for a kept fact's words that look private, or null. Words kept before memory refused them (item 364) stay
  *  as they are, since removing what was kept is the owner's call, but none of them is newly made one the team uses: "It's
- *  true", Still true and a pick refuse it, and Correct or Forget is the way on. A kept text over the length limit is not
+ *  true", Still true, a pick, and the same words said again in `remember` or seen again in `propose` refuse it, and Correct
+ *  or Forget is the way on. A kept text over the length limit is not
  *  scanned (`textRefusal` refuses it for its length first), as it never was. */
 function keptPrivate(text: string): TextRefusal | null {
   const refusal = textRefusal(text);
@@ -243,7 +244,13 @@ export function remember(given: MemoryState, text: string, now: number): Result 
   const forgotten = state.forgotten.filter((x) => x !== fp);
   const existing = findByText(state, compareForm(t));
   if (existing) {
-    if (existing.status === "waiting" || existing.status === "stale") return confirmFact(state, existing, now, forgotten);
+    if (existing.status === "waiting" || existing.status === "stale") {
+      // What this confirms is the kept fact's words, not the ones given, and the two compare equal across case and runs of
+      // spaces, which can part a card number's groups too far to be read as one: so the kept words are checked, as
+      // `confirm` checks them.
+      const kept = keptPrivate(existing.text);
+      return kept ? refuse(given, kept) : confirmFact(state, existing, now, forgotten);
+    }
     return refuse(given, existing.status === "confirmed" ? "already_known" : "wrong_state");
   }
   return add(state, t, "confirmed", OWNER, now, forgotten);
@@ -266,8 +273,12 @@ export function propose(given: MemoryState, text: string, source: FactSource, no
   const fromCustomer = source.kind === "customer";
   const existing = findByText(state, compareForm(t));
   if (existing) {
-    // A waiting fact seen again in the owner's own data is as good as confirmed; a customer repeating it is not.
-    if (existing.status === "waiting" && !fromCustomer && against === undefined) return confirmFact(state, existing, now);
+    // A waiting fact seen again in the owner's own data is as good as confirmed; a customer repeating it is not. The kept
+    // words are what is confirmed, so they are checked, as in `remember`.
+    if (existing.status === "waiting" && !fromCustomer && against === undefined) {
+      const kept = keptPrivate(existing.text);
+      return kept ? refuse(given, kept) : confirmFact(state, existing, now);
+    }
     return refuse(given, "already_known");
   }
   if (against === undefined || fromCustomer) return add(state, t, fromCustomer ? "waiting" : "confirmed", source, now, state.forgotten);

@@ -84,6 +84,17 @@ const passwords: Case[] = [
   { name: "Thai: a device's passcode", text: "รหัสเข้าเครื่อง 1234", kind: "password" },
   { name: "Thai: a lock code, words saying which, then a colon", text: "รหัสล็อคประตูหลังร้าน: 4821", kind: "password" },
   { name: "Thai: the admin password after คือ", text: "รหัสแอดมินคือ Shop2026", kind: "password" },
+  { name: "in quotes, holding a colon", text: 'Password: "ab:cd"', kind: "password" },
+  { name: "a phrase in quotes after 'is'", text: 'The wifi password is "sunny day"', kind: "password" },
+  { name: "Chinese: in quotes after a full-width colon", text: '密码："阳光灿烂"', kind: "password" },
+  { name: "Japanese: in corner brackets after a full-width colon", text: "パスワード：「さくら」", kind: "password" },
+  { name: "Thai: in quotes after a colon", text: 'รหัสผ่าน: "สวัสดีครับ"', kind: "password" },
+  { name: "on the next line after a colon", text: "Password:\nhunter2", kind: "password" },
+  { name: "a plain word on the next line after a colon", text: "Wifi password:\ncoffeelover", kind: "password" },
+  { name: "after words saying which, a colon, and a blank line", text: "Password for the admin page:\r\n\r\nShop2026", kind: "password" },
+  { name: "a PIN on the next line after an equals sign", text: "PIN =\n4821", kind: "password" },
+  { name: "Chinese: on the next line after a full-width colon", text: "密码：\n阳光2026", kind: "password" },
+  { name: "after 'will be', with digits", text: "From Monday the wifi password will be Cafe2027", kind: "password" },
 ];
 
 const kept: Case[] = [
@@ -144,6 +155,16 @@ const kept: Case[] = [
   { name: "Japanese: please change the password", text: "パスワードを変更してください", kind: null },
   { name: "Korean: do not ask customers for passwords", text: "비밀번호를 고객에게 묻지 마세요", kind: null },
   { name: "Chinese: do not ask customers for passwords", text: "不要向客户索要密码", kind: null },
+  { name: "an apostrophe after the word, and another later", text: "The password's on the router's shelf", kind: null },
+  { name: "the word in quotes, naming a field", text: 'The "password" field must not be empty', kind: null },
+  { name: "where to type it, in quotes", text: 'Type your password in "Settings"', kind: null },
+  { name: "Thai: the word in quotes", text: 'อย่าบอก "รหัสผ่าน" กับใคร', kind: null },
+  { name: "a colon ending a line, then a sentence about it", text: "Never share your password:\nask the staff to reset it.", kind: null },
+  { name: "a colon ending a line, then where to find it", text: "Wifi password:\nSee the sign by the till", kind: null },
+  { name: "what happens to passwords, after 'be'", text: "Passwords must be changed.", kind: null },
+  { name: "a field that must not be blank", text: "The password field can't be blank", kind: null },
+  { name: "a season pass and its year", text: "A season pass for 2026 costs 1,500 baht", kind: null },
+  { name: "a sign-in pair with no word naming a password", text: "login admin / Shop2026", kind: null },
 ];
 
 describe("privateKind", () => {
@@ -175,6 +196,12 @@ describe("privateKind's limits", () => {
     expect(privateKind("The password is ab1")).toBeNull();
     expect(privateKind("The password is abc1")).toBe("password");
     expect(privateKind("The password is 'ab1'")).toBe("password");
+  });
+  it("reads the next line only after a colon or an equals sign ending the line, and only its first sentence", () => {
+    expect(privateKind("Password\nhunter2")).toBeNull();
+    expect(privateKind("Password:\nhunter2")).toBe("password");
+    expect(privateKind("Password:\nask the staff.\nhunter2")).toBeNull();
+    expect(privateKind("Password:\nask the staff. hunter2 is a name")).toBeNull();
   });
   it("looks for the password's value within eight words of the word", () => {
     expect(privateKind("The password for the very old admin page is Shop2026")).toBe("password");
