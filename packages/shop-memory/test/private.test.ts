@@ -95,6 +95,14 @@ const passwords: Case[] = [
   { name: "a PIN on the next line after an equals sign", text: "PIN =\n4821", kind: "password" },
   { name: "Chinese: on the next line after a full-width colon", text: "密码：\n阳光2026", kind: "password" },
   { name: "after 'will be', with digits", text: "From Monday the wifi password will be Cafe2027", kind: "password" },
+  { name: "after a possessive, in quotes", text: 'The PIN\'s "4821"', kind: "password" },
+  { name: "the word in quotes, then 'is' and the value in quotes", text: '"PIN" is "4821"', kind: "password" },
+  { name: "the word in quotes and a colon, as code writes it", text: '"PIN": "4821"', kind: "password" },
+  { name: "the word in single quotes and a colon", text: "'pin': '4821'", kind: "password" },
+  { name: "words saying which in quotes, then 'is'", text: 'The "wifi password" is "Cafe 2026"', kind: "password" },
+  { name: "a full stop and a space inside the quotes", text: 'Password: "Hi. There"', kind: "password" },
+  { name: "Chinese: a full stop inside the quotes", text: '密码："阳光。灿烂"', kind: "password" },
+  { name: "Japanese: a full stop inside the corner brackets", text: "パスワードは「さくら。もも」です", kind: "password" },
 ];
 
 const kept: Case[] = [
@@ -165,6 +173,8 @@ const kept: Case[] = [
   { name: "a field that must not be blank", text: "The password field can't be blank", kind: null },
   { name: "a season pass and its year", text: "A season pass for 2026 costs 1,500 baht", kind: null },
   { name: "a sign-in pair with no word naming a password", text: "login admin / Shop2026", kind: null },
+  { name: "the word in quotes, then words in quotes later", text: 'The "password" field shows "Forgot it?"', kind: null },
+  { name: "an apostrophe in a word, then a new sentence with words in quotes", text: "Password: ask Mali's team. 'Shop2026' is the cat's name.", kind: null },
 ];
 
 describe("privateKind", () => {
@@ -196,6 +206,11 @@ describe("privateKind's limits", () => {
     expect(privateKind("The password is ab1")).toBeNull();
     expect(privateKind("The password is abc1")).toBe("password");
     expect(privateKind("The password is 'ab1'")).toBe("password");
+  });
+  it("ends a sentence at a full stop outside quotes, never at one inside them", () => {
+    expect(privateKind('Password: "Hi. There"')).toBe("password");
+    expect(privateKind('Password: ask the staff. "Hi. There" is a greeting')).toBeNull();
+    expect(privateKind("Password:\n\"Hi. There\"")).toBe("password");
   });
   it("reads the next line only after a colon or an equals sign ending the line, and only its first sentence", () => {
     expect(privateKind("Password\nhunter2")).toBeNull();

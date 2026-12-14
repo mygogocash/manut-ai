@@ -103,11 +103,12 @@ const RUN = new RegExp(`^[${RUN_CHARS}]+$`, "u");
  *  a Latin letter or a digit, so an apostrophe inside a word ("the router's shelf") closes nothing. Lookahead only: macOS
  *  11's WebKit cannot parse a lookbehind (`latin`). */
 const QUOTED_PIECE = String.raw`["'“‘„«「『][^\n]*?["'”’»」』](?![\p{Script=Latin}\p{N}])`;
-/** One piece of a sentence: a value in quotes, a colon or an equals sign, a run of Thai, Chinese, Japanese or Korean, or
- *  anything else up to a space. */
-const TOKEN = new RegExp(`${QUOTED_PIECE}|[:=]|[${RUN_CHARS}]+|[^\\s:=${RUN_CHARS}]+`, "gu");
+/** One piece of a sentence: a value in quotes (the one group), a colon or an equals sign, a run of Thai, Chinese, Japanese
+ *  or Korean, or anything else up to a space. */
+const TOKEN = new RegExp(`(${QUOTED_PIECE})|[:=]|[${RUN_CHARS}]+|[^\\s:=${RUN_CHARS}]+`, "gu");
 /** Where a sentence ends: a full stop, a mark or a semicolon before a space or the end, a new line, or the Japanese and
- *  Chinese full stop. A full stop inside a word ("Shop.2026") does not end anything. */
+ *  Chinese full stop. A full stop inside a word ("Shop.2026") does not end anything, and neither does one inside a value in
+ *  quotes (`sentenceEnd`). */
 const SENTENCE_END = /[.!?;](?=\s|$)|[\n。]/u;
 /** A line ending in a colon or an equals sign, whose value a label written above it puts on the next line ("Wifi
  *  password:" then "coffeelover2026"). */
@@ -117,6 +118,13 @@ const MARK_ENDS_LINE = /[:=]\s*$/u;
  *  "เป็น", Japanese "は" and "が", Chinese "是", "为" and "為", and Korean "는", "은" and "가". A colon or an equals sign joins
  *  too, and more strongly (`givesPassword`). */
 const LATIN_LINKS: ReadonlySet<string> = new Set(["is", "was", "be", "'s", "’s"]);
+/** A possessive straight after a password word ("The PIN's "4821""): a link, read before anything could take its
+ *  apostrophe for a quote that opens a value. */
+const POSSESSIVE = /^['’]s(?![\p{Script=Latin}\p{N}])/u;
+/** The quotes that only ever close: straight after a password word, one closes the label the word stands in. */
+const CLOSE_ONLY = /^[”’»」』]/u;
+/** What stands on either side of an apostrophe inside a word ("shop's"), which opens and closes nothing. */
+const WORD_CHAR = /[\p{L}\p{N}]/u;
 const RUN_LINK = /(?:คือ|เป็น|は|が|是|为|為|는|은|가)$/u;
 /** The links after which a plain word is not taken for a password: "be" joins a value with a digit, a symbol or quotes
  *  ("will be Cafe2027"), but the one word after it is far more often what happens to a password ("Passwords must be
@@ -254,26 +262,67 @@ function isValue(token: string, value: "any" | "digits", plainWord: boolean): bo
   return plainWord && core.length >= MIN_PASSWORD && LETTERS.test(core);
 }
 
+/** Where the sentence that `text` starts ends, or -1: the first `SENTENCE_END` that is not inside a value in quotes, which
+ *  may hold one ('Password: "Hi. There"', '密码："阳光。灿烂"'). Values in quotes are the ones `TOKEN` finds, where a piece
+ *  starts, so an apostrophe inside a word ("ask Mali's team. ...") hides no sentence's end. Pieces are read only until one
+ *  stands past the end found. */
+function sentenceEnd(text: string): number {
+  let end = text.search(SENTENCE_END);
+  if (end === -1) return -1;
+  for (const piece of text.matchAll(TOKEN)) {
+    if (piece.index > end) return end;
+    const to = piece.index + piece[0].length;
+    if (piece[1] === undefined || end >= to) continue;
+    // The end found is inside this value in quotes: the sentence ends at the next one after it.
+    const next = text.slice(to).search(SENTENCE_END);
+    if (next === -1) return -1;
+    end = to + next;
+  }
+  return end;
+}
+
 /** The words after a password word that its value may be in: up to the end of the sentence, and when that is the end of a
  *  line that ends in a colon or an equals sign, the next line with words on it, up to its own sentence's end. A sentence
  *  after that is never read. */
 function valueSpan(tail: string): string {
-  const end = tail.search(SENTENCE_END);
+  const end = sentenceEnd(tail);
   if (end === -1) return tail;
   const first = tail.slice(0, end);
   if (tail[end] !== "\n" || !MARK_ENDS_LINE.test(first)) return first;
   const rest = tail.slice(end + 1).replace(/^\s+/u, "");
-  const next = rest.search(SENTENCE_END);
+  const next = sentenceEnd(rest);
   return `${first} ${next === -1 ? rest : rest.slice(0, next)}`;
 }
 
-/** Whether the words after a password word, up to the end of its sentence, give the password. Its value is looked for
- *  straight after the word, straight after "is" and the like, and anywhere after a colon or an equals sign, which say that
- *  what follows is the value ("wifi password: sunny day 2026"), on the next line too when the colon ends a line
- *  (`valueSpan`). A sentence about passwords ("never ask a customer for their password", "change the password every 3
- *  months", "wifi password: ask the staff") gives none. */
-function givesPassword(tail: string, value: "any" | "digits"): boolean {
-  const tokens = valueSpan(tail).match(TOKEN) ?? [];
+/** Whether the quote straight after a password word closes a label the word stands in ('"PIN" is "4821"', '"wifi password"
+ *  = ...', "「PIN」は...") rather than opening its value ('密码"阳光灿烂"'): a quote that only closes always does, and a
+ *  straight quote does when the line up to the word has opened one and not closed it, an apostrophe inside a word ("the
+ *  shop's 'PIN'") opening nothing. */
+function closesLabel(upToWord: string, tail: string): boolean {
+  const quote = tail[0];
+  if (quote === undefined) return false;
+  if (CLOSE_ONLY.test(quote)) return true;
+  if (quote !== '"' && quote !== "'") return false;
+  const line = upToWord.slice(upToWord.lastIndexOf("\n") + 1);
+  let open = false;
+  for (let i = 0; i < line.length; i++) {
+    if (line[i] !== quote) continue;
+    if (quote === "'" && WORD_CHAR.test(line[i - 1] ?? "") && WORD_CHAR.test(line[i + 1] ?? "")) continue;
+    open = !open;
+  }
+  return open;
+}
+
+/** Whether the words after a password word (`tail`, with the line up to the word in `upToWord`), up to the end of its
+ *  sentence, give the password. Its value is looked for straight after the word, straight after "is" and the like, and
+ *  anywhere after a colon or an equals sign, which say that what follows is the value ("wifi password: sunny day 2026"), on
+ *  the next line too when the colon ends a line (`valueSpan`). A possessive straight after the word is a link, and a quote
+ *  closing the label the word stands in is no part of the value (`closesLabel`). A sentence about passwords ("never ask a
+ *  customer for their password", "change the password every 3 months", "wifi password: ask the staff") gives none. */
+function givesPassword(upToWord: string, tail: string, value: "any" | "digits"): boolean {
+  const possessive = POSSESSIVE.exec(tail)?.[0];
+  const rest = possessive ? tail.slice(possessive.length) : closesLabel(upToWord, tail) ? tail.slice(1) : tail;
+  const tokens = [...(possessive ? [possessive] : []), ...(valueSpan(rest).match(TOKEN) ?? [])];
   // Where the token stands: straight after the word, after a link, after a mark, or none of these (not looked at).
   let after: "next" | "link" | "mark" | null = "next";
   // The token comes straight after a link or a mark.
@@ -312,7 +361,8 @@ export function privateKind(text: string): PrivateKind | null {
   const joined = joinNumbers(read);
   for (const { words, value } of PASSWORD_WORDS) {
     for (const word of joined.matchAll(words)) {
-      if (givesPassword(joined.slice(word.index + word[0].length), value)) return "password";
+      const end = word.index + word[0].length;
+      if (givesPassword(joined.slice(0, end), joined.slice(end), value)) return "password";
     }
   }
   return null;
