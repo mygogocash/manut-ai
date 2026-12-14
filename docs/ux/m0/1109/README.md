@@ -69,8 +69,8 @@ a change to the root `package.json`, which this item does not make (the pull req
 [Checks run](#checks-run)).
 
 **How a row was made.** (1) Name the component the design uses in the kit's own README and gallery. (2) Count its product users with `tools/census.py`, which
-counts files that import it, as text. (3) Read its source for states, keys and roles. (4) Find the test that names it, by a text search of the tests: "none"
-means no test name was found, not that the behaviour is untested. (5) Record the decision. The surfaces are the seven #1109 inventories (composer, answer
+counts files that import it, as text. (3) Read its source for states, keys and roles. (4) Find the test that names it, by a text search of the tests (`git grep -l -w <Name> <revision> -- '*.test.ts' '*.test.tsx' '*.spec.ts' '*.spec.tsx'`), where a hit
+that is a comment, a mock or another component of the same name is read and said so in the row: "none" means no test name was found, not that the behaviour is untested. (5) Record the decision. The surfaces are the seven #1109 inventories (composer, answer
 formatting, switches, progress, charts, search, editor) and what the rest of the design needs from the same kit (menus, messages, approvals, dialogs, icons),
 with names taken from the design spec (`docs/design/redesign`) and the kit gallery. The private prototype is not in this repository: only its library
 versions were taken, for [references.md](references.md), and its timings and scripted actions are not used as evidence.
@@ -141,7 +141,7 @@ a bare file name (for instance `pages/TeamPeople.tsx`) is a path under the works
 | R06 | Kit control | Chip: a filter, a choice or a value | Chip | `packages/ui-kit/src/Chip.tsx` | 4 desktop files: code/LanePane.tsx, code/Lanes.tsx, code/NextStep.tsx, pages/TeamPeople.tsx [A] | reuse as is | Map a design chip to it. |
 | R07 | Kit control | Segmented choice (Short or Normal, a view switch) | Segmented (Modes with the arrows on) and Modes | `packages/ui-kit/src/Segmented.tsx`<br>`packages/ui-kit/src/Modes.tsx` | Segmented in desktop pages/HomePage.tsx and mobile-ui settings/SettingsSheet.tsx; Modes in desktop settings/window/controls.tsx, and the Modes tag in 20 desktop files through `apps/desktop/src/ui` [A] | reuse as is | Use Segmented for two-way and three-way switches such as Short or Normal. |
 | R08 | Kit control | Status tag: a word and a dot (Working, Waiting for you, Done, Failed, Paused) | Tag (tones work, wait, ok, bad, idle) | `packages/ui-kit/src/Tag.tsx` | 8 product files: desktop 4 (canvas/JobCanvas.tsx, code/LaneTag.tsx, pages/MemberPage.tsx, pages/teamParts.tsx), mobile-ui 4 [A] | reuse as is | Words come from `docs/design/redesign/flows/words.html`; the PRD's proposed Thai terms are listed in README.md and are not applied. |
-| R09 | Kit control | Tabs (Memory or Skills) | Tabs and TabPanel | `packages/ui-kit/src/Tabs.tsx` | No product importer; only `apps/desktop/e2e/kit-gallery.tsx` draws it; 11 product files draw their own role=tablist [A] | reuse as is | Use for new tab rows. Which of the 10 desktop tablists it can replace was not measured [N]; closable or overflowing tabs would be an extension that no row here needs yet. |
+| R09 | Kit control | Tabs (Memory or Skills) | Tabs and TabPanel | `packages/ui-kit/src/Tabs.tsx` | No product importer; only `apps/desktop/e2e/kit-gallery.tsx` draws the kit's Tabs (`apps/web/src/app/OwnerApp.tsx` defines and draws a Tabs of its own); 11 product files draw their own role=tablist [A] | reuse as is | Use for new tab rows. Which of the 10 desktop tablists it can replace was not measured [N]; closable or overflowing tabs would be an extension that no row here needs yet. |
 | R10 | Kit control | Action menu (the dots on a row), account menu, context menu | Menu (menu button, role menu and menuitem) | `packages/ui-kit/src/Menu.tsx`<br>`packages/ui-kit/src/Popover.tsx` | No product importer; only the kit gallery draws it; 16 product files hand-build role=menu (desktop 15, mobile-ui 1) and 25 role=menuitem [A] | extend the shared component | Add only what a row needs: a submenu or step view, checkable and radio items, point-anchored opening, extra separators. Reading the 16 hand-built menus to confirm each feature is the first step (not all were read [N]). Base UI's Menu measured 60.1 KiB gzip against the kit's 2.1 (references.md). |
 | R11 | Kit control | Anchored popover (small panel by its trigger) | Popover (the base of Menu) | `packages/ui-kit/src/Popover.tsx` | Popover tag in 17 desktop files through `apps/desktop/src/ui` [A] | extend the shared component | Add an opt-in focus move-in and return, and a pointer-event close, only after a measured phone check [N]. |
 | R12 | Kit control | Toast (Saved, Sent, Removed with Undo) | ToastShelf and useToasts; the desktop shelf is `apps/desktop/src/ui/toasts.tsx` | `packages/ui-kit/src/Toast.tsx`<br>`apps/desktop/src/ui/toasts.tsx` | 3 product files import ToastShelf: desktop chat/parts/Composer.tsx and ui/toasts.tsx, mobile-ui frame/PhoneFrame.tsx [A] | reuse as is | Use for confirmations such as Saved, Sent and Removed with Undo. |
@@ -245,7 +245,7 @@ a bare file name (for instance `pages/TeamPeople.tsx`) is a path under the works
 | R18 | Tooltip or hint on hover and focus | Not applicable | Not applicable | title is not read reliably | No hover on touch |
 | R19 | Select, listbox and combobox (model picker, pickers) | Palette: arrows, Enter, Escape; typing guarded by composing() | Palette guards Enter during composition | combobox, listbox, aria-activedescendant | Not read [N] |
 | R20 | Composer on the desktop: write, send, stop, attach, voice, mentions | Enter sends unless composing (composing() reads isComposing and keyCode 229); Cmd+S stashes; Tab accepts a ghost suggestion; $ and / open pickers | chat-box.spec.ts types 18,000 Thai characters and reads the count and keeps typed Thai through file conversion; the guard names Chinese, Japanese and Korean, not Thai; no Thai composition test found [N] | aria-label; the count is linked by aria-describedby; too long is role alert; away and stashed are role status | Desktop only (the phone has R21) |
-| R21 | Composer on the phone: write, send, mic | Return inserts a newline; Cmd or Ctrl+Enter sends; a visually hidden label names the field | maxLength counts UTF-16 units, so 32000 is not a count of what a person sees; no Thai composer test found, Thai appears in mobile-ui tests for offline, attach, settings and speech [A] | A visually hidden label names the field | 48pt pill; shellCss.test.ts reads the 44px, safe-area and keyboard rules [A] |
+| R21 | Composer on the phone: write, send, mic | Return inserts a newline; Cmd or Ctrl+Enter sends; a visually hidden label names the field | maxLength counts UTF-16 units, so 32000 is not a count of what a person sees; no Thai composer test found; Thai letters appear in six mobile-ui test files (AttachSheet, attachRules, drawerChatRemove, frameModel, settingsModel, webSpeech), none for the composer [A] | A visually hidden label names the field | 48pt pill; shellCss.test.ts reads the 44px, safe-area and keyboard rules [A] |
 | R22 | Messages: your message, the answer, answer actions, a failed row | An article per message labelled by who; C and R keys act on the focused answer and not while composing; the scroller jumps with End or Cmd+Down; a version flip keeps focus | Message text is the model's; no Thai in answerRow.test.tsx [A] | role article labelled by who; polite status (answer-said); role alert on a failed row | Desktop only |
 | R23 | Messages on the phone and web | Not read [N] | shellCss.test.ts rule 8 requires a line height of at least 1.45 because of Thai vowels and tone marks [A] | Not read [N] | 44px rules in shellCss.test.ts [A] |
 | R24 | Streaming answer and the working state | Not applicable | Not applicable | Finished answer said once by a polite status | Not applicable |
@@ -287,7 +287,7 @@ a bare file name (for instance `pages/TeamPeople.tsx`) is a path under the works
 | R14 | Empty state (Nothing made yet) | `packages/ui-kit/test/States.test.tsx` | plan row 321 (done) | census; gallery |
 | R15 | Loading (skeleton, spinner, still loading line) | `packages/ui-kit/test/States.test.tsx` (Skeleton)<br>`packages/ui-kit/test/motion.test.ts`<br>no test names Spinner [A]<br>the gallery times the three delays | plan row 321 (done) | census; names; gallery |
 | R16 | Inline link (Open chat) | `packages/ui-kit/test/Tabs.test.tsx` (TextLink block) | plan row 321 (done) | census; source |
-| R17 | Confirm dialog and modal sheet (ask, share, remove, delete) | `packages/mobile-ui/test/AskSheet.test.tsx`<br>no test names ConfirmDialog or useDialogFocus [A] | plan rows 362 and 363 (Needs you and approval card states); #1115 | census; names; bundles |
+| R17 | Confirm dialog and modal sheet (ask, share, remove, delete) | `packages/mobile-ui/test/AskSheet.test.tsx`<br>no test names ConfirmDialog, and the only test mention of useDialogFocus is a comment in `apps/desktop/src/pages/addMemberRules.test.ts` [A] | plan rows 362 and 363 (Needs you and approval card states); #1115 | census; names; bundles |
 | R18 | Tooltip or hint on hover and focus | None | none found | census; source |
 | R19 | Select, listbox and combobox (model picker, pickers) | `apps/desktop/src/palette/Palette.test.tsx`<br>`apps/desktop/src/palette/keepFocus.test.tsx` | none found | census; source |
 | R20 | Composer on the desktop: write, send, stop, attach, voice, mentions | `apps/desktop/src/chat/box/box.test.tsx`<br>`apps/desktop/src/chat/box/keys.test.ts`<br>`apps/desktop/src/chat/parts/length.test.ts`<br>`apps/desktop/src/chat/parts/lengthBox.test.tsx`<br>`apps/desktop/src/chat/parts/suggestBox.test.tsx`<br>`apps/desktop/src/lib/ime.test.ts`<br>`apps/desktop/e2e/chat-box.spec.ts`<br>`apps/desktop/e2e/chat-keys.spec.ts`<br>`apps/desktop/e2e/home-box.spec.ts` | plan row 361 (drafts by workspace, started); #1115 | source; names |
@@ -311,7 +311,7 @@ a bare file name (for instance `pages/TeamPeople.tsx`) is a path under the works
 | R38 | Source viewer on the phone and web | `apps/web/test/files.test.tsx`<br>`apps/web/e2e/machine-files.spec.ts` | none found | source; names |
 | R39 | Diff of a change | `apps/desktop/src/code/PaneDiff.test.tsx`<br>`apps/desktop/src/chat/activity/Work.test.tsx`<br>`apps/desktop/e2e/lane-review.spec.ts` | plan row 367 (started); #1084; #1118; #1123 | source; names |
 | R40 | Editor | `apps/desktop/src/code/CodeMirrorFile.mount.test.tsx`<br>`apps/desktop/src/code/CodeMirrorFile.test.ts`<br>`apps/desktop/src/code/FileEditor.test.tsx`<br>`apps/desktop/e2e/file-editor.spec.ts`<br>`apps/web/e2e/machine-files.spec.ts` | plan rows 165 and 278j (done); #1084; #1115 | capture; source; names |
-| R41 | Icons | `apps/desktop/src/ui/icons.test.tsx`<br>no test names the mobile-ui icons [A] | none found | census; names |
+| R41 | Icons | `apps/desktop/src/ui/icons.test.tsx`<br>no test uses any of the mobile-ui file's 26 icon names, and two names match by coincidence (a mock in Details.security.test.tsx and the desktop's own MenuIcon) [A] | none found | census; names |
 
 <!-- matrix:end -->
 
@@ -406,7 +406,7 @@ overlapping work, the matrix's "Existing owner" column names it and this list de
 
 ## #1166's reuse table against the code
 
-The table is "Open-source reuse decisions for #1109" in #1166. Verdicts are mine and are about the code at the inspected revision.
+The table is "Open-source reuse decisions for #1109" in #1166. The verdicts are this item's and are about the code at the inspected revision.
 
 | #1166 row, first choice | What the code shows | Verdict |
 | --- | --- | --- |
@@ -451,8 +451,8 @@ Each is explicit so that none is read as a pass. "Not run" means no run in this 
 R16, R10) are unmeasured, and the phone viewport was only the web harness at 430 by 720. No screen reader (VoiceOver, NVDA, TalkBack) was run: the
 screen-reader column holds roles, names and live regions read from source, with "Not applicable" or "Not read [N]" where that is what was found.
 
-**Thai input.** No Thai composition test was found (a text search of the tests [A]), and none was run, for the desktop composer, the phone composer, `Field`, the palette, chat find or the editor. The
-one Thai run is the editor's inserted text and Backspace in the web harness [A]. The desktop's IME guard names Chinese, Japanese and Korean, not Thai, and the
+**Thai input.** No Thai composition test was found (a text search of the tests [A]), and none was run, for the desktop composer, the phone composer, `Field`,
+the palette, chat find or the editor. The one Thai run is the editor's inserted text and Backspace in the web harness [A]. The desktop's IME guard names Chinese, Japanese and Korean, not Thai, and the
 phone composer has no composition guard (R20, R21). Japanese, Korean and Chinese strings were not exercised.
 
 **Performance.** Start-up cost, the cost per streamed Markdown update and the real build's size effect were not measured; the bundle numbers are esbuild

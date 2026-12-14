@@ -85,7 +85,7 @@ tokens the product's own scan looks for (`(?<=` and `(?<!`, `apps/desktop/src/co
 macOS 11's web view cannot parse lookbehind). The kit's own controls are bundled the same way from this checkout for comparison.
 
 Command: `node docs/ux/m0/1109/tools/measure-bundles.mjs --work <scratch folder outside the repository>` at `7b3b0ee71f3c14c26f3da0b813add099923a7df3`,
-run 2026-12-14. Result: every entry built (PASS).
+first run 2026-12-14 and run again 2026-12-15 with the script as committed, which gave the same numbers. Result: every entry built, 14 of 14 (PASS).
 
 | Entry | What it bundles | Raw KiB | Gzip KiB | Lookbehind tokens |
 | --- | --- | --- | --- | --- |
