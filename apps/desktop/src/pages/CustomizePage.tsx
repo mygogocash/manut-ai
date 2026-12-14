@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import {
   formProblem,
   nameLine,
@@ -199,9 +199,14 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
       </div>
       {kind === "pair" ? (
-        <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
-          {t("memory.doubt.pick")}
-        </button>
+        <>
+          <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
+            {t("memory.doubt.pick")}
+          </button>
+          {/* Words kept before item 364 that look private are never picked, and one side of a disagreement cannot be corrected,
+              so Forget is the way to remove them, here, where both sides may look private. */}
+          {keptLooksPrivate(fact.text) && forgetButton}
+        </>
       ) : kind === "check" ? (
         <>
           <span className="tag">{t("memory.check.tag")}</span>

@@ -54,4 +54,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.refuse.looks_like_password": "这看起来像密码或 PIN。团队知道的内容可能出现在它对任何人的回答里，所以团队不会记住这类内容。请改写，去掉这部分。",
   "memory.refuse.looks_like_card_number": "这看起来像卡号。团队知道的内容可能出现在它对任何人的回答里，所以团队不会记住这类内容。请改写，去掉这部分。",
   "memory.refuse.looks_like_id_number": "这看起来像完整的证件号码。团队知道的内容可能出现在它对任何人的回答里，所以团队不会记住这类内容。请改写，去掉这部分。",
+  "memory.refuse.kept_looks_like_password": "这条内容看起来含有密码或 PIN。团队使用的内容可能出现在它对任何人的回答里，所以团队不能使用它。请先忘掉它，需要的话去掉这部分再告诉团队。",
+  "memory.refuse.kept_looks_like_card_number": "这条内容看起来含有卡号。团队使用的内容可能出现在它对任何人的回答里，所以团队不能使用它。请先忘掉它，需要的话去掉卡号再告诉团队。",
+  "memory.refuse.kept_looks_like_id_number": "这条内容看起来含有完整的证件号码。团队使用的内容可能出现在它对任何人的回答里，所以团队不能使用它。请先忘掉它，需要的话去掉号码再告诉团队。",
 };

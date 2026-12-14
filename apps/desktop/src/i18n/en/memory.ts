@@ -54,4 +54,9 @@ export const memory = {
   "memory.refuse.looks_like_password": "That looks like a password or a PIN. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
   "memory.refuse.looks_like_card_number": "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
   "memory.refuse.looks_like_id_number": "That looks like a full ID number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  // The same, of words kept before item 364 that "It's true", Still true or a pick would let the team use: they are still
+  // kept, so these never say they are not, and they say how to remove them
+  "memory.refuse.kept_looks_like_password": "That fact looks like it holds a password or a PIN. Your team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the password if you need to.",
+  "memory.refuse.kept_looks_like_card_number": "That fact looks like it holds a card number. Your team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the number if you need to.",
+  "memory.refuse.kept_looks_like_id_number": "That fact looks like it holds a full ID number. Your team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the number if you need to.",
 };

@@ -54,4 +54,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.refuse.looks_like_password": "비밀번호나 PIN 같아요. 팀이 아는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이런 것을 기억하지 않아요. 그 부분을 빼고 다시 적어 주세요.",
   "memory.refuse.looks_like_card_number": "카드 번호 같아요. 팀이 아는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이런 것을 기억하지 않아요. 그 부분을 빼고 다시 적어 주세요.",
   "memory.refuse.looks_like_id_number": "신분증 번호 같아요. 팀이 아는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이런 것을 기억하지 않아요. 그 부분을 빼고 다시 적어 주세요.",
+  "memory.refuse.kept_looks_like_password": "그 내용에 비밀번호나 PIN이 들어 있는 것 같아요. 팀이 쓰는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이걸 쓸 수 없어요. 잊은 다음, 필요하면 그 부분을 빼고 다시 알려 주세요.",
+  "memory.refuse.kept_looks_like_card_number": "그 내용에 카드 번호가 들어 있는 것 같아요. 팀이 쓰는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이걸 쓸 수 없어요. 잊은 다음, 필요하면 번호를 빼고 다시 알려 주세요.",
+  "memory.refuse.kept_looks_like_id_number": "그 내용에 신분증 번호가 들어 있는 것 같아요. 팀이 쓰는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이걸 쓸 수 없어요. 잊은 다음, 필요하면 번호를 빼고 다시 알려 주세요.",
 };
