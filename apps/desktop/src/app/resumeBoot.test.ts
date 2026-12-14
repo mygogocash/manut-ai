@@ -269,6 +269,37 @@ it.each([
   expect(parseResume(values.get(RESUME_KEY) ?? null)?.drafts).toEqual(kept ? { kami: "typed in a" } : {});
 });
 
+// A snapshot written before drafts knew their workspace names none, and the first workspace shown takes its words. The person can switch away
+// from that workspace before the snapshot is next written (it waits 400 ms), and those words are then still the first workspace's: they must
+// not be written as the words of the one open now (CodeRabbit on #1096).
+it("with an empty team, does not write the words a snapshot that named no workspace held as those of another workspace than the first one shown", async () => {
+  values.set(RESUME_KEY, JSON.stringify(withDrafts({ kami: "typed in a" })));
+  f.getState.mockReturnValue(BEFORE);
+  // the draft store filed those words under the workspace that took them, and says so among the others, as it does
+  f.others = { "shop-a": { drafts: { kami: "typed in a" } } };
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  scope.setDraftShop("shop-b");
+  void boot.bootResume();
+  await Promise.resolve();
+  const written = parseResume(values.get(RESUME_KEY) ?? null);
+  expect(written?.shop).toBe("shop-b");
+  expect(written?.drafts).toEqual({});
+  expect(written?.others).toEqual({ "shop-a": { drafts: { kami: "typed in a" } } });
+});
+
+it("with an empty team, keeps the words a snapshot that named no workspace held until some workspace is known, as it did", async () => {
+  values.set(RESUME_KEY, JSON.stringify(withDrafts({ kami: "typed" })));
+  f.getState.mockReturnValue(BEFORE);
+  const boot = await import("./resumeBoot");
+  void boot.bootResume();
+  await Promise.resolve();
+  const written = parseResume(values.get(RESUME_KEY) ?? null);
+  expect(written?.drafts).toEqual({ kami: "typed" });
+  expect(written && "shop" in written).toBe(false);
+});
+
 // The open workspace is not the one the last snapshot was written for, and its team is not known: the roster filter leaves all of its words
 // out of the snapshot being written, and the other workspaces' box is not written for the open one, so the only copy on disk was the box the
 // last snapshot kept for it among the others. That box is what is written for it, with its marks and its files' words, and not the last

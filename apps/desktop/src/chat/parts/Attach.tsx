@@ -30,6 +30,9 @@ export interface Chip extends OutFile {
   probe?: () => Promise<boolean>;
   /** A picture over 20 MB: `read` gives it drawn smaller, and its chip says "Sent smaller" (item 324b). The file on the disk is never changed. */
   smaller?: true;
+  /** The file the chip was made for. `read` and `probe` hold it already; a box that is made again when another workspace is shown hands it
+   *  on, so the chip is there when the person comes back (Composer, item 361). */
+  file?: File;
 }
 
 let chipSeq = 0;
@@ -85,6 +88,7 @@ export function chipsFor(files: File[], have: number): Chip[] {
       ...(smaller ? { smaller: true as const, readOriginal: () => readBase64(f) } : {}),
       probe: () => f.slice(0, 1).arrayBuffer().then(() => true, () => false),
       reason,
+      file: f,
     };
   });
 }

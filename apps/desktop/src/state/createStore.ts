@@ -14,7 +14,8 @@ import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "..
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
-import { getDraft, setDraft } from "../app/drafts";
+import { cutDraft } from "../app/draftCut";
+import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { setDraftShop, shopOf } from "../app/draftScope";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
@@ -2358,7 +2359,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           // be open for the thread to take them, and a switch before one opens lets go of what waits for a box (`ui.draft`, reducer.ts
           // `shop.switched`): the draft is where they are found when the person is back in that workspace. A box that is open takes the same
           // words from the event, which only the workspace shown is sent: no box of another has this thread's key.
-          setDraft(key, back, shop);
+          // A draft holds DRAFT_CAP characters. What the thread held and what was typed since can be more than that together: then what was
+          // typed keeps its room, whole, the held words give way at their end, and the draft is marked as put back short, so the box says so
+          // (`putWordsBack`), where `setDraft` would cut the person's own words off the end in silence.
+          if (cutDraft(back) === back) setDraft(key, back, shop);
+          else putWordsBack(key, [texts.join("\n")], typed, shop);
           if (shopOf(shop) === shopOf()) dispatch({ type: "ui.draft", bot: key, text: back });
         }
         if (state.ui.thread === thread) void loadThread(bot, thread);

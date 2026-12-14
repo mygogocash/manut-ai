@@ -2,7 +2,8 @@
 // shows, it lets go of words no box took when another is shown, and a thread whose removal fails after a switch keeps what it held in the
 // draft of its own workspace, as it did in the box before.
 import { afterEach, describe, expect, it } from "vitest";
-import { clearDrafts, getDraft, setDraft } from "../app/drafts";
+import { clearDrafts, draftLeftOut, getDraft, setDraft } from "../app/drafts";
+import { DRAFT_CAP } from "../app/draftCut";
 import { draftShop } from "../app/draftScope";
 import { threadKey } from "../threads/types";
 import { createStore, type BridgeLike } from "./store";
@@ -70,14 +71,14 @@ describe("the store and the workspace a draft belongs to", () => {
 
 describe("a thread that is not removed", () => {
   const key = threadKey("kami", "t1");
-  /** A store in `shop-a` with a thread t1 whose turn is busy, a message held in it, and some words typed in its box since. */
-  async function busyThread() {
+  /** A store in `shop-a` with a thread t1 whose turn is busy, messages held in it (one by default), and some words typed in its box since. */
+  async function busyThread(...held: string[]) {
     const { bridge, refuse } = removing();
     const store = createStore(bridge, { now: () => T0 });
     inShop(store, "shop-a");
     // a message already held makes the thread busy, so the next one is held too (state/queue.ts `mustHold`)
     store.dispatch({ type: "local.user", bot: key, id: "local-0", text: "already held", now: T0, held: true });
-    await store.actions.threadSend("kami", "t1", "held words");
+    for (const text of held.length ? held : ["held words"]) await store.actions.threadSend("kami", "t1", text);
     setDraft(key, "typed since");
     return { store, refuse };
   }
@@ -121,5 +122,62 @@ describe("a thread that is not removed", () => {
     expect(store.getState().ui.draft).toBeNull();
     expect(getDraft(key, "shop-a")).toBe("held words\ntyped since");
     expect(getDraft(key)).toBe("");
+  });
+
+  // A draft holds DRAFT_CAP characters (app/draftCut.ts). When what the thread held and what was typed since are more than that together,
+  // the person's own words keep their room, the held ones give way at their end, and the box that opens later says that some were left out
+  // (`putWordsBack`, which the same limit is decided by wherever words are put back), and not a draft cut in silence (CodeRabbit on #1096).
+  describe("when what it held and what was typed since are more than a draft holds", () => {
+    const TYPED = "typed since";
+    // the words a draft holds after the held ones: a blank line, as `putWordsBack` puts them, and what was typed
+    const TAIL = `\n\n${TYPED}`;
+    const removedAndRefused = async (...held: string[]) => {
+      const { store, refuse } = await busyThread(...held);
+      const removal = store.actions.removeThread("kami", "t1");
+      refuse(new Error("not removed"));
+      await expect(removal).rejects.toThrow("not removed");
+      return store;
+    };
+
+    it("keeps what was typed since whole, cuts the held words at their end, and marks the draft as put back short", async () => {
+      const held = ["a".repeat(8000), "b".repeat(8000), "c".repeat(8000)];
+      const store = await removedAndRefused(...held);
+      const kept = held.join("\n");
+      expect(kept.length + 1 + TYPED.length).toBeGreaterThan(DRAFT_CAP);
+      const draft = getDraft(key, "shop-a");
+      expect(draft).toBe(`${kept.slice(0, DRAFT_CAP - TAIL.length)}${TAIL}`);
+      expect(draft).toHaveLength(DRAFT_CAP);
+      expect(draftLeftOut(key, "shop-a")).toBe(true);
+      // the box that is open shows all of what the thread held and what was typed since, as a paste past the limit is shown, and says so itself
+      expect(store.getState().ui.draft).toMatchObject({ bot: key, text: `${kept}\n${TYPED}` });
+    });
+
+    it("says so also when no box took the words and a switch has let go of them: the draft is where they are found, marked", async () => {
+      const { store, refuse } = await busyThread("x".repeat(DRAFT_CAP));
+      const removal = store.actions.removeThread("kami", "t1");
+      refuse(new Error("not removed"));
+      await expect(removal).rejects.toThrow("not removed");
+      inShop(store, "shop-b");
+      store.dispatch({ type: "shop.switched" });
+      expect(store.getState().ui.draft).toBeNull();
+      expect(draftLeftOut(key, "shop-b")).toBe(false);
+      expect(getDraft(key, "shop-a")).toBe(`${"x".repeat(DRAFT_CAP - TAIL.length)}${TAIL}`);
+      expect(draftLeftOut(key, "shop-a")).toBe(true);
+    });
+
+    // the limit: a draft of exactly DRAFT_CAP is whole, and one character more is not
+    it.each([
+      ["the limit", 0, false],
+      ["one past the limit", 1, true],
+    ] as const)("at %s: what fits is kept as it was, and what does not is marked", async (_at, over, marked) => {
+      // held words and a newline and what was typed come to DRAFT_CAP, plus `over`
+      const held = "h".repeat(DRAFT_CAP - 1 - TYPED.length + over);
+      await removedAndRefused(held);
+      const draft = getDraft(key, "shop-a");
+      expect(draftLeftOut(key, "shop-a")).toBe(marked);
+      if (marked) expect(draft).toBe(`${held.slice(0, DRAFT_CAP - TAIL.length)}${TAIL}`);
+      else expect(draft).toBe(`${held}\n${TYPED}`);
+      expect(draft.length).toBeLessThanOrEqual(DRAFT_CAP);
+    });
   });
 });

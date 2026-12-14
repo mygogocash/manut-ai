@@ -4,9 +4,13 @@ import { isShopId, isUnfiled, onAdopt, onShopMoved, resetDraftShop, restoreDraft
 // Unsent composer text per chat (a bot's name, or a SESSIONS chat's key), kept under the workspace the chat belongs to (item 361): a
 // member's key is the same in every workspace, so the same key in another workspace is another draft. A coding chat (`agent:<id>`) belongs
 // to no workspace and is kept by its key alone (draftScope.ts, which also says which workspace is open and what none known means).
-// Every function here takes the workspace last, and without one means the workspace open now: a box that may write after a switch
-// names the workspace it was opened in. The composer reads its chat's draft when it mounts and writes every change here; the resume
-// snapshot (resume.ts) saves the map, so a draft survives switching chats and workspaces, a reload, a quit and an update restart.
+// The functions that read or write one chat's words (the draft, its revision, the mark that it came back short, the words of files made
+// by Attach as file) take the workspace last, and without one mean the workspace open now: a box that may write after a switch names the
+// workspace it was opened in. The ones that look across drafts do not: `allDrafts`, `allUnsentWords` and `leftOutKeys` are the open
+// workspace's and the coding chats', `otherDrafts` is every other workspace's, `loadDrafts` is told which workspace the snapshot was
+// written for, and `onAdopt`'s move acts on what is filed under none. The composer reads its chat's draft when it mounts and writes
+// every change here; the resume snapshot (resume.ts) saves the map, so a draft survives switching chats and workspaces, a reload, a
+// quit and an update restart.
 const MAX_LEN = DRAFT_CAP;
 /** The most a draft holds, in characters: what a second window's box allows too, so it never types what main would cut. */
 export const MAX_DRAFT = MAX_LEN;
@@ -18,10 +22,22 @@ const drafts = new Map<string, string>();
  *  back, for as long as the draft is the one that was put back. The restart snapshot keeps it with the drafts (resume.ts `leftOut`), so
  *  a draft that comes back short after a restart still says so. */
 const leftOut = new Set<string>();
+/** Which write a draft is the result of, by slot (item 361, CodeRabbit on #1096): a number that is new each time the draft's words are
+ *  written, and gone with the draft. What a draft holds cannot say whether it is the one a box left. A draft typed anew can be the very same
+ *  words, and a replacement can begin with the words that a send took, so a send that ends late (`settleSent`) is bound to the write that
+ *  was the box's, and settles nothing once any other has come after it. Held apart from the drafts, which stay plain text for the snapshot. */
+const revs = new Map<string, number>();
+let revSeq = 0;
 const fns = changes();
 
 export function getDraft(key: string, shop?: string): string {
   return drafts.get(slotOf(key, shop)) ?? "";
+}
+
+/** The write `key`'s draft is the result of (`revs`), or 0 when there is no draft: a draft that is written as it already is keeps its number,
+ *  and one cleared and typed again has a new one. */
+export function draftRev(key: string, shop?: string): number {
+  return revs.get(slotOf(key, shop)) ?? 0;
 }
 
 export function setDraft(key: string, text: string, shop?: string): void {
@@ -32,7 +48,10 @@ export function setDraft(key: string, text: string, shop?: string): void {
   leftOut.delete(slot);
   // moved to the end first: the newest write is the last, and the snapshot leaves out the oldest of another workspace's drafts (`otherDrafts`)
   drafts.delete(slot);
-  if (t) drafts.set(slot, t);
+  if (t) {
+    drafts.set(slot, t);
+    revs.set(slot, ++revSeq);
+  } else revs.delete(slot);
   fns.emitSnapshot();
 }
 
@@ -46,14 +65,31 @@ export function leftOfDraft(sent: string, now: string): string {
   return now.startsWith(sent) ? now.slice(sent.length).replace(/^\s+/, "") : now;
 }
 
+/** What a box that opened again holds once a send that began in an earlier box has taken `sent` (boxWords.ts `handSpent`, item 324). The box
+ *  read the draft while the words were still in it, so what it holds begins with them unless the person changed them, and what was typed
+ *  after them is the next message: it stays, and its next Enter does not send the words that went a second time. The words are taken only
+ *  as whole words at the start, so that they are followed by a space or a line break, or end the box, or end in a gap themselves. A message
+ *  written over them that merely begins with the same letters is the person's, and none of it is cut (`High priority` over `Hi`; item 361,
+ *  CodeRabbit on #1096). What this cannot tell apart is a message that begins with the very words that went and then a gap, written over
+ *  them, from words typed after them: it takes that for the latter, as item 324 decided, since a box cannot know which the person meant. */
+export function leftOfReopened(sent: string, now: string): string {
+  if (!sent.trim()) return now;
+  if (now === sent) return "";
+  if (!now.startsWith(sent)) return now;
+  const after = now.slice(sent.length);
+  return /\s$/.test(sent) || /^\s/.test(after) ? after.replace(/^\s+/, "") : now;
+}
+
 /** A send that ends after its box has gone took `sent` from a draft that is all that holds the words now (item 361): no box of the chat is
- *  open in `shop` to be told (boxWords.ts `handSpent`), and the words must not come back when the person returns. `left` is the draft as the
- *  box left it. A draft that has been written since is not this send's to change, as another box wrote it, and one the sender has already
- *  settled itself (Home's send clears its own) must not be taken from twice, which would take a repeat of the same words typed after
- *  them. The draft is kept to DRAFT_CAP, so `sent` is cut as the draft was: a send of more than a draft holds takes the whole of it. */
-export function settleSent(key: string, sent: string, left: string, shop?: string): void {
-  if (getDraft(key, shop) !== left) return;
-  setDraft(key, leftOfDraft(cutDraft(sent), left), shop);
+ *  open in `shop` to be told (boxWords.ts `handSpent`), and the words must not come back when the person returns. `rev` is the draft's
+ *  revision as the box left it (`draftRev`), and the draft is settled only while it still is that write. A draft written since is not this
+ *  send's to change, whether another box wrote it or the person typed it anew, and the same words written again, or a message that merely
+ *  begins with them, are another draft (the words of a draft cannot say, and the settling a prefix gave cut the front off a replacement).
+ *  A second delivery finds the draft already settled, which is a new write, and does nothing. The draft is kept to DRAFT_CAP, so `sent` is
+ *  cut as the draft was: a send of more than a draft holds takes the whole of it. */
+export function settleSent(key: string, sent: string, rev: number, shop?: string): void {
+  if (draftRev(key, shop) !== rev) return;
+  setDraft(key, leftOfDraft(cutDraft(sent), getDraft(key, shop)), shop);
 }
 
 /** What a chat is left with when the words of the files made by Attach as file are put back (item 324): those words first, then what
@@ -231,13 +267,17 @@ function putBack(
     const slot = slotOf(k, shop);
     if (typedNow.has(slot) || !v) continue;
     drafts.set(slot, cutDraft(v));
+    revs.set(slot, ++revSeq);
     if (short.includes(k)) leftOut.add(slot);
   }
   for (const [k, w] of inOrder(Object.entries(words))) {
     const slot = slotOf(k, shop);
     if (typedNow.has(slot) || !w.trim()) continue;
     const { text, cut } = wordsBack([w], drafts.get(slot) ?? "");
-    if (text) drafts.set(slot, text);
+    if (text) {
+      drafts.set(slot, text);
+      revs.set(slot, ++revSeq);
+    }
     if (cut && text) leftOut.add(slot);
   }
 }
@@ -288,6 +328,12 @@ onAdopt((shop) => {
     const to = slotOf(slot, shop);
     const own = drafts.get(to);
     drafts.set(to, own ? cutDraft(`${own}\n\n${text}`) : text);
+    // a draft that only moved is the write it was, which a box that named none when it began still means (`settleSent`); one that joined
+    // the words the workspace already had is a new one
+    const rev = revs.get(slot);
+    revs.delete(slot);
+    if (own || rev === undefined) revs.set(to, ++revSeq);
+    else revs.set(to, rev);
     if (leftOut.delete(slot)) leftOut.add(to);
   }
   for (const [slot, owners] of [...unsent]) {
@@ -303,6 +349,7 @@ onAdopt((shop) => {
 /** Tests only. */
 export function clearDrafts(): void {
   drafts.clear();
+  revs.clear();
   leftOut.clear();
   unsent.clear();
   resetDraftShop();

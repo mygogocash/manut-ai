@@ -62,7 +62,8 @@ export function handWords(key: string, put: readonly string[], shop?: string): b
 // the send ends). A box for that chat that opened again meanwhile read its draft while the words were still in it, and does not read it
 // again, so it would show the sent words, write them back as the draft at its next edit, and send them again at the next Enter. The
 // send tells that box what it took, and the box takes those words out as the box that began the send would have (Composer `spend`):
-// words typed after them stay.
+// words typed after them stay. It takes them as whole words at the start only (app/drafts.ts `leftOfReopened`), so a message that
+// merely begins with the same letters is not cut.
 type Spent = (taken: string) => void;
 const spent = channel<Spent>();
 

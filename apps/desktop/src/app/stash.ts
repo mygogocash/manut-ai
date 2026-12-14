@@ -187,10 +187,12 @@ export function useStash(): { list: readonly Stashed[]; dropped: Stashed | null 
   );
 }
 
-/** Every folder a kept draft's files are in (the one whose Undo is offered, and the ones of drafts on their way into a box, which may wait
- *  for a box that is not open yet): SESSIONS keeps them when it clears the folders of sessions that are gone. */
+/** Every folder a kept draft's files are in (the one whose Undo is offered, and the ones of drafts taken out of the list that no box has let
+ *  go of yet: waiting for a box that is not open yet, or read by the box that took them): SESSIONS keeps them when it clears the folders of
+ *  sessions that are gone, and builds that list once, at startup, whenever the host is ready (item 361, CodeRabbit on #1096). */
 export function draftFolders(): string[] {
-  return [...list, ...dropped.values(), ...handed.values()].flatMap((e) => (e.folder ? [e.folder] : []));
+  const folders = [...list, ...dropped.values(), ...handed.values(), ...inBoxes].flatMap((e) => (e.folder ? [e.folder] : []));
+  return [...new Set(folders)];
 }
 
 let seq = 0;
@@ -284,18 +286,51 @@ export function dropDraft(id: string): void {
 /** Drafts on their way into a chat's box, by workspace and chat key (draftScope.ts `slotOf`): the box takes its files when it shows
  *  (Composer.tsx). A member's key is the same in every workspace, and files are not another workspace's to take. */
 const handed = new Map<string, Stashed>();
+/** The drafts taken out of the list whose saved copies are still on disk: a box that took one from `handed` holds its files nowhere else until
+ *  it has read them, and the startup sweep of old folders builds its keep list from the list, the draft let go and `handed` alone, so it
+ *  would remove these. A draft stays here until `releaseFiles` lets its copies go, whichever way it went from `handed` meanwhile (taken by a
+ *  box, or handed back, `handBack`). Only drafts with files are kept: the rest have no folder to name. */
+const inBoxes = new Set<Stashed>();
+/** The id of the draft handed to each chat last, by slot, kept after a box took it: a box that was still reading an older draft's files when
+ *  it was left can tell that a newer one has been handed to the chat since (`isNewestHandoff`), as nothing waits in `handed` once a box has
+ *  taken the newer one. At most `MAX_HANDOFFS` chats: past that the record of the chat handed to longest ago goes, and a draft with no record
+ *  counts as the newest, which is as it was before records were kept. */
+const newest = new Map<string, string>();
+/** How many chats `newest` remembers the last hand-off of. */
+export const MAX_HANDOFFS = 100;
 
 /** Take a draft out of the list. Its files stay on disk until the box that receives it has read them. Only a draft of the open workspace:
  *  a row left from before a switch must not carry another workspace's words into this one's box. */
 export function takeDraft(id: string): Stashed | null {
   const e = list.find((x) => x.id === id && x.shop === shopOf()) ?? null;
-  if (e) set(list.filter((x) => x.id !== id));
+  if (e) {
+    set(list.filter((x) => x.id !== id));
+    if (e.folder) inBoxes.add(e);
+  }
   return e;
 }
 
-/** Hand a taken draft's files to chat `key`'s box (the open workspace's); the box reads them with `filesOf` when it shows. */
+/** Hand a taken draft's files to chat `key`'s box (the open workspace's); the box reads them with `filesOf` when it shows. A draft already
+ *  waiting there is older: a box takes one draft at a time, so it is not kept, and its saved copies, which nothing can reach now, go. */
 function handFiles(key: string, e: Stashed): void {
-  if (e.files.length) handed.set(slotOf(key), e);
+  if (!e.files.length) return;
+  const slot = slotOf(key);
+  const older = handed.get(slot);
+  handed.set(slot, e);
+  newest.delete(slot);
+  newest.set(slot, e.id);
+  for (const [oldest] of newest) {
+    if (newest.size <= MAX_HANDOFFS) break;
+    newest.delete(oldest);
+  }
+  if (older && older !== e) releaseFiles(older);
+}
+
+/** Whether no draft has been handed to chat `key`'s box (of `shop`, as the box was opened) since `e` was: the one that was handed last is
+ *  the one a box keeps, and an older one's files, read late by a box that was left meanwhile, are let go and not delivered too (item 361). */
+export function isNewestHandoff(key: string, e: Stashed, shop?: string): boolean {
+  const last = newest.get(slotOf(key, shop));
+  return last === undefined || last === e.id;
 }
 
 /** The draft handed to chat `key` (of `shop`, as the box was opened: the open workspace's when none is named), once. */
@@ -317,7 +352,15 @@ onAdopt((shop) => {
     if (!isUnfiled(slot)) continue;
     handed.delete(slot);
     const to = slotOf(slot, shop);
+    // the draft handed to that chat since is the newer one, and this one's saved copies, which nothing can reach now, go
     if (!handed.has(to)) handed.set(to, e);
+    else releaseFiles(e);
+  }
+  for (const [slot, id] of [...newest]) {
+    if (!isUnfiled(slot)) continue;
+    newest.delete(slot);
+    const to = slotOf(slot, shop);
+    if (!newest.has(to)) newest.set(to, id);
   }
   for (const [slot, files] of [...loose]) {
     if (!isUnfiled(slot)) continue;
@@ -327,11 +370,26 @@ onAdopt((shop) => {
   }
 });
 
+/** How many boxes' loose files wait for their box at once. A person can leave many chats with a file in the box (a workspace switch carries
+ *  them here, Composer.tsx) and never come back to most: past this many, the files of the box that has waited longest are let go, which is
+ *  all they are, as they are held only in memory. Several files of one box are one box, and a snapshot's picture of a window (`handLoose`
+ *  in computer/snapshot.ts) is one too: a box it is handed to takes it at once, and it is never the box let go by its own hand-off. */
+export const MAX_LOOSE_BOXES = 20;
+
 /** Hands `files` to chat `key`'s box in `shop` (the open workspace when none is named: a caller that waited before it hands them names the
- *  workspace it began in). */
+ *  workspace it began in). At most `MAX_LOOSE_BOXES` boxes wait: a box with no files waiting that would be one more takes the place of the
+ *  box that has waited longest. */
 export function handLoose(key: string, files: readonly File[], shop?: string): void {
+  if (!files.length) return;
   const slot = slotOf(key, shop);
-  if (files.length) loose.set(slot, [...(loose.get(slot) ?? []), ...files]);
+  const waiting = loose.get(slot);
+  if (!waiting) {
+    for (const [oldest] of loose) {
+      if (loose.size < MAX_LOOSE_BOXES) break;
+      loose.delete(oldest);
+    }
+  }
+  loose.set(slot, [...(waiting ?? []), ...files]);
 }
 
 /** The files handed to chat `key`'s box as they are, once. */
@@ -366,6 +424,7 @@ export async function readFiles(e: Stashed): Promise<{ files: File[]; missing: s
 
 /** The saved copies of a taken draft's files go: a box holds the files itself now. */
 export function releaseFiles(e: Stashed): void {
+  inBoxes.delete(e);
   removeFolder(e.folder);
 }
 
@@ -378,10 +437,11 @@ export async function filesOf(e: Stashed): Promise<{ files: File[]; missing: str
 
 /** A taken draft that the box which took it has gone from before it held the files (the person left the chat or switched workspace while
  *  they were read): handed again to chat `key`'s box in `shop`, for the next box that opens to take, with its saved copies still on disk. A
- *  draft handed to the chat since is newer and keeps its place, and this one's copies go, as a box takes one draft at a time. */
+ *  draft handed to the chat since is newer and keeps its place, whether it waits or a box has taken it already (`isNewestHandoff`), and
+ *  this one's copies go, as a box takes one draft at a time. */
 export function handBack(key: string, e: Stashed, shop?: string): void {
   const slot = slotOf(key, shop);
-  if (handed.has(slot)) return releaseFiles(e);
+  if (handed.has(slot) || !isNewestHandoff(key, e, shop)) return releaseFiles(e);
   handed.set(slot, e);
 }
 
@@ -405,6 +465,8 @@ export function reloadStash(): void {
   for (const timer of dropTimers.values()) clearTimeout(timer);
   dropTimers.clear();
   handed.clear();
+  inBoxes.clear();
+  newest.clear();
   loose.clear();
   list = parseStash(storage()?.getItem(STASH_KEY) ?? null);
   dropped.clear();

@@ -249,12 +249,27 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   the one left out is the oldest of the shop written to least recently, which is the oldest of all unless the writes
   interleaved. A shop that was not shown when the app closed finds its words when it is shown. While the team of the shop
   shown is not known yet (the bridge is not up, or the shop has none), the snapshot written holds, for that shop, the words
-  the last snapshot held for it, and never another shop's. Signing out does not clear any shop's drafts, as before. A send
-  that ends after the person has switched shop, or a Set aside whose files are still being saved, takes the words it took
-  out of the draft of the shop its box was opened in, never of the one shown by then, unless another box of that chat has
-  written that draft since. A draft taken into a chat from Home's Drafts keeps its files' saved copies until a box holds them:
-  a box that goes first (a switch makes a new one) hands the draft to the box open for that chat in its shop, or keeps it for
-  the next to open, in memory only, so quitting before then loses the files.
+  the last snapshot held for it, and never another shop's. A snapshot written before item 361 names no shop, and the words it
+  held under none are the first shop shown's: they are written as the open shop's only while that shop is the one that took
+  them. Signing out does not clear any shop's drafts, as before. A send that ends after the person has switched shop, or a Set
+  aside whose files are still being saved, takes the words it took out of the draft of the shop its box was opened in, never
+  of the one shown by then. When no box of that chat is open, it takes them only while that draft is still the one the box
+  left: a draft that has been cleared and typed again, written over, put back or filled from Drafts since is the person's own
+  and stays whole, even when it holds the same words again or begins with the sent ones. A box of that chat that is open
+  again by then read the draft with the sent words in it, and takes them out of what it holds by their text, as item 324
+  decided: as whole words at the start, so what was typed after them stays and a message that only begins with the same
+  letters ("High priority" over "Hi") is not cut. Where that box cannot tell, it takes a message that begins with the sent
+  words and a space for what was typed after them, and the very words typed again for the ones that went. A box that is still
+  open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
+  once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
+  yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not
+  kept: a file a send has taken, one made by Attach as file (its words come back as the draft), one marked with an error, and
+  the files of a box the person leaves for another chat, as before; a coding chat's box is the same in every shop and keeps
+  its own. The files of at most 20 boxes wait, and the box that has waited longest lets go of its files first. A draft taken
+  into a chat from Home's Drafts keeps its files' saved copies until a box holds them, and the sweep of old folders at startup
+  leaves them alone until then: a box that goes first (a switch makes a new one) hands the draft to the box open for that chat
+  in its shop, or keeps it for the next to open, in memory only, so quitting before then loses the files. When a newer draft
+  has been handed to the same chat meanwhile, the older one's files go and the newer one's stay.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

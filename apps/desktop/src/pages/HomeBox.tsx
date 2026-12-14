@@ -22,8 +22,7 @@ import { Composer } from "../chat/parts/Composer";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
-import { dropUnsentWords, getDraft, leftOfDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
-import { draftShop } from "../app/draftScope";
+import { dropUnsentWords, getDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
 import type { Away } from "../app/connection";
@@ -146,17 +145,10 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
 
   /** Send what the box holds where the mode says. A thread that could not be made, or a file that could not be attached, sends
    *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. */
-  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", taken?: string, at?: string): Promise<boolean> => {
+  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void): Promise<boolean> => {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
-    // The workspace this send begins in: another may be shown before it ends, and what it leaves in the box is the draft of the workspace it
-    // took its words from, never of the one shown by then (item 361). A send with files is called after its files were checked, which is
-    // later than Send was pressed, so the box names the workspace it was opened in (`at`) and the one shown now is asked only without it.
-    const shop = at ?? draftShop();
-    // what this send takes from the box: the draft as it stands now, to tell it from words typed while the send is on its way
-    // A send with files checks them first, so the draft may have grown by now: the box says what it held when Send was pressed (`taken`).
-    const drafted = taken ?? getDraft(HOME_BOX, shop);
     going.current = true;
     onBegin?.();
     setSendError(null);
@@ -172,9 +164,13 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
         setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
       }
-      // these words went: the box does not hold them when Home is shown again, whether or not the person left for the chat. Words
-      // typed while the send was on its way are the next message's and stay (the box itself does the same, Composer.tsx `spend`).
-      setDraft(HOME_BOX, leftOfDraft(drafted, getDraft(HOME_BOX, shop)), shop);
+      // These words went: the box does not hold them when Home is shown again, whether or not the person left for the chat. Words typed while
+      // the send was on its way are the next message's and stay. The box settles it (Composer.tsx `settle`), and now, since `onSent` may
+      // leave this page, whose leave keeps the draft in Drafts: the box takes what it took from itself if it is open, else from the box that
+      // opened again, else from the draft it left, and only while nothing has written that draft since, for the workspace it was opened in
+      // and not the one shown by now (item 361). A write of the draft made here instead, which the box cannot tell from another's, would
+      // leave a box that opened again showing the words that went.
+      settle?.();
       setPicks({});
       onSent(to, sent, stay);
       return true;
@@ -212,8 +208,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
             ? t("home.sendLane", { folder: folderName(lane.folder), agent: lane.agentWord })
             : t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })
         }
-        onSend={(text, _how, key, shop) => go(text, [], key, undefined, shop)}
-        onSendFiles={lane ? undefined : (text, files, _how, key, taken, shop) => go(text, files, key, taken, shop)}
+        onSend={(text, _how, key, _shop, settle) => go(text, [], key, settle)}
+        onSendFiles={lane ? undefined : (text, files, _how, key, _taken, _shop, settle) => go(text, files, key, settle)}
         onSendingFiles={(on) => {
           checking.current = on;
           // after the Composer's own failure handling, which has put a failed send's words back as the draft

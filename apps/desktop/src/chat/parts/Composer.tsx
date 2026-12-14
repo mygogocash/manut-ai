@@ -13,8 +13,8 @@ import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } 
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { draftLeftOut, getDraft, leftOfDraft, markLeftOut, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
-import { draftShop, isCodingKey, useDraftEpoch } from "../../app/draftScope";
+import { draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
+import { draftEpoch, draftShop, isCodingKey, useDraftEpoch } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -33,7 +33,7 @@ import { runtimeKind } from "../../runtime";
 import { useBoxVoice } from "../box/Voice";
 import { voiceOffered } from "../../voice/engine";
 import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
-import { handBack, readFiles, releaseFiles, stashDraft, takeHanded, takeLoose, type Stashed } from "../../app/stash";
+import { handBack, handLoose, isNewestHandoff, readFiles, releaseFiles, stashDraft, takeHanded, takeLoose, type Stashed } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { asFileRefusal, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
@@ -142,14 +142,16 @@ function ComposerBox({
    *  waiting or adding to a running answer: Home's box, where one opens what it started and the other stays. A send that
    *  could not start says so with `false`, or a promise of it: the box then keeps the text and the chips as they were. A
    *  promise also holds the box (Send off) until it settles; any other result clears the box at once, as always. `shop`: the
-   *  workspace this box was opened in, for a caller that keeps its own copy of the draft and settles it when the send ends, which may
-   *  be after another workspace is shown (item 361). */
-  onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd", shop?: string) => void | boolean | Promise<boolean | void>;
+   *  workspace this box was opened in, for a caller that needs it after another workspace is shown (item 361). `settle`: takes what the
+   *  send took out of the box, which the box does itself once the send has gone, and a caller that must have it done sooner (Home opens the
+   *  chat it started, which leaves the page, so the words must not be the draft by then) calls it at that moment: once, as a second call does
+   *  nothing, and only after the send has gone. */
+  onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd", shop?: string, settle?: () => void) => void | boolean | Promise<boolean | void>;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
    *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. It is called
    *  after each file has been checked, which is later than Send was pressed, so `shop` names the workspace the box was opened in and
-   *  not the one that is shown by then. */
-  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd", taken?: string, shop?: string) => Promise<boolean | void>;
+   *  not the one that is shown by then, and `settle` is as for `onSend`. */
+  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd", taken?: string, shop?: string, settle?: () => void) => Promise<boolean | void>;
   /** A send with files has begun (`true`), before its files are checked and handed over, and has ended (`false`), went or not. Told
    *  even after the box has gone, as a send outlives its box: Home keeps no Drafts row of words a send still holds. */
   onSendingFiles?: (on: boolean) => void;
@@ -374,7 +376,13 @@ function ComposerBox({
   /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
    *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
    *  does not come back with them. */
-  const spend = (taken: string) => edit(leftOfDraft(taken, nowText.current));
+  const spend = (taken: string) => {
+    const left = leftOfDraft(taken, nowText.current);
+    edit(left);
+    // Written now, and not as the box next draws: a send that ends in the task that leaves the page (Home's opens the chat it started) takes
+    // the box away before it draws, and the draft must not be left holding the words that went, which Home's Drafts would then keep.
+    keepDraft(left);
+  };
 
   // the microphone's words land in the text with the caret after them; voice mode sends what was said as typed text would
   const vc = useBoxVoice({
@@ -790,22 +798,26 @@ function ComposerBox({
   useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words), home), [bot.name, home]);
   // Words a send took after the box that began it had gone (boxWords.ts `handSpent`): this box opened again meanwhile and read its draft
   // while they were still in it. They come out of what it holds as they would have from the box that sent them (`spend`), so its next
-  // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Mid-walk
-  // through earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
+  // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Only as whole
+  // words at the start (`leftOfReopened`): a message written over them that begins with the same letters is not cut. Mid-walk through
+  // earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
   const takeSpent = useRef<(taken: string) => void>(() => undefined);
   takeSpent.current = (taken) => {
     const held = recall.current ? recall.current.draft : nowText.current;
-    const left = leftOfDraft(taken, held);
+    const left = leftOfReopened(taken, held);
     if (left !== held) edit(left);
   };
   useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken), home), [bot.name, home]);
   /** A send, or a Set aside, went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if
-   *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), else out of the draft
-   *  this box left, which is then all that holds the words (`settleSent`: a draft written since is left as it is). */
+   *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which read the draft with
+   *  the words in it and takes them out by their text (`takeSpent`; item 324), else out of the draft this box left, which is then all
+   *  that holds the words. That last only while the draft is still the write this box left (`draftRev`): one written since, even to the
+   *  very words or to words that begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). */
   const wentFrom = (taken: string) => {
     if (mounted.current) return spend(taken);
     if (handSpent(bot.name, taken, home)) return;
-    if (leftAs.current !== null) settleSent(bot.name, taken, leftAs.current, home);
+    const rev = leftRev.current;
+    if (rev !== null) settleSent(bot.name, taken, rev, home);
   };
   const add = useCallback(
     (files: File[]) => {
@@ -854,6 +866,9 @@ function ComposerBox({
       // The saved copies are still there, so the draft goes on to the box open for this chat now, which opened after this one took it and
       // found none, or waits for the next box to open, and either reads the files again. Nothing is lost with the box.
       if (!mounted.current) {
+        // A draft handed to this chat since this one is newer, and its box took it: a second box that opened for the chat would be handed this
+        // one too, and both would be sent. The newer keeps its place and this one's copies go (stash.ts `isNewestHandoff`).
+        if (!isNewestHandoff(bot.name, h, home)) return releaseFiles(h);
         if (!handDraft(bot.name, h, home)) handBack(bot.name, h, home);
         return;
       }
@@ -917,9 +932,13 @@ function ComposerBox({
   // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
   const handedOver = useRef(new Set<string>());
   const mounted = useRef(false);
-  /** The draft of this chat as the box left it (the leave below writes last), for a send that ends after the box has gone to take its
-   *  words out of (`wentFrom`). None while the box has not been left. */
-  const leftAs = useRef<string | null>(null);
+  /** The write the draft of this chat is as the box left it (the leave below writes last; app/drafts.ts `draftRev`), for a send that ends
+   *  after the box has gone to take its words out of, while nothing has written the draft since (`wentFrom`). None while the box has not
+   *  been left. */
+  const leftRev = useRef<number | null>(null);
+  /** How many times a workspace had been shown in place of another when this box was made: a box that is left after that was made again
+   *  by a switch (`Composer`), and its unsent files are kept for its chat in this workspace (the leave below). */
+  const [bornEpoch] = useState(draftEpoch);
   useEffect(() => {
     mounted.current = true;
     // The ref holds one Set for the composer's whole life (only what it holds changes), so the cleanup keeps this one.
@@ -947,6 +966,17 @@ function ComposerBox({
       // for a restart until the send is given the files, or puts them back if it fails (`send`). Every other file's words go into the
       // draft below, and the draft is kept for a restart.
       const checking = [...asWords.current].filter(([id]) => handedOver.current.has(id) && !given.current.has(id)).map(([, words]) => words);
+      // A switch of workspace is what made this box again (the box of a chat that belongs to a workspace is keyed by it), and the files in it
+      // unsent are kept for this chat in the workspace it was opened in, which hands them to its box when the person comes back, as a box
+      // that stayed open kept them before. Not the file of a send, which is the send's, nor one that Attach as file made, whose words come
+      // back as the draft below, nor a red chip, which was never going to be sent. Leaving the chat for another is not a switch: a box's files
+      // are not kept then, as ever. A file a Set aside is still saving is the box's until the save ends, so it comes back here and is also in
+      // Drafts once saved, as the words of such a file are.
+      if (draftEpoch() !== bornEpoch && !isCodingKey(bot.name)) {
+        const carried: File[] = [];
+        for (const c of latest.current) if (c.file && !c.reason && !asWords.current.has(c.id) && !handedOver.current.has(c.id)) carried.push(c.file);
+        handLoose(bot.name, carried, home);
+      }
       asWords.current.clear();
       setUnsentWords(bot.name, checking, owner, home);
       // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
@@ -960,10 +990,10 @@ function ComposerBox({
         setDraft(bot.name, typed, home);
         if (walkShort.current) markLeftOut(bot.name, home);
       }
-      // what is kept now, to tell a draft some other box writes later from this one (`wentFrom`)
-      leftAs.current = getDraft(bot.name, home);
+      // which write the draft is now, to tell a draft written later (by another box, or by the person typing it again) from this one (`wentFrom`)
+      leftRev.current = draftRev(bot.name, home);
     },
-    [bot.name, owner, home],
+    [bot.name, owner, home, bornEpoch],
   );
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
@@ -1000,8 +1030,17 @@ function ComposerBox({
     const body = full();
     // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
     const taken = text;
+    // What the send took leaves the box once, at the moment the send has gone, whether the caller says so (`settle`, for one that must have it
+    // done before the page can leave) or the box does when the send returns: a second settling would take a repeat of the same words that the
+    // person typed since.
+    let settled = false;
+    const settle = () => {
+      if (settled) return;
+      settled = true;
+      wentFrom(taken);
+    };
     if (!good.length || !onSendFiles) {
-      let took = onSend(body, how, key, home);
+      let took = onSend(body, how, key, home, settle);
       if (took instanceof Promise) {
         // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
         setSending(true);
@@ -1016,7 +1055,7 @@ function ComposerBox({
         }
       }
       if (took === false) return;
-      wentFrom(taken);
+      settle();
       setFolders([]);
       sentCarried();
       return;
@@ -1073,11 +1112,11 @@ function ComposerBox({
       else setUnsentWords(bot.name, [], owner, home);
       // `taken` is what the box held when Send was pressed, so a caller that clears its own copy of the draft clears only that, not words
       // typed while the files were checked, and `home` is the workspace it was held in, which another may have replaced as the shown one
-      if ((await onSendFiles(body, good, how, key, taken, home)) === false) {
+      if ((await onSendFiles(body, good, how, key, taken, home, settle)) === false) {
         releaseFailed();
         return;
       }
-      wentFrom(taken);
+      settle();
       // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
       setFolders([]);
       sentCarried();

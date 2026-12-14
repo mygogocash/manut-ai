@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft, DRAFT_CAP, MAX_OTHER_DRAFTS } from "./draftCut";
 import { draftShop, setDraftShop } from "./draftScope";
-import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
+import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -38,18 +38,122 @@ describe("leftOfDraft", () => {
   });
 });
 
+// A box that opened again while a send was on its way holds the words that went, as the draft did when it read it, and takes them out by their
+// text once the send ends (item 324). It takes them as whole words only: a message that begins with the same letters is not theirs (item 361,
+// CodeRabbit on #1096).
+describe("leftOfReopened", () => {
+  it("is empty when the box still holds just the words that went, or only a gap after them", () => {
+    expect(leftOfReopened("Hi", "Hi")).toBe("");
+    expect(leftOfReopened("Hi", "Hi ")).toBe("");
+    expect(leftOfReopened("Hi", "Hi\n\n")).toBe("");
+  });
+
+  it("keeps what was typed after the words that went, without the gap between the two", () => {
+    expect(leftOfReopened("Translate a message", "Translate a message Next")).toBe("Next");
+    expect(leftOfReopened("Hi", "Hi\nthere")).toBe("there");
+    expect(leftOfReopened("Hi", "Hi\n\n  there\nand more")).toBe("there\nand more");
+  });
+
+  it("keeps a message that only begins with the same letters, whole: it is not the words that went", () => {
+    expect(leftOfReopened("Hi", "High priority")).toBe("High priority");
+    expect(leftOfReopened("Hi", "Hi!")).toBe("Hi!");
+    expect(leftOfReopened("first", "firstsecond")).toBe("firstsecond");
+  });
+
+  it("takes sent words that end in a gap themselves, whatever follows them", () => {
+    expect(leftOfReopened("Hi ", "Hi there")).toBe("there");
+    expect(leftOfReopened("Hi\n", "Hi\nthere")).toBe("there");
+  });
+
+  it("keeps whatever the person made of the words that went", () => {
+    // edited inside them, cut short, or replaced
+    expect(leftOfReopened("first", "firs t")).toBe("firs t");
+    expect(leftOfReopened("first", "fir")).toBe("fir");
+    expect(leftOfReopened("first", "something else")).toBe("something else");
+    expect(leftOfReopened("first", "")).toBe("");
+  });
+
+  it("takes nothing out for a send that took no words, and trims nothing the person typed", () => {
+    expect(leftOfReopened("", "  next one")).toBe("  next one");
+    expect(leftOfReopened("   ", "next one")).toBe("next one");
+  });
+});
+
+// A draft's revision says whether anything has written it since (item 361, CodeRabbit on #1096): a send that ends after its box has gone settles the
+// draft the box left only while that is so. What the draft holds cannot say it: a draft typed anew can be the very same words, and a replacement
+// can begin with the words that went.
+describe("draftRev", () => {
+  afterEach(clearDrafts);
+
+  it("is nothing for a draft that is not there, and changes each time its words change, but not when they are written as they were", () => {
+    setDraftShop("shop-a");
+    expect(draftRev("buddy", "shop-a")).toBe(0);
+    setDraft("buddy", "first", "shop-a");
+    const first = draftRev("buddy", "shop-a");
+    expect(first).toBeGreaterThan(0);
+    setDraft("buddy", "first", "shop-a");
+    expect(draftRev("buddy", "shop-a")).toBe(first);
+    setDraft("buddy", "first second", "shop-a");
+    expect(draftRev("buddy", "shop-a")).not.toBe(first);
+  });
+
+  it("is new for the same words written again after the draft was cleared", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "Hi", "shop-a");
+    const was = draftRev("buddy", "shop-a");
+    setDraft("buddy", "", "shop-a");
+    expect(draftRev("buddy", "shop-a")).toBe(0);
+    setDraft("buddy", "Hi", "shop-a");
+    expect(draftRev("buddy", "shop-a")).not.toBe(was);
+  });
+
+  it("is each chat's own in each workspace, and a write to one does not change another's", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "words", "shop-a");
+    setDraft("buddy", "words", "shop-b");
+    setDraft("friren", "words", "shop-a");
+    const seen = [draftRev("buddy", "shop-a"), draftRev("buddy", "shop-b"), draftRev("friren", "shop-a")];
+    setDraft("buddy", "more words", "shop-b");
+    expect([draftRev("buddy", "shop-a"), draftRev("friren", "shop-a")]).toEqual([seen[0], seen[2]]);
+    expect(draftRev("buddy", "shop-b")).not.toBe(seen[1]);
+  });
+
+  it("goes with a draft filed under none to the first workspace learnt, and is new where its words joined a draft that workspace had", () => {
+    setDraft("buddy", "typed before");
+    setDraft("friren", "typed before");
+    const moved = draftRev("buddy", "");
+    // the workspace already had words of its own for one of the two chats
+    setDraft("friren", "own words", "shop-a");
+    const joined = draftRev("friren", "shop-a");
+    setDraftShop("shop-a");
+    expect(draftRev("buddy", "shop-a")).toBe(moved);
+    expect(getDraft("friren", "shop-a")).toBe("own words\n\ntyped before");
+    expect(draftRev("friren", "shop-a")).not.toBe(joined);
+    // a box that named none when it began still means the workspace that took the words
+    expect(draftRev("buddy", "")).toBe(moved);
+  });
+
+  it("is new for a draft put back at a boot, and for one put back in front of a file's words", () => {
+    setDraftShop("shop-a");
+    loadDrafts({ buddy: "saved" }, [], { friren: "words of a file" }, { shop: "shop-a" });
+    expect(draftRev("buddy", "shop-a")).toBeGreaterThan(0);
+    expect(draftRev("friren", "shop-a")).toBeGreaterThan(0);
+  });
+});
+
 // A send that ends after its box has gone settles the draft the box left (item 361, `settleSent`): the words that went must not come back from
 // it, and a draft that anything else has written since is not the send's to change.
 describe("settleSent", () => {
   afterEach(clearDrafts);
+  const rev = (key = "buddy", shop = "shop-a") => draftRev(key, shop);
 
   it("takes the words that went out of the draft the box left, and keeps what was typed after them", () => {
     setDraftShop("shop-a");
     setDraft("buddy", "first");
-    settleSent("buddy", "first", "first", "shop-a");
+    settleSent("buddy", "first", rev(), "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("");
     setDraft("buddy", "first second");
-    settleSent("buddy", "first", "first second", "shop-a");
+    settleSent("buddy", "first", rev(), "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("second");
   });
 
@@ -58,32 +162,71 @@ describe("settleSent", () => {
     setDraft("buddy", "same words", "shop-a");
     setDraft("buddy", "same words", "shop-b");
     // a send that began in shop-b ends while shop-a is shown
-    settleSent("buddy", "same words", "same words", "shop-b");
+    settleSent("buddy", "same words", rev("buddy", "shop-b"), "shop-b");
     expect(getDraft("buddy", "shop-b")).toBe("");
     expect(getDraft("buddy", "shop-a")).toBe("same words");
-    settleSent("buddy", "same words", "same words", "shop-a");
+    settleSent("buddy", "same words", rev("buddy", "shop-a"), "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("");
   });
 
   it("leaves a draft that is not the one the box left, as another box wrote it or the sender has settled it already", () => {
     setDraftShop("shop-a");
     // the box left "Hi Hi", the sender took the first "Hi" itself, and a second taking would take the one typed since
+    setDraft("buddy", "Hi Hi");
+    const left = rev();
     setDraft("buddy", "Hi");
-    settleSent("buddy", "Hi", "Hi Hi", "shop-a");
+    settleSent("buddy", "Hi", left, "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("Hi");
     // a draft written meanwhile by a box of the chat that was then left too
+    setDraft("buddy", "first");
+    const before = rev();
     setDraft("buddy", "something new");
-    settleSent("buddy", "first", "first", "shop-a");
+    settleSent("buddy", "first", before, "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("something new");
+  });
+
+  it("leaves a draft that was written since even when it is the very words that went, or begins with them", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "Hi");
+    const left = rev();
+    // cleared and typed again: the same words, and not the draft the send took them from
+    setDraft("buddy", "");
+    setDraft("buddy", "Hi");
+    settleSent("buddy", "Hi", left, "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("Hi");
+    // replaced by a message that merely begins with them
+    setDraft("buddy", "High priority");
+    settleSent("buddy", "Hi", left, "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("High priority");
   });
 
   it("is a second delivery that does nothing: the draft it leaves is not the one it was told of", () => {
     setDraftShop("shop-a");
     setDraft("buddy", "Hi Hi");
-    settleSent("buddy", "Hi", "Hi Hi", "shop-a");
+    const left = rev();
+    settleSent("buddy", "Hi", left, "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("Hi");
-    settleSent("buddy", "Hi", "Hi Hi", "shop-a");
+    settleSent("buddy", "Hi", left, "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("Hi");
+  });
+
+  it("changes nothing for a draft that was empty when the box left it, whatever was typed since", () => {
+    setDraftShop("shop-a");
+    const left = rev();
+    expect(left).toBe(0);
+    settleSent("buddy", "Hi", left, "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("");
+    setDraft("buddy", "typed since");
+    settleSent("buddy", "typed", left, "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("typed since");
+  });
+
+  it("still takes the words of a box that named none when it began, once a workspace has been learnt", () => {
+    setDraft("buddy", "typed before");
+    const left = draftRev("buddy", "");
+    setDraftShop("shop-a");
+    settleSent("buddy", "typed before", left, "");
+    expect(getDraft("buddy", "shop-a")).toBe("");
   });
 
   it("takes all of a send that is longer than a draft holds, and only that: one more than the limit, the limit, and one under", () => {
@@ -92,13 +235,13 @@ describe("settleSent", () => {
       const sent = "x".repeat(DRAFT_CAP + extra);
       // what the box left is the box's text cut to what a draft holds
       setDraft("buddy", sent);
-      settleSent("buddy", sent, getDraft("buddy", "shop-a"), "shop-a");
+      settleSent("buddy", sent, rev(), "shop-a");
       expect(getDraft("buddy", "shop-a")).toBe("");
     }
     // the words typed after a paste past the limit are past it as well, and were never in the draft
     const sent = "y".repeat(DRAFT_CAP);
     setDraft("buddy", `${sent} typed after`);
-    settleSent("buddy", sent, getDraft("buddy", "shop-a"), "shop-a");
+    settleSent("buddy", sent, rev(), "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("");
   });
 });
