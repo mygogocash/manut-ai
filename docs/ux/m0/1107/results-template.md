@@ -15,7 +15,7 @@ copy a value from another run.
 | --- | --- | --- | --- |
 | `run_id` | A unique id: path, method and number or participant | `first-reply-auto-1` | `first-reply-P3`, `parallel-walkthrough-1` |
 | `date_utc` | When the run started, ISO 8601 in UTC | written by the runner | from the facilitator's clock |
-| `revision` | The app code measured: the base's short id when the app code is the base's, else the checkout's | `7b3b0ee71` | from "Before each session" in script.md |
+| `revision` | The app code measured: the base's short id when the app code is the base's, else the checkout's, with `+uncommitted` when the app code has uncommitted changes | `7b3b0ee71` | from "Before each session" in script.md |
 | `client` | What ran the app, with versions | Chromium, Playwright and Vite versions, Practice mode | the browser or app, and its version |
 | `viewport` | The window's size in CSS pixels | `1280x820` | the size used |
 | `locale` | The browser's language and time zone | `th-TH, Asia/Bangkok` | the participant's machine |
@@ -40,7 +40,7 @@ copy a value from another run.
 | `recovery` | `none`, `self`, `with help`, or what the runner retried | the runner's own retries, or `none` | for each error |
 | `unsupported_steps` | The steps the app cannot do at the revision, by id | from the checks | the same ids, from what the participant met |
 | `evidence` | Where the run's detail is | `runs.json` and the run's id | the notes' file; a recording only if consented, and never published |
-| `notes` | Anything else that a reader needs | the wall time, the untimed setup, the failed checks and the stopped requests | the participant's words that matter, with no name |
+| `notes` | Anything else that a reader needs | the wall time, the untimed setup, the failed checks and the stopped requests; whether the app code differs from the base, and whether the runner's own files had uncommitted changes | the participant's words that matter, with no name |
 
 ### The result column
 

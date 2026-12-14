@@ -238,12 +238,19 @@ export function baseWords(sameAsBase) {
   return `not compared with the M0 base ${base}, which this clone does not have`;
 }
 
+/** What a checkout says beside its commit: whether its app code is the base's, and what has uncommitted changes. The commit names
+ *  the runner that made a result only when the runner's own scripts and fixtures were committed in it too. */
+export function checkoutWords({ sameAsBase, dirty, runnerDirty }) {
+  const words = `app code ${baseWords(sameAsBase)}${dirty ? ", with uncommitted changes" : ""}`;
+  return runnerDirty ? `${words}; the runner's own files have uncommitted changes, so the commit does not name the runner that ran` : words;
+}
+
 /** The summary of automated runs: per path, every run on its own line, then each step's result and its median time. A run's
  *  elapsed time is the sum of its actions' times (what the app took to answer each scripted action); its wall time adds the
  *  runner's own reading of the screen between them. */
 export function summaryMarkdown(meta, runs) {
   const out = [`# Automated baseline, ${meta.revisionShort}`, ""];
-  out.push(`Checkout: ${meta.head}. App code ${baseWords(meta.sameAsBase)}${meta.dirty ? ", with uncommitted changes" : ""}. Run ${meta.startedAt} to ${meta.endedAt} (UTC).`, "");
+  out.push(`Checkout: ${meta.head}; ${checkoutWords(meta)}. Run ${meta.startedAt} to ${meta.endedAt} (UTC).`, "");
   out.push(`Client: ${meta.client}. Load average at start ${meta.loadStart}, at end ${meta.loadEnd}. Times are this machine's, under that load, and include the stand-in hosts' own scripted delays.`, "");
   for (const path of [...new Set(runs.map((r) => r.path))]) {
     const mine = runs.filter((r) => r.path === path);

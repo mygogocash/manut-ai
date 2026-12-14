@@ -52,7 +52,8 @@ export function pathToken(token) {
   if (!path.includes("/") && a === undefined) return null;
   // a path has a file's extension, ends in a folder's slash, or starts at a top-level folder; `n/a` and `and/or` do none
   if (a === undefined && !/\.[A-Za-z0-9]+$/.test(path) && !path.endsWith("/") && !ROOTED.test(path)) return null;
-  if (!path.includes("/") && a !== undefined) return { path, from: Number(a), to: Number(b ?? a), bare: true };
+  // a file named without its folder, `seed.ts:83`, has a letter in its extension; `127.0.0.1:5391` and `localhost:5373` do not
+  if (!path.includes("/") && a !== undefined) return /\.[A-Za-z][A-Za-z0-9]*$/.test(path) ? { path, from: Number(a), to: Number(b ?? a), bare: true } : null;
   return { path, from: a === undefined ? null : Number(a), to: a === undefined ? null : Number(b ?? a) };
 }
 
@@ -60,6 +61,8 @@ export function pathToken(token) {
 export function parseLink(target) {
   const blob = new RegExp(`^https://github\\.com/${REPO}/(blob|tree)/([0-9a-f]{7,40})/([^#?]+)(?:#L(\\d+)(?:-L(\\d+))?)?$`).exec(target);
   if (blob) return { kind: "commit", sha: blob[2], path: decodeURIComponent(blob[3]), from: blob[4] ? Number(blob[4]) : null, to: blob[4] ? Number(blob[5] ?? blob[4]) : null };
+  const commit = new RegExp(`^https://github\\.com/${REPO}/commit/([0-9a-f]{7,40})$`).exec(target);
+  if (commit) return { kind: "commit", sha: commit[1], path: null, from: null, to: null };
   const issue = new RegExp(`^https://github\\.com/${REPO}/(issues|pull)/(\\d+)$`).exec(target);
   if (issue) return { kind: "issue", number: Number(issue[2]) };
   if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return { kind: "external" };
@@ -125,6 +128,7 @@ export function checkCitation(cit, { root, mdDir, readBase, online = false, issu
   let text;
   if (spot.kind === "commit") {
     if (spot.sha !== BASE_REVISION) return { ok: false, why: `links to ${spot.sha}, not the M0 base ${BASE_REVISION}` };
+    if (spot.path === null) return { ok: true, note: "the base commit" };
     repoPath = spot.path;
     text = readBase(repoPath);
     if (text === null) return { ok: false, why: `${repoPath} is not at the base` };

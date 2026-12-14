@@ -28,7 +28,7 @@
       "client": "Desktop app, browser build, Practice mode; the lane runs on the browser's stand-in session host (apps/desktop/src/sessions/host.mock.ts), and the preview on its stand-in preview host (apps/desktop/src/code/previewHost.ts)",
       "reachTheStart": "Code in the sidebar, Simple chosen, then a lane started in oven-web with the first message above. A person starts the lane from the Code page's box; the runner starts it through the page's own sessions store, as the repository's browser specs do.",
       "markInSimple": "Not supported: the Simple view draws no pane, so no preview (apps/desktop/src/code/ownerLane.tsx:40). Owned by #1089 (plan row 372).",
-      "switchInLane": "Not supported: the Simple and Developer switch is drawn on the Code page only (apps/desktop/src/pages/CodePage.tsx:125). Owned by #1113.",
+      "switchInLane": "Not supported: the Simple and Developer switch is on the Code page's top bar (apps/desktop/src/pages/CodePage.tsx:125) and a Settings row, not in an open lane (apps/desktop/e2e/lane-owner.spec.ts:56). Owned by #1113.",
       "markInDeveloper": "Supported: the lane's Preview, Design, a pick and a note chip in the lane's box (apps/desktop/e2e/design-mode.ts).",
       "pickerStandIn": "In the app the desktop shell puts the picker script in every frame. The browser build has no shell, so the runner adds the same script (apps/desktop/src/code/designModeScript.js) the way apps/desktop/e2e/design-mode.ts does."
     }

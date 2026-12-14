@@ -11,6 +11,7 @@ import {
   MAX_RUNS,
   PATH_NAMES,
   baseWords,
+  checkoutWords,
   clip,
   countSwitches,
   csvField,
@@ -187,6 +188,15 @@ test("baseWords says identical, different, or not compared", () => {
   assert.match(baseWords(null), /^not compared/);
 });
 
+test("checkoutWords says whether the app code or the runner's own files have uncommitted changes", () => {
+  assert.equal(checkoutWords({ sameAsBase: true, dirty: false, runnerDirty: false }), "app code identical to the M0 base 7b3b0ee71");
+  assert.equal(checkoutWords({ sameAsBase: true, dirty: true, runnerDirty: false }), "app code identical to the M0 base 7b3b0ee71, with uncommitted changes");
+  assert.equal(
+    checkoutWords({ sameAsBase: false, dirty: false, runnerDirty: true }),
+    "app code differs from the M0 base 7b3b0ee71; the runner's own files have uncommitted changes, so the commit does not name the runner that ran",
+  );
+});
+
 test("summaryMarkdown lists every run and every step, from the run that recorded the most", () => {
   const step = (id, kind, result, ms, switchKinds = []) => ({ id, kind, label: `step ${id}`, result, ms, switchKinds });
   const run = (n, steps, result) => ({ runId: `p-auto-${n}`, path: "p", result, stepCount: `${steps.length} steps`, elapsedMs: 100 * n, wallMs: 150 * n, switches: 1, errors: [], unsupported: [], failedChecks: [], steps });
@@ -196,7 +206,8 @@ test("summaryMarkdown lists every run and every step, from the run that recorded
     run(2, [step("X1", "action", "PASS", 10, ["page"]), step("X2", "check", "UNSUPPORTED", 1)], "PARTIAL"),
     run(3, [step("X1", "action", "PASS", 30), step("X2", "check", "UNSUPPORTED", 3)], "PARTIAL"),
   ]);
-  assert.match(md, /identical to the M0 base 7b3b0ee71/);
+  assert.match(md, /^Checkout: f{40}; app code identical to the M0 base 7b3b0ee71\. Run s to e \(UTC\)\.$/m);
+  assert.match(summaryMarkdown({ ...meta, runnerDirty: true }, []), /; the runner's own files have uncommitted changes, so the commit does not name the runner that ran\./);
   for (const id of ["p-auto-1", "p-auto-2", "p-auto-3"]) assert.match(md, new RegExp(`\\| ${id} \\|`));
   assert.match(md, /\| X1 \| action \| step X1 \| not reached \/ PASS \| 20 \| page \|/);
   assert.match(md, /\| X2 \| check \| step X2 \| not reached \/ UNSUPPORTED \| 2 \|  \|/);

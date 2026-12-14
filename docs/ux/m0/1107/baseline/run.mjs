@@ -17,7 +17,7 @@ import { arch, cpus, loadavg, platform, release, tmpdir, totalmem } from "node:o
 import { dirname, join, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
-import { BASE_REVISION, STEP_RESULTS, baseWords, clip, countSwitches, parseArgs, runOutcome, summaryMarkdown, toCsv, unmeasuredRows } from "./lib.mjs";
+import { BASE_REVISION, STEP_RESULTS, baseWords, checkoutWords, clip, countSwitches, parseArgs, runOutcome, summaryMarkdown, toCsv, unmeasuredRows } from "./lib.mjs";
 import { PATH_INFO, definePaths } from "./paths.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -41,6 +41,9 @@ const LOCALE = "th-TH";
 const TIMEZONE = "Asia/Bangkok";
 /** The parts of the checkout whose change changes the app under test. Anything else (these docs) leaves the app as it was. */
 const APP_PATHS = ["apps", "packages", "package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches"];
+/** The runner's own files, beside this folder: its scripts and the fixtures its paths load. A change to them changes what a run
+ *  does, so the checkout names the runner only when these are committed in it. */
+const RUNNER_PARTS = ["baseline", "fixtures"];
 /** The dev server's own dependency cache, so a run never shares one with another checkout's server on this machine. */
 const VITE_CACHE = "node_modules/.vite-baseline-1107";
 
@@ -67,7 +70,8 @@ function git(root, args) {
   }
 }
 
-/** Which app code this run uses: the checkout, whether its app code is the M0 base's, and whether it has uncommitted changes. */
+/** Which app code and runner this run uses: the checkout, whether its app code is the M0 base's, and whether the app code or the
+ *  runner's own files have uncommitted changes. */
 function revisionInfo(root) {
   const head = git(root, ["rev-parse", "HEAD"]);
   const haveBase = spawnSync("git", ["-C", root, "cat-file", "-e", `${BASE_REVISION}^{commit}`]).status === 0;
@@ -81,7 +85,9 @@ function revisionInfo(root) {
   const dirty = git(root, ["status", "--porcelain", "--", ...APP_PATHS]) !== "";
   // a row names the app code it measured: the base itself when the checkout's app code is the base's, else the checkout
   const revision = dirty ? `${head.slice(0, 9)}+uncommitted` : sameAsBase ? BASE_REVISION.slice(0, 9) : head.slice(0, 9);
-  return { head, sameAsBase, dirty, revision };
+  // asked from the runner's own folder, so the pathspecs match what git sees even when the checkout is reached through a symlink
+  const runnerDirty = git(join(here, ".."), ["status", "--porcelain", "--", ...RUNNER_PARTS]) !== "";
+  return { head, sameAsBase, dirty, runnerDirty, revision };
 }
 
 /** A folder the runner may write into: made when missing, and refused when it is a symlink, not a folder, or another user's. */
@@ -401,6 +407,8 @@ function csvRowOf(run, meta) {
     `Requests stopped on their way off this computer: ${run.network.blocked}.`,
     run.setupErrorCount ? `App errors during setup: ${run.setupErrorCount}.` : "",
     meta.sameAsBase === true ? "" : `App code ${baseWords(meta.sameAsBase)}.`,
+    // the revision column names the app code; this says when the checkout's commit does not hold the runner that made the row
+    meta.runnerDirty ? "The runner's own files had uncommitted changes." : "",
   ].filter(Boolean).join(" ");
   const retried = run.steps.filter((s) => /second Enter/i.test(s.observed ?? "")).map((s) => s.id);
   return {
@@ -467,7 +475,7 @@ async function main() {
   const startedAt = new Date().toISOString();
   const loadStart = loadavg().map((x) => x.toFixed(2)).join(" ");
   console.log(`Output: ${out}`);
-  console.log(`Checkout ${rev.head.slice(0, 9)}; app code ${baseWords(rev.sameAsBase)}${rev.dirty ? ", with uncommitted changes" : ""}. Load ${loadStart}.`);
+  console.log(`Checkout ${rev.head.slice(0, 9)}; ${checkoutWords(rev)}. Load ${loadStart}.`);
 
   // the dev server's log can name this machine's folders, so it stays out of the results, which may be published
   const logPath = join(mkdtempSync(join(tmpdir(), "manut-1107-log-")), "vite.log");
@@ -517,6 +525,7 @@ async function main() {
     revisionShort: rev.revision,
     sameAsBase: rev.sameAsBase,
     dirty: rev.dirty,
+    runnerDirty: rev.runnerDirty,
     startedAt,
     endedAt: new Date().toISOString(),
     client,
@@ -547,7 +556,7 @@ async function main() {
  *  and waits until the window is closed. It measures nothing: the facilitator times the session as script.md says. */
 async function handOver({ chromium, root, rev, opts, def }) {
   const logPath = join(mkdtempSync(join(tmpdir(), "manut-1107-log-")), "vite.log");
-  console.log(`Checkout ${rev.head.slice(0, 9)}; app code ${baseWords(rev.sameAsBase)}${rev.dirty ? ", with uncommitted changes" : ""}. Dev server log: ${logPath}`);
+  console.log(`Checkout ${rev.head.slice(0, 9)}; ${checkoutWords(rev)}. Dev server log: ${logPath}`);
   const server = await startServer(root, opts.port, logPath);
   let browser = null;
   const stopAll = async () => {

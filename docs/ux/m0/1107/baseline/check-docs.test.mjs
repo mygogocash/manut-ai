@@ -18,7 +18,7 @@ test("pathToken takes paths and path:line, and leaves words, globs and commands 
   assert.deepEqual(pathToken("fixtures/"), { path: "fixtures/", from: null, to: null });
   assert.deepEqual(pathToken("seed.ts:83"), { path: "seed.ts", from: 83, to: 83, bare: true });
   assert.deepEqual(pathToken("apps/desktop"), { path: "apps/desktop", from: null, to: null });
-  for (const t of ["manut.code.view", "/approve", "node --test x.mjs", "*.test.mjs", "<folder>/runs.csv", "https://x.y/z", "Save and send", "a|b", "n/a", "and/or"]) {
+  for (const t of ["manut.code.view", "/approve", "node --test x.mjs", "*.test.mjs", "<folder>/runs.csv", "https://x.y/z", "Save and send", "a|b", "n/a", "and/or", "127.0.0.1:5391", "localhost:5373"]) {
     assert.equal(pathToken(t), null, t);
   }
 });
@@ -59,6 +59,8 @@ test("a citation resolves at the base with its lines inside the file, or fails s
 
 test("a commit link must point at the base, and this folder's own files are read on disk", () => {
   assert.equal(check(`https://github.com/mygogocash/manut-ai/blob/${BASE_REVISION}/apps/desktop/src/i18n/index.ts#L2`, "link").ok, true);
+  assert.equal(check(`https://github.com/mygogocash/manut-ai/commit/${BASE_REVISION}`, "link").note, "the base commit");
+  assert.match(check("https://github.com/mygogocash/manut-ai/commit/c80825305bf04794ac43446df72f8d60d1933f1f", "link").why, /not the M0 base/);
   assert.match(check("https://github.com/mygogocash/manut-ai/blob/c80825305/apps/desktop/src/i18n/index.ts", "link").why, /not the M0 base/);
   assert.equal(check("baseline/lib.mjs", "link").ok, true);
   assert.equal(check("baseline/lib.mjs:1").ok, true);

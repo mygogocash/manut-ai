@@ -215,9 +215,9 @@ participant says they cannot, write where they looked, and go on.
 > Now you are the engineer. Look at the same task in the Developer view, and find the owner's unsent message and the price the
 > owner pointed at.
 
-At 7b3b0ee71 the switch is only on the Code page's top bar, not in the open lane (B4, `UNSUPPORTED`, #1113): Code in the sidebar,
-Developer, then the lane again from the sidebar. The owner's message is still in the box (B8). There is no mark to find, because
-B-1 could not make one; write whether the participant looks for it and where.
+At 7b3b0ee71 the switch is on the Code page's top bar and in a Settings row, not in the open lane (B4, `UNSUPPORTED`, #1113): Code
+in the sidebar, Developer, then the lane again from the sidebar. The owner's message is still in the box (B8). There is no mark
+to find, because B-1 could not make one; write whether the participant looks for it and where.
 
 **Card B-3** (action, steps B9 to B16):
 
@@ -263,9 +263,9 @@ changed after its test run, with lane 1, "Add a delivery fee to the checkout tot
 
 At 7b3b0ee71 the Code page's list shows nine rows "Checked: 14 tests passed" and one "Not run yet", the same words a lane that
 never ran shows (C4, C5). The reason, "Kit changed the code after the last test run.", is in that tag's tooltip and in the row's
-details (C7); the lane's Tests tab says "A file changed after this run, so the result is of older code." (C10). There is no
-filter for stale lanes and no CI status (#1119, #1116). The answer is right when the participant names "Add an allergy note under
-each cake" and says its code changed after the tests ran.
+details (C7); the lane's Tests tab says "A file changed after this run, so the result is of older code." (C10). The list has no
+filter by state (#1119), and these lanes have no pull request, so no remote check shows beside the local result (#1116). The answer
+is right when the participant names "Add an allergy note under each cake" and says its code changed after the tests ran.
 
 **Card C-3** (action, steps C11 to C13):
 

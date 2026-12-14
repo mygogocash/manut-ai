@@ -31,7 +31,7 @@
       "client": "Desktop app, browser build, Practice mode; lanes run on the browser's stand-in session host (apps/desktop/src/sessions/host.mock.ts)",
       "makeTheStart": "Start the ten lanes in oven-web with the messages above, in order. Send /kit pass in each (the stand-in edits src/checkout.tsx and runs 14 tests that pass). Then send /kit shop in lane 7 (the stand-in changes a file after that run). Open lane 1 last.",
       "staleShownAs": "Not run yet, in the sidebar, the lane list and the lane's header. The reason, Kit changed the code after the last test run, is the tag's tooltip and the row's details, and the lane's Tests view says A file changed after this run, so the result is of older code.",
-      "ciShown": "Not supported: a lane carries no CI result in this build, so the ten lanes cannot be set up as CI-green. Owned by #1116.",
+      "ciShown": "Not set up: a lane's row names its pull request's checks in its details when it has one (apps/desktop/src/code/Lanes.tsx:600-601), but these lanes have no pull request, and making ten lanes CI-green in the browser build was not tried. Separating local results from remote checks is #1116.",
       "filters": "Not supported: no filter by state or freshness in the lane list. Owned by #1119."
     }
   }

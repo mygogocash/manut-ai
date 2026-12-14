@@ -49,6 +49,10 @@ const RETURNING = (view) => [
  *  bounded wait can show that something is absent, so the check's PASS means "not within this long". */
 const ABSENT_WAIT_MS = 2_000;
 
+/** How long A13 waits for the reply's card after one Enter before pressing Enter again: the `/` menu can take the first Enter to
+ *  choose the command, as a person sees it do. The card comes after Practice's scripted delay, well under this. */
+const SLASH_MENU_WAIT_MS = 3_000;
+
 /** The text a locator shows, or "" when it is not there, without waiting for it. */
 async function textOf(locator) {
   return (await locator.count()) > 0 ? (await locator.first().innerText()).trim() : "";
@@ -182,7 +186,7 @@ export function definePaths({ here, root }) {
           await box.press("Enter");
           const card = page.getByTestId("card-approval");
           try {
-            await card.waitFor({ timeout: 3_000 });
+            await card.waitFor({ timeout: SLASH_MENU_WAIT_MS });
             return "One Enter sent it.";
           } catch {
             // the / menu may take the first Enter to choose the command, as a person sees it do; a second Enter sends it
