@@ -1107,7 +1107,7 @@ the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`
   | 409 `already_known` | "The team already knows exactly this." | stays asked |
   | 409 `full` | "The team already knows 200 facts. Forget one in Customize › Memory and routines first." | stays asked |
   | 400 `invalid_text` | "Say it in 1 to 280 characters." (memory's own words) | stays asked |
-  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | memory's own words ("That looks like a card number. ...") | stays asked |
+  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | memory's own words ("That looks like it holds a card number, so your team won't keep these words. ...") | stays asked |
   | 404 `not_found` | "That is not in this shop any more." | closes, not answered |
   | 403 `owner_only` | the owner-only words ("Only Fon can see and change the team at Baan Mali.") | stays asked |
   | 401 `removed`, `unlinked` | the departure's own words ("You no longer have access to Baan Mali. ...") | closes, not answered, with those words |
