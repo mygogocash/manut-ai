@@ -1,0 +1,1 @@
+run_id,date_utc,revision,client,viewport,locale,role,task_group,path,method,participant,starting_state,steps,expected_outcome,observed_outcome,completed,result,elapsed_ms,errors,error_notes,context_switches,next_action_within_5s,help,help_notes,recovery,unsupported_steps,evidence,notes
