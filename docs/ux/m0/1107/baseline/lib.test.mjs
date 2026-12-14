@@ -208,6 +208,8 @@ test("summaryMarkdown lists every run and every step, from the run that recorded
   ]);
   assert.match(md, /^Checkout: f{40}; app code identical to the M0 base 7b3b0ee71\. Run s to e \(UTC\)\.$/m);
   assert.match(summaryMarkdown({ ...meta, runnerDirty: true }, []), /; the runner's own files have uncommitted changes, so the commit does not name the runner that ran\./);
+  // the runner adds the file's one final newline, so the summary itself ends on its last table's line
+  assert.equal(md.at(-1), "|", "the summary ends on its last table's line, with no blank line after it");
   for (const id of ["p-auto-1", "p-auto-2", "p-auto-3"]) assert.match(md, new RegExp(`\\| ${id} \\|`));
   assert.match(md, /\| X1 \| action \| step X1 \| not reached \/ PASS \| 20 \| page \|/);
   assert.match(md, /\| X2 \| check \| step X2 \| not reached \/ UNSUPPORTED \| 2 \|  \|/);

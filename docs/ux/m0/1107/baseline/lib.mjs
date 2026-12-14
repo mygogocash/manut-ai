@@ -272,5 +272,7 @@ export function summaryMarkdown(meta, runs) {
     out.push(mdTable(["Step", "Kind", "What", "Result (every run)", "Median ms", "Switch"], rows));
     out.push("");
   }
+  // one blank line between parts, none after the last: the file's own final newline ends it, so git sees no blank line at its end
+  while (out.at(-1) === "") out.pop();
   return out.join("\n");
 }
