@@ -20,7 +20,7 @@ reported as a person's observation.
 
 At 7b3b0ee71 all nine automated runs reached the end of their path, and every run is `PARTIAL`: each path meets steps the app
 cannot do at this revision, or a screen that is not what the journey needs. The steps' results were the same in all three runs of
-each path. No run saw an app error, and no run sent a request off this computer.
+each path. No run saw an app error, and no run sent a request or opened a socket off this computer.
 
 - **first-reply** runs end to end in Practice, but it is not the journey #1107 describes. The welcome has no Thai. An offer to bring
   chats over from ChatGPT opens over the first chat. The starter about customers on LINE gets Practice's echo, not a customer's
@@ -45,7 +45,7 @@ node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out <folder>
 ```
 
 It starts the desktop app's own dev server in Practice mode on `127.0.0.1:5391` (`--port` to change it), runs each path three
-times in a fresh browser context, stops the server, and writes `runs.csv`, `runs.json` and `summary.md` to the folder. It took 34
+times in a fresh browser context, stops the server, and writes `runs.csv`, `runs.json` and `summary.md` to the folder. It took 33
 seconds here. It exits with 0 when every run reached its end, 1 when one did not, and 2 for a usage or setup error. It names the
 checkout it ran in, whether that checkout's app code is the base's (`git diff --quiet 7b3b0ee71 HEAD -- apps packages ...`), and
 whether the app code or the runner's own files have uncommitted changes, so a run at a later revision, or with an edited runner,
@@ -55,7 +55,7 @@ says so. The results in `results/7b3b0ee71/` were made with:
 node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71
 ```
 
-in the checkout `e56e7750a`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
+in the checkout `86d537258`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
 identical to 7b3b0ee71 (both recorded in `results/7b3b0ee71/runs.json`). The same command
 with `--hand <path>` opens one path's starting state in a visible window for a facilitator and measures nothing
 (`fixtures/README.md`).
@@ -75,7 +75,7 @@ or the named gap.
 | Missing evidence marked explicitly | "What stays unmeasured" and "Evidence gaps" below; `UNSUPPORTED` steps with their files | Met |
 | Verification: build, timing and outcome for each participant | `results-template.csv` has `revision`, `client`, `elapsed_ms` and `observed_outcome` on every row; the nine automated runs fill them | Template met. Gap: no participant observed |
 | Verification: repeat the engineering tasks in T3 Code and Orca where tools and permissions match | `script.md`, "Comparing with T3 Code and Orca": the protocol, and why it was not run | Gap, unmeasured with reasons |
-| Verification: no real sends or purchases | Practice mode only; every request off this computer stopped and counted, none in nine runs (A23); path A's rehearsal ends at Save and send in Practice (A20) | Met |
+| Verification: no real sends or purchases | Practice mode only; every request and socket off this computer stopped and counted, none in nine runs (A23); path A's rehearsal ends at Save and send in Practice (A20) | Met |
 | Scope: record completion, errors, time, context switches and where help was needed | `runs.csv` columns `completed`, `errors`, `elapsed_ms`, `context_switches`, `help`; help is `n/a` for a script | Met for automated runs. Gap: help needs participants |
 | #1106: baseline results for both audiences, including failed and unsupported cases | This baseline: both groups' paths, with every unsupported step and every check that was not as expected | Baseline met; the follow-up is later work |
 
@@ -102,7 +102,7 @@ its file and its owning issue, not a gap in the run.
 | A20 | End the rehearsal without sending | Supported in Practice: Save and send settles the scripted ask on this computer | automated | `apps/desktop/src/runtime/mock/host.ts:1402-1406` | |
 | A21 | Tell from the screen that nothing was sent | Not as expected: `Approved · Reply to Mali by email: "..."` and `Sent the reply "..." (approved: once).` | automated | `apps/desktop/src/runtime/mock/seed.ts:93` | #1111, #1080 |
 | A22 | See that this is Practice | Supported, only on the sidebar's line: "Practice mode" | automated | `apps/desktop/src/i18n/en/mode.ts:3` | #1111 |
-| A23 | Nothing leaves this computer | Supported: no request off this computer in any run | automated | `baseline/run.mjs` stops and counts each | |
+| A23 | Nothing leaves this computer | Supported: no request or socket off this computer in any run | automated | `baseline/run.mjs` stops and counts each | |
 | A24 | Nothing is left waiting in Needs you | Supported | automated | | #1079 |
 
 ### owner-engineer
@@ -140,22 +140,22 @@ state but passed, failed and unknown as `not_run` (`apps/desktop/src/code/lane.t
 All nine runs, from `results/7b3b0ee71/runs.csv`. Each step of each run, with its time and what the screen said, is in
 `results/7b3b0ee71/runs.json`; each step's result in every run and its median time are in `results/7b3b0ee71/summary.md`.
 
-| Run | Result | Steps | Elapsed ms | Context switches | App errors | Requests off this computer | Unsupported | Not as expected |
+| Run | Result | Steps | Elapsed ms | Context switches | App errors | Requests and sockets off this computer | Unsupported | Not as expected |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| first-reply-auto-1 | PARTIAL | 13 actions, 11 checks | 2505 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| first-reply-auto-2 | PARTIAL | 13 actions, 11 checks | 2512 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| first-reply-auto-3 | PARTIAL | 13 actions, 11 checks | 2501 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| owner-engineer-auto-1 | PARTIAL | 14 actions, 8 checks | 1291 | 8 | 0 | 0 | B3 B4 B17 | none |
-| owner-engineer-auto-2 | PARTIAL | 14 actions, 8 checks | 1294 | 8 | 0 | 0 | B3 B4 B17 | none |
-| owner-engineer-auto-3 | PARTIAL | 14 actions, 8 checks | 1295 | 8 | 0 | 0 | B3 B4 B17 | none |
-| parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 201 | 4 | 0 | 0 | none | C2 C5 |
-| parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 175 | 4 | 0 | 0 | none | C2 C5 |
-| parallel-auto-3 | PARTIAL | 6 actions, 7 checks | 195 | 4 | 0 | 0 | none | C2 C5 |
+| first-reply-auto-1 | PARTIAL | 13 actions, 11 checks | 2506 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| first-reply-auto-2 | PARTIAL | 13 actions, 11 checks | 2483 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| first-reply-auto-3 | PARTIAL | 13 actions, 11 checks | 2470 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| owner-engineer-auto-1 | PARTIAL | 14 actions, 8 checks | 1327 | 8 | 0 | 0 | B3 B4 B17 | none |
+| owner-engineer-auto-2 | PARTIAL | 14 actions, 8 checks | 1275 | 8 | 0 | 0 | B3 B4 B17 | none |
+| owner-engineer-auto-3 | PARTIAL | 14 actions, 8 checks | 1313 | 8 | 0 | 0 | B3 B4 B17 | none |
+| parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 198 | 4 | 0 | 0 | none | C2 C5 |
+| parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 205 | 4 | 0 | 0 | none | C2 C5 |
+| parallel-auto-3 | PARTIAL | 6 actions, 7 checks | 207 | 4 | 0 | 0 | none | C2 C5 |
 
 Elapsed is the sum of the actions' times, each from the runner's input to the app's answer. Most of it is the stand-in hosts'
-scripted delays: 0.65 to 0.81 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
-600 ms start, which the runner sets as the repository's design-mode helper does, in owner-engineer (B10, 0.82 seconds). It is a
-machine's time, not a person's, and is never compared with one. The load average was 7.58 at the start and 7.82 at the end, so the
+scripted delays: 0.66 to 0.81 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
+600 ms start, which the runner sets as the repository's design-mode helper does, in owner-engineer (B10, 0.84 seconds). It is a
+machine's time, not a person's, and is never compared with one. The load average was 1.58 at the start and 1.76 at the end, so the
 times are an upper bound for this machine (`docs/perf-baseline.md`).
 
 ## Method
@@ -175,13 +175,14 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 - **Context switches** follow `script.md`'s rule, from where the person is after each step: the page (a first-run screen, an open
   lane, or a menu page), the panels (a dialog, the lane's pane tab), the Code view's mode and the number of windows. A change that
   shows only after an action's signal is charged to that action; no run had one.
-- **Errors** are the page's own errors and console errors. **Requests**: every request to an address other than this computer is
-  stopped and counted, and every socket's address is kept without its query.
+- **Errors** are the page's own errors and console errors. **Requests**: every request and every socket to an address other than
+  this computer is stopped before it leaves and counted, by where it was going, without its sign-in, query or fragment; each
+  socket to this computer is recorded the same way. `baseline/check-stop.mjs` checks the stopping in real Chromium.
 - **Revision.** The runner records the checkout, whether its app code (`apps`, `packages`, the lockfile and the workspace files)
   is identical to 7b3b0ee71, whether that app code has uncommitted changes, and whether its own scripts and fixtures do. The
   checkout names the runner that made a result only when they do not.
 - **Machine.** darwin 27.2.0 arm64, 18 logical cores, 64 GiB of memory; Node v26.14.0, Playwright 1.65.1, Chromium 159.0.8154.6,
-  Vite 8.4.1; 14 December 2026, 20:37:47 to 20:38:21 UTC. Other helpers' sessions ran on the same machine.
+  Vite 8.4.1; 14 December 2026, 20:55:52 to 20:56:24 UTC. Other helpers' sessions ran on the same machine.
 
 ## What stays unmeasured
 
@@ -244,14 +245,15 @@ dictionary, is later (`docs/plan.md:713`), and row 372, the owner's preview in S
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Unit and fixture tests (28) | `node --test docs/ux/m0/1107/baseline/*.test.mjs` | PASS |
-| Each test can fail | Each of 20 deliberate breaks in `lib.mjs` (11) and `check-docs.mjs` (9) failed a test (one test was strengthened until it did) | PASS |
+| Unit and fixture tests (31) | `node --test docs/ux/m0/1107/baseline/*.test.mjs` | PASS |
+| Each test can fail | Each of 26 deliberate breaks in `lib.mjs` (17) and `check-docs.mjs` (9) failed a test (one test was strengthened until it did) | PASS |
+| Requests and sockets off this computer are stopped, in real Chromium | `node docs/ux/m0/1107/baseline/check-stop.mjs` (addresses under `.invalid`, which never resolve; with `stopAway` taken out it fails 3 of its 4 checks) | PASS, 4 of 4 |
 | The automated baseline, 3 runs of each path | `node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71` | 9 of 9 runs reached their end, all PARTIAL, exit 0 |
 | Every link and cited path resolves at the base or in this folder; every table keeps its columns | `node docs/ux/m0/1107/baseline/check-docs.mjs --online` | PASS |
 | Whitespace | `git diff --check` | PASS |
 | CodeRabbit's pre-push rules | `python3 .claude/skills/coderabbit-standard/scripts/cr-prepush.py` | clean |
 | Typecheck | none: no TypeScript added | SKIPPED |
-| The whole gate | `pnpm test` and `pnpm typecheck` | SKIPPED here, as the brief says; CI runs it |
+| The whole gate | `pnpm test` and `pnpm typecheck` | SKIPPED here, as the brief says; CI runs the jobs its change check picks for this diff, which the pull request's checks list |
 | The hand-over | `node docs/ux/m0/1107/baseline/run.mjs --hand <path>` | SKIPPED: it opens a window |
 
 ## Files
@@ -266,5 +268,6 @@ dictionary, is later (`docs/plan.md:713`), and row 372, the owner's preview in S
 | `baseline/paths.mjs` | The three paths' steps and checks |
 | `baseline/lib.mjs` | The runner's pure parts: columns, CSV, the context-switch rule, outcomes, the summary |
 | `baseline/check-docs.mjs` | The check of this folder's links, cited paths and tables |
+| `baseline/check-stop.mjs` | The check, in real Chromium, that the runner stops requests and sockets off this computer |
 | `baseline/*.test.mjs` | Their tests |
 | `results/7b3b0ee71/` | The automated baseline at 7b3b0ee71: `runs.csv`, `runs.json`, `summary.md` |
