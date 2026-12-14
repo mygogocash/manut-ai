@@ -39,7 +39,7 @@ describe("the check of what ChatGPT remembered", () => {
     setLang("en");
   });
 
-  it("ties each fact's reason to its box, and says a change in it once in one polite line", async () => {
+  it("ties each fact's reason to its box, and says a change in it once in one polite line, with the fact's number", async () => {
     setLang("en");
     const host = document.createElement("div");
     document.body.append(host);
@@ -56,7 +56,8 @@ describe("the check of what ChatGPT remembered", () => {
 
     await act(async () => type(box(), "Pays with card 4111 1111 1111 1111"));
     const reason = t("memory.refuse.looks_like_card_number");
-    expect(said.textContent).toBe(reason);
+    expect(said.textContent).toBe(t("gpt.memSaid", { n: 2, reason }));
+    expect(said.textContent).toBe(`Thing 2: ${reason}`);
     const tied = box().getAttribute("aria-describedby");
     expect(tied).toBeTruthy();
     expect(document.getElementById(tied!)?.textContent).toBe(reason);
@@ -67,8 +68,18 @@ describe("the check of what ChatGPT remembered", () => {
 
     // Another key that leaves the same reason says nothing again.
     await act(async () => type(box(), "Pays with card 4111 1111 1111 1111 "));
-    expect(said.textContent).toBe(reason);
+    expect(said.textContent).toBe(`Thing 2: ${reason}`);
     expect(changes).toBe(once);
+
+    // Another fact taking the same reason is said too, by its own number.
+    const first = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]')[0]!;
+    await act(async () => type(first(), "Runs a bakery, card 5555 5555 5555 4444"));
+    expect(said.textContent).toBe(`Thing 1: ${reason}`);
+    expect(changes).toBeGreaterThan(once);
+    const twice = changes;
+    await act(async () => type(first(), "Runs a bakery"));
+    expect(said.textContent).toBe("");
+    expect(changes).toBeGreaterThan(twice);
 
     // The number taken out: the line goes quiet, the box has no reason, and Keep is back.
     await act(async () => type(box(), "Pays with card"));

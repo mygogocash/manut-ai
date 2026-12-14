@@ -377,8 +377,9 @@ export interface MemoryViewProps {
 }
 
 export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onSave, onClose }: MemoryViewProps) {
-  // What one polite line says when an edit changes what is wrong with that fact: its reason once per change, never at every key.
-  // Each fact's own reason is tied to its box too, for when the box is reached again.
+  // What one polite line says when an edit changes what is wrong with that fact: its number and reason once per change, never at
+  // every key, the number telling two facts with the same reason apart. Each fact's own reason is tied to its box too, for when
+  // the box is reached again.
   const [said, setSaid] = useState("");
   let body: ReactNode;
   let foot: ReactNode;
@@ -427,7 +428,7 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
                 aria-describedby={problems[i] ? `gpt-mem-problem-${i}` : undefined}
                 onChange={(e) => {
                   const next = factProblem(e.target.value);
-                  if (next !== problems[i]) setSaid(next ? problemWords(next) : "");
+                  if (next !== problems[i]) setSaid(next ? t("gpt.memSaid", { n: i + 1, reason: problemWords(next) }) : "");
                   onFact(i, e.target.value);
                 }}
                 data-testid="gpt-mem-fact"
