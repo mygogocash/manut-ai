@@ -332,31 +332,31 @@ importers:
         version: 2.14.1
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.334
-        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-image':
         specifier: 0.10.0-beta.333
-        version: 0.10.0-beta.333(@xterm/xterm@6.1.0-beta.338)
+        version: 0.10.0-beta.333(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-search':
         specifier: 0.17.0-beta.334
-        version: 0.17.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        version: 0.17.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-serialize':
         specifier: 0.15.0-beta.332
-        version: 0.15.0-beta.332(@xterm/xterm@6.1.0-beta.338)
+        version: 0.15.0-beta.332(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-unicode-graphemes':
         specifier: 0.5.0-beta.334
-        version: 0.5.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        version: 0.5.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-unicode11':
         specifier: 0.10.0-beta.334
-        version: 0.10.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        version: 0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-web-links':
         specifier: 0.13.0-beta.332
-        version: 0.13.0-beta.332(@xterm/xterm@6.1.0-beta.338)
+        version: 0.13.0-beta.332(@xterm/xterm@6.1.0-beta.340)
       '@xterm/addon-webgl':
         specifier: 0.20.0-beta.331
-        version: 0.20.0-beta.331(@xterm/xterm@6.1.0-beta.338)
+        version: 0.20.0-beta.331(@xterm/xterm@6.1.0-beta.340)
       '@xterm/xterm':
-        specifier: 6.1.0-beta.338
-        version: 6.1.0-beta.338
+        specifier: 6.1.0-beta.340
+        version: 6.1.0-beta.340
       qrcode:
         specifier: 1.5.4
         version: 1.5.4
@@ -469,10 +469,10 @@ importers:
         version: link:../../packages/ui-kit
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.334
-        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/xterm':
-        specifier: 6.1.0-beta.338
-        version: 6.1.0-beta.338
+        specifier: 6.1.0-beta.340
+        version: 6.1.0-beta.340
       qrcode:
         specifier: ^1.5.4
         version: 1.5.4
@@ -718,10 +718,10 @@ importers:
         version: link:../voice
       '@xterm/addon-fit':
         specifier: 0.12.0-beta.334
-        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.340)
       '@xterm/xterm':
-        specifier: 6.1.0-beta.338
-        version: 6.1.0-beta.338
+        specifier: 6.1.0-beta.340
+        version: 6.1.0-beta.340
     devDependencies:
       '@testing-library/react':
         specifier: ^16.3.3
@@ -2071,8 +2071,8 @@ packages:
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.338
 
-  '@xterm/xterm@6.1.0-beta.338':
-    resolution: {integrity: sha512-VBygvapFKV5gsqvVFsk6gYpArn4AXnUtZvt3tfN2LXI284i0mivC6Kus84GMJo0GJPLRFziWcSPVz95nViPuWw==}
+  '@xterm/xterm@6.1.0-beta.340':
+    resolution: {integrity: sha512-lZcQAUI/CRT5MktEUmmEOo+MIDSEJjuHB2FxNNyJocr9jX114w2r5NL+xgTmCUmXE3YvzC79OnXOvBkLfVs8Gw==}
 
   abort-controller@3.0.0:
     resolution: {integrity: sha512-h8lQ8tacZYnR3vNQTgibj+tODHI5/+l06Au2Pcriv/Gmet0eaj4TwWH41sO9wnHDiQsEj19q0drzdWdeAHtweg==}
@@ -3982,39 +3982,39 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@xterm/addon-fit@0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-fit@0.12.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-image@0.10.0-beta.333(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-image@0.10.0-beta.333(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-search@0.17.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-search@0.17.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-serialize@0.15.0-beta.332(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-serialize@0.15.0-beta.332(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-unicode-graphemes@0.5.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-unicode-graphemes@0.5.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-unicode11@0.10.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-unicode11@0.10.0-beta.334(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-web-links@0.13.0-beta.332(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-web-links@0.13.0-beta.332(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/addon-webgl@0.20.0-beta.331(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-webgl@0.20.0-beta.331(@xterm/xterm@6.1.0-beta.340)':
     dependencies:
-      '@xterm/xterm': 6.1.0-beta.338
+      '@xterm/xterm': 6.1.0-beta.340
 
-  '@xterm/xterm@6.1.0-beta.338': {}
+  '@xterm/xterm@6.1.0-beta.340': {}
 
   abort-controller@3.0.0:
     dependencies:
