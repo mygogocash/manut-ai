@@ -36,8 +36,9 @@ function argument(name, fallback) {
 }
 
 const base = argument("--base", "http://127.0.0.1:5471");
-const out = resolve(argument("--out", ""));
-if (!argument("--out", "")) throw new Error("--out <directory> is required, so the pictures never land in the repository by accident");
+const outArgument = argument("--out", "");
+if (!outArgument) throw new Error("--out <directory> is required, so the pictures never land in the repository by accident");
+const out = resolve(outArgument);
 // A symlinked or foreign folder could send the pictures somewhere nobody chose, so it is refused before anything is
 // written, as the repository's scripts rule asks. Only the last component is looked at; a link higher up is the caller's own.
 try {

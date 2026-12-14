@@ -11,12 +11,11 @@
 // It needs git and Python 3 (census.py runs through build-tables.mjs) and no network. A check that cannot read what it
 // needs fails; it never passes because nothing was found.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { posix } from "node:path";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { drawn } from "./build-tables.mjs";
+import { drawn, isEntry } from "./build-tables.mjs";
 import { DECISIONS, parseCsv, readMatrix } from "./csv.mjs";
 import { BASE, REPOSITORY } from "./revision.mjs";
 
@@ -336,6 +335,8 @@ function fixtureNames(readAtBase) {
   return new Set([...readAtBase(FIXTURE).matchAll(/"([\w./-]+\.\w+)"/g)].map((m) => m[1]));
 }
 
+// Every file that differs from the inspected revision. When a newer alpha is merged into the branch, the files that came with
+// that merge differ too, so the scope check then names them: run it before such a merge, or read its list against the merge.
 function changedFiles() {
   const tracked = git(["diff", "--name-only", "-z", BASE]).split("\0").filter(Boolean);
   const untracked = git(["ls-files", "--others", "--exclude-standard", "-z"]).split("\0").filter(Boolean);
@@ -355,13 +356,16 @@ function collect() {
 function runAll() {
   const results = [];
   const record = (name, problems, detail) => results.push({ name, problems, detail });
+  // The revision comes first: every other check reads the tree at it, so without the commit none of them can say anything and the
+  // run stops here with this message and not with a git error from the first read.
+  let revision = [];
+  try { git(["cat-file", "-e", `${BASE}^{commit}`]); } catch { revision = [`commit ${BASE} is not in this clone; fetch it first`]; }
+  record("revision", revision, `commit ${BASE.slice(0, 12)} exists`);
+  if (revision.length > 0) return results;
   const tree = loadTree();
   const { here, files, texts } = collect();
   const pages = new Map([...texts].filter(([name]) => name.endsWith(".md")));
 
-  let revision = [];
-  try { git(["cat-file", "-e", `${BASE}^{commit}`]); } catch { revision = [`commit ${BASE} is not in this clone; fetch it first`]; }
-  record("revision", revision, `commit ${BASE.slice(0, 12)} exists`);
   record("files", REQUIRED.filter((path) => !here(path)).map((path) => `${path} is missing`), `${REQUIRED.length} required files`);
   record("scope", scopeProblems(changedFiles()), `every changed or new file is under ${FOLDER}, which covers every manifest and lockfile`);
 
@@ -461,6 +465,16 @@ function selfTest() {
     ["a link to a heading with punctuation is accepted", () => linkProblems("a.md", "[x](#the-1109-inventory)", new Map([["a.md", "## The #1109 inventory\n"]]), none).length === 0],
     ["README counts that differ from the matrix are refused", () => claimProblems(readme.replace("3 surfaces", "4 surfaces"), rows).length > 0],
     ["README counts that equal the matrix are accepted", () => claimProblems(readme, rows).length === 0],
+    ["a run through a symlinked folder is still this file, and another file or no path is not", () => {
+      // Without resolving both paths a run through a link did nothing and exited 0, so this case is what keeps the scripts from passing unrun.
+      const scratch = mkdtempSync(join(tmpdir(), "manut-1109-entry-"));
+      try {
+        const link = join(scratch, "folder");
+        symlinkSync(DIR, link);
+        return isEntry(join(link, "tools", "check.mjs"), import.meta.url) && isEntry(fileURLToPath(import.meta.url), import.meta.url)
+          && !isEntry(join(link, "tools", "csv.mjs"), import.meta.url) && !isEntry(join(link, "tools", "missing.mjs"), import.meta.url) && !isEntry(undefined, import.meta.url);
+      } finally { rmSync(scratch, { recursive: true, force: true }); }
+    }],
     ["a file outside the folder is refused", () => scopeProblems([`${FOLDER}README.md`, "package.json"]).length === 1],
     ["files inside the folder are accepted", () => scopeProblems([`${FOLDER}README.md`, `${FOLDER}tools/check.mjs`]).length === 0],
     ["a picture one byte over the limit is refused", () => pictureProblems("p.png", Buffer.concat([PNG_SIGNATURE, Buffer.alloc(MAX_PICTURE_BYTES - PNG_SIGNATURE.length + 1)])).length > 0],
@@ -503,8 +517,8 @@ function main() {
       if (problems.length > shown) console.log(`       ... and ${problems.length - shown} more (--all prints them)`);
     }
   }
-  console.log(failed === 0 ? "RESULT PASS" : `RESULT FAIL (${failed} checks)`);
+  console.log(failed === 0 ? "RESULT PASS" : `RESULT FAIL (${failed} check${failed === 1 ? "" : "s"})`);
   process.exitCode = failed === 0 ? 0 : 1;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (isEntry(process.argv[1], import.meta.url)) main();

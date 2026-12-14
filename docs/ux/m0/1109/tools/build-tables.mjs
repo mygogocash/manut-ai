@@ -10,7 +10,7 @@
 //   node docs/ux/m0/1109/tools/build-tables.mjs --check   exits 1 if README.md is not what the sources give (the default)
 //   node docs/ux/m0/1109/tools/build-tables.mjs --print   writes both blocks to the terminal
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readMatrix } from "./csv.mjs";
@@ -90,6 +90,15 @@ export function drawn(text, census = censusBlock()) {
   return replaceBlock(replaceBlock(text, MATRIX_BEGIN, MATRIX_END, matrixBlock()), CENSUS_BEGIN, CENSUS_END, census);
 }
 
+/**
+ * True when node was started on the file whose URL is given. argv[1] keeps a symlinked folder as the caller wrote it, while the
+ * module URL is a real path, so both are resolved before they are compared; without that a run through a link would do nothing
+ * and exit 0, which reads as a pass. A path that cannot be resolved is not an entry point.
+ */
+export function isEntry(argv1, moduleUrl) {
+  try { return typeof argv1 === "string" && realpathSync(argv1) === realpathSync(fileURLToPath(moduleUrl)); } catch { return false; }
+}
+
 function main() {
   const mode = process.argv.includes("--write") ? "write" : process.argv.includes("--print") ? "print" : "check";
   if (mode === "print") { console.log(`${matrixBlock()}\n\n${censusBlock()}`); return; }
@@ -100,4 +109,4 @@ function main() {
   console.log("README.md matrix and census blocks match their sources");
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main();
+if (isEntry(process.argv[1], import.meta.url)) main();
