@@ -340,8 +340,8 @@ importers:
         specifier: 0.17.0-beta.334
         version: 0.17.0-beta.334(@xterm/xterm@6.1.0-beta.338)
       '@xterm/addon-serialize':
-        specifier: 0.15.0-beta.332
-        version: 0.15.0-beta.332(@xterm/xterm@6.1.0-beta.338)
+        specifier: 0.15.0-beta.334
+        version: 0.15.0-beta.334(@xterm/xterm@6.1.0-beta.338)
       '@xterm/addon-unicode-graphemes':
         specifier: 0.5.0-beta.334
         version: 0.5.0-beta.334(@xterm/xterm@6.1.0-beta.338)
@@ -2046,10 +2046,10 @@ packages:
     peerDependencies:
       '@xterm/xterm': ^6.1.0-beta.340
 
-  '@xterm/addon-serialize@0.15.0-beta.332':
-    resolution: {integrity: sha512-2GkWnfAIzXJSvcAxT2oRYmzsw7/KU+4cgyWhNmS9CEegh2r7arVNIHC8mjaZwqpr+Ch1bBP4ZExWM746n6+tNg==}
+  '@xterm/addon-serialize@0.15.0-beta.334':
+    resolution: {integrity: sha512-3h9JG/MS4WljK8dDK7C/sQPDCq4SpYL2qVTYxm20Bd1NwFDFrRrgRVe7NGORrvA2miJh4nDI2gNzN1qXrAj3tw==}
     peerDependencies:
-      '@xterm/xterm': ^6.1.0-beta.338
+      '@xterm/xterm': ^6.1.0-beta.340
 
   '@xterm/addon-unicode-graphemes@0.5.0-beta.334':
     resolution: {integrity: sha512-7rNQaaA4v5ttAlWf6tbksCyhtwvUKmKXGo9nswLnu7dtflhGVXxyG06nMzLp1X7vCSXQ/Mr1ywRN6TDzdQsu2Q==}
@@ -3994,7 +3994,7 @@ snapshots:
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
-  '@xterm/addon-serialize@0.15.0-beta.332(@xterm/xterm@6.1.0-beta.338)':
+  '@xterm/addon-serialize@0.15.0-beta.334(@xterm/xterm@6.1.0-beta.338)':
     dependencies:
       '@xterm/xterm': 6.1.0-beta.338
 
