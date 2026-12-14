@@ -378,8 +378,8 @@ export interface MemoryViewProps {
 
 export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onSave, onClose }: MemoryViewProps) {
   // What one polite line says when an edit changes what is wrong with that fact: its number and reason once per change, never at
-  // every key, the number telling two facts with the same reason apart. Each fact's own reason is tied to its box too, for when
-  // the box is reached again.
+  // every key, the number telling two facts with the same reason apart. A removal and a list made again clear it, since the
+  // numbers move then. Each fact's own reason is tied to its box too, for when the box is reached again.
   const [said, setSaid] = useState("");
   let body: ReactNode;
   let foot: ReactNode;
@@ -404,7 +404,15 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
         <button type="button" className="imp-btn" onClick={onClose} data-testid="gpt-mem-close">
           {t("gpt.close")}
         </button>
-        <button type="button" className="imp-btn primary" onClick={onNext} data-testid="gpt-mem-next">
+        <button
+          type="button"
+          className="imp-btn primary"
+          onClick={() => {
+            setSaid("");
+            onNext();
+          }}
+          data-testid="gpt-mem-next"
+        >
           {t("gpt.memNext")}
         </button>
       </>
@@ -433,7 +441,17 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
                 }}
                 data-testid="gpt-mem-fact"
               />
-              <button type="button" className="imp-lk" disabled={busy} onClick={() => onRemove(i)} aria-label={`${t("gpt.memRemove")}: ${f}`} data-testid="gpt-mem-remove">
+              <button
+                type="button"
+                className="imp-lk"
+                disabled={busy}
+                onClick={() => {
+                  setSaid("");
+                  onRemove(i);
+                }}
+                aria-label={`${t("gpt.memRemove")}: ${f}`}
+                data-testid="gpt-mem-remove"
+              >
                 {t("gpt.memRemove")}
               </button>
               {problems[i] && (

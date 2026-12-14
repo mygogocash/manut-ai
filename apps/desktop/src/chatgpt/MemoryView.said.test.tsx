@@ -6,9 +6,28 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
-import { MemoryView } from "./Chatgpt";
+import { MemoryView, type MemoryStep } from "./Chatgpt";
+import { splitFacts } from "./facts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** The dialog's own steps, as `MemoryDialog` takes them: the pasted words made into a list, a fact removed, and Back to the words. */
+function Dialog({ text }: { text: string }) {
+  const [step, setStep] = useState<MemoryStep>({ at: "paste", text });
+  const noop = () => {};
+  return (
+    <MemoryView
+      step={step}
+      onText={(next) => setStep({ at: "paste", text: next })}
+      onNext={() => step.at === "paste" && setStep({ at: "review", text: step.text, facts: splitFacts(step.text) })}
+      onFact={(i, next) => step.at === "review" && setStep({ ...step, facts: step.facts.map((f, j) => (j === i ? next : f)) })}
+      onRemove={(i) => step.at === "review" && setStep({ ...step, facts: step.facts.filter((_, j) => j !== i) })}
+      onBack={() => step.at === "review" && setStep({ at: "paste", text: step.text })}
+      onSave={noop}
+      onClose={noop}
+    />
+  );
+}
 
 function Check({ first }: { first: string[] }) {
   const [facts, setFacts] = useState(first);
@@ -87,6 +106,40 @@ describe("the check of what ChatGPT remembered", () => {
     expect(box().hasAttribute("aria-describedby")).toBe(false);
     expect(box().hasAttribute("aria-invalid")).toBe(false);
     expect(save().disabled).toBe(false);
+    await act(async () => root.unmount());
+  });
+
+  // CodeRabbit on #1168: the numbers move when a fact is removed or the list is made again, so a line said before then would
+  // name a number the list no longer gives that fact.
+  it("clears the line when a fact is removed and when the list is made again", async () => {
+    setLang("en");
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => root.render(<Dialog text={"Runs a bakery\nPays by transfer"} />));
+    const press = (id: string, i = 0) => act(async () => host.querySelectorAll<HTMLButtonElement>(`[data-testid="${id}"]`)[i]!.click());
+    const boxes = () => host.querySelectorAll<HTMLTextAreaElement>('[data-testid="gpt-mem-fact"]');
+    const said = () => host.querySelector<HTMLElement>('[data-testid="gpt-mem-said"]')!.textContent;
+    const reason = t("memory.refuse.looks_like_card_number");
+    await press("gpt-mem-next");
+    expect(boxes()).toHaveLength(2);
+
+    await act(async () => type(boxes()[1]!, "Pays with card 4111 1111 1111 1111"));
+    expect(said()).toBe(`Thing 2: ${reason}`);
+    // Thing 1 removed: that fact is thing 1 now, and its reason is still tied to its box.
+    await press("gpt-mem-remove", 0);
+    expect(boxes()).toHaveLength(1);
+    expect(said()).toBe("");
+    expect(document.getElementById(boxes()[0]!.getAttribute("aria-describedby")!)?.textContent).toBe(reason);
+
+    // A line said in one list is not said under the next one made from the words.
+    await act(async () => type(boxes()[0]!, "Pays with card"));
+    await act(async () => type(boxes()[0]!, "Pays with card 4111 1111 1111 1111"));
+    expect(said()).toBe(`Thing 1: ${reason}`);
+    await press("gpt-mem-back");
+    await press("gpt-mem-next");
+    expect(boxes()).toHaveLength(2);
+    expect(said()).toBe("");
     await act(async () => root.unmount());
   });
 });
