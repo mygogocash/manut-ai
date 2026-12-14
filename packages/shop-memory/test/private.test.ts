@@ -103,6 +103,12 @@ const passwords: Case[] = [
   { name: "a full stop and a space inside the quotes", text: 'Password: "Hi. There"', kind: "password" },
   { name: "Chinese: a full stop inside the quotes", text: '密码："阳光。灿烂"', kind: "password" },
   { name: "Japanese: a full stop inside the corner brackets", text: "パスワードは「さくら。もも」です", kind: "password" },
+  // A quote inside the value with no Latin letter or digit after it closes the value, and the full stop after it then ends the
+  // sentence: the words are refused for what the quotes held up to it (CodeRabbit on #1168).
+  { name: "an escaped quote, then a full stop, inside the quotes", text: 'Password: "Sun\\". Day 2026"', kind: "password" },
+  { name: "a quote before a space, then a full stop, inside the quotes", text: 'Password: "Sun" Day. 2026"', kind: "password" },
+  { name: "a quote straight after the opening one, then a full stop", text: 'Password: "". Day 2026"', kind: "password" },
+  { name: "a mark straight after the opening quote, then a quote and a full stop", text: 'Password: "!". Day 2026"', kind: "password" },
 ];
 
 const kept: Case[] = [
@@ -175,6 +181,9 @@ const kept: Case[] = [
   { name: "a sign-in pair with no word naming a password", text: "login admin / Shop2026", kind: null },
   { name: "the word in quotes, then words in quotes later", text: 'The "password" field shows "Forgot it?"', kind: null },
   { name: "an apostrophe in a word, then a new sentence with words in quotes", text: "Password: ask Mali's team. 'Shop2026' is the cat's name.", kind: null },
+  { name: "quotes with nothing in them", text: 'Password: ""', kind: null },
+  { name: "Japanese: corner brackets with nothing in them, then words in brackets", text: "「パスワード」は「」です。「設定」で変えます", kind: null },
+  { name: "Chinese: quotes with nothing in them, then words in quotes", text: "密码是“”。请在“设置”里改", kind: null },
 ];
 
 describe("privateKind", () => {

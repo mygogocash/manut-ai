@@ -98,11 +98,17 @@ const TAX_BEFORE = wordsIn(String.raw`(?:${[
 /** The words in the scripts that write without spaces between words, read as runs: Thai, Chinese, Japanese and Korean. */
 const RUN_CHARS = String.raw`\p{Script=Thai}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}`;
 const RUN = new RegExp(`^[${RUN_CHARS}]+$`, "u");
+/** The quotes that only close. */
+const CLOSE_QUOTES = "”’»」』";
+/** What `OPENS` and `CLOSES` take off a value, but for the quotes that only close: quotes holding only these hold nothing. */
+const BARE = String.raw`"'“‘„«「『([)\].,!?`;
 /** A value in quotes, read whole although it holds spaces, a colon or Thai, Chinese, Japanese or Korean ('Password:
  *  "ab:cd"', '密码："阳光灿烂"'). It opens at a quote that starts a piece and closes at the first quote not followed by
- *  a Latin letter or a digit, so an apostrophe inside a word ("the router's shelf") closes nothing. Lookahead only: macOS
- *  11's WebKit cannot parse a lookbehind (`latin`). */
-const QUOTED_PIECE = String.raw`["'“‘„«「『][^\n]*?["'”’»」』](?![\p{Script=Latin}\p{N}])`;
+ *  a Latin letter or a digit, so an apostrophe inside a word ("the router's shelf") closes nothing. A straight quote, which
+ *  opens too, closes it only once it holds something besides `BARE`, so one straight after the opening quote, or after a
+ *  mark, is in the value ('Password: "". Day 2026"'); a quote that only closes closes it at once ('「」'). Lookahead only:
+ *  macOS 11's WebKit cannot parse a lookbehind (`latin`). */
+const QUOTED_PIECE = String.raw`["'“‘„«「『][${BARE}]*(?:[${CLOSE_QUOTES}]|[^\n${BARE}${CLOSE_QUOTES}][^\n]*?["'${CLOSE_QUOTES}])(?![\p{Script=Latin}\p{N}])`;
 /** One piece of a sentence: a value in quotes (the one group), a colon or an equals sign, a run of Thai, Chinese, Japanese
  *  or Korean, or anything else up to a space. */
 const TOKEN = new RegExp(`(${QUOTED_PIECE})|[:=]|[${RUN_CHARS}]+|[^\\s:=${RUN_CHARS}]+`, "gu");
