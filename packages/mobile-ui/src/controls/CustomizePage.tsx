@@ -22,6 +22,12 @@ function refusalWords(w: ControlsWords, code: string): string {
       return w.alreadyKnown;
     case "invalid_text":
       return w.invalidText;
+    case "looks_like_password":
+      return w.looksLikePassword;
+    case "looks_like_card_number":
+      return w.looksLikeCardNumber;
+    case "looks_like_id_number":
+      return w.looksLikeIdNumber;
     case "full":
       return fill(w.full, { max: 200 });
     case "not_found":

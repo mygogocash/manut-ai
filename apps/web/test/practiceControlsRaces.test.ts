@@ -35,6 +35,20 @@ describe("Remember", () => {
     expect((await send("POST /v1/web/memory/remember", { text: "Customers like replies that start with their name." })).status).toBe(409);
     expect(body(await send("POST /v1/web/memory/remember", { text: F1 })).error).toBe("already_known");
   });
+
+  // Item 364: practice refuses by shop-memory's own rule, as the API does (the numbers are made up).
+  it("refuses words that look like a password, a card number or an ID number, keeping nothing", async () => {
+    const { send } = world();
+    const before = body(await send("GET /v1/web/memory")).facts;
+    const tried = [["Card 4111 1111 1111 1111", "looks_like_card_number"], ["ID 1-2345-67890-12-1", "looks_like_id_number"], ["Wifi password: cafe2026", "looks_like_password"]] as const;
+    for (const [text, error] of tried) {
+      const remembered = await send("POST /v1/web/memory/remember", { text });
+      expect([remembered.status, body(remembered)]).toEqual([400, { error }]);
+      const corrected = await send("POST /v1/web/memory/correct", { id: "f1", text });
+      expect([corrected.status, body(corrected)]).toEqual([400, { error }]);
+    }
+    expect(body(await send("GET /v1/web/memory")).facts).toEqual(before);
+  });
 });
 
 describe("Forget", () => {

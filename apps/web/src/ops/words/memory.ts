@@ -68,6 +68,13 @@ export const memoryWords = {
   alreadyKnown: "The team already knows this: a fact says the same.",
   full: `The team already holds ${MAX_FACTS} facts. Forget one to make room.`,
   invalidText: `Write between 1 and ${MAX_TEXT} characters.`,
+  // What memory never keeps (item 364): the kind of thing the words looked like, never the words.
+  looksLikePassword:
+    "That looks like a password or a PIN. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  looksLikeCardNumber:
+    "That looks like a card number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  looksLikeIdNumber:
+    "That looks like a full ID number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
   gone: "That fact is already gone. The list was refreshed.",
   saveUnavailable: "The API could not read or save what the team knows. Try again.",
 } as const;
@@ -115,6 +122,12 @@ export function memoryErrorText(error: unknown): string {
         return memoryWords.full;
       case "invalid_text":
         return memoryWords.invalidText;
+      case "looks_like_password":
+        return memoryWords.looksLikePassword;
+      case "looks_like_card_number":
+        return memoryWords.looksLikeCardNumber;
+      case "looks_like_id_number":
+        return memoryWords.looksLikeIdNumber;
       case "not_found":
         return memoryWords.gone;
       case "memory_unavailable":

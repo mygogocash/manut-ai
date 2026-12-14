@@ -50,6 +50,7 @@ import {
   memoryErrorText,
   ownerAccountErrorText,
   memoryWords,
+  questionErrorText,
   modelErrorText,
   modelSpendWords,
   moneyText,
@@ -395,6 +396,11 @@ describe("the memory page's words", () => {
     expect(memoryErrorText(new ApiError(409, "already_known"))).toBe("The team already knows this: a fact says the same.");
     expect(memoryErrorText(new ApiError(409, "full"))).toBe("The team already holds 200 facts. Forget one to make room.");
     expect(memoryErrorText(new ApiError(400, "invalid_text"))).toBe("Write between 1 and 280 characters.");
+    expect(memoryErrorText(new ApiError(400, "looks_like_card_number"))).toBe(
+      "That looks like a card number. The team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.");
+    expect(memoryErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That looks like a password or a PIN\. /);
+    expect(memoryErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That looks like a full ID number\. /);
+    expect(questionErrorText(new ApiError(400, "looks_like_id_number"))).toBe(memoryErrorText(new ApiError(400, "looks_like_id_number")));
     expect(memoryErrorText(new ApiError(404, "not_found"))).toBe("That fact is already gone. The list was refreshed.");
     expect(memoryErrorText(new ApiError(503, "memory_unavailable"))).toBe(
       "The API could not read or save what the team knows. Try again.");
