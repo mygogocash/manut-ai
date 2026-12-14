@@ -12,14 +12,12 @@
 // key). The first workspace shown takes them, once (`adopt`), so nothing typed is lost and none is shown in two workspaces.
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
+import { isCodingKey } from "../state/chatKeys";
 import { isShopId, SHOP_SEP as SEP } from "./draftCut";
 
-// Whether an id can name a workspace is draftCut.ts's to say, as the restart snapshot asks it too without taking this module along.
-export { isShopId };
-
-/** Whether `key` is a coding chat's (`agent:<id>`, and the panels that borrow the prefix, such as `agent:next-step`). The editor runs it on
- *  this computer, so it belongs to no workspace, as chat/box/scope.ts says of its chips: its words are the same whichever workspace is open. */
-export const isCodingKey = (key: string): boolean => key.startsWith("agent:");
+// Whether an id can name a workspace is draftCut.ts's to say, as the restart snapshot asks it too without taking this module along, and
+// whether a key is a coding chat's (which belongs to no workspace) is state/chatKeys.ts's, as the reducer asks that too.
+export { isCodingKey, isShopId };
 
 /** The workspace whose words the app shows now; "" while none is known. */
 let open = "";

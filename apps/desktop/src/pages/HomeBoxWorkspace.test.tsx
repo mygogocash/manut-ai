@@ -13,10 +13,15 @@ import { HOME_BOX } from "./home";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+// what the box hands the Composer: the Composer names the workspace its box was opened in as the last argument of each send
+type BoxProps = {
+  onSend: (text: string, how: string, key: "enter" | "cmd", shop?: string) => Promise<boolean>;
+  onSendFiles?: (text: string, files: never[], how: string, key: "enter" | "cmd", taken?: string, shop?: string) => Promise<boolean>;
+};
 // the Composer is not under test: it hands the box's send to the test, which presses Send as a person would
-const composer = vi.hoisted(() => ({ props: null as null | { onSend: (text: string, how: string, key: "enter" | "cmd") => Promise<boolean> } }));
+const composer = vi.hoisted(() => ({ props: null as null | BoxProps }));
 vi.mock("../chat/parts/Composer", () => ({
-  Composer: (p: { onSend: (text: string, how: string, key: "enter" | "cmd") => Promise<boolean> }) => {
+  Composer: (p: BoxProps) => {
     composer.props = p;
     return null;
   },
@@ -67,5 +72,47 @@ describe("a Home send that ends after another workspace is shown", () => {
     // back in the workspace it began in: the sent words are gone, and what was typed after them stays
     setDraftShop("shop-a");
     expect(getDraft(HOME_BOX)).toBe("and some more");
+  });
+
+  // A send with files reaches the box's `go` only after the Composer has asked each file for a byte, which is later than Send was pressed: another
+  // workspace may be shown by then, so `go` is told the workspace the box was opened in and does not ask which is shown.
+  it("clears what a send with files took from the draft of the workspace the Composer names, though another is shown by the time its files are checked", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    setDraft(HOME_BOX, "hello");
+    // the person switches while the files are checked, to a workspace whose own draft begins with the same word
+    setDraftShop("shop-b");
+    setDraft(HOME_BOX, "hello later");
+    let result: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      result = composer.props!.onSendFiles!("hello", [], "send", "enter", "hello", "shop-a");
+    });
+    await act(async () => {
+      asked.end!(sentTo);
+      expect(await result).toBe(true);
+    });
+    // the other workspace's draft is its own: the words that went were never in it
+    expect(getDraft(HOME_BOX)).toBe("hello later");
+    setDraftShop("shop-a");
+    expect(getDraft(HOME_BOX)).toBe("");
+  });
+
+  it("does the same for a send without files, which names its workspace too", async () => {
+    setDraftShop("shop-a");
+    await act(async () => root.render(draw()));
+    setDraft(HOME_BOX, "hello");
+    setDraftShop("shop-b");
+    setDraft(HOME_BOX, "hello later");
+    let result: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      result = composer.props!.onSend("hello", "send", "enter", "shop-a");
+    });
+    await act(async () => {
+      asked.end!(sentTo);
+      expect(await result).toBe(true);
+    });
+    expect(getDraft(HOME_BOX)).toBe("hello later");
+    setDraftShop("shop-a");
+    expect(getDraft(HOME_BOX)).toBe("");
   });
 });

@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { MAX_SHOP_ID } from "../../app/draftCut";
 import { resetDraftShop, setDraftShop } from "../../app/draftScope";
-import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
+import type { Stashed } from "../../app/stash";
+import { frontAfter, handDraft, handSpent, handWords, leaveWords, listenForDraft, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 describe("what a send took, told to a chat's box that opened again while it was on its way", () => {
   it("reaches the box open for that chat only, and nothing when none is open", () => {
@@ -165,6 +166,37 @@ describe("words handed to a chat's box, by the workspace the box was opened in",
     expect(late).toEqual([]);
     offFirst();
     offLate();
+  });
+
+  it("carry a taken draft on to the box open for its chat in the workspace the sender names, and say nothing was taken when none is open", () => {
+    const draft: Stashed = { id: "d1", text: "", files: [], at: 1, folder: "s900000001", from: "home", shop: "shop-a" };
+    setDraftShop("shop-a");
+    const a: string[] = [];
+    const offA = listenForDraft("kami", (d) => a.push(d.id));
+    setDraftShop("shop-b");
+    const b: string[] = [];
+    const offB = listenForDraft("kami", (d) => b.push(d.id));
+    // the box that read the files was opened in shop-a, so the draft goes to shop-a's box though shop-b is shown
+    expect(handDraft("kami", draft, "shop-a")).toBe(true);
+    expect([a, b]).toEqual([["d1"], []]);
+    // another chat's box is not it
+    expect(handDraft("ton", draft, "shop-a")).toBe(false);
+    offA();
+    // shop-b's box is not a stand-in for shop-a's: the caller keeps the draft to hand back
+    expect(handDraft("kami", draft, "shop-a")).toBe(false);
+    expect(b).toEqual([]);
+    offB();
+  });
+
+  it("carry a taken draft to a coding chat's box whichever workspace is open", () => {
+    const draft: Stashed = { id: "d2", text: "", files: [], at: 1, folder: "s900000002", from: "home", shop: "" };
+    setDraftShop("shop-a");
+    const seen: string[] = [];
+    const off = listenForDraft("agent:s1", (d) => seen.push(d.id));
+    setDraftShop("shop-b");
+    expect(handDraft("agent:s1", draft)).toBe(true);
+    expect(seen).toEqual(["d2"]);
+    off();
   });
 });
 

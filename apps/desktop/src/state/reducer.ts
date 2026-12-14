@@ -74,8 +74,7 @@ import {
   answerSlot,
   applyOpened,
 } from "./helpers";
-import { isCodingKey } from "../app/draftScope";
-import { folderKey, isSessionChat } from "./chatKeys";
+import { folderKey, isCodingKey, isSessionChat } from "./chatKeys";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
 import { addUsage, readUsage } from "./usage";
@@ -1084,7 +1083,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       );
       // A job of the last shop is not one of this shop's, so its canvas, any Add-member draft and any Pause everyone ask close. Words the app
       // was putting in a member's box that no box has taken (`ui.draft`, which is by chat key alone) are the last shop's too: the same member's
-      // box in this one must not take them. A coding chat's box is the same in every shop (app/draftScope.ts `isCodingKey`), so what waits
+      // box in this one must not take them. A coding chat's box is the same in every shop (`isCodingKey`, chatKeys.ts), so what waits
       // for it still waits. The words of a thread whose removal failed are kept in the draft of their own shop as well (createStore.ts
       // `removeThread`), so letting go of the event loses none.
       const draft = state.ui.draft && isCodingKey(state.ui.draft.bot) ? state.ui.draft : null;

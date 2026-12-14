@@ -247,7 +247,12 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   at most 50 drafts and as many files' words in all, the newest kept (also after a restart: the order is kept as it is read),
   so a shop that was not shown when the app closed finds its words when it is shown. While the team of the shop shown is not
   known yet (the bridge is not up, or the shop has none), the snapshot written holds, for that shop, the words the last
-  snapshot held for it, and never another shop's. Signing out does not clear any shop's drafts, as before.
+  snapshot held for it, and never another shop's. Signing out does not clear any shop's drafts, as before. A send that ends
+  after the person has switched shop, or a Set aside whose files are still being saved, takes the words it took out of the
+  draft of the shop its box was opened in, never of the one shown by then, unless another box of that chat has written that
+  draft since. A draft taken into a chat from Home's Drafts keeps its files' saved copies until a box holds them: a box that
+  goes first (a switch makes a new one) hands the draft to the box open for that chat in its shop, or keeps it for the next to
+  open, in memory only, so quitting before then loses the files.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

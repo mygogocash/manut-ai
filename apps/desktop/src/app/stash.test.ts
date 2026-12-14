@@ -10,12 +10,15 @@ import {
   draftFolders,
   dropDraft,
   filesOf,
+  handBack,
   intoChat,
   joinDraft,
   keepNewest,
   handLoose,
   letGo,
   parseStash,
+  readFiles,
+  releaseFiles,
   reloadStash,
   setDraftFiles,
   stashDraft,
@@ -277,6 +280,62 @@ describe("taking a draft into another chat", () => {
     const { files, missing } = await filesOf(takeDraft(d.id)!);
     expect(files.map((f) => f.name)).toEqual(["b.png"]);
     expect(missing).toEqual(["a.png"]);
+  });
+
+  // The box that takes a draft reads its files and lets the saved copies go only once it holds them: it may be gone before the read ends, and
+  // the draft is then handed back for the next box (Composer.tsx), with its copies still there.
+  it("reads the files without letting their saved copies go, which the box does once it holds them", async () => {
+    const w = world();
+    const d = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    const { files } = await readFiles(taken);
+    await tick();
+    expect(files.map((f) => f.name)).toEqual(["a.png"]);
+    expect(w.removed).toEqual([]);
+    expect(w.disk.size).toBe(1);
+    releaseFiles(taken);
+    await tick();
+    expect(w.removed).toEqual([d.folder]);
+    expect(w.disk.size).toBe(0);
+  });
+
+  it("hands a draft back for the next box of the chat to take, with its saved copies in place and kept from the sweep of old folders", async () => {
+    const w = world();
+    const d = (await stashDraft({ text: "words", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    expect(draftFolders()).toEqual([]);
+    handBack("friren", taken);
+    await tick();
+    expect(w.removed).toEqual([]);
+    // SESSIONS prunes every folder that is not named here, and this draft's files are still wanted
+    expect(draftFolders()).toEqual([d.folder]);
+    expect(takeHanded("friren")?.id).toBe(d.id);
+    expect(draftFolders()).toEqual([]);
+    expect(takeHanded("friren")).toBeNull();
+  });
+
+  it("hands a draft back to the workspace its box was opened in, not the one shown now", async () => {
+    world();
+    setDraftShop("shop-a");
+    const d = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    setDraftShop("shop-b");
+    handBack("friren", taken, "shop-a");
+    expect(takeHanded("friren", "shop-b")).toBeNull();
+    expect(takeHanded("friren", "shop-a")?.id).toBe(d.id);
+  });
+
+  it("keeps a draft handed to the chat since, and lets go of the files of the one handed back, as a box takes one draft at a time", async () => {
+    const w = world();
+    const first = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    const second = (await stashDraft({ text: "", files: [out("b.png", "B")], from: "kami" }, 2))!;
+    const older = takeDraft(first.id)!;
+    intoChat({ dispatch: () => undefined }, "friren", takeDraft(second.id)!);
+    handBack("friren", older);
+    await tick();
+    expect(w.removed).toEqual([first.folder]);
+    expect(takeHanded("friren")?.id).toBe(second.id);
+    expect(takeHanded("friren")).toBeNull();
   });
 });
 

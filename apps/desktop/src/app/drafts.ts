@@ -46,6 +46,16 @@ export function leftOfDraft(sent: string, now: string): string {
   return now.startsWith(sent) ? now.slice(sent.length).replace(/^\s+/, "") : now;
 }
 
+/** A send that ends after its box has gone took `sent` from a draft that is all that holds the words now (item 361): no box of the chat is
+ *  open in `shop` to be told (boxWords.ts `handSpent`), and the words must not come back when the person returns. `left` is the draft as the
+ *  box left it. A draft that has been written since is not this send's to change, as another box wrote it, and one the sender has already
+ *  settled itself (Home's send clears its own) must not be taken from twice, which would take a repeat of the same words typed after
+ *  them. The draft is kept to DRAFT_CAP, so `sent` is cut as the draft was: a send of more than a draft holds takes the whole of it. */
+export function settleSent(key: string, sent: string, left: string, shop?: string): void {
+  if (getDraft(key, shop) !== left) return;
+  setDraft(key, leftOfDraft(cutDraft(sent), left), shop);
+}
+
 /** What a chat is left with when the words of the files made by Attach as file are put back (item 324): those words first, then what
  *  the person typed after them. A draft holds MAX_LEN code points, as the box counts them, and each such file is past that alone, so the
  *  person's own words take their room first and whole, and the files' words, in the order they were made, fill what is left and are cut

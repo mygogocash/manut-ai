@@ -1,9 +1,9 @@
 // What a draft holds once a send has taken its words (item 248, app/drafts.ts `leftOfDraft`): the box that sent them and Home's
 // own bookkeeping both ask it, so words typed while a slow send was on its way are never cleared with the ones that went.
 import { afterEach, describe, expect, it } from "vitest";
-import { cutDraft, MAX_OTHER_DRAFTS } from "./draftCut";
+import { cutDraft, DRAFT_CAP, MAX_OTHER_DRAFTS } from "./draftCut";
 import { draftShop, setDraftShop } from "./draftScope";
-import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, unsentWordsOf, wordsBack } from "./drafts";
+import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, getDraft, leftOfDraft, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -35,6 +35,68 @@ describe("leftOfDraft", () => {
   it("keeps all of what was typed after a send of files alone, which took no words", () => {
     expect(leftOfDraft("", "next one")).toBe("next one");
     expect(leftOfDraft("", "  next one")).toBe("next one");
+  });
+});
+
+// A send that ends after its box has gone settles the draft the box left (item 361, `settleSent`): the words that went must not come back from
+// it, and a draft that anything else has written since is not the send's to change.
+describe("settleSent", () => {
+  afterEach(clearDrafts);
+
+  it("takes the words that went out of the draft the box left, and keeps what was typed after them", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "first");
+    settleSent("buddy", "first", "first", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("");
+    setDraft("buddy", "first second");
+    settleSent("buddy", "first", "first second", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("second");
+  });
+
+  it("changes only the draft of the workspace it names", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "same words", "shop-a");
+    setDraft("buddy", "same words", "shop-b");
+    settleSent("buddy", "same words", "same words", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("");
+    expect(getDraft("buddy", "shop-b")).toBe("same words");
+  });
+
+  it("leaves a draft that is not the one the box left, as another box wrote it or the sender has settled it already", () => {
+    setDraftShop("shop-a");
+    // the box left "Hi Hi", the sender took the first "Hi" itself, and a second taking would take the one typed since
+    setDraft("buddy", "Hi");
+    settleSent("buddy", "Hi", "Hi Hi", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("Hi");
+    // a draft written meanwhile by a box of the chat that was then left too
+    setDraft("buddy", "something new");
+    settleSent("buddy", "first", "first", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("something new");
+  });
+
+  it("is a second delivery that does nothing: the draft it leaves is not the one it was told of", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "Hi Hi");
+    settleSent("buddy", "Hi", "Hi Hi", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("Hi");
+    settleSent("buddy", "Hi", "Hi Hi", "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("Hi");
+  });
+
+  it("takes all of a send that is longer than a draft holds, and only that: one more than the limit, the limit, and one under", () => {
+    setDraftShop("shop-a");
+    for (const extra of [1, 0, -1]) {
+      const sent = "x".repeat(DRAFT_CAP + extra);
+      // what the box left is the box's text cut to what a draft holds
+      setDraft("buddy", sent);
+      settleSent("buddy", sent, getDraft("buddy", "shop-a"), "shop-a");
+      expect(getDraft("buddy", "shop-a")).toBe("");
+    }
+    // the words typed after a paste past the limit are past it as well, and were never in the draft
+    const sent = "y".repeat(DRAFT_CAP);
+    setDraft("buddy", `${sent} typed after`);
+    settleSent("buddy", sent, getDraft("buddy", "shop-a"), "shop-a");
+    expect(getDraft("buddy", "shop-a")).toBe("");
   });
 });
 

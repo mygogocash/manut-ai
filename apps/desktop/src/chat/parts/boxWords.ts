@@ -10,6 +10,7 @@
 // workspace as a trailing argument (a box names the one it was opened in, so what it hands on lands there however late it does); with
 // none named, it is the workspace that is open now.
 import { draftShop, isCodingKey, shopOf } from "../../app/draftScope";
+import type { Stashed } from "../../app/stash";
 
 type Take = (words: readonly string[]) => void;
 
@@ -75,6 +76,24 @@ export function listenForSpent(key: string, take: Spent, shop: string = draftSho
  *  is open, and then there is nothing to take them from. */
 export function handSpent(key: string, taken: string, shop?: string): boolean {
   return spent.hand(key, taken, shop);
+}
+
+// A draft taken into a chat from Home's Drafts (app/stash.ts) hands its files to the chat's box, which reads them back from their saved
+// copies. The box may go before the read ends (the person left the chat or switched workspace), and a box for that chat that opened again
+// meanwhile found nothing to take, as the first had taken the draft: so the draft goes on to the box open for the chat now. With none
+// open, the caller hands it back to be taken by the next box (stash.ts `handBack`).
+type Drafted = (draft: Stashed) => void;
+const drafted = channel<Drafted>();
+
+/** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes a draft handed on to it. */
+export function listenForDraft(key: string, take: Drafted, shop: string = draftShop()): () => void {
+  return drafted.listen(key, take, shop);
+}
+
+/** Hands a taken draft on to the box open for chat `key` in workspace `shop` (the open one when none is named). False when there is none,
+ *  and then nothing was taken. */
+export function handDraft(key: string, draft: Stashed, shop?: string): boolean {
+  return drafted.hand(key, draft, shop);
 }
 
 // The box shows the handed words and what the person typed whole, but the draft it writes holds 20,000 characters, and what the person

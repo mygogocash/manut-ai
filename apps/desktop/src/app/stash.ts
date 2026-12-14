@@ -187,10 +187,10 @@ export function useStash(): { list: readonly Stashed[]; dropped: Stashed | null 
   );
 }
 
-/** Every folder a kept draft's files are in (and the one whose Undo is offered): SESSIONS keeps them when it clears the
- *  folders of sessions that are gone. */
+/** Every folder a kept draft's files are in (the one whose Undo is offered, and the ones of drafts on their way into a box, which may wait
+ *  for a box that is not open yet): SESSIONS keeps them when it clears the folders of sessions that are gone. */
 export function draftFolders(): string[] {
-  return [...list, ...dropped.values()].flatMap((e) => (e.folder ? [e.folder] : []));
+  return [...list, ...dropped.values(), ...handed.values()].flatMap((e) => (e.folder ? [e.folder] : []));
 }
 
 let seq = 0;
@@ -342,9 +342,10 @@ export function takeLoose(key: string, shop?: string): File[] {
   return f;
 }
 
-/** A taken draft's files as files a box can hold, read back from their saved copies; the copies then go. A file that
- *  cannot be read is named in `missing`. */
-export async function filesOf(e: Stashed): Promise<{ files: File[]; missing: string[] }> {
+/** A taken draft's files as files a box can hold, read back from their saved copies. A file that cannot be read is named in `missing`.
+ *  The copies stay where they are: the box that holds the files lets them go (`releaseFiles`), and a box that has gone before the read
+ *  ends hands the draft on (`handBack`), so nothing is lost with it. */
+export async function readFiles(e: Stashed): Promise<{ files: File[]; missing: string[] }> {
   const out: File[] = [];
   const missing: string[] = [];
   // Each file comes back with the change time it was saved with, so the box tells it from every other file as it did before it was
@@ -360,8 +361,28 @@ export async function filesOf(e: Stashed): Promise<{ files: File[]; missing: str
       missing.push(f.name);
     }
   }
-  removeFolder(e.folder);
   return { files: out, missing };
+}
+
+/** The saved copies of a taken draft's files go: a box holds the files itself now. */
+export function releaseFiles(e: Stashed): void {
+  removeFolder(e.folder);
+}
+
+/** `readFiles`, then `releaseFiles`: for a caller that holds the files the moment they are read. */
+export async function filesOf(e: Stashed): Promise<{ files: File[]; missing: string[] }> {
+  const read = await readFiles(e);
+  releaseFiles(e);
+  return read;
+}
+
+/** A taken draft that the box which took it has gone from before it held the files (the person left the chat or switched workspace while
+ *  they were read): handed again to chat `key`'s box in `shop`, for the next box that opens to take, with its saved copies still on disk. A
+ *  draft handed to the chat since is newer and keeps its place, and this one's copies go, as a box takes one draft at a time. */
+export function handBack(key: string, e: Stashed, shop?: string): void {
+  const slot = slotOf(key, shop);
+  if (handed.has(slot)) return releaseFiles(e);
+  handed.set(slot, e);
 }
 
 /** The words a box holds after a draft is taken into it: what it held, then the draft, a blank line between. */
