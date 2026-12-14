@@ -19,18 +19,20 @@ import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import {
   BASE_REVISION,
+  NETWORK_KEPT,
   STEP_RESULTS,
   baseWords,
   checkoutWords,
   clip,
   countSwitches,
+  newNetwork,
+  noteSocket,
   parseArgs,
   runOutcome,
   stopAway,
   summaryMarkdown,
   toCsv,
   unmeasuredRows,
-  whereTo,
 } from "./lib.mjs";
 import { PATH_INFO, definePaths } from "./paths.mjs";
 
@@ -123,8 +125,9 @@ function ownFolder(path, what) {
   return abs;
 }
 
-/** Writes a kept file whole or not at all: a temporary file in the same folder, then a rename over the old one. */
-function writeKept(dir, name, text) {
+/** Writes a kept file (text or bytes) whole or not at all: a temporary file in the same folder, then a rename over the old one.
+ *  An old file that is a symlink, not a plain file, or another user's is refused, not replaced. */
+function writeKept(dir, name, data) {
   const target = join(dir, name);
   let st = null;
   try {
@@ -133,8 +136,10 @@ function writeKept(dir, name, text) {
     if (e.code !== "ENOENT") throw e;
   }
   if (st?.isSymbolicLink()) throw new Error(`${target} is a symlink; not writing through it`);
+  if (st && !st.isFile()) throw new Error(`${target} is not a plain file; not replacing it`);
+  if (st && typeof process.getuid === "function" && st.uid !== process.getuid()) throw new Error(`${target} belongs to another user; not replacing it`);
   const tmp = join(dir, `.${name}.${process.pid}.tmp`);
-  writeFileSync(tmp, text, { flag: "wx" });
+  writeFileSync(tmp, data, { flag: "wx" });
   renameSync(tmp, target);
 }
 
@@ -154,8 +159,9 @@ async function startServer(root, port, logPath) {
   const bin = join(desktop, "node_modules", ".bin", "vite");
   if (!existsSync(bin)) throw new Error("Vite is not installed in apps/desktop; run pnpm install first");
   if (!(await portFree(port))) throw new Error(`port ${port} on 127.0.0.1 is in use; stop what holds it or pass --port`);
-  const env = { ...process.env, MANUT_VITE_CACHE_DIR: VITE_CACHE };
-  delete env.VITE_MANUT_BRIDGE;
+  // empty, not removed: Vite keeps a variable the process already has over one from apps/desktop/.env or .env.local, and the app
+  // reads an empty bridge address as none (apps/desktop/src/lib/bridge.ts:15), so a developer's local file cannot set a bridge
+  const env = { ...process.env, MANUT_VITE_CACHE_DIR: VITE_CACHE, VITE_MANUT_BRIDGE: "" };
   const log = openSync(logPath, "w");
   let child;
   try {
@@ -283,7 +289,15 @@ class Recorder {
     const ms = performance.now() - t;
     const { sig, sw } = await this.settle();
     this.steps.push({ id, kind: "action", label, result, ms, observed: String(observed), switches: sw.count, switchKinds: sw.kinds, signature: sig });
-    if (this.shots) await this.page.screenshot({ path: join(this.shots, `${this.runId}-${id}.png`) }).catch(() => {});
+    // taken as bytes and written as every kept file is, so a planted link or another user's file in the folder is never written
+    // through; a screenshot is a help, so one that cannot be kept is left out rather than stopping the run
+    if (this.shots) {
+      try {
+        writeKept(this.shots, `${this.runId}-${id}.png`, await this.page.screenshot());
+      } catch {
+        // left out
+      }
+    }
   }
 
   async check(id, label, meta, fn) {
@@ -327,12 +341,18 @@ function pick(meta) {
   return out;
 }
 
-/** A fresh context as every run has it (window, language, zone, the path's stored data), with each request and socket off this
- *  computer stopped and counted. A hand-over gets exactly the same, so a facilitator's starting state is the runner's. */
+/** A fresh context as every run has it (window, language, zone, the path's stored data), held to Practice, with each request and
+ *  socket off this computer stopped and counted. A hand-over gets exactly the same, so a facilitator's starting state is the
+ *  runner's. */
 async function openContext(browser, base, def) {
   const storageState = def.storage ? { cookies: [], origins: [{ origin: base, localStorage: def.storage }] } : undefined;
   const context = await browser.newContext({ viewport: VIEWPORT, locale: LOCALE, timezoneId: TIMEZONE, storageState });
-  const network = { blocked: [], sockets: [] };
+  // the app's own switch for a page that walks Practice, read before the app starts (apps/desktop/src/lib/bridge.ts:17-20):
+  // with it the app runs in process whatever bridge address is configured, a second hold beside the empty VITE_MANUT_BRIDGE
+  await context.addInitScript(() => {
+    if (window.top === window) window.__MANUT_IN_PROCESS__ = true;
+  });
+  const network = newNetwork();
   await stopAway(context, network);
   return { context, network };
 }
@@ -352,7 +372,7 @@ async function runOnce({ browser, base, name, def, n, shots }) {
     if (m.type() === "error") keep(`console error: ${clip(m.text(), 300)}`);
   });
   // the dev server's own socket carries a token in its query; only where a socket went is kept, never its query
-  page.on("websocket", (ws) => network.sockets.push(whereTo(ws.url())));
+  page.on("websocket", (ws) => noteSocket(network, ws.url()));
   const startedAt = new Date().toISOString();
   const rec = new Recorder({ page, context, shots, runId });
   let state = null;
@@ -371,7 +391,8 @@ async function runOnce({ browser, base, name, def, n, shots }) {
   page.setDefaultTimeout(STEP_TIMEOUT_MS);
   const wallStart = performance.now();
   if (setupError) {
-    rec.steps.push({ id: "setup", kind: "action", label: "Make the starting state", result: "FAIL", ms: setupMs, observed: `The setup did not finish: ${setupError}`, switches: 0, switchKinds: [] });
+    // the setup's time stays in setupMs, untimed as every setup is; the record carries only its FAIL and why
+    rec.steps.push({ id: "setup", kind: "action", label: "Make the starting state", result: "FAIL", ms: null, observed: `The setup did not finish: ${setupError}`, switches: 0, switchKinds: [] });
   } else {
     await rec.begin();
     try {
@@ -383,7 +404,8 @@ async function runOnce({ browser, base, name, def, n, shots }) {
   const wallMs = performance.now() - wallStart;
   await context.close();
   const outcome = runOutcome(rec.steps);
-  const actions = rec.steps.filter((s) => s.kind === "action");
+  // the measured actions: a failed setup's record is not one of them, so it adds no time, switch or step to the run
+  const actions = rec.steps.filter((s) => s.kind === "action" && s.id !== "setup");
   return {
     runId,
     path: name,
@@ -396,7 +418,7 @@ async function runOnce({ browser, base, name, def, n, shots }) {
     switches: actions.reduce((sum, s) => sum + s.switches, 0),
     errors,
     errorCount,
-    network: { blocked: network.blocked.length, blockedFirst: network.blocked.slice(0, 5), sockets: network.sockets },
+    network: { ...network, kept: NETWORK_KEPT },
     stepCount: `${actions.length} actions, ${rec.steps.length - actions.length} checks`,
     startSignature: rec.startSignature ?? null,
     outcomeText: setupError ? `Setup did not finish: ${setupError}` : def.outcome(rec.steps),
@@ -411,6 +433,8 @@ function csvRowOf(run, meta) {
     `Wall ${Math.round(run.wallMs)} ms; setup ${Math.round(run.setupMs)} ms, untimed.`,
     run.failedChecks.length ? `Checks not as expected: ${run.failedChecks.join(" ")}.` : "",
     `Requests and sockets stopped on their way off this computer: ${run.network.blocked}.`,
+    run.network.blocked > run.network.blockedTo.length ? `Only the first ${run.network.blockedTo.length} of their destinations are kept.` : "",
+    run.network.socketsNotKept ? `Sockets to places past the first ${run.network.socketsTo.length} kept: ${run.network.socketsNotKept}.` : "",
     run.setupErrorCount ? `App errors during setup: ${run.setupErrorCount}.` : "",
     meta.sameAsBase === true ? "" : `App code ${baseWords(meta.sameAsBase)}.`,
     // the revision column names the app code; this says when the checkout's commit does not hold the runner that made the row
@@ -505,7 +529,7 @@ async function main() {
     client = `Chromium ${browser.version()} (Playwright ${playwrightVersion}), the desktop app's browser build (Vite ${viteVersion}), Practice mode`;
     // the first load compiles the app's modules; it is made once here, untimed, so run 1 is not slower than the others for that alone
     const warm = await browser.newContext({ viewport: VIEWPORT });
-    await stopAway(warm, { blocked: [], sockets: [] });
+    await stopAway(warm, newNetwork());
     const wp = await warm.newPage();
     const w0 = performance.now();
     await wp.goto(`${server.url}/`);
@@ -586,7 +610,7 @@ async function handOver({ chromium, root, rev, opts, def }) {
       page.once("close", done);
       browser.once("disconnected", done);
     });
-    console.log(`Requests and sockets stopped on their way off this computer during the session: ${network.blocked.length}.`);
+    console.log(`Requests and sockets stopped on their way off this computer during the session: ${network.blocked}.`);
   } finally {
     await stopAll();
     process.removeListener("SIGINT", onSignal);

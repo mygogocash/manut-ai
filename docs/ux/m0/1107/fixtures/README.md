@@ -31,7 +31,8 @@ not run on the machine that made this baseline, because it opens a window there;
 A fresh app with nothing stored, in Practice mode, at 1280 by 820, Thai locale, Bangkok time.
 
 - **By hand**, without the runner: start the app with `pnpm -C apps/desktop exec vite --host 127.0.0.1 --port 5391 --strictPort`
-  from the repository's root, with `VITE_MANUT_BRIDGE` unset, and open `http://127.0.0.1:5391/` in a new private window, so
+  from the repository's root with `VITE_MANUT_BRIDGE=` (empty) in front of it, which the app reads as no bridge even when a local
+  `.env` file names one (`apps/desktop/src/lib/bridge.ts:15`), and open `http://127.0.0.1:5391/` in a new private window, so
   nothing from an earlier session is stored. The welcome screen is the starting state.
 - **What 7b3b0ee71 cannot load**: the customer, their message and the recipient. Practice's only editable reply is a scripted ask,
   `Reply to Mali by email: "Your logo files will arrive tomorrow morning."` (`apps/desktop/src/runtime/mock/seed.ts:83-84`),

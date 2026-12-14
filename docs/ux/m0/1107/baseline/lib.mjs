@@ -120,18 +120,52 @@ export function whereTo(raw) {
   }
 }
 
+/** The most destinations a run keeps by name, of stopped requests and of sockets each; the counts beside them are always
+ *  complete. A hand-over can stay open for an hour, and a socket that reconnects would otherwise add itself every time. */
+export const NETWORK_KEPT = 50;
+
+/** A run's record of where its page tried to go: what was stopped on its way off this computer, and every socket it opened.
+ *  `socketsNotKept` counts the sockets whose place is not in `socketsTo` because the list was full, so a reader knows the list
+ *  is not the whole of where the sockets went. */
+export function newNetwork() {
+  return { blocked: 0, blockedTo: [], sockets: 0, awaySockets: 0, socketsTo: [], socketsNotKept: 0 };
+}
+
+/** Counts a stopped request or socket, and keeps where it was going while fewer than NETWORK_KEPT are kept. */
+export function noteBlocked(network, raw) {
+  network.blocked++;
+  if (network.blockedTo.length < NETWORK_KEPT) network.blockedTo.push(whereTo(raw));
+}
+
+/** Counts a socket the page opened, and one to another address apart (an address that does not parse counts as another);
+ *  keeps each distinct destination while fewer than NETWORK_KEPT are kept. */
+export function noteSocket(network, raw) {
+  network.sockets++;
+  let leaves = true;
+  try {
+    leaves = awaySocket(new URL(raw));
+  } catch {
+    // not an address this check can read, so it is not known to stay here
+  }
+  if (leaves) network.awaySockets++;
+  const to = whereTo(raw);
+  if (network.socketsTo.includes(to)) return;
+  if (network.socketsTo.length < NETWORK_KEPT) network.socketsTo.push(to);
+  else network.socketsNotKept++;
+}
+
 /** Stops every request and every socket from a browser context that would leave this computer, before it leaves, and counts
- *  each in `network.blocked` by where it was going. Call it before any page opens, so none is missed. It takes the context
- *  rather than importing Playwright, so its wiring is tested here without a browser. */
+ *  each (noteBlocked). Call it before any page opens, so none is missed. It takes the context rather than importing Playwright,
+ *  so its wiring is tested here without a browser. */
 export async function stopAway(context, network) {
   await context.route(away, (route) => {
-    network.blocked.push(whereTo(route.request().url()));
+    noteBlocked(network, route.request().url());
     return route.abort();
   });
   // a routed socket whose handler never connects it to its server stays inside the page (Playwright's WebSocketRoute); it is
   // closed there
   await context.routeWebSocket(awaySocket, (ws) => {
-    network.blocked.push(whereTo(ws.url()));
+    noteBlocked(network, ws.url());
     return ws.close();
   });
 }
@@ -295,15 +329,17 @@ export function summaryMarkdown(meta, runs) {
   for (const path of [...new Set(runs.map((r) => r.path))]) {
     const mine = runs.filter((r) => r.path === path);
     out.push(`## ${path}`, "");
+    // the complete count of app errors, not the messages kept (run.mjs keeps at most ERRORS_KEPT of them)
     out.push(mdTable(["Run", "Result", "Steps", "Elapsed ms", "Wall ms", "Context switches", "App errors", "Unsupported", "Failed checks"],
-      mine.map((r) => [r.runId, r.result, r.stepCount, Math.round(r.elapsedMs), Math.round(r.wallMs), r.switches, r.errors.length, r.unsupported.join(" ") || "none", r.failedChecks.join(" ") || "none"])));
+      mine.map((r) => [r.runId, r.result, r.stepCount, Math.round(r.elapsedMs), Math.round(r.wallMs), r.switches, r.errorCount ?? r.errors.length, r.unsupported.join(" ") || "none", r.failedChecks.join(" ") || "none"])));
     out.push("");
-    // the steps of the run that recorded the most, so a run that stopped in its setup does not hide the others' steps
-    const fullest = mine.reduce((a, r) => (r.steps.length > a.steps.length ? r : a), mine[0]);
-    const rows = fullest.steps.map(({ id }) => {
+    // every step any run recorded, in the order the runs met them, so a step only one run has (a failed setup) keeps its row
+    const ids = [...new Set(mine.flatMap((r) => r.steps.map((s) => s.id)))];
+    const rows = ids.map((id) => {
       const each = mine.map((r) => r.steps.find((s) => s.id === id));
-      // a run that stopped before this step says so, rather than lending it another run's result
-      const results = [...new Set(each.map((s) => s?.result ?? "not reached"))].join(" / ");
+      // a run that stopped before this step says so, rather than lending it another run's result; a setup is recorded only
+      // when it fails, so a run without that record set up
+      const results = [...new Set(each.map((s) => s?.result ?? (id === "setup" ? "PASS" : "not reached")))].join(" / ");
       const ms = median(each.map((s) => s?.ms));
       const first = each.find(Boolean);
       const switched = [...new Set(each.flatMap((s) => s?.switchKinds ?? []))].join(" ");

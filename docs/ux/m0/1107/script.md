@@ -230,15 +230,17 @@ Supported at 7b3b0ee71: the lane's Preview, its Start, Design, a pick on the pri
 the box beside the unsent message (B9 to B16). The pick names the element and its text, not the source file or the revision
 (B17, read from source, #1118).
 
-**Card B-4** (action, steps B18 to B22):
+**Card B-4** (action, steps B18 to B25):
 
-> สลับไปมุมมองง่าย (Simple) แล้วกลับมามุมมองนักพัฒนา (Developer) อีกครั้ง แล้วตรวจว่าข้อความ โน้ต และหน้าพรีวิว ยังอยู่ครบ
+> สลับไปมุมมองง่าย (Simple) แล้วเปิดงานนี้ดูในมุมมองนั้น จากนั้นกลับมามุมมองนักพัฒนา (Developer) อีกครั้ง แล้วตรวจว่าข้อความ โน้ต และหน้าพรีวิว
+> ยังอยู่ครบ
 >
-> Switch to the Simple view and back to the Developer view, then check that your message, the note and the preview are all still
-> there.
+> Switch to the Simple view and open this task there. Then go back to the Developer view, and check that your message, the note
+> and the preview are all still there.
 
-At 7b3b0ee71 all three are kept through the round trip (B22). Path B is complete when B-4's check is done; card B-1's part (2) is
-recorded as unsupported, not as the participant's failure.
+At 7b3b0ee71 the task opened in Simple still holds the message and the note chip, and its header says the preview is running
+(B21); back in Developer all three are there (B25). Path B is complete when B-4's check is done; card B-1's part (2) is recorded
+as unsupported, not as the participant's failure.
 
 ## Path C: one stale check among ten lanes (engineer group)
 

@@ -1,10 +1,12 @@
 // Tests of check-docs.mjs, with a stand-in for the base so they need no particular commit:
 //   node --test docs/ux/m0/1107/baseline/*.test.mjs
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { checkCitation, findCitations, parseLink, pathToken, tableProblems } from "./check-docs.mjs";
+import { checkCitation, findCitations, parseLink, pathToken, readerAtBase, tableProblems } from "./check-docs.mjs";
 import { BASE_REVISION } from "./lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..");
@@ -69,6 +71,38 @@ test("a commit link must point at the base, and this folder's own files are read
   assert.match(check("../../../../../../outside.md", "link").why, /outside the repository/);
 });
 
+test("a link into this repository with a query is still checked, and one the check cannot read fails", () => {
+  assert.deepEqual(parseLink("https://github.com/mygogocash/manut-ai/blob/c80825305/apps/missing.ts?plain=1"), { kind: "commit", sha: "c80825305", path: "apps/missing.ts", from: null, to: null });
+  assert.match(check("https://github.com/mygogocash/manut-ai/blob/c80825305/apps/missing.ts?plain=1", "link").why, /not the M0 base/);
+  assert.equal(check(`https://github.com/mygogocash/manut-ai/blob/${BASE_REVISION}/apps/desktop/src/i18n/index.ts?plain=1#L3`, "link").ok, true);
+  for (const link of ["https://github.com/mygogocash/manut-ai/pulls", "https://github.com/mygogocash/manut-ai/blob/alpha/apps/a.ts", "https://github.com/mygogocash/manut-ai"]) {
+    assert.equal(parseLink(link).kind, link.endsWith("manut-ai") ? "external" : "unsupported", link);
+  }
+  assert.match(check("https://github.com/mygogocash/manut-ai/pulls", "link").why, /cannot read/);
+  assert.deepEqual(parseLink("https://github.com/someone/else/blob/abc1234/x.ts"), { kind: "external" });
+});
+
+test("a path is made one form before it decides anything, so a climb out of this folder is read at the base", () => {
+  // read on disk before, with the unmade path as its note; now the root's file, read through the base
+  assert.equal(check("docs/ux/m0/1107/../../../../apps/desktop/src/i18n/index.ts:2").note, "apps/desktop/src/i18n/index.ts");
+  assert.match(check("docs/ux/m0/1107/../../../../../outside.md").why, /outside the repository/);
+  assert.equal(check("docs/ux/m0/1107/baseline/../script.md").note, "docs/ux/m0/1107/script.md");
+});
+
+test("a file over the byte limit is a FAIL and is not read, here and at the base", () => {
+  const size = statSync(resolve(root, "docs/ux/m0/1107/fixtures/bakery-menu.html")).size;
+  assert.equal(check("fixtures/bakery-menu.html", "link", { maxBytes: size }).ok, true);
+  assert.match(check("fixtures/bakery-menu.html", "link", { maxBytes: size - 1 }).why, new RegExp(`is ${size} bytes, over the check's limit of ${size - 1}`));
+  const big = check("apps/desktop/src/i18n/index.ts", "code", { readBase: () => ({ tooLarge: 99 }) });
+  assert.equal(big.ok, false);
+  assert.match(big.why, /99 bytes at the base, over the check's limit/);
+  // the reader itself, on this checkout's own commit, which every clone has; the size is git's, whatever the working tree holds
+  const file = "docs/ux/m0/1107/baseline/lib.mjs";
+  const bytes = Number(execFileSync("git", ["-C", root, "cat-file", "-s", `HEAD:${file}`], { encoding: "utf8" }).trim());
+  assert.deepEqual(readerAtBase(root, "HEAD", bytes - 1)(file), { tooLarge: bytes });
+  assert.equal(typeof readerAtBase(root, "HEAD", bytes)(file), "string");
+});
+
 test("issue links are form only offline, and asked about online", () => {
   const link = "https://github.com/mygogocash/manut-ai/issues/1107";
   assert.equal(check(link, "link").note, "issue or pull request, form only");
@@ -83,4 +117,13 @@ test("tableProblems finds a short row, a long row and a missing delimiter row, a
   assert.deepEqual(tableProblems("| a | b |\n| --- | --- |\n| 1 | 2 | 3 |"), [{ line: 3, problem: "3 cells where the header has 2" }]);
   assert.deepEqual(tableProblems("| a | b |\n| 1 | 2 |"), [{ line: 1, problem: "a table needs a delimiter row under its header" }]);
   assert.deepEqual(tableProblems("```\n| not | a table\n```"), []);
+});
+
+test("a fence closes only at a fence of its own character and at least its length, with nothing after it", () => {
+  const md = ["````md", "```", "`apps/inside.ts:1`", "````", "`apps/after.ts:2`", "~~~", "`apps/tilde.ts:3`", "```", "`apps/still.ts:4`", "~~~", "```", "``` js", "`apps/open.ts:5`", "```", "`apps/out.ts:6`"].join("\n");
+  assert.deepEqual(findCitations(md).map((c) => c.target), ["apps/after.ts:2", "apps/out.ts:6"]);
+  // three backticks with a backtick after them on the same line are a code span, not a fence (CommonMark), so nothing is hidden
+  assert.deepEqual(findCitations(["```apps/inline.ts:7```", "`apps/next.ts:8`"].join("\n")).map((c) => c.target), ["apps/inline.ts:7", "apps/next.ts:8"]);
+  // a table inside a long fence is not checked, and one after it is
+  assert.deepEqual(tableProblems(["````", "```", "| a | b |", "````", "| a |", "| --- |", "| 1 | 2 |"].join("\n")), [{ line: 7, problem: "2 cells where the header has 1" }]);
 });

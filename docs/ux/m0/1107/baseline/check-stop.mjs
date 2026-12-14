@@ -9,7 +9,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stopAway } from "./lib.mjs";
+import { newNetwork, stopAway } from "./lib.mjs";
 
 /** How long the check waits for each signal (the request's failure, the socket's close) before it counts it as not seen. */
 const WAIT_MS = 5_000;
@@ -23,7 +23,7 @@ async function main() {
   const browser = await chromium.launch();
   try {
     const context = await browser.newContext();
-    const network = { blocked: [], sockets: [] };
+    const network = newNetwork();
     await stopAway(context, network);
     let answered = 0;
     context.on("response", () => answered++);
@@ -52,7 +52,7 @@ async function main() {
       ["the request was refused in the page, with no answer from anywhere", seen.fetched === "refused" && answered === 0],
       [`it failed on the route (${failure})`, failure === "net::ERR_FAILED"],
       ["the socket closed in the page and never reached the network", seen.closed === "closed" && socketsSeen === 0],
-      ["both were counted, without their queries", JSON.stringify(network.blocked) === JSON.stringify(counted)],
+      ["both were counted, without their queries", network.blocked === 2 && JSON.stringify(network.blockedTo) === JSON.stringify(counted)],
     ];
     for (const [what, ok] of checks) console.log(`${ok ? "PASS" : "FAIL"} ${what}`);
     return checks.every(([, ok]) => ok) ? 0 : 1;

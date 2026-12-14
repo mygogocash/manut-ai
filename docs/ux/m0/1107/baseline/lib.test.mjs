@@ -10,6 +10,7 @@ import {
   COLUMNS,
   MAX_RUNS,
   PATH_NAMES,
+  NETWORK_KEPT,
   away,
   awaySocket,
   baseWords,
@@ -20,6 +21,9 @@ import {
   csvRow,
   mdTable,
   median,
+  newNetwork,
+  noteBlocked,
+  noteSocket,
   parseArgs,
   runOutcome,
   stopAway,
@@ -208,7 +212,7 @@ test("stopAway stops and counts requests and sockets off this computer, and lets
     route: async (match, handler) => void (registered.route = { match, handler }),
     routeWebSocket: async (match, handler) => void (registered.socket = { match, handler }),
   };
-  const network = { blocked: [], sockets: [] };
+  const network = newNetwork();
   await stopAway(context, network);
   assert.equal(registered.route.match(new URL("https://api.example.com/v1")), true);
   assert.equal(registered.route.match(new URL("http://127.0.0.1:5391/")), false);
@@ -218,7 +222,29 @@ test("stopAway stops and counts requests and sockets off this computer, and lets
   await registered.route.handler({ request: () => ({ url: () => "https://api.example.com/v1?key=abc" }), abort: async () => done.push("aborted") });
   await registered.socket.handler({ url: () => "wss://example.com/s?token=abc", close: async () => done.push("closed"), connectToServer: () => done.push("connected") });
   assert.deepEqual(done, ["aborted", "closed"]);
-  assert.deepEqual(network.blocked, ["https://api.example.com/v1", "wss://example.com/s"]);
+  assert.equal(network.blocked, 2);
+  assert.deepEqual(network.blockedTo, ["https://api.example.com/v1", "wss://example.com/s"]);
+});
+
+test("the network record keeps NETWORK_KEPT destinations and counts every one", () => {
+  const network = newNetwork();
+  for (let i = 0; i <= NETWORK_KEPT; i++) noteBlocked(network, `https://example.com/${i}?key=${i}`);
+  assert.equal(network.blocked, NETWORK_KEPT + 1);
+  assert.equal(network.blockedTo.length, NETWORK_KEPT);
+  assert.equal(network.blockedTo.at(-1), `https://example.com/${NETWORK_KEPT - 1}`);
+  // a socket that reconnects is counted each time and kept once; one to another address, or to none that parses, is counted apart
+  for (let i = 0; i < 3; i++) noteSocket(network, "ws://127.0.0.1:5391/?token=abc");
+  noteSocket(network, "wss://example.com/s");
+  noteSocket(network, "not an address");
+  assert.deepEqual([network.sockets, network.awaySockets], [5, 2]);
+  assert.deepEqual(network.socketsTo, ["ws://127.0.0.1:5391/", "wss://example.com/s", "(an address that does not parse)"]);
+  const many = newNetwork();
+  for (let i = 0; i <= NETWORK_KEPT; i++) noteSocket(many, `ws://127.0.0.1:${5000 + i}/`);
+  assert.deepEqual([many.sockets, many.socketsTo.length, many.awaySockets, many.socketsNotKept], [NETWORK_KEPT + 1, NETWORK_KEPT, 0, 1]);
+  // a place not kept is counted each time a socket goes there, since the record cannot tell it was seen; a kept one never is
+  noteSocket(many, `ws://127.0.0.1:${5000 + NETWORK_KEPT}/`);
+  noteSocket(many, "ws://127.0.0.1:5000/");
+  assert.deepEqual([many.sockets, many.socketsNotKept], [NETWORK_KEPT + 3, 2]);
 });
 
 test("whereTo keeps only where a request went, never its sign-in, query or fragment", () => {
@@ -236,15 +262,22 @@ test("checkoutWords says whether the app code or the runner's own files have unc
   );
 });
 
-test("summaryMarkdown lists every run and every step, from the run that recorded the most", () => {
+test("summaryMarkdown lists every run, every step any run recorded, and the complete count of app errors", () => {
   const step = (id, kind, result, ms, switchKinds = []) => ({ id, kind, label: `step ${id}`, result, ms, switchKinds });
-  const run = (n, steps, result) => ({ runId: `p-auto-${n}`, path: "p", result, stepCount: `${steps.length} steps`, elapsedMs: 100 * n, wallMs: 150 * n, switches: 1, errors: [], unsupported: [], failedChecks: [], steps });
+  const run = (n, steps, result, errorCount = 0) => ({
+    runId: `p-auto-${n}`, path: "p", result, stepCount: `${steps.length} steps`, elapsedMs: 100 * n, wallMs: 150 * n, switches: 1,
+    // the runner keeps at most 50 messages and counts every error
+    errors: Array.from({ length: Math.min(errorCount, 50) }, (_, i) => `console error: ${i}`), errorCount, unsupported: [], failedChecks: [], steps,
+  });
   const meta = { revisionShort: "7b3b0ee71", head: "f".repeat(40), sameAsBase: true, dirty: false, startedAt: "s", endedAt: "e", client: "c", loadStart: "1", loadEnd: "2" };
   const md = summaryMarkdown(meta, [
     run(1, [step("setup", "action", "FAIL", 5)], "FAIL"),
-    run(2, [step("X1", "action", "PASS", 10, ["page"]), step("X2", "check", "UNSUPPORTED", 1)], "PARTIAL"),
+    run(2, [step("X1", "action", "PASS", 10, ["page"]), step("X2", "check", "UNSUPPORTED", 1)], "PARTIAL", 51),
     run(3, [step("X1", "action", "PASS", 30), step("X2", "check", "UNSUPPORTED", 3)], "PARTIAL"),
   ]);
+  assert.match(md, /\| p-auto-2 \| PARTIAL \| 2 steps \| 200 \| 300 \| 1 \| 51 \| none \| none \|/);
+  // the failed setup keeps its row although the runs that set up have no such step
+  assert.match(md, /\| setup \| action \| step setup \| FAIL \/ PASS \| 5 \|  \|/);
   assert.match(md, /^Checkout: f{40}; app code identical to the M0 base 7b3b0ee71\. Run s to e \(UTC\)\.$/m);
   assert.match(summaryMarkdown({ ...meta, runnerDirty: true }, []), /; the runner's own files have uncommitted changes, so the commit does not name the runner that ran\./);
   // the runner adds the file's one final newline, so the summary itself ends on its last table's line

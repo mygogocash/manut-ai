@@ -28,9 +28,10 @@ each path. No run saw an app error, and no run sent a request or opened a socket
   shown. Editing it offers only Save and send or Cancel. After Save and send the screen says `Sent the reply "..." (approved: once).`
   although nothing left the computer, with "Practice mode" only on the sidebar's line.
 - **owner-engineer**: the Simple view has no preview, so the owner cannot mark the price, and the Simple and Developer switch is not
-  in the open lane. In Developer, the preview, Design, a pick on the price and a note chip all work, and the owner's unsent message,
-  the note chip, the lane and the running preview all survive a round trip from Developer to Simple and back. The pick names the
-  element and its text, not a file or a revision.
+  in the open lane. In Developer, the preview, Design, a pick on the price and a note chip all work. On a round trip the lane,
+  reopened in Simple, still holds the owner's unsent message and the note chip, and its header says the preview is running; back
+  in Developer the lane, the message, the chip and the running preview are all there. The pick names the element and its text,
+  not a file or a revision.
 - **parallel**: the stale lane is the only row of ten that reads differently, but it reads "Not run yet", the words a lane that
   never ran also shows; why it is stale is only in its tooltip, its details and its Tests tab. Eight of the ten lanes fit in the
   sidebar at 1280 by 820. The original lane's unsent instruction and its pane survive the trip.
@@ -56,9 +57,14 @@ node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3
 ```
 
 in the checkout `86d537258`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
-identical to 7b3b0ee71 (both recorded in `results/7b3b0ee71/runs.json`). The same command
-with `--hand <path>` opens one path's starting state in a visible window for a facilitator and measures nothing
-(`fixtures/README.md`).
+identical to 7b3b0ee71 (both recorded in `results/7b3b0ee71/runs.json`).
+
+For a facilitator, `--hand` opens one path's starting state in a visible window and measures nothing. It replaces the measuring
+options, so it takes no option but `--port` (`fixtures/README.md`):
+
+```sh
+node docs/ux/m0/1107/baseline/run.mjs --hand owner-engineer
+```
 
 ## Acceptance map
 
@@ -115,7 +121,8 @@ its file and its owning issue, not a gap in the run.
 | B5 to B8 | Switch through the Code page and find the same lane with the owner's note | Supported: 3 context switches | automated | `apps/desktop/src/app/drafts.ts:3-5` | |
 | B9 to B16 | In Developer: Preview, Start, Design, pick the price, the note, Add to chat | Supported: the pick reads `span: ฿59`, and one note chip sits beside the unsent note | automated | `apps/desktop/src/chat/box/carry.ts:18-19` | |
 | B17 | The mark names its file and revision | Not supported: a pick carries type, tag, text, attributes, styles and component | source | `apps/desktop/e2e/design-mode.ts:137` | #1118 |
-| B18 to B22 | Developer to Simple and back: the same lane, note, mark and preview | Supported: all four kept, 4 context switches | automated | `apps/desktop/src/chat/box/carry.ts:18-19` | #1113 |
+| B18 to B21 | To Simple, and the lane opened there: the same lane, note and mark | Supported: all three kept, and the header says the preview is running; 3 context switches | automated | `apps/desktop/src/code/ownerLane.tsx:36`, `apps/desktop/src/code/ownerLane.tsx:62` | #1113 |
+| B22 to B25 | Back to Developer: the same lane, note, mark and preview | Supported: all four kept, 3 context switches | automated | `apps/desktop/src/chat/box/carry.ts:18-19` | #1113 |
 
 ### parallel
 
@@ -161,7 +168,10 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 ## Method
 
 - **Client.** The desktop app's browser build, served by its own Vite dev server, with no bridge address, which runs Practice,
-  the in-process runtime (`apps/desktop/src/runtime/index.ts:1-8`). Lanes run on the browser's stand-in session host
+  the in-process runtime (`apps/desktop/src/runtime/index.ts:1-8`). Two things hold it there: the runner gives the server an
+  empty `VITE_MANUT_BRIDGE`, which the app reads as none, so a local `.env` file cannot name a bridge
+  (`apps/desktop/src/lib/bridge.ts:15`), and it sets the app's own in-process switch in every page before the app starts
+  (`apps/desktop/src/lib/bridge.ts:17-20`). Lanes run on the browser's stand-in session host
   (`apps/desktop/src/sessions/host.mock.ts`) and previews on its stand-in preview host (`apps/desktop/src/code/previewHost.ts`),
   as in the repository's browser specs. The native desktop app was not built (`fixtures/README.md` says what the runner adds
   that the desktop shell would).
@@ -177,7 +187,9 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
   shows only after an action's signal is charged to that action; no run had one.
 - **Errors** are the page's own errors and console errors. **Requests**: every request and every socket to an address other than
   this computer is stopped before it leaves and counted, by where it was going, without its sign-in, query or fragment; each
-  socket to this computer is recorded the same way. `baseline/check-stop.mjs` checks the stopping in real Chromium.
+  socket to this computer is recorded the same way. Every one is counted; the first 50 destinations of the stopped ones and the
+  first 50 distinct places of the sockets are kept (`NETWORK_KEPT` in `baseline/lib.mjs`), and a run's notes say how many went
+  past them. `baseline/check-stop.mjs` checks the stopping in real Chromium.
 - **Revision.** The runner records the checkout, whether its app code (`apps`, `packages`, the lockfile and the workspace files)
   is identical to 7b3b0ee71, whether that app code has uncommitted changes, and whether its own scripts and fixtures do. The
   checkout names the runner that made a result only when they do not.
@@ -211,7 +223,7 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 
 | Input | What it is | On these paths |
 | --- | --- | --- |
-| #1078 [361] | A draft stays with its workspace | Drafts are kept on paths B and C (B8, B22, C12) within one workspace; switching workspaces is not on these paths |
+| #1078 [361] | A draft stays with its workspace | Drafts are kept on paths B and C (B8, B21, B25, C12) within one workspace; switching workspaces is not on these paths |
 | #1079 [362] | Needs you's states | Path A: nothing is left waiting after the answer (A24); the other states are not on these paths |
 | #1080 [363] | The approval card's honest states | Path A: the settled card and Practice's "Sent the reply" (A21) |
 | #1084 [367] | The diff as an editor's | Paths B and C open a lane on its Diff tab; the diff itself is not checked |
@@ -245,15 +257,15 @@ dictionary, is later (`docs/plan.md:713`), and row 372, the owner's preview in S
 
 | Check | Command | Result |
 | --- | --- | --- |
-| Unit and fixture tests (31) | `node --test docs/ux/m0/1107/baseline/*.test.mjs` | PASS |
-| Each test can fail | Each of 26 deliberate breaks in `lib.mjs` (17) and `check-docs.mjs` (9) failed a test (one test was strengthened until it did) | PASS |
+| Unit and fixture tests (36) | `node --test docs/ux/m0/1107/baseline/*.test.mjs` | PASS |
+| Each test can fail | 26 deliberate breaks, run against the code as it is here, each failed a test: 18 of the latest fixes (`check-docs.mjs` 10, `lib.mjs` 8) and 8 earlier ones. Three did not at first, so two tests were strengthened and a condition that could never change a result was taken out. 18 more breaks failed a test at the commits they were made on | PASS |
 | Requests and sockets off this computer are stopped, in real Chromium | `node docs/ux/m0/1107/baseline/check-stop.mjs` (addresses under `.invalid`, which never resolve; with `stopAway` taken out it fails 3 of its 4 checks) | PASS, 4 of 4 |
 | The automated baseline, 3 runs of each path | `node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71` | 9 of 9 runs reached their end, all PARTIAL, exit 0 |
 | Every link and cited path resolves at the base or in this folder; every table keeps its columns | `node docs/ux/m0/1107/baseline/check-docs.mjs --online` | PASS |
 | Whitespace | `git diff --check` | PASS |
 | CodeRabbit's pre-push rules | `python3 .claude/skills/coderabbit-standard/scripts/cr-prepush.py` | clean |
 | Typecheck | none: no TypeScript added | SKIPPED |
-| The whole gate | `pnpm test` and `pnpm typecheck` | SKIPPED here, as the brief says; CI runs the jobs its change check picks for this diff, which the pull request's checks list |
+| The whole gate | `pnpm test` and `pnpm typecheck` | NOT RUN on this Mac: the lead's brief for this item says "No whole gate on this Mac". The diff adds only files under `docs/ux/m0/1107/`: no TypeScript, and none of the files the root test script names. CI ran the jobs its change check picks for that diff (What changed, API tests, Desktop tests and CI result), which are not the whole gate |
 | The hand-over | `node docs/ux/m0/1107/baseline/run.mjs --hand <path>` | SKIPPED: it opens a window |
 
 ## Files

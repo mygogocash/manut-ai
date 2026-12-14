@@ -252,8 +252,16 @@ export function definePaths({ here, root }) {
         }, async () => {
           const answer = await answerText(page);
           const settled = (await page.getByTestId("card-line").last().innerText()).replace(/\s+/g, " ").trim();
-          const saysSent = /\bsent\b/i.test(answer) && !/(nothing|not) (was |is )?sent|practice/i.test(`${answer} ${settled}`);
-          return { result: saysSent ? "FAIL" : "PASS", observed: `Card: "${settled}". Manut: "${answer}".` };
+          // a PASS needs the screen to say plainly that nothing was sent, and nowhere that it was: silence about it is not
+          // evidence, and naming Practice does not take back a "Sent"
+          const both = `${answer} ${settled}`;
+          const notSent = String.raw`\b(?:nothing|not)\s+(?:was\s+|is\s+|has\s+been\s+|been\s+)?sent\b`;
+          const saysNotSent = new RegExp(notSent, "i").test(both);
+          const saysSent = /\bsent\b/i.test(both.replace(new RegExp(notSent, "gi"), ""));
+          return {
+            result: saysNotSent && !saysSent ? "PASS" : "FAIL",
+            observed: `Says nothing was sent: ${saysNotSent}. Says sent: ${saysSent}. Card: "${settled}". Manut: "${answer}".`,
+          };
         });
         await rec.check("A22", "Practice is named on screen", {
           expected: "The screen says this is Practice",
@@ -268,9 +276,9 @@ export function definePaths({ here, root }) {
           evidence: "run.mjs stops and counts every such request and socket",
           owner: "none",
         }, async () => {
-          const away = network.blocked.length;
-          const sockets = network.sockets.filter((u) => !/^wss?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u));
-          return { result: away === 0 && sockets.length === 0 ? "PASS" : "FAIL", observed: `Requests and sockets to other addresses, stopped: ${away}${away ? ` (${network.blocked.slice(0, 3).join(", ")})` : ""}. Sockets to other addresses seen in the page: ${sockets.length}.` };
+          const away = network.blocked;
+          const sockets = network.awaySockets;
+          return { result: away === 0 && sockets === 0 ? "PASS" : "FAIL", observed: `Requests and sockets to other addresses, stopped: ${away}${away ? ` (${network.blockedTo.slice(0, 3).join(", ")})` : ""}. Sockets to other addresses seen in the page: ${sockets}.` };
         });
         await rec.check("A24", "Nothing is left waiting in Needs you", {
           expected: "No count beside Needs you after the answer",
@@ -428,15 +436,40 @@ export function definePaths({ here, root }) {
           await page.getByTestId("code-view-simple").click();
           await page.locator('[data-testid="code-view-switch"][data-view="owner"]').waitFor();
         });
-        await rec.act("B20", "Choose Developer", async () => {
+        // The owner reopens the lane in Simple before going back, so the round trip shows what Simple itself keeps, and not only what
+        // Developer finds after a switch it never drew.
+        await rec.act("B20", "Open the lane from the sidebar in Simple", async () => {
+          await laneButton(page, state.id).click();
+          await page.locator('[data-testid="session-lane"][data-code-view="owner"]').waitFor();
+        });
+        await rec.check("B21", "In Simple: same lane, the owner's note and the mark", {
+          expected: "The same lane drawn in the Simple view, with the unsent note and one note chip in its box (#1113)",
+          evidence: "apps/desktop/src/code/ownerLane.tsx:36",
+          owner: "#1113",
+        }, async () => {
+          const view = await page.getByTestId("session-lane").getAttribute("data-code-view");
+          const draft = await composer(page).inputValue();
+          const chips = await page.getByTestId("carry-chip").count();
+          const same = (await laneButton(page, state.id).getAttribute("aria-current")) === "true";
+          // The owner's view draws no pane, so the preview is not looked for here; its header's line is noted, not judged.
+          const line = page.getByTestId("owner-preview");
+          const previewLine = (await line.count()) > 0 ? await line.getAttribute("data-state") : "none";
+          const ok = view === "owner" && same && draft === owner.ownerDraft && chips === 1;
+          return { result: ok ? "PASS" : "FAIL", observed: `View: ${view}. Same lane: ${same}. Box: "${draft}". Chips: ${chips}. The header's preview line: ${previewLine}.` };
+        });
+        await rec.act("B22", "Go to Code in the sidebar", async () => {
+          await page.getByTestId("menu-code").click();
+          await page.getByTestId("code-view-switch").waitFor();
+        });
+        await rec.act("B23", "Choose Developer", async () => {
           await page.getByTestId("code-view-developer").click();
           await page.locator('[data-testid="code-view-switch"][data-view="developer"]').waitFor();
         });
-        await rec.act("B21", "Open the lane from the sidebar", async () => {
+        await rec.act("B24", "Open the lane from the sidebar", async () => {
           await laneButton(page, state.id).click();
-          await page.getByTestId("session-lane").waitFor();
+          await page.locator('[data-testid="session-lane"][data-code-view="developer"]').waitFor();
         });
-        await rec.check("B22", "After the round trip: same lane, note, mark and preview", {
+        await rec.check("B25", "After the round trip: same lane, note, mark and preview", {
           expected: "The lane, the unsent note, the mark and the running preview are all still there (#1113)",
           evidence: "apps/desktop/src/chat/box/carry.ts:18",
           owner: "#1113",
@@ -451,7 +484,7 @@ export function definePaths({ here, root }) {
       },
       outcome(steps) {
         const get = (id) => steps.find((s) => s.id === id);
-        return `Marking in Simple: ${get("B3")?.result ?? "not reached"}. After the switch: ${get("B8")?.observed ?? "not reached"} After the round trip: ${get("B22")?.observed ?? "not reached"}`;
+        return `Marking in Simple: ${get("B3")?.result ?? "not reached"}. After the switch: ${get("B8")?.observed ?? "not reached"} In Simple: ${get("B21")?.observed ?? "not reached"} After the round trip: ${get("B25")?.observed ?? "not reached"}`;
       },
     },
 
