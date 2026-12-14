@@ -76,7 +76,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   - `POST /v1/questions/answer` with exactly `{ questionId, text }` answers `{ question, fact }`, through the operator's own
     `answerQuestion`: memory's `remember`, the fact confirmed at once with the owner as its source, and the question keeping
     the fact's id, in one transaction. Its refusals are that route's (400 `invalid_text`, blank or over 280 characters; 400
-    `looks_like_password`, `looks_like_card_number` or `looks_like_id_number`, words memory never keeps, item 364; 404
+    `looks_like_password`, `looks_like_card_number` or `looks_like_id_number`, words memory makes no new fact of since item
+    364, while a fact kept before then with such words stays, used if it was confirmed, until the owner corrects or forgets it; 404
     `not_found`; 409 `already_answered`; 409 `already_known` or `full`, memory's own) and every owner route's (401
     `unauthorized`, `unlinked` or `removed`; 403 `owner_only`; 404 `not_found` for a person's own sign-in; 400
     `invalid_request` for a body that names a `tenant`). The log has `memory.remembered` and `question.answered` by the

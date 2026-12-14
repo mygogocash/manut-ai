@@ -24,7 +24,8 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
   Settings › Personalization › Memory › Manage and pastes it; each line becomes one fact shown for editing or removal;
   *Keep* tells Manut each one through `memory.remember`, the op Customize's Remember box uses, so `@manut/shop-memory`'s
   rules (280 characters, known already, at most 200 facts, and no line that looks like a password, a card number or a full
-  ID number, item 364) apply in the runtime, and the facts show in Customize. A line that looks like one of those shows
+  Thai ID number, item 364, which reads no passport number and no other country's ID number) apply in the runtime, and the
+  facts show in Customize. A line that looks like one of those shows
   memory's own words for why under it, and *Keep* stays off until the person changes the line or removes it.
 
 ## Search and Remove (item 311b)
