@@ -220,7 +220,7 @@ it("once the store has resumed a wait's end writes the whole snapshot", async ()
 // is, and what each of the others keeps; a boot hands both to the draft store, which takes that workspace as the open one until the list says.
 const keptByB = { "shop-b": { drafts: { kami: "typed in b" } } };
 /** The snapshot of a person with one member, `kami`, and `drafts` typed for them in workspace `shop` (none when none was known). */
-const withDrafts = (drafts: Record<string, string>, shop?: string, others?: typeof keptByB) =>
+const withDrafts = (drafts: Record<string, string>, shop?: string, others?: Record<string, { drafts: Record<string, string>; leftOut?: string[]; unsent?: Record<string, string> }>) =>
   buildResume({ bot: "kami", bots: ["kami"], view: "chat", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts, ...(shop ? { shop } : {}), ...(others ? { others } : {}), sessions: [], messages: () => [] }, 1);
 
 it("writes the open workspace and what the others keep beside the drafts", async () => {
@@ -267,4 +267,47 @@ it.each([
   void boot.bootResume();
   await Promise.resolve();
   expect(parseResume(values.get(RESUME_KEY) ?? null)?.drafts).toEqual(kept ? { kami: "typed in a" } : {});
+});
+
+// The open workspace is not the one the last snapshot was written for, and its team is not known: the roster filter leaves all of its words
+// out of the snapshot being written, and the other workspaces' box is not written for the open one, so the only copy on disk was the box the
+// last snapshot kept for it among the others. That box is what is written for it, with its marks and its files' words, and not the last
+// workspace's (CodeRabbit, 10 Dec 2026).
+it("with an empty team, writes the open workspace's words from the box the last snapshot kept for it, and none of the last workspace's", async () => {
+  const boxA = { drafts: { kami: "typed in a" }, leftOut: ["kami"], unsent: { friren: "words of a file" } };
+  values.set(RESUME_KEY, JSON.stringify(withDrafts({ kami: "typed in b" }, "shop-b", { "shop-a": boxA })));
+  f.getState.mockReturnValue(BEFORE);
+  // the draft store still holds both workspaces' words, as a boot put them back, and says the same of the other one
+  f.mine = { kami: "typed in a" };
+  f.others = keptByB;
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  void boot.bootResume();
+  await Promise.resolve();
+  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ shop: "shop-a", drafts: boxA.drafts, leftOut: boxA.leftOut, unsent: boxA.unsent, others: keptByB });
+});
+
+it("with an empty team, writes nothing for the open workspace when the last snapshot kept no box for it, and never the last workspace's words", async () => {
+  values.set(RESUME_KEY, JSON.stringify(withDrafts({ kami: "typed in b" }, "shop-b")));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  void boot.bootResume();
+  await Promise.resolve();
+  const written = parseResume(values.get(RESUME_KEY) ?? null);
+  expect(written?.shop).toBe("shop-a");
+  expect(written?.drafts).toEqual({});
+});
+
+it("with an empty team, keeps the marks and the files' words of the same workspace, as it keeps its drafts", async () => {
+  values.set(RESUME_KEY, JSON.stringify({ ...withDrafts({ kami: "typed in a" }, "shop-a"), leftOut: ["kami"], unsent: { friren: "words of a file" } }));
+  f.getState.mockReturnValue(BEFORE);
+  const scope = await import("./draftScope");
+  const boot = await import("./resumeBoot");
+  scope.setDraftShop("shop-a");
+  void boot.bootResume();
+  await Promise.resolve();
+  expect(parseResume(values.get(RESUME_KEY) ?? null)).toMatchObject({ drafts: { kami: "typed in a" }, leftOut: ["kami"], unsent: { friren: "words of a file" } });
 });

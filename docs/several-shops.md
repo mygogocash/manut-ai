@@ -244,8 +244,10 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   that a draft came back short, and for the Drafts on Home, which hold at most five for each shop. A coding chat belongs to no
   shop, so its box is the same in every one. A draft kept before item 361 names no shop: it goes to the first shop the app
   learns, once. The restart snapshot (`manut.resume`) names the shop it closed on and also holds the words of the other shops,
-  at most 50 drafts and as many files' words in all, the newest kept, so a shop that was not shown when the app closed finds
-  its words when it is shown. Signing out does not clear any shop's drafts, as before.
+  at most 50 drafts and as many files' words in all, the newest kept (also after a restart: the order is kept as it is read),
+  so a shop that was not shown when the app closed finds its words when it is shown. While the team of the shop shown is not
+  known yet (the bridge is not up, or the shop has none), the snapshot written holds, for that shop, the words the last
+  snapshot held for it, and never another shop's. Signing out does not clear any shop's drafts, as before.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

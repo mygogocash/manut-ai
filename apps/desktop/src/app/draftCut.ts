@@ -14,6 +14,14 @@ export const MAX_OTHER_DRAFTS = 50;
  *  names no workspace, so it never becomes part of a key or of the snapshot. */
 export const MAX_SHOP_ID = 256;
 
+/** Between a workspace's id and a chat's key in a kept item's slot (draftScope.ts `slotOf`). No id or key holds it: an id that does is
+ *  taken for none. */
+export const SHOP_SEP = "\u0000";
+
+/** Whether `id` can name a workspace: an id from outside that is empty, longer than the runtime lets an id be, or holds the separator, names
+ *  none. The draft store and the restart snapshot (resume.ts) both ask it, so a snapshot never counts a box the store would refuse. */
+export const isShopId = (id: string): boolean => id !== "" && id.length <= MAX_SHOP_ID && !id.includes(SHOP_SEP);
+
 /** The index just past the first `count` code points of `text` from `from` on, or the end of `text` when fewer are left. A code point
  *  is one for the box and for the API however many UTF-16 units it takes, and no pair of units is ever cut in half. */
 export function endOfPoints(text: string, from: number, count: number): number {

@@ -50,6 +50,22 @@ describe("the store and the workspace a draft belongs to", () => {
     store.dispatch({ type: "ui.draft", bot: "buddy", text: "for this workspace" });
     expect(store.getState().ui.draft).toMatchObject({ bot: "buddy", text: "for this workspace" });
   });
+
+  // A coding chat belongs to no workspace (draftScope.ts `isCodingKey`): its box is the same one in every workspace, so what waits for it
+  // (a rewind's words, a queued message taken back) waits through a switch (CodeRabbit, 10 Dec 2026).
+  it("keeps the words that wait for a coding chat's box when another workspace is shown, as that box is the same in every one", () => {
+    const store = createStore(removing().bridge, { now: () => T0 });
+    store.dispatch({ type: "ui.draft", bot: "agent:s1", text: "rewound words" });
+    store.dispatch({ type: "shop.switched" });
+    expect(store.getState().ui.draft).toMatchObject({ bot: "agent:s1", text: "rewound words" });
+    // the panels that borrow the prefix belong to none either, and a member's words are still let go
+    store.dispatch({ type: "ui.draft", bot: "agent:next-step", text: "for the next step" });
+    store.dispatch({ type: "shop.switched" });
+    expect(store.getState().ui.draft).toMatchObject({ bot: "agent:next-step" });
+    store.dispatch({ type: "ui.draft", bot: "buddy", text: "a member's" });
+    store.dispatch({ type: "shop.switched" });
+    expect(store.getState().ui.draft).toBeNull();
+  });
 });
 
 describe("a thread that is not removed", () => {
@@ -72,6 +88,26 @@ describe("a thread that is not removed", () => {
     refuse(new Error("not removed"));
     await expect(removal).rejects.toThrow("not removed");
     expect(store.getState().ui.draft).toMatchObject({ bot: key, text: "held words\ntyped since" });
+    // and they are the thread's draft too, for a box that opens later or a switch that lets go of what no box took (below)
+    expect(getDraft(key)).toBe("held words\ntyped since");
+  });
+
+  it("loses nothing when the person switches before opening the thread: no box took the words, and they are the draft of the workspace they were held in", async () => {
+    const { store, refuse } = await busyThread();
+    const removal = store.actions.removeThread("kami", "t1");
+    refuse(new Error("not removed"));
+    await expect(removal).rejects.toThrow("not removed");
+    // the removal failed in the background, and no box is open for the thread to take what is waiting for it
+    expect(store.getState().ui.draft).toMatchObject({ bot: key, text: "held words\ntyped since" });
+    inShop(store, "shop-b");
+    store.dispatch({ type: "shop.switched" });
+    // what no box took is let go of for the workspace shown now, and was kept for the one it was held in
+    expect(store.getState().ui.draft).toBeNull();
+    expect(getDraft(key, "shop-a")).toBe("held words\ntyped since");
+    expect(getDraft(key)).toBe("");
+    // back in the workspace the thread is in, its box opens with them
+    inShop(store, "shop-a");
+    expect(getDraft(key)).toBe("held words\ntyped since");
   });
 
   it("keeps them in the draft of its own workspace when another is shown by the time the removal fails, and hands the box shown nothing", async () => {

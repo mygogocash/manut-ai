@@ -381,6 +381,25 @@ describe("drafts by workspace (item 361)", () => {
     expect(Object.getPrototypeOf(others["shop-p"].drafts)).toBe(Object.prototype);
   });
 
+  // The store refuses an id that holds its separator (`isShopId`), so a snapshot must too, before the box is counted: a refused box
+  // that is first and full would otherwise use the whole limit and leave a workspace the store would keep with none (CodeRabbit, 10 Dec).
+  it("refuses an id that holds the store's separator before it counts against the limits, whether it reads or builds", () => {
+    const others = {
+      "bad\u0000id": { drafts: many(MAX_OTHER_DRAFTS, "x"), unsent: many(MAX_OTHER_DRAFTS, "x") },
+      "shop-b": { drafts: many(3, "b"), unsent: many(2, "w") },
+    };
+    const read = parseResume(JSON.stringify({ ...valid(), others }))!.others!;
+    expect(Object.keys(read)).toEqual(["shop-b"]);
+    expect(Object.keys(read["shop-b"].drafts)).toHaveLength(3);
+    expect(Object.keys(read["shop-b"].unsent ?? {})).toHaveLength(2);
+    const built = buildResume(input({ others }), T).others!;
+    expect(Object.keys(built)).toEqual(["shop-b"]);
+    expect(Object.keys(built["shop-b"].drafts)).toHaveLength(3);
+    // the open workspace's own id is held to the same rule
+    expect(parseResume(JSON.stringify({ ...valid(), shop: "bad\u0000id" }))?.shop).toBeUndefined();
+    expect(buildResume(input({ shop: "bad\u0000id" }), T).shop).toBeUndefined();
+  });
+
   it("keeps no more of the others' drafts than the store keeps, and of their files' words, whether it reads or builds: the limit, and one more", () => {
     const boxes = (second: number) => ({
       "shop-b": { drafts: many(MAX_OTHER_DRAFTS - 1, "b"), unsent: many(MAX_OTHER_DRAFTS - 1, "b") },

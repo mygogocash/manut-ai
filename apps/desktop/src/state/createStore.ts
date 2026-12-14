@@ -2354,9 +2354,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const typed = getDraft(key, shop).trim();
         if (texts.length) {
           const back = [...texts, ...(typed ? [typed] : [])].join("\n");
-          // another workspace is shown: no box there has this thread's key, so the words wait in the draft of the thread's own workspace
+          // The words are the thread's draft in its own workspace first, whichever is shown. The removal ran in the background, so no box may
+          // be open for the thread to take them, and a switch before one opens lets go of what waits for a box (`ui.draft`, reducer.ts
+          // `shop.switched`): the draft is where they are found when the person is back in that workspace. A box that is open takes the same
+          // words from the event, which only the workspace shown is sent: no box of another has this thread's key.
+          setDraft(key, back, shop);
           if (shopOf(shop) === shopOf()) dispatch({ type: "ui.draft", bot: key, text: back });
-          else setDraft(key, back, shop);
         }
         if (state.ui.thread === thread) void loadThread(bot, thread);
         throw e;

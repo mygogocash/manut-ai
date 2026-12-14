@@ -12,7 +12,7 @@ import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
 import { isSafeKey } from "../lib/safeKey";
-import { boundWords, cutDraft, MAX_OTHER_DRAFTS, MAX_SHOP_ID } from "./draftCut";
+import { boundWords, cutDraft, isShopId, MAX_OTHER_DRAFTS } from "./draftCut";
 import type { KeptBoxes } from "./drafts";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
@@ -224,9 +224,10 @@ const wordsOf = (v: unknown, keep: (k: string) => boolean, room = Infinity): Rec
 };
 /** `{ unsent }` when there are any, so a snapshot with none is as it was before they were kept. */
 const withUnsent = (unsent: Record<string, string>) => (Object.keys(unsent).length ? { unsent } : {});
-/** A workspace's id as the snapshot keeps it, or undefined when it cannot name one (empty, `__proto__`, past `MAX_SHOP_ID`). The draft store
- *  checks it again as it takes it (draftScope.ts `isShopId`). */
-const shopIdOf = (v: unknown): string | undefined => (typeof v === "string" && isSafeKey(v) && v.length <= MAX_SHOP_ID ? v : undefined);
+/** A workspace's id as the snapshot keeps it, or undefined when it cannot name one: the store's own check (`isShopId`: empty, past
+ *  `MAX_SHOP_ID`, or holding the separator of a slot) and `__proto__`, which the store keeps safely and a snapshot leaves out. It is asked
+ *  before a box is counted against the limits, so a box the store would refuse cannot use up what a workspace it keeps has. */
+const shopIdOf = (v: unknown): string | undefined => (typeof v === "string" && isSafeKey(v) && isShopId(v) ? v : undefined);
 /** What the other workspaces keep in their boxes, read from `v` (`others`): each workspace's id and chat keys checked, each draft cut as the
  *  store cuts it, a workspace with nothing left out, and no more than `MAX_OTHER_DRAFTS` drafts, and as many of their files' words, all told,
  *  in the order written (`otherDrafts` writes the newest first). So a snapshot that was changed to hold more cannot bring back more than the

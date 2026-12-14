@@ -460,6 +460,53 @@ describe("drafts by workspace (item 361)", () => {
       expect(Object.keys(others["shop-a"].unsent ?? {})).toHaveLength(MAX_OTHER_DRAFTS);
       expect(others["shop-a"].unsent).not.toHaveProperty("u0");
     });
+
+    // A snapshot lists the newest first, and the store holds the oldest first: a restart reads one into the other, and the snapshot it
+    // writes next must list the same drafts in the same order (CodeRabbit, 10 Dec 2026).
+    it("lists the workspaces and their drafts in the same order when a snapshot is read and written again", () => {
+      setDraftShop("shop-a");
+      setDraft("buddy", "b1", "shop-b");
+      setDraft("kami", "b2", "shop-b");
+      setDraft("buddy", "c1", "shop-c");
+      const written = otherDrafts();
+      expect(Object.keys(written)).toEqual(["shop-c", "shop-b"]);
+      expect(Object.keys(written["shop-b"].drafts)).toEqual(["kami", "buddy"]);
+      // a restart: an empty store reads the snapshot, and writes it again
+      clearDrafts();
+      loadDrafts({}, [], {}, { shop: "shop-a", others: written });
+      const again = otherDrafts();
+      expect(Object.keys(again)).toEqual(["shop-c", "shop-b"]);
+      expect(Object.keys(again["shop-b"].drafts)).toEqual(["kami", "buddy"]);
+      expect(again).toEqual(written);
+    });
+
+    it("leaves out the oldest draft, not the newest, when a snapshot read at the limit is written with one more", () => {
+      setDraftShop("shop-a");
+      for (let i = 0; i < MAX_OTHER_DRAFTS; i += 1) setDraft(`k${i}`, `draft ${i}`, "shop-b");
+      const written = otherDrafts();
+      expect(Object.keys(written["shop-b"].drafts)).toHaveLength(MAX_OTHER_DRAFTS);
+      clearDrafts();
+      loadDrafts({}, [], {}, { shop: "shop-a", others: written });
+      setDraft("fresh", "typed after the restart", "shop-b");
+      const kept = Object.keys(otherDrafts()["shop-b"].drafts);
+      expect(kept).toHaveLength(MAX_OTHER_DRAFTS);
+      // the one written after the restart is the newest, the one written just before it is the second newest, and the oldest went
+      expect(kept[0]).toBe("fresh");
+      expect(kept[1]).toBe(`k${MAX_OTHER_DRAFTS - 1}`);
+      expect(kept).not.toContain("k0");
+    });
+
+    it("keeps a draft made only of the words of files in its place when the snapshot is read and written again", () => {
+      setDraftShop("shop-a");
+      setUnsentWords("friren", ["first file"], "box", "shop-b");
+      setUnsentWords("kami", ["second file"], "box", "shop-b");
+      const written = otherDrafts();
+      expect(Object.keys(written["shop-b"].unsent ?? {})).toEqual(["kami", "friren"]);
+      clearDrafts();
+      loadDrafts({}, [], {}, { shop: "shop-a", others: written });
+      // the words came back as drafts, so what they are written as is the drafts: in the order the words were
+      expect(Object.keys(otherDrafts()["shop-b"].drafts)).toEqual(["kami", "friren"]);
+    });
   });
 
   describe("loadDrafts with workspaces", () => {

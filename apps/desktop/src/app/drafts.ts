@@ -203,15 +203,25 @@ export function otherDrafts(): Record<string, KeptBoxes> {
 }
 
 /** Puts saved drafts under `shop` (none named: the open workspace, and the coding chats, which belong to none), leaving alone those whose
- *  slot is in `typedNow` (typed in this page load). */
-function putBack(shop: string | undefined, saved: Record<string, string>, short: readonly string[], words: Record<string, string>, typedNow: ReadonlySet<string>): void {
-  for (const [k, v] of Object.entries(saved)) {
+ *  slot is in `typedNow` (typed in this page load). `newestFirst` says the snapshot lists them the newest first, as `otherDrafts` writes
+ *  them, while `drafts` holds the oldest first (its order is the order of the last write): they go in from the end, so what is written
+ *  again lists the same drafts in the same order, and at the limit leaves out the same ones. */
+function putBack(
+  shop: string | undefined,
+  saved: Record<string, string>,
+  short: readonly string[],
+  words: Record<string, string>,
+  typedNow: ReadonlySet<string>,
+  newestFirst = false,
+): void {
+  const inOrder = (entries: [string, string][]) => (newestFirst ? entries.reverse() : entries);
+  for (const [k, v] of inOrder(Object.entries(saved))) {
     const slot = slotOf(k, shop);
     if (typedNow.has(slot) || !v) continue;
     drafts.set(slot, cutDraft(v));
     if (short.includes(k)) leftOut.add(slot);
   }
-  for (const [k, w] of Object.entries(words)) {
+  for (const [k, w] of inOrder(Object.entries(words))) {
     const slot = slotOf(k, shop);
     if (typedNow.has(slot) || !w.trim()) continue;
     const { text, cut } = wordsBack([w], drafts.get(slot) ?? "");
@@ -239,10 +249,12 @@ export function loadDrafts(
   if (owner) restoreDraftShop(owner);
   const typedNow = new Set(drafts.keys());
   putBack(owner, saved, short, words, typedNow);
-  for (const [shop, kept] of Object.entries(at.others ?? {})) {
+  // The workspace with the newest draft comes first in the snapshot (`otherDrafts`), so the last one is put back first, and each one's
+  // drafts from their end (`putBack`): what is written again is in the order it was read.
+  for (const [shop, kept] of Object.entries(at.others ?? {}).reverse()) {
     // an id that cannot name a workspace would file these under none, where the first workspace shown would take them as its own
     if (!isShopId(shop)) continue;
-    putBack(shop, kept.drafts, kept.leftOut ?? [], kept.unsent ?? {}, typedNow);
+    putBack(shop, kept.drafts, kept.leftOut ?? [], kept.unsent ?? {}, typedNow, true);
   }
 }
 

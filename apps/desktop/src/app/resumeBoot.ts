@@ -10,7 +10,8 @@
 // life, as before; the next boot restores from whichever of the two is newer (`joinResume`).
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
-import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts } from "./drafts";
+import { ownOf } from "../lib/safeKey";
+import { allDrafts, allUnsentWords, leftOutKeys, loadDrafts, onDraftChange, otherDrafts, type KeptBoxes } from "./drafts";
 import { draftShop } from "./draftScope";
 import { buildResume, joinResume, leavesListToCore, onResumeFlush, parseResume, RESUME_KEY, viewOnly, type ResumeSnap, type SavedMsg } from "./resume";
 import { readCoreSessions, shellCoreSessions, type CoreSessionsPort } from "./coreSessions";
@@ -207,10 +208,27 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
     const { bot, panelOpen, panelTab, runsFull, runId } = previous;
-    // Those drafts are kept only where they are this workspace's: the last snapshot names it, or names none (what is filed under none goes to
-    // the first workspace shown). A team that is empty because another workspace was just opened must not take the last one's words (item 361).
-    const sameShop = !previous.shop || previous.shop === snap.shop;
-    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: sameShop ? { ...previous.drafts, ...snap.drafts } : snap.drafts };
+    // With no team to filter by, `buildResume` has left every member's words out (its `keep`), and `otherDrafts` does not write the open
+    // workspace's, so what the last snapshot kept for this workspace is the only copy to write. It kept them under `drafts` when it was
+    // written with this workspace open, or with none known (what is filed under none goes to the first workspace shown), and in its box
+    // among the `others` when another was open. The last workspace's words are never this one's: a team that is empty because another
+    // workspace was just opened must not take them (item 361).
+    const own: KeptBoxes | undefined = !previous.shop || previous.shop === snap.shop ? previous : snap.shop ? ownOf(previous.others ?? {}, snap.shop) : undefined;
+    const drafts = { ...own?.drafts, ...snap.drafts };
+    // a mark means something only beside its draft
+    const leftOut = [...new Set([...(own?.leftOut ?? []), ...(snap.leftOut ?? [])])].filter((k) => Object.hasOwn(drafts, k));
+    const unsent = { ...own?.unsent, ...snap.unsent };
+    return {
+      ...snap,
+      bot,
+      panelOpen,
+      panelTab,
+      runsFull,
+      runId,
+      drafts,
+      ...(leftOut.length ? { leftOut } : {}),
+      ...(Object.keys(unsent).length ? { unsent } : {}),
+    };
   }
   return snap;
 }
