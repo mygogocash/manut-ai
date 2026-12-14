@@ -190,15 +190,35 @@ export function linesOf(text) {
   return (text.endsWith("\n") ? text.slice(0, -1) : text).split("\n");
 }
 
-/** What the checks read: the base commit through git, this item's files from the working tree. */
-export function gitIo(root) {
+/**
+ * The commit must be in this clone, or every path it should hold would read as missing; refuse with that reason instead.
+ * A shallow clone may not hold it.
+ */
+export function assertBase(root, base = BASE) {
+  try {
+    execFileSync("git", ["cat-file", "-e", `${base}^{commit}`], { cwd: root, stdio: "ignore" });
+  } catch {
+    throw new Error(`the inspected revision ${base} is not in this clone; fetch it first`);
+  }
+}
+
+/**
+ * What the checks read: the base commit through git, at most `maxBytes` a file, and this item's files from the working
+ * tree. The commit and the limit can be given, so a test can hold both to a repository of its own.
+ */
+export function gitIo(root, { base = BASE, maxBytes = MAX_SHOW_BYTES } = {}) {
   const cache = new Map();
   const show = (path) => {
     if (cache.has(path)) return cache.get(path);
     let text = null;
     try {
-      text = execFileSync("git", ["show", `${BASE}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: MAX_SHOW_BYTES, stdio: ["ignore", "pipe", "ignore"] });
-    } catch {
+      text = execFileSync("git", ["show", `${base}:${path}`], { cwd: root, encoding: "utf8", maxBuffer: maxBytes, stdio: ["ignore", "pipe", "ignore"] });
+    } catch (error) {
+      // A file past the limit is refused with that reason, so it is never reported as missing. Any other failure is a
+      // path the commit does not have, as assertBase has already found the commit.
+      if (error.code === "ENOBUFS") {
+        throw new Error(`${path} at ${base.slice(0, 9)} is over ${maxBytes} bytes, the most the checker reads`, { cause: error });
+      }
       text = null;
     }
     cache.set(path, text);
@@ -209,7 +229,7 @@ export function gitIo(root) {
     exists: (path) => {
       if (isOwn(path)) return existsSync(join(root, path));
       try {
-        execFileSync("git", ["cat-file", "-e", `${BASE}:${path}`], { cwd: root, stdio: "ignore" });
+        execFileSync("git", ["cat-file", "-e", `${base}:${path}`], { cwd: root, stdio: "ignore" });
         return true;
       } catch {
         return false;
@@ -431,6 +451,7 @@ export function checkSummary(readme, rows, parse) {
 
 async function main() {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../../..");
+  assertBase(root);
   const io = gitIo(root);
   const parse = await gfmParser(root);
   const branch = "ux/m0-1108-states";

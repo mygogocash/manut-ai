@@ -1,12 +1,15 @@
 // Tests of check.mjs's readers and rules, on made-up files, so they hold at any commit. Run with
 // `node --test docs/ux/m0/1108/check.test.mjs`; they are kept out of `pnpm test` for the reason check.mjs gives.
 import assert from "node:assert/strict";
-import { dirname, resolve } from "node:path";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  BASE, COLUMNS, PROPOSED, checkLinks, checkPaths, checkRows, checkSummary, checkTables, gfmParser, githubLinks, parseCsv,
-  parseFixtures, parseOrigin, parseRange, pathTokens, readRows, wordCells,
+  BASE, COLUMNS, PROPOSED, assertBase, checkLinks, checkPaths, checkRows, checkSummary, checkTables, gfmParser, gitIo,
+  githubLinks, parseCsv, parseFixtures, parseOrigin, parseRange, pathTokens, readRows, wordCells,
 } from "./check.mjs";
 
 // The real GitHub-flavoured Markdown parser the checker uses, so these tests hold the checker to that grammar.
@@ -147,4 +150,29 @@ test("checkSummary needs every row once, with the table's status", () => {
   assert.deepEqual(checkSummary(readme, rows, parse).fail, ["README.md does not list T-02", "README.md lists T-03, which states.csv does not have"]);
   assert.deepEqual(checkSummary(readme.replace("| `T-01` | a | merged |", "| T-01 | a \\| b | new |"), rows.slice(0, 1), parse).fail, ["README.md:3 says T-01 is new, states.csv merged", "README.md lists T-03, which states.csv does not have"]);
   assert.deepEqual(checkSummary(`${readme}| T-01 | again | merged |\n`, rows.slice(0, 1), parse).fail, ["README.md:5 lists T-01 twice", "README.md lists T-03, which states.csv does not have"]);
+});
+
+test("gitIo reads a file of its limit, refuses one byte more with the reason, and a missing commit is not a missing file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "uxr02-git-"));
+  try {
+    // No signing and no hooks: the person's own git settings must not change what this test does.
+    const git = (...args) => execFileSync("git", ["-c", "commit.gpgsign=false", "-c", `core.hooksPath=${join(dir, "no-hooks")}`, ...args],
+      { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    git("init", "-q");
+    writeFileSync(join(dir, "ten.txt"), "x".repeat(10));
+    writeFileSync(join(dir, "eleven.txt"), "x".repeat(11));
+    git("add", "ten.txt", "eleven.txt");
+    git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-q", "-m", "files");
+    const head = git("rev-parse", "HEAD");
+    const io = gitIo(dir, { base: head, maxBytes: 10 });
+    assert.equal(io.text("ten.txt"), "x".repeat(10));
+    assert.throws(() => io.text("eleven.txt"), { message: `eleven.txt at ${head.slice(0, 9)} is over 10 bytes, the most the checker reads` });
+    assert.equal(io.text("missing.txt"), null);
+    assert.equal(io.exists("ten.txt"), true);
+    assert.equal(io.exists("missing.txt"), false);
+    assert.doesNotThrow(() => assertBase(dir, head));
+    assert.throws(() => assertBase(dir), { message: `the inspected revision ${BASE} is not in this clone; fetch it first` });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

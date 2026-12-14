@@ -364,7 +364,7 @@ run, as the brief asks.
 | Check | Result |
 | --- | --- |
 | Every citation, fixture, quoted word and table in this item, and the README's summary (`check.mjs`) | PASS |
-| The checker's own tests (`check.test.mjs`) | PASS: 19 of 19, and each table rule's test fails with that rule taken out |
+| The checker's own tests (`check.test.mjs`) | PASS: 20 of 20, and with any of four rules taken out, its test fails |
 | The Settings window, in both themes, by four ways out | FAIL: 6 passed and 2 failed. The failure is the finding (row UI-02, gap G-02), not a fault in the check |
 | The TypeScript tests the rows cite, in six runs | PASS: 795 tests in 31 files |
 | The desktop's own Settings spec | SKIPPED here, as CI ran it on the inspected revision: PASS in Desktop Playwright shard 6 of 8 |
@@ -398,9 +398,10 @@ all checks passed against 7b3b0ee71f3c14c26f3da0b813add099923a7df3
 node --test docs/ux/m0/1108/check.test.mjs
 ```
 
-19 tests, 19 passed, 0 failed. Each table rule was then taken out of `check.mjs` in turn, first the check of a line
-that starts with a pipe but is in no table, then the comparison of cell counts, and each time that rule's test was the
-one that failed (18 passed, 1 failed). With `check.mjs` restored, all 19 passed.
+20 tests, 20 passed, 0 failed. Four rules were then taken out of `check.mjs` one at a time: the check of a line that
+starts with a pipe but is in no table, the comparison of cell counts, the refusal of a file over the size limit, and
+the refusal of a clone without the inspected revision. Each time, that rule's test was the one that failed (19 passed,
+1 failed). With `check.mjs` restored, all 20 passed.
 
 ### The Settings window
 
