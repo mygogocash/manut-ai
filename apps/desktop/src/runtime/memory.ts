@@ -33,6 +33,13 @@ export function factTextRefusal(text: unknown): TextRefusal | null {
   return textRefusal(text);
 }
 
+/** Why these words cannot name a kept fact in a removal, or null: only what is not text, is blank or is over 280 characters
+ *  (`invalid_text`). They are the fact's words as kept, and one kept before memory refused private words (item 364) may hold
+ *  some: Forget is how those go, so a removal is never refused for what its words look like. */
+export function removalTextRefusal(text: unknown): "invalid_text" | null {
+  return factTextRefusal(text) === "invalid_text" ? "invalid_text" : null;
+}
+
 /** Where a fact came from, which the page says as "From your price list, 3 November". It is the package's `FactSource` with
  *  one change: a document's `date` is in seconds, like every other time here. */
 export type MemorySource =

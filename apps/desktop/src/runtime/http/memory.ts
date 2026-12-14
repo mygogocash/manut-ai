@@ -24,7 +24,7 @@
 //   blind could act on a list that moved on.
 import { MAX_FACTS, MAX_TEXT, statusOf } from "@manut/shop-memory";
 import { t } from "../../i18n";
-import { factIdOk, factTextRefusal, type MemoryFact, type MemoryOps, type MemorySource } from "../memory";
+import { factIdOk, factTextRefusal, removalTextRefusal, type MemoryFact, type MemoryOps, type MemorySource } from "../memory";
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
@@ -229,7 +229,10 @@ export function memoryHandlers(link: OwnerLink): Handlers {
       link.live();
       const shop = target(p.shop);
       const id = fact(p.fact);
-      words(p.text);
+      // The fact's words as kept, which may be from before memory refused private ones (item 364): Forget is how those go, so
+      // only their shape is checked here, and the API matches them to the kept words exactly.
+      const refused = removalTextRefusal(p.text);
+      if (refused) throw refusal(refused);
       const json = ok(await link.write(shop, `${MEMORY_PATH}/removal`, { id, text: p.text }), shop, true);
       const approval = removals.opened(json, shop, id, { action: "memory.forget", factId: id, text: p.text });
       if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));

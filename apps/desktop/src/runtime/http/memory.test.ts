@@ -376,6 +376,36 @@ describe("a fact's words and id, checked before anything is sent", () => {
     expect(shops.memory[SHOP_A.id]?.facts[0]?.status).toBe("waiting");
   });
 
+  it("forgets words kept before memory refused them, through the exact settled approval, as any fact", async () => {
+    const { api, shops, req } = await opened();
+    const text = "Pay to card 4111 1111 1111 1111";
+    shops.memory[SHOP_A.id] = {
+      facts: [{ id: "f1", text, status: "waiting", source: { kind: "customer", chat: "chat-1" }, createdAt: T0, updatedAt: T0 }],
+      forgotten: [],
+      nextId: 2,
+    };
+    const before = sent(api).length;
+    expect(await forget(req, { shop: SHOP_A.id, fact: "f1" })).toEqual({ fact: "f1" });
+    const approval = (sent(api).at(-1)![3] as { approval: string }).approval;
+    // The removal names the words exactly as kept, which the API matches, and Forget leaves only their fingerprint.
+    expect(sent(api).slice(before)).toEqual([
+      ["POST", "/v1/memory/removal", OWNER_A, { id: "f1", text }],
+      ["POST", "/v1/memory/removal/decision", OWNER_A, { approval, seenRevision: 1, approve: true }],
+      ["POST", "/v1/memory/forget", OWNER_A, { id: "f1", approval }],
+    ]);
+    expect(shops.memory[SHOP_A.id]?.facts).toEqual([]);
+    expect(shops.memory[SHOP_A.id]?.forgotten).toHaveLength(1);
+  });
+
+  it("still refuses a removal whose words are not a fact's, nothing sent: blank, over the limit, not text", async () => {
+    const { api, req } = await opened();
+    const before = api.calls.length;
+    for (const text of ["", "   ", "x".repeat(MAX_TEXT + 1), 5, null]) {
+      expect(await refusal(req("memory.removal", { shop: SHOP_A.id, fact: "f1", text })), String(text).slice(0, 4)).toMatchObject({ code: "invalid_text" });
+    }
+    expect(api.calls).toHaveLength(before);
+  });
+
   it("refuses a fact it cannot name as one that is gone, nothing sent: no id, an empty one, one over 64 characters, not text", async () => {
     const { api, req } = await opened();
     const before = api.calls.length;
