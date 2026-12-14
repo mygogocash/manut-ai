@@ -971,9 +971,10 @@ read, which the page says as two different lines; a shop schedule has none and n
   exact words displayed, then its press sends `{ approval, seenRevision, approve }` to `/removal/decision`. Only a settled
   yes permits `{ id, approval }` to `/forget`. Cancel settles no and deletes nothing. Never a `shop`, `tenant` or `role`, which
   the API refuses. What the API would refuse is refused here first, by rules said once beside the protocol (`src/runtime/memory.ts`):
-  words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, said by
-  asking `@manut/shop-memory` itself (its `remember` on an empty memory), and an id that is not 1 to 64 characters is a fact that is
-  gone (`not_found`). The answer is read field by field: it must be a whole fact, and the one asked about, or the change is
+  words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, and words that
+  look like they hold a password, a card number or a full ID number are `looks_like_password`, `looks_like_card_number` or
+  `looks_like_id_number` (item 364), each said by asking `@manut/shop-memory` itself (`textRefusal`), so such words never leave the
+  Mac; an id that is not 1 to 64 characters is a fact that is gone (`not_found`). The answer is read field by field: it must be a whole fact, and the one asked about, or the change is
   `unavailable`, never taken as done. Forget's answer names the fact and holds none of it.
 - **What a routine's change sends.** `POST /v1/routines` with exactly `{ name, action, trigger }` (the name trimmed, the timing with
   only the fields of its kind), and `asksFirst` only when it was said. It sends no time zone and no member: the API's own apply, the
@@ -1002,6 +1003,7 @@ read, which the page says as two different lines; a shop schedule has none and n
   | --- | --- |
   | 409 `already_known` | "Your team already knows this." |
   | 400 `invalid_text` | "Say it in 1 to 280 characters." |
+  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out." (and the same for a password or a PIN, and a full ID number) |
   | 409 `full` (memory) | "Your team already holds 200 facts. Forget one first." |
   | 404 `not_found` (a fact) | "That fact is gone already." |
   | 403 `owner_only` | the owner-only words above |
@@ -1068,7 +1070,8 @@ the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`
   trimmed, and the owner session of the shop the card's id names, never the one the switcher shows by then: no shop, tenant or role.
   It asks for no approval, since the answer is the owner's own fact as what the Memory page remembers is, and it sends, posts, pays
   and deletes nothing. What the API would refuse is refused here first, with nothing sent: words that cannot be a fact are
-  `invalid_text` (`factTextRefusal`, the rule said once beside the protocol), an id that names none of the person's shops or questions
+  `invalid_text`, and words that look like a password, a card number or a full ID number its `looks_like_*` (`factTextRefusal`, the
+  rule said once beside the protocol), an id that names none of the person's shops or questions
   is `not_found`, a shop the person only helps at is `owner_only`, and a question the shop's latest read no longer lists is
   `already_answered` and its card closes. The API's answer is read field by field: it must name the question, or the change is
   `unavailable` and the question stays asked. A 200 takes the question off what `chat.open` replays at once, and the shop is read
@@ -1081,6 +1084,7 @@ the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`
   | 409 `already_known` | "The team already knows exactly this." | stays asked |
   | 409 `full` | "The team already knows 200 facts. Forget one in Customize › Memory and routines first." | stays asked |
   | 400 `invalid_text` | "Say it in 1 to 280 characters." (memory's own words) | stays asked |
+  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | memory's own words ("That looks like a card number. ...") | stays asked |
   | 404 `not_found` | "That is not in this shop any more." | closes, not answered |
   | 403 `owner_only` | the owner-only words ("Only Fon can see and change the team at Baan Mali.") | stays asked |
   | 401 `removed`, `unlinked` | the departure's own words ("You no longer have access to Baan Mali. ...") | closes, not answered, with those words |
