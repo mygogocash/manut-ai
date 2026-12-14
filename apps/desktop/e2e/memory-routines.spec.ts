@@ -638,6 +638,14 @@ test.describe("connected to an API", () => {
     await page.getByTestId("remember-submit").click();
     await expect(page.getByTestId("memory-error")).toHaveText("Say it in 1 to 280 characters.");
     expect((await changes(page)).length).toBe(before);
+    // Item 364: words that look like they hold a card number are refused there too, saying why, and stay in the box to
+    // change (the number is made up)
+    await page.getByTestId("remember-input").fill("Pay to card 4111 1111 1111 1111");
+    await page.getByTestId("remember-submit").click();
+    await expect(page.getByTestId("memory-error")).toHaveText(
+      "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.");
+    await expect(page.getByTestId("remember-input")).toHaveValue("Pay to card 4111 1111 1111 1111");
+    expect((await changes(page)).length).toBe(before);
   });
 
   test("sends a change that got no answer once, says so, and reads the list again to see whether it happened", async ({ page }) => {
