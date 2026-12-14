@@ -75,9 +75,11 @@ test("a link into this repository with a query is still checked, and one the che
   assert.deepEqual(parseLink("https://github.com/mygogocash/manut-ai/blob/c80825305/apps/missing.ts?plain=1"), { kind: "commit", sha: "c80825305", path: "apps/missing.ts", from: null, to: null });
   assert.match(check("https://github.com/mygogocash/manut-ai/blob/c80825305/apps/missing.ts?plain=1", "link").why, /not the M0 base/);
   assert.equal(check(`https://github.com/mygogocash/manut-ai/blob/${BASE_REVISION}/apps/desktop/src/i18n/index.ts?plain=1#L3`, "link").ok, true);
-  for (const link of ["https://github.com/mygogocash/manut-ai/pulls", "https://github.com/mygogocash/manut-ai/blob/alpha/apps/a.ts", "https://github.com/mygogocash/manut-ai"]) {
-    assert.equal(parseLink(link).kind, link.endsWith("manut-ai") ? "external" : "unsupported", link);
+  // the repository itself, in each way of writing it, is a link into it that names no file or revision
+  for (const link of ["https://github.com/mygogocash/manut-ai/pulls", "https://github.com/mygogocash/manut-ai/blob/alpha/apps/a.ts", "https://github.com/mygogocash/manut-ai", "https://github.com/mygogocash/manut-ai/", "https://www.github.com/MyGoGoCash/Manut-AI.git"]) {
+    assert.equal(parseLink(link).kind, "unsupported", link);
   }
+  assert.deepEqual(parseLink("https://github.com/mygogocash/manut-ai-other/blob/abc1234/x.ts"), { kind: "external" });
   assert.match(check("https://github.com/mygogocash/manut-ai/pulls", "link").why, /cannot read/);
   assert.deepEqual(parseLink("https://github.com/someone/else/blob/abc1234/x.ts"), { kind: "external" });
 });

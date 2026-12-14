@@ -56,7 +56,8 @@ says so. The results in `results/7b3b0ee71/` were made with:
 node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71
 ```
 
-in the checkout `acd490866`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
+in the checkout `acd490866`, which holds this runner (`run.mjs`, `paths.mjs` and `lib.mjs`; only the doc check changed after it)
+and these fixtures with no uncommitted change, and whose app code is
 identical to 7b3b0ee71 (both recorded in `results/7b3b0ee71/runs.json`).
 
 For a facilitator, `--hand` opens one path's starting state in a visible window and measures nothing. It replaces the measuring
@@ -170,8 +171,9 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 - **Client.** The desktop app's browser build, served by its own Vite dev server, with no bridge address, which runs Practice,
   the in-process runtime (`apps/desktop/src/runtime/index.ts:1-8`). Two things hold it there: the runner gives the server an
   empty `VITE_MANUT_BRIDGE`, which the app reads as none, so a local `.env` file cannot name a bridge
-  (`apps/desktop/src/lib/bridge.ts:15`), and it sets the app's own in-process switch in every page before the app starts
-  (`apps/desktop/src/lib/bridge.ts:17-20`). Lanes run on the browser's stand-in session host
+  (`apps/desktop/src/lib/bridge.ts:15`), and it sets the app's own in-process switch, before the app starts, in the page of every
+  run and of the hand-over (`apps/desktop/src/lib/bridge.ts:17-20`). The warm-up page, which loads the app once before the runs
+  and measures nothing, has the empty address alone. Lanes run on the browser's stand-in session host
   (`apps/desktop/src/sessions/host.mock.ts`) and previews on its stand-in preview host (`apps/desktop/src/code/previewHost.ts`),
   as in the repository's browser specs. The native desktop app was not built (`fixtures/README.md` says what the runner adds
   that the desktop shell would).
@@ -258,7 +260,7 @@ dictionary, is later (`docs/plan.md:713`), and row 372, the owner's preview in S
 | Check | Command | Result |
 | --- | --- | --- |
 | Unit and fixture tests (36) | `node --test docs/ux/m0/1107/baseline/*.test.mjs` | PASS |
-| Each test can fail | 26 deliberate breaks, run against the code as it is here, each failed a test: 18 of the latest fixes (`check-docs.mjs` 10, `lib.mjs` 8) and 8 earlier ones. Three did not at first, so two tests were strengthened and a condition that could never change a result was taken out. 18 more breaks failed a test at the commits they were made on | PASS |
+| Each test can fail | 28 deliberate breaks, run against the code as it is here, each failed a test: 20 of the latest fixes (`check-docs.mjs` 12, `lib.mjs` 8) and 8 earlier ones. Three did not at first, so two tests were strengthened and a condition that could never change a result was taken out. 18 more breaks failed a test at the commits they were made on | PASS |
 | Requests and sockets off this computer are stopped, in real Chromium | `node docs/ux/m0/1107/baseline/check-stop.mjs` (addresses under `.invalid`, which never resolve; with `stopAway` taken out it fails 3 of its 4 checks) | PASS, 4 of 4 |
 | The automated baseline, 3 runs of each path | `node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71` | 9 of 9 runs reached their end, all PARTIAL, exit 0 |
 | Every link and cited path resolves at the base or in this folder; every table keeps its columns | `node docs/ux/m0/1107/baseline/check-docs.mjs --online` | PASS |

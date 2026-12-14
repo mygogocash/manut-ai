@@ -87,10 +87,12 @@ export function parseLink(target) {
     } catch {
       return { kind: "unsupported", why: "a link that does not parse" };
     }
-    const prefix = `/${REPO}/`.toLowerCase();
-    if (u.hostname.toLowerCase().replace(/^www\./, "") !== "github.com" || !u.pathname.toLowerCase().startsWith(prefix)) return { kind: "external" };
+    // the repository itself is a link into it too, with or without a trailing slash or `.git`, and GitHub reads its name in any
+    // case; a repository whose name only starts with this one's, such as manut-ai-other, is another site
+    const into = new RegExp(`^/${REPO.replace(/[.*+?^${}()|[\]\\/-]/g, "\\$&")}(?:\\.git)?(?:/|$)`, "i").exec(u.pathname);
+    if (u.hostname.toLowerCase().replace(/^www\./, "") !== "github.com" || !into) return { kind: "external" };
     // the parts are read apart, so a query such as ?plain=1 cannot hide a file link from the revision and path checks
-    const rest = u.pathname.slice(prefix.length);
+    const rest = u.pathname.slice(into[0].length);
     const lines = /^#L(\d+)(?:-L(\d+))?$/.exec(u.hash);
     const at = /^(?:blob|tree)\/([0-9a-f]{7,40})\/(.+)$/.exec(rest);
     if (at) return { kind: "commit", sha: at[1], path: decodeURIComponent(at[2]), from: lines ? Number(lines[1]) : null, to: lines ? Number(lines[2] ?? lines[1]) : null };
