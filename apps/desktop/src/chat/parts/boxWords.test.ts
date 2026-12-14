@@ -1,6 +1,7 @@
 // Words handed to a chat's open box reach that box and no other, nothing is taken when none is open, and a box that holds them in front
 // of its text writes its draft from the two apart, so what the person typed keeps its room first.
 import { afterEach, describe, expect, it } from "vitest";
+import { MAX_SHOP_ID } from "../../app/draftCut";
 import { resetDraftShop, setDraftShop } from "../../app/draftScope";
 import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
@@ -137,6 +138,19 @@ describe("words handed to a chat's box, by the workspace the box was opened in",
     expect(handWords("agent:s1", ["one"])).toBe(true);
     expect(handWords("agent:s1", ["two"], "shop-a")).toBe(true);
     expect(seen).toEqual([["one"], ["two"]]);
+    off();
+  });
+
+  it("name a workspace by an id up to the longest one a workspace has, and an id that can name none reaches no box of a known one", () => {
+    const longest = "y".repeat(MAX_SHOP_ID);
+    setDraftShop(longest);
+    const seen: string[][] = [];
+    const off = listenForWords("kami", (w) => seen.push([...w]));
+    expect(handWords("kami", ["at the limit"], longest)).toBe(true);
+    // one past the limit and an id that holds the separator name no workspace, so they are the sender's "none", which no known workspace is
+    expect(handWords("kami", ["past the limit"], `${longest}y`)).toBe(false);
+    expect(handWords("kami", ["with the separator"], "a\u0000b")).toBe(false);
+    expect(seen).toEqual([["at the limit"]]);
     off();
   });
 
