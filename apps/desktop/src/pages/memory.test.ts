@@ -259,9 +259,9 @@ describe("how a refusal reaches the owner", () => {
     expect(refusalText("not_found", "x")).toBe("That fact is gone already.");
     // Item 364: what the words looked like, and that these words are not kept, never the words themselves.
     expect(refusalText("looks_like_card_number", "x")).toBe(
-      "That looks like a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.");
-    expect(refusalText("looks_like_password", "x")).toMatch(/^That looks like a password or a PIN, so your team won't keep these words\. /);
-    expect(refusalText("looks_like_id_number", "x")).toMatch(/^That looks like a full ID number, so your team won't keep these words\. /);
+      "That looks like it holds a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.");
+    expect(refusalText("looks_like_password", "x")).toMatch(/^That looks like it holds a password or a PIN, so your team won't keep these words\. .* Change them to leave the password or PIN out\.$/);
+    expect(refusalText("looks_like_id_number", "x")).toMatch(/^That looks like it holds a full ID number, so your team won't keep these words\. .* Change them to leave the ID number out\.$/);
   });
 
   it("shows the runtime's own words for any other refusal, such as the connected runtime's Not yet", () => {
@@ -495,7 +495,7 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
       expect(step.reread, code).toBe(false);
     }
     expect(t("memory.refuse.kept_looks_like_card_number")).toBe(
-      "That fact looks like it holds a card number. Your team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the number if you need to.");
+      "That fact looks like it holds a card number. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the card number if you need to.");
     // New words the owner gave are refused in the words that say none of them was kept.
     for (const todo of [{ what: "remember", text: "x" }, { what: "correct", fact: "f1", text: "x" }] as const) {
       expect((await memoryDo(refuses("looks_like_card_number", "x"), facts, todo)).action, todo.what).toEqual({ type: "failed", message: t("memory.refuse.looks_like_card_number") });

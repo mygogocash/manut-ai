@@ -71,19 +71,19 @@ export const memoryWords = {
   // Words given that look like they hold a password, a card number or a full ID number (item 364): the kind of thing they
   // looked like, never the words, and that these words are not kept.
   looksLikePassword:
-    "That looks like a password or a PIN, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the password out.",
+    "That looks like it holds a password or a PIN, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the password or PIN out.",
   looksLikeCardNumber:
-    "That looks like a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.",
+    "That looks like it holds a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.",
   looksLikeIdNumber:
-    "That looks like a full ID number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.",
+    "That looks like it holds a full ID number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the ID number out.",
   // The same, of a fact kept before item 364 that "It's true" would let the team use: it is still kept, so these never say it
   // is not, and they say how to remove it.
   looksLikePasswordKept:
-    "That fact looks like it holds a password or a PIN. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the password if it's needed.",
+    "That fact looks like it holds a password or a PIN. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the password or PIN if it's needed.",
   looksLikeCardNumberKept:
-    "That fact looks like it holds a card number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.",
+    "That fact looks like it holds a card number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the card number if it's needed.",
   looksLikeIdNumberKept:
-    "That fact looks like it holds a full ID number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.",
+    "That fact looks like it holds a full ID number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the ID number if it's needed.",
   gone: "That fact is already gone. The list was refreshed.",
   saveUnavailable: "The API could not read or save what the team knows. Try again.",
 } as const;

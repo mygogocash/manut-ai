@@ -669,7 +669,7 @@ test.describe("connected to an API", () => {
     await page.getByTestId("remember-input").fill("Pay to card 4111 1111 1111 1111");
     await page.getByTestId("remember-submit").click();
     await expect(page.getByTestId("memory-error")).toHaveText(
-      "That looks like a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.");
+      "That looks like it holds a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.");
     await expect(page.getByTestId("remember-input")).toHaveValue("Pay to card 4111 1111 1111 1111");
     expect((await changes(page)).length).toBe(before);
   });

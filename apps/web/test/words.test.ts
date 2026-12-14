@@ -398,14 +398,14 @@ describe("the memory page's words", () => {
     expect(memoryErrorText(new ApiError(409, "full"))).toBe("The team already holds 200 facts. Forget one to make room.");
     expect(memoryErrorText(new ApiError(400, "invalid_text"))).toBe("Write between 1 and 280 characters.");
     expect(memoryErrorText(new ApiError(400, "looks_like_card_number"))).toBe(
-      "That looks like a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the number out.");
-    expect(memoryErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That looks like a password or a PIN, so the team won't keep these words\. /);
-    expect(memoryErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That looks like a full ID number, so the team won't keep these words\. /);
+      "That looks like it holds a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.");
+    expect(memoryErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That looks like it holds a password or a PIN, so the team won't keep these words\. .* Change them to leave the password or PIN out\.$/);
+    expect(memoryErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That looks like it holds a full ID number, so the team won't keep these words\. .* Change them to leave the ID number out\.$/);
     expect(questionErrorText(new ApiError(400, "looks_like_id_number"))).toBe(memoryErrorText(new ApiError(400, "looks_like_id_number")));
     expect(memoryErrorText(new ApiError(404, "not_found"))).toBe("That fact is already gone. The list was refreshed.");
     // "It's true" on a fact kept before item 364 whose words look private: still kept, so never said to be not kept.
     expect(confirmErrorText(new ApiError(400, "looks_like_card_number"))).toBe(
-      "That fact looks like it holds a card number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.");
+      "That fact looks like it holds a card number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the card number if it's needed.");
     expect(confirmErrorText(new ApiError(400, "looks_like_password"))).toMatch(/^That fact looks like it holds a password or a PIN\. /);
     expect(confirmErrorText(new ApiError(400, "looks_like_id_number"))).toMatch(/^That fact looks like it holds a full ID number\. /);
     for (const code of ["looks_like_password", "looks_like_card_number", "looks_like_id_number"]) expect(confirmErrorText(new ApiError(400, code)), code).not.toMatch(/never keeps/);

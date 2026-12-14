@@ -377,7 +377,7 @@ describe("what goes wrong", () => {
     memoryView(stubApi({ getMemory, confirmFact }), owner, "t1");
     fireEvent.click(await screen.findByRole("button", { name: "It's true" }));
     expect((await screen.findByRole("alert")).textContent).toBe(
-      "That fact looks like it holds a card number. The team can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the number if it's needed.");
+      "That fact looks like it holds a card number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the card number if it's needed.");
     expect(screen.getByRole("button", { name: "It's true" })).toBeTruthy();
     expect(getMemory).toHaveBeenCalledTimes(1);
   });
