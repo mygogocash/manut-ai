@@ -91,6 +91,7 @@ versions were taken, for [references.md](references.md), and its timings and scr
 | #1106: supported translations | Table C, "Thai input" | Thai only. The kit's own words are English until the Thai dictionary lands (#1009). Japanese, Korean and Chinese were not checked [N] |
 | #1106: device-only gaps recorded explicitly | [Evidence gaps](#evidence-gaps) | Met |
 | #1106: a production UI library still needs a separate decision | [references.md](references.md), "What must be true before a dependency is proposed" | Met: libraries are references only |
+| Related: the More flow spec named in #1109, and the related tickets | The table and paragraph after [The #1109 inventory](#the-1109-inventory-against-the-rows) | Read in part [N]. Two kit gaps follow from the spec: `Menu` has no Shift+F10 key, and a filter chip is not a radio group (`Chip` against `Segmented`). Tickets that own overlapping work are in the matrix's "Existing owner" column; #1133 is in the paragraph after the table |
 
 ## What the kit covers by state
 
@@ -120,6 +121,23 @@ Acceptance criterion 1. The kit is `packages/ui-kit` (its README lists the expor
 Reuse as is (26): R01 to R09, R12 to R16, R20 to R24, R27, R28, R30, R34 to R36, R39. Extend the shared component (9): R10, R11, R25, R29, R31, R37, R38, R40,
 R41. Named gap (6): R17 to R19, R26, R32, R33.
 
+**The More flow spec.** #1109 names `docs/design/redesign/flows/more.md`. Its state lists, keyboard lines and control names were read for this item, as a filtered
+reading and not line by line [N]. What it asks of the kit, and where the kit stops:
+
+| The spec asks for | The kit or the product has | Rows |
+| --- | --- | --- |
+| Empty, loading, error, offline and no-permission states on each More page, with "Try again" on an error | `EmptyState`, `Skeleton` rows, `Banner` with one action, and a control disabled with a reason | R14, R15, R13, R01, R10 |
+| "Switch, mid-save: a ring by the switch" | The `Switch` busy ring | R04 |
+| A "Saved" toast, and "Gone, with Undo for 8s" | The toast shelf: 4 s, or 8 s with Undo | R12 |
+| "More is a menu button; Esc closes and returns focus to it" | `Menu`: Escape returns focus to the trigger | R10 |
+| "Shift+F10 opens the row menu" (Artifacts) | Not in `Menu`, which opens on Enter, Space and the arrow keys only: an extension | R10 |
+| "Each [filter chip] opens a small menu" (Activity) | `Menu` has an icon or a quiet-button trigger, not a chip | R10, R06 |
+| "The filter chips are a radio group" (Artifacts) | `Chip` is a pressed-state button; the radio group is `Segmented` | R06, R07 |
+| "The list is a listbox" (Artifacts) | No kit listbox; 10 desktop files draw their own | R19 |
+
+**Related tickets.** #1133 (check an MCP tool configuration before saving it) needs a field error, a busy or refused button and a result banner, which `Field`,
+`Button` and `Banner` cover (R03, R01, R13); its authorisation step belongs to the approval rows (R34 to R36). The MCP form itself was not read [N].
+
 ## The matrix
 
 Drawn from [matrix.csv](matrix.csv) by `tools/build-tables.mjs`; do not edit the block by hand. The four tables split the 17 columns so each can be read. Each
@@ -142,7 +160,7 @@ a bare file name (for instance `pages/TeamPeople.tsx`) is a path under the works
 | R07 | Kit control | Segmented choice (Short or Normal, a view switch) | Segmented (Modes with the arrows on) and Modes | `packages/ui-kit/src/Segmented.tsx`<br>`packages/ui-kit/src/Modes.tsx` | Segmented in desktop pages/HomePage.tsx and mobile-ui settings/SettingsSheet.tsx; Modes in desktop settings/window/controls.tsx, and the Modes tag in 20 desktop files through `apps/desktop/src/ui` [A] | reuse as is | Use Segmented for two-way and three-way switches such as Short or Normal. |
 | R08 | Kit control | Status tag: a word and a dot (Working, Waiting for you, Done, Failed, Paused) | Tag (tones work, wait, ok, bad, idle) | `packages/ui-kit/src/Tag.tsx` | 8 product files: desktop 4 (canvas/JobCanvas.tsx, code/LaneTag.tsx, pages/MemberPage.tsx, pages/teamParts.tsx), mobile-ui 4 [A] | reuse as is | Words come from `docs/design/redesign/flows/words.html`; the PRD's proposed Thai terms are listed in README.md and are not applied. |
 | R09 | Kit control | Tabs (Memory or Skills) | Tabs and TabPanel | `packages/ui-kit/src/Tabs.tsx` | No product importer; only `apps/desktop/e2e/kit-gallery.tsx` draws the kit's Tabs (`apps/web/src/app/OwnerApp.tsx` defines and draws a Tabs of its own); 11 product files draw their own role=tablist [A] | reuse as is | Use for new tab rows. Which of the 10 desktop tablists it can replace was not measured [N]; closable or overflowing tabs would be an extension that no row here needs yet. |
-| R10 | Kit control | Action menu (the dots on a row), account menu, context menu | Menu (menu button, role menu and menuitem) | `packages/ui-kit/src/Menu.tsx`<br>`packages/ui-kit/src/Popover.tsx` | No product importer; only the kit gallery draws it; 16 product files hand-build role=menu (desktop 15, mobile-ui 1) and 25 role=menuitem [A] | extend the shared component | Add only what a row needs: a submenu or step view, checkable and radio items, point-anchored opening, extra separators. Reading the 16 hand-built menus to confirm each feature is the first step (not all were read [N]). Base UI's Menu measured 60.1 KiB gzip against the kit's 2.1 (references.md). |
+| R10 | Kit control | Action menu (the dots on a row), account menu, context menu | Menu (menu button, role menu and menuitem) | `packages/ui-kit/src/Menu.tsx`<br>`packages/ui-kit/src/Popover.tsx` | No product importer; only the kit gallery draws it; 16 product files hand-build role=menu (desktop 15, mobile-ui 1) and 25 role=menuitem [A] | extend the shared component | Add only what a row needs: a submenu or step view, checkable and radio items, point-anchored opening, the Shift+F10 key that more.md asks for on the Artifacts list, extra separators. Reading the 16 hand-built menus to confirm each feature is the first step (not all were read [N]). Base UI's Menu measured 60.1 KiB gzip against the kit's 2.1 (references.md). |
 | R11 | Kit control | Anchored popover (small panel by its trigger) | Popover (the base of Menu) | `packages/ui-kit/src/Popover.tsx` | Popover tag in 17 desktop files through `apps/desktop/src/ui` [A] | extend the shared component | Add an opt-in focus move-in and return, and a pointer-event close, only after a measured phone check [N]. |
 | R12 | Kit control | Toast (Saved, Sent, Removed with Undo) | ToastShelf and useToasts; the desktop shelf is `apps/desktop/src/ui/toasts.tsx` | `packages/ui-kit/src/Toast.tsx`<br>`apps/desktop/src/ui/toasts.tsx` | 3 product files import ToastShelf: desktop chat/parts/Composer.tsx and ui/toasts.tsx, mobile-ui frame/PhoneFrame.tsx [A] | reuse as is | Use for confirmations such as Saved, Sent and Removed with Undo. |
 | R13 | Kit control | Banner (Offline, could not load, Back online, paused) | Banner (tones warn, bad, info, ok) | `packages/ui-kit/src/Banner.tsx` | 12 product files: desktop 8, mobile-ui 4 [A] | reuse as is | Use for offline, partial and failure. |
@@ -188,7 +206,7 @@ a bare file name (for instance `pages/TeamPeople.tsx`) is a path under the works
 | R07 | Segmented choice (Short or Normal, a view switch) | per-option disabled with a reason (why); whole-group disabled; describedBy; reduced motion | Not applicable to a choice control |
 | R08 | Status tag: a word and a dot (Working, Waiting for you, Done, Failed, Paused) | Five tones, each a word plus a dot, so state is not shown by colour alone | Display only: no busy, empty or error state |
 | R09 | Tabs (Memory or Skills) | per-option disabled; the panel is tied to its tab by idBase | No per-option reason, no closable, overflowing or reorderable tabs |
-| R10 | Action menu (the dots on a row), account menu, context menu | disabled and reasoned items (reachable, not pickable); danger item last after a line (aria-haspopup dialog); shortcuts; icons; rise and fade; reduced motion; fit through Popover | No submenu or step view, no checkable or radio items, no opening at a pointer, no search, one separator only, no empty or loading item |
+| R10 | Action menu (the dots on a row), account menu, context menu | disabled and reasoned items (reachable, not pickable); danger item last after a line (aria-haspopup dialog); shortcuts; icons; rise and fade; reduced motion; fit through Popover | No submenu or step view, no checkable or radio items, no opening at a pointer, no Shift+F10 or ContextMenu key, no search, one separator only, no empty or loading item |
 | R11 | Anchored popover (small panel by its trigger) | open and leave fade; fit flips and caps height; reduced motion; leaving popover is inert and aria-hidden | No focus move-in, return or trap; closes on mousedown outside, with no pointer or touch event; no scroll lock |
 | R12 | Toast (Saved, Sent, Removed with Undo) | 4s, or 8s with Undo or an action; time stops while hovered or focused; polite live region; say; reduced motion | No error or retry toast (a Banner carries those, R13) |
 | R13 | Banner (Offline, could not load, Back online, paused) | icon beside the words, so state is not colour alone; one action button; spoken once through say; urgent interrupts; reduced motion | No dismiss prop in BannerProps; fallback is the caller's |
