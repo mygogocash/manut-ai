@@ -331,6 +331,8 @@ type Stage = {
   __lose: (key: string, how: "failed" | "offline", kept: boolean) => void;
   /** another window removed this routine: the API no longer has it, though the page still lists it */
   __drop: (routineId: string) => void;
+  /** another window forgot this fact of Northlight Studio's: the API no longer has it, though the page still lists it */
+  __dropFact: (factId: string) => void;
 };
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Northlight Studio
@@ -389,6 +391,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
     };
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
     w.__drop = (routineId: string) => { for (const one of Object.values(world)) one.routines = one.routines.filter((r) => r.id !== routineId); };
+    w.__dropFact = (factId: string) => { world[mali.id].facts = world[mali.id].facts.filter((f) => f.id !== factId); };
     const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
     let removalSeq = 0;
     const routineRemovals = new Map<string, { shop: string; routineId: string; name: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
@@ -648,6 +651,27 @@ test.describe("connected to an API", () => {
     expect(beside).not.toBeNull();
     await forget.click();
     await page.getByTestId("forget-yes").click();
+    await expect(fact(page, "Rush work")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
+  });
+
+  // CodeRabbit on #1168: an answer that the fact is gone already takes its row away with the question's Keep, so the focus goes
+  // beside the row, as once a fact is forgotten.
+  test("gives the focus to the row beside a fact that Forget finds gone already", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    const beside = await page.getByTestId("memory-known").locator("[data-fact]").evaluateAll((rows) => {
+      const at = rows.findIndex((row) => row.textContent?.includes("Rush work"));
+      return (rows[at + 1] ?? rows[at - 1])?.getAttribute("data-fact") ?? null;
+    });
+    expect(beside).not.toBeNull();
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    // The question's request is opened while the fact is still there, and the fact goes before the yes is pressed.
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.evaluate(() => (window as unknown as Stage).__dropFact("f1"));
+    await page.getByTestId("forget-yes").click();
+    await expect(page.getByTestId("memory-error")).toHaveText("That fact is gone already.");
     await expect(fact(page, "Rush work")).toHaveCount(0);
     await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
   });
