@@ -53,13 +53,16 @@ describe("settleSent", () => {
     expect(getDraft("buddy", "shop-a")).toBe("second");
   });
 
-  it("changes only the draft of the workspace it names", () => {
+  it("changes only the draft of the workspace it names, which need not be the one that is open", () => {
     setDraftShop("shop-a");
     setDraft("buddy", "same words", "shop-a");
     setDraft("buddy", "same words", "shop-b");
+    // a send that began in shop-b ends while shop-a is shown
+    settleSent("buddy", "same words", "same words", "shop-b");
+    expect(getDraft("buddy", "shop-b")).toBe("");
+    expect(getDraft("buddy", "shop-a")).toBe("same words");
     settleSent("buddy", "same words", "same words", "shop-a");
     expect(getDraft("buddy", "shop-a")).toBe("");
-    expect(getDraft("buddy", "shop-b")).toBe("same words");
   });
 
   it("leaves a draft that is not the one the box left, as another box wrote it or the sender has settled it already", () => {
