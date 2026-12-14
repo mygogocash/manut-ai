@@ -121,6 +121,15 @@ describe("what a proposal is refused for", () => {
     expect(await facts(tenant)).toEqual([]);
   });
 
+  // Item 364. The package's newer refusals are passed on as themselves, never read as the object failing.
+  it("answers what private words looked like, so a customer's card or password never waits for the owner", async () => {
+    const tenant = freshTenant("private");
+    expect(await proposeFact(bindings, tenant, "My card is 4111 1111 1111 1111", CUSTOMER)).toEqual({ ok: false, reason: "looks_like_card_number" });
+    expect(await proposeFact(bindings, tenant, "ID 1234567890121", CUSTOMER)).toEqual({ ok: false, reason: "looks_like_id_number" });
+    expect(await proposeFact(bindings, tenant, "รหัสผ่านคือ abc123", ORDERS)).toEqual({ ok: false, reason: "looks_like_password" });
+    expect(await facts(tenant)).toEqual([]);
+  });
+
   it("answers invalid_source for a source the package or this store cannot keep, writing nothing", async () => {
     const tenant = freshTenant("source");
     const long = "n".repeat(257);

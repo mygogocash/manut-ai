@@ -187,6 +187,10 @@ describe("the first-week questions, from the owner's session", () => {
       expect([text, await answerAs(owner.headers, "q1", text)]).toEqual([text,
         { status: 400, body: { error: "invalid_text" } }]);
     }
+    // Item 364: an answer that looks like it holds a card number is refused by what it looked like, and the question stays
+    // open (the number is made up).
+    expect(await answerAs(owner.headers, "q1", "Pay to 4111 1111 1111 1111")).toEqual({ status: 400,
+      body: { error: "looks_like_card_number" } });
     // The longest answer there is, counted by characters as memory counts them, is kept.
     expect((await answerAs(owner.headers, "q3", "ก".repeat(MAX_TEXT))).status).toBe(200);
     // A fact the team already knows is not made twice, however it is spaced or cased.
