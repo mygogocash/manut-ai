@@ -626,6 +626,32 @@ test.describe("connected to an API", () => {
     ]);
   });
 
+  // CodeRabbit on #1168: the button that answers the question goes with it, so the focus is put somewhere on each close.
+  test("gives the focus back to Forget after Escape and after Keep, and to the row beside it once the fact is forgotten", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    const forget = fact(page, "Rush work").getByTestId("fact-forget");
+    await forget.click();
+    await expect(page.getByTestId("forget-keep")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(forget).toBeFocused();
+    await forget.click();
+    await page.getByTestId("forget-keep").click();
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(forget).toBeFocused();
+    // The row drawn after it in the same list, read before it goes.
+    const beside = await page.getByTestId("memory-known").locator("[data-fact]").evaluateAll((rows) => {
+      const at = rows.findIndex((row) => row.textContent?.includes("Rush work"));
+      return (rows[at + 1] ?? rows[at - 1])?.getAttribute("data-fact") ?? null;
+    });
+    expect(beside).not.toBeNull();
+    await forget.click();
+    await page.getByTestId("forget-yes").click();
+    await expect(fact(page, "Rush work")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
+  });
+
   test("says what the API refused in the owner's words: the team already knows it, and the fact is gone", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
