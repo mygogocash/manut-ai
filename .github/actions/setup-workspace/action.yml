@@ -15,7 +15,7 @@ runs:
 
     # Node 26 matches `engines` and `.nvmrc`: the LTS line since 26.13.0 (28 Oct 2026), and the version the lead's Mac
     # runs the gate on, so CI and the Mac test the same Node. "26" takes the newest 26.x release.
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 26
 
