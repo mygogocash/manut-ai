@@ -377,6 +377,9 @@ export interface MemoryViewProps {
 }
 
 export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onSave, onClose }: MemoryViewProps) {
+  // What one polite line says when an edit changes what is wrong with that fact: its reason once per change, never at every key.
+  // Each fact's own reason is tied to its box too, for when the box is reached again.
+  const [said, setSaid] = useState("");
   let body: ReactNode;
   let foot: ReactNode;
   const title = step.at === "done" ? t("gpt.memDone") : t("gpt.memTitle");
@@ -421,20 +424,28 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
                 disabled={busy}
                 aria-label={t("gpt.memFact", { n: i + 1 })}
                 aria-invalid={problems[i] ? true : undefined}
-                onChange={(e) => onFact(i, e.target.value)}
+                aria-describedby={problems[i] ? `gpt-mem-problem-${i}` : undefined}
+                onChange={(e) => {
+                  const next = factProblem(e.target.value);
+                  if (next !== problems[i]) setSaid(next ? problemWords(next) : "");
+                  onFact(i, e.target.value);
+                }}
                 data-testid="gpt-mem-fact"
               />
               <button type="button" className="imp-lk" disabled={busy} onClick={() => onRemove(i)} aria-label={`${t("gpt.memRemove")}: ${f}`} data-testid="gpt-mem-remove">
                 {t("gpt.memRemove")}
               </button>
               {problems[i] && (
-                <span className="gpt-err" data-testid="gpt-mem-problem">
+                <span id={`gpt-mem-problem-${i}`} className="gpt-err" data-testid="gpt-mem-problem">
                   {problemWords(problems[i])}
                 </span>
               )}
             </li>
           ))}
         </ol>
+        <p className="vh" role="status" aria-live="polite" data-testid="gpt-mem-said">
+          {said}
+        </p>
       </>
     );
     const ready = step.facts.length > 0 && problems.every((p) => p === null);
