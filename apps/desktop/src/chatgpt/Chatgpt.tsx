@@ -27,7 +27,7 @@ import { Spinner } from "../ui";
 import { Row } from "../settings/DevRow";
 import { continueWith } from "./carry";
 import type { ImportedChat } from "./conversation";
-import { factProblem, saveFacts, splitFacts, type SaveResult } from "./facts";
+import { factProblem, saveFacts, splitFacts, type FactProblem, type SaveResult } from "./facts";
 import { importReduce, percent, START, type ImportEvent, type ImportStep } from "./flow";
 import { CHATGPT } from "./history";
 import { findHitMessage } from "./findAt";
@@ -41,6 +41,14 @@ import { chatgptHeadsNow, chatStore, reloadHeads, removeChats } from "./store";
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 const one = (n: number, k1: Key, kn: Key) => (n === 1 ? t(k1) : t(kn, { n }));
+
+/** What a pasted fact's problem says: its own words for a blank or a long one, and the memory page's for words memory never
+ *  keeps (item 364), which name only the kind of thing they looked like. */
+function problemWords(problem: FactProblem): string {
+  if (problem === "long") return t("gpt.memLong", { max: MAX_TEXT });
+  if (problem === "blank") return t("gpt.memBlank");
+  return t(`memory.refuse.${problem}`);
+}
 
 /** The dialog every step is drawn in: a title, a body and a row of buttons, the focus kept inside and Esc closing it. */
 function GptDialog({ title, testId, step, wide, onClose, children, foot }: { title: string; testId: string; step: string; wide?: boolean; onClose: () => void; children: ReactNode; foot: ReactNode }) {
@@ -421,7 +429,7 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
               </button>
               {problems[i] && (
                 <span className="gpt-err" data-testid="gpt-mem-problem">
-                  {problems[i] === "long" ? t("gpt.memLong", { max: MAX_TEXT }) : t("gpt.memBlank")}
+                  {problemWords(problems[i])}
                 </span>
               )}
             </li>

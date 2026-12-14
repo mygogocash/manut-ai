@@ -51,4 +51,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.stillTrueLabel": "今も正しい: {text}",
   "memory.overruled.title": "使わない内容",
   "memory.overruled.note": "もう一方を選びました",
+  "memory.refuse.looks_like_password": "パスワードか暗証番号のようです。チームが知っていることは誰への返答にも入りうるため、チームはこれを覚えません。それを除いた言葉にしてください。",
+  "memory.refuse.looks_like_card_number": "カード番号のようです。チームが知っていることは誰への返答にも入りうるため、チームはこれを覚えません。それを除いた言葉にしてください。",
+  "memory.refuse.looks_like_id_number": "身分証の番号のようです。チームが知っていることは誰への返答にも入りうるため、チームはこれを覚えません。それを除いた言葉にしてください。",
 };

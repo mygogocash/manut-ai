@@ -114,6 +114,19 @@ describe("Remember: the owner's own fact", () => {
     expect(await facts()).toHaveLength(MEMORY_SEED.length + 1);
   });
 
+  // Item 364: Practice refuses as the API does, by the same package (the numbers are made up).
+  it("refuses words that look like a password, a card number or an ID number, keeping nothing", async () => {
+    const { rt, facts } = await open();
+    const before = await facts();
+    const first = before[0]?.id ?? "";
+    const tried = [["Card 4111-1111-1111-1111", "looks_like_card_number"], ["เลขบัตร 1234567890121", "looks_like_id_number"], ["Wifi password: cafe2026", "looks_like_password"]] as const;
+    for (const [text, code] of tried) {
+      expect((await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text })))?.code).toBe(code);
+      expect((await refusal(rt.request("memory.correct", { shop: OWN_SHOP, fact: first, text })))?.code).toBe(code);
+    }
+    expect(await facts()).toEqual(before);
+  });
+
   it("counts characters, not bytes: 280 Thai letters fit and 281 do not", async () => {
     const { rt } = await open();
     await rt.request("memory.remember", { shop: OWN_SHOP, text: "ก".repeat(280) });

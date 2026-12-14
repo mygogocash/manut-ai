@@ -123,6 +123,15 @@ describe("what ChatGPT remembers", () => {
     expect(factProblem("x".repeat(281))).toBe("long");
   });
 
+  // Item 364: what ChatGPT remembered can hold what memory never keeps. Such a line says what it looked like, and Save waits
+  // until it is changed or taken out (the numbers are made up).
+  it("names a line that looks like it holds a password, a card number or an ID number", () => {
+    expect(factProblem("User's wifi password is cafe2026")).toBe("looks_like_password");
+    expect(factProblem("Pays with card 4111 1111 1111 1111")).toBe("looks_like_card_number");
+    expect(factProblem("Thai ID 1-2345-67890-12-1")).toBe("looks_like_id_number");
+    expect(factProblem("Is careful never to share a password")).toBeNull();
+  });
+
   const fact = (text: string): MemoryFact => ({ id: text, text, status: "confirmed", disputes: null, source: { kind: "owner" }, at: 0, correctedAt: null });
   const refuse = (code: string) => Object.assign(new Error(code), { code });
 

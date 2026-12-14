@@ -51,4 +51,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.stillTrueLabel": "仍然正确：{text}",
   "memory.overruled.title": "不使用",
   "memory.overruled.note": "你选了另一条",
+  "memory.refuse.looks_like_password": "这看起来像密码或 PIN。团队知道的内容可能出现在它对任何人的回答里，所以团队不会记住这类内容。请改写，去掉这部分。",
+  "memory.refuse.looks_like_card_number": "这看起来像卡号。团队知道的内容可能出现在它对任何人的回答里，所以团队不会记住这类内容。请改写，去掉这部分。",
+  "memory.refuse.looks_like_id_number": "这看起来像完整的证件号码。团队知道的内容可能出现在它对任何人的回答里，所以团队不会记住这类内容。请改写，去掉这部分。",
 };

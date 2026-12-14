@@ -256,6 +256,11 @@ describe("how a refusal reaches the owner", () => {
     expect(refusalText("invalid_text", "x")).toBe(`Say it in 1 to ${MAX_TEXT} characters.`);
     expect(refusalText("full", "x")).toBe(`Your team already holds ${MAX_FACTS} facts. Forget one first.`);
     expect(refusalText("not_found", "x")).toBe("That fact is gone already.");
+    // Item 364: what the words looked like, and why memory never keeps it, never the words.
+    expect(refusalText("looks_like_card_number", "x")).toBe(
+      "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.");
+    expect(refusalText("looks_like_password", "x")).toMatch(/^That looks like a password or a PIN\. /);
+    expect(refusalText("looks_like_id_number", "x")).toMatch(/^That looks like a full ID number\. /);
   });
 
   it("shows the runtime's own words for any other refusal, such as the connected runtime's Not yet", () => {
@@ -266,7 +271,7 @@ describe("how a refusal reaches the owner", () => {
   it("says each of its own words in every language", () => {
     for (const l of LANGS) {
       setLang(l);
-      for (const code of ["already_known", "invalid_text", "full", "not_found"]) expect(refusalText(code, "fallback").trim(), `${l} ${code}`).not.toBe("fallback");
+      for (const code of ["already_known", "invalid_text", "full", "not_found", "looks_like_password", "looks_like_card_number", "looks_like_id_number"]) expect(refusalText(code, "fallback").trim(), `${l} ${code}`).not.toBe("fallback");
     }
   });
 

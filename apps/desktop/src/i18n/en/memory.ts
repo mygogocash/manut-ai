@@ -50,4 +50,8 @@ export const memory = {
   "memory.stillTrueLabel": "Still true: {text}",
   "memory.overruled.title": "Not used",
   "memory.overruled.note": "You picked the other one",
+  // What memory never keeps (item 364): words that look like they hold a password, a card number or a full ID number
+  "memory.refuse.looks_like_password": "That looks like a password or a PIN. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  "memory.refuse.looks_like_card_number": "That looks like a card number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
+  "memory.refuse.looks_like_id_number": "That looks like a full ID number. Your team never keeps one, because what it knows can end up in its answers to anyone. Change the words to leave it out.",
 };

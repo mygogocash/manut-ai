@@ -155,6 +155,9 @@ export const rememberReady = (text: string): boolean => text.trim() !== "";
 const REFUSALS = new Map<string, Key>([
   ["already_known", "memory.refuse.already_known"],
   ["invalid_text", "memory.refuse.invalid_text"],
+  ["looks_like_password", "memory.refuse.looks_like_password"],
+  ["looks_like_card_number", "memory.refuse.looks_like_card_number"],
+  ["looks_like_id_number", "memory.refuse.looks_like_id_number"],
   ["full", "memory.refuse.full"],
   ["not_found", "memory.refuse.not_found"],
   ["wrong_state", "memory.refuse.wrong_state"],

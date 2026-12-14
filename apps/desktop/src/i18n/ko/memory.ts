@@ -51,4 +51,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.stillTrueLabel": "여전히 맞아요: {text}",
   "memory.overruled.title": "쓰지 않는 내용",
   "memory.overruled.note": "다른 쪽을 골랐어요",
+  "memory.refuse.looks_like_password": "비밀번호나 PIN 같아요. 팀이 아는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이런 것을 기억하지 않아요. 그 부분을 빼고 다시 적어 주세요.",
+  "memory.refuse.looks_like_card_number": "카드 번호 같아요. 팀이 아는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이런 것을 기억하지 않아요. 그 부분을 빼고 다시 적어 주세요.",
+  "memory.refuse.looks_like_id_number": "신분증 번호 같아요. 팀이 아는 내용은 누구에게 하는 답에든 들어갈 수 있어서, 팀은 이런 것을 기억하지 않아요. 그 부분을 빼고 다시 적어 주세요.",
 };
