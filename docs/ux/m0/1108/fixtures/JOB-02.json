@@ -1,0 +1,15 @@
+{
+  "row": "JOB-02",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Say nothing waits only after a whole read; a failed read is its own state with Try again (#1079).",
+  "given": {
+    "runtime": "connected",
+    "link": "signed_out | offline with nothing kept | unavailable",
+    "asks": []
+  },
+  "when": "Open Needs you.",
+  "expect": "The failure and Try again (or Sign in again). Never 'Nothing needs you'.",
+  "at_base": "NeedsView draws the empty state whenever its rows are empty (apps/desktop/src/pages/NeedsPage.tsx:158); a signed-out read clears every row (apps/desktop/src/runtime/http/host.ts:479-500).",
+  "existing_test": "apps/desktop/src/pages/menuPages.test.tsx asserts the empty words for an empty list, which is the gap's own behaviour."
+}

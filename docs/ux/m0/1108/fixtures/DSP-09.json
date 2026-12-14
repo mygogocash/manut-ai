@@ -1,0 +1,16 @@
+{
+  "row": "DSP-09",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "An answer that may mean it went out is not confirmed, not failed (#1105).",
+  "given": {
+    "operation": "linear.issue.create",
+    "linearAnswer": {
+      "success": false
+    }
+  },
+  "when": "The broker finishes the dispatch.",
+  "expect": "unknown (not confirmed), never retried.",
+  "at_base": "A missing success or issue id is a permanent provider_rejected fault, settled failed (apps/api/src/broker-actions.ts:106-107).",
+  "existing_test": "none asserts the intended reading."
+}

@@ -1,0 +1,18 @@
+{
+  "row": "APR-12",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Open for the owner: whether a helper with Answer approvals may approve a send or a post.",
+  "given": {
+    "role": "helper",
+    "grant": "Answer approvals",
+    "ask": {
+      "kind": "public_post",
+      "status": "pending"
+    }
+  },
+  "when": "The helper opens the ask from a link and approves.",
+  "expect": "Code (today): 403 not_permitted, nothing recorded. The redesign README suggests the helper may answer when approvals were shared.",
+  "at_base": "packages/approval-core/src/roles.ts:5 and :16-21; docs/design/redesign/README.md:76; docs/decisions/2026-12-10-redesign-audit.md:15.",
+  "existing_test": "apps/api/test/session-decisions.test.ts proves the code's side."
+}
