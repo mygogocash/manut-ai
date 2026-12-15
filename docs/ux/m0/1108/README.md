@@ -354,6 +354,17 @@ For the owner:
 2. A helper approving a send or a post (APR-12): approval-core allows a helper messages and replies only; the redesign
    README suggests more (`docs/design/redesign/README.md:76`).
 3. The road Connected's chat takes (PROV-03): #1002.
+4. Manut AI's free allowance as a chat road (PROV-01). The hosted Buddy (`apps/desktop/src/runtime/hosted.ts:223`) and
+   the chooser's branch for it (`apps/desktop/src/runtime/ownKey.ts:321-327`) are built and tested, but no runtime takes
+   that road. Practice, the only runtime that constructs the chooser, hands it no hosted Buddy and a read that always
+   says off (`apps/desktop/src/runtime/mock/host.ts:2553-2557`), and Connected's chat does not use the chooser
+   (PROV-03). It is not a gap, because nothing says otherwise: Settings shows the allowance as Coming soon, and
+   Automatic's hint names only a kept key and a coding agent (`apps/desktop/src/settings/BuddyAiPage.tsx:132-140`,
+   `apps/desktop/src/i18n/en/bai.ts:7`). If the backend said it was on, Connected's Settings would offer the allowance
+   and show its use (`apps/desktop/src/settings/BuddyAiPage.tsx:107-112`,
+   `apps/desktop/src/settings/BuddyAiPage.tsx:123-131`) while the chat kept its own road (G-17). Whether Connected's
+   chat should take it is the owner's call in #1002 (`docs/buddy-ai.md:108-111`), and `docs/buddy-ai.md:120-124` keeps
+   it off until the owner sets its size and prices.
 
 For the lead:
 
@@ -394,10 +405,10 @@ node docs/ux/m0/1108/check.mjs
 ```
 
 ```text
-PASS rows: 58 rows: 58 sources with their symbol in range, 79 tests found by title, 18 synthetic fixtures, 74 strings found where cited
-PASS paths: 616 cited paths and lines resolve at 7b3b0ee71 or in this item
+PASS rows: 58 rows: 58 sources with their symbol in range, 81 tests found by title, 18 synthetic fixtures, 74 strings found where cited
+PASS paths: 647 cited paths and lines resolve at 7b3b0ee71 or in this item
 PASS links: 2 GitHub links name 7b3b0ee71 or this item's branch
-PASS tables: 170 Markdown table rows parse, each with its header's cell count
+PASS tables: 171 Markdown table rows parse, each with its header's cell count
 PASS summary: README's summary lists 58 rows with states.csv's status
 all checks passed against 7b3b0ee71f3c14c26f3da0b813add099923a7df3
 ```
