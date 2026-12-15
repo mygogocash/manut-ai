@@ -111,7 +111,7 @@ Each row in full is in [`states.csv`](states.csv); this is its summary. "Proved"
 
 | ID | State | Clients | Owner | Proved | Label | Issue | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| MODE-01 | Practice (sample work) on the desktop | desktop | `apps/desktop/src/runtime/index.ts` | yes | automated check | #1111 (sample reply), #1112 (labels) | merged |
+| MODE-01 | Practice (sample work) on the desktop | desktop | `apps/desktop/src/runtime/index.ts` | yes | automated check | #1111 (sample reply; gap G-24), #1080 (the card's words), #1112 (labels) | merged |
 | MODE-02 | Connected and the link is open | desktop | `apps/desktop/src/runtime/http/host.ts` | partial | read from source | #1112 | merged |
 | MODE-03 | Connected but signed out | desktop | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | #1087 (sign out as drawn), #1079 | merged |
 | MODE-04 | Connected, offline, showing the kept read | desktop | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | none (the flow spec's offline queue is APR-08) | merged |
@@ -160,7 +160,7 @@ Each row in full is in [`states.csv`](states.csv); this is its summary. "Proved"
 | RES-04 | Accepting a draft without publishing it | all | `apps/desktop/src/runtime/artifactAsks.ts` | no | read from source | #1154 | new |
 | RES-05 | A plan approved at its revision | desktop | `packages/agent-events/src/requests.ts` | yes | automated check | #1156 | merged |
 | RES-06 | Permission to read one folder for one job | desktop | `packages/agent-events/src/requests.ts` | no | read from source | #1161 | new |
-| CODE-01 | Local tests for the lane's current code | desktop | `apps/desktop/src/code/lane.ts` | yes | automated check | #1116 | merged |
+| CODE-01 | Local tests for the lane's current code | desktop | `apps/desktop/src/code/lane.ts` | yes | automated check | #1116 (gap G-23) | merged |
 | CODE-02 | Remote checks (CI) beside the local run | desktop | `apps/desktop/src/code/LaneRowLine.tsx` | partial | read from source | #1116 | new |
 | CODE-03 | A merge asked for a head commit | desktop | `apps/desktop/src-tauri/src/review.rs` | yes | automated check | #1116 | merged |
 | CODE-04 | Review freshness under the owner's mark | desktop | `apps/desktop/src-tauri/src/review.rs` | yes | automated check | #1116 | merged |
@@ -189,9 +189,18 @@ Each row in full is in [`states.csv`](states.csv); this is its summary. "Proved"
 | `fixture` | Tests as `path::title`, separated by ` ;; `, or a synthetic fixture's path |
 | `fixture_proves` | yes, partial or no: whether a named test proves the row's rule |
 | `label` | automated check, read from source or not measured |
-| `evidence` | The lines and runs behind the row |
+| `evidence` | The lines and runs behind the row, and where its tests ran when that was not the client itself: in jsdom, in workerd, or against a stand-in API or provider |
 | `issue` | The issue or plan row that owns the state, or "owner" for a call left to the owner |
 | `status` | merged, in progress, blocked, new or unknown |
+
+### What the table leaves out
+
+The first-run prompts have no row: the optional setup skipped or finished
+(`apps/desktop/src/state/createStore.ts:320`), the first chat's question after a skipped setup
+(`apps/desktop/src/pages/HomePage.tsx:197`), and the ChatGPT offer, shown or dismissed
+(`apps/desktop/src/chatgpt/offer.ts:59-62`). They are outside #1108's four subjects (provider, approval, result and
+review evidence), and #1110 owns them, so its helper will not find them here. PROV-01 and PROV-02 cover only which road
+answers a chat, and what happens when none is ready.
 
 ## Signals across clients
 
@@ -221,12 +230,13 @@ the tests that passed.
 | Presentation | Desktop | Phone and web |
 | --- | --- | --- |
 | Signed out | Connected clears everything, and Needs you then draws "Nothing needs you" (MODE-03, JOB-02) | Signing in; private approvals cleared at once (MODE-07) |
-| Sample work | Seeded sample asks on the in-process runtime, answered in memory (MODE-01) | A build with no API origin: sample workspaces, and "Approved. Practice sends nothing." (MODE-06) |
+| Sample work | Seeded sample asks on the in-process runtime, answered in memory; after an approved reply it says the reply was sent, though nothing left the computer (MODE-01, gap G-24) | A build with no API origin: sample workspaces, and "Approved. Practice sends nothing." (MODE-06) |
 | Connected | Live asks; an answer is "Approved" only once the API says so (APR-01) | Live asks per workspace; "Approved and sent." only when the send is confirmed (DSP-03) |
 | Connected, offline | The kept read with its time; "Connect to answer this" (MODE-04) | Greyed cards with their time and no answers (MODE-08) |
 
-The one difference that misleads: signed out, the desktop's Needs you says nothing waits, where the web's says why it
-cannot tell (gap G-01).
+Two differences mislead. Signed out, the desktop's Needs you says nothing waits, where the web's says why it cannot
+tell (gap G-01). In sample work, the desktop says a reply was sent, where the phone and the web say Practice sends
+nothing (gap G-24).
 
 ## The Settings window
 
@@ -384,10 +394,10 @@ node docs/ux/m0/1108/check.mjs
 ```
 
 ```text
-PASS rows: 58 rows: 58 sources with their symbol in range, 78 tests found by title, 18 synthetic fixtures, 74 strings found where cited
-PASS paths: 578 cited paths and lines resolve at 7b3b0ee71 or in this item
+PASS rows: 58 rows: 58 sources with their symbol in range, 79 tests found by title, 18 synthetic fixtures, 74 strings found where cited
+PASS paths: 616 cited paths and lines resolve at 7b3b0ee71 or in this item
 PASS links: 2 GitHub links name 7b3b0ee71 or this item's branch
-PASS tables: 167 Markdown table rows parse, each with its header's cell count
+PASS tables: 170 Markdown table rows parse, each with its header's cell count
 PASS summary: README's summary lists 58 rows with states.csv's status
 all checks passed against 7b3b0ee71f3c14c26f3da0b813add099923a7df3
 ```

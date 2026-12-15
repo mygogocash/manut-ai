@@ -30,6 +30,8 @@ fixture is the case a fix's test can start from.
 | G-20 | APR-12 | The spec lets a helper approve more than approval-core does | the owner | read from source |
 | G-21 | APR-04 | A link page names the wrong lifetime and the wrong asker | #1086 | read from source |
 | G-22 | APR-13 | A night allowance may cover almost a whole day | #1091 | read from source |
+| G-23 | CODE-01 | A stale lane's tag says Not run yet, as if no test had run | #1116 | read from source |
+| G-24 | MODE-01 | Practice on the desktop says a reply was sent | #1111, with #1080 | read from source |
 
 ## G-01: Needs you says nothing waits after a failed read
 
@@ -235,3 +237,35 @@ fixture is the case a fix's test can start from.
   (`packages/approval-core/src/allowance.ts:88-93`), so 00:01 to 00:00 is accepted.
 - **Spec:** a night window of up to 12 hours (`docs/design/redesign/flows/more.md:345-365`).
 - **Owner:** #1091 (plan row 374).
+
+## G-23: A stale lane's tag says Not run yet, as if no test had run
+
+- **Code:** `laneStatus` reads a run the code changed after (stale) as `not_run`, the state of a lane that never ran
+  (`apps/desktop/src/code/lane.ts:257-272`), so its tag says "Not run yet" (`apps/desktop/src/code/lane.ts:300-301`,
+  `apps/desktop/src/i18n/en/lane.ts:22`). The stale state does have words of its own, "Kit changed the code after the
+  last test run." (`apps/desktop/src/i18n/en/lane.ts:46`, `apps/desktop/src/code/lane.ts:365-368`), but they are drawn
+  only on the Board's card and in a list row's details (`apps/desktop/src/code/Lanes.tsx:592-597`), and as the list
+  tag's tooltip (`apps/desktop/src/code/LaneRowLine.tsx:138`). The open lane's header, the switcher and the palette show
+  the tag alone (`apps/desktop/src/code/laneMark.ts:74-77`, `apps/desktop/src/code/LaneSwitcher.tsx:29`,
+  `apps/desktop/src/palette/registry.ts:363`). The tests "says Not run yet when no test ran, or the code changed after
+  the last one" and "says the code changed after the last run, and nothing for a lane that has run no test"
+  (`apps/desktop/src/code/lane.test.ts`) pin both, and they passed.
+- **Rule:** a missing signal cannot produce a positive claim (#1108). "Not run yet" says no run happened, and one did;
+  its result no longer holds. The journey baseline found the same (#1171, step C5).
+- **Impact:** in an open lane, the switcher or the palette, a lane whose tests ran before a change reads as a lane that
+  never ran; in a list row the difference is only in a tooltip and the row's details.
+- **Owner:** #1116.
+
+## G-24: Practice on the desktop says a reply was sent
+
+- **Code:** once the scripted reply's ask is approved in Practice, as it is or after Change and Save and send, the mock
+  host draws a `send_reply` step and says `Sent the reply "…" (approved: once).`
+  (`apps/desktop/src/runtime/mock/host.ts:1526-1533`, `apps/desktop/src/runtime/mock/seed.ts:93`), and the settled
+  card reads Approved with the reply's command beside it (`apps/desktop/src/chat/cards/Cards.slot.tsx:237-255`).
+  Nothing leaves the computer: the mock host answers every write (row MODE-01). The one desktop line that says Practice
+  reaches no customer is Buddy's greeting (`apps/desktop/src/i18n/en/buddy.ts:3`), not this turn's words.
+- **Rule:** Practice says what it did not do, as the web and the phone do: "Approved. Practice sends nothing."
+  (`packages/mobile-ui/src/strings/app.ts:734`, row MODE-06). A missing signal cannot produce a positive claim (#1108).
+- **Impact:** a person trying Practice on the desktop is told a reply went to a client, and the desktop and the phone
+  tell the same sample's ending differently.
+- **Owner:** #1111 (Practice's sample reply), with #1080 for the card's words.
