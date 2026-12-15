@@ -4,6 +4,34 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (15 Dec 2026)
+
+Newer than every section below; where they differ, this one holds.
+
+- **Who leads.** Since 14 Dec the lead is a bot session in Orca on the owner's Mac Studio (18 cores, 64 GB), in the
+  worktree `~/.t3/worktrees/manut-ai/lead`. It merges into alpha, writes these marks and starts helpers as Orca
+  workers, at most two at a time. The owner's own planning session does not merge, push to alpha or start helpers
+  (`docs/decisions/2026-12-15-owner-answers.md`). The lead's detached scripts (`cr-sweep.sh`, `pipeline-q.sh`, the day
+  scheduler) are not running: the lead asks CodeRabbit and merges one pull request at a time.
+- **alpha reaches main by itself.** The Promote alpha workflow opens the release pull request on every green alpha and
+  it merges once its own CI passes (item 200, the owner on 2 Dec: "Every green alpha"). Nothing deploys from main.
+  The sections below that say the owner decides each release are older than that.
+- **CodeRabbit gives about one review an hour** (14 and 15 Dec). The owner, 15 Dec: no product pull request merges
+  without its review of the newest commits. So the lead queues the asks itself, product pull requests first, and
+  helpers do not ask. `cr-state.sh` needs `mkdir -p /tmp/lead-cc` after a restart of the Mac (row 376).
+- **Merged on 15 Dec.** 361 (#1096): a half-typed message stays in its own workspace. CodeRabbit's last six points
+  on it were planned, not fixed, on the owner's choice: the sign-out one in row 377, five minor ones in 361b.
+- **In flight.** 364 (#1168, memory keeps no secret): fixed twice, waiting for CodeRabbit's review of its newest
+  commit. The UX roadmap (#1106) runs from its GitHub issues, not from plan rows: its M0 is three document pull
+  requests, #1169 (states), #1170 (reuse matrix) and #1171 (journeys), each merging once it passes the gate; M1
+  starts with #1110 once #1169 and #1171 are on alpha, one helper. 362 (`fix/needs-you-states`) and 367
+  (`feat/diff-file-column`) were started by an earlier lead and have work that is not pushed in their worktrees.
+- **New rows from the owner's answers of 15 Dec.** 377 (a deliberate sign-out clears what is half done), 378 (facts
+  kept before 364 that look private are no longer used) and 379 (two documents corrected). 375 and 376 came from
+  the lead's own read.
+- **Needs the owner.** Nothing new today. The list under "Needs the owner" below is old: check an entry before
+  repeating it.
+
 ## The move to the MacBook Pro (4 Dec 2026)
 
 The owner moved the whole operation from the Mac Studio to the MacBook Pro ("Move everything to the MacBook Pro").
