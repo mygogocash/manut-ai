@@ -6,20 +6,19 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 4, ready to build 14, waiting on another item 5, waiting on the owner 26, later 22, parked 4.
+In flight 3, ready to build 19, waiting on another item 6, waiting on the owner 26, later 22, parked 4.
 
-## In flight (4)
+## In flight (3)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 361 | `fix/drafts-by-workspace` | A draft stays with its workspace (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/account.md`; CodeRabbit standard rule 5): drafts are keyed by chat alone ... | Sonnet |
 | 362 | `fix/needs-you-states` | Needs you's states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`): a skeleton, "Couldn't load what's waiting" with Try again, grouping over 20 ... | Sonnet |
 | 364 | `fix/memory-no-secrets` | Memory keeps no secret (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/more.md:109`): a password, a card number or a full ID number is refused with the reason ... | Opus |
 | 367 | `feat/diff-file-column` | The diff as an editor's (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/code.md`, Read the diff): a file column with M, A and D marks in the Diff tab, and added ... | Sonnet |
 
-## Ready to build (14)
+## Ready to build (19)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -29,6 +28,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 359b | What 359 left (`docs/decisions/359-team-pages.md`): the connected app's invite field refuses the owner's own address, which needs the API to keep the owner's verified ... | Opus |
 | 360b | What 360 left (`docs/decisions/360-activity-story.md`): the job's stage reads an action whose outcome is not known as failed (`actionStage`), where Activity now says ... | Opus |
+| 361b | What 361 left (`docs/decisions/361-drafts-by-workspace.md`): the limits that file lists, what the lead found at the merge gate, and the five minor points of CodeRabbit's ... | Sonnet |
 | 363 | The approval card's honest states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Answer and Ends): Sending… and Still sending after 10 seconds; a ... | Opus |
 | 365 | Routines as `flows/more.md` draws them (`docs/decisions/2026-12-10-redesign-audit.md`): an opened routine's last 10 runs (the API keeps 30); Waiting for you, Paused with ... | Sonnet |
 | 366 | Rename a chat (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`, the chat row): Rename in place and F2 where the menu greys "Not available yet", and a ... | Sonnet |
@@ -39,8 +39,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 372 | An owner's preview in the Simple view (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/code.md`, Ready for you): the Simple view draws no preview, so an owner can ... | Sonnet |
 | 373 | A removed member's asks end (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Ends): the API leaves a removed member's pending asks open ... | Opus |
 | 374 | Night replies (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/more.md:345-365`): a window across midnight may be up to 23 hours 59 where the spec allows 12 ... | Opus |
+| 375 | A send during a workspace switch (found at the merge gate of #1096, 15 Dec): a message with files goes out after its files are checked, which is later than Send was ... | Opus |
+| 376 | The lead's own tools after 14 Dec: the opening of `.claude/skills/lead-merge/SKILL.md` still says alpha goes to main when the owner decides, where the Promote alpha ... | Sonnet |
+| 377 | Signing out on purpose clears what is half done on that computer (the owner, 15 Dec 2026, `docs/decisions/2026-12-15-owner-answers.md`; CodeRabbit's major point on ... | Opus |
+| 379 | Two documents corrected to what the product does (the owner, 15 Dec 2026, `docs/decisions/2026-12-15-owner-answers.md`; both found by the cross-check of the UX roadmap's ... | Sonnet |
 
-## Waiting on another item (5)
+## Waiting on another item (6)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -49,6 +53,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331i | The phone app opening a chat link (what 331b left, `docs/decisions/331b-chat-link.md`): the iPhone app handles `/open/chat/<workspace>/<chat>` universal links and shows ... | 243, 331e | Sonnet |
 | 341h | Apple sign-in on the phone (the part of 341 left over): the phone's sign-in card (`packages/mobile-ui/src/cloud/CloudAccount.tsx`) takes the email code only, and Apple ... | 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
+| 378 | The team stops using a fact kept before item 364 that looks like it holds a password or PIN, a card number or a full Thai ID number (the owner, 15 Dec 2026 ... | 364 | Opus |
 
 ## Waiting on the owner (26)
 
@@ -117,7 +122,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (28)
+## Checks left on merged items (29)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -151,3 +156,4 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
 | 300d | ids (`shop_baanmali`, `pilot:baan-mali`), git-host test URLs, the API's and packages' tests, the Rust fixtures (`docs/decisions/300d-samples-leftovers.md`) |
 | 311b | opening a found chat does not scroll to the message that matched (311c) |
+| 361 | what a deliberate sign-out clears (377), which workspace a send made during a switch reaches (375), and the rest in 361b |

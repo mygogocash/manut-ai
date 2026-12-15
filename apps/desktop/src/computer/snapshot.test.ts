@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { clearDrafts, getDraft } from "../app/drafts";
+import { setDraftShop } from "../app/draftScope";
 import { reloadStash, takeLoose } from "../app/stash";
 import { createStore, type BridgeLike } from "../state/store";
 import { threadKey } from "../threads/types";
@@ -172,6 +173,41 @@ describe("opening a snapshot", () => {
     expect(takeLoose(key)).toEqual([]);
     // still nothing sent, later either
     await vi.waitFor(() => expect(ops).toEqual(["thread.create"]));
+  });
+
+  // item 361: the chat is made for the workspace the snapshot was taken in, which takes a request, and the person may switch before it is made
+  it("files the block, and the picture, under the workspace the snapshot was taken in when another is shown by the time the chat is made", async () => {
+    setDraftShop("shop-a");
+    let made: (() => void) | null = null;
+    const bridge: BridgeLike = {
+      connect: async () => undefined,
+      onAny: () => () => {},
+      onStatus: () => () => {},
+      request: (async (op: string) => {
+        if (op === "thread.create") {
+          await new Promise<void>((r) => {
+            made = r;
+          });
+          return { thread: "t9", title: "", cwd: "", started_at: 1, running: false, needs: false, message_count: 0, model: "m", provider: "p", reasoning: "" };
+        }
+        return {};
+      }) as BridgeLike["request"],
+    };
+    const store = createStore(bridge);
+    const o = { ...appOpening(store), home: () => "kami" };
+    const opening = openSnapshot(snap({ picture: btoa("PNG") }), o);
+    await vi.waitFor(() => expect(made).not.toBeNull());
+    // the person switches while the chat is being made
+    setDraftShop("shop-b");
+    (made as unknown as () => void)();
+    expect(await opening).toEqual({ to: "chat", key: threadKey("kami", "t9") });
+    const key = threadKey("kami", "t9");
+    expect(getDraft(key, "shop-a")).toBe(`${snapshotDraft(snap({ picture: btoa("PNG") }))}\n\n`);
+    // nothing of it is in the box of the workspace shown now, which no box of its was told to take
+    expect(getDraft(key)).toBe("");
+    expect(takeLoose(key)).toEqual([]);
+    expect(store.getState().ui.draft).toBeNull();
+    expect(takeLoose(key, "shop-a").map((f) => f.name)).toEqual(["TextEdit.png"]);
   });
 });
 
