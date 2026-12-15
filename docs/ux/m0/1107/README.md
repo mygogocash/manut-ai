@@ -23,8 +23,9 @@ cannot do at this revision, or a screen that is not what the journey needs. The 
 each path. No run saw an app error, and no run sent a request or opened a socket off this computer.
 
 - **first-reply** runs end to end in Practice, but it is not the journey #1107 describes. The welcome has no Thai. An offer to bring
-  chats over from ChatGPT opens over the first chat. The starter about customers on LINE gets Practice's echo, not a customer's
-  message. The only editable reply is a scripted ask to "Mali by email", reached by typing `/approve`, so คุณเมย์ on LINE cannot be
+  chats over from ChatGPT opens over the first chat. The starter about customers on LINE gets an echo, not a customer's message:
+  Practice sends Manut's chat to the coding agent, which in this browser build is the stand-in; in the native app it would go to a
+  kept key, else Claude Code on the computer (read from source, not run). The only editable reply is a scripted ask to "Mali by email", reached by typing `/approve`, so คุณเมย์ on LINE cannot be
   shown. Editing it offers only Save and send or Cancel. After Save and send the screen says `Sent the reply "..." (approved: once).`
   although nothing left the computer, with "Practice mode" only on the sidebar's line.
 - **owner-engineer**: the Simple view has no preview, so the owner cannot mark the price, and the Simple and Developer switch is not
@@ -33,7 +34,8 @@ each path. No run saw an app error, and no run sent a request or opened a socket
   in Developer the lane, the message, the chip and the running preview are all there. The pick names the element and its text,
   not a file or a revision.
 - **parallel**: the stale lane is the only row of ten that reads differently, but it reads "Not run yet", the words a lane that
-  never ran also shows; why it is stale is only in its tooltip, its details and its Tests tab. Eight of the ten lanes fit in the
+  never ran also shows; why it is stale is only in its tooltip, its details and its Tests tab, as gap G-23 in #1169 also finds.
+  Eight of the ten lanes fit in the
   sidebar at 1280 by 820. The original lane's unsent instruction and its pane survive the trip.
 
 ## Rerun it
@@ -84,7 +86,7 @@ or the named gap.
 | Verification: repeat the engineering tasks in T3 Code and Orca where tools and permissions match | `script.md`, "Comparing with T3 Code and Orca": the protocol, and why it was not run | Gap, unmeasured with reasons |
 | Verification: no real sends or purchases | Practice mode only; every request and socket off this computer stopped and counted, none in nine runs (A23); path A's rehearsal ends at Save and send in Practice (A20) | Met |
 | Scope: record completion, errors, time, context switches and where help was needed | `runs.csv` columns `completed`, `errors`, `elapsed_ms`, `context_switches`, `help`; help is `n/a` for a script | Met for automated runs. Gap: help needs participants |
-| #1106: baseline results for both audiences, including failed and unsupported cases | This baseline: both groups' paths, with every unsupported step and every check that was not as expected | Baseline met; the follow-up is later work |
+| #1106: baseline results for both audiences, including failed and unsupported cases | This baseline: both groups' paths, with every unsupported step and every check that was not as expected | Met for the automated baseline of both groups' paths, failed and unsupported steps included. Not met: results from people; no one of either audience was observed (22 rows `UNMEASURED`) |
 
 ## What each path can do at 7b3b0ee71
 
@@ -99,9 +101,9 @@ its file and its owning issue, not a gap in the run.
 | A1 | Choose Thai at the start | Not supported: English, 한국어, 日本語 and 中文 | automated | `apps/desktop/src/i18n/index.ts:12` | #1009, plan row 334 |
 | A2 to A6 | Finish the first run in Practice, with the shop's name and LINE | Supported | automated | `apps/desktop/src/onboarding/Onboarding.tsx:94` | |
 | A7 | Reach the first chat with nothing over it | Not as expected: "Coming from ChatGPT?" opens over Home at once | automated | `apps/desktop/src/chatgpt/offer.ts:59-62` | #1110 |
-| A9 to A11 | Reach คุณเมย์'s message and a draft from the LINE starter | Not supported: Practice answers `(Claude Code, Practice) You said: ...` | automated | `apps/desktop/src/sessions/host.mock.ts:2935` | #1111 |
+| A9 to A11 | Reach คุณเมย์'s message and a draft from the LINE starter | Not supported. In this browser build Practice's answer is an echo, `(Claude Code, Practice) You said: ...`: Practice never takes the hosted allowance, no key is kept, and the browser's stand-in host lists Claude Code as installed, so each message goes to the coding agent, which here is the stand-in. In the native app the same choice would take a kept key, else Claude Code on the computer, else no road, and then say how to set one up; that part is read from source, not run | automated; the native app from source | `apps/desktop/src/sessions/host.mock.ts:2935`, `apps/desktop/src/runtime/ownKey.ts:318-345`, `apps/desktop/src/runtime/mock/host.ts:2553-2557`, `apps/desktop/src/sessions/host.mock.ts:622-623` | #1111 |
 | A12, A13 | Reach a reply to edit | Supported only as Practice's scripted ask, by typing `/approve` | automated | `apps/desktop/src/runtime/mock/seed.ts:74` | #1111 |
-| A14 | See who the reply goes to | Supported inside the command: `Reply to Mali by email: "..."` | automated | `apps/desktop/src/chat/cards/Cards.slot.tsx:64` | #1152 |
+| A14 | See who the reply goes to | Supported inside the command: `Reply to Mali by email: "..."` | automated | `apps/desktop/src/chat/cards/Cards.slot.tsx:64` | #1080, #1152 |
 | A15 | See คุณเมย์ on LINE as the recipient | Not supported: the scripted ask always names Mali by email | automated | `apps/desktop/src/runtime/mock/seed.ts:83` | #1111 |
 | A16 | See the recipient and the channel apart from the message | Not supported: they are part of the command's sentence | automated | `apps/desktop/src/chat/cards/Cards.slot.tsx:64` | #1152 |
 | A17, A18 | Edit the reply's words | Supported: Change | automated | `apps/desktop/src/chat/cards/AskChange.tsx:105` | |
@@ -110,7 +112,7 @@ its file and its owning issue, not a gap in the run.
 | A21 | Tell from the screen that nothing was sent | Not as expected: `Approved · Reply to Mali by email: "..."` and `Sent the reply "..." (approved: once).` | automated | `apps/desktop/src/runtime/mock/seed.ts:93` | #1111, #1080 |
 | A22 | See that this is Practice | Supported, only on the sidebar's line: "Practice mode" | automated | `apps/desktop/src/i18n/en/mode.ts:3` | #1111 |
 | A23 | Nothing leaves this computer | Supported: no request or socket off this computer in any run | automated | `baseline/run.mjs` stops and counts each | |
-| A24 | Nothing is left waiting in Needs you | Supported | automated | | #1079 |
+| A24 | Nothing is left waiting in Needs you | Not shown. The step sees no count beside Needs you, and is named for that: an absent count is not a whole read, and the page itself draws "Nothing needs you" whenever its list is empty, after a failed read too (gap G-01 in #1169) | automated (the count); source (the page) | `apps/desktop/src/sidebar/Sidebar.tsx:201-205`, `apps/desktop/src/pages/NeedsPage.tsx:158` | #1079 |
 
 ### owner-engineer
 
@@ -119,7 +121,7 @@ its file and its owning issue, not a gap in the run.
 | B1, B2 | The owner types a note in the lane's box in Simple | Supported | automated | `apps/desktop/src/code/ownerLane.tsx:36` | |
 | B3 | The owner marks the price in a preview in Simple | Not supported: the Simple view draws no pane, so no preview | automated | `apps/desktop/src/code/ownerLane.tsx:40` | #1089, plan row 372 |
 | B4 | Switch to Developer in the open lane | Not supported: the switch is on the Code page's top bar (used at B5) and, read from source, a Settings row | automated | `apps/desktop/src/pages/CodePage.tsx:125`, `apps/desktop/e2e/lane-owner.spec.ts:56` | #1113 |
-| B5 to B8 | Switch through the Code page and find the same lane with the owner's note | Supported: 3 context switches | automated | `apps/desktop/src/app/drafts.ts:3-5` | |
+| B5 to B8 | Switch through the Code page and find the same lane with the owner's note | Supported: 3 context switches | automated | `apps/desktop/src/app/drafts.ts:3-5` | #1113 |
 | B9 to B16 | In Developer: Preview, Start, Design, pick the price, the note, Add to chat | Supported: the pick reads `span: ฿59`, and one note chip sits beside the unsent note | automated | `apps/desktop/src/chat/box/carry.ts:18-19` | |
 | B17 | The mark names its file and revision | Not supported: a pick carries type, tag, text, attributes, styles and component | source | `apps/desktop/e2e/design-mode.ts:137` | #1118 |
 | B18 to B21 | To Simple, and the lane opened there: the same lane, note and mark | Supported: all three kept, and the header says the preview is running; 3 context switches | automated | `apps/desktop/src/code/ownerLane.tsx:36`, `apps/desktop/src/code/ownerLane.tsx:62` | #1113 |
@@ -131,8 +133,8 @@ its file and its owning issue, not a gap in the run.
 | --- | --- | --- | --- | --- | --- |
 | C1 | Type the next instruction in lane 1, unsent | Supported | automated | | |
 | C2 | See all ten lanes in the sidebar | Not as expected: 8 of 10 rows in view at 1280 by 820 | automated | `apps/desktop/src/sidebar/MenuLanes.tsx:64` | #1119 |
-| C3, C4 | Find the stale lane in the Code page's list | Supported: it is the only row of ten that reads differently | automated | | |
-| C5 | The stale row's words say its result is out of date | Not as expected: "Not run yet", the words of a lane that never ran | automated | `apps/desktop/src/i18n/en/lane.ts:22` | #1116, #1119 |
+| C3, C4 | Find the stale lane in the Code page's list | Supported: it is the only row of ten that reads differently | automated | | #1116, #1119 |
+| C5 | The stale row's words say its result is out of date | Not as expected. Read in the Code page's list, in the stale row with its details closed: the tag says "Not run yet", the words of a lane that never ran, and the stale state's own line, "Kit changed the code after the last test run.", is shown nowhere on that screen; there it is only the tag's tooltip, and the row's details once they are opened (C7). Gap G-23 in #1169 finds the same, and where else the tag stands alone | automated | `apps/desktop/src/i18n/en/lane.ts:22`, `apps/desktop/src/code/LaneRowLine.tsx:137-139`, `apps/desktop/src/i18n/en/lane.ts:46` | #1116, #1119 |
 | C6, C7 | Read why | Supported in the row's details and the tag's tooltip: "Kit changed the code after the last test run." | automated | `apps/desktop/src/code/LaneRowLine.tsx:138` | |
 | C8 to C10 | The lane's Tests tab says why | Supported: "A file changed after this run, so the result is of older code." | automated | `apps/desktop/src/code/LanePane.tsx:202-204` | |
 | | Filter the lanes by state or freshness | Not supported: the lane list has no filter control | source | `apps/desktop/src/code/Lanes.tsx` | #1119 |
@@ -159,6 +161,9 @@ All nine runs, from `results/7b3b0ee71/runs.csv`. Each step of each run, with it
 | parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 203 | 4 | 0 | 0 | none | C2 C5 |
 | parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 200 | 4 | 0 | 0 | none | C2 C5 |
 | parallel-auto-3 | PARTIAL | 6 actions, 7 checks | 209 | 4 | 0 | 0 | none | C2 C5 |
+
+B17 is read from source in every run: the runner runs nothing in the browser for it, so its `UNSUPPORTED` is what the code at
+the base says, not what a run saw, and `results/7b3b0ee71/summary.md` marks its row "read from source" and gives it no time.
 
 Elapsed is the sum of the actions' times, each from the runner's input to the app's answer. Most of it is the stand-in hosts'
 scripted delays: 0.67 to 0.81 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
@@ -216,6 +221,8 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 - No person has done any of these paths, so nothing here says how long a person takes, where they need help, or whether they
   can tell what was sent. The automated times and switches describe the app's steps, not a person's.
 - The hand-over (`--hand`) was not run here, because it opens a window; its setup is the code all nine runs used.
+- Which road answers Manut's chat in the native app (A9 to A11) is read from source, not run: in this build it is the stand-in.
+- A24 sees only that no count is beside Needs you. Whether anything waits is not shown (gap G-01 in #1169).
 - Path A cannot load its own fixture: the customer, their message and the recipient exist only on the task card at this revision.
 - Path C's lanes are not CI-green, as #1119's verification asks, because they have no pull request; the stale result is a local
   test result.
@@ -226,7 +233,7 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 | Input | What it is | On these paths |
 | --- | --- | --- |
 | #1078 [361] | A draft stays with its workspace | Drafts are kept on paths B and C (B8, B21, B25, C12) within one workspace; switching workspaces is not on these paths |
-| #1079 [362] | Needs you's states | Path A: nothing is left waiting after the answer (A24); the other states are not on these paths |
+| #1079 [362] | Needs you's states | Path A: no count beside Needs you after the answer (A24), which does not show that nothing waits (gap G-01 in #1169); the other states are not on these paths |
 | #1080 [363] | The approval card's honest states | Path A: the settled card and Practice's "Sent the reply" (A21) |
 | #1084 [367] | The diff as an editor's | Paths B and C open a lane on its Diff tab; the diff itself is not checked |
 | #1089 [372] | An owner's preview in the Simple view | Path B: B3 is not supported |
@@ -260,7 +267,7 @@ dictionary, is later (`docs/plan.md:713`), and row 372, the owner's preview in S
 | Check | Command | Result |
 | --- | --- | --- |
 | Unit and fixture tests (36) | `node --test docs/ux/m0/1107/baseline/*.test.mjs` | PASS |
-| Each test can fail | 28 deliberate breaks, run against the code as it is here, each failed a test: 20 of the latest fixes (`check-docs.mjs` 12, `lib.mjs` 8) and 8 earlier ones. Three did not at first, so two tests were strengthened and a condition that could never change a result was taken out. 18 more breaks failed a test at the commits they were made on | PASS |
+| Each test can fail | 32 deliberate breaks, run against the code as it is here, each failed a test (`check-docs.mjs` 14, `lib.mjs` 18). Three did not at first, so two tests were strengthened and a condition that could never change a result was taken out. 18 more breaks failed a test at the commits they were made on | PASS |
 | Requests and sockets off this computer are stopped, in real Chromium | `node docs/ux/m0/1107/baseline/check-stop.mjs` (addresses under `.invalid`, which never resolve; with `stopAway` taken out it fails 3 of its 4 checks) | PASS, 4 of 4 |
 | The automated baseline, 3 runs of each path | `node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71` | 9 of 9 runs reached their end, all PARTIAL, exit 0 |
 | Every link and cited path resolves at the base or in this folder; every table keeps its columns | `node docs/ux/m0/1107/baseline/check-docs.mjs --online` | PASS |

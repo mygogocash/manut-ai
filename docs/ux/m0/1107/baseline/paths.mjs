@@ -52,6 +52,9 @@ const ABSENT_WAIT_MS = 2_000;
 /** How long A13 waits for the reply's card after one Enter before pressing Enter again: the `/` menu can take the first Enter to
  *  choose the command, as a person sees it do. The card comes after Practice's scripted delay, well under this. */
 const SLASH_MENU_WAIT_MS = 3_000;
+/** The words a stale lane's state has of its own at 7b3b0ee71 (apps/desktop/src/i18n/en/lane.ts:46), which C5 looks for on the
+ *  screen it reads. */
+const STALE_LINE = "Kit changed the code after the last test run.";
 
 /** The text a locator shows, or "" when it is not there, without waiting for it. */
 async function textOf(locator) {
@@ -115,7 +118,7 @@ export function definePaths({ here, root }) {
         await rec.check("A1", "Thai is offered at the start", {
           expected: "ภาษาไทย among the languages, for the first-time Thai participants the PRD measures (PRD #1165, section 6; the Thai dictionary is #1009)",
           evidence: "apps/desktop/src/i18n/index.ts:12",
-          owner: "#1009; plan row 334",
+          owner: "#1009, plan row 334",
         }, async () => {
           const langs = await page.locator('[data-testid^="frun-lang-"]').evaluateAll((els) => els.map((e) => `${e.getAttribute("data-testid").replace("frun-lang-", "")} (${e.textContent.trim()})`));
           const thai = langs.some((l) => l.startsWith("th"));
@@ -199,7 +202,7 @@ export function definePaths({ here, root }) {
         await rec.check("A14", "The reply's card names who it goes to", {
           expected: "A recipient and a channel can be read on the card",
           evidence: "apps/desktop/src/chat/cards/Cards.slot.tsx:64",
-          owner: "#1080; #1152",
+          owner: "#1080, #1152",
         }, async () => {
           const command = await textOf(page.getByTestId("card-command"));
           const named = /\bto\b.+\bby\b/i.test(command);
@@ -234,7 +237,7 @@ export function definePaths({ here, root }) {
         await rec.check("A19", "The changed reply can be read again before anything is approved", {
           expected: "A way to keep the change and review it, apart from approving (#1111: revise, cancel, reset; #1152)",
           evidence: "apps/desktop/src/i18n/en/card.ts:88",
-          owner: "#1111; #1152",
+          owner: "#1111, #1152",
         }, async () => {
           const buttons = await page.getByTestId("card-change-form").locator("button").evaluateAll((els) => els.map((e) => e.textContent.trim()));
           const sendsAtOnce = buttons.some((b) => /send/i.test(b)) && !buttons.some((b) => /^(save|keep|review)$/i.test(b));
@@ -248,7 +251,7 @@ export function definePaths({ here, root }) {
         await rec.check("A21", "The result says plainly whether anything was sent", {
           expected: "In Practice the result says nothing was sent, and no sample is marked sent (#1111; words.html: Not sent)",
           evidence: "apps/desktop/src/runtime/mock/seed.ts:93",
-          owner: "#1111",
+          owner: "#1111, #1080",
         }, async () => {
           const answer = await answerText(page);
           const settled = (await page.getByTestId("card-line").last().innerText()).replace(/\s+/g, " ").trim();
@@ -280,10 +283,13 @@ export function definePaths({ here, root }) {
           const sockets = network.awaySockets;
           return { result: away === 0 && sockets === 0 ? "PASS" : "FAIL", observed: `Requests and sockets to other addresses, stopped: ${away}${away ? ` (${network.blockedTo.slice(0, 3).join(", ")})` : ""}. Sockets to other addresses seen in the page: ${sockets}.` };
         });
-        await rec.check("A24", "Nothing is left waiting in Needs you", {
-          expected: "No count beside Needs you after the answer",
-          evidence: "apps/desktop/src/sidebar/",
-          owner: "none",
+        // The step reads the count beside Needs you and nothing else, so it is named for that. The count is drawn only when
+        // something waits, and no count is also what a failed read leaves (as the page's own "Nothing needs you" is), so this
+        // shows no count, not that nothing waits.
+        await rec.check("A24", "No count beside Needs you", {
+          expected: "No count beside Needs you after the answer; it does not show that nothing waits",
+          evidence: "apps/desktop/src/sidebar/Sidebar.tsx:201-205",
+          owner: "#1079",
         }, async () => {
           const count = await textOf(page.getByTestId("menu-needs-count"));
           return { result: count === "" ? "PASS" : "FAIL", observed: count === "" ? "No count beside Needs you." : `Needs you shows ${count}.` };
@@ -336,7 +342,7 @@ export function definePaths({ here, root }) {
         await rec.check("B3", "A preview can be opened in Simple to mark the price", {
           expected: "The page Kit made, previewed in the Simple view, with a way to mark a part of it (#1089)",
           evidence: "apps/desktop/src/code/ownerLane.tsx:40",
-          owner: "#1089 (plan row 372)",
+          owner: "#1089, plan row 372",
         }, async () => {
           const chips = await page.locator('[data-testid^="lane-chip-"]').count();
           const frameCount = await page.getByTestId("lane-preview-frame").count();
@@ -548,7 +554,7 @@ export function definePaths({ here, root }) {
         await rec.check("C4", "The stale lane stands out in the list", {
           expected: "Exactly one row reads differently from the nine checked ones, and it is the stale lane",
           evidence: "apps/desktop/src/code/lane.ts:255",
-          owner: "#1116; #1119",
+          owner: "#1116, #1119",
         }, async () => {
           const rows = await page.getByTestId("lane-row").evaluateAll((els) => els.map((e) => ({ state: e.querySelector('[data-testid="lane-state"]')?.textContent.trim() ?? "", title: e.querySelector('[data-testid="lane-title"]')?.textContent.trim() ?? "" })));
           const counts = {};
@@ -558,15 +564,22 @@ export function definePaths({ here, root }) {
           return { result: ok ? "PASS" : "FAIL", observed: `States in the list: ${Object.entries(counts).map(([k, v]) => `${v} x "${k}"`).join(", ")}. The odd one: ${odd.map((r) => `"${r.title}"`).join(", ") || "none"}.` };
         });
         await rec.check("C5", "The stale row's words say the result is out of date", {
-          expected: "Its visible words say the check is of older code, not that no test ran (#1116; #1119: each hit says why)",
+          expected: "In the Code page's list, the stale row's visible words say the check is of older code, not that no test ran (#1116; #1119: each hit says why; gap G-23 in #1169)",
           evidence: "apps/desktop/src/code/LaneRowLine.tsx:138",
-          owner: "#1116; #1119",
+          owner: "#1116, #1119",
         }, async () => {
           const words = await textOf(staleRow().getByTestId("lane-state"));
           const tip = (await staleRow().getByTestId("lane-state").getAttribute("title")) ?? "";
           const visible = await staleRow().getByTestId("lane-row").innerText();
           const says = /changed|older|out of date|stale/i.test(visible);
-          return { result: says ? "PASS" : "FAIL", observed: `Visible tag: "${words}". The reason is the tag's tooltip: "${tip}".` };
+          const details = await staleRow().getByTestId("lane-expand").getAttribute("aria-expanded");
+          // the stale state's own line, anywhere on the page as text a person can see; a tooltip is an attribute, so it is not
+          // counted here, and the tag's tooltip is noted apart
+          const shown = await page.getByText(STALE_LINE, { exact: true }).filter({ visible: true }).count();
+          return {
+            result: says ? "PASS" : "FAIL",
+            observed: `Read in the Code page's list, in the stale row, with its details ${details === "true" ? "open" : "closed"}. Visible tag: "${words}". The line "${STALE_LINE}" shown anywhere on the page: ${shown}. The tag's tooltip: "${tip}".`,
+          };
         });
         await rec.act("C6", "Open the stale row's details", async () => {
           await staleRow().getByTestId("lane-expand").click();

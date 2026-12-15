@@ -264,6 +264,8 @@ test("checkoutWords says whether the app code or the runner's own files have unc
 
 test("summaryMarkdown lists every run, every step any run recorded, and the complete count of app errors", () => {
   const step = (id, kind, result, ms, switchKinds = []) => ({ id, kind, label: `step ${id}`, result, ms, switchKinds });
+  // a check the runner answers from the code at the base, timing nothing in the browser
+  const fromSource = (id) => ({ ...step(id, "check", "UNSUPPORTED", 0), method: "source" });
   const run = (n, steps, result, errorCount = 0) => ({
     runId: `p-auto-${n}`, path: "p", result, stepCount: `${steps.length} steps`, elapsedMs: 100 * n, wallMs: 150 * n, switches: 1,
     // the runner keeps at most 50 messages and counts every error
@@ -272,10 +274,10 @@ test("summaryMarkdown lists every run, every step any run recorded, and the comp
   const meta = { revisionShort: "7b3b0ee71", head: "f".repeat(40), sameAsBase: true, dirty: false, startedAt: "s", endedAt: "e", client: "c", loadStart: "1", loadEnd: "2" };
   const md = summaryMarkdown(meta, [
     run(1, [step("setup", "action", "FAIL", 5)], "FAIL"),
-    run(2, [step("X1", "action", "PASS", 10, ["page"]), step("X2", "check", "UNSUPPORTED", 1)], "PARTIAL", 51),
-    run(3, [step("X1", "action", "PASS", 30), step("X2", "check", "UNSUPPORTED", 3)], "PARTIAL"),
+    run(2, [step("X1", "action", "PASS", 10, ["page"]), step("X2", "check", "UNSUPPORTED", 1), fromSource("X3")], "PARTIAL", 51),
+    run(3, [step("X1", "action", "PASS", 30), step("X2", "check", "UNSUPPORTED", 3), fromSource("X3")], "PARTIAL"),
   ]);
-  assert.match(md, /\| p-auto-2 \| PARTIAL \| 2 steps \| 200 \| 300 \| 1 \| 51 \| none \| none \|/);
+  assert.match(md, /\| p-auto-2 \| PARTIAL \| 3 steps \| 200 \| 300 \| 1 \| 51 \| none \| none \|/);
   // the failed setup keeps its row although the runs that set up have no such step
   assert.match(md, /\| setup \| action \| step setup \| FAIL \/ PASS \| 5 \|  \|/);
   assert.match(md, /^Checkout: f{40}; app code identical to the M0 base 7b3b0ee71\. Run s to e \(UTC\)\.$/m);
@@ -285,6 +287,10 @@ test("summaryMarkdown lists every run, every step any run recorded, and the comp
   for (const id of ["p-auto-1", "p-auto-2", "p-auto-3"]) assert.match(md, new RegExp(`\\| ${id} \\|`));
   assert.match(md, /\| X1 \| action \| step X1 \| not reached \/ PASS \| 20 \| page \|/);
   assert.match(md, /\| X2 \| check \| step X2 \| not reached \/ UNSUPPORTED \| 2 \|  \|/);
+  // a row read from source says so, shows no time, and the path says what such a row is; a path without one says nothing of it
+  assert.match(md, /\| X3 \| check, read from source \| step X3 \| not reached \/ UNSUPPORTED \|  \|  \|/);
+  assert.match(md, /^A step whose kind says "read from source" ran nothing in the browser: its result is what the code at 7b3b0ee71 says, and it has no time\.$/m);
+  assert.doesNotMatch(summaryMarkdown(meta, [run(4, [step("X1", "action", "PASS", 10)], "PASS")]), /read from source/);
   // every line of a table has as many cells as its header
   for (const block of md.split("\n\n").filter((b) => b.startsWith("|"))) {
     const counts = block.split("\n").filter(Boolean).map((l) => l.replaceAll("\\|", "").split("|").length);

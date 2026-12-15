@@ -264,7 +264,7 @@ changed after its test run, with lane 1, "Add a delivery fee to the checkout tot
 > date.
 
 At 7b3b0ee71 the Code page's list shows nine rows "Checked: 14 tests passed" and one "Not run yet", the same words a lane that
-never ran shows (C4, C5). The reason, "Kit changed the code after the last test run.", is in that tag's tooltip and in the row's
+never ran shows (C4, C5; gap G-23 in #1169). The reason, "Kit changed the code after the last test run.", is in that tag's tooltip and in the row's
 details (C7); the lane's Tests tab says "A file changed after this run, so the result is of older code." (C10). The list has no
 filter by state (#1119), and these lanes have no pull request, so no remote check shows beside the local result (#1116). The answer
 is right when the participant names "Add an allergy note under each cake" and says its code changed after the tests ran.

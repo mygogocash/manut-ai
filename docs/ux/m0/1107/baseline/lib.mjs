@@ -342,9 +342,15 @@ export function summaryMarkdown(meta, runs) {
       const results = [...new Set(each.map((s) => s?.result ?? (id === "setup" ? "PASS" : "not reached")))].join(" / ");
       const ms = median(each.map((s) => s?.ms));
       const first = each.find(Boolean);
+      // a step read from source ran nothing in the browser, so its kind says so and it shows no time: its result is the code's,
+      // not something a run saw
+      const source = first.method === "source";
       const switched = [...new Set(each.flatMap((s) => s?.switchKinds ?? []))].join(" ");
-      return [id, first.kind, first.label, results, ms === null ? "" : Math.round(ms), switched];
+      return [id, source ? `${first.kind}, read from source` : first.kind, first.label, results, source || ms === null ? "" : Math.round(ms), switched];
     });
+    if (mine.some((r) => r.steps.some((s) => s.method === "source"))) {
+      out.push(`A step whose kind says "read from source" ran nothing in the browser: its result is what the code at ${meta.revisionShort} says, and it has no time.`, "");
+    }
     out.push(mdTable(["Step", "Kind", "What", "Result (every run)", "Median ms", "Switch"], rows));
     out.push("");
   }
