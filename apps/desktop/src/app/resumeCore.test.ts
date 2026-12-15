@@ -21,7 +21,7 @@ vi.mock("../sessions/sessions", () => ({
     savedTaskLane: (id: string) => (f.waiting.has(id) ? { first: "Work on this issue.", title: "#1 Issue", place: 0 } : null), savedPlaceHeld: () => false,
   }),
 }));
-vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: () => {}, onDraftChange: () => () => {} }));
+vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: () => {}, onDraftChange: () => () => {}, otherDrafts: () => ({}) }));
 
 let values: Map<string, string>;
 beforeEach(() => {
