@@ -331,6 +331,8 @@ type Stage = {
   __lose: (key: string, how: "failed" | "offline", kept: boolean) => void;
   /** another window removed this routine: the API no longer has it, though the page still lists it */
   __drop: (routineId: string) => void;
+  /** another window forgot this fact of Northlight Studio's: the API no longer has it, though the page still lists it */
+  __dropFact: (factId: string) => void;
 };
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Northlight Studio
@@ -389,6 +391,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
     };
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
     w.__drop = (routineId: string) => { for (const one of Object.values(world)) one.routines = one.routines.filter((r) => r.id !== routineId); };
+    w.__dropFact = (factId: string) => { world[mali.id].facts = world[mali.id].facts.filter((f) => f.id !== factId); };
     const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
     let removalSeq = 0;
     const routineRemovals = new Map<string, { shop: string; routineId: string; name: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
@@ -626,6 +629,53 @@ test.describe("connected to an API", () => {
     ]);
   });
 
+  // CodeRabbit on #1168: the button that answers the question goes with it, so the focus is put somewhere on each close.
+  test("gives the focus back to Forget after Escape and after Keep, and to the row beside it once the fact is forgotten", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    const forget = fact(page, "Rush work").getByTestId("fact-forget");
+    await forget.click();
+    await expect(page.getByTestId("forget-keep")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(forget).toBeFocused();
+    await forget.click();
+    await page.getByTestId("forget-keep").click();
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(forget).toBeFocused();
+    // The row drawn after it in the same list, read before it goes.
+    const beside = await page.getByTestId("memory-known").locator("[data-fact]").evaluateAll((rows) => {
+      const at = rows.findIndex((row) => row.textContent?.includes("Rush work"));
+      return (rows[at + 1] ?? rows[at - 1])?.getAttribute("data-fact") ?? null;
+    });
+    expect(beside).not.toBeNull();
+    await forget.click();
+    await page.getByTestId("forget-yes").click();
+    await expect(fact(page, "Rush work")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
+  });
+
+  // CodeRabbit on #1168: an answer that the fact is gone already takes its row away with the question's Keep, so the focus goes
+  // beside the row, as once a fact is forgotten.
+  test("gives the focus to the row beside a fact that Forget finds gone already", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    const beside = await page.getByTestId("memory-known").locator("[data-fact]").evaluateAll((rows) => {
+      const at = rows.findIndex((row) => row.textContent?.includes("Rush work"));
+      return (rows[at + 1] ?? rows[at - 1])?.getAttribute("data-fact") ?? null;
+    });
+    expect(beside).not.toBeNull();
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    // The question's request is opened while the fact is still there, and the fact goes before the yes is pressed.
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.evaluate(() => (window as unknown as Stage).__dropFact("f1"));
+    await page.getByTestId("forget-yes").click();
+    await expect(page.getByTestId("memory-error")).toHaveText("That fact is gone already.");
+    await expect(fact(page, "Rush work")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
+  });
+
   test("says what the API refused in the owner's words: the team already knows it, and the fact is gone", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
@@ -637,6 +687,14 @@ test.describe("connected to an API", () => {
     await page.getByTestId("remember-input").fill("x".repeat(281));
     await page.getByTestId("remember-submit").click();
     await expect(page.getByTestId("memory-error")).toHaveText("Say it in 1 to 280 characters.");
+    expect((await changes(page)).length).toBe(before);
+    // Item 364: words that look like they hold a card number are refused there too, saying why, and stay in the box to
+    // change (the number is made up)
+    await page.getByTestId("remember-input").fill("Pay to card 4111 1111 1111 1111");
+    await page.getByTestId("remember-submit").click();
+    await expect(page.getByTestId("memory-error")).toHaveText(
+      "That looks like it holds a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.");
+    await expect(page.getByTestId("remember-input")).toHaveValue("Pay to card 4111 1111 1111 1111");
     expect((await changes(page)).length).toBe(before);
   });
 

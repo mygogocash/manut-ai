@@ -10,6 +10,7 @@ import { MockHost, MockRuntime } from "../runtime/mock";
 import {
   correctionReady,
   groupFacts,
+  keptLooksPrivate,
   MEMORY_START,
   memoryCallsFor,
   memoryDo,
@@ -256,6 +257,11 @@ describe("how a refusal reaches the owner", () => {
     expect(refusalText("invalid_text", "x")).toBe(`Say it in 1 to ${MAX_TEXT} characters.`);
     expect(refusalText("full", "x")).toBe(`Your team already holds ${MAX_FACTS} facts. Forget one first.`);
     expect(refusalText("not_found", "x")).toBe("That fact is gone already.");
+    // Item 364: what the words looked like, and that these words are not kept, never the words themselves.
+    expect(refusalText("looks_like_card_number", "x")).toBe(
+      "That looks like it holds a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.");
+    expect(refusalText("looks_like_password", "x")).toMatch(/^That looks like it holds a password or a PIN, so your team won't keep these words\. .* Change them to leave the password or PIN out\.$/);
+    expect(refusalText("looks_like_id_number", "x")).toMatch(/^That looks like it holds a full ID number, so your team won't keep these words\. .* Change them to leave the ID number out\.$/);
   });
 
   it("shows the runtime's own words for any other refusal, such as the connected runtime's Not yet", () => {
@@ -266,7 +272,7 @@ describe("how a refusal reaches the owner", () => {
   it("says each of its own words in every language", () => {
     for (const l of LANGS) {
       setLang(l);
-      for (const code of ["already_known", "invalid_text", "full", "not_found"]) expect(refusalText(code, "fallback").trim(), `${l} ${code}`).not.toBe("fallback");
+      for (const code of ["already_known", "invalid_text", "full", "not_found", "looks_like_password", "looks_like_card_number", "looks_like_id_number"]) expect(refusalText(code, "fallback").trim(), `${l} ${code}`).not.toBe("fallback");
     }
   });
 
@@ -480,6 +486,26 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
     expect(refusalText("not_found", "words")).toBe(t("memory.refuse.not_found"));
   });
 
+  it("says why \"It's true\" or Still true would not let the team use kept words that look private, and how to remove them", async () => {
+    // Words kept before item 364: refused with nothing changed, and the line says they are still kept, never that they are not.
+    for (const [code, key] of [["looks_like_password", "memory.refuse.kept_looks_like_password"], ["looks_like_card_number", "memory.refuse.kept_looks_like_card_number"], ["looks_like_id_number", "memory.refuse.kept_looks_like_id_number"]] as const) {
+      const step = await memoryDo(refuses(code, "x"), facts, { what: "confirm", fact: "f1" });
+      expect(step.action, code).toEqual({ type: "failed", message: t(key) });
+      expect(step.facts, code).toEqual(facts);
+      expect(step.reread, code).toBe(false);
+    }
+    expect(t("memory.refuse.kept_looks_like_card_number")).toBe(
+      "That fact looks like it holds a card number. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the card number if you need to.");
+    // New words the owner gave are refused in the words that say none of them was kept.
+    for (const todo of [{ what: "remember", text: "x" }, { what: "correct", fact: "f1", text: "x" }] as const) {
+      expect((await memoryDo(refuses("looks_like_card_number", "x"), facts, todo)).action, todo.what).toEqual({ type: "failed", message: t("memory.refuse.looks_like_card_number") });
+    }
+  });
+
+  it("says the words for kept facts in every language, none empty", () => {
+    for (const l of LANGS) for (const k of ["memory.refuse.kept_looks_like_password", "memory.refuse.kept_looks_like_card_number", "memory.refuse.kept_looks_like_id_number"] as const) expect(t(k, undefined, l).trim(), `${l} ${k}`).not.toBe("");
+  });
+
   it("says each of the runtime's words in every language, none empty", () => {
     for (const l of LANGS) for (const k of ["memory.err.ownerOnly", "memory.err.noShop", "memory.err.unavailable", "memory.err.unreadable", "rt.change.unreadable"] as const) expect(t(k, undefined, l).trim(), `${l} ${k}`).not.toBe("");
   });
@@ -544,6 +570,25 @@ describe("Memory's doubts on the page (item 237w)", () => {
       expect(step.facts, code).toEqual(facts);
       expect(step.reread, code).toBe(true);
     }
+  });
+
+  it("a pick of words kept before memory refused them says why and how to remove them, never to try again", async () => {
+    for (const [code, key] of [["looks_like_password", "memory.refuse.kept_looks_like_password"], ["looks_like_card_number", "memory.refuse.kept_looks_like_card_number"], ["looks_like_id_number", "memory.refuse.kept_looks_like_id_number"]] as const) {
+      const step = await memoryDo(picking({ code }), facts, { what: "pick", fact: "f7" });
+      expect(step.facts, code).toEqual(facts);
+      expect(step.action, code).toEqual({ type: "failed", message: t(key) });
+      expect(step.reread, code).toBe(false);
+      expect(groupFacts(step.facts).pairs, code).toHaveLength(1);
+    }
+  });
+
+  it("tells kept words that look private from others, for the Forget the doubt card offers beside them", () => {
+    expect(keptLooksPrivate("Ships in 2 days, PIN 4821")).toBe(true);
+    expect(keptLooksPrivate("Pay to card 4111 1111 1111 1111")).toBe(true);
+    expect(keptLooksPrivate("Owner's ID 1-2345-67890-12-1")).toBe(true);
+    expect(keptLooksPrivate("Open until 8")).toBe(false);
+    // Too long to be a fact's words is not a kind of private words.
+    expect(keptLooksPrivate("x".repeat(MAX_TEXT + 1))).toBe(false);
   });
 
   it("a pick whose answer was lost says it could not be confirmed, changes nothing shown, and reads the list again", async () => {

@@ -59,6 +59,7 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.memEmpty": "한 줄 이상 붙여넣으세요.",
   "gpt.memLead": "Manut가 보관하기 전에 바꾸거나 지울 수 있습니다. 나중에 맞춤 설정에서 읽고, 고치고, 지울 수도 있습니다.",
   "gpt.memFact": "항목 {n}",
+  "gpt.memSaid": "항목 {n}: {reason}",
   "gpt.memRemove": "지우기",
   "gpt.memLong": "{max}자 이하로 줄이세요.",
   "gpt.memBlank": "내용을 쓰거나 지우세요.",

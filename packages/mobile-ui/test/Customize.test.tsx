@@ -84,6 +84,39 @@ describe("remember, confirm and correct", () => {
     expect((await screen.findByTestId("remember-error")).textContent).toBe(w.alreadyKnown);
   });
 
+  // Item 364: the API refuses what memory never keeps by what it looked like; the page says so and keeps the owner's words to
+  // change (the number is made up).
+  it.each([
+    ["looks_like_password", "looksLikePassword"],
+    ["looks_like_card_number", "looksLikeCardNumber"],
+    ["looks_like_id_number", "looksLikeIdNumber"],
+  ] as const)("says what the words looked like when the API refuses them as %s, keeping them in the field", async (code, word) => {
+    const { api } = host();
+    api.remember.mockResolvedValueOnce({ ok: false, code });
+    await draw(api);
+    const field = screen.getByTestId("remember-field") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "Card 4111 1111 1111 1111" } });
+    fireEvent.click(screen.getByTestId("remember"));
+    expect((await screen.findByTestId("remember-error")).textContent).toBe(w[word]);
+    expect(field.value).toBe("Card 4111 1111 1111 1111");
+    expect(document.querySelectorAll("[data-fact]")).toHaveLength(3);
+  });
+
+  // A fact kept before item 364 whose words look private: It's true is refused for them, and the row says so in words that never
+  // say it is not kept.
+  it.each([
+    ["looks_like_password", "looksLikePasswordKept"],
+    ["looks_like_card_number", "looksLikeCardNumberKept"],
+    ["looks_like_id_number", "looksLikeIdNumberKept"],
+  ] as const)("says It's true would not let Manut use a kept fact refused as %s, and leaves it waiting", async (code, word) => {
+    const { api } = host();
+    api.confirm.mockResolvedValueOnce({ ok: false, code });
+    await draw(api);
+    fireEvent.click(within(fact("f3")).getByTestId("fact-confirm"));
+    expect((await within(fact("f3")).findByTestId("fact-error")).textContent).toBe(w[word]);
+    expect(fact("f3").getAttribute("data-status")).not.toBe("confirmed");
+  });
+
   it("confirms a waiting fact with It's true, and only that one", async () => {
     const { api } = host();
     await draw(api);

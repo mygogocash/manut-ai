@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_FACTS, compareForm, confirm, correct, emptyState, exportFacts, fingerprint, forget, propose, remember, usable,
-  type MemoryState, type Fact, type FactSource,
+  MAX_FACTS, MAX_TEXT, REFUSALS, compareForm, confirm, correct, emptyState, exportFacts, fingerprint, forget, normalise, pick, propose,
+  remember, textRefusal, usable, type MemoryState, type Fact, type FactSource,
 } from "../src/index";
 
 function ok(r: { ok: boolean }): asserts r is { ok: true; state: MemoryState; fact: Fact } {
@@ -178,6 +178,123 @@ describe("confirm, correct, forget", () => {
     correct(a.state, a.fact.id, "b", 2);
     forget(a.state, a.fact.id);
     expect(JSON.stringify(a.state)).toBe(snapshot);
+  });
+});
+
+// Item 364: memory never keeps a password, a card number or a full ID number (flows/more.md, Memory). The shapes are
+// test/private.test.ts's; these are the rules that refuse them. The numbers are made up, and no assertion prints them.
+describe("what memory never keeps", () => {
+  const CARD = "Our card is 4111 1111 1111 1111";
+  const ID = "Owner's ID 1-2345-67890-12-1";
+  const PASSWORD = "The Shopee password is Shopee2026!";
+  const refusalOf = (r: { ok: boolean; reason?: string }): string => (r.ok ? "kept" : r.reason ?? "");
+
+  it("refuses each kind by what it looked like, changing nothing", () => {
+    const given = emptyState();
+    for (const [text, reason] of [[CARD, "looks_like_card_number"], [ID, "looks_like_id_number"], [PASSWORD, "looks_like_password"]] as const) {
+      const r = remember(given, text, 1);
+      expect(refusalOf(r)).toBe(reason);
+      expect(r.state).toBe(given);
+    }
+  });
+  it("puts none of the words in its answer", () => {
+    const r = remember(emptyState(), CARD, 1);
+    expect(refusalOf(r)).toBe("looks_like_card_number");
+    expect(JSON.stringify(r)).not.toMatch(/4111|1111/);
+  });
+  it("refuses what the team learned, so a customer's card never waits for the owner", () => {
+    expect(refusalOf(propose(emptyState(), "Pay to 4111-1111-1111-1111", cust, 1))).toBe("looks_like_card_number");
+    expect(refusalOf(propose(emptyState(), "รหัสผ่านคือ abc123", doc, 1))).toBe("looks_like_password");
+  });
+  it("refuses a correction to private words and keeps the fact's own", () => {
+    const a = remember(emptyState(), "We take card payments", 1);
+    ok(a);
+    const c = correct(a.state, a.fact.id, ID, 2);
+    expect(refusalOf(c)).toBe("looks_like_id_number");
+    expect(c.state).toBe(a.state);
+    expect(c.state.facts[0]?.text).toBe("We take card payments");
+  });
+  it("checks the length first, so only words short enough to keep are read", () => {
+    expect(refusalOf(remember(emptyState(), `${CARD} ${"x".repeat(MAX_TEXT)}`, 1))).toBe("invalid_text");
+  });
+  it("does not lift a Forget when the same private words are said again", () => {
+    // Words kept before item 364, then forgotten: saying them again is refused, so the team still does not learn them.
+    const f = forget(keptBefore(), "f1");
+    expect(f.state.forgotten).toEqual([fingerprint(CARD)]);
+    const again = remember(f.state, CARD, 2);
+    expect(refusalOf(again)).toBe("looks_like_card_number");
+    expect(again.state.forgotten).toEqual([fingerprint(CARD)]);
+  });
+  it("textRefusal answers what the rules would, for a runtime to ask before sending", () => {
+    expect(textRefusal("We close on Mondays")).toBeNull();
+    expect(textRefusal("   ")).toBe("invalid_text");
+    expect(textRefusal(5)).toBe("invalid_text");
+    expect(textRefusal("x".repeat(MAX_TEXT + 1))).toBe("invalid_text");
+    expect(textRefusal(CARD)).toBe("looks_like_card_number");
+    expect(textRefusal(ID)).toBe("looks_like_id_number");
+    expect(textRefusal(PASSWORD)).toBe("looks_like_password");
+    for (const text of ["", CARD, ID, PASSWORD]) expect(REFUSALS).toContain(textRefusal(text));
+  });
+
+  // A state as storage holds it from before item 364, when any words were kept.
+  function keptBefore(): MemoryState {
+    const at = { createdAt: 1, updatedAt: 1 };
+    return {
+      facts: [
+        { id: "f1", text: CARD, status: "confirmed", source: { kind: "owner" }, ...at },
+        { id: "f2", text: ID, status: "waiting", source: cust, ...at },
+        { id: "f3", text: PASSWORD, status: "stale", source: doc, ...at },
+        { id: "f4", text: "Ships in 2 days", status: "disputed", disputes: "f5", source: doc, ...at },
+        { id: "f5", text: "Ships in 2 days, PIN 4821", status: "disputed", disputes: "f4", source: doc, ...at },
+      ],
+      forgotten: [],
+      nextId: 6,
+    };
+  }
+  it("leaves the words kept before as they are: read, used and exported as they were", () => {
+    const s = keptBefore();
+    expect(normalise(s)).toBe(s);
+    expect(usable(s).map((f) => f.id)).toEqual(["f1"]);
+    expect(exportFacts(s).facts.map((f) => f.id)).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+  });
+  it("does not newly confirm kept words that look private: It's true, Still true and a pick refuse", () => {
+    const s = keptBefore();
+    for (const [r, reason] of [[confirm(s, "f2", 2), "looks_like_id_number"], [confirm(s, "f3", 2), "looks_like_password"], [pick(s, "f5", 2), "looks_like_password"]] as const) {
+      expect(refusalOf(r)).toBe(reason);
+      expect(r.state).toBe(s);
+    }
+    // The other side of the disagreement can still be picked, and a confirmed fact is still confirmed.
+    expect(pick(s, "f4", 2).ok).toBe(true);
+    expect(confirm(s, "f1", 2).ok).toBe(true);
+  });
+  it("does not confirm kept words that look private when the same words, spaced apart, are said again", () => {
+    // Kept before item 364 and still waiting: a customer's card, and a stale one from a document.
+    const at = { createdAt: 1, updatedAt: 1 };
+    const s: MemoryState = {
+      facts: [
+        { id: "f1", text: "Pay to card 4111 1111 1111 1111", status: "waiting", source: cust, ...at },
+        { id: "f2", text: "Card 5555 5555 5555 4444", status: "stale", source: doc, ...at },
+      ],
+      forgotten: [],
+      nextId: 3,
+    };
+    // Four spaces part the groups too far to be read as one number, so the words given pass, and they compare equal to the
+    // kept ones: what would be confirmed is the kept card number.
+    const spaced = "Pay to card 4111    1111 1111 1111";
+    expect(textRefusal(spaced)).toBeNull();
+    for (const r of [remember(s, spaced, 2), remember(s, "card 5555    5555 5555 4444", 2), propose(s, spaced, doc, 2)]) {
+      expect(refusalOf(r)).toBe("looks_like_card_number");
+      expect(r.state).toBe(s);
+    }
+    // A customer saying it again confirms nothing, as before.
+    expect(refusalOf(propose(s, spaced, cust, 2))).toBe("already_known");
+  });
+  it("lets the owner correct or forget kept words that look private", () => {
+    const s = keptBefore();
+    const c = correct(s, "f2", "The owner's ID is on file at the bank", 2);
+    ok(c);
+    expect(c.fact).toMatchObject({ status: "confirmed", correctedAt: 2 });
+    for (const id of ["f1", "f2", "f3", "f5"]) expect(forget(s, id).ok).toBe(true);
   });
 });
 

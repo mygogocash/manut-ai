@@ -15,6 +15,7 @@ import { t, type Key } from "../i18n";
 import { inTauri } from "../lib/tauri";
 import { changes } from "../lib/changes";
 import { getDraft, setDraft } from "../app/drafts";
+import { shopOf } from "../app/draftScope";
 import { handLoose, joinDraft, stashDraft } from "../app/stash";
 import { getStore, selectSidebarBots, type Store } from "../state/store";
 import { homeBot } from "../sidebar/menu";
@@ -209,6 +210,9 @@ export async function openSnapshot(taken: Taken, o: Opening): Promise<Opened> {
 /** The app's own way of opening a snapshot: Home's member, the store's new chat, the box's draft (`store`: the app's,
  *  or a test's). */
 export function appOpening(store: Store = getStore()): Opening {
+  // The workspace the snapshot was taken in. The chat is made for it, which takes a request, and the person may switch before it is made:
+  // what was read then waits in the box that chat has in its own workspace, not in the shown one's (item 361, app/draftScope.ts).
+  const shop = shopOf();
   return {
     home() {
       const s = store.getState();
@@ -217,13 +221,15 @@ export function appOpening(store: Store = getStore()): Opening {
     newThread: (bot) => store.actions.newThread(bot),
     draft(key, text, files) {
       // after anything the box already held, as a draft taken from Drafts goes (app/stash.ts `intoChat`)
-      const all = joinDraft(getDraft(key), `${text}\n\n`);
-      setDraft(key, all);
-      handLoose(key, files);
-      store.dispatch({ type: "ui.draft", bot: key, text: all });
+      const all = joinDraft(getDraft(key, shop), `${text}\n\n`);
+      setDraft(key, all, shop);
+      handLoose(key, files, shop);
+      // The box that takes it is the shown workspace's: after a switch the words wait with their chat, and a box of another workspace that
+      // happens to have this key must not take them.
+      if (shopOf(shop) === shopOf()) store.dispatch({ type: "ui.draft", bot: key, text: all });
     },
     async keep(text) {
-      await stashDraft({ text, from: "home" }).catch(() => undefined);
+      await stashDraft({ text, from: "home", shop }).catch(() => undefined);
       store.actions.openPage("home");
     },
     notice: showNotice,

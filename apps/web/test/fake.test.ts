@@ -667,6 +667,8 @@ describe("the fake's memory, kept as the API keeps it", () => {
     for (const text of ["", "   ", "x".repeat(281), 5 as unknown as string]) {
       await expect(api.rememberFact({ tenant, text })).rejects.toMatchObject({ status: 400, code: "invalid_text" });
     }
+    // Item 364: what memory never keeps is refused by what it looked like (the number is made up).
+    await expect(api.rememberFact({ tenant, text: "Card 4111 1111 1111 1111" })).rejects.toMatchObject({ status: 400, code: "looks_like_card_number" });
     expect((await api.getMemory(tenant)).facts).toHaveLength(1);
     // A waiting fact is confirmed by saying it, not added twice.
     const waiting = (await api.getMemory("shop_baanmali")).facts.find((fact) => fact.status === "waiting")!;

@@ -45,9 +45,14 @@ const MAX_SOURCE_TEXT = 256;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const SYSTEM: AuditActor = { kind: "system" };
 
-/// How each refusal is answered. The same codes and statuses come back from the operator routes.
+/// How each refusal is answered. The same codes and statuses come back from the operator routes. Words that look like
+/// they hold a password, a card number or a full ID number (item 364) are refused as words that cannot be a fact are, and
+/// the answer names only what they looked like.
 const STATUS: Record<Refusal, 400 | 404 | 409> = {
   invalid_text: 400,
+  looks_like_password: 400,
+  looks_like_card_number: 400,
+  looks_like_id_number: 400,
   invalid_source: 400,
   not_found: 404,
   already_known: 409,

@@ -59,6 +59,7 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.memEmpty": "请至少粘贴一行。",
   "gpt.memLead": "在 Manut 保存之前，你可以修改或删除其中任何一条。之后也可以在“自定义”中查看、更正和删除。",
   "gpt.memFact": "第 {n} 条",
+  "gpt.memSaid": "第 {n} 条：{reason}",
   "gpt.memRemove": "删除",
   "gpt.memLong": "请缩短到 {max} 个字符以内。",
   "gpt.memBlank": "请填写内容，或者删除这一条。",
