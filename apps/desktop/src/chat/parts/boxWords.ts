@@ -97,6 +97,25 @@ export function handDraft(key: string, draft: Stashed, shop?: string): boolean {
   return drafted.hand(key, draft, shop);
 }
 
+// The files of a send that did not go, when a switch of workspace took the box that began it (item 361). The leave of a box that a switch
+// made again hands on its unsent files, but not the ones a send has taken, which are the send's (Composer.tsx), so a send that then fails
+// gives them back itself: to the box open for the chat in the workspace the send began in, which opened again meanwhile and found none,
+// and which takes them as it takes files that are chosen or pasted. With none open, the caller keeps them for the next box to open
+// (app/stash.ts `handLoose`).
+type Returned = (files: readonly File[]) => void;
+const returned = channel<Returned>();
+
+/** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes the files of a send that did not go. */
+export function listenForReturned(key: string, take: Returned, shop: string = draftShop()): () => void {
+  return returned.listen(key, take, shop);
+}
+
+/** Hands the files of a send that did not go to the box open for chat `key` in workspace `shop` (the open one when none is named). False
+ *  when there is none, and then nothing was taken. */
+export function handReturned(key: string, files: readonly File[], shop?: string): boolean {
+  return returned.hand(key, files, shop);
+}
+
 // The box shows the handed words and what the person typed whole, but the draft it writes holds 20,000 characters, and what the person
 // typed has its room first there, as it has when a box is left with a file unsent (app/drafts.ts `putWordsBack`): the words give way,
 // not the person's. So the box remembers which words are in front of its text, and writes its draft from the two apart.

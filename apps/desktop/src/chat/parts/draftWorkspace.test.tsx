@@ -10,10 +10,10 @@ import type { Bot } from "../../lib/protocol";
 import { DRAFT_CAP } from "../../app/draftCut";
 import { draftShop } from "../../app/draftScope";
 import { clearDrafts, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
-import { handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded } from "../../app/stash";
+import { handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded, takeLoose } from "../../app/stash";
 import { getStore, type OutFile } from "../../state/store";
 import { MAX_BYTES } from "./attachFiles";
-import { handSpent, handWords } from "./boxWords";
+import { handReturned, handSpent, handWords } from "./boxWords";
 import { Composer } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -761,7 +761,7 @@ describe("a draft in the box stays with its workspace", () => {
       expect(chips()).toEqual(["notes.txt"]);
     });
 
-    it("stays with a send that has it: the box that opens again has none of the files the send took, whether it ends well or not", async () => {
+    it("stays with a send that has it while the send is on its way, and a send that went leaves none in the box that opened again", async () => {
       // each file is asked for a byte first, which a stand-in answers at once
       const slice = vi.spyOn(Blob.prototype, "slice").mockImplementation(() => ({ arrayBuffer: async () => new ArrayBuffer(1) }) as unknown as Blob);
       let end: (went: boolean) => void = () => undefined;
@@ -777,9 +777,9 @@ describe("a draft in the box stays with its workspace", () => {
         await inShop("shop-a");
         expect(chips()).toEqual([]);
         await act(async () => {
-          end(false);
+          end(true);
         });
-        // a send that did not go gives its words back, as it did, and its files are not a second copy beside the send's own
+        // the files went with the message, so they are not a second copy in the box (a send that did not go gives them back: the tests below)
         expect(chips()).toEqual([]);
       } finally {
         slice.mockRestore();
@@ -864,6 +864,264 @@ describe("a draft in the box stays with its workspace", () => {
       await draw("friren", { onSendFiles });
       await draw("agent:s1", { onSendFiles });
       expect(chips()).toEqual([]);
+    });
+  });
+
+  // The files a send has are the send's and not the box's, so a box that a switch makes again hands on none of them (above), and a send that
+  // does not go gives them back itself: to the box of that chat in the workspace its box was opened in, the one open there now or the next
+  // to open, as a box that stayed open keeps its chips when a send is refused (CodeRabbit on #1096, `Composer.tsx:1079`). A send is refused
+  // in three ways: its sender answers false, it throws, or a file cannot be read when its first byte is asked for.
+  describe("the files of a send that does not go after a switch took the box that began it", () => {
+    /** Each file is asked for a byte first (`probe`), which jsdom cannot answer: a stand-in answers at once, or once `open` is called, and
+     *  refuses for the names in `gone`. */
+    let slice: { mockRestore(): void } | null = null;
+    const probing = (gone: string[] = [], held = false) => {
+      let open: () => void = () => undefined;
+      const gate = held ? new Promise<void>((resolve) => (open = resolve)) : Promise.resolve();
+      slice = vi.spyOn(Blob.prototype, "slice").mockImplementation(function (this: Blob) {
+        const name = (this as File).name;
+        return {
+          arrayBuffer: async () => {
+            await gate;
+            if (gone.includes(name)) throw new Error("gone");
+            return new ArrayBuffer(1);
+          },
+        } as unknown as Blob;
+      });
+      return { open: () => act(async () => open()) };
+    };
+    afterEach(() => {
+      slice?.mockRestore();
+      slice = null;
+    });
+    /** A sender that is given its files and then waits: `end` answers it, and `fail` makes it throw. */
+    const sender = () => {
+      let end: (went: boolean) => void = () => undefined;
+      let fail: (e: Error) => void = () => undefined;
+      const onSendFiles = vi.fn(
+        () =>
+          new Promise<boolean>((resolve, reject) => {
+            end = resolve;
+            fail = reject;
+          }),
+      );
+      return {
+        onSendFiles,
+        end: (went: boolean) => act(async () => end(went)),
+        fail: (message: string) => act(async () => fail(new Error(message))),
+        called: () => vi.waitFor(() => expect(onSendFiles).toHaveBeenCalledTimes(1)),
+      };
+    };
+    type Sender = ReturnType<typeof sender>;
+    /** The box of `buddy` in `shop-a` holds the files and "see attached", and Enter is pressed. */
+    const press = async (onSendFiles: ComponentProps<typeof Composer>["onSendFiles"], files: File[] = [new File(["hello"], "notes.txt")]) => {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await paste(...files);
+      await type("see attached");
+      await enter();
+    };
+
+    const refusals: [string, (s: Sender) => Promise<void>][] = [
+      ["answers false", (s) => s.end(false)],
+      ["throws", (s) => s.fail("could not attach")],
+    ];
+    describe.each(refusals)("a sender that %s", (_way, refuse) => {
+      it("gives the file back to the box open for the chat again now, and the draft is as the box left it", async () => {
+        probing();
+        const send = sender();
+        await press(send.onSendFiles);
+        await send.called();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        // the send has the file while it is on its way
+        expect(chips()).toEqual([]);
+        await refuse(send);
+        expect(chips()).toEqual(["notes.txt"]);
+        expect(box().value).toBe("see attached");
+      });
+
+      it("keeps it for the next box of that chat in that workspace when the person has not come back, and gives it to no other", async () => {
+        probing();
+        const send = sender();
+        await press(send.onSendFiles);
+        await send.called();
+        await inShop("shop-b");
+        await refuse(send);
+        // shop-b's box for the same member is not this send's to give files to
+        expect(chips()).toEqual([]);
+        await inShop("shop-a");
+        expect(chips()).toEqual(["notes.txt"]);
+        // once: the box that took it carries its own file on the next way round, and no second copy is added
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual(["notes.txt"]);
+      });
+
+      it("gives back the files that were chosen and not the one Attach as file made, whose words come back as the draft", async () => {
+        probing();
+        const send = sender();
+        await inShop("shop-a");
+        await draw("buddy", { onSendFiles: send.onSendFiles, maxChars: 50 });
+        await type("w".repeat(60));
+        await act(async () => {
+          host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+        });
+        await paste(new File(["hello"], "notes.txt"));
+        expect(chips()).toHaveLength(2);
+        await type("Hi");
+        await enter();
+        await send.called();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        await refuse(send);
+        expect(chips()).toEqual(["notes.txt"]);
+        expect(box().value).toBe(`${"w".repeat(60)}\n\nHi`);
+      });
+
+      it("gives back none of them when the box was only left for another chat: that is not a switch, as a box's files are not kept then", async () => {
+        probing();
+        const send = sender();
+        await press(send.onSendFiles);
+        await send.called();
+        await draw("friren", { onSendFiles: send.onSendFiles });
+        await draw("buddy", { onSendFiles: send.onSendFiles });
+        await refuse(send);
+        expect(chips()).toEqual([]);
+        // nor does one wait for the next box
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual([]);
+      });
+
+      it("gives back none of them when the box of a coding chat is left for another chat after a switch, which did not take that box", async () => {
+        probing();
+        const send = sender();
+        await inShop("shop-a");
+        await draw("agent:s1", { onSendFiles: send.onSendFiles });
+        await paste(new File(["hello"], "notes.txt"));
+        await type("see attached");
+        await enter();
+        await send.called();
+        // a coding chat's box stays through the switch, and leaving the chat afterwards is leaving a chat like any other
+        await inShop("shop-b");
+        await draw("friren", { onSendFiles: send.onSendFiles });
+        await draw("agent:s1", { onSendFiles: send.onSendFiles });
+        await refuse(send);
+        expect(chips()).toEqual([]);
+      });
+
+      it("gives a Home box its files back as it does a member's", async () => {
+        probing();
+        const send = sender();
+        await inShop("shop-a");
+        await draw("home", { onSendFiles: send.onSendFiles });
+        await paste(new File(["hello"], "notes.txt"));
+        await type("see attached");
+        await enter();
+        await send.called();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        await refuse(send);
+        expect(chips()).toEqual(["notes.txt"]);
+      });
+    });
+
+    it("gives back none of the files of a send that went", async () => {
+      probing();
+      const send = sender();
+      await press(send.onSendFiles);
+      await send.called();
+      await inShop("shop-b");
+      await inShop("shop-a");
+      await send.end(true);
+      expect(chips()).toEqual([]);
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual([]);
+    });
+
+    it("gives back none of a send that said it had gone, files or the words of a file Attach as file made, though a step after it throws", async () => {
+      probing();
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      const began = vi.fn();
+      // Home's send says it has gone as soon as the ask is taken, and then opens the chat, which may fail
+      const onSendFiles = async (_text: string, _files: OutFile[], _how?: unknown, _key?: "enter" | "cmd", _taken?: string, _shop?: string, settle?: () => void): Promise<boolean> => {
+        began();
+        await gate;
+        settle?.();
+        throw new Error("the chat did not open");
+      };
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles, maxChars: 50 });
+      await type("w".repeat(60));
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>('[data-testid="composer-as-file"]')!.click();
+      });
+      await paste(new File(["hello"], "notes.txt"));
+      await type("Hi");
+      await enter();
+      await vi.waitFor(() => expect(began).toHaveBeenCalledTimes(1));
+      await inShop("shop-b");
+      await inShop("shop-a");
+      await act(async () => release());
+      expect(chips()).toEqual([]);
+      // what went is out of the box that opened again, as for any send that went, and the words of the file went with it
+      expect(box().value).toBe("");
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual([]);
+      expect(box().value).toBe("");
+    });
+
+    describe("a file that cannot be read when its first byte is asked for", () => {
+      it("is not given back, and the files that can be read are, to the box open for the chat again now: nothing was sent", async () => {
+        const probe = probing(["gone.txt"], true);
+        const send = sender();
+        await press(send.onSendFiles, [new File(["a"], "kept.txt"), new File(["b"], "gone.txt")]);
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(chips()).toEqual([]);
+        await probe.open();
+        await vi.waitFor(() => expect(chips()).toEqual(["kept.txt"]));
+        expect(send.onSendFiles).not.toHaveBeenCalled();
+        expect(box().value).toBe("see attached");
+      });
+
+      it("is not given back, and the files that can be read wait for the next box of that chat in that workspace", async () => {
+        const probe = probing(["gone.txt"], true);
+        const send = sender();
+        await press(send.onSendFiles, [new File(["a"], "kept.txt"), new File(["b"], "gone.txt")]);
+        await inShop("shop-b");
+        await probe.open();
+        // the answer to the probe comes through the promises, so what waits is read off the files waiting and not off a box
+        const waiting: string[] = [];
+        await vi.waitFor(() => {
+          waiting.push(...takeLoose("buddy", "shop-a").map((f) => f.name));
+          expect(waiting).toEqual(["kept.txt"]);
+        });
+        // none went to the box open in shop-b, and the sender was never asked to send
+        expect(takeLoose("buddy", "shop-b")).toEqual([]);
+        expect(chips()).toEqual([]);
+        expect(send.onSendFiles).not.toHaveBeenCalled();
+      });
+    });
+
+    it("hands returned files to the box of the workspace named and to no other", async () => {
+      await inShop("shop-a");
+      await draw();
+      let took = true;
+      await act(async () => {
+        took = handReturned("buddy", [new File(["x"], "x.txt")], "shop-b");
+      });
+      expect(took).toBe(false);
+      expect(chips()).toEqual([]);
+      await act(async () => {
+        took = handReturned("buddy", [new File(["x"], "x.txt")], "shop-a");
+      });
+      expect(took).toBe(true);
+      expect(chips()).toEqual(["x.txt"]);
     });
   });
 

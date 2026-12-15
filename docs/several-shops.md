@@ -263,13 +263,20 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
   once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
   yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not
-  kept: a file a send has taken, one made by Attach as file (its words come back as the draft), one marked with an error, and
-  the files of a box the person leaves for another chat, as before; a coding chat's box is the same in every shop and keeps
-  its own. The files of at most 20 boxes wait, and the box that has waited longest lets go of its files first. A draft taken
-  into a chat from Home's Drafts keeps its files' saved copies until a box holds them, and the sweep of old folders at startup
-  leaves them alone until then: a box that goes first (a switch makes a new one) hands the draft to the box open for that chat
-  in its shop, or keeps it for the next to open, in memory only, so quitting before then loses the files. When a newer draft
-  has been handed to the same chat meanwhile, the older one's files go and the newer one's stay.
+  kept that way: a file a send has taken, one made by Attach as file (its words come back as the draft), one marked with an
+  error, and the files of a box the person leaves for another chat, as before; a coding chat's box is the same in every shop
+  and keeps its own. The files of a send that does not go come back from the send instead: to the box of that chat in that
+  shop if one is open when the send ends, and else for the next to open, in memory only, except a file that could not be
+  read, one made by Attach as file, and every file of a send that went or said it had. A refusal that comes after a switch
+  took the box is not shown again: its error line, the red chip of a file that could not be read and the folders named for
+  the message (a switch clears them) are not there when the person comes back, only the words and the files. The files of
+  at most 20 boxes wait, and the box that has waited longest lets go of its files first. A draft taken into a chat from
+  Home's Drafts keeps its files' saved copies until a box holds them, and the sweep of old folders at startup leaves them
+  alone until then: a box that goes first (a switch makes a new one) hands the draft to the box open for that chat in its
+  shop, or keeps it for the next to open, in memory only, so quitting before then loses the files. When a newer draft has
+  been handed to the same chat meanwhile, the older one's files go and the newer one's stay, as long as that chat is among
+  the 100 whose last hand-off is remembered (`MAX_HANDOFFS`, in memory only): past that an older draft counts as the
+  newest, and the files of both can reach the chat's box.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

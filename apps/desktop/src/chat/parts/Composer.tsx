@@ -38,7 +38,7 @@ import { BoxDraftContext } from "../box/boxDraft";
 import type { Away } from "../../app/connection";
 import { asFileRefusal, fileChars, lengthOf, refusesInsert, wordsAsFile } from "./length";
 import { listenInBox } from "./boxNotes";
-import { frontAfter, handDraft, handSpent, handWords, leaveWords, listenForDraft, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
+import { frontAfter, handDraft, handReturned, handSpent, handWords, leaveWords, listenForDraft, listenForReturned, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 const MAX_H = 200;
 
@@ -879,6 +879,12 @@ function ComposerBox({
     });
   };
   useEffect(() => listenForDraft(bot.name, (h) => takeDraftFiles.current(h), home), [bot.name, home]);
+  // The files of a send that did not go, after a switch of workspace took the box that began it (boxWords.ts `handReturned`): this box
+  // opened again meanwhile, before the send had ended, and so found none of them. They join it as files that are chosen do, and are kept
+  // through the next switch as any other file in it is.
+  const takeReturned = useRef<(files: readonly File[]) => void>(() => undefined);
+  takeReturned.current = (files) => add([...files]);
+  useEffect(() => listenForReturned(bot.name, (files) => takeReturned.current(files), home), [bot.name, home]);
   const draftN = store.ui.draft?.n;
   useEffect(() => {
     // a snapshot's picture of a window (item 104), handed as it is
@@ -936,6 +942,9 @@ function ComposerBox({
    *  after the box has gone to take its words out of, while nothing has written the draft since (`wentFrom`). None while the box has not
    *  been left. */
   const leftRev = useRef<number | null>(null);
+  /** Whether a switch of workspace is what took this box away (the leave below), and not the person leaving its chat: a send that ends after
+   *  that and does not go gives its files back for this chat in this workspace (`send`), as a box that stayed open keeps its chips. */
+  const leftBySwitch = useRef(false);
   /** How many times a workspace had been shown in place of another when this box was made: a box that is left after that was made again
    *  by a switch (`Composer`), and its unsent files are kept for its chat in this workspace (the leave below). */
   const [bornEpoch] = useState(draftEpoch);
@@ -958,7 +967,8 @@ function ComposerBox({
     () => () => {
       // A file a send has taken is the send's, not the box's: Home opens the chat it started, and so leaves, before the send ends, and
       // `latest` still holds the file then. If the send goes, none of its words may come back as a draft, and if it does not, `send`
-      // gives them back (`releaseFailed`), since by then the box and its file are gone.
+      // gives them back (`releaseFailed`), since by then the box and its file are gone: their words as the draft, and, when a switch of
+      // workspace is what took the box, their files for the box of this chat in this workspace.
       const kept = [...asWords.current]
         .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
         .map(([, words]) => words);
@@ -968,11 +978,13 @@ function ComposerBox({
       const checking = [...asWords.current].filter(([id]) => handedOver.current.has(id) && !given.current.has(id)).map(([, words]) => words);
       // A switch of workspace is what made this box again (the box of a chat that belongs to a workspace is keyed by it), and the files in it
       // unsent are kept for this chat in the workspace it was opened in, which hands them to its box when the person comes back, as a box
-      // that stayed open kept them before. Not the file of a send, which is the send's, nor one that Attach as file made, whose words come
-      // back as the draft below, nor a red chip, which was never going to be sent. Leaving the chat for another is not a switch: a box's files
-      // are not kept then, as ever. A file a Set aside is still saving is the box's until the save ends, so it comes back here and is also in
-      // Drafts once saved, as the words of such a file are.
-      if (draftEpoch() !== bornEpoch && !isCodingKey(bot.name)) {
+      // that stayed open kept them before. Not the file of a send, which is the send's (one that does not go gives it back, `releaseFailed`),
+      // nor one that Attach as file made, whose words come back as the draft below, nor a red chip, which was never going to be sent. Leaving
+      // the chat for another is not a switch: a box's files are not kept then, as ever. A file a Set aside is still saving is the box's until
+      // the save ends, so it comes back here and is also in Drafts once saved, as the words of such a file are.
+      const bySwitch = draftEpoch() !== bornEpoch && !isCodingKey(bot.name);
+      leftBySwitch.current = bySwitch;
+      if (bySwitch) {
         const carried: File[] = [];
         for (const c of latest.current) if (c.file && !c.reason && !asWords.current.has(c.id) && !handedOver.current.has(c.id)) carried.push(c.file);
         handLoose(bot.name, carried, home);
@@ -1066,8 +1078,12 @@ function ComposerBox({
     onSendingFiles?.(true);
     // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
     // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
-    const madeWords = [...asWords.current].filter(([id]) => good.some((c) => c.id === id)).map(([, words]) => words);
-    const releaseFailed = () => {
+    const made = [...asWords.current].filter(([id]) => good.some((c) => c.id === id));
+    const madeWords = made.map(([, words]) => words);
+    const madeIds = new Set(made.map(([id]) => id));
+    /** The send did not go, and what it took is the box's again. `unreadable` are the files that could not be read when their first byte was
+     *  asked for, which are in no state to be sent: a box that is still open shows them red, and one that has gone does not keep them. */
+    const releaseFailed = (unreadable: ReadonlySet<string> = new Set()) => {
       for (const c of good) {
         handedOver.current.delete(c.id);
         given.current.delete(c.id);
@@ -1077,6 +1093,16 @@ function ComposerBox({
       if (mounted.current) return keepUnsent();
       // the box has gone: its entry held only this send's words, which go back below as the draft or to the box open now
       setUnsentWords(bot.name, [], owner, home);
+      // A send that said it had gone did go, whatever fails after that (Home opens the chat once the ask is taken): nothing of it comes back.
+      if (settled) return;
+      // When a switch of workspace is what took the box, its leave handed on none of the files this send had, as they were the send's. They
+      // come back as they stay in a box that is still open: to the box open for this chat in the workspace this one was opened in now, or to
+      // wait for the next, by the rules the leave gives any unsent file: not one that Attach as file made, whose words come back below, and
+      // not one that can no longer be read. A box left for another chat is not a switch, and keeps no files, as ever.
+      if (leftBySwitch.current) {
+        const back = good.flatMap((c) => (c.file && !madeIds.has(c.id) && !unreadable.has(c.id) ? [c.file] : []));
+        if (back.length && !handReturned(bot.name, back, home)) handLoose(bot.name, back, home);
+      }
       if (!madeWords.length) return;
       // A box for this chat that opened again while the send was on its way read its draft before these words were in it, and does not
       // read it again (its next edit would write what it holds over them), and what it holds may be longer than a draft: so it is
@@ -1094,7 +1120,7 @@ function ComposerBox({
         }),
       );
       if (lost.size) {
-        releaseFailed();
+        releaseFailed(lost);
         setChips((cur) =>
           cur.map((c) => {
             if (!lost.has(c.id)) return c;
