@@ -30,6 +30,9 @@ const BLOCK_BREAK = new RegExp(spec.blockBreak);
 const blockBreak = (body: string): string => BLOCK_BREAK.exec(body)?.[0] ?? "\n";
 const BLOCK_BEGIN = new RegExp(spec.blockBegin);
 const BLOCK_END = new RegExp(spec.blockEnd);
+/** The same markers read from a place on (`lastIndex`, set before each use) and found all along a line, for `keyBlockBegin`. */
+const BLOCK_BEGIN_FROM = new RegExp(spec.blockBegin, "g");
+const BLOCK_END_ALL = new RegExp(spec.blockEnd, "g");
 
 /** A word of a command as the shell splits it, and where it is in the command (`from` up to `to`). */
 interface Word {
@@ -239,6 +242,33 @@ export function sameShape(before: string, after: string): boolean {
   return shaped(before, after, () => (k) => !stops(before, k));
 }
 
+/** Where a marker of a private key block is in a text: from its first character up to the one after its last. */
+export interface MarkerAt {
+  from: number;
+  to: number;
+}
+
+/** Where in `line` the BEGIN marker of the private key block it opens is (secrets.json `blockBegin`): the first one after the
+ *  line's last END marker (`blockEnd`), so the lines after it are its body. A line may hold whole blocks, their line ends
+ *  escaped as in a JSON value, and then begin another, whose body follows on the next lines; reading only its first BEGIN
+ *  marker, which the END after it refused, left that block's body to show as it streamed. The twin of the shell's
+ *  `mask::key_block_begin`: a running turn's words find their key blocks by it, in the shell and in the desktop's stand-in
+ *  core (crpm9a). */
+export function keyBlockBegin(line: string): MarkerAt | null {
+  let from = 0;
+  for (const end of line.matchAll(BLOCK_END_ALL)) from = (end.index ?? 0) + end[0].length;
+  // read from there with the whole line around it, as the shell's `find_at` does, so a pattern that looks behind still sees it
+  BLOCK_BEGIN_FROM.lastIndex = from;
+  const m = BLOCK_BEGIN_FROM.exec(line);
+  return m ? { from: m.index, to: m.index + m[0].length } : null;
+}
+
+/** Where in `text` the first END marker of a private key block is (secrets.json `blockEnd`): the twin of `mask::key_block_end`. */
+export function keyBlockEnd(text: string): MarkerAt | null {
+  const m = BLOCK_END.exec(text);
+  return m ? { from: m.index, to: m.index + m[0].length } : null;
+}
+
 /** Whether the block that ends its base64 lines at `from` in `text` has no END of its own: none before the next BEGIN. */
 function unended(text: string, from: number): boolean {
   const rest = text.slice(from);
@@ -309,14 +339,170 @@ const upTo = (value: string): number => {
  *  names a program or a file (`./whsec_…/deploy.sh`, `rm -rf ./npm_…`), so it is shown (item 121). */
 const inPath = (m: string, [offset, text]: At): boolean => m.includes("/") || text.charAt(offset - 1) === "/" || text.charAt(offset + m.length) === "/";
 
+/** A stretch of a text: from its first UTF-16 unit up to the one after its last. */
+export interface MaskSpan {
+  from: number;
+  to: number;
+}
+
+/** One replacement a pass makes: the units `from` up to `to` of the text it read, and what stands there after it. */
+type Edit = readonly [from: number, to: number, put: string];
+
+/** A stretch of a text being masked, as `maskSpans` follows it through the passes (the shell's `Seg`, mask.rs): where it is in the
+ *  text as it stands (`cur`) and the units of the text first handed in that it stands for (`orig`). The stretches cover the text end
+ *  to end, and a `masked` one is a mask some pass wrote. */
+interface Seg {
+  cur: readonly [number, number];
+  orig: readonly [number, number];
+  masked: boolean;
+}
+
+/** The character that ends at `end` in `s`: a surrogate pair's code point, or the one unit there. */
+function pointBefore(s: string, end: number): number {
+  const low = s.charCodeAt(end - 1);
+  if (low >= 0xdc00 && low <= 0xdfff && end >= 2) {
+    const high = s.charCodeAt(end - 2);
+    if (high >= 0xd800 && high <= 0xdbff) return (high - 0xd800) * 0x400 + (low - 0xdc00) + 0x10000;
+  }
+  return low;
+}
+
+/** How many leading units `a` and `b` share, in whole characters (the shell's `common_prefix`). */
+function commonPrefix(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && i < b.length) {
+    const c = a.codePointAt(i)!;
+    if (c !== b.codePointAt(i)) break;
+    i += c > 0xffff ? 2 : 1;
+  }
+  return i;
+}
+
+/** How many trailing units `a` and `b` share, in whole characters (the shell's `common_suffix`). */
+function commonSuffix(a: string, b: string): number {
+  let n = 0;
+  while (n < a.length && n < b.length) {
+    const c = pointBefore(a, a.length - n);
+    if (c !== pointBefore(b, b.length - n)) break;
+    n += c > 0xffff ? 2 : 1;
+  }
+  return n;
+}
+
+/** Where `m` stands in `s`, not overlapping, first to last: Rust's `match_indices`. */
+function placesOf(s: string, m: string): number[] {
+  const out: number[] = [];
+  for (let i = s.indexOf(m); i >= 0; i = s.indexOf(m, i + m.length)) out.push(i);
+  return out;
+}
+
+/** Where `m` stands in `s`, not overlapping, last to first: Rust's `rmatch_indices`, which differs from the first list reversed
+ *  where the mask's own characters run on (`••••••` holds it at 0 from the start, at 2 from the end). */
+function placesOfFromEnd(s: string, m: string): number[] {
+  const out: number[] = [];
+  for (let i = s.lastIndexOf(m); i >= 0; i = i >= m.length ? s.lastIndexOf(m, i - m.length) : -1) out.push(i);
+  return out;
+}
+
+/** The first index of `segs` (in order) that `before` does not hold for: Rust's `partition_point`. */
+function firstNot(segs: readonly Seg[], before: (s: Seg) => boolean): number {
+  let lo = 0;
+  let hi = segs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (before(segs[mid]!)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/** `segs` after a pass made `edits` in `t` (the shell's `follow`, step for step). A replacement keeps what it framed (`token=` before
+ *  a masked value, a quote after it), so each is narrowed to the part it changed: the units before and after that it left as they
+ *  were, but never into the mask it wrote. The part it changed becomes one masked stretch standing for every original unit under it.
+ *  Where that part starts or ends inside an earlier mask, it takes the whole of what that mask stood for, so a span only ever grows. */
+function follow(segs: readonly Seg[], t: string, edits: readonly Edit[], mask: string): Seg[] {
+  // where a place in `t` is in the original: inside a mask, its start for a change's start and its end for a change's end
+  const origAt = (pos: number, start: boolean): number => {
+    const s = segs[Math.min(firstNot(segs, (x) => x.cur[1] < pos), segs.length - 1)]!;
+    if (!s.masked) return s.orig[0] + Math.min(pos - s.cur[0], s.orig[1] - s.orig[0]);
+    return pos === s.cur[0] || (start && pos < s.cur[1]) ? s.orig[0] : s.orig[1];
+  };
+  const out: Seg[] = [];
+  // the stretches of `t` from `from` up to `to` as they were, placed `shift` units on
+  const copy = (from: number, to: number, shift: number): void => {
+    for (let k = firstNot(segs, (x) => x.cur[1] <= from); k < segs.length && segs[k]!.cur[0] < to; k++) {
+      const s = segs[k]!;
+      const lo = Math.max(s.cur[0], from);
+      const hi = Math.min(s.cur[1], to);
+      // a mask a change took part of: what it stood for went with the change
+      const part: readonly [number, number] = lo > s.cur[0] ? [s.orig[1], s.orig[1]] : [s.orig[0], s.orig[0]];
+      const orig = !s.masked ? ([s.orig[0] + (lo - s.cur[0]), s.orig[0] + (hi - s.cur[0])] as const) : lo === s.cur[0] && hi === s.cur[1] ? s.orig : part;
+      out.push({ cur: [lo + shift, hi + shift], orig, masked: s.masked });
+    }
+  };
+  let shift = 0;
+  let pos = 0;
+  for (const [from, to, put] of edits) {
+    const was = t.slice(from, to);
+    if (was === put) continue;
+    // a mask in `put` that an earlier pass wrote and this one copied is no part of what this pass changed
+    const copied = (at: number): boolean => {
+      const s = segs[firstNot(segs, (x) => x.cur[0] < at)];
+      return s !== undefined && s.masked && s.cur[0] === at && s.cur[1] === at + mask.length;
+    };
+    const firstMask = put.indexOf(mask);
+    let p = commonPrefix(was, put);
+    // (when every mask in `put` looks copied, this pass wrote one of them over the same units, so the first is its own)
+    const own = placesOf(put, mask).find((m) => !(m + mask.length <= p && copied(from + m))) ?? (firstMask >= 0 ? firstMask : undefined);
+    if (own !== undefined) p = Math.min(p, own);
+    let q = commonSuffix(was.slice(p), put.slice(p));
+    const lastMask = put.lastIndexOf(mask);
+    const ownLast = placesOfFromEnd(put, mask).find((m) => !(put.length - m <= q && copied(to - (put.length - m)))) ?? (lastMask >= 0 ? lastMask : undefined);
+    if (ownLast !== undefined) q = Math.min(q, put.length - ownLast - mask.length);
+    const a = from + p;
+    const b = to - q;
+    const n = put.length - p - q;
+    copy(pos, a, shift);
+    out.push({ cur: [a + shift, a + shift + n], orig: [origAt(a, true), origAt(b, false)], masked: true });
+    shift += n - (b - a);
+    pos = b;
+  }
+  copy(pos, t.length, shift);
+  return out;
+}
+
+/** A text through `maskSecrets`' passes, with, when asked for, where each part of it came from (the shell's `Track`). */
+class Track {
+  text: string;
+  segs: Seg[] | null;
+
+  constructor(text: string, spans: boolean) {
+    this.text = text;
+    this.segs = spans ? [{ cur: [0, text.length], orig: [0, text.length], masked: false }] : null;
+  }
+
+  /** One pass: each match of `rx` replaced by what `f` makes of it, given its groups and then where it is and the text, as
+   *  `replace` gives them (`f` reads the text as it stood before the pass). */
+  pass(rx: RegExp, f: (m: string, args: unknown[]) => string): void {
+    const t = this.text;
+    const edits: Edit[] = [];
+    this.text = t.replace(rx, (m: string, ...args: unknown[]) => {
+      const put = f(m, args);
+      const offset = args[args.length - 2] as number;
+      if (this.segs) edits.push([offset, offset + m.length, put]);
+      return put;
+    });
+    if (this.segs) this.segs = follow(this.segs, t, edits, spec.mask);
+  }
+}
+
 /** `text`'s `whole` matches masked; in a command (`command`), not a key block, which `BLOCKS` masked first, nor a word that
  *  is part of a path. */
-function maskWhole(text: string, command = false): string {
+function maskWhole(tr: Track, command = false): void {
   for (const [rx, kind] of WHOLE) {
     if (command && kind === "block") continue;
-    text = text.replace(rx, (m: string, ...args: unknown[]) => (kind === "word" && (!alone(m, at(args)) || (command && inPath(m, at(args)))) ? m : spec.mask));
+    tr.pass(rx, (m, args) => (kind === "word" && (!alone(m, at(args)) || (command && inPath(m, at(args)))) ? m : spec.mask));
   }
-  return text;
 }
 
 /** A `split` match: the prefix and the body's pieces up to exactly `n` token characters become `••••` (the pieces
@@ -335,16 +521,33 @@ function splitToken(all: string, body: string, n: number): string {
  *  `glpat-…` broken over lines is taken by its known length, in any letter case. For text that never runs: what an
  *  approval shows goes through `maskCommand`. */
 export function maskSecrets(text: string): string {
-  text = maskWhole(text);
-  for (const [rx, n] of SPLIT) text = text.replace(rx, (all, body: string) => splitToken(all, body, n));
-  text = text.replace(TOKENS, (m: string, ...args: unknown[]) => (alone(m, at(args)) && keyShaped(m) ? spec.mask : m));
-  for (const rx of KEPT) text = text.replace(rx, (m: string, before: string, secret: string, after: string) => (aKey(secret) ? `${before}${spec.mask}${after}` : m));
-  return text.replace(ASSIGNED, (m: string, name: string) => (aKey(m.slice(name.length + 1)) ? `${name}=${spec.mask}` : m));
+  return masked(text, false).text;
+}
+
+/** The ranges of `text`, in UTF-16 units, that `maskSecrets` replaces, in order and never overlapping: replacing each with the mask
+ *  gives `maskSecrets`' text exactly (the shell's `mask::mask_spans`, step for step). A masker that joins them to ranges of its own
+ *  reads them, so it masks everything this masks, each part with all of the text around it in reach: the stand-in core's running
+ *  turn joins them to a key block's body (crpm9a). */
+export function maskSpans(text: string): MaskSpan[] {
+  return masked(text, true).spans;
+}
+
+/** `maskSecrets`' text and, with `spans`, `maskSpans`' ranges, from the one run of the passes, so the two cannot drift. */
+function masked(text: string, spans: boolean): { text: string; spans: MaskSpan[] } {
+  const tr = new Track(text, spans);
+  maskWhole(tr);
+  for (const [rx, n] of SPLIT) tr.pass(rx, (all, [body]) => splitToken(all, body as string, n));
+  tr.pass(TOKENS, (m, args) => (alone(m, at(args)) && keyShaped(m) ? spec.mask : m));
+  for (const rx of KEPT) tr.pass(rx, (m, [before, secret, after]) => (aKey(secret as string) ? `${before as string}${spec.mask}${after as string}` : m));
+  tr.pass(ASSIGNED, (m, [name]) => (aKey(m.slice((name as string).length + 1)) ? `${name as string}=${spec.mask}` : m));
+  return { text: tr.text, spans: (tr.segs ?? []).filter((s) => s.masked).map((s) => ({ from: s.orig[0], to: s.orig[1] })) };
 }
 
 /** One line of a command, masked as `maskCommand` says. A value that already holds the mask (a key block's) is left as it is. */
 function commandLine(line: string): string {
-  line = maskWhole(line, true);
+  const whole = new Track(line, false);
+  maskWhole(whole, true);
+  line = whole.text;
   line = line.replace(WORD, (m: string, ...args: unknown[]) => (alone(m, at(args)) && !inPath(m, at(args)) && keyShaped(m) ? spec.mask : m));
   for (const rx of KEPT) {
     line = line.replace(rx, (m: string, before: string, secret: string, after: string) => {

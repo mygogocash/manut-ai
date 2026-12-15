@@ -594,8 +594,9 @@ pub(super) fn token_char(c: char) -> bool {
 }
 
 /// Whether a line in a private key block is part of its body: base64, a PEM header (`Proc-Type: 4,ENCRYPTED`) or blank,
-/// as the shared `blocks` patterns read a body.
-pub(super) fn block_body(line: &str) -> bool {
+/// as the shared `blocks` patterns read a body. A running turn's words mask such a body a line at a time by it too
+/// (`agent_chat/stream.rs`, crpm9a).
+pub(crate) fn block_body(line: &str) -> bool {
     static BODY: OnceLock<Regex> = OnceLock::new();
     BODY.get_or_init(|| Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$").expect("block body"))
         .is_match(line)
@@ -630,8 +631,9 @@ pub(super) fn probed(line: &str) -> Vec<Range<usize>> {
     merged(pads.iter().flat_map(|p| mask::mask_spans(&format!("{line}{p}"))).collect())
 }
 
-/// `spans` in order, with those that overlap or touch made one.
-pub(super) fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+/// `spans` in order, with those that overlap or touch made one. A running turn's words join the masker's spans and a key block's
+/// body by it too (`agent_chat/stream.rs`, crpm9a).
+pub(crate) fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     spans.sort_by_key(|s| s.start);
     let mut out: Vec<Range<usize>> = Vec::with_capacity(spans.len());
     for s in spans {
