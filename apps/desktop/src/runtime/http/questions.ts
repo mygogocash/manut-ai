@@ -82,6 +82,10 @@ export function questionWords(code: string): string | null {
   switch (code) {
     case "invalid_text":
       return t("memory.refuse.invalid_text", { max: MAX_TEXT });
+    case "looks_like_password":
+    case "looks_like_card_number":
+    case "looks_like_id_number":
+      return t(`memory.refuse.${code}`);
     case "already_known":
       return t("rt.question.already_known");
     case "full":

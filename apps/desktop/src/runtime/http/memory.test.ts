@@ -337,6 +337,75 @@ describe("a fact's words and id, checked before anything is sent", () => {
     expect(sent(api).at(-1)).toEqual(["POST", "/v1/memory/remember", OWNER_A, { text: "ก".repeat(MAX_TEXT) }]);
   });
 
+  // Item 364: memory never keeps a password, a card number or a full ID number. The numbers are made up.
+  it("refuses words that look private by what they looked like, in the person's words, and sends or logs nothing", async () => {
+    const logs = (["log", "info", "warn", "error", "debug"] as const).map((m) => vi.spyOn(console, m).mockImplementation(() => undefined));
+    try {
+      const { api, shops, req } = await opened();
+      const before = api.calls.length;
+      const kept = JSON.stringify(shops.memory[SHOP_A.id]);
+      const tried = [
+        ["Card 4111 1111 1111 1111", "looks_like_card_number"],
+        ["ID 1-2345-67890-12-1", "looks_like_id_number"],
+        ["รหัสผ่านคือ abc123", "looks_like_password"],
+      ] as const;
+      for (const [text, code] of tried) {
+        expect(await refusal(req("memory.remember", { shop: SHOP_A.id, text }))).toEqual({ code, message: t(`memory.refuse.${code}`) });
+        expect((await refusal(req("memory.correct", { shop: SHOP_A.id, fact: "f1", text })))?.code).toBe(code);
+      }
+      // Nothing left the Mac, so the words reached no request, URL or log of the API's, and the shop's memory is as it was.
+      expect(api.calls).toHaveLength(before);
+      expect(JSON.stringify(shops.memory[SHOP_A.id])).toBe(kept);
+      // No line on the Mac's console holds them either.
+      expect(JSON.stringify(logs.flatMap((l) => l.mock.calls))).not.toMatch(/4111|1-2345|abc123/);
+    } finally {
+      for (const l of logs) l.mockRestore();
+    }
+  });
+
+  it("says why the API would not confirm words kept before memory refused them", async () => {
+    const { shops, req } = await opened();
+    shops.memory[SHOP_A.id] = {
+      facts: [{ id: "f1", text: "Pay to card 4111 1111 1111 1111", status: "waiting", source: { kind: "customer", chat: "chat-1" }, createdAt: T0, updatedAt: T0 }],
+      forgotten: [],
+      nextId: 2,
+    };
+    expect(await refusal(req("memory.confirm", { shop: SHOP_A.id, fact: "f1" }))).toEqual({
+      code: "looks_like_card_number", message: t("memory.refuse.looks_like_card_number"),
+    });
+    expect(shops.memory[SHOP_A.id]?.facts[0]?.status).toBe("waiting");
+  });
+
+  it("forgets words kept before memory refused them, through the exact settled approval, as any fact", async () => {
+    const { api, shops, req } = await opened();
+    const text = "Pay to card 4111 1111 1111 1111";
+    shops.memory[SHOP_A.id] = {
+      facts: [{ id: "f1", text, status: "waiting", source: { kind: "customer", chat: "chat-1" }, createdAt: T0, updatedAt: T0 }],
+      forgotten: [],
+      nextId: 2,
+    };
+    const before = sent(api).length;
+    expect(await forget(req, { shop: SHOP_A.id, fact: "f1" })).toEqual({ fact: "f1" });
+    const approval = (sent(api).at(-1)![3] as { approval: string }).approval;
+    // The removal names the words exactly as kept, which the API matches, and Forget leaves only their fingerprint.
+    expect(sent(api).slice(before)).toEqual([
+      ["POST", "/v1/memory/removal", OWNER_A, { id: "f1", text }],
+      ["POST", "/v1/memory/removal/decision", OWNER_A, { approval, seenRevision: 1, approve: true }],
+      ["POST", "/v1/memory/forget", OWNER_A, { id: "f1", approval }],
+    ]);
+    expect(shops.memory[SHOP_A.id]?.facts).toEqual([]);
+    expect(shops.memory[SHOP_A.id]?.forgotten).toHaveLength(1);
+  });
+
+  it("still refuses a removal whose words are not a fact's, nothing sent: blank, over the limit, not text", async () => {
+    const { api, req } = await opened();
+    const before = api.calls.length;
+    for (const text of ["", "   ", "x".repeat(MAX_TEXT + 1), 5, null]) {
+      expect(await refusal(req("memory.removal", { shop: SHOP_A.id, fact: "f1", text })), String(text).slice(0, 4)).toMatchObject({ code: "invalid_text" });
+    }
+    expect(api.calls).toHaveLength(before);
+  });
+
   it("refuses a fact it cannot name as one that is gone, nothing sent: no id, an empty one, one over 64 characters, not text", async () => {
     const { api, req } = await opened();
     const before = api.calls.length;

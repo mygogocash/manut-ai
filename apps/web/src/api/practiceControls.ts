@@ -1,5 +1,5 @@
 import { encodeDecision, encodeRequest, grantAllowance, InMemoryApprovalStore, revokeAllowance, type ApprovalOption, type StandingAllowance } from "@manut/approval-core";
-import type { Fact } from "@manut/shop-memory";
+import { textRefusal, type Fact } from "@manut/shop-memory";
 import { practiceSites } from "./practiceSites";
 import type { WebAnswer, WebShop, WebShopCall } from "./types";
 
@@ -176,8 +176,11 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
       case "GET /v1/web/memory":
         return { status: 200, body: { tenant: shop.id, facts: known, forgottenCount: forgotten.get(shop.id) ?? 0 } };
       case "POST /v1/web/memory/remember": {
+        // What a fact's words may be is shop-memory's own rule, not a copy: the length, and words that look like they hold a
+        // password, a card number or a full ID number, refused by what they looked like (item 364).
+        const refused = textRefusal(named("text"));
+        if (refused) return refusal(400, refused);
         const text = named("text").trim();
-        if (text.length < 1 || text.length > 280) return refusal(400, "invalid_text");
         const same = known.find((f) => f.text === text);
         // As shop-memory's remember does: the owner saying words that only wait for their OK confirms that fact; only a
         // fact already confirmed is `already_known`.
@@ -199,8 +202,9 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
         const fact = known.find((f) => f.id === named("id"));
         if (!fact) return refusal(404, "not_found");
         if (call.route.endsWith("/correct")) {
+          const refused = textRefusal(named("text"));
+          if (refused) return refusal(400, refused);
           const text = named("text").trim();
-          if (text.length < 1 || text.length > 280) return refusal(400, "invalid_text");
           fact.text = text;
           fact.correctedAt = now();
         }

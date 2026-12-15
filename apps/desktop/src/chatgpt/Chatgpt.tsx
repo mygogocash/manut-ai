@@ -27,7 +27,7 @@ import { Spinner } from "../ui";
 import { Row } from "../settings/DevRow";
 import { continueWith } from "./carry";
 import type { ImportedChat } from "./conversation";
-import { factProblem, saveFacts, splitFacts, type SaveResult } from "./facts";
+import { factProblem, saveFacts, splitFacts, type FactProblem, type SaveResult } from "./facts";
 import { importReduce, percent, START, type ImportEvent, type ImportStep } from "./flow";
 import { CHATGPT } from "./history";
 import { findHitMessage } from "./findAt";
@@ -41,6 +41,14 @@ import { chatgptHeadsNow, chatStore, reloadHeads, removeChats } from "./store";
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 const one = (n: number, k1: Key, kn: Key) => (n === 1 ? t(k1) : t(kn, { n }));
+
+/** What a pasted fact's problem says: its own words for a blank or a long one, and the memory page's for words memory never
+ *  keeps (item 364), which name only the kind of thing they looked like. */
+function problemWords(problem: FactProblem): string {
+  if (problem === "long") return t("gpt.memLong", { max: MAX_TEXT });
+  if (problem === "blank") return t("gpt.memBlank");
+  return t(`memory.refuse.${problem}`);
+}
 
 /** The dialog every step is drawn in: a title, a body and a row of buttons, the focus kept inside and Esc closing it. */
 function GptDialog({ title, testId, step, wide, onClose, children, foot }: { title: string; testId: string; step: string; wide?: boolean; onClose: () => void; children: ReactNode; foot: ReactNode }) {
@@ -369,6 +377,10 @@ export interface MemoryViewProps {
 }
 
 export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onSave, onClose }: MemoryViewProps) {
+  // What one polite line says when an edit changes what is wrong with that fact: its number and reason once per change, never at
+  // every key, the number telling two facts with the same reason apart. A removal and a list made again clear it, since the
+  // numbers move then. Each fact's own reason is tied to its box too, for when the box is reached again.
+  const [said, setSaid] = useState("");
   let body: ReactNode;
   let foot: ReactNode;
   const title = step.at === "done" ? t("gpt.memDone") : t("gpt.memTitle");
@@ -392,7 +404,15 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
         <button type="button" className="imp-btn" onClick={onClose} data-testid="gpt-mem-close">
           {t("gpt.close")}
         </button>
-        <button type="button" className="imp-btn primary" onClick={onNext} data-testid="gpt-mem-next">
+        <button
+          type="button"
+          className="imp-btn primary"
+          onClick={() => {
+            setSaid("");
+            onNext();
+          }}
+          data-testid="gpt-mem-next"
+        >
           {t("gpt.memNext")}
         </button>
       </>
@@ -413,20 +433,38 @@ export function MemoryView({ step, onText, onNext, onFact, onRemove, onBack, onS
                 disabled={busy}
                 aria-label={t("gpt.memFact", { n: i + 1 })}
                 aria-invalid={problems[i] ? true : undefined}
-                onChange={(e) => onFact(i, e.target.value)}
+                aria-describedby={problems[i] ? `gpt-mem-problem-${i}` : undefined}
+                onChange={(e) => {
+                  const next = factProblem(e.target.value);
+                  if (next !== problems[i]) setSaid(next ? t("gpt.memSaid", { n: i + 1, reason: problemWords(next) }) : "");
+                  onFact(i, e.target.value);
+                }}
                 data-testid="gpt-mem-fact"
               />
-              <button type="button" className="imp-lk" disabled={busy} onClick={() => onRemove(i)} aria-label={`${t("gpt.memRemove")}: ${f}`} data-testid="gpt-mem-remove">
+              <button
+                type="button"
+                className="imp-lk"
+                disabled={busy}
+                onClick={() => {
+                  setSaid("");
+                  onRemove(i);
+                }}
+                aria-label={`${t("gpt.memRemove")}: ${f}`}
+                data-testid="gpt-mem-remove"
+              >
                 {t("gpt.memRemove")}
               </button>
               {problems[i] && (
-                <span className="gpt-err" data-testid="gpt-mem-problem">
-                  {problems[i] === "long" ? t("gpt.memLong", { max: MAX_TEXT }) : t("gpt.memBlank")}
+                <span id={`gpt-mem-problem-${i}`} className="gpt-err" data-testid="gpt-mem-problem">
+                  {problemWords(problems[i])}
                 </span>
               )}
             </li>
           ))}
         </ol>
+        <p className="vh" role="status" aria-live="polite" data-testid="gpt-mem-said">
+          {said}
+        </p>
       </>
     );
     const ready = step.facts.length > 0 && problems.every((p) => p === null);

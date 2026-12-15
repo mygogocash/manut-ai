@@ -1141,6 +1141,16 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
     expect(count(check, 'data-testid="fact-correct"')).toBe(1);
   });
 
+  it("offers Forget beside a side kept before memory refused private words, which is never picked, and beside no other", () => {
+    const f = (id: string, text: string, disputes: string): MemoryFact => ({ id, text, status: "disputed", disputes, source: { kind: "owner" }, at: 1, correctedAt: null });
+    const html = draw(memoryPane(ready([f("f1", "Ships in 2 days", "f2"), f("f2", "Ships in 2 days, PIN 4821", "f1")])), routinesPane(ready([])));
+    const doubts = between(html, "memory-doubts", "remember-form");
+    expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
+    expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
+    expect(doubts).toContain('aria-label="Forget: Ships in 2 days, PIN 4821"');
+  });
+
   it("shows the side the owner did not pick apart, with only Forget", () => {
     const f = (id: string, text: string, status: MemoryFact["status"]): MemoryFact => ({ id, text, status, disputes: null, source: { kind: "owner" }, at: 1, correctedAt: null });
     const html = draw(memoryPane(ready([f("f1", "Open until 8", "confirmed"), f("f2", "Open until 6", "overruled")])), routinesPane(ready([])));
