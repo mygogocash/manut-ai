@@ -476,6 +476,110 @@ describe("telling what was read with a session that it is over", () => {
   });
 });
 
+// Item 377: what a person left half done on this computer goes with a sign-out they chose, and a session that only ran out keeps it
+// ("Signed out while away: Typing is kept.", docs/design/redesign/flows/account.md). `onSignOut` is the hook for the first and never runs
+// for the second, nor for any other way a session ends here.
+describe("the hook for a sign-out the person chose", () => {
+  /** A session whose two hooks record, in order with the requests it makes to the API, when each was called. */
+  function chosen(saved: StoredSession | null, onSignOut: () => unknown = () => undefined) {
+    const api = fakeApi();
+    const vault = memoryVault(saved === null ? null : JSON.stringify(saved));
+    const c = clock();
+    const log: string[] = [];
+    let devices = 0;
+    const session = new ApiSession({
+      origin: ORIGIN,
+      vault,
+      now: c.now,
+      deviceId: () => `device-${++devices}`,
+      fetch: (url, init) => {
+        log.push(`${init.method} ${new URL(url).pathname}`);
+        return api.fetch(url, init);
+      },
+      onEnd: () => void log.push("ended"),
+      onSignOut: () => {
+        log.push("on purpose");
+        return onSignOut();
+      },
+    });
+    return { api, vault, session, log };
+  }
+
+  it("is called by Sign out, first: before the session is let go, before the API is asked and whatever the API answers", async () => {
+    for (const answer of [{ status: 200, json: { revoked: true } }, "offline"] as const) {
+      const { session, api, log } = chosen(stored(clock().now()));
+      api.on("DELETE", "/v1/auth/session", answer);
+      const ending = session.signOut();
+      // nothing was waited on before it: a send that ends while the API is asked already finds what was half done gone
+      expect(log).toEqual(["on purpose"]);
+      await ending;
+      expect(log).toEqual(["on purpose", "ended", "DELETE /v1/auth/session"]);
+    }
+  });
+
+  it("is called by Sign out with no session held: the person still chose to leave", async () => {
+    const { session, log } = chosen(null);
+    await session.signOut();
+    expect(log).toEqual(["on purpose", "ended"]);
+  });
+
+  it("is not called when the API ends the session: a refresh refused, or a token refused right after a refresh", async () => {
+    const refused = chosen(stored(clock().now()));
+    refused.api.on("GET", "/v1/schedules", { status: 401, json: {} }).on("POST", "/v1/auth/refresh", { status: 401, json: { error: "session_expired" } });
+    await refused.session.read("/v1/schedules");
+    expect(refused.session.state).toEqual({ kind: "signed_out", ended: "expired" });
+    expect(refused.log).toContain("ended");
+    expect(refused.log).not.toContain("on purpose");
+    const twice = chosen(stored(clock().now()));
+    twice.api.on("GET", "/v1/schedules", { status: 401, json: {} }).on("POST", "/v1/auth/refresh", { status: 200, json: tokens(2) });
+    await twice.session.read("/v1/schedules");
+    expect(twice.log).toContain("ended");
+    expect(twice.log).not.toContain("on purpose");
+  });
+
+  it("is not called when a new sign-in replaces the session held here, by Apple or by an emailed code: the person asked to sign in", async () => {
+    const apple = chosen(stored(clock().now()));
+    apple.api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    await apple.session.load();
+    expect((await apple.session.signIn(IDENTITY, NONCE)).kind).toBe("signed_in");
+    expect(apple.log).toEqual(["ended", "DELETE /v1/auth/session", "POST /v1/auth/exchange"]);
+    const code = chosen(stored(clock().now()));
+    code.api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "email:owner-2") });
+    await code.session.load();
+    expect((await code.session.signInWithCode("owner@example.com", "123456")).kind).toBe("signed_in");
+    expect(code.log).toEqual(["ended", "DELETE /v1/auth/session", "POST /v1/auth/exchange"]);
+  });
+
+  it("is not called when a sign-in ends another API's session left in the keychain", async () => {
+    const { session, api, log } = chosen(stored(clock().now(), { origin: "https://staging.manut.xyz" }));
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } }).on("POST", "/v1/auth/exchange", { status: 200, json: tokens(1) });
+    await session.load();
+    await session.signIn(IDENTITY, NONCE);
+    expect(log).not.toContain("on purpose");
+  });
+
+  it("is called once the API says the account is deleted, and not for any answer that keeps the session", async () => {
+    const done = chosen(stored(clock().now()));
+    done.api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [], left: [] } });
+    expect((await done.session.deleteAccount([])).kind).toBe("deleted");
+    expect(done.log).toEqual(["POST /v1/account/deletion", "on purpose", "ended"]);
+    const kept = chosen(stored(clock().now()));
+    kept.api.on("POST", "/v1/account/deletion", { status: 409, json: { error: "deletion_running" } });
+    expect((await kept.session.deleteAccount([])).kind).toBe("running");
+    expect(kept.log).toEqual(["POST /v1/account/deletion"]);
+  });
+
+  it("never lets a hook that throws stop the sign-out", async () => {
+    const { session, api, vault, log } = chosen(stored(clock().now()), () => {
+      throw new Error("storage");
+    });
+    api.on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+    expect(await session.signOut()).toEqual({ revoked: true });
+    expect(vault.value).toBeNull();
+    expect(log).toEqual(["on purpose", "ended", "DELETE /v1/auth/session"]);
+  });
+});
+
 describe("the shop sessions kept with the sign-in (docs/several-shops.md)", () => {
   /** Plainly fake shop tokens: a real one is `mos1.` or `mhs1.`, the shop in base64url, and 64 hex digits. */
   const OWNER_TOKEN = "mos1.fake-shop-a.not-a-real-secret";
