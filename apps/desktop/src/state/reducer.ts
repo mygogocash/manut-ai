@@ -160,6 +160,8 @@ export type Action =
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
+  /** A deliberate sign-out cleared what was half done (item 377, app/signOutClear.ts). */
+  | { type: "drafts.cleared" }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers; ask_gen?: number }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "peek.loading"; id: string }
@@ -1099,6 +1101,22 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         draft,
       };
       return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+    }
+    case "drafts.cleared": {
+      // A deliberate sign-out (item 377): the messages each chat holds to send after its running answer, and the steers that may not have
+      // reached the bot, are words the person wrote that have not gone. A restart would put them back in the box (`heldDrafts`), and a
+      // sign-in would send the held ones once the chat is read again, so they leave the chat as Delete takes one (`queue.drop`). Words the
+      // app was putting in a box that no box has taken (`ui.draft`) go too. A steer already on its way to the bot cannot be called back: its row goes
+      // like the others (`queue.drop` ends the steering), and a late answer to it puts nothing back (`queue.steered` on a row no longer queued).
+      let changed = false;
+      const chats: AppState["chats"] = {};
+      for (const [k, c] of Object.entries(state.chats)) {
+        const waiting = [...(c.queue ?? []), ...c.items.flatMap((i) => (i.kind === "user" && i.steerUnknown ? [i.id] : []))];
+        chats[k] = waiting.reduce((at, id) => reduceQueue(at, { type: "queue.drop", bot: k, id }), c);
+        if (chats[k] !== c) changed = true;
+      }
+      if (!changed && !state.ui.draft) return state;
+      return { ...state, chats: changed ? chats : state.chats, ui: state.ui.draft ? { ...state.ui, draft: null } : state.ui };
     }
     case "elsewhere":
       return {

@@ -142,6 +142,11 @@ export interface SessionOptions {
    *  sign-in, so what was read with it, the saved read of the shop, is forgotten with it. It runs before anything
    *  waits on the API. A failure in it never stops a sign-out. */
   onEnd?: () => unknown;
+  /** Called when the person ends the session here on purpose: `signOut`, and `deleteAccount` once the API has said the account is gone.
+   *  Never when the API ends the session (`end`), when a new sign-in replaces a session this computer held, or when another origin's
+   *  session is ended: what the person left half done on this computer goes with a sign-out they chose, and a session that only ran out
+   *  keeps it (item 377). It runs first, before `onEnd` and before anything waits. A failure in it never stops a sign-out. */
+  onSignOut?: () => unknown;
 }
 
 const text = (v: unknown, max = 8192): v is string => typeof v === "string" && v.length > 0 && v.length <= max;
@@ -277,6 +282,7 @@ export class ApiSession {
   private readonly now: () => number;
   private readonly newDeviceId: () => string;
   private readonly onEnd: (() => unknown) | undefined;
+  private readonly onSignOut: (() => unknown) | undefined;
   /** The sign-in this computer holds; its shop sessions are kept apart, in `shops`. */
   private record: StoredSession | null = null;
   /** The shop sessions held with the sign-in, by shop id. Only while signed in: a sign-out or an ended sign-in clears it. */
@@ -305,6 +311,7 @@ export class ApiSession {
     this.now = opts.now ?? Date.now;
     this.newDeviceId = opts.deviceId ?? (() => crypto.randomUUID());
     this.onEnd = opts.onEnd;
+    this.onSignOut = opts.onSignOut;
   }
 
   subscribe(fn: (s: SignInState) => void): () => void {
@@ -348,7 +355,8 @@ export class ApiSession {
     if (!token || !raw || token.length > MAX_IDENTITY || raw.length > MAX_NONCE) return this.set({ kind: "signed_out", failure: "invalid_identity" });
     if (code !== undefined && !APPLE_CODE.test(code)) return this.set({ kind: "signed_out", failure: "invalid_identity" });
     this.signingIn = (async () => {
-      if (this.record) await this.signOut();
+      // the session held before ends as a sign-out ends it, but the person asked to sign in, not out: what they half typed stays
+      if (this.record) await this.endHeld();
       else if (this.foreign) await this.endForeign(this.foreign);
       return this.exchange(token, raw, code);
     })().finally(() => {
@@ -386,7 +394,8 @@ export class ApiSession {
     if (this.trying) return this.trying;
     if (this.signingIn) return { kind: "failed", failure: "busy" };
     this.trying = (async () => {
-      if (this.record) await this.signOut();
+      // as for Apple's sign-in: the session held before ends, and what the person half typed stays
+      if (this.record) await this.endHeld();
       else if (this.foreign) await this.endForeign(this.foreign);
       return this.exchangeCode(address, digits);
     })().finally(() => {
@@ -395,10 +404,26 @@ export class ApiSession {
     return this.trying;
   }
 
+  /** The person's own Sign out: what they left half done on this computer goes first (`onSignOut`), before anything waits, and then the
+   *  session ends as `endHeld` ends it. */
+  signOut(): Promise<{ revoked: boolean }> {
+    this.leftOnPurpose();
+    return this.endHeld();
+  }
+
+  /** Tells whoever clears what a person left half done that they ended the session on purpose. */
+  private leftOnPurpose(): void {
+    try {
+      this.onSignOut?.();
+    } catch {
+      // Whatever it could not clear, the session still ends.
+    }
+  }
+
   /** Ends the session on the API, with every shop session held with it, then forgets them all here whatever the API
    *  said. `revoked` is false when the API could not be told of one of them; the tokens are gone from this computer
-   *  either way. */
-  async signOut(): Promise<{ revoked: boolean }> {
+   *  either way. A sign-out runs it, and so does a new sign-in over a session this computer held. */
+  private async endHeld(): Promise<{ revoked: boolean }> {
     await this.load();
     const rec = this.record;
     if (!rec) {
@@ -437,6 +462,8 @@ export class ApiSession {
   async deleteAccount(owned: readonly { shop: string; name: string }[]): Promise<AccountDeletion> {
     const result = readAccountDeletion(await this.write("/v1/account/deletion", { owned: owned.map(({ shop, name }) => ({ shop, name })) }));
     if (result.kind !== "deleted") return result;
+    // The person ended the account on purpose: what they left half done on this computer goes, as with Sign out (item 377).
+    this.leftOnPurpose();
     this.letGo();
     await this.ended();
     try {

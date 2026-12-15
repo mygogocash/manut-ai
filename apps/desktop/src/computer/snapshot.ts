@@ -15,7 +15,7 @@ import { t, type Key } from "../i18n";
 import { inTauri } from "../lib/tauri";
 import { changes } from "../lib/changes";
 import { getDraft, setDraft } from "../app/drafts";
-import { shopOf } from "../app/draftScope";
+import { draftGen, shopOf } from "../app/draftScope";
 import { handLoose, joinDraft, stashDraft } from "../app/stash";
 import { getStore, selectSidebarBots, type Store } from "../state/store";
 import { homeBot } from "../sidebar/menu";
@@ -175,15 +175,16 @@ export interface Opening {
   home(): string | null;
   /** A new, empty chat with `bot`, opened; null when it could not be made. */
   newThread(bot: string): Promise<string | null>;
-  /** Put `text` and `files` in chat `key`'s box as its unsent draft. */
-  draft(key: string, text: string, files: File[]): void;
-  /** Keep `text` in Drafts on Home, and show Home. */
-  keep(text: string): Promise<void>;
+  /** Put `text` and `files` in chat `key`'s box as its unsent draft. False when nothing was put there: a deliberate sign-out since the
+   *  snapshot was taken cleared what was half done, this with it (item 377). */
+  draft(key: string, text: string, files: File[]): boolean;
+  /** Keep `text` in Drafts on Home, and show Home. False, as for `draft`, when nothing was kept. */
+  keep(text: string): Promise<boolean>;
   notice(n: Notice | null): void;
 }
 
-/** Where a snapshot went: a new chat's box, Drafts on Home, or a notice. */
-export type Opened = { to: "chat"; key: string } | { to: "drafts" } | { to: "notice" };
+/** Where a snapshot went: a new chat's box, Drafts on Home, a notice, or nowhere (a deliberate sign-out while the chat was made, item 377). */
+export type Opened = { to: "chat"; key: string } | { to: "drafts" } | { to: "notice" } | { to: "none" };
 
 /** Opens what the shell took: a snapshot goes into a new chat's box as its draft, never sent; anything else is a notice. */
 export async function openSnapshot(taken: Taken, o: Opening): Promise<Opened> {
@@ -198,11 +199,11 @@ export async function openSnapshot(taken: Taken, o: Opening): Promise<Opened> {
   const thread = bot ? await o.newThread(bot) : null;
   if (bot && thread) {
     const key = threadKey(bot, thread);
-    o.draft(key, text, picture ? [picture] : []);
-    return { to: "chat", key };
+    return o.draft(key, text, picture ? [picture] : []) ? { to: "chat", key } : { to: "none" };
   }
-  // no chat could be made (no team yet, the runtime away): what was read is kept, never lost and never sent
-  await o.keep(text);
+  // no chat could be made (no team yet, the runtime away): what was read is kept, never lost and never sent; and the notice says it was kept
+  // only when it was
+  if (!(await o.keep(text))) return { to: "none" };
   o.notice({ kind: "kept" });
   return { to: "drafts" };
 }
@@ -213,6 +214,9 @@ export function appOpening(store: Store = getStore()): Opening {
   // The workspace the snapshot was taken in. The chat is made for it, which takes a request, and the person may switch before it is made:
   // what was read then waits in the box that chat has in its own workspace, not in the shown one's (item 361, app/draftScope.ts).
   const shop = shopOf();
+  // And the session: what was read belongs to the person who pressed the key, and a deliberate sign-out while the chat is made clears what
+  // they left half done (item 377, app/signOutClear.ts). It then goes to no box and no Drafts list, for the next person to find.
+  const gen = draftGen();
   return {
     home() {
       const s = store.getState();
@@ -220,6 +224,7 @@ export function appOpening(store: Store = getStore()): Opening {
     },
     newThread: (bot) => store.actions.newThread(bot),
     draft(key, text, files) {
+      if (draftGen() !== gen) return false;
       // after anything the box already held, as a draft taken from Drafts goes (app/stash.ts `intoChat`)
       const all = joinDraft(getDraft(key, shop), `${text}\n\n`);
       setDraft(key, all, shop);
@@ -227,10 +232,13 @@ export function appOpening(store: Store = getStore()): Opening {
       // The box that takes it is the shown workspace's: after a switch the words wait with their chat, and a box of another workspace that
       // happens to have this key must not take them.
       if (shopOf(shop) === shopOf()) store.dispatch({ type: "ui.draft", bot: key, text: all });
+      return true;
     },
     async keep(text) {
+      if (draftGen() !== gen) return false;
       await stashDraft({ text, from: "home", shop }).catch(() => undefined);
       store.actions.openPage("home");
+      return true;
     },
     notice: showNotice,
   };

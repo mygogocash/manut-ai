@@ -1,6 +1,6 @@
 // Which workspace's words the app shows (item 361, app/draftScope.ts): the store says which one every page shows, a switch is the one thing
 // that makes the boxes read other words, and the first workspace learnt is not a switch but takes what was filed under none.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_SHOP_ID } from "./draftCut";
 import { draftEpoch, draftShop, isCodingKey, isShopId, isUnfiled, onAdopt, onShopMoved, resetDraftShop, restoreDraftShop, setDraftShop, shopOf, slotOf, splitSlot } from "./draftScope";
 
@@ -140,5 +140,67 @@ describe("the restart snapshot's workspace", () => {
     restoreDraftShop("shop-b");
     expect(draftShop()).toBe("shop-a");
     expect(draftEpoch()).toBe(0);
+  });
+});
+
+// Item 377: how many times a deliberate sign-out has cleared what was half done. Everything that writes late compares it with the number it
+// took when it began, and a lane's own window is bound to it (windows/owner.ts), so it must never go back, and main's page loaded again must
+// read the same number, or it would give back a window opened after the sign-out (windows/display.ts `takeUp`).
+describe("the deliberate sign-outs so far", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+  const kept = () => {
+    const values = new Map<string, string>();
+    return { values, getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => void values.set(k, v) };
+  };
+
+  it("only goes up: a switch of workspace and the workspace's reset leave it as it is", async () => {
+    vi.stubGlobal("sessionStorage", kept());
+    vi.resetModules();
+    const m = await import("./draftScope");
+    const start = m.draftGen();
+    m.raiseDraftGen();
+    expect(m.draftGen()).toBe(start + 1);
+    m.setDraftShop("shop-a");
+    m.setDraftShop("shop-b");
+    m.resetDraftShop();
+    expect(m.draftGen()).toBe(start + 1);
+    m.raiseDraftGen();
+    expect(m.draftGen()).toBe(start + 2);
+  });
+
+  it("reads the same number in main's page loaded again", async () => {
+    const storage = kept();
+    vi.stubGlobal("sessionStorage", storage);
+    vi.resetModules();
+    const first = await import("./draftScope");
+    expect(first.draftGen()).toBe(0);
+    first.raiseDraftGen();
+    first.raiseDraftGen();
+    vi.resetModules();
+    const again = await import("./draftScope");
+    expect(again.draftGen()).toBe(2);
+  });
+
+  it("starts from none where there is no session storage, it refuses, or it holds no count, and still goes up", async () => {
+    const refusing = {
+      getItem: () => {
+        throw new Error("denied");
+      },
+      setItem: () => {
+        throw new Error("denied");
+      },
+    };
+    for (const storage of [undefined, refusing, { getItem: () => "-3", setItem: () => {} }, { getItem: () => "1.5", setItem: () => {} }, { getItem: () => "two", setItem: () => {} }]) {
+      if (storage) vi.stubGlobal("sessionStorage", storage);
+      vi.resetModules();
+      const m = await import("./draftScope");
+      expect(m.draftGen()).toBe(0);
+      m.raiseDraftGen();
+      expect(m.draftGen()).toBe(1);
+      vi.unstubAllGlobals();
+    }
   });
 });

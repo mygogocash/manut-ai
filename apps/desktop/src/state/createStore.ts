@@ -16,7 +16,7 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
-import { setDraftShop, shopOf } from "../app/draftScope";
+import { draftGen, setDraftShop, shopOf } from "../app/draftScope";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -616,6 +616,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "error" && a.message) recordError("chat", a.message);
     else if (a.type === "send.failed") recordError("chat", a.error);
     else if (a.type === "chat.failed") recordError("chat", a.message);
+    // A deliberate sign-out: what each held row would send goes with the rows, whether or not any is left (reducer.ts `drafts.cleared`, item 377).
+    // Every reader of `held` goes through a row in the queue or an unknown steer, which that action drops, and ids are never used twice, so
+    // nothing could send these after it. They are let go here so the words and the readers of their files do not stay in memory after it.
+    if (a.type === "drafts.cleared") held.clear();
     const next = reduce(state, a);
     if (next === state) return;
     if (a.type === "shop.switched") navigation.clear();
@@ -2341,6 +2345,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // The workspace the thread is in: a switch while the removal is on its way must not hand what the thread held to another workspace's box
       // (item 361).
       const shop = shopOf();
+      // And the session: a deliberate sign-out while the removal is on its way clears what the thread held, which must not come back after it
+      // (item 377, app/draftScope.ts `draftGen`).
+      const gen = draftGen();
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
       goneThreads.add(key);
@@ -2353,7 +2360,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
         const typed = getDraft(key, shop).trim();
-        if (texts.length) {
+        if (texts.length && draftGen() === gen) {
           const back = [...texts, ...(typed ? [typed] : [])].join("\n");
           // The words are the thread's draft in its own workspace first, whichever is shown. The removal ran in the background, so no box may
           // be open for the thread to take them, and a switch before one opens lets go of what waits for a box (`ui.draft`, reducer.ts
