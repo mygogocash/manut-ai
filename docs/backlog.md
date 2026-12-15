@@ -28,7 +28,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 359b | What 359 left (`docs/decisions/359-team-pages.md`): the connected app's invite field refuses the owner's own address, which needs the API to keep the owner's verified ... | Opus |
 | 360b | What 360 left (`docs/decisions/360-activity-story.md`): the job's stage reads an action whose outcome is not known as failed (`actionStage`), where Activity now says ... | Opus |
-| 361b | What 361 left (`docs/decisions/361-drafts-by-workspace.md`; CodeRabbit's last review of #1096, 15 Dec, whose points the owner chose to plan instead of a third fix round ... | Sonnet |
+| 361b | What 361 left (`docs/decisions/361-drafts-by-workspace.md`): the limits that file lists, what the lead found at the merge gate, and the five minor points of CodeRabbit's ... | Sonnet |
 | 363 | The approval card's honest states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Answer and Ends): Sending… and Still sending after 10 seconds; a ... | Opus |
 | 365 | Routines as `flows/more.md` draws them (`docs/decisions/2026-12-10-redesign-audit.md`): an opened routine's last 10 runs (the API keeps 30); Waiting for you, Paused with ... | Sonnet |
 | 366 | Rename a chat (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`, the chat row): Rename in place and F2 where the menu greys "Not available yet", and a ... | Sonnet |
