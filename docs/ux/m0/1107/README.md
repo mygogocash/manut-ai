@@ -48,7 +48,7 @@ node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out <folder>
 ```
 
 It starts the desktop app's own dev server in Practice mode on `127.0.0.1:5391` (`--port` to change it), runs each path three
-times in a fresh browser context, stops the server, and writes `runs.csv`, `runs.json` and `summary.md` to the folder. It took 33
+times in a fresh browser context, stops the server, and writes `runs.csv`, `runs.json` and `summary.md` to the folder. It took 35
 seconds here. It exits with 0 when every run reached its end, 1 when one did not, and 2 for a usage or setup error. It names the
 checkout it ran in, whether that checkout's app code is the base's (`git diff --quiet 7b3b0ee71 HEAD -- apps packages ...`), and
 whether the app code or the runner's own files have uncommitted changes, so a run at a later revision, or with an edited runner,
@@ -58,8 +58,7 @@ says so. The results in `results/7b3b0ee71/` were made with:
 node docs/ux/m0/1107/baseline/run.mjs --runs 3 --out docs/ux/m0/1107/results/7b3b0ee71
 ```
 
-in the checkout `acd490866`, which holds this runner (`run.mjs`, `paths.mjs` and `lib.mjs`; only the doc check changed after it)
-and these fixtures with no uncommitted change, and whose app code is
+in the checkout `32c3ab544`, which holds this runner and these fixtures with no uncommitted change, and whose app code is
 identical to 7b3b0ee71 (both recorded in `results/7b3b0ee71/runs.json`).
 
 For a facilitator, `--hand` opens one path's starting state in a visible window and measures nothing. It replaces the measuring
@@ -152,24 +151,25 @@ All nine runs, from `results/7b3b0ee71/runs.csv`. Each step of each run, with it
 
 | Run | Result | Steps | Elapsed ms | Context switches | App errors | Requests and sockets off this computer | Unsupported | Not as expected |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| first-reply-auto-1 | PARTIAL | 13 actions, 11 checks | 2516 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| first-reply-auto-2 | PARTIAL | 13 actions, 11 checks | 2498 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| first-reply-auto-3 | PARTIAL | 13 actions, 11 checks | 2526 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
-| owner-engineer-auto-1 | PARTIAL | 16 actions, 9 checks | 1389 | 10 | 0 | 0 | B3 B4 B17 | none |
-| owner-engineer-auto-2 | PARTIAL | 16 actions, 9 checks | 1391 | 10 | 0 | 0 | B3 B4 B17 | none |
-| owner-engineer-auto-3 | PARTIAL | 16 actions, 9 checks | 1384 | 10 | 0 | 0 | B3 B4 B17 | none |
-| parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 203 | 4 | 0 | 0 | none | C2 C5 |
-| parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 200 | 4 | 0 | 0 | none | C2 C5 |
+| first-reply-auto-1 | PARTIAL | 13 actions, 11 checks | 2666 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| first-reply-auto-2 | PARTIAL | 13 actions, 11 checks | 2508 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| first-reply-auto-3 | PARTIAL | 13 actions, 11 checks | 2501 | 5 | 0 | 0 | A1 A11 A15 A16 A19 | A7 A21 |
+| owner-engineer-auto-1 | PARTIAL | 16 actions, 9 checks | 1388 | 10 | 0 | 0 | B3 B4 B17 | none |
+| owner-engineer-auto-2 | PARTIAL | 16 actions, 9 checks | 1368 | 10 | 0 | 0 | B3 B4 B17 | none |
+| owner-engineer-auto-3 | PARTIAL | 16 actions, 9 checks | 1383 | 10 | 0 | 0 | B3 B4 B17 | none |
+| parallel-auto-1 | PARTIAL | 6 actions, 7 checks | 208 | 4 | 0 | 0 | none | C2 C5 |
+| parallel-auto-2 | PARTIAL | 6 actions, 7 checks | 194 | 4 | 0 | 0 | none | C2 C5 |
 | parallel-auto-3 | PARTIAL | 6 actions, 7 checks | 209 | 4 | 0 | 0 | none | C2 C5 |
 
 B17 is read from source in every run: the runner runs nothing in the browser for it, so its `UNSUPPORTED` is what the code at
 the base says, not what a run saw, and `results/7b3b0ee71/summary.md` marks its row "read from source" and gives it no time.
 
 Elapsed is the sum of the actions' times, each from the runner's input to the app's answer. Most of it is the stand-in hosts'
-scripted delays: 0.67 to 0.81 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
-600 ms start, which the runner sets as the repository's design-mode helper does, in owner-engineer (B10, 0.84 to 0.85 seconds). It is a
-machine's time, not a person's, and is never compared with one. The load average was 1.89 at the start and 3.62 at the end, so the
-times are an upper bound for this machine (`docs/perf-baseline.md`).
+scripted delays: 0.66 to 0.82 seconds for each of Practice's three answers in first-reply (A10, A13, A20), and the preview's
+600 ms start, which the runner sets as the repository's design-mode helper does, in owner-engineer (B10, 0.82 seconds). It is a
+machine's time, not a person's, and is never compared with one. The load average was 95.64 at the start and 80.31 at the end, from other sessions on
+the same machine, so the times are an upper bound for this machine (`docs/perf-baseline.md`). Each run's elapsed time is within 0.15
+seconds of the same run's in the results committed at f83d2a315, made at a load of 1.89 to 3.62.
 
 ## Method
 
@@ -200,8 +200,8 @@ times are an upper bound for this machine (`docs/perf-baseline.md`).
 - **Revision.** The runner records the checkout, whether its app code (`apps`, `packages`, the lockfile and the workspace files)
   is identical to 7b3b0ee71, whether that app code has uncommitted changes, and whether its own scripts and fixtures do. The
   checkout names the runner that made a result only when they do not.
-- **Machine.** darwin 27.2.0 arm64, 18 logical cores, 64 GiB of memory; Node v26.14.0, Playwright 1.65.1, Chromium 159.0.8154.6,
-  Vite 8.4.1; 14 December 2026, 21:34:35 to 21:35:08 UTC. Other helpers' sessions ran on the same machine.
+- **Machine.** darwin 27.3.0 arm64, 18 logical cores, 64 GiB of memory; Node v26.14.0, Playwright 1.65.1, Chromium 159.0.8154.6,
+  Vite 8.4.1; 15 December 2026, 02:38:16 to 02:38:51 UTC. Other helpers' sessions ran on the same machine.
 
 ## What stays unmeasured
 
