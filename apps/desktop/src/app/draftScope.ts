@@ -66,7 +66,8 @@ export function onAdopt(fn: (shop: string) => void): () => void {
 
 /** The store says which workspace every page shows (`shops.current`). Nothing says none: a runtime that lists none, a list not read or
  *  that failed, and a sign-out all tell null, and the box on screen keeps showing the words it holds, which are saved under the workspace
- *  it was opened in (flows/account.md "Signed out while away": "Your draft is saved"). */
+ *  it was opened in (flows/account.md "Signed out while away": "Your draft is saved"). A sign-out the person chose has cleared them before
+ *  that (item 377, `raiseDraftGen` below), so its box shows nothing. */
 export function setDraftShop(next: string | null): void {
   const id = next ?? "";
   if (!isShopId(id) || id === open) return;
@@ -96,6 +97,53 @@ export const draftEpoch = (): number => epoch;
 /** A number that changes when a workspace is shown in place of another: a box that holds one workspace's words is made again with it. */
 export function useDraftEpoch(): number {
   return useSyncExternalStore(moved.subscribe, draftEpoch, () => 0);
+}
+
+// A deliberate sign-out clears what was half done on this computer (item 377, app/signOutClear.ts). Something that began before it and
+// ends after it (a send, a Set aside, a read of a draft's files, a thread's removal that failed) would otherwise put its words or files
+// back once the cleanup has run. Each such writer takes this number when it begins and writes nothing when it has moved since.
+
+/** Where the number is kept for a reload of the page: the page's session storage, which lasts as long as the window and no longer. A lane's
+ *  own window is bound to the number it was opened under (windows/owner.ts, its scope), and main's page loaded again must read the same
+ *  number to take that window back (windows/display.ts `takeUp`), or it would give back a window opened after the sign-out. */
+const CLEARED_KEY = "manut.signOutClears";
+
+function readCleared(): number {
+  try {
+    const n = Number(sessionStorage.getItem(CLEARED_KEY));
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  } catch {
+    // no session storage here (a test without a page, or storage refused): the count starts with this page
+    return 0;
+  }
+}
+
+/** How many times a deliberate sign-out has cleared what was half done. Never goes back, so a number taken before one never matches after. */
+let cleared = readCleared();
+const clears = changes();
+
+/** How many times a deliberate sign-out has cleared what was half done: a write that took another number when it began is the ended session's. */
+export const draftGen = (): number => cleared;
+
+/** The cleanup's first step: what is under way writes nothing from here on. The pages are told only by `announceDraftGen`, once the
+ *  stores are empty, so a box that is made again reads none of what is being cleared. */
+export function raiseDraftGen(): void {
+  cleared += 1;
+  try {
+    sessionStorage.setItem(CLEARED_KEY, String(cleared));
+  } catch {
+    // Kept for this page only: everything it guards here still holds, and a reload of the page gives back a lane window opened since.
+  }
+}
+
+/** The cleanup's last step: every page that holds words from before it is told (a box is made again, empty, `useDraftGen`). */
+export function announceDraftGen(): void {
+  clears.emitSnapshot();
+}
+
+/** A number that changes when a deliberate sign-out has cleared what was half done: every box is made again with it. */
+export function useDraftGen(): number {
+  return useSyncExternalStore(clears.subscribe, draftGen, () => 0);
 }
 
 /** Tests only: no workspace known, and nothing adopted. */

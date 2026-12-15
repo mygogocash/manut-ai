@@ -318,6 +318,19 @@ export function setCarryStorage(s: CarryStorage | null): void {
 
 export const getCarried = (key: string): readonly Carried[] => ownOf(byChat, key) ?? EMPTY;
 
+/** A deliberate sign-out (item 377, app/signOutClear.ts): the chips every chat's box carries go, in storage too, as they are part of the
+ *  next message (a note holds the person's own words). What the chats took in (`through`) stays: it says which shops a chat's sent
+ *  context passed through, which is what refuses a chip in another shop (item 121), and holds no words. */
+export function forgetCarried(): void {
+  byChat = {};
+  try {
+    storage()?.setItem(CARRY_KEY, JSON.stringify(byChat));
+  } catch {
+    /* no storage, or full: the chips are gone from this run, and a stored copy that could not be written over is read at the next start */
+  }
+  listeners.emitSnapshot();
+}
+
 export function setCarried(key: string, list: readonly Carried[]): void {
   if (!isSafeKey(key)) return;
   const next = { ...byChat };

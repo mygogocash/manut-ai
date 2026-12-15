@@ -18,7 +18,7 @@ import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
 import { cutDraft } from "./draftCut";
-import { isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "./draftScope";
+import { draftGen, isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "./draftScope";
 import { getDraft, setDraft } from "./drafts";
 import { changes } from "../lib/changes";
 
@@ -240,6 +240,8 @@ export function undoLetGo(): void {
 export async function stashDraft(d: { text: string; files?: readonly OutFile[]; from: string; shop?: string }, now = Date.now()): Promise<Stashed | null> {
   // before the first await: a draft is kept for the workspace it was set aside in, even when another is shown by the time its files are saved
   const shop = shopOf(d.shop);
+  // and for the session it was set aside in: one that a deliberate sign-out ended while the files were saved keeps nothing (item 377)
+  const gen = draftGen();
   const text = cutDraft(d.text);
   const outs = d.files ?? [];
   if (!text.trim() && !outs.length) return null;
@@ -247,12 +249,18 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
   const kept: DraftFile[] = [];
   try {
     for (const f of outs) {
+      if (draftGen() !== gen) break;
       const path = await files().saveFile(folder!, f.name, bytesOf(await (f.readOriginal ?? f.read)()));
       kept.push({ name: f.name, size: f.size, kind: f.kind, path, ...(typeof f.modified === "number" ? { modified: f.modified } : {}) });
     }
   } catch (e) {
     removeFolder(folder);
     throw e;
+  }
+  // The sign-out's cleanup ran while the files were saved: their copies go, after the last save has ended, and nothing joins the list.
+  if (draftGen() !== gen) {
+    removeFolder(folder);
+    return null;
   }
   // None known when it began means the workspace that has taken what was filed under none since, if one has: that happens once, so an entry
   // filed under none now would be listed by no workspace (draftScope.ts `shopOf`).
@@ -458,6 +466,23 @@ export function intoChat(store: { dispatch(a: { type: "ui.draft"; bot: string; t
   setDraft(key, text);
   handFiles(key, e);
   store.dispatch({ type: "ui.draft", bot: key, text });
+}
+
+/** A deliberate sign-out (item 377, app/signOutClear.ts): every workspace's Drafts list, the draft each let go and its Undo, the drafts handed
+ *  to a chat and not taken yet, the ones a box took and has not let go of, and the files that wait in memory for a box all go, and the
+ *  saved copies of every one of them are removed. The list is written empty at once, so a restart lists none. A removal the host refuses
+ *  leaves a folder on disk until the startup sweep (sessions.ts `pruneFiles`), which keeps only the folders `draftFolders` names: none now. */
+export function forgetStash(): void {
+  for (const timer of dropTimers.values()) clearTimeout(timer);
+  dropTimers.clear();
+  const gone = [...list, ...dropped.values(), ...handed.values(), ...inBoxes];
+  dropped.clear();
+  handed.clear();
+  inBoxes.clear();
+  newest.clear();
+  loose.clear();
+  set([]);
+  for (const folder of new Set(gone.flatMap((e) => (e.folder ? [e.folder] : [])))) removeFolder(folder);
 }
 
 /** Tests: start again from what storage holds, with nothing handed and nothing let go. */

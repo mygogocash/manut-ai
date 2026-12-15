@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { clearDrafts, draftLeftOut, getDraft, setDraft } from "../app/drafts";
 import { DRAFT_CAP } from "../app/draftCut";
 import { draftShop } from "../app/draftScope";
+import { clearHalfDone } from "../app/signOutClear";
 import { threadKey } from "../threads/types";
 import { createStore, type BridgeLike } from "./store";
 
@@ -109,6 +110,18 @@ describe("a thread that is not removed", () => {
     // back in the workspace the thread is in, its box opens with them
     inShop(store, "shop-a");
     expect(getDraft(key)).toBe("held words\ntyped since");
+  });
+
+  // Item 377: a sign-out the person chose clears what was half done, and a removal that fails after it puts nothing back.
+  it("puts nothing back when a deliberate sign-out came while the removal was asked: not in the draft, and not in a box", async () => {
+    const { store, refuse } = await busyThread();
+    const removal = store.actions.removeThread("kami", "t1");
+    clearHalfDone(store);
+    refuse(new Error("not removed"));
+    await expect(removal).rejects.toThrow("not removed");
+    expect(store.getState().ui.draft).toBeNull();
+    expect(getDraft(key, "shop-a")).toBe("");
+    expect(draftLeftOut(key, "shop-a")).toBe(false);
   });
 
   it("keeps them in the draft of its own workspace when another is shown by the time the removal fails, and hands the box shown nothing", async () => {
