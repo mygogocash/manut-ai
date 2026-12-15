@@ -98,17 +98,26 @@ const TAX_BEFORE = wordsIn(String.raw`(?:${[
 /** The words in the scripts that write without spaces between words, read as runs: Thai, Chinese, Japanese and Korean. */
 const RUN_CHARS = String.raw`\p{Script=Thai}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\p{Script=Hangul}`;
 const RUN = new RegExp(`^[${RUN_CHARS}]+$`, "u");
-/** The quotes that only close. */
+/** The quotes that close in English, French, Chinese and Japanese. */
 const CLOSE_QUOTES = "”’»」』";
-/** What `OPENS` and `CLOSES` take off a value, but for the quotes that only close: quotes holding only these hold nothing. */
+/** The three of them that Swedish and Finnish open a quote with as well ('Lösenord: ”sol”', '’sol’', '»sol»'). */
+const OPEN_TOO = "”’»";
+/** What `OPENS` and `CLOSES` take off a value, but for the quotes that close: quotes holding only these hold nothing. */
 const BARE = String.raw`"'“‘„«「『([)\].,!?`;
+/** Each opening quote with its own closing quote, holding nothing but `BARE` ('「」', '“”', and Swedish '’’', which closes
+ *  with the quote it opens with). */
+const EMPTY_PAIR = ["“”", "‘’", "„”", "«»", "「」", "『』", "””", "’’", "»»"]
+  .map((pair) => `${pair[0]}[${BARE}]*${pair[1]}`)
+  .join("|");
 /** A value in quotes, read whole although it holds spaces, a colon or Thai, Chinese, Japanese or Korean ('Password:
- *  "ab:cd"', '密码："阳光灿烂"'). It opens at a quote that starts a piece and closes at the first quote not followed by
- *  a Latin letter or a digit, so an apostrophe inside a word ("the router's shelf") closes nothing. A straight quote, which
- *  opens too, closes it only once it holds something besides `BARE`, so one straight after the opening quote, or after a
- *  mark, is in the value ('Password: "". Day 2026"'); a quote that only closes closes it at once ('「」'). Lookahead only:
- *  macOS 11's WebKit cannot parse a lookbehind (`latin`). */
-const QUOTED_PIECE = String.raw`["'“‘„«「『][${BARE}]*(?:[${CLOSE_QUOTES}]|[^\n${BARE}${CLOSE_QUOTES}][^\n]*?["'${CLOSE_QUOTES}])(?![\p{Script=Latin}\p{N}])`;
+ *  "ab:cd"', '密码："阳光灿烂"'). It opens at a quote that starts a piece, one of `OPEN_TOO` only with no space straight
+ *  after it, so a path written "Account » Password » Reset » Confirm" opens nothing, and it closes at the first quote not
+ *  followed by a Latin letter or a digit, so an apostrophe inside a word ("the router's shelf") closes nothing. An opening
+ *  quote with its own closing quote straight after holds nothing (`EMPTY_PAIR`). Any other quote or mark straight after
+ *  the opening quote is in the value: a straight quote opens too ('Password: "". Day 2026"'), and a closing quote of
+ *  another pair closes nothing there ('Password: "’Tis the season"', CodeRabbit on #1168). Lookahead only: macOS 11's
+ *  WebKit cannot parse a lookbehind (`latin`). */
+const QUOTED_PIECE = String.raw`(?:${EMPTY_PAIR}|(?:["'“‘„«「『]|[${OPEN_TOO}](?=\S))[${BARE}]*[^\n${BARE}][^\n]*?["'${CLOSE_QUOTES}])(?![\p{Script=Latin}\p{N}])`;
 /** One piece of a sentence: a value in quotes (the one group), a colon or an equals sign, a run of Thai, Chinese, Japanese
  *  or Korean, or anything else up to a space. */
 const TOKEN = new RegExp(`(${QUOTED_PIECE})|[:=]|[${RUN_CHARS}]+|[^\\s:=${RUN_CHARS}]+`, "gu");
@@ -127,8 +136,9 @@ const LATIN_LINKS: ReadonlySet<string> = new Set(["is", "was", "be", "'s", "’s
 /** A possessive straight after a password word ("The PIN's "4821""): a link, read before anything could take its
  *  apostrophe for a quote that opens a value. */
 const POSSESSIVE = /^['’]s(?![\p{Script=Latin}\p{N}])/u;
-/** The quotes that only ever close: straight after a password word, one closes the label the word stands in. */
-const CLOSE_ONLY = /^[”’»」』]/u;
+/** The quotes that only close straight after a password word: there each closes the label the word stands in ('“PIN” is
+ *  "4821"', "「PIN」は"), the three that open a value in Swedish and Finnish too (`OPEN_TOO`). */
+const CLOSE_ONLY = new RegExp(`^[${CLOSE_QUOTES}]`, "u");
 /** What stands on either side of an apostrophe inside a word ("shop's"), which opens and closes nothing. */
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const RUN_LINK = /(?:คือ|เป็น|は|が|是|为|為|는|은|가)$/u;
@@ -170,8 +180,13 @@ const PASSWORD_WORDS: readonly { words: RegExp; value: "any" | "digits" }[] = [
 /** Quotes and brackets that open a value, and those that close it with the marks that end a sentence or a phrase. */
 const OPENS = /^["'“‘„«「『([]+/u;
 const CLOSES = /["'”’»」』)\].,!?]+$/u;
-/** A value in quotes, opened and closed ("'s" opens nothing). */
-const QUOTED = /^["'“‘„«「『].*["'”’»」』][.,!?)\]]*$/u;
+/** A value in quotes, opened and closed ("'s" opens nothing), by a Swedish or a Finnish quote too ('’sol’'). */
+const QUOTED = new RegExp(`^["'“‘„«「『${OPEN_TOO}].*["'${CLOSE_QUOTES}][.,!?)\\]]*$`, "u");
+/** Every quote and bracket a PIN's or a code's digits may stand in, whichever way a language turns them ('PIN: ’4821’',
+ *  '„4821“', '»4821«'), the spaces inside them ('PIN : « 4821 »'), and the marks that end a sentence or a phrase after
+ *  them. Only a value in quotes holds a space (`QUOTED_PIECE`): read whole, one holding other words as well is no code,
+ *  and after a colon its words are read one by one (`givesPassword`). */
+const AROUND_DIGITS = /^[\s"'“‘„‚«‹「『”’»›」』([]+|[\s"'“‘„‚«‹「『”’»›」』)\].,!?]+$/gu;
 /** A value that ends its phrase though more follows: "coffeelover, ask the staff for a new one". */
 const ENDS_PHRASE = /[,)\]]["'”’»」』]*$/u;
 /** A character of a password that a word does not have: anything but a letter, a hyphen or an apostrophe. */
@@ -181,6 +196,8 @@ const NOT_WORDLIKE = /[^\p{L}\-'’]/u;
 const ADDRESS = /^(?:\/\/|www\.)|^(?:[\p{L}\d-]+\.)+\p{L}{2,}\/|^[^@\s]+@[^@\s]+\.\p{L}{2,}$/iu;
 const LETTERS = /^\p{L}+$/u;
 const DIGITS = /^\d+$/;
+/** The spaces between the words of a value in quotes, the one token that holds any. */
+const SPACES = /\s+/u;
 
 /** The words as this file reads them: NFKC, so full-width letters, digits, colons and equals signs are their plain forms,
  *  and Thai digits as 0 to 9. */
@@ -251,17 +268,20 @@ function numberKind(text: string): "card_number" | "id_number" | null {
   return null;
 }
 
-/** Whether `token` is the password a password word gave: for a PIN or a code, 4 to 12 digits; for a password, anything
- *  in quotes, or four characters or more with a digit or a symbol in them, except a web or an email address ("password
- *  reset: shop.com/reset" says where to go). `plainWord`: a plain word counts as well, since
- *  it alone follows "is" or a colon and ends its phrase ("the wifi password is coffeelover"); with more after it, it is a
- *  sentence about a password ("the password is on the router"), and straight after the word, a kind of one ("password
- *  reset"). */
+/** Whether `token` is the password a password word gave: for a PIN or a code, 4 to 12 digits in any quotes or brackets
+ *  (`AROUND_DIGITS`); for a password, anything in quotes, or four characters or more with a digit or a symbol in them,
+ *  except a web or an email address ("password reset: shop.com/reset" says where to go). `plainWord`: a plain word counts
+ *  as well, since it alone follows "is" or a colon and ends its phrase ("the wifi password is coffeelover"); with more
+ *  after it, it is a sentence about a password ("the password is on the router"), and straight after the word, a kind of
+ *  one ("password reset"). */
 function isValue(token: string, value: "any" | "digits", plainWord: boolean): boolean {
   if (RUN.test(token)) return false;
+  if (value === "digits") {
+    const digits = token.replace(AROUND_DIGITS, "");
+    return DIGITS.test(digits) && digits.length >= MIN_CODE && digits.length <= MAX_CODE;
+  }
   const core = token.replace(OPENS, "").replace(CLOSES, "");
   if (!core) return false;
-  if (value === "digits") return DIGITS.test(core) && core.length >= MIN_CODE && core.length <= MAX_CODE;
   if (ADDRESS.test(core)) return false;
   if (QUOTED.test(token)) return true;
   if (core.length >= MIN_PASSWORD && NOT_WORDLIKE.test(core)) return true;
@@ -337,6 +357,12 @@ function givesPassword(upToWord: string, tail: string, value: "any" | "digits"):
     const token = tokens[i] ?? "";
     const alone = i === tokens.length - 1 || ENDS_PHRASE.test(token);
     if (after !== null && isValue(token, value, joined && alone)) return true;
+    // After a mark every word is looked at, so those in quotes are too: a code among other words in quotes is still one
+    // ('PIN: "4821 for the door"'), as it is without them. Straight after the word or a link, a value in quotes is read
+    // whole, so 'Pin "Christmas 2026 sale" to the top' gives none.
+    if (after === "mark" && value === "digits" && SPACES.test(token) && token.split(SPACES).some((word) => isValue(word, value, false))) {
+      return true;
+    }
     if (token === ":" || token === "=") {
       after = "mark";
       joined = true;

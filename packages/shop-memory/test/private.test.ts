@@ -109,6 +109,25 @@ const passwords: Case[] = [
   { name: "a quote before a space, then a full stop, inside the quotes", text: 'Password: "Sun" Day. 2026"', kind: "password" },
   { name: "a quote straight after the opening one, then a full stop", text: 'Password: "". Day 2026"', kind: "password" },
   { name: "a mark straight after the opening quote, then a quote and a full stop", text: 'Password: "!". Day 2026"', kind: "password" },
+  // A quote that closes, straight after the opening quote, is the value's first mark unless it closes that quote's own pair
+  // (CodeRabbit on #1168), and Swedish and Finnish open a quote with the mark that closes it.
+  { name: "a curly apostrophe straight after the opening quote", text: 'Password: "’Tis the season"', kind: "password" },
+  { name: "a curly apostrophe straight after the opening quote, then a new sentence", text: 'Password: "’Tis the season". Day 2026', kind: "password" },
+  { name: "Thai: a curly apostrophe straight after the opening quote", text: 'รหัสผ่าน: "’Tis the season"', kind: "password" },
+  { name: "a curly apostrophe and a space straight after the opening quote", text: 'Password: "’ sunny day"', kind: "password" },
+  { name: "in curly apostrophes on both sides", text: "Password: ’sunny day’", kind: "password" },
+  { name: "a PIN in curly apostrophes on both sides", text: "PIN: ’4821’", kind: "password" },
+  { name: "a PIN in closing double quotes on both sides", text: "PIN: ”4821”", kind: "password" },
+  { name: "a PIN after a curly apostrophe inside the quotes", text: 'PIN: "’4821"', kind: "password" },
+  { name: "a PIN in curly apostrophes after a possessive", text: "The PIN’s ’4821’", kind: "password" },
+  { name: "a word in curly apostrophes after a colon, as one in straight quotes is", text: "Password: rock ’n’ roll", kind: "password" },
+  // A PIN's digits are read inside any quotes, and after a colon among other words in quotes too.
+  { name: "a PIN in German quotes", text: "PIN: „4821“", kind: "password" },
+  { name: "a PIN in Danish quotes", text: "PIN: »4821«", kind: "password" },
+  { name: "a PIN in guillemets with spaces inside, as French writes them", text: "PIN : « 4821 »", kind: "password" },
+  { name: "a PIN in guillemets with spaces inside, after 'is'", text: "The PIN is « 4821 »", kind: "password" },
+  { name: "a PIN among other words in quotes after a colon", text: 'PIN: "4821 for the door"', kind: "password" },
+  { name: "a PIN after a curly apostrophe and a space inside the quotes, with more words", text: 'PIN: "’ 4821 and more"', kind: "password" },
 ];
 
 const kept: Case[] = [
@@ -170,6 +189,7 @@ const kept: Case[] = [
   { name: "Korean: do not ask customers for passwords", text: "비밀번호를 고객에게 묻지 마세요", kind: null },
   { name: "Chinese: do not ask customers for passwords", text: "不要向客户索要密码", kind: null },
   { name: "an apostrophe after the word, and another later", text: "The password's on the router's shelf", kind: null },
+  { name: "a curly apostrophe after the word, and another later", text: "The password’s on the router’s shelf", kind: null },
   { name: "the word in quotes, naming a field", text: 'The "password" field must not be empty', kind: null },
   { name: "where to type it, in quotes", text: 'Type your password in "Settings"', kind: null },
   { name: "Thai: the word in quotes", text: 'อย่าบอก "รหัสผ่าน" กับใคร', kind: null },
@@ -181,9 +201,14 @@ const kept: Case[] = [
   { name: "a sign-in pair with no word naming a password", text: "login admin / Shop2026", kind: null },
   { name: "the word in quotes, then words in quotes later", text: 'The "password" field shows "Forgot it?"', kind: null },
   { name: "an apostrophe in a word, then a new sentence with words in quotes", text: "Password: ask Mali's team. 'Shop2026' is the cat's name.", kind: null },
+  { name: "a curly apostrophe in a word, then a new sentence with words in curly apostrophes", text: "Password: ask Mali’s team. ’Shop2026’ is the cat’s name.", kind: null },
+  { name: "a path with guillemets between its steps", text: "Account » Password » Reset » Confirm", kind: null },
+  { name: "pinning a post whose name in quotes holds a year", text: 'Pin "Christmas 2026 sale" to the top of the page', kind: null },
   { name: "quotes with nothing in them", text: 'Password: ""', kind: null },
   { name: "Japanese: corner brackets with nothing in them, then words in brackets", text: "「パスワード」は「」です。「設定」で変えます", kind: null },
   { name: "Chinese: quotes with nothing in them, then words in quotes", text: "密码是“”。请在“设置”里改", kind: null },
+  { name: "Swedish: curly apostrophes with nothing in them", text: "Password: ’’", kind: null },
+  { name: "curly quotes with nothing in them, then words", text: "Password: “” (none set yet)", kind: null },
 ];
 
 describe("privateKind", () => {
@@ -191,6 +216,46 @@ describe("privateKind", () => {
   it.each(ids)("finds an ID number: $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
   it.each(passwords)("finds a password: $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
   it.each(kept)("keeps $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
+});
+
+// Each opening quote with its own closing one, and each quote that closes straight after it, after the words for a password
+// and for a PIN in English, Thai, Japanese, Chinese and Korean (CodeRabbit on #1168). A failure names the language and the
+// shape, never the words.
+const PAIRS = [['"', '"'], ["'", "'"], ["“", "”"], ["‘", "’"], ["„", "”"], ["«", "»"], ["「", "」"], ["『", "』"]] as const;
+const CLOSING = ["”", "’", "»", "」", "』"] as const;
+const SAY_PASSWORD = { English: "Password: ", Thai: "รหัสผ่าน: ", Japanese: "パスワード：", Chinese: "密码：", Korean: "비밀번호: " };
+const SAY_PIN = { English: "PIN: ", Thai: "รหัส PIN: ", Japanese: "暗証番号：", Chinese: "验证码：", Korean: "인증번호: " };
+
+describe("a quote that closes, where a value starts", () => {
+  // Straight after the opening quote, a quote that closes is the value's first mark, with a letter, a digit or a mark after
+  // it, unless it closes its own pair (“”) and a mark follows: the pair then holds nothing, and the words after it are read
+  // as words, "!Tis" refused for its mark. A PIN is found after it whatever follows, a space too.
+  const rests = { "a letter": "Tis the season", "a digit": "2026 winter", "a mark": "!Tis the season" };
+  const codes = { digits: "4821", "a space and digits": " 4821" };
+  it.each(PAIRS.flatMap(([open, end]) => CLOSING.map((close) => [open, close, end] as const)))("%s then %s", (open, close, end) => {
+    for (const [language, word] of Object.entries(SAY_PASSWORD)) {
+      for (const [shape, rest] of Object.entries(rests)) {
+        expect(privateKind(`${word}${open}${close}${rest}${end}`), `${language} password word, then ${shape}`).toBe("password");
+      }
+    }
+    for (const [language, word] of Object.entries(SAY_PIN)) {
+      for (const [shape, code] of Object.entries(codes)) {
+        expect(privateKind(`${word}${open}${close}${code}${end}`), `${language} PIN word, then ${shape}`).toBe("password");
+      }
+    }
+  });
+  // Swedish and Finnish write the quote that closes on both sides, and a PIN's digits are read inside any quotes.
+  const values = { "two words": "sunny day", "three words": "Tis the season" };
+  it.each(CLOSING)("%s on both sides", (close) => {
+    for (const [language, word] of Object.entries(SAY_PASSWORD)) {
+      for (const [shape, value] of Object.entries(values)) {
+        expect(privateKind(`${word}${close}${value}${close}`), `${language} password word, ${shape}`).toBe("password");
+      }
+    }
+    for (const [language, word] of Object.entries(SAY_PIN)) {
+      expect(privateKind(`${word}${close}4821${close}`), `${language} PIN word`).toBe("password");
+    }
+  });
 });
 
 describe("privateKind's limits", () => {
