@@ -1,6 +1,10 @@
 // What Buddy's team knows about one shop. Pure functions over a plain state object; storing it is not this
 // package's job. No operation throws: a refusal is a result value.
 
+import { privateKind, type PrivateKind } from "./private";
+
+export type { PrivateKind } from "./private";
+
 export const MAX_FACTS = 200;
 export const MAX_TEXT = 280;
 
@@ -45,9 +49,25 @@ export interface MemoryState {
   nextId: number;
 }
 
-/** `wrong_state`: the fact is not in a state this change applies to (a pick of a fact that is not disputed, "It's true"
+/** Every reason a change is refused, a closed set, so a caller that passes refusals on can name them all.
+ *  `looks_like_password`, `looks_like_card_number`, `looks_like_id_number`: the words look like they hold a password (a PIN
+ *  and a one-time code included), a card number or a full ID number, which memory never keeps (item 364, src/private.ts).
+ *  `wrong_state`: the fact is not in a state this change applies to (a pick of a fact that is not disputed, "It's true"
  *  on one side of a disagreement, a correction of one side instead of a pick). */
-export type Refusal = "invalid_text" | "invalid_source" | "already_known" | "forgotten" | "not_found" | "full" | "wrong_state";
+export const REFUSALS = [
+  "invalid_text", "looks_like_password", "looks_like_card_number", "looks_like_id_number", "invalid_source", "already_known",
+  "forgotten", "not_found", "full", "wrong_state",
+] as const;
+export type Refusal = (typeof REFUSALS)[number];
+
+/** Why some words cannot be a fact's: not text, blank or too long, or holding something memory never keeps. */
+export type TextRefusal = "invalid_text" | "looks_like_password" | "looks_like_card_number" | "looks_like_id_number";
+
+const PRIVATE_REFUSAL: Readonly<Record<PrivateKind, TextRefusal>> = {
+  password: "looks_like_password",
+  card_number: "looks_like_card_number",
+  id_number: "looks_like_id_number",
+};
 
 export type Result =
   | { ok: true; state: MemoryState; fact: Fact }
@@ -127,11 +147,37 @@ export function fingerprint(text: string): string {
 
 const OWNER: FactSource = { kind: "owner" };
 
-function cleanText(text: unknown): string | null {
-  if (typeof text !== "string") return null;
+/** A fact's words as they are kept (trimmed), or why they cannot be. The length is checked first, so the scan for
+ *  something private reads at most `MAX_TEXT` characters; words too long are refused for their length, and scanned once
+ *  they are short enough to keep. */
+function cleanText(text: unknown): { text: string } | { reason: TextRefusal } {
+  if (typeof text !== "string") return { reason: "invalid_text" };
   const t = text.trim();
   const n = [...t].length;
-  return n >= 1 && n <= MAX_TEXT ? t : null;
+  if (n < 1 || n > MAX_TEXT) return { reason: "invalid_text" };
+  const kind = privateKind(t);
+  return kind ? { reason: PRIVATE_REFUSAL[kind] } : { text: t };
+}
+
+/** Why `text` cannot be a fact's words, or null when it can: `invalid_text` for what is not text, is blank or is over
+ *  `MAX_TEXT` characters, and a `looks_like_*` refusal for words that look like they hold a password, a card number or a
+ *  full ID number. `remember`, `propose` and `correct` apply it. The desktop's runtime and Practice ask it before sending
+ *  or keeping anything, so there refused words never leave the device; the phone and the operator's console send them,
+ *  and the API refuses them by this same rule, keeping and logging none of them. The answer names only the kind of thing,
+ *  never the words. */
+export function textRefusal(text: unknown): TextRefusal | null {
+  const clean = cleanText(text);
+  return "reason" in clean ? clean.reason : null;
+}
+
+/** The refusal for a kept fact's words that look private, or null. Words kept before memory refused them (item 364) stay
+ *  as they are, since removing what was kept is the owner's call, but none of them is newly made one the team uses: "It's
+ *  true", Still true, a pick, and the same words said again in `remember` or seen again in `propose` refuse it, and Correct
+ *  or Forget is the way on. A kept text over the length limit is not
+ *  scanned (`textRefusal` refuses it for its length first), as it never was. */
+function keptPrivate(text: string): TextRefusal | null {
+  const refusal = textRefusal(text);
+  return refusal === "invalid_text" ? null : refusal;
 }
 
 function isCount(n: unknown): n is number {
@@ -191,13 +237,20 @@ function confirmFact(state: MemoryState, fact: Fact, now: number, forgotten = st
  *  disagreement, or of the side the owner overruled, are refused (`wrong_state`), since only a pick settles which is right. */
 export function remember(given: MemoryState, text: string, now: number): Result {
   const state = normalise(given);
-  const t = cleanText(text);
-  if (t === null) return refuse(given, "invalid_text");
+  const clean = cleanText(text);
+  if ("reason" in clean) return refuse(given, clean.reason);
+  const t = clean.text;
   const fp = fingerprint(t);
   const forgotten = state.forgotten.filter((x) => x !== fp);
   const existing = findByText(state, compareForm(t));
   if (existing) {
-    if (existing.status === "waiting" || existing.status === "stale") return confirmFact(state, existing, now, forgotten);
+    if (existing.status === "waiting" || existing.status === "stale") {
+      // What this confirms is the kept fact's words, not the ones given, and the two compare equal across case and runs of
+      // spaces, which can part a card number's groups too far to be read as one: so the kept words are checked, as
+      // `confirm` checks them.
+      const kept = keptPrivate(existing.text);
+      return kept ? refuse(given, kept) : confirmFact(state, existing, now, forgotten);
+    }
     return refuse(given, existing.status === "confirmed" ? "already_known" : "wrong_state");
   }
   return add(state, t, "confirmed", OWNER, now, forgotten);
@@ -212,15 +265,20 @@ export function remember(given: MemoryState, text: string, now: number): Result 
  *  or overruled (`not_found`, `wrong_state`). */
 export function propose(given: MemoryState, text: string, source: FactSource, now: number, against?: string): Result {
   const state = normalise(given);
-  const t = cleanText(text);
-  if (t === null) return refuse(given, "invalid_text");
+  const clean = cleanText(text);
+  if ("reason" in clean) return refuse(given, clean.reason);
+  const t = clean.text;
   if (!validSource(source)) return refuse(given, "invalid_source");
   if (state.forgotten.includes(fingerprint(t))) return refuse(given, "forgotten");
   const fromCustomer = source.kind === "customer";
   const existing = findByText(state, compareForm(t));
   if (existing) {
-    // A waiting fact seen again in the owner's own data is as good as confirmed; a customer repeating it is not.
-    if (existing.status === "waiting" && !fromCustomer && against === undefined) return confirmFact(state, existing, now);
+    // A waiting fact seen again in the owner's own data is as good as confirmed; a customer repeating it is not. The kept
+    // words are what is confirmed, so they are checked, as in `remember`.
+    if (existing.status === "waiting" && !fromCustomer && against === undefined) {
+      const kept = keptPrivate(existing.text);
+      return kept ? refuse(given, kept) : confirmFact(state, existing, now);
+    }
     return refuse(given, "already_known");
   }
   if (against === undefined || fromCustomer) return add(state, t, fromCustomer ? "waiting" : "confirmed", source, now, state.forgotten);
@@ -246,18 +304,21 @@ export function sourceChanged(given: MemoryState, id: string, now: number): Resu
 }
 
 /** "It's true" on a waiting fact, and Still true on a stale one. Confirming a confirmed fact changes nothing. One side of a
- *  disagreement is settled only by `pick`, and an overruled fact only by Correct or Forget (`wrong_state`). */
+ *  disagreement is settled only by `pick`, and an overruled fact only by Correct or Forget (`wrong_state`). Words kept
+ *  before memory refused private ones are not confirmed when they look private (`keptPrivate`). */
 export function confirm(given: MemoryState, id: string, now: number): Result {
   const state = normalise(given);
   const fact = state.facts.find((f) => f.id === id);
   if (!fact) return refuse(given, "not_found");
   if (fact.status === "confirmed") return { ok: true, state, fact };
-  if (fact.status === "waiting" || fact.status === "stale") return confirmFact(state, fact, now);
-  return refuse(given, "wrong_state");
+  if (fact.status !== "waiting" && fact.status !== "stale") return refuse(given, "wrong_state");
+  const kept = keptPrivate(fact.text);
+  return kept ? refuse(given, kept) : confirmFact(state, fact, now);
 }
 
 /** "Which is right?": the owner says `id` is. It becomes confirmed, and the fact it disagreed with becomes `overruled`,
- *  kept but never used. Only a disputed fact can be picked (`wrong_state`). */
+ *  kept but never used. Only a disputed fact can be picked (`wrong_state`), and not one whose words look private
+ *  (`keptPrivate`). */
 export function pick(given: MemoryState, id: string, now: number): PickResult {
   const state = normalise(given);
   const fact = state.facts.find((f) => f.id === id);
@@ -265,6 +326,8 @@ export function pick(given: MemoryState, id: string, now: number): PickResult {
   const other = fact.status === "disputed" ? state.facts.find((f) => f.id === fact.disputes) : undefined;
   // normalise() leaves a disputed fact only with a partner that names it back.
   if (!other) return { ok: false, reason: "wrong_state", state: given };
+  const kept = keptPrivate(fact.text);
+  if (kept) return { ok: false, reason: kept, state: given };
   const right = withStatus(fact, "confirmed", now);
   const wrong = withStatus(other, "overruled", now);
   const facts = state.facts.map((f) => (f.id === right.id ? right : f.id === wrong.id ? wrong : f));
@@ -279,8 +342,9 @@ export function correct(given: MemoryState, id: string, text: string, now: numbe
   const fact = state.facts.find((f) => f.id === id);
   if (!fact) return refuse(given, "not_found");
   if (fact.status === "disputed") return refuse(given, "wrong_state");
-  const t = cleanText(text);
-  if (t === null) return refuse(given, "invalid_text");
+  const clean = cleanText(text);
+  if ("reason" in clean) return refuse(given, clean.reason);
+  const t = clean.text;
   const form = compareForm(t);
   const other = findByText(state, form);
   if (other && other.id !== id) return refuse(given, "already_known");

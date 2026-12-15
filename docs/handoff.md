@@ -21,8 +21,10 @@ Newer than every section below; where they differ, this one holds.
   helpers do not ask. `cr-state.sh` needs `mkdir -p /tmp/lead-cc` after a restart of the Mac (row 376).
 - **Merged on 15 Dec.** 361 (#1096): a half-typed message stays in its own workspace. CodeRabbit's last six points
   on it were planned, not fixed, on the owner's choice: the sign-out one in row 377, five minor ones in 361b.
-- **In flight.** 364 (#1168, memory keeps no secret): fixed twice, waiting for CodeRabbit's review of its newest
-  commit. The UX roadmap (#1106) runs from its GitHub issues, not from plan rows: its M0 is three document pull
+  364 (#1168): memory refuses words that look like a password, a card number or a full ID number. CodeRabbit's
+  review of its last commit left no comment. What it left is row 364b.
+- **In flight.** 377 (`fix/signout-clears-drafts`): a deliberate sign-out clears what is half done, started on
+  15 Dec. The UX roadmap (#1106) runs from its GitHub issues, not from plan rows: its M0 is three document pull
   requests, #1169 (states), #1170 (reuse matrix) and #1171 (journeys), each merging once it passes the gate; M1
   starts with #1110 once #1169 and #1171 are on alpha, one helper. 362 (`fix/needs-you-states`) and 367
   (`feat/diff-file-column`) were started by an earlier lead and have work that is not pushed in their worktrees.

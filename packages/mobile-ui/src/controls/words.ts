@@ -62,6 +62,15 @@ export interface ControlsWords {
   corrected: string;
   alreadyKnown: string;
   invalidText: string;
+  /** Words given that look like they hold a password, a card number or a full ID number (item 364), none of which is kept. */
+  looksLikePassword: string;
+  looksLikeCardNumber: string;
+  looksLikeIdNumber: string;
+  /** The same, of a fact kept before item 364 that It's true would let Manut use: it is still kept, so these never say it is
+   *  not, and they say how to remove it. */
+  looksLikePasswordKept: string;
+  looksLikeCardNumberKept: string;
+  looksLikeIdNumberKept: string;
   full: string;
   factGone: string;
   factChanged: string;

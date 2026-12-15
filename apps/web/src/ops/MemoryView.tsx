@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, useApi, type Fact, type Memory, type Shop } from "../api";
 import { isCustomerFact, withoutCustomerWords } from "./console/redact";
 import { useLoad } from "./useLoad";
-import { errorText, factSourceText, isAuthError, memoryErrorText, memoryWords as W } from "./words";
+import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorText, memoryWords as W } from "./words";
 
 /// The Memory page: what Buddy's team knows about one shop, as the API keeps it (`GET /v1/admin/memory`), laid out as
 /// the design canvas's "Customize: memory and routines" board. "What your team knows" lists each fact with where it came
@@ -129,8 +129,8 @@ function MemoryBoard({ shop, memory, reload }: { shop: Shop; memory: Memory; rel
   const waiting = newestFirst(memory.facts.filter((fact) => fact.status === "waiting"));
 
   /// One change. On success the list is read again and `done` is said where the operator is looking; when it did not
-  /// happen, why is said in the row it was for, and a fact that is already gone also reads the list again.
-  async function change(key: string, work: () => Promise<unknown>, done: Notice): Promise<boolean> {
+  /// happen, why is said in the row it was for (in `say`'s words), and a fact that is already gone also reads the list again.
+  async function change(key: string, work: () => Promise<unknown>, done: Notice, say: (error: unknown) => string = memoryErrorText): Promise<boolean> {
     if (running.current) return false;
     running.current = true;
     setBusy(key);
@@ -142,7 +142,7 @@ function MemoryBoard({ shop, memory, reload }: { shop: Shop; memory: Memory; rel
       reload();
       return true;
     } catch (error) {
-      setErrors((current) => ({ ...current, [key]: memoryErrorText(error) }));
+      setErrors((current) => ({ ...current, [key]: say(error) }));
       if (error instanceof ApiError && error.code === "not_found") reload();
       return false;
     } finally {
@@ -153,7 +153,7 @@ function MemoryBoard({ shop, memory, reload }: { shop: Shop; memory: Memory; rel
 
   const known: Notice = { place: "known", text: "" };
   const confirm = (fact: Fact) =>
-    change(fact.id, () => api.confirmFact({ tenant: shop.tenant, id: fact.id }), { ...known, text: W.confirmed });
+    change(fact.id, () => api.confirmFact({ tenant: shop.tenant, id: fact.id }), { ...known, text: W.confirmed }, confirmErrorText);
   const correct = (fact: Fact, text: string) =>
     change(fact.id, () => api.correctFact({ tenant: shop.tenant, id: fact.id, text }), { ...known, text: W.correctedDone });
   const forget = (fact: Fact) =>

@@ -16,7 +16,7 @@
 // Connections and People ops do, so a change never lands on another shop because the switcher moved meanwhile. A runtime refuses
 // a shop the person only helps at (`owner_only`) with nothing sent, and a shop that is not theirs (`not_found`).
 import type { RemovalApproval } from "./removalIntent";
-import { emptyState, remember, type FactStatus } from "@manut/shop-memory";
+import { textRefusal, type FactStatus, type TextRefusal } from "@manut/shop-memory";
 
 /** The longest fact id the API takes (`MAX_ID` in apps/api/src/memory-store.ts). The ids it makes ("f1", "f2", ...) are far
  *  shorter; the limit only keeps a body the API would refuse from being sent. */
@@ -25,12 +25,19 @@ export const MAX_FACT_ID = 64;
 /** Whether `v` can name a fact: text of 1 to 64 characters, counted as the API counts them (`id.length`). */
 export const factIdOk = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= MAX_FACT_ID;
 
-/** `invalid_text` when these words cannot be a fact (not text, blank, or over 280 characters, Thai counted like English), else
- *  null. The package says what a fact's words may be, so it is asked rather than copied: its `remember` on an empty memory has
- *  nothing else to refuse. A runtime refuses with it before sending, and Practice before it keeps anything. */
-export function factTextRefusal(text: unknown): "invalid_text" | null {
-  const tried = remember(emptyState(), text as string, 0);
-  return tried.ok ? null : "invalid_text";
+/** Why these words cannot be a fact, or null: `invalid_text` when they are not text, blank, or over 280 characters (Thai counted
+ *  like English), and `looks_like_password`, `looks_like_card_number` or `looks_like_id_number` when they look like they hold one,
+ *  which memory never keeps (item 364). The package says what a fact's words may be, so it is asked rather than copied. A runtime
+ *  refuses with it before sending, so refused words never leave the Mac, and Practice before it keeps anything. */
+export function factTextRefusal(text: unknown): TextRefusal | null {
+  return textRefusal(text);
+}
+
+/** Why these words cannot name a kept fact in a removal, or null: only what is not text, is blank or is over 280 characters
+ *  (`invalid_text`). They are the fact's words as kept, and one kept before memory refused private words (item 364) may hold
+ *  some: Forget is how those go, so a removal is never refused for what its words look like. */
+export function removalTextRefusal(text: unknown): "invalid_text" | null {
+  return factTextRefusal(text) === "invalid_text" ? "invalid_text" : null;
 }
 
 /** Where a fact came from, which the page says as "From your price list, 3 November". It is the package's `FactSource` with

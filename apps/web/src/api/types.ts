@@ -955,7 +955,10 @@ export interface PilotApi {
   /// `GET /v1/admin/questions`: what Buddy asks a shop's owner in the first week, from its template, with each answer.
   getQuestions(tenant: string): Promise<ShopQuestions>;
   /// `POST /v1/admin/questions/answer`: the owner's answer, relayed by the operator, becomes the owner's own fact. Rejects
-  /// with 409 `already_answered`, 404 `not_found`, 400 `invalid_text`, or memory's 409 `already_known` or `full`.
+  /// with 409 `already_answered`, 404 `not_found`, 400 `invalid_text`, memory's 400 `looks_like_password`,
+  /// `looks_like_card_number` or `looks_like_id_number` (words memory makes no new fact of since item 364; a fact kept
+  /// before then with such words stays, and is used if it was confirmed, until the owner corrects or forgets it), or its
+  /// 409 `already_known` or `full`.
   answerQuestion(input: NewAnswer): Promise<ShopQuestion>;
   /// `POST /v1/admin/pilot/line-connections`: the shop's LINE channel, its secret and token sealed in the shop's vault and
   /// never answered back. Rejects with 400 `line_token_rejected` when LINE refuses the token, 503 `line_unavailable` when
@@ -1006,7 +1009,10 @@ export interface PilotApi {
   /// `GET /v1/admin/memory`: everything the team holds for the shop, waiting facts included.
   getMemory(tenant: string): Promise<Memory>;
   /// The owner's say over what the team knows, relayed by the operator (docs/pilot-api.md, "Memory"). Each rejects with
-  /// the API's refusal, changing nothing: 400 `invalid_text`, 404 `not_found`, 409 `already_known` or `full`.
+  /// the API's refusal, changing nothing: 400 `invalid_text`, 400 `looks_like_password`, `looks_like_card_number` or
+  /// `looks_like_id_number` (words memory makes no new fact of since item 364; a fact kept before then with such words is
+  /// not newly confirmed, and stays, used if it was confirmed, until the owner corrects or forgets it), 404 `not_found`, 409
+  /// `already_known` or `full`.
   /// The owner's own fact, confirmed at once; the same words as a waiting fact confirm that fact instead.
   rememberFact(input: NewFact): Promise<Fact>;
   /// "It's true": a waiting fact becomes one the team uses. Confirming a confirmed fact changes nothing.

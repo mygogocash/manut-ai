@@ -310,6 +310,18 @@ describe("what is refused before anything is sent", () => {
     expect(closed(events)).toEqual([]);
   });
 
+  // Item 364: an answer becomes a fact, and memory never keeps a password, a card number or a full ID number (made-up numbers).
+  it.each([
+    ["a card number", "Pay to 4111 1111 1111 1111", "looks_like_card_number"],
+    ["an ID number", "ID 1-2345-67890-12-1", "looks_like_id_number"],
+    ["a password", "The PIN is 4821", "looks_like_password"],
+  ] as const)("refuses an answer that looks like %s by what it looked like, sends nothing and leaves the card asked", async (_what, text, code) => {
+    const { api, req, events } = await opened();
+    expect(await refusal(answer(req, Q1, text))).toEqual({ code, message: t(`memory.refuse.${code}`) });
+    expect(sent(api)).toEqual([]);
+    expect(closed(events)).toEqual([]);
+  });
+
   it("refuses the answers of an interview, which a question card never carries", async () => {
     const { api, req } = await opened();
     expect(await refusal(req("clarify.respond", { bot: "buddy", request_id: Q1, answers: { q1: "Candles." } }))).toMatchObject({ code: "invalid_text" });

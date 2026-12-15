@@ -13,7 +13,7 @@
 /// (`/v1/memory/pick`) is the owner's session's alone, and Still true or Correct on a fact in doubt is refused to anyone
 /// else inside the shop's object (memory-store.ts, `settles`).
 
-import { emptyState, FACT_STATUSES, normalise, usable, type Fact, type FactSource, type Refusal } from "@manut/shop-memory";
+import { emptyState, FACT_STATUSES, normalise, REFUSALS, usable, type Fact, type FactSource, type Refusal } from "@manut/shop-memory";
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -211,9 +211,9 @@ export type ProposeResult =
   | { ok: true; fact: Fact }
   | { ok: false; reason: Refusal | "invalid_request" | "unavailable" };
 
-const REASONS: ReadonlySet<string> = new Set<Refusal | "invalid_request">([
-  "invalid_text", "invalid_source", "already_known", "forgotten", "not_found", "full", "wrong_state", "invalid_request",
-]);
+/// Every refusal of the package's, from its own list, so a refusal it adds (item 364's `looks_like_*`) is passed on as
+/// itself and never read as the object failing.
+const REASONS: ReadonlySet<string> = new Set<Refusal | "invalid_request">([...REFUSALS, "invalid_request"]);
 
 const STATUSES: ReadonlySet<unknown> = new Set(FACT_STATUSES);
 
