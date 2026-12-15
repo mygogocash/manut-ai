@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { clearDrafts, getDraft } from "../app/drafts";
 import { setDraftShop } from "../app/draftScope";
-import { reloadStash, takeLoose } from "../app/stash";
+import { clearHalfDone } from "../app/signOutClear";
+import { reloadStash, stashed, takeLoose } from "../app/stash";
 import { createStore, type BridgeLike } from "../state/store";
 import { threadKey } from "../threads/types";
 import { appOpening, keysFromEvent, noticeText, openSnapshot, pictureFile, readTaken, shownKeys, snapshotDraft, type AppSnapshot, type Notice, type Opening } from "./snapshot";
@@ -109,8 +110,8 @@ function standIn(home: string | null, thread: string | null) {
   const o: Opening = {
     home: () => home,
     newThread: async (bot) => (asked.push(`newThread ${bot}`), thread),
-    draft: (key, text, files) => void asked.push(`draft ${key} ${files.length} ${text.split("\n")[0]}`),
-    keep: async (text) => void asked.push(`keep ${text.split("\n")[0]}`),
+    draft: (key, text, files) => (asked.push(`draft ${key} ${files.length} ${text.split("\n")[0]}`), true),
+    keep: async (text) => (asked.push(`keep ${text.split("\n")[0]}`), true),
     notice: (n) => void notices.push(n),
   };
   return { o, asked, notices };
@@ -208,6 +209,36 @@ describe("opening a snapshot", () => {
     expect(takeLoose(key)).toEqual([]);
     expect(store.getState().ui.draft).toBeNull();
     expect(takeLoose(key, "shop-a").map((f) => f.name)).toEqual(["TextEdit.png"]);
+  });
+
+  // item 377: what was read belongs to the person who pressed the key, and a deliberate sign-out while the chat is made clears what they left
+  // half done; the next person must not find it in a box or in Drafts, and no notice may say it was kept
+  it("puts the block in no box and keeps it in no Drafts list when a deliberate sign-out comes while the chat is made, and says nothing was kept", async () => {
+    setDraftShop("shop-a");
+    const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
+    const store = createStore(bridge);
+    const key = threadKey("kami", "t9");
+    // the chat is made after the sign-out, and then one that cannot be made at all, which would keep the block in Drafts
+    for (const thread of ["t9", null]) {
+      let made: ((thread: string | null) => void) | null = null;
+      const notices: (Notice | null)[] = [];
+      const o: Opening = {
+        ...appOpening(store),
+        home: () => "kami",
+        newThread: () => new Promise((resolve) => (made = resolve)),
+        notice: (n) => void notices.push(n),
+      };
+      const opening = openSnapshot(snap({ picture: btoa("PNG") }), o);
+      await vi.waitFor(() => expect(made).not.toBeNull());
+      clearHalfDone(store);
+      (made as unknown as (thread: string | null) => void)(thread);
+      expect(await opening, String(thread)).toEqual({ to: "none" });
+      expect(getDraft(key)).toBe("");
+      expect(takeLoose(key)).toEqual([]);
+      expect(store.getState().ui.draft).toBeNull();
+      expect(stashed()).toEqual([]);
+      expect(notices, String(thread)).toEqual([null]);
+    }
   });
 });
 

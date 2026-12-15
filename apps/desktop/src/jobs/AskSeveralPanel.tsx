@@ -9,6 +9,7 @@ import { useState, type ReactNode } from "react";
 import "./ask.css";
 import { Composer } from "../chat/parts/Composer";
 import { setDraft } from "../app/drafts";
+import { draftGen } from "../app/draftScope";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { clock } from "../sidebar/usageFormat";
 import { t } from "../i18n";
@@ -217,14 +218,17 @@ export function AskSeveralPanel({ at, accountWord, onBack, onClose, initial }: {
   const blocked = limited ? t("several.err.limited", { agent: agentLabel(limited.agent, ss.agents) }) : "";
   const send = async (text: string, files: OutFile[] = []) => {
     setProblem("");
+    // the deliberate sign-outs there had been when the ask began: one while the lanes were started clears what was half done (item 377)
+    const gen = draftGen();
     const tidy = picks.map((p) => tidyPick(p, choices as AgentChoices));
     const refused = askRefusal({ cwd: at, hasMessage: !!text.trim() || files.length > 0, picks: tidy, agents: ss.agents ?? [], groups: accounts.groups });
     const res = refused ? { ok: false as const, refused, ids: [] as string[] } : await getSessions().startJob({ cwd: at, text, files, picks: tidy });
     if (res.ok) return onClose();
     const words = res.refused.why === "no_lane" ? t("several.err.noLane") : refusalWords(res.refused, ss.agents);
     setProblem(words);
-    // the words come back in a fresh box; files stay in the one that threw
-    setDraft(BOX_KEY, text);
+    // the words come back in a fresh box; files stay in the one that threw. Not after a deliberate sign-out, which emptied this box with
+    // every other and made it again (Composer.tsx): what was typed before it does not come back.
+    if (draftGen() === gen) setDraft(BOX_KEY, text);
     setAgain((n) => n + 1);
     throw new Error(words);
   };
