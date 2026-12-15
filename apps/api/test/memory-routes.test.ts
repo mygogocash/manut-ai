@@ -1,5 +1,5 @@
 import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fingerprint, MAX_FACTS, type Fact } from "@manut/shop-memory";
 import type { AuditEntry, AuditMissed } from "../src/audit-log";
 import worker, { type Env } from "../src/index";
@@ -187,6 +187,70 @@ describe("remember", () => {
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({ id: waiting.id, status: "confirmed" });
     expect((await read(tenant)).body.facts).toHaveLength(1);
+  });
+
+  // Item 364: memory never keeps a password, a card number or a full ID number. The numbers are made up.
+  it("refuses words that look like a password, a card number or an ID number, naming only the kind and keeping nothing", async () => {
+    const tenant = freshTenant("private");
+    const kept = await remembered(tenant, "We take card payments");
+    const answers = [
+      await remember(tenant, "Our card is 4111 1111 1111 1111"),
+      await remember(tenant, "Owner's ID 1-2345-67890-12-1"),
+      await remember(tenant, "Admin password: hunter2"),
+      await correct(tenant, kept.id, "Pay with 5555-5555-5555-4444"),
+      await propose(tenant, "My card is 4111111111111111", CUSTOMER),
+    ];
+    expect(answers).toEqual([
+      { status: 400, body: { error: "looks_like_card_number" } },
+      { status: 400, body: { error: "looks_like_id_number" } },
+      { status: 400, body: { error: "looks_like_password" } },
+      { status: 400, body: { error: "looks_like_card_number" } },
+      { status: 400, body: { error: "looks_like_card_number" } },
+    ]);
+    // Nothing was kept or recorded but the one fact remembered first, and its words are as they were.
+    expect((await read(tenant)).body.facts).toEqual([kept]);
+    const audit = await auditOf(tenant);
+    expect(audit.entries).toHaveLength(1);
+    // The words as written, which no time or id in the log can spell by chance.
+    expect(JSON.stringify([answers, audit])).not.toMatch(/4111 1111|5555-5555|1-2345|hunter2/);
+  });
+
+  // Item 364: the refused words reach no log and no record, on each way into memory: the operator's Remember and Correct,
+  // and a worker's proposal through the object's own door. The words are made up, and each holds a marker no other text in
+  // the test has, so a match can only be the words themselves.
+  it("writes none of the refused words to the console or to anything the shop's object holds", async () => {
+    const tenant = freshTenant("private-logs");
+    const kept = await remembered(tenant, "We take card payments");
+    const object = bindings.TENANT.get(bindings.TENANT.idFromName(`t:${tenant}`));
+    const logged: unknown[][] = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logged.push(args)));
+    try {
+      // The spies hear what the shop's object writes, so a line from it would be caught.
+      await runInDurableObject(object, async () => console.error("probe from the shop's object"));
+      expect(JSON.stringify(logged)).toContain("probe from the shop's object");
+      const answers = [
+        await remember(tenant, "Card for the deposit 4111 1111 1111 1111 (marker qx7a)"),
+        await remember(tenant, "Admin password: qx7b-Shop2026"),
+        await correct(tenant, kept.id, "ID ๑-๒๓๔๕-๖๗๘๙๐-๑๒-๑ marker qx7c"),
+        await propose(tenant, "Customer's card 5555-5555-5555-4444 marker qx7d", CUSTOMER),
+      ];
+      expect(answers.map((a) => [a.status, a.body])).toEqual([
+        [400, { error: "looks_like_card_number" }],
+        [400, { error: "looks_like_password" }],
+        [400, { error: "looks_like_id_number" }],
+        [400, { error: "looks_like_card_number" }],
+      ]);
+      const everything = await runInDurableObject(object, async (_instance, state) =>
+        JSON.stringify([...(await state.storage.list()).entries()]));
+      for (const text of [everything, JSON.stringify(logged), JSON.stringify(answers)]) {
+        expect(text).not.toMatch(/qx7[a-d]|4111 1111|5555-5555|๑-๒๓๔๕/u);
+      }
+      // The one fact made before is all memory holds, in its own words.
+      expect((await read(tenant)).body.facts).toEqual([kept]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
   });
 
   it("refuses text that is empty, blank, over 280 characters or not text, writing nothing", async () => {

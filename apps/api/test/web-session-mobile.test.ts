@@ -914,6 +914,9 @@ describe("customize and memory", () => {
     });
     expect(remembered.status).toBe(200);
     const factId = remembered.body.id as string;
+    // Item 364: words that look like an ID number are refused by what they looked like (the number is made up).
+    const refused = await browser.send("POST", "/v1/web/memory/remember", { shop: owned.tenant, text: "ID 1-2345-67890-12-1" });
+    expect([refused.status, refused.body]).toEqual([400, { error: "looks_like_id_number" }]);
 
     // Propose a customer-sourced waiting fact so we can confirm it through the proxy.
     const proposed = await proposeFact(bindings, owned.tenant, "Parking behind the shop", { kind: "customer", chat: "chat-1" });

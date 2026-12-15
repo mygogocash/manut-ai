@@ -33,7 +33,7 @@ export { canRetryCard, cardRetryErrorText, cardText, ownerLineErrorText, ownerLi
 export { newShopErrorText, newShopWords } from "./words/newShop";
 export { questionErrorText, questionsWords } from "./words/questions";
 export { ownerAccountErrorText, peopleErrorText, peopleWords } from "./words/people";
-export { factSourceText, memoryErrorText, memoryWords } from "./words/memory";
+export { confirmErrorText, factSourceText, memoryErrorText, memoryWords } from "./words/memory";
 export { draftSendText, draftsErrorText, draftsWords, jobAboutText, jobEndingNote, jobEndingTag, jobKindText, jobReasonText } from "./words/drafts";
 export {
   CONNECTIONS_MOVED_ON,

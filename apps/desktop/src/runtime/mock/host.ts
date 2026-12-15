@@ -197,6 +197,9 @@ const copy = <T,>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
  *  owner's language, and keys on the code, which is the package's own reason. */
 const MEMORY_REFUSAL: Record<Refusal, string> = {
   invalid_text: `A fact is 1 to ${MAX_TEXT} characters.`,
+  looks_like_password: "That looks like it holds a password or a PIN, so memory did not keep these words.",
+  looks_like_card_number: "That looks like it holds a card number, so memory did not keep these words.",
+  looks_like_id_number: "That looks like it holds a full ID number, so memory did not keep these words.",
   invalid_source: "That is not somewhere a fact can come from.",
   already_known: "The team already knows this.",
   forgotten: "You asked the team to forget this.",

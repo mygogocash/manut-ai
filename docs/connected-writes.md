@@ -75,7 +75,9 @@ and faces, and Buddy's model, are settings an owner may never touch.
     `questions: { id, text }[]`, the questions not answered yet, in their order. No new read.
   - `POST /v1/questions/answer` with exactly `{ questionId, text }` answers `{ question, fact }`, through the operator's own
     `answerQuestion`: memory's `remember`, the fact confirmed at once with the owner as its source, and the question keeping
-    the fact's id, in one transaction. Its refusals are that route's (400 `invalid_text`, blank or over 280 characters; 404
+    the fact's id, in one transaction. Its refusals are that route's (400 `invalid_text`, blank or over 280 characters; 400
+    `looks_like_password`, `looks_like_card_number` or `looks_like_id_number`, words memory makes no new fact of since item
+    364, while a fact kept before then with such words stays, used if it was confirmed, until the owner corrects or forgets it; 404
     `not_found`; 409 `already_answered`; 409 `already_known` or `full`, memory's own) and every owner route's (401
     `unauthorized`, `unlinked` or `removed`; 403 `owner_only`; 404 `not_found` for a person's own sign-in; 400
     `invalid_request` for a body that names a `tenant`). The log has `memory.remembered` and `question.answered` by the
@@ -88,8 +90,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   its shop and question), sent again when the chat opens, as the asks are. Send goes with the owner session of the
   question's own shop, whichever shop the switcher shows. While it is on its way the card's buttons wait, and it is marked
   answered only after a 200, as an ask is. `already_answered` closes it ("Already answered"); `already_known` ("The team
-  already knows exactly this"), `full` ("The team already knows 200 facts: forget one in Customize › Memory first") and
-  `invalid_text` leave it open with those words; no answer says "No reply from the API. Checking whether your answer
+  already knows exactly this"), `full` ("The team already knows 200 facts: forget one in Customize › Memory first"),
+  `invalid_text` and the `looks_like_*` of item 364 (memory's own words) leave it open with those words; no answer says "No reply from the API. Checking whether your answer
   arrived", and the read that follows says. A question answered elsewhere (the operator's relay, another device) is gone from
   the next read, and its card closes. Questions are not kept for offline: none has a deadline, and nothing offline could
   answer one.

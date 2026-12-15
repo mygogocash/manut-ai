@@ -61,6 +61,8 @@ export const gpt = {
   "gpt.memEmpty": "Paste at least one line.",
   "gpt.memLead": "Change or remove any of these before Manut keeps them. You can read, correct and remove them later in Customize.",
   "gpt.memFact": "Thing {n}",
+  // What the one polite line says when an edit changes a thing's reason: its number, so two things with the same reason are each said
+  "gpt.memSaid": "Thing {n}: {reason}",
   "gpt.memRemove": "Remove",
   "gpt.memLong": "Shorten this to {max} characters or fewer.",
   "gpt.memBlank": "Write something here, or remove it.",
