@@ -9,19 +9,21 @@ authorization, an API or what the app does.
   [49328941810](https://github.com/mygogocash/manut-ai/actions/runs/49328941810) ran every job on it, and every job
   passed. Each path and line in this folder is at that commit, except this item's own files.
 - **The table:** [`states.csv`](states.csv), one row per state, 58 rows of 21 columns ("The table's columns" says what
-  each holds). The summary below gives each row's owner and status.
+  each holds). The summary below shows eight of the columns, and the checker holds each to the table.
 - **Fixtures:** each row's `fixture` names the tests that prove it, as `path::test title`, or a synthetic fixture in
   [`fixtures/`](fixtures/) where no test exists. `fixture_proves` says whether a test proves the row's rule: yes, partial
   or no.
 - **Gaps:** [`gaps.md`](gaps.md), each difference between the code and the intended rule, with its lines, its impact and
   the issue that owns it. They are not on the tracker: the lead attaches them.
-- **Checks:** [`check.mjs`](check.mjs) holds every citation in this folder to the inspected revision; "Checks" below has
-  its output and every other command run. [`checks/`](checks/) holds the Settings window's browser check.
+- **Checks:** [`check.mjs`](check.mjs) holds the paths, lines, links, fixtures, quoted words and tables in this folder
+  to the inspected revision, within the limits "Limits of the checks" names; "Checks" below has its output and every
+  other command run. [`checks/`](checks/) holds the Settings window's browser check.
 
 Every observation is labelled. **Automated check:** a test or a check ran at the inspected revision, and "Checks" gives
 the command and the result. **Read from source:** read in the code at that revision; nothing was run. **Not measured:**
 neither. A missing signal never supports a positive claim here: where a state has no signal at the inspected revision,
-its row says "none at base", and its status is new or unknown.
+its row's signal begins "none at base", and the checker refuses such a row as merged. Those rows are new, in progress
+or unknown.
 
 A row's status is **merged** when the behaviour is at the inspected revision, **in progress** when an open pull request
 builds it, **blocked** when it waits on the owner, **new** when it is not there and nothing builds it yet, and
@@ -30,13 +32,14 @@ builds it, **blocked** when it waits on the owner, **new** when it is not there 
 ## The one settlement path
 
 An answer to an ask goes one way, from any client: the desktop, the phone, the web and a web link page. Practice runs
-the same approval-core rules in memory and sends nothing. Read from source; rows APR-01 to APR-13 and DSP-01 to DSP-10
-name the tests behind each step, which passed at the inspected revision ("Checks").
+the same approval-core rules in memory, and its sends reach no one (MODE-01). Read from source; rows APR-01 to APR-13
+and DSP-01 to DSP-10 name the tests behind each step, which passed at the inspected revision ("Checks").
 
 1. **The request.** The desktop sends exactly `{ optionId, seenRevision }` for the revision its card showed, and refuses
    locally when the revision has moved (`apps/desktop/src/runtime/http/host.ts:975-995`). The phone and the web send
-   `{ shop, optionId, seenRevision }` (`packages/mobile-ui/src/cloud/client.ts:209-210`) to `/v1/web/approvals`, which
-   reaches the same route (`apps/api/src/web-session.ts:206`).
+   `{ shop, optionId, seenRevision }` to `POST /v1/web/approvals/{requestId}/decision`
+   (`packages/mobile-ui/src/cloud/client.ts:209-210`), which passes exactly `{ optionId, seenRevision }` on to the same
+   route with the shop's session (`apps/api/src/web-session.ts:524-533`).
 2. **Who may answer.** `decideFromSession` takes the role from the session, never from the body
    (`apps/api/src/approvals.ts:124-149`); approval-core's `mayDecide` gives the owner every kind and a helper messages
    and replies (`packages/approval-core/src/roles.ts:16-21`).
@@ -44,9 +47,13 @@ name the tests behind each step, which passed at the inspected revision ("Checks
    approving without them is 403 and records nothing (`apps/api/src/job-flow.ts:800-839`).
 4. **The durable decision.** The task object settles the request with approval-core's `decideTransition` and moves the
    action from proposed to approved or rejected in the same transaction (`apps/api/src/task-object.ts:1086-1115`,
-   `packages/approval-core/src/transitions.ts:102-110`). A refusal writes nothing and answers not found 404, already
-   decided 409, not permitted 403, superseded 409, expired 410, changed 409 or not offered 400
-   (`apps/api/src/approvals.ts:108-116`).
+   `packages/approval-core/src/transitions.ts:102-110`). A refusal by approval-core leaves the approval and its action
+   as they were (`apps/api/src/task-object.ts:1167-1170`) and writes only the attempt, an `approval.decided` entry in
+   the audit log refused with its reason (`apps/api/src/job-flow.ts:827-834`), except where the lookup or the task
+   object does not find the request (404) or cannot be read (503): those answer before anything is written
+   (`apps/api/src/approvals.ts:192-204`, `apps/api/src/job-flow.ts:821-822`). Approval-core's refusals answer not found
+   404, already decided 409, not permitted 403, superseded 409, expired 410, changed 409 or not offered 400
+   (`apps/api/src/approvals.ts:106-116`).
 5. **One dispatch attempt.** `dispatchApproved` begins the send once (`apps/api/src/job-flow.ts:846-868`).
    `beginDispatch` moves the action to dispatching in one transaction, and refuses a second begin, an action that is not
    approved or has expired, changed content and a changed grant (`apps/api/src/task-object.ts:2216-2287`).
@@ -58,8 +65,8 @@ name the tests behind each step, which passed at the inspected revision ("Checks
    (`apps/api/src/task-object.ts:2305-2353`). A dispatch left for over 5 minutes reads as unknown on the next read, and
    is never retried (`apps/api/src/task-object.ts:2100-2116`).
 
-A read of the asks that cannot be done answers 503 `approvals_unavailable`, never an empty list
-(`apps/api/src/approvals.ts:192-200`).
+A read of the asks whose lookup, index, task or people cannot be read answers 503 `approvals_unavailable`, never an
+empty list (`apps/api/src/approvals.ts:352-379`).
 
 ## Five questions, answered from the code
 
@@ -75,17 +82,25 @@ the API never revises a reply, and the pilot refuses a second reply while one is
 (`apps/api/src/pilot.ts:1700-1705`). The API test plants revision 2 directly. Only Practice revises
 (`apps/desktop/src/runtime/mock/host.ts:1703-1707`). Rows APR-03 and APR-10; gap G-03.
 
-**When a receipt is missing, does the code check the original operation, with no resend?** No resend: yes. An
-unknown outcome is held and never retried (`apps/api/src/connectors/line.ts:296-305`,
-`apps/api/src/task-object.ts:2305-2308`); "holds ambiguous outcomes as unknown without blind retries" and "resolves an
-orphaned dispatch to unknown on read" (`apps/api/test/task-actions.test.ts`) passed. A check of the original operation:
-no. No code looks an unknown operation up again; unknowns are kept "until a person re-decides"
-(`apps/api/src/retention.ts:72-76`), while the phone's and the link page's words promise "we will check"
-(`packages/mobile-ui/src/strings/app.ts:738`, `apps/web/src/approve/strings.th.ts:68`). A new reply proposed after an
-unknown one goes through with a new action id, so a new LINE retry key (`apps/api/src/pilot.ts:113`,
-`apps/api/src/pilot.ts:1700-1705`): if the first went out, a second yes sends it twice. For a lost answer to the
-decision itself, every client reads again before anything else, and the desktop sends nothing twice (APR-09). Rows
-DSP-05, DSP-06, DSP-07 and APR-09; gaps G-05 and G-06.
+**When a receipt is missing, does the code check the original operation, with no resend?** No resend: yes. An unknown
+outcome is held and never retried (`apps/api/src/connectors/line.ts:296-305`, `apps/api/src/task-object.ts:2305-2308`);
+"holds ambiguous outcomes as unknown without blind retries" and "resolves an orphaned dispatch to unknown on read"
+(`apps/api/test/task-actions.test.ts`) passed. A check of the original operation: no. No code looks an unknown operation
+up again; unknowns are kept "until a person re-decides" (`apps/api/src/retention.ts:72-76`), while the phone's and the
+link page's words promise "we will check" (`packages/mobile-ui/src/strings/app.ts:738`,
+`apps/web/src/approve/strings.th.ts:68`). A new reply proposed after an unknown one goes through with a new action id,
+so a new LINE retry key (`apps/api/src/pilot.ts:113`, `apps/api/src/pilot.ts:1700-1705`): if the first went out, a
+second yes sends it twice. For a lost answer to the decision itself, no client sends the answer again on its own, except
+once after a 401 that came before the body was read and so decided nothing: Needs you on the web and the phone does so
+only when the same session, workspace, role and account still hold (`packages/mobile-ui/src/cloud/needs.ts:216-262`),
+and the phone's conversation after reading its workspaces again, with no check of the account
+(`packages/mobile-ui/src/cloud/useWorkspaceReads.ts:75-90`). What each client reads then differs: the desktop says it is
+checking and reads the shop again (`apps/desktop/src/runtime/http/answer.ts:7-9`), a link page reads the ask before the
+owner may press again (`apps/web/src/approve/ApprovePage.tsx:122-136`), the web's owner app and the phone's Needs you
+read again by themselves (`apps/web/src/app/OwnerApp.tsx:487`, `packages/mobile-ui/src/cloud/useCloudNeeds.ts:512`), and
+the phone's conversation keeps "unclear" on its card and reads nothing again until Try again or a new opening
+(`packages/mobile-ui/src/cloud/useWorkspaceReads.ts:480-481`), which no test covers (APR-09). Rows DSP-05, DSP-06,
+DSP-07 and APR-09; gaps G-05 and G-06.
 
 **Are accepted, delivered and read kept apart?** Only accepted is recorded. LINE's 2xx, or its 409 naming the accepted
 request, settles confirmed, and the code says accepted is not read (`apps/api/src/connectors/line.ts:286-287`).
@@ -113,7 +128,7 @@ Each row in full is in [`states.csv`](states.csv); this is its summary. "Proved"
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | MODE-01 | Practice (sample work) on the desktop | desktop | `apps/desktop/src/runtime/index.ts` | yes | automated check | #1111 (sample reply; gap G-24), #1080 (the card's words), #1112 (labels) | merged |
 | MODE-02 | Connected and the link is open | desktop | `apps/desktop/src/runtime/http/host.ts` | partial | read from source | #1112 | merged |
-| MODE-03 | Connected but signed out | desktop | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | #1087 (sign out as drawn), #1079 | merged |
+| MODE-03 | Connected but signed out | desktop | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | #1087 (sign out as drawn), #1079 (gap G-25, with plan row 377) | merged |
 | MODE-04 | Connected, offline, showing the kept read | desktop | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | none (the flow spec's offline queue is APR-08) | merged |
 | MODE-05 | Connected, nothing usable to show (offline or the API not answering) | desktop | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | #1079 (Needs you's failed read) | merged |
 | MODE-06 | Practice on the web and the phone (no API origin in the build) | web, phone | `apps/web/src/api/index.ts` | yes | automated check | #1111 | merged |
@@ -139,10 +154,10 @@ Each row in full is in [`states.csv`](states.csv); this is its summary. "Proved"
 | APR-06 | Not this person's to answer | all | `packages/approval-core/src/roles.ts` | yes | automated check | #1134 | merged |
 | APR-07 | An ask this build cannot read | all | `packages/approval-core/src/wire.ts` | yes | automated check | none | merged |
 | APR-08 | Answering while offline | all | `apps/desktop/src/runtime/http/host.ts` | yes | automated check | owner (redesign audit, 10 Dec) | blocked |
-| APR-09 | The answer went out and no reply came back | all | `apps/desktop/src/runtime/http/answer.ts` | yes | automated check | #1153 | merged |
+| APR-09 | The answer went out and no reply came back | all | `apps/desktop/src/runtime/http/answer.ts` | partial | read from source | #1153 | merged |
 | APR-10 | Edited on the phone while an older review is open on the desktop (Connected) | desktop, phone | `apps/desktop/src/runtime/http/host.ts` | no | read from source | #1153, #1152, #1127 | new |
 | APR-11 | The workspace has not agreed to sends, or office sends are switched off | all | `apps/api/src/job-flow.ts` | yes | automated check | none | merged |
-| APR-12 | A helper approving a send or a post from a link | link page, phone | `packages/approval-core/src/roles.ts` | no | read from source | owner (redesign audit, 10 Dec) | blocked |
+| APR-12 | A helper approving a send or a post from a link | web, phone | `packages/approval-core/src/roles.ts` | no | read from source | owner (redesign audit, 10 Dec) | blocked |
 | APR-13 | A reply covered by the owner's night allowance | API, all clients | `packages/approval-core/src/allowance.ts` | partial | read from source | #1091 | merged |
 | DSP-01 | Approved; the send has not begun | API, all clients | `apps/api/src/job-flow.ts` | yes | automated check | #1080 | merged |
 | DSP-02 | Sending (dispatching) | API, all clients | `apps/api/src/task-object.ts` | yes | automated check | #1080 | merged |
@@ -209,15 +224,15 @@ which share `packages/mobile-ui`; neither was run on a device.
 
 | Signal | Desktop | Phone and web | Web link page |
 | --- | --- | --- | --- |
-| Missing | Signed out clears everything (MODE-03), and Needs you then says nothing waits (JOB-02, a gap) | Nothing needs you only after every workspace was read (JOB-03) | A link that does not work claims nothing about what was sent |
+| Missing | Signed out, the asks already listed stay, and an answer to one is refused as signed out (MODE-03, gap G-25); opened with no read, Needs you says nothing waits (JOB-02, gap G-01) | Nothing needs you only after every workspace was read (JOB-03) | A link that does not work claims nothing about what was sent |
 | Delayed | No reply to an answer: it checks, and sends nothing again (APR-09); no Sending words (DSP-02) | Approved and being sent, kept until the send settles (DSP-01) | Polls every 2 seconds while sending (DSP-02) |
 | Offline | The kept read, under 7 days, with no answers (MODE-04, APR-08) | Greyed cards with their time, no answers (MODE-08) | Both answers off until back (MODE-09) |
-| Denied | Not permitted, consent and switches are refused before anything is recorded (APR-06, APR-11) | The same, by the same route | The same; asks for consent when it is missing |
+| Denied | Consent and switches are refused before anything is recorded (APR-11); not permitted leaves the ask open and writes the attempt to the audit log (APR-06) | The same, by the same route | The same; asks for consent when it is missing |
 | Revoked | A changed grant refuses the send (DSP-10); a removed member's asks stay open (WS-04, a gap) | A removed workspace's approvals are dropped (WS-03) | Not measured |
 | Expired | Expired at a time (APR-04) | The same | An expired link says so and claims nothing; its words say 24 hours where the mailed link lasts 1 (#1086) |
 | Superseded | Withdrawn, or its work ended (APR-05); a revised ask is a new card (APR-03) | The same | The same |
 | Partial | No partial read state (JOB-02) | A read that is not whole never says nothing waits (JOB-03) | Not measured |
-| Conflicting | First answer wins and the second hears who (APR-02); Settings' road and Connected's road differ (PROV-03) | First answer wins, and the words say nothing was sent twice | Names who answered first |
+| Conflicting | First answer wins; the late card says Answered elsewhere, naming neither who nor where (APR-02, gap G-19). Settings' road and Connected's road differ (PROV-03) | First answer wins; the card names who answered and when, and after an approval says nothing was sent twice (APR-02) | Names a helper who answered first, else only when; after an approval, says nothing was sent twice |
 
 The rows' tests are named in `states.csv`. The link page's cells come from `apps/web/test/ApprovePage.test.tsx`, which
 passed ("Checks").
@@ -229,14 +244,15 @@ the tests that passed.
 
 | Presentation | Desktop | Phone and web |
 | --- | --- | --- |
-| Signed out | Connected clears everything, and Needs you then draws "Nothing needs you" (MODE-03, JOB-02) | Signing in; private approvals cleared at once (MODE-07) |
-| Sample work | Seeded sample asks on the in-process runtime, answered in memory; after an approved reply it says the reply was sent, though nothing left the computer (MODE-01, gap G-24) | A build with no API origin: sample workspaces, and "Approved. Practice sends nothing." (MODE-06) |
+| Signed out | The runtime forgets the shop, but the asks already listed stay in Needs you with their buttons on, and an answer to one is refused as signed out (MODE-03, gap G-25); opened signed out, Needs you draws "Nothing needs you" (JOB-02) | Signing in; private approvals cleared at once (MODE-07) |
+| Sample work | Seeded sample asks on the in-process runtime, answered in memory; after an approved reply it says the reply was sent, though it reached no one (MODE-01, gap G-24) | A build with no API origin: sample workspaces, and "Approved. Practice sends nothing." (MODE-06) |
 | Connected | Live asks; an answer is "Approved" only once the API says so (APR-01) | Live asks per workspace; "Approved and sent." only when the send is confirmed (DSP-03) |
 | Connected, offline | The kept read with its time; "Connect to answer this" (MODE-04) | Greyed cards with their time and no answers (MODE-08) |
 
-Two differences mislead. Signed out, the desktop's Needs you says nothing waits, where the web's says why it cannot
-tell (gap G-01). In sample work, the desktop says a reply was sent, where the phone and the web say Practice sends
-nothing (gap G-24).
+Three differences mislead. Signed out, the desktop keeps listing the asks it had read as if they still waited, where
+the web clears its private approvals at once (gap G-25). Opened with nothing read, the desktop's Needs you
+says nothing waits, where the web's says why it cannot tell (gap G-01). In sample work, the desktop says a reply was
+sent, where the phone and the web say Practice sends nothing (gap G-24).
 
 ## The Settings window
 
@@ -282,7 +298,7 @@ open pull requests and branches were read from GitHub on 14 Dec 2026.
 | Issue | Plan row | Still a gap at `7b3b0ee71`? | Evidence | Work in flight |
 | --- | --- | --- | --- | --- |
 | #1078 | 361 | Yes: drafts are kept by the member's name | `apps/desktop/src/app/drafts.ts:10`, `apps/desktop/src/chat/parts/Timeline.tsx:331` | PR #1096, draft, `fix/drafts-by-workspace` |
-| #1079 | 362 | Yes: Nothing needs you after a failed read | `apps/desktop/src/pages/NeedsPage.tsx:158` | The plan says started on `fix/needs-you-states`; no such branch or pull request on GitHub, so unknown |
+| #1079 | 362 | Yes: Nothing needs you after a failed read; after a sign-out, the asks already listed stay (gap G-25) | `apps/desktop/src/pages/NeedsPage.tsx:158`, `apps/desktop/src/runtime/http/host.ts:478-499` | The plan says started on `fix/needs-you-states`; no such branch or pull request on GitHub, so unknown |
 | #1080 | 363 | Yes: no Sending words; Answered elsewhere names no place; the card names neither member nor recipient | `apps/desktop/src/i18n/en/card.ts:52`, `apps/desktop/src/runtime/http/view.ts:233`, `apps/desktop/src/remote/fromStore.ts:117` | None |
 | #1081 | 364 | Yes: a kept memory is checked for length, not for a secret | `packages/shop-memory/src/index.ts:5`, `packages/shop-memory/src/index.ts:130-135` | PR #1168, draft, `fix/memory-no-secrets` |
 | #1084 | 367 | Yes: the pane's diff has no M, A and D column, and the activity's mark is hidden from screen readers | `apps/desktop/src/code/PaneDiff.tsx`, `apps/desktop/src/chat/activity/Work.tsx:55-57` | The plan says started on `feat/diff-file-column`; no such branch or pull request on GitHub, so unknown |
@@ -327,7 +343,7 @@ call).
 | Check the Settings overlay after dismissal in both themes | "The Settings window", rows UI-01 and UI-02 |
 | Every row has one owner, one authoritative source and a test fixture | `check.mjs` refuses a row without one owner path, a source range holding its symbol, or a fixture; 13 rows have only a synthetic fixture, and the 15 rows no test proves say so with `fixture_proves` no |
 | Mark merged, in progress, blocked or new | `status`, plus unknown for JOB-02, whose branch could not be found |
-| A missing signal cannot produce a positive claim | Rows with "none at base" are new, blocked or unknown; gaps G-01, G-05, G-08 and G-09 are where the code itself claims more than its signal says |
+| A missing signal cannot produce a positive claim | Rows whose signal is "none at base" are new, in progress or unknown, and `check.mjs` refuses one as merged; gaps G-01, G-05, G-08, G-09, G-23, G-24 and G-25 are where the code itself claims more than its signal says |
 | The settlement path through approval-core, persistence and dispatch | "The one settlement path" |
 | The five questions in the brief | "Five questions, answered from the code" |
 
@@ -347,8 +363,10 @@ call).
 
 For the owner:
 
-1. Answering offline (APR-08, G-04): the code refuses and queues nothing on every client, as the decision of 24 Nov
-   2026 says (`docs/decisions/archive.md:958`); the flow spec and the term list draw a queue
+1. Answering offline (APR-08, G-04): no client queues an answer. The desktop refuses one from a kept read, the phone
+   and the web never make a kept ask answerable, and a link page turns both answers off until it is back (rows APR-08,
+   MODE-08 and MODE-09), as the decision of 24 Nov 2026 says (`docs/decisions/archive.md:958`); the flow spec and the
+   term list draw a queue
    (`docs/design/redesign/flows/approvals.md:23`, `docs/design/redesign/flows/approvals.md:68`,
    `docs/design/redesign/flows/approvals.md:114`). #1153 rules a queue out.
 2. A helper approving a send or a post (APR-12): approval-core allows a helper messages and replies only; the redesign
@@ -378,14 +396,16 @@ For the lead:
 
 ## Checks
 
-Every local command ran in this item's worktree at `7b3b0ee71`, with this item's files added, on 14 and 15 Dec 2026
-(Bangkok). The CI results are CI run 49328941810's, on the same revision. None of this item's checks is in CI's default
-run, as the brief asks.
+The TypeScript tests and the Settings window's check ran in this item's worktree at `7b3b0ee71`, with this item's files
+added, on 14 and 15 Dec 2026 (Bangkok). The checker, its tests, the lint and the pre-push rules last ran on 15 Dec 2026
+at this branch's head, after alpha was merged into it: the checker reads each cited file that is not this item's at
+`7b3b0ee71` through git, so the merge does not change what it checks. The CI results are CI run 49328941810's, on the
+inspected revision. None of this item's checks is in CI's default run, as the brief asks.
 
 | Check | Result |
 | --- | --- |
-| Every citation, fixture, quoted word and table in this item, and the README's summary (`check.mjs`) | PASS |
-| The checker's own tests (`check.test.mjs`) | PASS: 20 of 20, and with any of four rules taken out, its test fails |
+| The paths, lines, links, fixtures, quoted words and tables in this item, and the README's summary, within "Limits of the checks" (`check.mjs`) | PASS |
+| The checker's own tests (`check.test.mjs`) | PASS: 29 of 29, and with any of 15 rules taken out, its test fails |
 | The Settings window, in both themes, by four ways out | FAIL: 6 passed and 2 failed. The failure is the finding (row UI-02, gap G-02), not a fault in the check |
 | The TypeScript tests the rows cite, in six runs | PASS: 795 tests in 31 files |
 | The desktop's own Settings spec | SKIPPED here, as CI ran it on the inspected revision: PASS in Desktop Playwright shard 6 of 8 |
@@ -405,11 +425,11 @@ node docs/ux/m0/1108/check.mjs
 ```
 
 ```text
-PASS rows: 58 rows: 58 sources with their symbol in range, 81 tests found by title, 18 synthetic fixtures, 74 strings found where cited
-PASS paths: 647 cited paths and lines resolve at 7b3b0ee71 or in this item
-PASS links: 2 GitHub links name 7b3b0ee71 or this item's branch
-PASS tables: 171 Markdown table rows parse, each with its header's cell count
-PASS summary: README's summary lists 58 rows with states.csv's status
+PASS rows: 58 rows: 58 sources with their symbol in range, 82 tests found by their declaration, 18 synthetic fixtures, 74 strings found where cited
+PASS paths: 744 cited paths and lines resolve at 7b3b0ee71 or in this item
+PASS links: 11 links resolve: GitHub links at 7b3b0ee71 or this item's branch, and relative links to files that exist
+PASS tables: 175 Markdown table rows parse, each with its header's cell count
+PASS summary: README's summary lists 58 rows, each column as states.csv has it
 all checks passed against 7b3b0ee71f3c14c26f3da0b813add099923a7df3
 ```
 
@@ -419,10 +439,43 @@ all checks passed against 7b3b0ee71f3c14c26f3da0b813add099923a7df3
 node --test docs/ux/m0/1108/check.test.mjs
 ```
 
-20 tests, 20 passed, 0 failed. Four rules were then taken out of `check.mjs` one at a time: the check of a line that
-starts with a pipe but is in no table, the comparison of cell counts, the refusal of a file over the size limit, and
-the refusal of a clone without the inspected revision. Each time, that rule's test was the one that failed (19 passed,
-1 failed). With `check.mjs` restored, all 20 passed.
+29 tests, 29 passed, 0 failed. On 15 Dec 2026, eleven of them were written or extended before their rule, and each
+failed first for the reason it names: a fixture's empty title, a title found only as a declaration, a title in a
+comment or a skipped test, line 0 and a range that runs backwards, code blocks taken from the parser, a fence that
+never closes, a directory at the inspected revision, a relative link, a merged row with no signal, and the summary's
+columns (two tests). Then 15 rules were taken out of `check.mjs` one at a time: a line that starts with a pipe in no
+table, the cell counts, a file over the size limit, a clone without the inspected revision, a directory at the
+revision, an empty test title, a test inside a skipped describe, a fence that never closes, an unclosed block's last
+line, line 0, a range that runs backwards, a relative link to a missing file, a merged row with no signal, the
+summary's columns other than the status, and a summary table with no Status. Each time, that rule's test was the one
+that failed (28 passed, 1 failed). With `check.mjs` restored, all 29 passed.
+
+### Limits of the checks
+
+What `check.mjs` holds, and what it leaves to a reader:
+
+- **Paths and lines.** It reads a path that starts with `apps/`, `packages/`, `docs/`, `.claude/` or `.github/`, with
+  the line or range written right after it, and checks that the file exists and that the lines are inside it, counted
+  from 1 and running forwards. It does not read a bare file name (`roles.ts`), or a line written without its path
+  (`:68` after `approvals.md:23`). It checks that a cited line exists, not that it says what the sentence says, except
+  a row's `symbol`, which must be inside its `source` range, and a row's quoted words.
+- **Fixtures.** A test a fixture names must be declared once by that title: as the first argument of `it(`, `test(`,
+  `describe(` or `test.describe(`, a string or a template with nothing inserted, found by rolldown's parser, which the
+  desktop's vite depends on; or in Rust, a function whose attribute lines just above it hold `#[test]` and no
+  `#[ignore]`. A title in a comment, inside a longer title, in a skipped or todo test, inside a skipped `describe`, or
+  declared twice is refused, and so is a file the parser cannot read. A Rust test inside a block comment would still be
+  read. Whether a test passed is not the checker's to say: "Checks" gives each run.
+- **Why a declaration, not a search for the words.** A plain search finds a title in a comment, in a longer title and
+  in a test that never runs, so a fixture could name a test that is not one. Every title the table cites is declared in
+  one of the forms above, and the parser was already installed, so no package is added.
+- **Words.** A row's quoted words are found where its `copy_origin` says. Words quoted in this README or in `gaps.md`
+  are not checked.
+- **Ids and issues.** The README's summary is held to the table, column by column. A row id, a gap id or an issue
+  number written in prose is not checked.
+- **Links.** A GitHub link must name `7b3b0ee71` or this item's branch, and a relative link a file or folder that
+  exists. A link to another site or to a heading is not followed.
+- **Markdown.** Code blocks and tables are read by the Markdown parser, so a fence of tildes, a longer fence and an
+  indented block are all code, and a fence that never closes fails.
 
 ### The Settings window
 

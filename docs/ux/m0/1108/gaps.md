@@ -32,17 +32,18 @@ fixture is the case a fix's test can start from.
 | G-22 | APR-13 | A night allowance may cover almost a whole day | #1091 | read from source |
 | G-23 | CODE-01 | A stale lane's tag says Not run yet, as if no test had run | #1116 | read from source |
 | G-24 | MODE-01 | Practice on the desktop says a reply was sent | #1111, with #1080 | read from source |
+| G-25 | MODE-03 | After a sign-out, the asks it had read stay listed | #1079, with plan row 377 | read from source |
 
 ## G-01: Needs you says nothing waits after a failed read
 
 - **Code:** `NeedsView` draws "Nothing needs you" whenever its list is empty
-  (`apps/desktop/src/pages/NeedsPage.tsx:158`). Signed out, Connected clears every row
-  (`apps/desktop/src/runtime/http/host.ts:479-500`), and offline with nothing kept or unavailable, there are no rows
-  either, so the page says nothing waits.
+  (`apps/desktop/src/pages/NeedsPage.tsx:158`). When Connected has read no ask since the app opened (it opened signed
+  out, offline with nothing kept, or with the API not answering), the list is empty, so the page says nothing waits. A
+  sign-out after a read is not this case: the asks already listed stay (G-25).
 - **Rule:** a missing signal never makes a positive claim; "Couldn't load what's waiting" with Try again (plan row 362,
   `docs/plan.md:772`). The web keeps it: Nothing needs you only after a whole read
   (`packages/mobile-ui/src/cloud/needs.ts:95`).
-- **Impact:** a person signed out or offline is told nothing needs them while asks wait.
+- **Impact:** a person who opens the app signed out or offline is told nothing needs them while asks may wait.
 - **Owner:** #1079. The plan marks it started on `fix/needs-you-states`, which was not on GitHub on 14 Dec 2026.
 
 ## G-02: Closing Settings by a press outside loses the keyboard
@@ -73,8 +74,10 @@ fixture is the case a fix's test can start from.
 
 ## G-04: The spec queues an offline answer; the code refuses it
 
-- **Code:** every client refuses an answer without a live record and queues nothing
-  (`apps/desktop/src/runtime/http/host.ts:438-446`; the decision of 24 Nov 2026, `docs/decisions/archive.md:958`).
+- **Code:** no client queues an answer. The desktop refuses one from a kept read
+  (`apps/desktop/src/runtime/http/host.ts:438-446`), the phone and the web never make a kept ask answerable
+  (`packages/mobile-ui/src/cloud/AskCard.tsx:118-119`), and a link page turns both answers off until it is back online
+  (row MODE-09), as the decision of 24 Nov 2026 says (`docs/decisions/archive.md:958`).
 - **Spec:** an answer given offline is kept and marked "Will send when you’re back"
   (`docs/design/redesign/flows/approvals.md:23`, `docs/design/redesign/flows/approvals.md:68`,
   `docs/design/redesign/flows/approvals.md:114`), and the term list has the words. #1153 rules out an offline settlement
@@ -106,7 +109,7 @@ fixture is the case a fix's test can start from.
 - **Rule:** a retry or a handoff cannot duplicate a consequential action (#1106; #1153).
 - **Impact:** if the first reply did go out, a second yes sends the customer the same reply twice.
 - **Evidence:** read from source; `apps/api/test/pilot.test.ts` covers the failed case only. Fixture
-  `fixtures/DSP-07.json`.
+  `docs/ux/m0/1108/fixtures/DSP-07.json`.
 - **Owner:** #1153.
 
 ## G-07: Delivered and read have no evidence
@@ -116,8 +119,8 @@ fixture is the case a fix's test can start from.
   (`apps/desktop/src/runtime/http/work.ts:158`); only Practice's seed fills Delivered and Read
   (`apps/desktop/src/runtime/mock/seed.ts:184`).
 - **Rule:** accepted, delivered and read have different evidence, shown apart (#1144, #1153).
-- **Impact:** nothing claims delivery today, but nothing can show it either, and Practice shows states Connected never
-  has.
+- **Impact:** in Connected nothing claims delivery today, but nothing can show it either; Practice's seed shows
+  Delivered and Read, which Connected never has.
 - **Owner:** #1153.
 
 ## G-08: A job reads an unknown send as failed
@@ -130,9 +133,12 @@ fixture is the case a fix's test can start from.
 
 ## G-09: A Linear answer without an issue settles failed
 
-- **Code:** a Linear answer without success or without an issue id is a permanent fault, settled failed
-  (`apps/api/src/broker-actions.ts:106-107`).
-- **Rule:** an answer that may mean it went out is unknown (#1105).
+- **Code:** a Linear answer is read as made only with success and an issue id. Any other, `success: true` without an
+  issue id or no `success` at all among them, throws a permanent `provider_rejected` fault and settles failed
+  (`apps/api/src/broker-actions.ts:104-108`). An explicit `success: false` is Linear refusing, and failed is right for
+  it: the gap is the other answers.
+- **Rule:** only an explicit `success: false` is a permanent refusal, and any other answer without a readable issue id
+  settles unknown (`docs/decisions/360-activity-story.md:6`, #1105).
 - **Impact:** an issue that may exist is reported as never made.
 - **Owner:** #1105.
 
@@ -262,10 +268,35 @@ fixture is the case a fix's test can start from.
   host draws a `send_reply` step and says `Sent the reply "…" (approved: once).`
   (`apps/desktop/src/runtime/mock/host.ts:1526-1533`, `apps/desktop/src/runtime/mock/seed.ts:93`), and the settled
   card reads Approved with the reply's command beside it (`apps/desktop/src/chat/cards/Cards.slot.tsx:237-255`).
-  Nothing leaves the computer: the mock host answers every write (row MODE-01). The one desktop line that says Practice
-  reaches no customer is Buddy's greeting (`apps/desktop/src/i18n/en/buddy.ts:3`), not this turn's words.
+  The reply reaches no one: the mock host draws the send as a step on screen (row MODE-01). The one desktop line that
+  says Practice reaches no customer is Buddy's greeting (`apps/desktop/src/i18n/en/buddy.ts:3`), not this turn's words.
 - **Rule:** Practice says what it did not do, as the web and the phone do: "Approved. Practice sends nothing."
   (`packages/mobile-ui/src/strings/app.ts:734`, row MODE-06). A missing signal cannot produce a positive claim (#1108).
 - **Impact:** a person trying Practice on the desktop is told a reply went to a client, and the desktop and the phone
   tell the same sample's ending differently.
 - **Owner:** #1111 (Practice's sample reply), with #1080 for the card's words.
+
+## G-25: After a sign-out, the asks it had read stay listed
+
+- **Code:** signing out, or the API ending the session, stops the reads and forgets the shop in the runtime
+  (`apps/desktop/src/runtime/http/host.ts:478-499`), which then shows signed out with no kept read
+  (`apps/desktop/src/runtime/http/host.ts:838-844`), and the bridge reports closed
+  (`apps/desktop/src/runtime/http/index.ts:112-122`, `apps/desktop/src/state/createStore.ts:1283-1284`). No event
+  takes an ask out: on a closed bridge the store keeps every chat and the asks in them
+  (`apps/desktop/src/state/reducer.ts:1043-1056`), and Needs you lists the store's asks
+  (`apps/desktop/src/pages/NeedsPage.tsx:65-66`). The shops list empties
+  (`apps/desktop/src/state/createStore.ts:1163-1167`), and only the first-run setup fills the window
+  (`apps/desktop/src/app/App.tsx:187-189`), so the pages stay. An ask's buttons stay on, as they turn off only over a
+  kept read (`apps/desktop/src/runtime/link.ts:125-129`), and an answer is refused before it leaves, in the words
+  "Signed out. Sign in under Settings › General." (`apps/desktop/src/runtime/http/index.ts:84-86`,
+  `apps/desktop/src/i18n/en/rt.ts:25`).
+- **Rule:** sign-out clears everything, once (`.claude/rules/coderabbit-standard.md`), and the spec's sign-out ends on
+  the sign-in page (`docs/design/redesign/flows/account.md:398-399`).
+- **Impact:** the previous session's asks, and what each would send, stay on screen after a sign-out, shown as waiting
+  with no read behind them. Nothing is sent from them.
+- **Evidence:** read from source, traced through the lines above; not run in the app. The runtime's test "is signed
+  out, with nothing shown, for a session the API ended, even with a read kept"
+  (`apps/desktop/src/runtime/http/offline.test.ts`) covers the runtime, not the store.
+- **Owner:** #1079 (what Needs you shows without a live read), with plan row 377, which was added to the plan after the
+  inspected revision. Row 377 clears drafts, the Drafts list, the restart snapshot and loose files on a deliberate
+  sign-out, not asks, and an API that ends the session leaves the same asks.

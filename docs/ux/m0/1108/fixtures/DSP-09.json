@@ -2,15 +2,15 @@
   "row": "DSP-09",
   "kind": "synthetic",
   "label": "not measured",
-  "rule": "An answer that may mean it went out is not confirmed, not failed (#1105).",
+  "rule": "An answer that may mean the issue was made is not confirmed, not failed; only an explicit success: false is a refusal (docs/decisions/360-activity-story.md:6, #1105).",
   "given": {
     "operation": "linear.issue.create",
     "linearAnswer": {
-      "success": false
+      "success": true
     }
   },
-  "when": "The broker finishes the dispatch.",
+  "when": "Linear answers 200 with success: true and no issue, and the broker finishes the dispatch.",
   "expect": "unknown (not confirmed), never retried.",
-  "at_base": "A missing success or issue id is a permanent provider_rejected fault, settled failed (apps/api/src/broker-actions.ts:106-107).",
+  "at_base": "Any answer without both success and an issue id, this one included, throws a permanent provider_rejected fault and settles failed (apps/api/src/broker-actions.ts:104-108). The gap is the answers that may mean the issue was made: success: true without an issue id, as here, or no success at all. An explicit success: false is Linear refusing, and failed is right for it.",
   "existing_test": "none asserts the intended reading."
 }

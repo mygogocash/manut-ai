@@ -6,13 +6,14 @@
   "given": {
     "role": "helper",
     "grant": "Answer approvals",
+    "route": "POST /v1/web/approvals/{requestId}/decision",
     "ask": {
       "kind": "public_post",
       "status": "pending"
     }
   },
-  "when": "The helper opens the ask from a link and approves.",
-  "expect": "Code (today): 403 not_permitted, nothing recorded. The redesign README suggests the helper may answer when approvals were shared.",
-  "at_base": "packages/approval-core/src/roles.ts:5 and :16-21; docs/design/redesign/README.md:76; docs/decisions/2026-12-10-redesign-audit.md:15.",
-  "existing_test": "apps/api/test/session-decisions.test.ts proves the code's side."
+  "when": "The helper opens the link, signs in as themself (the redesign's \"Approving from a link\") and approves the ask on the web or the phone, whose route passes the decision to the session's own, POST /v1/approvals/{requestId}/decision (apps/api/src/web-session.ts:524-533).",
+  "expect": "Code (today): the web and the phone offer a helper no answer to a public post (packages/mobile-ui/src/cloud/needs.ts:211), and the route refuses one sent anyway: 403 not_permitted. The approval stays pending and its action as it was, and the attempt is written to the audit log as approval.decided, refused with not_permitted (apps/api/src/job-flow.ts:827-834, apps/api/test/session-decisions.test.ts:88-110). The redesign README suggests the helper may approve it (docs/design/redesign/README.md:76).",
+  "at_base": "packages/approval-core/src/roles.ts:5 and packages/approval-core/src/roles.ts:16-21; docs/design/redesign/README.md:76; docs/decisions/2026-12-10-redesign-audit.md:15. A chat link's share ask is the other public_post case, on a route of its own: POST /v1/chat-links/ask/decision answers a helper 403 not_yours before it reads any record (apps/api/src/chat-links.ts:139-140), so it never reaches approval-core and writes no attempt.",
+  "existing_test": "apps/api/test/session-decisions.test.ts proves the code's side: \"is refused for money, a public post, a payment confirmation and a command, approving or declining\"."
 }

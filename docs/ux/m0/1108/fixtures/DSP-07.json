@@ -13,6 +13,6 @@
   },
   "when": "The operator proposes a new reply to msg-1 (POST propose).",
   "expect": "Refused, or held for a check of action-1's operation, until action-1 is known. The same when action-1 cannot be read.",
-  "at_base": "OPEN_STATES is proposed, approved and dispatching (apps/api/src/pilot.ts:113), so a new action-2 is created (apps/api/src/pilot.ts:1700-1705) with a new LINE retry key (apps/api/src/broker-actions.ts:360). A failed read of action-1 counts as none (.catch(() => null)).",
+  "at_base": "OPEN_STATES is proposed, approved and dispatching (apps/api/src/pilot.ts:113), so a new action-2 is created (apps/api/src/pilot.ts:1700-1705) with a new LINE retry key (apps/api/src/broker-actions.ts:360). A failed read of action-1 counts as none (.catch(() => null) at apps/api/src/pilot.ts:1703).",
   "existing_test": "apps/api/test/pilot.test.ts covers the failed case only."
 }
