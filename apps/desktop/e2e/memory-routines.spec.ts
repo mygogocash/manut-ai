@@ -3,7 +3,8 @@
 // routine with no API, and over a stubbed desktop shell against an API that serves the owner's own memory and routines routes (as
 // apps/api does, docs/pilot-api.md, "Memory" and "Routines"), where each change goes with the shop's own owner session and exactly the
 // fields its route reads, a refusal is said in the owner's words, a change that got no answer is sent once and the list is read again to
-// see, and a shop the person only helps at has nothing to show or change. Both run on the app's own runtime, so the page asks for it
+// see, a fact the API marks not used is listed apart with its reason and Forget alone (item 378), and a shop the person only helps at has
+// nothing to show or change. Both run on the app's own runtime, so the page asks for it
 // (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the mock bridge, which has no memory, routines or shops.
 // The clock is fixed at 24 November 2026, so a routine's next run reads the same whatever day the suite runs.
 import { expect, test, type Page } from "@playwright/test";
@@ -337,9 +338,11 @@ type Stage = {
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Northlight Studio
  *  (and, with `shops: "several"`, Baan Suk too) and helps at Noi Photography, and an API that serves each owned shop's own memory and routines
- *  as apps/api's owner routes do, by the shop session the request carries. Every request is recorded on `window.__calls`. */
-async function stubShell(page: Page, shops: "one" | "several" = "one") {
-  await page.addInitScript(({ several }) => {
+ *  as apps/api's owner routes do, by the shop session the request carries. Every request is recorded on `window.__calls`. With `keptBefore`,
+ *  Northlight Studio's memory also holds a fact kept before item 364 whose words look like they hold a door code (made up), which the API
+ *  marks `notUsed` on the way out, as apps/api's `shown` does (item 378). */
+async function stubShell(page: Page, shops: "one" | "several" = "one", keptBefore = false) {
+  await page.addInitScript(({ several, keptBefore }) => {
     localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
     const w = window as unknown as Stage;
     w.__calls = [];
@@ -356,7 +359,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
       ...(several ? [{ ...suk, role: "owner" }] : []),
       { ...noi, role: "helper" },
     ];
-    type Fact = { id: string; text: string; status: "confirmed" | "waiting"; createdAt: number; updatedAt: number; correctedAt?: number; source: unknown };
+    type Fact = { id: string; text: string; status: "confirmed" | "waiting"; createdAt: number; updatedAt: number; correctedAt?: number; source: unknown; notUsed?: string };
     type Rt = Record<string, unknown>;
     const world: Record<string, { facts: Fact[]; next: number; routines: Rt[]; made: number }> = {
       [mali.id]: {
@@ -364,8 +367,9 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
           { id: "f1", text: "Rush work costs 25% more", status: "confirmed", createdAt: now - 5e6, updatedAt: now - 5e6, source: { kind: "document", name: "rate card", date: now - 20 * 86_400_000 } },
           { id: "f2", text: "Reply warmly and end with ค่ะ", status: "confirmed", createdAt: now - 4e6, updatedAt: now - 4e6, source: { kind: "edits", count: 12 } },
           { id: "f3", text: "Closed on Mondays", status: "waiting", createdAt: now - 3e6, updatedAt: now - 3e6, source: { kind: "customer", chat: "chat-17" } },
+          ...(keptBefore ? [{ id: "f9", text: "The back door code is 4821", status: "confirmed" as const, createdAt: now - 9e6, updatedAt: now - 9e6, source: { kind: "owner" }, notUsed: "looks_like_password" }] : []),
         ],
-        next: 4,
+        next: keptBefore ? 10 : 4,
         routines: [
           { id: "rt-0001-brief", name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" }, timeZone: "Asia/Bangkok", asksFirst: false, member: "ton", when: "Every day at 08:00", paused: false, next: iso(now + 86_400_000), createdAt: iso(now - 86_400_000), lastRun: null },
         ],
@@ -564,7 +568,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
         return answer;
       },
     };
-  }, { several: shops === "several" });
+  }, { several: shops === "several", keptBefore });
 }
 
 /** The calls to the API that are not the shop's own read, in order: what the owner's changes sent, and with which session.
@@ -674,6 +678,58 @@ test.describe("connected to an API", () => {
     await expect(page.getByTestId("memory-error")).toHaveText("That fact is gone already.");
     await expect(fact(page, "Rush work")).toHaveCount(0);
     await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
+  });
+
+  // Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password, a card number or an ID number
+  // stays on the owner's list, apart from what the team uses, marked not used with its reason beside it and Forget alone. Nothing deletes it
+  // but the owner's Forget, which goes through the same approval as any other fact's.
+  test("lists a fact the API marks not used apart, with its reason and Forget alone, and forgets it only through the approval (item 378)", async ({ page }) => {
+    const DOOR = "The back door code is 4821";
+    await stubShell(page, "one", true);
+    await openCustomize(page);
+    const group = page.getByTestId("memory-not-used");
+    await expect(group).toContainText("Kept, not used");
+    const row = group.getByTestId("fact-not-used");
+    await expect(row).toHaveCount(1);
+    await expect(row).toContainText(DOOR);
+    await expect(row).toContainText("Not used");
+    const why = row.getByTestId("fact-not-used-why");
+    await expect(why).toHaveText(
+      "That fact looks like it holds a password or a PIN. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the password or PIN if you need to.");
+    // Forget alone: the fact cannot be confirmed or corrected from its row, and it is not with what the team uses.
+    await expect(row.getByTestId("fact-confirm")).toHaveCount(0);
+    await expect(row.getByTestId("fact-correct")).toHaveCount(0);
+    await expect(known(page)).toHaveCount(2);
+    await expect(page.getByTestId("memory-known")).not.toContainText(DOOR);
+    // Forget names the reason, so a screen reader says why the fact is not used where the owner decides.
+    await expect(why).toHaveAttribute("id", "not-used-f9");
+    const forget = row.getByTestId("fact-forget");
+    await expect(forget).toHaveAttribute("aria-describedby", "not-used-f9");
+    expect(await fits(page)).toBe(true);
+    // Reading the list changed nothing: the API keeps the fact until the owner says otherwise.
+    expect(await changes(page)).toEqual([]);
+
+    // The row before it on the pane, read before it goes, is where the focus lands once it is forgotten.
+    const before = await page.getByTestId("memory-pane").locator("[data-fact]").evaluateAll((rows, words) => {
+      const at = rows.findIndex((r) => r.textContent?.includes(words));
+      return at > 0 ? rows[at - 1]?.getAttribute("data-fact") ?? null : null;
+    }, DOOR);
+    expect(before).not.toBeNull();
+    await forget.click();
+    await expect(page.getByTestId("forget-question")).toHaveText(
+      "Forget this? Your team already doesn't use it. Forgetting removes it for good, and your team doesn't learn it again unless you tell it yourself.");
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.getByTestId("forget-yes").click();
+    await expect(page.getByTestId("memory-not-used")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${before}"]`)).toBeFocused();
+    expect(await changes(page)).toEqual([
+      ["/v1/memory/removal", OWNER_MALI, { id: "f9", text: DOOR }],
+      ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: true }],
+      ["/v1/memory/forget", OWNER_MALI, { id: "f9", approval: "memory-removal-1" }],
+    ]);
+    // Nothing of the forgotten fact stays on the page or in storage.
+    expect(await page.content()).not.toContain(DOOR);
+    expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("door code");
   });
 
   test("says what the API refused in the owner's words: the team already knows it, and the fact is gone", async ({ page }) => {

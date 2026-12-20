@@ -1142,7 +1142,7 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
   });
 
   it("offers Forget beside a side kept before memory refused private words, which is never picked, and beside no other", () => {
-    const f = (id: string, text: string, disputes: string): MemoryFact => ({ id, text, status: "disputed", disputes, source: { kind: "owner" }, at: 1, correctedAt: null });
+    const f = (id: string, text: string, disputes: string): MemoryFact => ({ id, text, status: "disputed", disputes, source: { kind: "owner" }, at: 1, correctedAt: null, notUsed: null });
     const html = draw(memoryPane(ready([f("f1", "Ships in 2 days", "f2"), f("f2", "Ships in 2 days, PIN 4821", "f1")])), routinesPane(ready([])));
     const doubts = between(html, "memory-doubts", "remember-form");
     expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
@@ -1152,13 +1152,101 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
   });
 
   it("shows the side the owner did not pick apart, with only Forget", () => {
-    const f = (id: string, text: string, status: MemoryFact["status"]): MemoryFact => ({ id, text, status, disputes: null, source: { kind: "owner" }, at: 1, correctedAt: null });
+    const f = (id: string, text: string, status: MemoryFact["status"]): MemoryFact => ({ id, text, status, disputes: null, source: { kind: "owner" }, at: 1, correctedAt: null, notUsed: null });
     const html = draw(memoryPane(ready([f("f1", "Open until 8", "confirmed"), f("f2", "Open until 6", "overruled")])), routinesPane(ready([])));
     expect(words(between(html, "memory-known", "memory-overruled"))).not.toContain("Open until 6");
     const overruled = between(html, "memory-overruled", "remember-form");
     expect(words(overruled)).toContain("Not used You picked the other one");
     expect(count(overruled, 'data-testid="fact-forget"')).toBe(1);
     expect(count(overruled, "<button")).toBe(1);
+  });
+});
+
+describe("a fact the team keeps but does not use for its words (item 378), as the page draws it", () => {
+  const f = (id: string, text: string, status: MemoryFact["status"], notUsed: MemoryFact["notUsed"] = null, disputes: string | null = null): MemoryFact =>
+    ({ id, text, status, disputes, notUsed, source: { kind: "owner" }, at: 1, correctedAt: null });
+  // Facts kept before item 364 whose words look private (made-up numbers), and one the team uses.
+  const facts = [
+    f("f1", "Closed on Mondays", "confirmed"),
+    f("f2", "Ships in 2 days, door PIN 4821", "confirmed", "looks_like_password"),
+    f("f3", "Pay to card 4111 1111 1111 1111", "waiting", "looks_like_card_number"),
+    f("f4", "Owner's ID 1-2345-67890-12-1", "stale", "looks_like_id_number"),
+    f("f5", "Words a newer reading holds back", "confirmed", "other"),
+  ];
+
+  it("draws each apart from what the team uses, with its words, Not used, the reason and only Forget", () => {
+    const html = draw(memoryPane(ready(facts)), routinesPane(ready([])));
+    const known = between(html, "memory-known", "memory-not-used");
+    expect(count(known, 'data-testid="fact"')).toBe(1);
+    expect(words(known)).toContain("Closed on Mondays");
+    for (const part of ["memory-waiting", "memory-check", "memory-doubts", "memory-overruled"]) expect(html, part).not.toContain(`data-testid="${part}"`);
+    const kept = between(html, "memory-not-used", "remember-form");
+    expect(words(kept)).toContain("Kept, not used Each one says why");
+    expect(count(kept, 'data-testid="fact-not-used"')).toBe(4);
+    expect(count(kept, ">Not used</span>")).toBe(4);
+    expect(count(kept, 'data-testid="fact-not-used-why"')).toBe(4);
+    // Forget is the one thing it offers: no Correct, no It's true, no Still true, no pick.
+    expect(count(kept, "<button")).toBe(4);
+    expect(count(kept, 'data-testid="fact-forget"')).toBe(4);
+    for (const id of ["fact-correct", "fact-confirm", "fact-still-true", "fact-pick"]) expect(kept, id).not.toContain(`data-testid="${id}"`);
+    for (const key of ["memory.refuse.kept_looks_like_password", "memory.refuse.kept_looks_like_card_number", "memory.refuse.kept_looks_like_id_number", "memory.notUsed.other"] as const)
+      expect(words(kept), key).toContain(t(key));
+    expect(kept).toMatch(/<button[^>]*aria-label="Forget: Ships in 2 days, door PIN 4821"[^>]*aria-describedby="not-used-f2"[^>]*data-testid="fact-forget"/);
+    expect(kept).toMatch(/<p[^>]*id="not-used-f2"[^>]*data-testid="fact-not-used-why"/);
+  });
+
+  it("says the reason beside one side of a disagreement, in its pair, with Forget beside it and the other side to pick", () => {
+    const pair = [f("f6", "Open until 6", "disputed", null, "f7"), f("f7", "Open until 8, gate code 2468", "disputed", "other", "f6")];
+    const html = draw(memoryPane(ready(pair)), routinesPane(ready([])));
+    expect(html).not.toContain('data-testid="memory-not-used"');
+    const doubts = between(html, "memory-doubts", "remember-form");
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
+    // The API's word is enough for Forget, although this build reads nothing private in the words.
+    expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
+    expect(doubts).toMatch(/aria-label="Forget: Open until 8, gate code 2468"[^>]*aria-describedby="not-used-f7"/);
+    expect(words(doubts)).toContain(t("memory.notUsed.other"));
+  });
+
+  it("asks Forget in its row in words that say it is not used now, and draws every other question as before", () => {
+    const html = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f2" } }), routinesPane(ready([])));
+    const kept = between(html, "memory-not-used", "remember-form");
+    expect(words(between(kept, "forget-question"))).toContain(t("memory.notUsed.forgetAsk"));
+    expect(count(html, 'data-testid="forget-question"')).toBe(1);
+    expect(words(kept)).toContain("Ships in 2 days, door PIN 4821");
+    const plain = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f1" } }), routinesPane(ready([])));
+    expect(words(between(plain, "forget-question"))).toContain(t("memory.forgetAsk"));
+    expect(t("memory.notUsed.forgetAsk")).not.toBe(t("memory.forgetAsk"));
+  });
+
+  it("holds Forget while a request is on its way", () => {
+    const html = draw(memoryPane(ready(facts), {}, { busy: true }), routinesPane(ready([])));
+    const kept = between(html, "memory-not-used", "remember-form");
+    expect(count(kept, 'disabled=""')).toBe(4);
+  });
+
+  it("draws the part and its words in every language", () => {
+    for (const l of LANGS) {
+      setLang(l);
+      const kept = between(draw(memoryPane(ready(facts)), routinesPane(ready([]))), "memory-not-used", "remember-form");
+      for (const key of ["memory.notUsed.title", "memory.notUsed.note", "memory.notUsed.tag"] as const) expect(words(kept), `${l} ${key}`).toContain(t(key));
+    }
+  });
+
+  it("forgets one on the demo runtime: the part goes with its last fact, and nothing of its words is drawn", async () => {
+    const host = new MockHost({ now: () => BOOT });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+    // Practice as a build from before item 364 left it: nothing today can write such words, so the test puts them in the
+    // host's own state.
+    const own = host as unknown as { memory: { facts: object[]; nextId: number } };
+    const id = `f${own.memory.nextId}`;
+    own.memory = { ...own.memory, facts: [...own.memory.facts, { id, text: "Ships in 2 days, door PIN 4821", status: "confirmed", createdAt: 1, updatedAt: 1, source: { kind: "owner" } }], nextId: own.memory.nextId + 1 };
+    const before = await drawDemo({}, {}, rt);
+    expect(words(between(before, "memory-not-used", "remember-form"))).toContain("door PIN 4821");
+    await forgetFact(rt, id);
+    const after = await drawDemo({}, {}, rt);
+    expect(after).not.toContain('data-testid="memory-not-used"');
+    expect(after).not.toContain("4821");
   });
 });
 

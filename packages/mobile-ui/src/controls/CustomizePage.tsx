@@ -7,11 +7,16 @@
 //   3. only after that yes was settled does the page call the host's `forget`, which consumes that one yes.
 //
 // The page never calls step 3 without step 2's answer, and never calls step 2 from anything but a button.
+//
+// A fact Manut keeps but does not use (item 378: kept before memory refused words that look like a password or a PIN, a card number
+// or a full ID number) is listed last, tagged Not used, with the reason under it and only Forget. It's true is not offered, since
+// the API refuses it for such words, and Correct is not either: the reason says to forget the fact and tell Manut again without
+// the private part, as the desktop does.
 import { Button, Field } from "@manut/ui-kit";
 import { useCallback, useState } from "react";
 import { fill } from "../strings/frame";
 import { useEscape } from "../useEscape";
-import { orderedFacts, factTextOk, FACT_LIMIT, type CustomizeApi, type Done, type FactItem, type ForgetAsk } from "./model";
+import { orderedFacts, factTextOk, FACT_LIMIT, type CustomizeApi, type Done, type FactItem, type FactNotUsed, type ForgetAsk } from "./model";
 import { useList } from "./ScheduledPage";
 import type { ControlsWords } from "./words";
 import "./controls.css";
@@ -52,6 +57,22 @@ function refusalWords(w: ControlsWords, code: string, kept = false): string {
       return w.ownerOnly;
     default:
       return w.changeFailed;
+  }
+}
+
+/** Why Manut keeps a fact but does not use it (item 378), in the words a refused It's true says of the same fact, since they say
+ *  the same: what its words look like they hold, that Manut keeps it but cannot use it, and how to remove it. A reason this build
+ *  does not know says only that the fact is kept and not used. */
+function notUsedWords(w: ControlsWords, reason: FactNotUsed): string {
+  switch (reason) {
+    case "looks_like_password":
+      return w.looksLikePasswordKept;
+    case "looks_like_card_number":
+      return w.looksLikeCardNumberKept;
+    case "looks_like_id_number":
+      return w.looksLikeIdNumberKept;
+    default:
+      return w.notUsedOther;
   }
 }
 
@@ -177,7 +198,8 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
     );
   }
   const facts = orderedFacts(items);
-  const waiting = facts.some((f) => f.status === "waiting");
+  // The note is about facts that wait for the owner's OK, and a fact Manut does not use for its words waits for nothing.
+  const waiting = facts.some((f) => f.status === "waiting" && f.notUsed === null);
 
   return (
     <div className="pc-page" data-testid="customize">
@@ -209,14 +231,21 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
           const mine = busy === f.id;
           const asked = forgetting?.fact.id === f.id ? forgetting : null;
           const edit = editing?.id === f.id ? editing : null;
+          // Why Manut does not use the fact, said under it, and named by its Forget to a screen reader too.
+          const why = f.notUsed === null ? undefined : `not-used-${f.id}`;
           return (
-            <li key={f.id} className="pc-card" data-testid="fact" data-fact={f.id} data-status={f.status} aria-busy={mine || undefined}>
+            <li key={f.id} className="pc-card" data-testid="fact" data-fact={f.id} data-status={f.status} data-not-used={f.notUsed ?? undefined} aria-busy={mine || undefined}>
               <p className="pc-text">{f.text}</p>
               <p className="pc-meta">
-                {f.status === "waiting" ? `${w.waiting} · ` : ""}
+                {f.notUsed !== null ? `${w.notUsed} · ` : f.status === "waiting" ? `${w.waiting} · ` : ""}
                 {f.source}
                 {f.corrected ? ` · ${w.corrected}` : ""}
               </p>
+              {f.notUsed !== null && (
+                <p className="pc-hint" id={why} data-testid="fact-not-used-why">
+                  {notUsedWords(w, f.notUsed)}
+                </p>
+              )}
               {edit ? (
                 <div className="pc-form">
                   <Field label={w.correctLabel} value={edit.text} onChange={(text) => setEditing({ id: f.id, text })} limit={FACT_LIMIT} multiline rows={2} testId="correct-field" />
@@ -231,22 +260,24 @@ export function CustomizePage({ words: w, api }: CustomizePageProps) {
                 </div>
               ) : (
                 <div className="pc-actions">
-                  {f.status === "waiting" && (
+                  {f.status === "waiting" && f.notUsed === null && (
                     <Button kind="primary" busy={mine} busyLabel="…" aria-label={fill(w.itsTrueNamed, { text: f.text })} onClick={() => void confirm(f)} testId="fact-confirm">
                       {w.itsTrue}
                     </Button>
                   )}
-                  <Button kind="secondary" disabled={busy !== null} aria-label={fill(w.correctNamed, { text: f.text })} onClick={() => setEditing({ id: f.id, text: f.text })} testId="fact-correct">
-                    {w.correct}
-                  </Button>
-                  <Button kind="quiet" busy={mine && !asked} busyLabel="…" disabled={busy !== null && !mine} aria-label={fill(w.forgetNamed, { text: f.text })} onClick={() => void openForget(f)} testId="fact-forget">
+                  {f.notUsed === null && (
+                    <Button kind="secondary" disabled={busy !== null} aria-label={fill(w.correctNamed, { text: f.text })} onClick={() => setEditing({ id: f.id, text: f.text })} testId="fact-correct">
+                      {w.correct}
+                    </Button>
+                  )}
+                  <Button kind="quiet" busy={mine && !asked} busyLabel="…" disabled={busy !== null && !mine} aria-label={fill(w.forgetNamed, { text: f.text })} aria-describedby={why} onClick={() => void openForget(f)} testId="fact-forget">
                     {w.forget}
                   </Button>
                 </div>
               )}
               {asked && (
                 <div className="pc-ask" role="group" aria-label={w.forget} data-testid="forget-ask">
-                  <p>{fill(w.forgetAsk, { text: asked.fact.text })}</p>
+                  <p>{fill(asked.fact.notUsed === null ? w.forgetAsk : w.forgetAskNotUsed, { text: asked.fact.text })}</p>
                   <div className="pc-actions">
                     <Button kind="danger" busy={mine} busyLabel="…" onClick={() => void forget()} testId="forget-yes">
                       {w.forgetYes}

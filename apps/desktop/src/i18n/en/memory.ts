@@ -60,4 +60,12 @@ export const memory = {
   "memory.refuse.kept_looks_like_password": "That fact looks like it holds a password or a PIN. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the password or PIN if you need to.",
   "memory.refuse.kept_looks_like_card_number": "That fact looks like it holds a card number. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the card number if you need to.",
   "memory.refuse.kept_looks_like_id_number": "That fact looks like it holds a full ID number. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the ID number if you need to.",
+  // Facts the team keeps and does not use for their words (item 378): their own group, each with a tag, the reason (the kept
+  // words above) and Forget; `other` is a reason this version cannot show, which still never says the fact is used. Forget's
+  // question for such a fact says it is not used now, since "stops using it" would say it was
+  "memory.notUsed.title": "Kept, not used",
+  "memory.notUsed.note": "Each one says why",
+  "memory.notUsed.tag": "Not used",
+  "memory.notUsed.other": "Your team still keeps this fact but doesn't use it, for a reason this version of the app can't show. Forget it if you don't need it.",
+  "memory.notUsed.forgetAsk": "Forget this? Your team already doesn't use it. Forgetting removes it for good, and your team doesn't learn it again unless you tell it yourself.",
 };

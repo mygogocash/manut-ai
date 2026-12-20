@@ -16,6 +16,7 @@ import {
   memoryDo,
   memoryReduce,
   memoryStep,
+  notUsedText,
   refusalText,
   rememberReady,
   sourceLine,
@@ -38,6 +39,7 @@ const fact = (id: string, text: string, status: MemoryFact["status"] = "confirme
   disputes: null,
   at: day(2026, 11, 1),
   correctedAt: null,
+  notUsed: null,
   ...over,
 });
 
@@ -598,5 +600,64 @@ describe("Memory's doubts on the page (item 237w)", () => {
       expect(step.action, code).toEqual({ type: "failed", message: t("memory.doubt.lost") });
       expect(step.reread, code).toBe(true);
     }
+  });
+});
+
+describe("a fact the team keeps but does not use for its words (item 378)", () => {
+  /** A fact kept before item 364 whose words the API names as not used, as `memory.list` reads it. */
+  const kept = (id: string, status: MemoryFact["status"], notUsed: MemoryFact["notUsed"] = "looks_like_password", over: Partial<MemoryFact> = {}) =>
+    fact(id, `Door PIN 4821 (${id})`, status, { kind: "owner" }, { notUsed, ...over });
+  /** Calls whose Forget answers that `id` is gone, and that refuse everything else. */
+  const forgetting = (): MemoryCalls => {
+    const no = async (): Promise<never> => {
+      throw { code: "internal", message: "" };
+    };
+    return { memoryRemember: no, memoryConfirm: no, memoryPick: no, memoryCorrect: no, memoryForget: async (id) => ({ fact: id }) };
+  };
+
+  it("puts it in its own group whatever its state, never with what the team uses, waits on, checks or did not pick", () => {
+    const strange = kept("f6", "archived" as MemoryFact["status"], "other");
+    const facts = [fact("f1", "Closed on Mondays"), kept("f2", "confirmed"), kept("f3", "waiting", "looks_like_card_number"), kept("f4", "stale", "looks_like_id_number"), kept("f5", "overruled"), strange];
+    const g = groupFacts(facts);
+    expect(g.known.map((f) => f.id)).toEqual(["f1"]);
+    expect(g.notUsed.map((f) => f.id)).toEqual(["f2", "f3", "f4", "f5", "f6"]);
+    expect([...g.waiting, ...g.check, ...g.overruled, ...g.pairs.flat()]).toEqual([]);
+  });
+
+  it("keeps one side of a disagreement beside its other side, which the owner can still pick, and a side alone with the rest", () => {
+    const six = kept("f6", "disputed", "looks_like_password", { disputes: "f7" });
+    const seven = fact("f7", "Open until 8", "disputed", { kind: "owner" }, { disputes: "f6" });
+    const g = groupFacts([six, seven]);
+    expect(g.pairs.map(([a, b]) => [a.id, b.id])).toEqual([["f6", "f7"]]);
+    expect(g.notUsed).toEqual([]);
+    // Its other side gone, it is one more fact the team does not use, rather than one to check with Still true and Correct.
+    expect(groupFacts([six]).notUsed.map((f) => f.id)).toEqual(["f6"]);
+    expect(groupFacts([six]).check).toEqual([]);
+    expect(groupFacts([seven]).check.map((f) => f.id)).toEqual(["f7"]);
+  });
+
+  it("says the reason in the words a refused It's true says of the same fact, in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(notUsedText("looks_like_password"), lang).toBe(t("memory.refuse.kept_looks_like_password"));
+      expect(notUsedText("looks_like_card_number"), lang).toBe(t("memory.refuse.kept_looks_like_card_number"));
+      expect(notUsedText("looks_like_id_number"), lang).toBe(t("memory.refuse.kept_looks_like_id_number"));
+      expect(notUsedText("other"), lang).toBe(t("memory.notUsed.other"));
+      for (const k of ["memory.notUsed.title", "memory.notUsed.note", "memory.notUsed.tag", "memory.notUsed.other", "memory.notUsed.forgetAsk"] as const) expect(t(k).trim(), `${lang} ${k}`).not.toBe("");
+    }
+  });
+
+  it("says of a reason this build cannot show that the fact is kept and not used, never that it is used", () => {
+    expect(notUsedText("other")).toMatch(/doesn't use it/);
+    expect(notUsedText("other")).not.toMatch(/password|card|ID number/i);
+  });
+
+  it("forgets it like any other fact: it leaves the list and every group, and nothing else moves", async () => {
+    const facts = [fact("f1", "Closed on Mondays"), kept("f2", "confirmed"), kept("f3", "waiting", "looks_like_card_number")];
+    const step = await memoryDo(forgetting(), facts, { what: "forget", fact: "f2" });
+    expect(step.action).toEqual({ type: "done", what: "forget" });
+    expect(step.facts.map((f) => f.id)).toEqual(["f1", "f3"]);
+    expect(groupFacts(step.facts).notUsed.map((f) => f.id)).toEqual(["f3"]);
+    expect(JSON.stringify(step.facts)).not.toContain("(f2)");
   });
 });

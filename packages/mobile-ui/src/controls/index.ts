@@ -6,10 +6,12 @@ export { DataPage, type DataPageProps } from "./DataPage";
 export { PasswordField, takePassword, type PasswordFieldProps } from "./PasswordField";
 export {
   FACT_LIMIT,
+  FACT_NOT_USED_REASONS,
   SIGN_IN_MEMBERS,
   factTextOk,
   lastMonth,
   namesMatch,
+  notUsedOf,
   orderedFacts,
   originsOf,
   type BooksRun,
@@ -19,6 +21,7 @@ export {
   type DataApi,
   type Done,
   type FactItem,
+  type FactNotUsed,
   type ForgetAsk,
   type RoutineAsk,
   type GoogleState,

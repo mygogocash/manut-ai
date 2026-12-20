@@ -3,13 +3,14 @@
 // refused step never reach the next one.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { CustomizeApi, Done, FactItem } from "../src/controls/model";
+import { notUsedOf, orderedFacts, type CustomizeApi, type Done, type FactItem } from "../src/controls/model";
 import { CustomizePage } from "../src/controls/CustomizePage";
+import { fill } from "../src/strings/frame";
 import { controlsWords as w } from "./words";
 
-const closed: FactItem = { id: "f1", text: "We close on the first Monday.", status: "confirmed", source: "You told Manut", corrected: false };
-const free: FactItem = { id: "f2", text: "Free delivery above 500 baht.", status: "confirmed", source: "Learned by Manut", corrected: false };
-const guess: FactItem = { id: "f3", text: "Customers like their name first.", status: "waiting", source: "Learned by Manut", corrected: false };
+const closed: FactItem = { id: "f1", text: "We close on the first Monday.", status: "confirmed", source: "You told Manut", corrected: false, notUsed: null };
+const free: FactItem = { id: "f2", text: "Free delivery above 500 baht.", status: "confirmed", source: "Learned by Manut", corrected: false, notUsed: null };
+const guess: FactItem = { id: "f3", text: "Customers like their name first.", status: "waiting", source: "Learned by Manut", corrected: false, notUsed: null };
 
 const ok = <T,>(value: T): Done<T> => ({ ok: true, value });
 const ASK = { id: "ask-1", revision: 1 };
@@ -23,7 +24,7 @@ function host(facts: FactItem[] = [closed, free, guess]) {
     });
   const api = {
     list: track("list", async () => ok(facts)),
-    remember: track("remember", async (text: string) => ok<FactItem>({ id: "f9", text, status: "confirmed", source: "You told Manut", corrected: false })),
+    remember: track("remember", async (text: string) => ok<FactItem>({ id: "f9", text, status: "confirmed", source: "You told Manut", corrected: false, notUsed: null })),
     confirm: track("confirm", async (id: string) => ok({ ...facts.find((f) => f.id === id)!, status: "confirmed" as const })),
     correct: track("correct", async (id: string, text: string) => ok({ ...facts.find((f) => f.id === id)!, text, status: "confirmed" as const, corrected: true })),
     openForget: track("openForget", async (_fact: FactItem): Promise<Done<typeof ASK>> => ok(ASK)),
@@ -253,5 +254,58 @@ describe("Forget, in three steps", () => {
     expect((await within(fact("f1")).findByTestId("fact-error")).textContent).toBe(w.factChanged);
     expect(within(fact("f1")).queryByTestId("forget-ask")).toBeNull();
     expect(api.decideForget).not.toHaveBeenCalled();
+  });
+});
+
+describe("a fact Manut keeps but does not use (item 378)", () => {
+  // Facts kept before memory refused words that look private (made-up numbers), as the API names them.
+  const pin: FactItem = { id: "f4", text: "Ships in 2 days, door PIN 4821", status: "confirmed", source: "You told Manut", corrected: false, notUsed: "looks_like_password" };
+  const card: FactItem = { id: "f5", text: "Pay to card 4111 1111 1111 1111", status: "waiting", source: "Learned by Manut", corrected: false, notUsed: "looks_like_card_number" };
+  const odd: FactItem = { id: "f6", text: "Words a newer reading holds back", status: "confirmed", source: "You told Manut", corrected: false, notUsed: "other" };
+
+  it("reads the API's word as it says it, and anything else it sends as not used, never as used", () => {
+    expect([undefined, null, "looks_like_password", "looks_like_card_number", "looks_like_id_number", "looks_like_bank_account", "", 7, {}].map(notUsedOf))
+      .toEqual([null, null, "looks_like_password", "looks_like_card_number", "looks_like_id_number", "other", "other", "other", "other"]);
+    expect(orderedFacts([pin, closed, card, guess, odd, free]).map((f) => f.id)).toEqual(["f3", "f1", "f2", "f4", "f5", "f6"]);
+  });
+
+  it("lists it last, tagged Not used, with the reason under it and only Forget, whatever its status", async () => {
+    await draw(host([pin, closed, card, guess, odd]).api);
+    expect([...document.querySelectorAll("[data-fact]")].map((e) => e.getAttribute("data-fact"))).toEqual(["f3", "f1", "f4", "f5", "f6"]);
+    for (const [f, why] of [[pin, w.looksLikePasswordKept], [card, w.looksLikeCardNumberKept], [odd, w.notUsedOther]] as const) {
+      const row = fact(f.id);
+      expect(row.getAttribute("data-not-used"), f.id).toBe(f.notUsed);
+      expect(row.querySelector(".pc-meta")?.textContent, f.id).toBe(`${w.notUsed} · ${f.source}`);
+      expect(within(row).getByTestId("fact-not-used-why").textContent, f.id).toBe(why);
+      expect(within(row).queryByTestId("fact-confirm"), f.id).toBeNull();
+      expect(within(row).queryByTestId("fact-correct"), f.id).toBeNull();
+      const forget = within(row).getByTestId("fact-forget");
+      expect(forget.getAttribute("aria-describedby")?.split(" "), f.id).toContain(`not-used-${f.id}`);
+      expect(document.getElementById(`not-used-${f.id}`)?.textContent, f.id).toBe(why);
+    }
+    // A fact the team uses keeps its own card, with no reason.
+    expect(fact("f1").getAttribute("data-not-used")).toBeNull();
+    expect(within(fact("f1")).queryByTestId("fact-not-used-why")).toBeNull();
+    expect(within(fact("f1")).getByTestId("fact-correct")).toBeTruthy();
+  });
+
+  it("says nothing of waiting for the OK when the only fact that waits is one Manut does not use", async () => {
+    await draw(host([closed, card]).api);
+    expect(screen.queryByText(w.waitingNote)).toBeNull();
+    expect(fact("f5").textContent).not.toContain(w.waiting);
+  });
+
+  it("asks Forget in words that say Manut does not use it now, and forgets it in the three steps, leaving no word of it", async () => {
+    const { api, calls } = host([closed, pin]);
+    await draw(api);
+    fireEvent.click(within(fact("f4")).getByTestId("fact-forget"));
+    const ask = await screen.findByTestId("forget-ask");
+    expect(ask.querySelector("p")?.textContent).toBe(fill(w.forgetAskNotUsed, { text: pin.text }));
+    fireEvent.click(within(ask).getByTestId("forget-yes"));
+    await waitFor(() => expect(document.querySelector('[data-fact="f4"]')).toBeNull());
+    expect(calls).toEqual(["list", "openForget", "decideForget", "forget"]);
+    expect(api.decideForget).toHaveBeenCalledWith(ASK, true);
+    expect(document.body.textContent).not.toContain("4821");
+    expect(screen.getByTestId("customize-said").textContent).toBe(w.forgotten);
   });
 });

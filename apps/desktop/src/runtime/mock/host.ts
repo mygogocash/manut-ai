@@ -19,6 +19,7 @@ import {
   correct as correctFact,
   emptyState,
   forget as forgetFact,
+  notUsedReason,
   pick as pickFact,
   propose,
   sourceChanged,
@@ -1030,6 +1031,9 @@ export class MockHost {
       text: f.text,
       status: f.status,
       disputes: f.status === "disputed" && f.disputes !== undefined ? f.disputes : null,
+      // Practice's own memory is read by the package's rule, as the API reads a shop's (item 378): `usable` leaves such a fact out of
+      // what Manut is told here (`buddyInstructions`), so the page says so.
+      notUsed: notUsedReason(f),
       source: sourceView(f.source),
       at: f.updatedAt / 1000,
       correctedAt: f.correctedAt === undefined ? null : f.correctedAt / 1000,

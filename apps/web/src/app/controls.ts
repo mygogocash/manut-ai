@@ -13,7 +13,7 @@
 //
 // Nothing here keeps a token (the session is in cookies the page cannot read), and nothing is logged.
 import { ALLOWANCE_SCOPES, decodeDecision, decodeRequest, grantAllowance, toKnownRequest, type ApprovalRequest } from "@manut/approval-core";
-import type { ControlsWords, CustomizeApi, Done, FactItem, ForgetAsk, RoutineAsk, RoutineItem, ScheduledApi } from "@manut/mobile-ui/shell";
+import { notUsedOf, type ControlsWords, type CustomizeApi, type Done, type FactItem, type ForgetAsk, type RoutineAsk, type RoutineItem, type ScheduledApi } from "@manut/mobile-ui/shell";
 import type { PilotApi, WebAnswer, WebShopRoute } from "../api";
 
 export const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -149,9 +149,13 @@ function factOf(raw: unknown, words: Pick<ControlsWords, "sourceOwner" | "source
   // Only a confirmed fact is shown as used. Every other state (waiting, either side of a disagreement, a fact whose source
   // changed, one the owner overruled, and any state this build does not know) is held back by the API and shown here as
   // waiting for the owner (item 237w): never as used, and never dropping the whole list. Its "It's true" settles a fact to
-  // be checked; on one side of a disagreement the API refuses it, since only the desktop's "Which is right?" picks one.
+  // be checked; on one side of a disagreement the API refuses it, since only the desktop's "Which is right?" picks one. A fact the
+  // team keeps but does not use for its words (item 378) carries the API's `notUsed`, read as the API says it, in any state.
   const status = raw.status === "confirmed" ? "confirmed" : "waiting";
-  return { id, text: body, status, source: source === "owner" ? words.sourceOwner : words.sourceLearned, corrected: typeof raw.correctedAt === "number" };
+  return {
+    id, text: body, status, source: source === "owner" ? words.sourceOwner : words.sourceLearned, corrected: typeof raw.correctedAt === "number",
+    notUsed: notUsedOf(raw.notUsed),
+  };
 }
 
 /** What a held ask is: the request the API opened, the fact or routine (`subject`) and words it names, and whether the owner's yes for it was settled. */

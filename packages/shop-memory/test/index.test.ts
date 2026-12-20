@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  MAX_FACTS, MAX_TEXT, REFUSALS, compareForm, confirm, correct, emptyState, exportFacts, fingerprint, forget, normalise, pick, propose,
-  remember, textRefusal, usable, type MemoryState, type Fact, type FactSource,
+  MAX_FACTS, MAX_TEXT, NOT_USED_REASONS, REFUSALS, compareForm, confirm, correct, emptyState, exportFacts, fingerprint, forget, normalise,
+  notUsedReason, pick, propose, remember, textRefusal, usable, type MemoryState, type Fact, type FactSource,
 } from "../src/index";
 
 function ok(r: { ok: boolean }): asserts r is { ok: true; state: MemoryState; fact: Fact } {
@@ -251,11 +251,15 @@ describe("what memory never keeps", () => {
       nextId: 6,
     };
   }
-  it("leaves the words kept before as they are: read, used and exported as they were", () => {
+  it("leaves the words kept before as they are, read and exported, but never used (item 378)", () => {
     const s = keptBefore();
+    const before = JSON.stringify(s);
     expect(normalise(s)).toBe(s);
-    expect(usable(s).map((f) => f.id)).toEqual(["f1"]);
+    // f1 is confirmed, and the only fact a state would use: its words hold a card number, so the team does not.
+    expect(usable(s)).toEqual([]);
     expect(exportFacts(s).facts.map((f) => f.id)).toEqual(["f1", "f2", "f3", "f4", "f5"]);
+    // Nothing is deleted or changed by reading what is used.
+    expect(JSON.stringify(s)).toBe(before);
   });
   it("does not newly confirm kept words that look private: It's true, Still true and a pick refuse", () => {
     const s = keptBefore();
@@ -295,6 +299,99 @@ describe("what memory never keeps", () => {
     ok(c);
     expect(c.fact).toMatchObject({ status: "confirmed", correctedAt: 2 });
     for (const id of ["f1", "f2", "f3", "f5"]) expect(forget(s, id).ok).toBe(true);
+  });
+});
+
+// Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password or a PIN, a card
+// number or a full ID number is kept and shown, never deleted by itself, and never used. The numbers are made up.
+describe("what the team does not use", () => {
+  const CARD = "Our card is 4111 1111 1111 1111";
+  const ID = "Owner's ID 1-2345-67890-12-1";
+  const PASSWORD = "The Shopee password is Shopee2026!";
+  const at = { createdAt: 1, updatedAt: 1 };
+  const fact = (id: string, text: string, status: Fact["status"] = "confirmed"): Fact => ({ id, text, status, source: { kind: "owner" }, ...at });
+  const state = (...facts: Fact[]): MemoryState => ({ facts, forgotten: [], nextId: facts.length + 1 });
+
+  it("names what each fact's words look like they hold, and nothing for ordinary words", () => {
+    expect(notUsedReason(fact("f1", CARD))).toBe("looks_like_card_number");
+    expect(notUsedReason(fact("f1", ID))).toBe("looks_like_id_number");
+    expect(notUsedReason(fact("f1", PASSWORD))).toBe("looks_like_password");
+    expect(notUsedReason(fact("f1", "รหัสผ่านคือ abc123"))).toBe("looks_like_password");
+    expect(notUsedReason(fact("f1", "We close on Mondays"))).toBeNull();
+    // A rule about passwords holds none, and neither does an order number after the word saying it is one.
+    expect(notUsedReason(fact("f1", "Never ask a customer for their password"))).toBeNull();
+    expect(notUsedReason(fact("f1", "Order 4111111111111111 was sent"))).toBeNull();
+    for (const text of [CARD, ID, PASSWORD]) expect(NOT_USED_REASONS).toContain(notUsedReason(fact("f1", text)));
+  });
+  it("answers the kind only, never the words or a part of them", () => {
+    expect(JSON.stringify([CARD, ID, PASSWORD].map((text) => notUsedReason(fact("f1", text))))).not.toMatch(/4111|1111|2345|67890|Shopee/);
+  });
+  it("leaves a confirmed fact that looks private out of what the team uses, of each kind, and keeps every other", () => {
+    const s = state(fact("f1", "We close on Mondays"), fact("f2", CARD), fact("f3", ID), fact("f4", PASSWORD), fact("f5", "Rush work costs 25% more"));
+    expect(usable(s).map((f) => f.id)).toEqual(["f1", "f5"]);
+  });
+  it("leaves it out whatever its state, and holds every state but confirmed back as before", () => {
+    for (const status of ["waiting", "stale", "overruled"] as const) expect(usable(state(fact("f1", CARD, status)))).toEqual([]);
+    expect(usable(state(fact("f1", "Ships in 2 days", "waiting")))).toEqual([]);
+  });
+  it("deletes nothing: the state is the same object with the same facts, and the export holds every one as it was", () => {
+    const s = state(fact("f1", CARD), fact("f2", "We close on Mondays"));
+    const before = JSON.stringify(s);
+    expect(usable(s).map((f) => f.id)).toEqual(["f2"]);
+    expect(normalise(s)).toBe(s);
+    expect(JSON.stringify(s)).toBe(before);
+    expect(exportFacts(s)).toEqual({ facts: s.facts, forgottenCount: 0 });
+    // The export carries no word of the facts' use: it is what is kept.
+    expect(Object.keys(exportFacts(s).facts[0] ?? {})).not.toContain("notUsed");
+  });
+  it("stays kept through other changes: a new fact and a confirm leave it as it is and unused", () => {
+    let s = state(fact("f1", CARD), fact("f2", "Ships in 2 days", "waiting"));
+    const added = remember(s, "We close on Mondays", 2);
+    ok(added);
+    const confirmed = confirm(added.state, "f2", 3);
+    ok(confirmed);
+    s = confirmed.state;
+    expect(s.facts.find((f) => f.id === "f1")).toEqual(fact("f1", CARD));
+    expect(usable(s).map((f) => f.id)).toEqual(["f2", "f3"]);
+    // "It's true" on the kept card answers the fact unchanged, and does not make it one the team uses.
+    const again = confirm(s, "f1", 4);
+    ok(again);
+    expect(again.state).toBe(s);
+    expect(usable(again.state).map((f) => f.id)).toEqual(["f2", "f3"]);
+  });
+  it("is used again only once the owner corrects it to words that hold nothing private", () => {
+    const s = state(fact("f1", CARD));
+    // A correction to other private words is refused, and the fact stays as it was, unused.
+    const refused = correct(s, "f1", "Our card is 5555 5555 5555 4444 now", 2);
+    expect(refused).toMatchObject({ ok: false, reason: "looks_like_card_number" });
+    expect(refused.state).toBe(s);
+    const c = correct(s, "f1", "We take card payments in the shop", 2);
+    ok(c);
+    expect(notUsedReason(c.fact)).toBeNull();
+    expect(usable(c.state).map((f) => f.text)).toEqual(["We take card payments in the shop"]);
+  });
+  it("is forgotten cleanly: its words go, only their fingerprint stays, and the team cannot learn them again", () => {
+    const s = state(fact("f1", PASSWORD), fact("f2", "We close on Mondays"));
+    const f = forget(s, "f1");
+    expect(f.ok).toBe(true);
+    expect(f.state.facts.map((x) => x.id)).toEqual(["f2"]);
+    expect(f.state.forgotten).toEqual([fingerprint(PASSWORD)]);
+    expect(JSON.stringify(f.state)).not.toContain("Shopee");
+    expect(propose(f.state, PASSWORD, doc, 2)).toMatchObject({ ok: false, reason: "looks_like_password" });
+    expect(usable(f.state).map((x) => x.id)).toEqual(["f2"]);
+  });
+  it("reads the words up to the length every write keeps, and a kept text past it as it always was", () => {
+    // `MAX_TEXT` characters with a card number in them are read; one more is not scanned, as no write since this package began
+    // could keep it.
+    const padded = (n: number) => `${CARD} ${"x".repeat(n - CARD.length - 1)}`;
+    expect([...padded(MAX_TEXT)]).toHaveLength(MAX_TEXT);
+    expect(notUsedReason(fact("f1", padded(MAX_TEXT)))).toBe("looks_like_card_number");
+    expect(notUsedReason(fact("f1", padded(MAX_TEXT + 1)))).toBeNull();
+    expect(usable(state(fact("f1", padded(MAX_TEXT)))).map((f) => f.id)).toEqual([]);
+  });
+  it("never throws on words storage holds in a shape no write makes", () => {
+    expect(notUsedReason({ text: 5 as unknown as string })).toBeNull();
+    expect(notUsedReason({ text: "" })).toBeNull();
   });
 });
 

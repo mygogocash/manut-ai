@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
@@ -105,12 +105,12 @@ export interface MemoryPaneProps {
 }
 
 /** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
- *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), and the side the
- *  owner did not pick (Forget). */
-type RowKind = "known" | "waiting" | "pair" | "check" | "overruled";
+ *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), the side the
+ *  owner did not pick (Forget), and a fact the team keeps but does not use for its words (item 378: the reason, and Forget). */
+type RowKind = "known" | "waiting" | "pair" | "check" | "overruled" | "notUsed";
 
 const ROW_TEST_ID: Record<RowKind, string> = {
-  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled",
+  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled", notUsed: "fact-not-used",
 };
 
 function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind: RowKind }) {
@@ -162,8 +162,9 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <div className="strong">
             <Words text={fact.text} />
           </div>
+          {/* A fact the team does not use (item 378) is not one it stops using, so its question says what Forget changes for it. */}
           <p className="mut small" data-testid="forget-question">
-            {t("memory.forgetAsk")}
+            {t(fact.notUsed === null ? "memory.forgetAsk" : "memory.notUsed.forgetAsk")}
           </p>
         </div>
         <button type="button" className="btn danger solid" disabled={ui.busy} onClick={() => p.onForget(fact.id)} data-testid="forget-yes">
@@ -175,8 +176,11 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
       </div>
     );
 
+  // Why the team does not use the fact (item 378), said beside it in its own row, so the reason and Forget stand together, and
+  // Forget names the reason to a screen reader too.
+  const whyNotUsed = fact.notUsed === null ? undefined : `not-used-${fact.id}`;
   const forgetButton = (
-    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} data-testid="fact-forget">
+    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} aria-describedby={whyNotUsed} data-testid="fact-forget">
       {t("memory.forget")}
     </button>
   );
@@ -189,6 +193,11 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <Words text={fact.text} />
         </div>
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
+        {fact.notUsed !== null && (
+          <p className="small" id={whyNotUsed} data-testid="fact-not-used-why">
+            {notUsedText(fact.notUsed)}
+          </p>
+        )}
       </div>
       {kind === "pair" ? (
         <>
@@ -196,8 +205,15 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
             {t("memory.doubt.pick")}
           </button>
           {/* Words kept before item 364 that look private are never picked, and one side of a disagreement cannot be corrected,
-              so Forget is the way to remove them, here, where both sides may look private. */}
-          {keptLooksPrivate(fact.text) && forgetButton}
+              so Forget is the way to remove them, here, where both sides may look private. The API's word that the team does not
+              use the fact counts as much as this build's reading of its words, so a newer reading than this build's still offers
+              Forget. */}
+          {(keptLooksPrivate(fact.text) || fact.notUsed !== null) && forgetButton}
+        </>
+      ) : kind === "notUsed" ? (
+        <>
+          <span className="tag">{t("memory.notUsed.tag")}</span>
+          {forgetButton}
         </>
       ) : kind === "check" ? (
         <>
@@ -239,7 +255,7 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
 function MemoryPane(p: MemoryPaneProps) {
   const { state, ui } = p;
   const loading = state.kind === "loading";
-  const { known, pairs, check, waiting, overruled } = groupFacts(state.kind === "ready" ? state.value : []);
+  const { known, pairs, check, waiting, overruled, notUsed } = groupFacts(state.kind === "ready" ? state.value : []);
   return (
     <div className="pane" data-arrive="memory" data-arrive-rows=".rowl.fact" data-testid="memory-pane" aria-busy={loading || undefined}>
       {ui.error && (
@@ -298,6 +314,16 @@ function MemoryPane(p: MemoryPaneProps) {
           <Band left={t("memory.overruled.title")} right={t("memory.overruled.note")} />
           {overruled.map((f) => (
             <FactRow key={f.id} fact={f} p={p} kind="overruled" />
+          ))}
+        </div>
+      )}
+      {/* Facts the team keeps and does not use for their words (item 378), each with the reason and Forget. Nothing here is
+          removed until the owner forgets it. */}
+      {notUsed.length > 0 && (
+        <div className="part" data-testid="memory-not-used">
+          <Band left={t("memory.notUsed.title")} right={t("memory.notUsed.note")} />
+          {notUsed.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="notUsed" />
           ))}
         </div>
       )}

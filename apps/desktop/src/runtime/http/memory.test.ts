@@ -4,7 +4,7 @@
 // sends (the route, the shop's own session, exactly the fields the route reads), for every refusal it can get and the words each is
 // said in, for a shop the person only helps at, for the shop the change names, while only a kept read is shown, and for a change that
 // got no answer, which is never sent again.
-import { MAX_FACTS, MAX_TEXT, propose } from "@manut/shop-memory";
+import { MAX_FACTS, MAX_TEXT, propose, type Fact, type MemoryState } from "@manut/shop-memory";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../../i18n";
 import type { BridgeError } from "../../lib/protocol";
@@ -12,7 +12,7 @@ import { createStore } from "../../state/store";
 import { ShopCache } from "./cache";
 import { HttpHost } from "./host";
 import { HttpRuntime } from "./index";
-import { decodeFact, decodeFacts, decodeSource } from "./memory";
+import { decodeFact, decodeFacts, decodeNotUsed, decodeSource } from "./memory";
 import { ApiSession } from "./session";
 import { fakeApi, keptPlain, learned, memoryCacheStore, memoryVault, ORIGIN, serveShop, serveShops, SHOP_A, SHOP_B, shopToken, storedSession, T0, useMicrotaskCrypto, type FakeApi } from "./testkit";
 
@@ -194,7 +194,7 @@ describe("what the page is told when the team's memory cannot be read", () => {
 
   it("decodes a fact the owner corrected, and every kind of source, as the package writes them", () => {
     const fact = { id: "f9", text: "Closed on Sundays", status: "confirmed", createdAt: 1000, updatedAt: 5000, correctedAt: 5000, source: { kind: "customer", chat: "c1" } };
-    expect(decodeFact(fact)).toEqual({ id: "f9", text: "Closed on Sundays", status: "confirmed", disputes: null, source: { kind: "customer", chat: "c1" }, at: 5, correctedAt: 5 });
+    expect(decodeFact(fact)).toEqual({ id: "f9", text: "Closed on Sundays", status: "confirmed", disputes: null, notUsed: null, source: { kind: "customer", chat: "c1" }, at: 5, correctedAt: 5 });
     expect(decodeFact({ ...fact, correctedAt: undefined })?.correctedAt).toBeNull();
     for (const source of [{ kind: "owner" }, { kind: "document", name: "n", date: 4000 }, { kind: "edits", count: 3 }, { kind: "orders", days: 7 }, { kind: "connection", name: "n", detail: "d" }, { kind: "customer", chat: "c" }])
       expect(decodeSource(source), JSON.stringify(source)).not.toBeNull();
@@ -681,5 +681,85 @@ describe("Memory's doubts over the API (item 237w)", () => {
     ] } });
     const { facts } = await req("memory.list", {});
     expect(facts.map((f: { id: string; status: string }) => [f.id, f.status])).toEqual([["f1", "confirmed"], ["f2", "stale"], ["f3", "stale"], ["f4", "stale"], ["f5", "stale"]]);
+  });
+});
+
+describe("a fact kept before item 364 whose words look private, over the API (item 378)", () => {
+  const PIN = "Ships in 2 days, door PIN 4821";
+  const CARD = "Pay to card 4111 1111 1111 1111";
+  const ID = "Owner's ID 1-2345-67890-12-1";
+  /** Northlight Studio's memory with facts an older API kept before memory refused such words: nothing today can write them, so
+   *  they are put in the record as they were left. */
+  function keptFromBefore(shops: { memory: Record<string, MemoryState> }, extra: Partial<Fact>[] = []): MemoryState {
+    const base = BAAN_MALI();
+    const old: Fact[] = [
+      { id: "f6", text: PIN, status: "confirmed", createdAt: T0, updatedAt: T0, source: { kind: "owner" } },
+      { id: "f7", text: CARD, status: "waiting", createdAt: T0, updatedAt: T0, source: { kind: "customer", chat: "chat-1" } },
+      { id: "f8", text: ID, status: "stale", createdAt: T0, updatedAt: T0, source: { kind: "edits", count: 2 } },
+      ...extra.map((f, i) => ({ id: `f${9 + i}`, text: `Extra ${i}`, status: "confirmed" as const, createdAt: T0, updatedAt: T0, source: { kind: "owner" as const }, ...f })),
+    ];
+    const state = { ...base, facts: [...base.facts, ...old], nextId: 9 + extra.length };
+    shops.memory[SHOP_A.id] = state;
+    return structuredClone(state);
+  }
+
+  it("reads each such fact with the reason the API names, whatever its state, and every other fact with none", async () => {
+    const { shops, req } = await opened();
+    keptFromBefore(shops);
+    const { facts } = await req("memory.list", {});
+    expect(facts.map((f: { id: string; status: string; notUsed: unknown }) => [f.id, f.status, f.notUsed])).toEqual([
+      ["f1", "confirmed", null], ["f2", "confirmed", null], ["f3", "confirmed", null], ["f4", "confirmed", null], ["f5", "waiting", null],
+      ["f6", "confirmed", "looks_like_password"], ["f7", "waiting", "looks_like_card_number"], ["f8", "stale", "looks_like_id_number"],
+    ]);
+  });
+
+  it("removes nothing by reading: the record is as it was, every such fact still in it", async () => {
+    const { shops, req } = await opened();
+    const before = keptFromBefore(shops);
+    await req("memory.list", {});
+    await req("memory.list", {});
+    expect(shops.memory[SHOP_A.id]).toEqual(before);
+  });
+
+  it("reads a reason this build does not know as not used, never as used, and no reason as none", async () => {
+    const { api, req } = await opened();
+    const whole = { id: "f1", text: "Free shipping", status: "confirmed", createdAt: T0, updatedAt: T0, source: { kind: "owner" } };
+    api.on("GET", "/v1/memory", { status: 200, json: { tenant: SHOP_A.id, forgottenCount: 0, facts: [
+      whole, { ...whole, id: "f2", text: "B", notUsed: null }, { ...whole, id: "f3", text: "C", notUsed: "looks_like_bank_account" },
+      { ...whole, id: "f4", text: "D", notUsed: 7 }, { ...whole, id: "f5", text: "E", notUsed: "" }, { ...whole, id: "f6", text: "F", notUsed: "looks_like_password" },
+    ] } });
+    const { facts } = await req("memory.list", {});
+    expect(facts.map((f: { id: string; notUsed: unknown }) => [f.id, f.notUsed])).toEqual([["f1", null], ["f2", null], ["f3", "other"], ["f4", "other"], ["f5", "other"], ["f6", "looks_like_password"]]);
+    expect([undefined, null, "looks_like_card_number", "looks_like_id_number", "x", false, {}].map(decodeNotUsed)).toEqual([null, null, "looks_like_card_number", "looks_like_id_number", "other", "other", "other"]);
+  });
+
+  it("reads the reason on a change's answer too: the side of a disagreement the owner did not pick", async () => {
+    const { shops, req } = await opened();
+    keptFromBefore(shops, [{ text: "Open until 6, PIN 4821", status: "disputed", disputes: "f10" }, { text: "Open until 8", status: "disputed", disputes: "f9" }]);
+    const picked = await req("memory.pick", { shop: SHOP_A.id, fact: "f10" });
+    expect(picked.fact).toMatchObject({ id: "f10", status: "confirmed", notUsed: null });
+    expect(picked.overruled).toMatchObject({ id: "f9", status: "overruled", notUsed: "looks_like_password" });
+    // The private side itself is never picked: the API refuses it with its code, which the page says in the kept words
+    // (memoryDo), and nothing changes.
+    const staged = keptFromBefore(shops, [{ text: "Open until 6, PIN 4821", status: "disputed", disputes: "f10" }, { text: "Open until 8", status: "disputed", disputes: "f9" }]);
+    expect(await refusal(req("memory.pick", { shop: SHOP_A.id, fact: "f9" }))).toEqual({ code: "looks_like_password", message: t("memory.refuse.looks_like_password") });
+    expect(shops.memory[SHOP_A.id]).toEqual(staged);
+  });
+
+  it("forgets a confirmed one through the exact settled approval, and the next read holds no word of it", async () => {
+    const { api, shops, req } = await opened();
+    keptFromBefore(shops);
+    const before = sent(api).length;
+    expect(await forget(req, { shop: SHOP_A.id, fact: "f6" })).toEqual({ fact: "f6" });
+    const approval = (sent(api).at(-1)![3] as { approval: string }).approval;
+    expect(sent(api).slice(before)).toEqual([
+      ["POST", "/v1/memory/removal", OWNER_A, { id: "f6", text: PIN }],
+      ["POST", "/v1/memory/removal/decision", OWNER_A, { approval, seenRevision: 1, approve: true }],
+      ["POST", "/v1/memory/forget", OWNER_A, { id: "f6", approval }],
+    ]);
+    const { facts } = await req("memory.list", {});
+    expect(facts.map((f: { id: string }) => f.id)).toEqual(["f1", "f2", "f3", "f4", "f5", "f7", "f8"]);
+    expect(JSON.stringify(facts)).not.toContain("4821");
+    expect(shops.memory[SHOP_A.id]?.forgotten).toHaveLength(1);
   });
 });

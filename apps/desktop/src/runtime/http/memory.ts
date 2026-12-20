@@ -14,7 +14,9 @@
 //   `{ id, text }`, and never a shop, a tenant or a role, which the API refuses.
 // - What the API answers is read field by field. A fact this build cannot read whole makes the whole list unreadable rather than
 //   leave it out, since half of what the team knows is never shown as all of it; an answer to a change that this build cannot read
-//   is `unavailable`, never done, and the page reads the list again to see.
+//   is `unavailable`, never done, and the page reads the list again to see. Whether the team uses a fact for its words (item 378)
+//   is the API's `notUsed`, read as the API says it and never worked out here: the API is what uses facts, so its word is what
+//   the page shows, and a reason this build does not know still reads as not used.
 // - A change that got no answer (offline, too slow, a 5xx) is never sent again from here: the API may have it, and the page's next
 //   read of the list says. Every 5xx reaches this build as no answer, `memory_unavailable` among them.
 // - The live removal binding holds only the exact request until Forget succeeds. Successful Forget drops every binding for
@@ -22,9 +24,9 @@
 //   own state, and what the team knows stays out of the file kept for offline use. While only a kept read of
 //   the shop is shown (the API cannot be reached), nothing here is sent or read: the kept read holds none of it, and a change made
 //   blind could act on a list that moved on.
-import { MAX_FACTS, MAX_TEXT, statusOf } from "@manut/shop-memory";
+import { MAX_FACTS, MAX_TEXT, NOT_USED_REASONS, statusOf, type NotUsedReason } from "@manut/shop-memory";
 import { t } from "../../i18n";
-import { factIdOk, factTextRefusal, removalTextRefusal, type MemoryFact, type MemoryOps, type MemorySource } from "../memory";
+import { factIdOk, factTextRefusal, removalTextRefusal, type MemoryFact, type MemoryNotUsed, type MemoryOps, type MemorySource } from "../memory";
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
@@ -70,6 +72,16 @@ export function decodeSource(v: unknown): MemorySource | null {
   }
 }
 
+const NOT_USED: ReadonlySet<unknown> = new Set(NOT_USED_REASONS);
+
+/** Why the team does not use a fact, as the API's `notUsed` says it (item 378): null when the API names none, one of the package's
+ *  reasons, or `other` for anything else it sends, so a fact the API names as not used is never shown as used because this build
+ *  cannot read why. */
+export function decodeNotUsed(v: unknown): MemoryNotUsed | null {
+  if (v === undefined || v === null) return null;
+  return NOT_USED.has(v) ? (v as NotUsedReason) : "other";
+}
+
 /** One fact of the API's answer (`Fact` in docs/pilot-api.md), its times in seconds, or null when this build cannot read it whole.
  *  A status this build does not know is read as `stale` (the package's `statusOf`, item 237w): held back and shown to be checked,
  *  never shown as used. A disputed fact must name the fact it disagrees with, or it is read as `stale` too. */
@@ -83,7 +95,10 @@ export function decodeFact(v: unknown): MemoryFact | null {
   const read = statusOf(v.status);
   const disputes = read === "disputed" && factIdOk(v.disputes) && v.disputes !== v.id ? v.disputes : null;
   const status = read === "disputed" && disputes === null ? "stale" : read;
-  return { id: v.id, text: v.text, status, disputes, source, at: updatedAt / 1000, correctedAt: correctedAt === null ? null : correctedAt / 1000 };
+  return {
+    id: v.id, text: v.text, status, disputes, notUsed: decodeNotUsed(v.notUsed), source,
+    at: updatedAt / 1000, correctedAt: correctedAt === null ? null : correctedAt / 1000,
+  };
 }
 
 /** The list with every disagreement whole: a disputed fact whose partner is not in the list, or does not name it back, is

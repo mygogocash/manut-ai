@@ -924,7 +924,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       db.memory[tenant] = result.state;
       audit(tenant, PRACTICE_OPERATOR, action, { factId: result.fact.id });
     }
-    return result.fact;
+    return factView(result.fact);
+  }
+
+  /// A fact as the API answers it (item 378): one whose words look like they hold a password or a PIN, a card number or a full
+  /// ID number, kept from before memory refused such words, carries `notUsed` with the reason, added on the way out, so what
+  /// is kept never changes by a read.
+  function factView(fact: Fact): Fact {
+    const reason = shopMemory.notUsedReason(fact);
+    return reason ? { ...fact, notUsed: reason } : fact;
   }
 
   /// A shop's people: only its owner for a shop that was never given any.
@@ -1572,7 +1580,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         const shop = memoryTenant(tenant);
-        return { tenant: shop, ...shopMemory.exportFacts(memoryOf(shop)) };
+        const kept = shopMemory.exportFacts(memoryOf(shop));
+        return { tenant: shop, ...kept, facts: kept.facts.map(factView) };
       }),
 
     rememberFact: (input) =>

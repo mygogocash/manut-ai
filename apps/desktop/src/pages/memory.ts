@@ -6,7 +6,7 @@
 import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
-import { factTextRefusal, type MemoryFact } from "../runtime/memory";
+import { factTextRefusal, type MemoryFact, type MemoryNotUsed } from "../runtime/memory";
 import { unavailable } from "./load";
 
 // Where the day is said is the app's own time formatters (src/app/time.ts); the pages keep importing it from here.
@@ -19,31 +19,36 @@ export { dayText };
  *  - `check`: facts whose source changed, with Still true and Correct; any state this app does not know is here too, so a fact
  *    is never shown as used on a guess.
  *  - `waiting`: what a customer said, with "It's true".
- *  - `overruled`: the side of a disagreement the owner did not pick, kept until they forget it. */
+ *  - `overruled`: the side of a disagreement the owner did not pick, kept until they forget it.
+ *  - `notUsed`: facts the team keeps and does not use for their words, whatever their state (item 378: a fact kept before item
+ *    364 that looks like it holds a password or a PIN, a card number or a full ID number), each with the reason and Forget.
+ *    One side of a disagreement stays beside its other side, which the owner can still pick, and says the reason there. */
 export interface FactGroups {
   known: MemoryFact[];
   pairs: [MemoryFact, MemoryFact][];
   check: MemoryFact[];
   waiting: MemoryFact[];
   overruled: MemoryFact[];
+  notUsed: MemoryFact[];
 }
 
 export function groupFacts(facts: readonly MemoryFact[]): FactGroups {
   const byId = new Map(facts.map((f) => [f.id, f]));
-  const groups: FactGroups = { known: [], pairs: [], check: [], waiting: [], overruled: [] };
+  const groups: FactGroups = { known: [], pairs: [], check: [], waiting: [], overruled: [], notUsed: [] };
   const paired = new Set<string>();
   for (const f of facts) {
-    if (f.status === "confirmed") groups.known.push(f);
-    else if (f.status === "waiting") groups.waiting.push(f);
-    else if (f.status === "overruled") groups.overruled.push(f);
-    else if (f.status === "disputed") {
+    if (f.status === "disputed") {
       if (paired.has(f.id)) continue;
       const other = f.disputes === null ? undefined : byId.get(f.disputes);
       if (other && other.id !== f.id && other.status === "disputed" && other.disputes === f.id) {
         groups.pairs.push([f, other]);
         paired.add(other.id);
-      } else groups.check.push(f);
-    } else groups.check.push(f);
+      } else (f.notUsed !== null ? groups.notUsed : groups.check).push(f);
+    } else if (f.notUsed !== null) groups.notUsed.push(f);
+    else if (f.status === "confirmed") groups.known.push(f);
+    else if (f.status === "waiting") groups.waiting.push(f);
+    else if (f.status === "overruled") groups.overruled.push(f);
+    else groups.check.push(f);
   }
   return groups;
 }
@@ -177,6 +182,15 @@ const KEPT_REFUSALS = new Map<string, Key>([
 export function keptLooksPrivate(text: string): boolean {
   const refused = factTextRefusal(text);
   return refused !== null && KEPT_REFUSALS.has(refused);
+}
+
+/** Why the team does not use a fact it keeps (item 378), as the page says it beside the fact: what its words look like they hold,
+ *  that the team keeps it but cannot use it, and that Forget is the way to remove it. These are the words a refused "It's true"
+ *  says of the same fact, since they say the same. A reason this build does not know says only that the fact is kept and not
+ *  used, never that it is used. */
+export function notUsedText(reason: MemoryNotUsed): string {
+  const key = reason === "other" ? undefined : KEPT_REFUSALS.get(reason);
+  return t(key ?? "memory.notUsed.other");
 }
 
 export function refusalText(code: string, message: string, aboutFact = true): string {
