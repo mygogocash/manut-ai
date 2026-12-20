@@ -374,7 +374,7 @@ function teamRoutineOf(r: TeamRoutine, ctx?: RoutineRowContext): Routine {
     ...(pausedWithEveryone ? { paused_with_everyone: true } : {}),
     ...(waitingForYou ? { waiting_for_you: true } : {}),
     ...(lastProgress ? { last_progress: lastProgress } : {}),
-    ...(recentRuns !== undefined ? { recent_runs: recentRuns } : {}),
+    ...(recentRuns && recentRuns.length > 0 ? { recent_runs: recentRuns } : {}),
   };
 }
 

@@ -80,7 +80,7 @@ import { workspaceHandlers } from "./workspace";
 import { answerStyleHandlers } from "./answerStyle";
 import { consentHandlers } from "./consent";
 import { googleHandlers } from "./google";
-import { lastRunRow, shopRoutines, teamRoutineRow, type RoutineRowContext } from "./customize";
+import { lastRunRow, routineWaitingForYou, shopRoutines, teamRoutineRow, type RoutineRowContext } from "./customize";
 import { closingFor, helperNames, RECENT_PATH, recentOf, type AskedOf, type DecidedContext } from "./decided";
 import { DeviceWatch, readDevices } from "./devices";
 import { FEED_DEBOUNCE_MS, FEED_TICKET_PATH, feedUrl, ShopFeeds, ticketOf, type Look, type OpenSocket } from "./feed";
@@ -294,13 +294,29 @@ interface Unsettled {
 type Recent = { records: ShopApproval[] } | { left: Departure };
 
 /** The signature of what a schedule and a team routine show, so a read that changed none of them stays quiet. */
-const scheduleSig = (s: ShopSnapshot) =>
-  JSON.stringify([
+const scheduleSig = (s: ShopSnapshot) => {
+  const waiting = new Set(s.approvals.filter(isAsk).map((a) => a.taskId));
+  return JSON.stringify([
     s.schedules.map((x) => [x.id, x.name, x.revision, x.enabled, x.nextFire, x.hour, x.minute, x.weekdays]),
-    (s.routines ?? []).map((r) => [r.id, r.name, r.member, r.when, r.paused, r.pausedReason ?? null, r.pausedWithEveryone ?? false, r.next, r.asksFirst, r.allowance?.grantedAt ?? null, r.allowable, r.allowanceOffer, r.lastRun ?? null, r.recentRuns ?? null]),
-    s.team?.paused ?? false,
-    s.approvals.filter(isAsk).map((a) => a.taskId).sort(),
+    (s.routines ?? []).map((r) => [
+      r.id,
+      r.name,
+      r.member,
+      r.when,
+      r.paused,
+      r.pausedReason ?? null,
+      !r.paused && (r.pausedWithEveryone === true || s.team?.paused === true),
+      routineWaitingForYou(r, waiting),
+      r.next,
+      r.asksFirst,
+      r.allowance?.grantedAt ?? null,
+      r.allowable,
+      r.allowanceOffer,
+      r.lastRun ?? null,
+      r.recentRuns ?? null,
+    ]),
   ]);
+};
 
 /** The signature of what the team shows: who is on it, and each one's status, work and pause, and the team's own Pause everyone. The
  *  team's own state is in it because every member can already read as held (each paused alone) while Pause everyone is off or on, and
