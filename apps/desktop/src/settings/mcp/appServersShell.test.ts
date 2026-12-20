@@ -107,22 +107,35 @@ describe("the desktop shell's four commands", () => {
     return { invoke, shell: tauriAppServersShell(async () => ({ invoke: invoke as never })) };
   };
 
-  it("asks for the list, saves a draft, switches and removes by name, and reads each answer", async () => {
+  it("asks for the list, saves a draft, checks a draft, switches and removes by name, and reads each answer", async () => {
     const { invoke, shell } = seen();
     const listed = await shell.list();
     expect(listed.ok && listed.list.servers.map((s) => s.name)).toEqual(["shop-db"]);
     const sent = draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] });
     await shell.save(sent);
     await shell.save(sent, "/Users/fon/shop-site");
+    expect(await shell.check(sent)).toEqual({ ok: true });
+    expect(await shell.check(sent, "/Users/fon/shop-site")).toEqual({ ok: true });
     await shell.switch("shop-db", false);
-    // the chosen project goes with a save, so the shell's name check reads that project's own servers too; with none it sends null
+    // the chosen project goes with a save and a check, so the shell's name check reads that project's own servers too; with none it sends null
     expect(invoke.mock.calls).toEqual([
       ["mcp_servers_list", undefined],
       ["mcp_servers_save", { draft: sent, cwd: null }],
       ["mcp_servers_save", { draft: sent, cwd: "/Users/fon/shop-site" }],
+      ["mcp_servers_check", { draft: sent, cwd: null }],
+      ["mcp_servers_check", { draft: sent, cwd: "/Users/fon/shop-site" }],
       ["mcp_servers_switch", { name: "shop-db", on: false }],
     ]);
     expect(JSON.stringify(listed)).not.toContain(SECRET);
+  });
+
+  it("answers a check refusal as one, and never repeats bridge error text", async () => {
+    const refused = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject({ field: "address", why: "plain_http" })) as never }));
+    expect(await refused.check(draft())).toEqual({ ok: false, refusal: { field: "address", why: "plain_http" } });
+    const broken = tauriAppServersShell(async () => ({ invoke: (async () => Promise.reject(new Error(`bad args: ${SECRET}`))) as never }));
+    const out = await broken.check(draft());
+    expect(out).toEqual({ ok: false, refusal: { field: "form", why: "failed" } });
+    expect(JSON.stringify(out)).not.toContain(SECRET);
   });
 
   it("answers a refusal as one, and anything else the bridge says as the plain did-not-work", async () => {
@@ -316,6 +329,19 @@ describe("the browser stand-in", () => {
     expect((await shell.switch("shop-db", false)).ok).toBe(true);
   });
 
+  it("checks a draft through the stand-in without mutating the list or calling save or switch", async () => {
+    const { g, shell } = fresh();
+    const before = structuredClone(g.__manutAppServers!.list);
+    expect(await shell.check(draft({ secrets: [{ name: "SHOP_KEY", value: SECRET }] }))).toEqual({ ok: true });
+    expect(g.__manutAppServers!.list).toEqual(before);
+    expect(await shell.check(draft({ address: "http://evil.example/mcp", kind: "address", program: "", args: [] }))).toEqual({
+      ok: false,
+      refusal: { field: "address", why: "plain_http" },
+    });
+    expect(g.__manutAppServers!.list).toEqual(before);
+    expect(g.__manutAppServers!.calls.map((c) => c.op)).toEqual(["check", "check"]);
+  });
+
   it("never answers with a value, however many a save carried", async () => {
     const { g, shell } = fresh();
     const out = await shell.save(draft({ secrets: [{ name: "A", value: SECRET }, { name: "B", value: `${SECRET}-2` }] }));
@@ -331,7 +357,7 @@ describe("the shell the page uses", () => {
   it("offers nothing in a plain browser with no stand-in, and refuses every change", async () => {
     const shell = getAppServersShell();
     expect(await shell.list()).toEqual({ ok: true, list: { available: false, readable: true, keychain: true, servers: [] } });
-    for (const out of [await shell.save(draft()), await shell.switch("x", true), await shell.remove("x")]) {
+    for (const out of [await shell.save(draft()), await shell.check(draft()), await shell.switch("x", true), await shell.remove("x")]) {
       expect(out).toEqual({ ok: false, refusal: { field: "form", why: "unavailable" } });
     }
   });

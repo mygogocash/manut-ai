@@ -1619,11 +1619,23 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// names the value that did not fit, and a key can be typed into the wrong box. `cwd` is the project folder the page has chosen,
 /// whose own servers a new name must be new to as well.
 #[tauri::command]
-async fn mcp_servers_save(draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+async fn mcp_servers_save(webview: tauri::Webview, draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
+    mcp_servers::check_caller(webview.label())?;
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
     tauri::async_runtime::spawn_blocking(move || mcp_servers::save(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
+}
+
+/// Checks a draft server's format and name rules without locking, reading secret values, writing files, starting any program,
+/// or changing the list (UX U05). Refusals match `mcp_servers_save` and never echo user-typed text.
+#[tauri::command]
+async fn mcp_servers_check(webview: tauri::Webview, draft: serde_json::Value, cwd: Option<String>) -> Result<(), mcp_servers::Refusal> {
+    mcp_servers::check_caller(webview.label())?;
+    let draft = mcp_servers::read_draft(draft)?;
+    let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
+    let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
+    tauri::async_runtime::spawn_blocking(move || mcp_servers::check(&cx(), &draft)).await.map_err(|_| mcp_servers::Refusal::failed())?
 }
 
 /// Switches server `name` of the app's own list on or off for every agent. The keychain is not asked.
@@ -3780,6 +3792,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         skill_install_withdraw,
         mcp_servers_list,
         mcp_servers_save,
+        mcp_servers_check,
         mcp_servers_switch,
         mcp_servers_remove,
         mcp_servers_forget_folder,

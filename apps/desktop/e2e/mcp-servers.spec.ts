@@ -456,6 +456,8 @@ test("reads in Chinese from its dictionary, and nothing overflows sideways at th
   const form = page.getByTestId("app-form");
   await expect(form).toContainText(zh["mcp.app.f.keyHere.program"]);
   await expect(form).toContainText(zh["mcp.app.f.programHint"]);
+  await expect(form.getByTestId("app-f-check-note")).toHaveText(zh["mcp.app.check.note"]);
+  await expect(form.getByTestId("app-f-check")).toHaveAccessibleName(zh["mcp.app.check"]);
   await form.getByTestId("app-f-name").fill("shop-db");
   await form.getByTestId("app-f-program").fill("npx");
   await form.getByTestId("app-f-save").click();
@@ -465,6 +467,7 @@ test("reads in Chinese from its dictionary, and nothing overflows sideways at th
   await expect(section).not.toContainText("For Claude Code");
   await expect(section).not.toContainText("This list already has");
   await expect(section).not.toContainText("A key or password");
+  await expect(section).not.toContainText("This checks the format only");
   const over = await page.evaluate(() => {
     const out: string[] = [];
     if (document.documentElement.scrollWidth > window.innerWidth) out.push(`page ${document.documentElement.scrollWidth}`);
@@ -472,6 +475,104 @@ test("reads in Chinese from its dictionary, and nothing overflows sideways at th
     return out;
   });
   expect(over).toEqual([]);
+});
+
+test("checks format before saving (refused, pass, stale edit drop, keyboard use) without changing the server list", async ({ page }) => {
+  await start(page, { servers: list(SHOP_DB) });
+  await openSettings(page, "mcp");
+  const listBefore = await standInList(page);
+  await page.getByTestId("app-add").click();
+  const form = page.getByTestId("app-form");
+  const checkBtn = form.getByTestId("app-f-check");
+  const status = form.getByTestId("app-f-check-status");
+
+  // Standing note explains upfront that format check does not start programs or contact addresses.
+  await expect(form.getByTestId("app-f-check-note")).toHaveText(
+    "This checks the format only. Manut AI does not start the program or contact the address, so it cannot tell whether the server answers.",
+  );
+  await expect(checkBtn).toHaveAttribute("type", "button");
+  await expect(status).toHaveAttribute("role", "status");
+  await expect(status).toHaveAttribute("data-state", "idle");
+
+  // Refused check (duplicate name): marks the field, uses the polite status region only, leaks no secret, leaves list untouched.
+  await form.getByTestId("app-f-name").fill("shop-db");
+  await form.getByTestId("app-f-program").fill("npx");
+  await form.getByTestId("app-f-add-secret").click();
+  await form.getByTestId("app-secret-name-0").fill("SHOP_KEY");
+  await form.getByTestId("app-secret-value-0").fill(SECRET);
+  await checkBtn.click();
+  await expect(status).toHaveAttribute("data-state", "refused");
+  await expect(status).toHaveText("This list already has a server with this name, or one that reads the same.");
+  await expect(form.getByTestId("app-f-name")).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByTestId("app-f-refusal")).toHaveCount(0);
+  expect(await standInList(page)).toEqual(listBefore);
+  expect((await calls(page)).filter((c) => c.op === "save" || c.op === "switch")).toEqual([]);
+  await expect(status).not.toContainText(SECRET);
+
+  // Editing clears the refused check state immediately; an unsupported transport is refused honestly.
+  await form.getByTestId("app-f-name").fill("shop-crm");
+  await expect(status).toHaveAttribute("data-state", "idle");
+  await expect(form.getByTestId("app-f-name")).not.toHaveAttribute("aria-invalid", "true");
+  await form.getByRole("radio", { name: "An address" }).click();
+  await form.getByTestId("app-f-address").fill("ftp://mcp.shop.example/mcp");
+  await checkBtn.click();
+  await expect(status).toHaveAttribute("data-state", "refused");
+  await expect(status).toHaveText("The address must start with https://.");
+  expect(await standInList(page)).toEqual(listBefore);
+
+  // Keyboard activation on Check format passes without saving, and editing returns to idle.
+  await form.getByTestId("app-f-address").fill("https://mcp.shop.example/mcp");
+  await checkBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveAttribute("data-state", "passed");
+  await expect(status).toHaveText("Format looks valid. Nothing was saved.");
+  expect(await standInList(page)).toEqual(listBefore);
+  expect((await calls(page)).filter((c) => c.op === "save" || c.op === "switch")).toEqual([]);
+
+  // Edit mid-check drops the late answer so a stale pass can never validate the edited server.
+  await holdNext(page);
+  await checkBtn.click();
+  await expect(status).toHaveAttribute("data-state", "checking");
+  await expect(checkBtn).toHaveAttribute("aria-busy", "true");
+  await form.getByTestId("app-f-address").fill("https://mcp.shop.example/v2");
+  await expect(status).toHaveAttribute("data-state", "idle");
+  await release(page);
+  await expect(status).toHaveAttribute("data-state", "idle");
+  expect(await standInList(page)).toEqual(listBefore);
+
+  // Pressing Enter in a field still submits Save, not Check format.
+  await form.getByTestId("app-f-address").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("app-form")).toHaveCount(0);
+  await expect(page.getByTestId("app-server-shop-crm")).toBeVisible();
+  expect(await saves(page)).toHaveLength(1);
+});
+
+test("times out an unanswered format check at 10,000 ms without changing the server list", async ({ page }) => {
+  await page.clock.install();
+  await start(page, { servers: list(SHOP_DB) });
+  await openSettings(page, "mcp");
+  const listBefore = await standInList(page);
+  await page.getByTestId("app-add").click();
+  const form = page.getByTestId("app-form");
+  const status = form.getByTestId("app-f-check-status");
+  await form.getByTestId("app-f-name").fill("shop-crm");
+  await form.getByTestId("app-f-program").fill("npx");
+
+  await holdNext(page);
+  await page.clock.pauseAt(Date.now());
+  await form.getByTestId("app-f-check").click();
+  await expect(status).toHaveAttribute("data-state", "checking");
+  await page.clock.runFor(9_999);
+  await expect(status).toHaveAttribute("data-state", "checking");
+  await page.clock.runFor(1);
+  await expect(status).toHaveAttribute("data-state", "failed");
+  await expect(status).toHaveText("Could not check. Nothing was saved.");
+  await expect(form.getByTestId("app-f-check")).not.toHaveAttribute("aria-busy", "true");
+  expect(await standInList(page)).toEqual(listBefore);
+  expect((await calls(page)).filter((c) => c.op === "save" || c.op === "switch")).toEqual([]);
+  await release(page);
+  await expect(status).toHaveAttribute("data-state", "failed");
 });
 
 // Shots of what a person sees, for the pull request: MANUT_SHOTS_DIR=<dir> (skipped without it).
@@ -502,9 +603,16 @@ test.describe("shots", () => {
       await form.getByTestId("app-f-save").click();
       await expect(form.getByTestId("app-f-refusal")).toBeVisible();
       await section.screenshot({ path: join(SHOTS, `app-servers-add-refused-${theme}.png`), animations: "disabled" });
-      // another name takes the refusal away, and the form is then drawn as a person who adds an address first meets it
+      // format check states: refused, passed, and failed
+      await form.getByTestId("app-f-check").click();
+      await expect(form.getByTestId("app-f-check-status")).toHaveAttribute("data-state", "refused");
+      await section.screenshot({ path: join(SHOTS, `app-servers-check-refused-${theme}.png`), animations: "disabled" });
+      // another name takes the refusal away, and format check passes without saving
       await form.getByTestId("app-f-name").fill("shop-web");
       await expect(form.getByTestId("app-f-refusal")).toHaveCount(0);
+      await form.getByTestId("app-f-check").click();
+      await expect(form.getByTestId("app-f-check-status")).toHaveAttribute("data-state", "passed");
+      await section.screenshot({ path: join(SHOTS, `app-servers-check-passed-${theme}.png`), animations: "disabled" });
       await form.getByRole("radio", { name: "An address" }).click();
       await form.getByRole("radio", { name: "One bearer token" }).click();
       await section.screenshot({ path: join(SHOTS, `app-servers-add-address-${theme}.png`), animations: "disabled" });
