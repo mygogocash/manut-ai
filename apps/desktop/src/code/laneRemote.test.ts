@@ -4,9 +4,40 @@ import { describe, expect, it } from "vitest";
 import { COUNT_SHOWN, countText, readLaneRemote, syncWords } from "./laneRemote";
 
 describe("the shell's answer", () => {
-  it("is read as the remote branch and the two counts", () => {
-    expect(readLaneRemote({ upstream: "origin/kit/x", ahead: 2, behind: 1 })).toEqual({ upstream: "origin/kit/x", ahead: 2, behind: 1 });
-    expect(readLaneRemote({ upstream: null, ahead: 3, behind: 0 })).toEqual({ upstream: null, ahead: 3, behind: 0 });
+  const HEAD_40 = "0123456789abcdef0123456789abcdef01234567";
+  const HEAD_64 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+  it("is read as the remote branch, the two counts, head and clean", () => {
+    expect(readLaneRemote({ upstream: "origin/kit/x", ahead: 2, behind: 1, head: HEAD_40, clean: true })).toEqual({
+      upstream: "origin/kit/x",
+      ahead: 2,
+      behind: 1,
+      head: HEAD_40,
+      clean: true,
+    });
+    expect(readLaneRemote({ upstream: null, ahead: 3, behind: 0, head: HEAD_64, clean: false })).toEqual({
+      upstream: null,
+      ahead: 3,
+      behind: 0,
+      head: HEAD_64,
+      clean: false,
+    });
+    expect(readLaneRemote({ upstream: "origin/kit/x", ahead: 2, behind: 1 })).toEqual({
+      upstream: "origin/kit/x",
+      ahead: 2,
+      behind: 1,
+      head: null,
+      clean: null,
+    });
+  });
+
+  it("reads any malformed head or clean shape as null", () => {
+    for (const badHead of [null, undefined, "", "abc1234", HEAD_40.toUpperCase(), `${HEAD_40}a`, "g".repeat(40), 123, {}]) {
+      expect(readLaneRemote({ upstream: null, ahead: 0, behind: 0, head: badHead, clean: true })?.head, String(badHead)).toBeNull();
+    }
+    for (const badClean of [null, undefined, "true", "false", 1, 0, {}, []]) {
+      expect(readLaneRemote({ upstream: null, ahead: 0, behind: 0, head: HEAD_40, clean: badClean })?.clean, String(badClean)).toBeNull();
+    }
   });
 
   it("takes no remote for a name that is empty or not text, and 0 for a count that is not a number above zero (a fraction is cut to its whole part)", () => {
@@ -20,7 +51,7 @@ describe("the shell's answer", () => {
   });
 
   it("keeps a count only as far as the page shows it", () => {
-    expect(readLaneRemote({ upstream: "origin/x", ahead: 5000, behind: 1000 })).toEqual({ upstream: "origin/x", ahead: COUNT_SHOWN + 1, behind: COUNT_SHOWN + 1 });
+    expect(readLaneRemote({ upstream: "origin/x", ahead: 5000, behind: 1000 })).toEqual({ upstream: "origin/x", ahead: COUNT_SHOWN + 1, behind: COUNT_SHOWN + 1, head: null, clean: null });
   });
 
   it("is nothing when it is not an object", () => {

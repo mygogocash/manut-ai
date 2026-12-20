@@ -804,6 +804,29 @@ draft under the row and sends nothing until Yes, and Remove opens its panel with
 (who works on it, what its state means, the pull request, the ports, the names of the tests that failed, Bring it back) are behind
 the chevron, unchanged. The Board keeps the card.
 
+#### Review evidence and local vs CI checks (UX E01, #1116)
+
+Compact lane rows (`code/LaneRowLine.tsx`) separate local test runs from pull request list checks (`RowParts.checks.source` is
+`"local"` or `"ci"`, named in the tooltip and label). Checks read from the pull request list never receive the green `ok` tone: a
+passing list summary renders in the muted `seen` tone with no checkmark glyph and a title explaining that list reads are not tied
+to the current revision. A local `checked` result receives `ok` only when the test run was not replayed from a prior session
+(`LaneRow.replayed`) and the lane's folder has zero unsaved editor buffers (`code/editBuffers.ts`, `unsavedIn` / `useUnsavedIn`);
+otherwise it renders as `seen`. A lane whose files changed after its last test run now carries its own `LaneStatus` of `"stale"`
+with the tag "Tests out of date" instead of "Not run yet" (gap G-23; `code/lane.ts`, `code/laneMark.ts`, `code/ownerCard.ts`).
+
+Expanding a row's chevron mounts the display-only review evidence panel (`code/LaneEvidence.tsx`, evaluated by pure
+`code/evidence.ts`) inside `lane-details`. It reads the folder's HEAD commit (40 or 64 lowercase hex characters) and cleanliness
+from `lane_remote::read` (`src-tauri/src/lane_remote.rs`; `clean` is `None` on any git error, output reaching `MAX_OUT`, or a
+submodule gitlink of mode `160000` in the index), unsaved editor buffers, the active GitHub account (refreshed on focus and
+visibility change in both `LaneEvidence.tsx` and `code/ownerButton.tsx`), and the pull request's per-revision readiness read. The
+panel shows "Verified" only when all of the following hold at the current wall-clock time: local status is `"checked"`, the run was
+not replayed, unsaved buffers equal 0, the folder is confirmed clean, both folder and remote heads are valid commit hashes that
+match, remote checks have `total > 0`, `failed === 0`, `pending === 0` and `passed === total`, both reads are strictly younger than
+`PULLS_MAX_AGE` (5 minutes) and not later than now, and the active account is known and matches the account that made the remote
+read. In every other case it shows "Not verified" and lists each missing condition. It always shows "Deployment: no proof here"
+(never "Live" or "Deployed"), re-renders when the earliest fresh read expires without polling the host, drops late async reads
+across worktree or pull switches, and never calls `mergeStart` or alters `ownerStep.ts` or `review.rs`.
+
 ### Starting a lane
 
 The Code page's + menu (the Terminals header's +, the empty section's New session, the background menu's New session, ⌘N and

@@ -2,14 +2,19 @@
 // folder and the file (never in localStorage). They belong to main. The file editor in the main window shows one, and so does the lane's
 // second window (item 163h, windows/paneOwner.ts), which sends its keystrokes here and never holds a buffer of its own: a buffer outlives
 // whichever display is showing it, so a lane that goes back to main finds the edit it was in the middle of.
+import { useSyncExternalStore } from "react";
 import { FileEditorFlow } from "./fileEdit";
 import type { FilesHost, FileView } from "./fileRead";
 import { changes } from "../lib/changes";
 import { publishFile, setUnsavedProbe } from "./fileStore";
 
 const held = new Map<string, FileEditorFlow>();
+/** Subscriptions to held buffers so unsaved count updates synchronously the moment a buffer turns dirty or clean. */
+const unsubs = new Map<string, () => void>();
 /** Told when a buffer is made or let go, so a tab (item 352) that asked for one before it existed finds it. */
 const listeners = changes();
+/** Told synchronously whenever any held buffer's dirty state changes, or held buffers are cleared. */
+const dirtyListeners = changes();
 export const onBuffersChange = (wake: () => void): (() => void) => listeners.subscribe(wake);
 const keyOf = (dir: string, path: string): string => `${dir}\0${path}`;
 
@@ -20,7 +25,20 @@ export function openBuffer(dir: string, file: FileView, host: FilesHost): FileEd
   const flow = had ?? new FileEditorFlow(dir, file, host, (updated) => publishFile(dir, updated));
   held.set(key, flow);
   // Not inside this call: it can be made while a component renders, and a store must not tell other components then.
-  if (!had) queueMicrotask(() => listeners.emit());
+  if (!had) {
+    let wasDirty = isDirty(flow);
+    unsubs.set(
+      key,
+      flow.subscribe(() => {
+        const nowDirty = isDirty(flow);
+        if (nowDirty !== wasDirty) {
+          wasDirty = nowDirty;
+          dirtyListeners.emit();
+        }
+      }),
+    );
+    queueMicrotask(() => listeners.emit());
+  }
   return flow;
 }
 
@@ -29,14 +47,41 @@ export const heldBuffer = (dir: string, path: string): FileEditorFlow | undefine
 
 /** A display is done with `flow`. A buffer that is being edited or saved is kept, so an edit is never lost to a pane that closed. */
 export function releaseBuffer(dir: string, path: string, flow: FileEditorFlow): void {
-  if (!flow.get().editing && !flow.get().busy && held.get(keyOf(dir, path)) === flow) { held.delete(keyOf(dir, path)); queueMicrotask(() => listeners.emit()); }
+  const key = keyOf(dir, path);
+  if (!flow.get().editing && !flow.get().busy && held.get(key) === flow) {
+    const wasDirty = isDirty(flow);
+    held.delete(key);
+    unsubs.get(key)?.();
+    unsubs.delete(key);
+    if (wasDirty) dirtyListeners.emit();
+    queueMicrotask(() => listeners.emit());
+  }
 }
 
 /** What a tab counts as unsaved: words typed that are not the saved ones, or a save still going. */
 export const isDirty = (flow: FileEditorFlow | undefined): boolean => !!flow && (flow.get().text !== flow.get().baseline || flow.get().busy);
 setUnsavedProbe((dir, path) => isDirty(held.get(keyOf(dir, path))));
 
+/** How many held buffers in `dir` have unsaved edits or a save in flight. Returns 0 when `dir` is empty. */
+export function unsavedIn(dir: string | null | undefined): number {
+  if (!dir) return 0;
+  let count = 0;
+  for (const flow of held.values()) {
+    if (flow.dir === dir && isDirty(flow)) count++;
+  }
+  return count;
+}
+
+/** Subscribes to the number of unsaved buffers in `dir` so a view clears Verified in the same render a buffer turns dirty. */
+export function useUnsavedIn(dir: string | null | undefined): number {
+  const snap = () => unsavedIn(dir);
+  return useSyncExternalStore(dirtyListeners.subscribe, snap, snap);
+}
+
 /** Tests: nothing is held. */
 export function forgetBuffers(): void {
+  for (const off of unsubs.values()) off();
+  unsubs.clear();
   held.clear();
+  dirtyListeners.emit();
 }

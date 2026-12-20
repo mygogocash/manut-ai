@@ -8,7 +8,7 @@ import type { LaneStatus } from "./lane";
 import { laneMarkOf } from "./laneMark";
 import { cardNews, ownerCardOf, sayAgain, type CardKind } from "./ownerCard";
 
-const STATES: LaneStatus[] = ["needs_you", "working", "failed", "reverted", "checked", "tests_failed", "unconfirmed", "not_run"];
+const STATES: LaneStatus[] = ["needs_you", "working", "failed", "reverted", "checked", "tests_failed", "unconfirmed", "stale", "not_run"];
 
 describe("a card", () => {
   it("is in the tone the lane's own mark is drawn in, for every state, seen or not", () => {
@@ -33,6 +33,7 @@ describe("a card", () => {
       checked: "Ready for you",
       tests_failed: "A check failed",
       unconfirmed: "Ready for you",
+      stale: "Ready for you",
       not_run: "Ready for you",
     });
   });
@@ -56,7 +57,7 @@ describe("a card", () => {
 
   it("has the primary button only while it wants the person: it asks, Kit finished, a check failed or Kit stopped", () => {
     const primary = Object.fromEntries(STATES.map((status) => [status, ownerCardOf({ status }).primary]));
-    expect(primary).toEqual({ needs_you: true, working: false, failed: true, reverted: false, checked: true, tests_failed: true, unconfirmed: true, not_run: true });
+    expect(primary).toEqual({ needs_you: true, working: false, failed: true, reverted: false, checked: true, tests_failed: true, unconfirmed: true, stale: true, not_run: true });
   });
 
   it("never has the primary button once it settled, since the person dealt with it or left it", () => {

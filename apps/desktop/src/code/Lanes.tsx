@@ -101,6 +101,9 @@ export interface LaneRow {
   status: LaneStatus;
   /** How many tests the last run passed, when it passed and counted them: the Checked tag says it ("Checked: 14 tests passed"). */
   passed?: number | null;
+  /** The last test run came from a terminal-helper replay after a restart or reconnect (`lane.run.replayed`): local "checked" is not
+   *  treated as verified for the current edits until a live run finishes. */
+  replayed?: boolean;
   line: Say | null;
   failed: { names: string[]; more: number };
   /** A turn runs: the step it names (the agent's own words, "" when it names none) and when it began (ms). */
@@ -250,6 +253,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     branch,
     status,
     ...(passed !== undefined ? { passed } : {}),
+    ...(lane.run?.replayed ? { replayed: true } : {}),
     // a lane works on a separate branch only while its folder is on it
     line: laneLine({ status, lane, files: i.files, branch: branch?.kind === "own", ask: i.asks[0], time: at === undefined ? undefined : time(at), error }),
     failed: status === "tests_failed" ? failedNames(lane) : { names: [], more: 0 },

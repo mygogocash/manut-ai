@@ -4,7 +4,7 @@
 import { createElement, Fragment } from "react";
 import { renderToString } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { emptyLane } from "./lane";
+import { emptyLane, noteLane } from "./lane";
 import { laneRowOf, type LaneRow, type LaneRowInput } from "./Lanes";
 import { LANE_ROW_PX, LaneRowView, laneMenuEntries, mergeOnlyLead, rowParts } from "./LaneRowLine";
 
@@ -40,17 +40,55 @@ describe("the row's parts", () => {
     expect(draw(row())).not.toContain("lane-diff");
   });
 
-  it("has a checks mark with its words as its label, from the pull request's checks first and then the lane's own run", () => {
+  it("distinguishes CI list-read checks from local checks, never giving list-read green or replayed/unsaved local tone ok", () => {
     expect(rowParts(row(), 1).checks).toBeNull();
     const failed = row({}, { pull: { number: 12, state: "open", source: "github", repo: "you/x", url: "u", title: "Add a QR", checks: { passed: 2, failed: 1, pending: 0, total: 3 } } as LaneRow["pull"] });
-    expect(rowParts(failed, 1).checks?.tone).toBe("fail");
+    expect(rowParts(failed, 1).checks).toMatchObject({ tone: "fail", source: "ci" });
+    expect(rowParts(failed, 1).checks?.text).toContain("CI checks:");
     const out = draw(failed);
     expect(out).toMatch(/data-testid="lane-checks"/);
+    expect(out).toMatch(/data-source="ci"/);
     expect(out).toMatch(/aria-label="[^"]+"[^>]*data-testid="lane-checks"/);
-    // a lane whose own tests failed says so without a pull request
+
+    // Green checks from the PR list read never get tone "ok": they get tone "seen" (muted, no checkmark glyph) with a title explaining why
+    const greenPr = row({}, { pull: { number: 12, state: "open", source: "github", repo: "you/x", url: "u", title: "Add a QR", checks: { passed: 3, failed: 0, pending: 0, total: 3 } } as LaneRow["pull"] });
+    const greenParts = rowParts(greenPr, 1).checks;
+    expect(greenParts).toMatchObject({ tone: "seen", source: "ci" });
+    expect(greenParts?.text).toContain("CI checks from list read");
+    const greenHtml = draw(greenPr);
+    expect(greenHtml).toContain('data-tone="seen"');
+    expect(greenHtml).toContain('data-source="ci"');
+    expect(greenHtml).not.toContain("✓");
+
+    // Running CI checks stay tone "run" with source "ci"
+    const pendingPr = row({}, { pull: { number: 12, state: "open", source: "github", repo: "you/x", url: "u", title: "Add a QR", checks: { passed: 1, failed: 0, pending: 1, total: 2 } } as LaneRow["pull"] });
+    expect(rowParts(pendingPr, 1).checks).toMatchObject({ tone: "run", source: "ci" });
+
+    // Local tests failed gets tone "fail" with source "local"
     const own = row({}, { status: "tests_failed" });
-    expect(rowParts(own, 1).checks).toMatchObject({ tone: "fail" });
-    expect(rowParts(row({}, { status: "checked", passed: 14 }), 1).checks).toMatchObject({ tone: "ok", text: "Checked: 14 tests passed" });
+    expect(rowParts(own, 1).checks).toMatchObject({ tone: "fail", source: "local" });
+    expect(rowParts(own, 1).checks?.text).toContain("Local checks:");
+
+    // Local checked gets tone "ok" ONLY when not replayed and unsaved === 0
+    const localOk = row({}, { status: "checked", passed: 14 });
+    expect(rowParts(localOk, 1, 0).checks).toMatchObject({ tone: "ok", source: "local", text: "Local checks: Checked: 14 tests passed" });
+    expect(draw(localOk)).toContain("✓");
+
+    // Replayed local checked gets tone "seen" (never "ok")
+    const replayedLane = noteLane(
+      noteLane(emptyLane(), { event: "tool.start", tool_id: "t1", name: "terminal", detail: "pnpm test" }, 10),
+      { event: "tool.end", tool_id: "t1", command: "pnpm test", ok: true, output: "Tests  2 passed (2)\n", replay: true },
+      20,
+    );
+    const replayedRow = row({ lane: replayedLane });
+    expect(replayedRow.replayed).toBe(true);
+    expect(rowParts(replayedRow, 1, 0).checks).toMatchObject({ tone: "seen", source: "local" });
+    expect(draw(replayedRow)).not.toContain("✓");
+
+    // Unsaved editor buffer turns local checked from "ok" to "seen"
+    expect(rowParts(localOk, 1, 1).checks).toMatchObject({ tone: "seen", source: "local" });
+    expect(draw(localOk, { unsaved: 1 })).toContain('data-tone="seen"');
+    expect(draw(localOk, { unsaved: 1 })).not.toContain("✓");
   });
 
   it("has the time of its last change, and none for a lane that has no time yet", () => {

@@ -392,9 +392,9 @@ describe("the state the owner reads", () => {
     expect(status({ test: "unknown" })).toBe("unconfirmed");
   });
 
-  it("says Not run yet when no test ran, or the code changed after the last one", () => {
+  it("says Not run yet when no test ran, and Tests out of date (stale) when the code changed after the last one (G-23)", () => {
     expect(status({ test: "none" })).toBe("not_run");
-    expect(status({ test: "stale" })).toBe("not_run");
+    expect(status({ test: "stale" })).toBe("stale");
   });
 
   it("says Working while a turn runs, whatever the last run said, and Needs you before that", () => {
@@ -420,9 +420,11 @@ describe("the state the owner reads", () => {
       ["failed", "lane.tag.failed", "err"],
       ["reverted", "lane.tag.reverted", ""],
       ["unconfirmed", "lane.tag.unconfirmed", ""],
+      ["stale", "lane.tag.stale", ""],
       ["not_run", "lane.tag.notRun", ""],
     ];
     for (const [s, key, tone] of tags) expect(laneTag(s), s).toEqual({ key, tone });
+    expect(t("lane.tag.stale")).toBe("Tests out of date");
   });
 
   it("says how many tests passed in a Checked tag, as the canvas's one tag does (item 250)", () => {
@@ -432,7 +434,7 @@ describe("the state the owner reads", () => {
     expect(laneTag("checked", null)).toEqual({ key: "lane.tag.checked", tone: "ok" });
     expect(laneTag("checked")).toEqual({ key: "lane.tag.checked", tone: "ok" });
     // no other state says a count, whatever it is handed
-    for (const s of ["needs_you", "working", "tests_failed", "failed", "reverted", "unconfirmed", "not_run"] as const) expect(laneTag(s, 14), s).toEqual(laneTag(s));
+    for (const s of ["needs_you", "working", "tests_failed", "failed", "reverted", "unconfirmed", "stale", "not_run"] as const) expect(laneTag(s, 14), s).toEqual(laneTag(s));
     expect(t("lane.tag.checkedN", { n: 14 })).toBe("Checked: 14 tests passed");
     expect(t("lane.tag.checked1")).toBe("Checked: 1 test passed");
   });
@@ -512,7 +514,7 @@ describe("the line under a lane's row", () => {
 
   it("says the code changed after the last run, and nothing for a lane that has run no test", () => {
     const changed = withRun("pnpm test", true, out("vitest-pass"), [{ event: "tool.diff", tool_id: "e", files: [] }]);
-    expect(line("not_run", changed)).toEqual({ key: "lane.line.stale" });
+    expect(line("stale", changed)).toEqual({ key: "lane.line.stale" });
     expect(line("not_run", emptyLane())).toBeNull();
   });
 

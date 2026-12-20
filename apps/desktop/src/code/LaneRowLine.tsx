@@ -20,6 +20,8 @@ import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import type { RowMark, RowPlace } from "../sidebar/rows";
 import { BranchName, LaneLines, LaneMore, laneKey, laneNoteBase, type LaneRow, type LanesProps } from "./Lanes";
+import { useUnsavedIn } from "./editBuffers";
+import { LaneEvidence } from "./LaneEvidence";
 import { markWords, laneMarkOf } from "./laneMark";
 import { LaneTag } from "./LaneTag";
 import { useFolderRemove } from "./LaneFolderRemove";
@@ -36,23 +38,38 @@ export const LANE_ROW_PX = 40;
 export interface RowParts {
   /** `+N -M` for a lane whose chat changed files. */
   diff: { added: number; removed: number } | null;
-  /** The checks as one small mark: the pull request's when the app has read them, else what the lane's own last run showed. Its words are the
-   *  mark's tooltip and label. */
-  checks: { text: string; tone: "ok" | "fail" | "run" } | null;
+  /** The checks as one small mark: the pull request's when the app has read them, else what the lane's own last run showed.
+   *  Checks from the list read never get tone `ok`: they get `seen` (no glyph, muted) with a title explaining why.
+   *  A local "checked" gets `ok` only when the run was not replayed and nothing is unsaved. */
+  checks: { text: string; tone: "ok" | "fail" | "run" | "seen"; source: "ci" | "local" } | null;
   /** How long ago the lane last changed, and the time of day for its tooltip. */
   time: { ago: string; at: string } | null;
   /** The lane needs the person: its mark stays on the row with its one next step. */
   needsYou: boolean;
 }
 
-/** What a row says besides its title, state and branch: a function of the row and the time, so a test can read each part. */
-export function rowParts(row: LaneRow, now: number): RowParts {
+/** What a row says besides its title, state and branch: a function of the row, the time and the unsaved buffer count, so a test can read each part. */
+export function rowParts(row: LaneRow, now: number, unsaved = 0): RowParts {
   const diff = row.added !== undefined || row.removed !== undefined ? { added: row.added ?? 0, removed: row.removed ?? 0 } : null;
   let checks: RowParts["checks"] = null;
   const pull = row.pull ? checksLine(row.pull.checks) : null;
-  if (pull) checks = pull;
-  else if (row.status === "checked") checks = { text: markWords(laneMarkOf(row.status, false, null, row.passed)), tone: "ok" };
-  else if (row.status === "tests_failed") checks = { text: markWords(laneMarkOf(row.status)), tone: "fail" };
+  if (pull) {
+    if (pull.tone === "ok") {
+      checks = { text: t("lane.row.checks.ciSeen", { text: pull.text }), tone: "seen", source: "ci" };
+    } else {
+      checks = { text: t("lane.row.checks.ci", { text: pull.text }), tone: pull.tone, source: "ci" };
+    }
+  } else if (row.status === "checked") {
+    const words = markWords(laneMarkOf(row.status, false, null, row.passed));
+    if (!row.replayed && unsaved === 0) {
+      checks = { text: t("lane.row.checks.local", { text: words }), tone: "ok", source: "local" };
+    } else {
+      checks = { text: t("lane.row.checks.localSeen", { text: words }), tone: "seen", source: "local" };
+    }
+  } else if (row.status === "tests_failed") {
+    const words = markWords(laneMarkOf(row.status));
+    checks = { text: t("lane.row.checks.local", { text: words }), tone: "fail", source: "local" };
+  }
   const time = row.lastAt !== undefined ? { ago: elapsed(Math.max(0, now - row.lastAt)), at: hhmm(new Date(row.lastAt)) } : null;
   return { diff, checks, time, needsYou: row.status === "needs_you" };
 }
@@ -83,12 +100,16 @@ export interface LaneRowViewProps {
   panels?: ReactNode;
   /** The panels the Code page fills under a row (Bring it back, the pull request's sync). */
   below?: ReactNode;
+  /** How many unsaved editor buffers belong to this lane (0 when unknown or in pure tests). */
+  unsaved?: number;
+  /** Review evidence panel mounted only inside `lane-details` when expanded. */
+  evidence?: ReactNode;
 }
 
 /** One lane as a row; a function of its props, apart from the menu's own state and the chevron. */
-export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, backOpen, onBack, detailsOpen, onDetails, movedBase, lead, panels, below }: LaneRowViewProps) {
+export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, backOpen, onBack, detailsOpen, onDetails, movedBase, lead, panels, below, unsaved = 0, evidence }: LaneRowViewProps) {
   const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
-  const parts = rowParts(row, now);
+  const parts = rowParts(row, now, unsaved);
   const more = detailsOpen;
   const state =
     row.status === "working" ? (
@@ -154,8 +175,18 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
             </span>
           )}
           {parts.checks && (
-            <span className="lane-checks" role="img" data-tone={parts.checks.tone} title={parts.checks.text} aria-label={parts.checks.text} data-testid="lane-checks">
-              {CHECK_MARK[parts.checks.tone]}
+            <span
+              className="lane-checks"
+              role="img"
+              data-tone={parts.checks.tone}
+              data-source={parts.checks.source}
+              title={parts.checks.text}
+              aria-label={parts.checks.text}
+              data-testid="lane-checks"
+            >
+              {parts.checks.tone === "seen"
+                ? t(parts.checks.source === "ci" ? "lane.row.checks.tagCi" : "lane.row.checks.tagLocal")
+                : CHECK_MARK[parts.checks.tone]}
             </span>
           )}
           {movedBase !== undefined && (
@@ -190,6 +221,7 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
             )}
           </p>
           <LaneLines row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} place={place} mark={mark} answer={false} />
+          {evidence}
         </div>
       )}
       {panels}
@@ -292,15 +324,17 @@ export function mergeOnlyLead(row: Pick<LaneRow, "id" | "helper">, root: string 
 
 /** A lane's row on the Code page: it reads whether main moved under the lane's branch (in the lane's own folder, as the card's note did)
  *  and, for a lane that can be put up for review, holds the review's steps. With no `root` (a test's list) it reads and offers neither. */
-export function LaneRowOne({ root, below, ...p }: Omit<LaneRowViewProps, "below" | "movedBase" | "lead" | "panels"> & { root?: string; below?: LanesProps["below"] }) {
+export function LaneRowOne({ root, below, ...p }: Omit<LaneRowViewProps, "below" | "movedBase" | "lead" | "panels" | "unsaved" | "evidence"> & { root?: string; below?: LanesProps["below"] }) {
   const { row } = p;
   // a helper lane's work goes back to its lead by landing (item 102i), never by merging its lead's branch into it or by a pull request of
   // its own: it offers neither Let Kit merge nor Put up for review
   const note = row.helper ? null : laneNoteBase(row);
   const moved = useMoved(row.dir ?? root ?? "", getHost(), { base: note?.base, branch: note?.branch, off: !note || !root });
+  const unsaved = useUnsavedIn(row.dir ?? row.worktree ?? row.folder ?? null);
+  const evidence = <LaneEvidence row={row} />;
   // the Code page fills in Bring it back and the branch's sync; the review, Remove and the main-moved note are the row's own
   const under = below?.(row, false);
   const own = !row.helper && row.branch?.kind === "own" && !!row.worktree && !!root;
-  if (own) return <LaneRowWithTools {...p} root={root!} moved={moved} below={under} />;
-  return <LaneRowView {...p} movedBase={moved?.base} lead={mergeOnlyLead(row, root, moved)} below={under} />;
+  if (own) return <LaneRowWithTools {...p} root={root!} moved={moved} below={under} unsaved={unsaved} evidence={evidence} />;
+  return <LaneRowView {...p} movedBase={moved?.base} lead={mergeOnlyLead(row, root, moved)} below={under} unsaved={unsaved} evidence={evidence} />;
 }
