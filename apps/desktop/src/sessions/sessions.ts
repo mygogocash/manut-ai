@@ -64,6 +64,7 @@ import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { adoptPreviews as adoptRunningPreviews, forgetPreview, holdPreviewAdoption, previewKeyFor, releasePreviewAdoptionHold } from "../code/previewStore";
 import { forgetTermPreview } from "../code/termPreviewPane";
+import { forgetOwnerPreview } from "../code/ownerPreviewState";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
@@ -3676,11 +3677,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // the lane's preview stops with its session, so no dev server of a closed lane runs on unseen
       forgetPreview(key);
       forgetTermPreview(key);
+      forgetOwnerPreview(key);
     } else {
       // A lane that ran without a chat key still stops its preview and drops its toggle preference on close.
       const termKey = previewKeyFor(id, null);
       forgetPreview(termKey);
       forgetTermPreview(termKey);
+      forgetOwnerPreview(termKey);
     }
     keys.delete(id);
     const was = state.list;

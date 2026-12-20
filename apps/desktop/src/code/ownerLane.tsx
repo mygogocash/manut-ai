@@ -25,24 +25,29 @@ export interface LaneSplitViewProps {
   /** The handle that sizes the pane, and the pane: drawn together, and only in the developer's view. */
   edge: ReactNode;
   pane: ReactNode;
+  /** The owner's preview pane beside the chat in the Simple view (item 372), when open; omitted or falsy when closed. */
+  ownerPreview?: ReactNode;
 }
 
 /** A lane's body: the next step's panel over the conversation, and beside it, in the developer's view, the pane that says what to look
- *  at. The owner's view draws the conversation alone, with no pane and no handle for one. The step and the chat are children at the
- *  same positions in both views (React keeps a part by its position, its type and its key), which is what lets a switch change what
- *  is drawn and nothing about what is asked. */
-export function LaneSplitView({ view, paneOff, top, chat, edge, pane }: LaneSplitViewProps) {
+ *  at, or in the Simple view, the owner's preview pane when open (item 372). The step and the chat are children at the same positions
+ *  in both views (React keeps a part by its position, its type and its key), which is what lets a switch or toggling the preview change
+ *  what is drawn and nothing about what is asked. */
+export function LaneSplitView({ view, paneOff, top, chat, edge, pane, ownerPreview }: LaneSplitViewProps) {
+  const side = showsCode(view)
+    ? !paneOff && (
+        <>
+          {edge}
+          {pane}
+        </>
+      )
+    : ownerPreview || false;
   return (
     <div className="ss-lane" data-testid="session-lane" data-code-view={view}>
       {top}
       <div className="ss-lane-body">
         {chat}
-        {showsCode(view) && !paneOff && (
-          <>
-            {edge}
-            {pane}
-          </>
-        )}
+        {side}
       </div>
     </div>
   );
