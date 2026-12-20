@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { RECENT_KEY } from "../sessions/agents";
 import { CODE_PREFS_KEY, CODE_VISIT_KEY } from "./codeVisitState";
 import { KIT_KEY } from "./project";
-import { CODE_VIEW_KEY, CODE_VIEWS, codeView, isCodeView, resetCodeView, setCodeView, subscribeCodeView, useCodeView, type CodeView } from "./codeView";
+import { CODE_VIEW_KEY, CODE_VIEWS, codeView, codeViewUnkept, isCodeView, resetCodeView, retrySaveCodeView, setCodeView, subscribeCodeView, useCodeView, type CodeView } from "./codeView";
 
 let saved: Map<string, string>;
 let writes: [string, string][];
@@ -187,14 +187,26 @@ describe("storage that throws or is not there", () => {
     expect(writes).toEqual([[CODE_VIEW_KEY, "developer"]]);
   });
 
-  it("keeps a choice for this run when the write throws, and tells the readers", () => {
+  it("keeps a choice for this run when the write throws, marks it unkept, and recovers cleanly on retry", () => {
     stubStorage({ refuseWrites: true });
     const told = vi.fn();
     listen(told);
     setCodeView("developer");
     expect(codeView()).toBe("developer");
+    expect(codeViewUnkept()).toBe(true);
     expect(told).toHaveBeenCalledTimes(1);
     expect(saved.has(CODE_VIEW_KEY)).toBe(false);
+
+    // Retry while storage still fails keeps unkept true and returns false.
+    expect(retrySaveCodeView()).toBe(false);
+    expect(codeViewUnkept()).toBe(true);
+
+    // Once storage works again, retry persists the chosen view, clears unkept, and notifies readers.
+    stubStorage();
+    expect(retrySaveCodeView()).toBe(true);
+    expect(codeViewUnkept()).toBe(false);
+    expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
+    expect(told).toHaveBeenCalledTimes(2);
   });
 });
 

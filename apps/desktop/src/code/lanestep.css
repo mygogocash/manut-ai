@@ -80,6 +80,11 @@
    the branch (to a few letters), then the request's state (to its number), then the title (to its ellipsis). Flex shares a shortfall
    by factor and size, so an item with a lower factor still gives up a fraction of a pixel, and that is enough for an ellipsis to cut
    a word while the path has room to spare; factors this far apart leave the next item less than a browser draws. */
+.ss-lane-head {
+  position: relative;
+  z-index: 2;
+  container: lanehead / inline-size;
+}
 .ss-lane-head .ss-head-path {
   flex-shrink: 1e20;
 }
@@ -91,6 +96,96 @@
 }
 .ss-lane-head .head-title[data-testid="session-title"] {
   flex-shrink: 1e5;
+}
+
+/* Open lane Simple / Developer switch (UX G05, #1113): direct segmented control at full width (1024px and 1440px), collapsing to an
+   accessible overflow menu on narrow headers so the title and primary step button stay legible without horizontal overflow. */
+.lane-view-wrap {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lane-view-inline {
+  display: inline-flex;
+  align-items: center;
+}
+.lane-view-overflow {
+  display: none;
+  align-items: center;
+}
+.lane-view-overflow-btn[data-held="true"] {
+  opacity: 0.7;
+}
+.lane-view-menu-h {
+  padding: 4px 10px 4px;
+  font-size: var(--fs-11);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--aui-muted);
+}
+.lane-view-mi {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.lane-view-mi-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.lane-view-menu-hold {
+  margin: 4px 10px 6px;
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--aui-danger);
+  overflow-wrap: anywhere;
+}
+.lane-view-menu-note {
+  margin: 4px 10px 6px;
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+.lane-view-menu-err {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 2px 10px 6px;
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--aui-danger);
+  overflow-wrap: anywhere;
+}
+.lane-view-unkept {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-12);
+  color: var(--aui-danger);
+}
+.lane-view-retry {
+  font-size: var(--fs-12);
+  color: var(--aui-danger);
+}
+@container lanehead (max-width: 679px) {
+  .lane-view-inline,
+  .lane-view-unkept {
+    display: none;
+  }
+  .lane-view-overflow {
+    display: inline-flex;
+  }
+  .ss-head-right {
+    gap: 4px;
+  }
+  .ss-head-lane .lane-branch {
+    min-width: 0;
+  }
 }
 
 /* The desktop's own: the step's panel (the draft or the method, then the ask, and what the answer did) opens under the header, at the

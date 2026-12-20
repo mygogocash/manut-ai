@@ -2,6 +2,8 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 import type { IconName } from "../ui/icons";
+import type { Current, Scope } from "./paneReview";
+import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
 
 export type PaneView = "diff" | "preview" | "tests" | "files";
 /** The chips that show what the lane did, which the lane's row and the command palette open the pane on (item 249). Files is the editor's
@@ -54,4 +56,45 @@ export const setPaneView = (id: string, view: PaneView) => put({ ...paneState(),
  *  this way (windows/owner.ts, item 163p), so that main's pane is not opened for what the window opens. */
 export const setPaneChip = (id: string, view: PaneView) => put({ ...paneState(), views: { ...paneState().views, [id]: view } });
 export const usePane = () => useSyncExternalStore((l) => listeners.subscribe(l), paneState, paneState);
-export function forgetPane(): void { state = null; listeners.emit(); }
+
+/** Bounded in-memory per-lane pane state that outlives `LanePane` unmounts across Simple <-> Developer round trips (UX G05, #1113). */
+export interface LanePaneMemory {
+  readonly scope: Scope;
+  readonly current: Current;
+  readonly folds: DiffFolds;
+  readonly outputOpen: boolean;
+}
+
+export const MAX_PANE_MEMORY = 200;
+const DEFAULT_PANE_MEMORY: LanePaneMemory = Object.freeze({
+  scope: "all",
+  current: Object.freeze({ key: null, was: 0 }),
+  folds: OPEN_FILES,
+  outputOpen: false,
+});
+const paneMemory = new Map<string, LanePaneMemory>();
+
+/** Reads the in-memory pane state kept for lane `chatKey`, or defaults if none was recorded yet. */
+export const getLanePaneMemory = (chatKey: string): LanePaneMemory => paneMemory.get(chatKey) ?? DEFAULT_PANE_MEMORY;
+
+/** Updates lane `chatKey`'s in-memory pane state, dropping the oldest entry past `MAX_PANE_MEMORY`. */
+export function patchLanePaneMemory(chatKey: string, patch: Partial<LanePaneMemory>): void {
+  if (!chatKey) return;
+  const next: LanePaneMemory = { ...getLanePaneMemory(chatKey), ...patch };
+  paneMemory.delete(chatKey);
+  paneMemory.set(chatKey, next);
+  if (paneMemory.size > MAX_PANE_MEMORY) {
+    const oldest = paneMemory.keys().next().value;
+    if (oldest !== undefined) paneMemory.delete(oldest);
+  }
+}
+
+export function forgetLanePaneMemory(chatKey: string): void {
+  paneMemory.delete(chatKey);
+}
+
+export function forgetPane(): void {
+  state = null;
+  paneMemory.clear();
+  listeners.emit();
+}
