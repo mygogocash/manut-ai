@@ -20,8 +20,8 @@ Pull requests that built today's version: #409 approval-core. Drawn on: P6, C3, 
 
 - Loading: A card never shows half-built: it appears once the action is fully prepared.
 - Error: If the action can't be prepared (a missing address), the member says so in the chat instead of asking.
-- Offline: Cards already on screen can be answered offline; the answer is kept and marked “Will send when you're back”.
-- No permission: A helper sees the card read-only with “Only Fronk can approve this”, unless approvals were shared with them.
+- Offline: Cards already on screen stay visible offline, but cannot be answered; buttons are disabled with “Connect to answer this”, and any answer attempted while offline is refused with nothing queued.
+- No permission: A helper sees the card read-only with “Only Fronk can approve this”, unless it is a private message or reply and approvals were shared with them.
 - Success: Card waiting, count raised.
 
 **More states drawn**
@@ -65,7 +65,7 @@ Pull requests that built today's version: approval-core. Drawn on: C3.
 
 - Loading: Sending… up to 10s; after that the card adds “Still sending. You can leave this page.”
 - Error: Failed after yes: “Didn't send. LINE refused it. Nothing was sent.” with Copy the text and Tell Mali. It never retries by itself.
-- Offline: Yes while offline: “Will send when you're back” with Undo until then.
+- Offline: Answers are refused and nothing is queued; buttons wait with “Connect to answer this” until you're back online.
 - No permission: Spend over budget: Pay is replaced by “Over your ฿1,000 budget” and a link to raise it.
 - Partial: A batch (3 reminders): each line shows Sent or Didn't send; the card says “2 of 3 sent”.
 - Success: Settled card with the time.
@@ -73,7 +73,7 @@ Pull requests that built today's version: approval-core. Drawn on: C3.
 **More states drawn**
 
 - Failed after yes: Says nothing was sent, and what you can still do.
-- Yes while offline: Kept, with a way to take it back.
+- Offline: Buttons wait for a connection; nothing is queued.
 - Some sent, some not: Each line has its own ending.
 - Over budget: The spend can't be approved until the budget allows it.
 - Still sending: After 10s it tells you it's safe to leave.
@@ -111,7 +111,7 @@ Pull requests that built today's version: none listed. Drawn on: P6, C5.
 - Empty: Nothing needs you (C5).
 - Loading: Two skeleton cards for up to 1s.
 - Error: “Couldn't load what's waiting” with Try again; the sidebar keeps the last known count with a small “?”.
-- Offline: Shows the cards it has; answers queue.
+- Offline: Shows the cards it has; answers are refused while offline with “Connect to answer this”, and nothing is queued.
 - Success: All clear.
 
 **More states drawn**
