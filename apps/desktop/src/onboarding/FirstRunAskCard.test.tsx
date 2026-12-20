@@ -272,34 +272,17 @@ describe("FirstRunAskCard on the desktop store", () => {
     });
   });
 
-  it("shows on Home under the first-run hello and immediately updates Home's starter cards when answered", async () => {
+  it("never renders on Home on top of the first composer even when ui.firstRunAsk is pending", async () => {
     act(() => {
       root.render(<HomePage />);
     });
-    expect(host.querySelector('[data-testid="nc-hello-asks"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="first-run-ask"][data-where="home"]')).not.toBeNull();
-    // Before answering, starters are general.
-    expect(host.textContent).toContain("Set up my team to help with the daily work");
-
-    act(() => {
-      host.querySelector<HTMLButtonElement>('[data-testid="fra-does-service"]')!.click();
-      host.querySelector<HTMLButtonElement>('[data-testid="fra-place-instagram"]')!.click();
-    });
-    act(() => {
-      host.querySelector<HTMLButtonElement>('[data-testid="first-run-ask-save"]')!.click();
-    });
     await flush();
-
-    // Hint disappears, settled line stays mounted in place with focus, and Home's starter cards switch to tailored picks.
     expect(host.querySelector('[data-testid="nc-hello-asks"]')).toBeNull();
-    const settled = host.querySelector<HTMLElement>('[data-testid="first-run-ask-settled"]');
-    expect(settled?.textContent).toBe("Saved. Manut will remember this.");
-    expect(document.activeElement).toBe(settled);
-    expect(host.textContent).toContain("Help me answer customers who write to me on Instagram");
-    expect(host.textContent).toContain("Draft a reply to someone asking about my prices");
+    expect(host.querySelector('[data-testid="first-run-ask"]')).toBeNull();
+    expect(host.querySelector('[data-testid="composer"]')).not.toBeNull();
   });
 
-  it("stays mounted on Home while memory.remember is in flight after ui.firstRunAsk clears, then focuses settled confirmation", async () => {
+  it("stays mounted in chat while memory.remember is in flight after ui.firstRunAsk clears, then focuses settled confirmation", async () => {
     const store = getStore();
     let finishSave!: (res: { ok: true; shop: typeof EMPTY_SHOP; remembered: boolean }) => void;
     const spy = vi.spyOn(store.actions, "answerFirstRunAsk").mockImplementation(() => {
@@ -314,7 +297,7 @@ describe("FirstRunAskCard on the desktop store", () => {
     });
 
     act(() => {
-      root.render(<HomePage />);
+      root.render(<FirstRunAskCard where="chat" />);
     });
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-testid="fra-does-food"]')!.click();

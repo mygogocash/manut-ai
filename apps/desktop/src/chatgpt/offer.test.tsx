@@ -1,10 +1,30 @@
-// The first launch's ChatGPT offer (item 311d): when it is drawn, that it is made once, and that nothing is read before the yes.
+// The one-time inline ChatGPT import offer (item 311d, updated in UX G01 #1110): armed after first run, drawn inline once
+// after the first completed chat result or anytime on an explicit request, never blocking the first composer, and reading
+// nothing before file selection and consent.
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
-import { DICT, setLang } from "../i18n";
-import { OfferView } from "./Chatgpt";
-import { chatgptOfferMade, markChatgptOffered, resetChatgptOfferForTests, setupSeen, shouldOfferChatgpt } from "./offer";
+import { DICT, LANGS, setLang } from "../i18n";
+import type { ChatItem } from "../state/types";
+import { InlineOfferView, OfferView } from "./Chatgpt";
+import {
+  armChatgptOffer,
+  chatgptOfferMade,
+  chatgptOfferPending,
+  claimChatgptAutoOffer,
+  clearChatgptAutoOfferOnScopeChange,
+  dismissChatgptAutoOffer,
+  hasCompletedChatResult,
+  isActiveChatgptAutoOffer,
+  latestChatUserMessage,
+  markChatgptOffered,
+  matchChatgptImportRequest,
+  MAX_CHATGPT_MATCH_CHARS,
+  resetChatgptOfferForTests,
+  setupSeen,
+  shouldOfferChatgpt,
+  shouldShowInlineChatgptOffer,
+} from "./offer";
 import { chatgptOpen, closeChatgpt, openChatgpt } from "./open";
 import { setChatStoreForTests } from "./store";
 
@@ -55,18 +75,24 @@ afterEach(() => {
 });
 
 describe("when the offer is drawn", () => {
-  it("is drawn on a launch once the setup is out of the way and it was not made", () => {
+  it("is eligible once the setup is out of the way and it was not made", () => {
     expect(shouldOfferChatgpt(base)).toBe(true);
   });
-  it("is not drawn while the first-run setup fills the window", () => {
+  it("is not eligible while the first-run setup fills the window", () => {
     expect(shouldOfferChatgpt({ ...base, firstRun: true })).toBe(false);
   });
-  it("is not drawn again once made", () => {
+  it("is not eligible again once made", () => {
     expect(shouldOfferChatgpt({ ...base, made: true })).toBe(false);
   });
   it("waits for Bring over's own offer when this launch has one, and comes after it was made", () => {
     expect(shouldOfferChatgpt({ ...base, bringComes: true, bring: unmade })).toBe(false);
     expect(shouldOfferChatgpt({ ...base, bringComes: true, bring: made })).toBe(true);
+  });
+  it("requires both armed pending state and a completed first result for the inline auto offer", () => {
+    expect(shouldShowInlineChatgptOffer({ ...base, pending: false, hasResult: true })).toBe(false);
+    expect(shouldShowInlineChatgptOffer({ ...base, pending: true, hasResult: false })).toBe(false);
+    expect(shouldShowInlineChatgptOffer({ ...base, pending: true, hasResult: true })).toBe(true);
+    expect(shouldShowInlineChatgptOffer({ ...base, pending: true, made: true, hasResult: true })).toBe(false);
   });
 });
 
@@ -82,31 +108,153 @@ describe("which launch finishes the setup", () => {
   });
 });
 
-describe("what is kept", () => {
-  it("is one flag, written once, and read back on the next launch", () => {
+describe("what is kept and claimed once", () => {
+  it("is armed as pending, claimed once for one chat, and persisted as done across reloads", () => {
     const kept = fakeStorage();
-    const set = vi.spyOn(kept, "set");
     expect(chatgptOfferMade()).toBe(false);
-    markChatgptOffered();
-    markChatgptOffered();
+    expect(chatgptOfferPending()).toBe(false);
+
+    armChatgptOffer();
+    expect(chatgptOfferPending()).toBe(true);
+    expect(kept.get(KEY)).toBe("pending");
+
+    // Claiming for the first result marks storage done immediately and stays idempotent for StrictMode remounts.
+    expect(claimChatgptAutoOffer("shop-a", "buddy")).toBe(true);
+    expect(claimChatgptAutoOffer("shop-a", "buddy")).toBe(true);
     expect(kept.get(KEY)).toBe("1");
-    expect(set).toHaveBeenCalledTimes(1);
+    expect(chatgptOfferMade()).toBe(true);
+    expect(chatgptOfferPending()).toBe(false);
+    expect(isActiveChatgptAutoOffer("shop-a", "buddy")).toBe(true);
+    expect(isActiveChatgptAutoOffer("shop-b", "buddy")).toBe(false);
+
+    // Claiming from another chat or workspace is refused.
+    expect(claimChatgptAutoOffer("shop-b", "buddy")).toBe(false);
+
+    // Switching workspaces clears the active claim so switching back never resurrects it.
+    clearChatgptAutoOfferOnScopeChange("shop-b", "buddy");
+    expect(isActiveChatgptAutoOffer("shop-a", "buddy")).toBe(false);
+
+    // Re-arming after done is a no-op and a simulated reload reads done.
+    armChatgptOffer();
+    expect(chatgptOfferPending()).toBe(false);
     resetChatgptOfferForTests();
     expect(chatgptOfferMade()).toBe(true);
+    expect(chatgptOfferPending()).toBe(false);
   });
+
+  it("dismisses an active auto offer cleanly and writes done only once", () => {
+    const kept = fakeStorage();
+    const set = vi.spyOn(kept, "set");
+    armChatgptOffer();
+    expect(claimChatgptAutoOffer("shop-a", "buddy")).toBe(true);
+    dismissChatgptAutoOffer();
+    expect(isActiveChatgptAutoOffer("shop-a", "buddy")).toBe(false);
+    markChatgptOffered();
+    expect(set).toHaveBeenCalledTimes(2); // "pending" then "1"
+    expect(kept.get(KEY)).toBe("1");
+  });
+
   it("reads as made when storage cannot be read, so it never nags", () => {
     fakeStorage("get");
     expect(chatgptOfferMade()).toBe(true);
+    expect(chatgptOfferPending()).toBe(false);
   });
+
   it("holds up when storage cannot be written", () => {
     fakeStorage("set");
+    armChatgptOffer();
+    expect(chatgptOfferPending()).toBe(true);
     markChatgptOffered();
     expect(chatgptOfferMade()).toBe(true);
   });
 });
 
-describe("the dialog", () => {
-  it("asks one question, says nothing is read until the file is chosen, and reads in every language", () => {
+describe("first result and explicit request detection", () => {
+  const seedUser: ChatItem = { kind: "user", id: "seed-nam-0", ts: 100, text: "Seed question" };
+  const seedReply: ChatItem = { kind: "assistant", id: "seed-nam-1", ts: 101, text: "Seed reply" };
+  const liveUser: ChatItem = { kind: "user", id: "u-1", ts: 200, text: "Help me plan my week" };
+  const liveReply: ChatItem = { kind: "assistant", id: "a-1", ts: 201, text: "Here is a plan for your week." };
+
+  it("counts only a completed live assistant reply after a non-seeded user message", () => {
+    expect(hasCompletedChatResult(undefined, false)).toBe(false);
+    expect(hasCompletedChatResult([], false)).toBe(false);
+    expect(hasCompletedChatResult([seedReply], false)).toBe(false);
+    expect(hasCompletedChatResult([seedUser, seedReply], false)).toBe(false);
+    expect(hasCompletedChatResult([liveUser, liveReply], true)).toBe(false);
+    expect(hasCompletedChatResult([liveUser, { ...liveReply, partial: "stopped" }], false)).toBe(false);
+    expect(hasCompletedChatResult([liveUser, { ...liveReply, watch: { name: "daily", ts: 201 } }], false)).toBe(false);
+    expect(hasCompletedChatResult([{ ...liveUser, error: "offline" }, liveReply], false)).toBe(false);
+    expect(hasCompletedChatResult([seedReply, liveUser, liveReply], false)).toBe(true);
+  });
+
+  it("finds the newest non-seeded user message", () => {
+    expect(latestChatUserMessage([seedUser, seedReply])).toBeNull();
+    expect(latestChatUserMessage([seedUser, liveUser, liveReply])).toEqual({ id: "u-1", text: "Help me plan my week" });
+  });
+
+  it("matches explicit ChatGPT import requests across EN, TH, JA, KO, and ZH while rejecting negations and oversize input", () => {
+    for (const q of [
+      "Import my ChatGPT chats",
+      "Can I bring over from ChatGPT?",
+      "Help me export from chat gpt",
+      "นำเข้าแชตจาก ChatGPT ให้หน่อย",
+      "ChatGPT の履歴を取り込みたい",
+      "ChatGPT 채팅 가져오기",
+      "帮我导入 ChatGPT 聊天记录",
+    ]) {
+      expect(matchChatgptImportRequest(q), q).toBe(true);
+    }
+
+    const prefix = "Import my ChatGPT chats ";
+    const atLimit = prefix + "a".repeat(MAX_CHATGPT_MATCH_CHARS - prefix.length);
+    const overLimit = `${atLimit}a`;
+    expect(atLimit.length).toBe(MAX_CHATGPT_MATCH_CHARS);
+    expect(overLimit.length).toBe(MAX_CHATGPT_MATCH_CHARS + 1);
+    expect(matchChatgptImportRequest(atLimit)).toBe(true);
+    expect(matchChatgptImportRequest(overLimit)).toBe(false);
+
+    for (const nope of [
+      "",
+      "Help me plan my week",
+      "I used ChatGPT yesterday for ideas",
+      "Don't import my ChatGPT chats",
+      "Do not bring over from ChatGPT",
+      "ไม่ต้องนำเข้าแชตจาก ChatGPT",
+      "ChatGPT は取り込まないで",
+      "ChatGPT에서 가져오지 마세요",
+      "不要导入 ChatGPT 聊天记录",
+      "别导入 ChatGPT 记录",
+    ]) {
+      expect(matchChatgptImportRequest(nope), nope).toBe(false);
+    }
+  });
+});
+
+describe("the inline offer and dialog views", () => {
+  it("draws the inline offer non-modally in every supported language without touching the chat store", () => {
+    const spy = vi.fn(() => {
+      throw new Error("the store must stay shut");
+    });
+    setChatStoreForTests({ get: spy, heads: spy, put: spy, remove: spy });
+
+    for (const lang of LANGS) {
+      setLang(lang);
+      const html = renderToString(<InlineOfferView trigger="first-result" onYes={() => {}} onNo={() => {}} />);
+      expect(html, lang).not.toContain('aria-modal="true"');
+      expect(html, lang).toContain('data-testid="gpt-inline-offer"');
+      expect(html, lang).toContain('data-trigger="first-result"');
+      expect(html, lang).toContain('data-testid="gpt-inline-yes"');
+      expect(html, lang).toContain('data-testid="gpt-inline-no"');
+      const text = words(html);
+      expect(text, lang).toContain(DICT[lang]["gptoffer.title"]);
+      expect(text, lang).toContain(DICT[lang]["gptoffer.promise"]);
+      expect(text, lang).toContain(DICT[lang]["gptoffer.yes"]);
+      expect(text, lang).toContain(DICT[lang]["gptoffer.no"]);
+    }
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("asks one question in OfferView, says nothing is read until the file is chosen, and reads in every language", () => {
     setLang("en");
     const html = renderToString(<OfferView onYes={() => {}} onNo={() => {}} />);
     expect(html).toMatch(/role="dialog"[^>]*aria-modal="true"/);

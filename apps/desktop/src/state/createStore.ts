@@ -16,7 +16,9 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
+import { requestNewChat } from "../app/newChat";
 import { setDraftShop, shopOf } from "../app/draftScope";
+import { armChatgptOffer } from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -1879,7 +1881,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       await new Promise((r) => setTimeout(r, 0));
       const shop = cleanShop(cur.draft);
       const shopJson = JSON.stringify(shop);
-      const askPending = unanswered(shop);
       const prevShopRaw = readStored(SHOP_KEY);
       const prevAskRaw = readStored(FIRST_RUN_ASK_KEY);
       const restoreRaw = (key: string, prev: string | null) => {
@@ -1888,18 +1889,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       };
       writeStored(SHOP_KEY, shopJson);
       // Verify every required key before writing ONBOARDED_KEY: a store that takes the small marker but drops the larger
-      // profile or the skipped-question pending flag would otherwise skip setup or permanently drop Manut's follow-up.
+      // profile or the skipped-setup completion marker would otherwise skip setup or immediately re-prompt after Skip.
       let ready = readStored(SHOP_KEY) === shopJson;
-      if (ready && first && askPending) {
-        writeStored(FIRST_RUN_ASK_KEY, "pending");
-        ready = readStored(FIRST_RUN_ASK_KEY) === "pending";
+      if (ready) {
+        // Completing or skipping optional setup suppresses the immediate repeated follow-up prompt on Home, on reload,
+        // and across workspace switches; optional setup remains reachable from Settings › General (UX G01, #1110).
+        writeStored(FIRST_RUN_ASK_KEY, "done");
+        ready = readStored(FIRST_RUN_ASK_KEY) === "done";
       }
       if (ready) writeStored(ONBOARDED_KEY, "1");
       // The workspace exists once this computer holds every required key. A computer that cannot keep it (no storage, or
       // full) restores partial writes, says so, and keeps what was typed, rather than claiming it was made.
       if (!ready || readStored(SHOP_KEY) !== shopJson || readStored(ONBOARDED_KEY) !== "1") {
         restoreRaw(SHOP_KEY, prevShopRaw);
-        if (first && askPending) restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
+        restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
         const now = state.ui.firstRun;
         if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
         return;
@@ -1907,29 +1910,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.shop", shop });
       dispatch({ type: "ui.firstRun", flow: null });
-      if (first) {
-        if (!askPending) removeStored(FIRST_RUN_ASK_KEY);
-        dispatch({ type: "ui.firstRunAsk", ask: askPending ? "pending" : null });
-      } else if (!askPending) {
-        // Re-running setup from Settings and answering the chips clears any pending in-chat follow-up.
-        writeStored(FIRST_RUN_ASK_KEY, "done");
-        dispatch({ type: "ui.firstRunAsk", ask: null });
-      }
-      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
-      dispatch({ type: "ui.hello", hello: first ? { asks: askPending } : null });
-      // The setup ends on Home, the first chat, wherever the app was behind it.
+      dispatch({ type: "ui.firstRunAsk", ask: null });
+      // Arm the one-time inline ChatGPT import offer for after the user's first result (never a blocking modal on Home).
+      if (first) armChatgptOffer();
+      // The first chat says hello once, after a first run only, without repeating the skipped optional setup prompt.
+      dispatch({ type: "ui.hello", hello: first ? { asks: false } : null });
+      // The setup ends on Home with the composer focused so the person can start their first conversation immediately.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
+      requestNewChat();
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
       if (!cur) return;
       keepShop(cur.draft);
+      writeStored(FIRST_RUN_ASK_KEY, "done");
       writeStored(ONBOARDED_KEY, "1");
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.firstRun", flow: null });
+      dispatch({ type: "ui.firstRunAsk", ask: null });
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
+      requestNewChat();
     },
     endHello: () => dispatch({ type: "ui.hello", hello: null }),
     async answerFirstRunAsk(answer) {

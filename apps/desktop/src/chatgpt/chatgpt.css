@@ -135,3 +135,50 @@
   font-size: var(--fs-12);
   font-weight: 600;
 }
+/* Non-blocking inline ChatGPT import offer shown once after the first result or on explicit request (UX G01, #1110).
+   Uses desktop theme tokens only so both light and dark themes match with zero raw hex values or extra motion. */
+.row-gpt-inline {
+  padding-left: var(--ans-indent);
+}
+.gpt-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: min(100%, 696px);
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--ink);
+}
+.gpt-inline-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gpt-inline-title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--ink);
+}
+.gpt-inline-lead {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--body);
+}
+.gpt-inline-promise {
+  margin: 0;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  color: var(--aui-muted);
+}
+.gpt-inline-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}

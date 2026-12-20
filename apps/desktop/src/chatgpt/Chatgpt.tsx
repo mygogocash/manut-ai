@@ -12,16 +12,19 @@
 // Keyboard: as Bring over's dialog (importPast/ImportPast.tsx), the focus starts in the dialog and stays inside it, and Esc closes
 // it. The dialogs use Bring over's look (importPast.css) and the design tokens, in both themes; the progress bar's width is set,
 // never moved by a transition, so Reduce Motion has nothing to stop.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "@manut/ui-kit";
 import "../importPast/importPast.css";
 import "./chatgpt.css";
 import { MAX_TEXT } from "@manut/shop-memory";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import { errText } from "../lib/errText";
-import { getStore } from "../state/store";
-import { selectSidebarBots } from "../state/store";
+import { helpedShop } from "../lib/shops";
+import { isFirstRunOpen } from "../onboarding/flow";
+import { getStore, selectSidebarBots, useStore } from "../state/store";
+import type { ChatItem } from "../state/types";
 import { homeBot } from "../sidebar/menu";
 import { Spinner } from "../ui";
 import { Row } from "../settings/DevRow";
@@ -31,8 +34,20 @@ import { factProblem, saveFacts, splitFacts, type FactProblem, type SaveResult }
 import { importReduce, percent, START, type ImportEvent, type ImportStep } from "./flow";
 import { CHATGPT } from "./history";
 import { findHitMessage } from "./findAt";
-import { chatgptOpen, closeChatgpt, openChatgpt, useChatgptOpen, type ChatFoundAt } from "./open";
-import { markChatgptOffered, setupSeen, shouldOfferChatgpt, useChatgptOfferMade, type SetupSeen } from "./offer";
+import { closeChatgpt, openChatgpt, useChatgptOpen, type ChatFoundAt } from "./open";
+import {
+  claimChatgptAutoOffer,
+  clearChatgptAutoOfferOnScopeChange,
+  dismissChatgptAutoOffer,
+  hasCompletedChatResult,
+  latestChatUserMessage,
+  markChatgptOffered,
+  matchChatgptImportRequest,
+  shouldShowInlineChatgptOffer,
+  useActiveChatgptAutoOffer,
+  useChatgptOfferMade,
+  useChatgptOfferPending,
+} from "./offer";
 import { canImport } from "../importPast/ImportPast";
 import { storedOldProfile, storedWritesCode, useImportRecord } from "../importPast/offer";
 import { ExportError, importExport, scanExport } from "./read";
@@ -58,7 +73,9 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
   // This effect comes before the one that moves focus into the dialog, because React runs effects in the order they are written
   // and the opener has to be noted while focus is still on it.
   useEffect(() => {
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const active = document.activeElement;
+    // Ignore document.body/html (for example when an inline opener unmounted in the same commit) so close uses the fallback.
+    const before = active instanceof HTMLElement && active !== document.body && active !== document.documentElement ? active : null;
     const onFocus = (e: FocusEvent) => {
       // with every control disabled (saving) the dialog itself takes the focus, so it never goes to the page behind
       if (box.current && !box.current.contains(e.target as Node)) (box.current.querySelector<HTMLElement>(FOCUSABLE) ?? box.current).focus();
@@ -101,9 +118,16 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey, true);
       for (const el of behind) el.inert = false;
-      // The opener can be gone (a removed chat's row): the focus then goes to History's search box, the next control on that page.
-      if (before?.isConnected) before.focus();
-      else document.querySelector<HTMLElement>('[data-testid="history-find"]')?.focus();
+      // The opener can be gone (a removed chat's row, or an inline offer card that closed when opening the import dialog):
+      // return focus to an enabled composer, History's search box, or the first enabled control in main.
+      if (before?.isConnected && !before.hasAttribute("disabled")) before.focus();
+      else {
+        const fallback =
+          document.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)') ??
+          document.querySelector<HTMLElement>('[data-testid="history-find"]:not(:disabled)') ??
+          document.querySelector<HTMLElement>('main button:not(:disabled), [role="main"] button:not(:disabled)');
+        fallback?.focus();
+      }
     };
   }, []);
   // a new step takes the focus to its first control, so a screen reader reads where the person is
@@ -753,23 +777,117 @@ function OfferDialog() {
   );
 }
 
-/** Opens the offer on the launch where the first-run setup finishes, once Bring over's own offer, when this launch has one, has
- *  been made. Someone who closes the app in the middle of the setup finishes it on a later launch and is offered then; someone
- *  who finished it before this item is not interrupted, and has Settings › General. Another ChatGPT dialog already open is left
- *  alone. `finished` stays set after the setup so the offer can wait for Bring over's without losing its place. */
-export function useChatgptOffer(firstRun: boolean): void {
+/** Moves focus to an enabled composer (or another enabled control outside the inline offer) before dismissing it so keyboard
+ *  focus never drops to document.body. */
+function moveFocusOutOfInlineOffer(): void {
+  if (typeof document === "undefined") return;
+  const target =
+    document.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled), .composer textarea:not(:disabled)') ??
+    Array.from(document.querySelectorAll<HTMLElement>('main button:not(:disabled), [role="main"] button:not(:disabled), button:not(:disabled)')).find(
+      (el) => !el.closest('[data-testid="gpt-inline-offer"]'),
+    ) ??
+    document.querySelector<HTMLElement>('main, [role="main"]');
+  if (!target) return;
+  if (target.tabIndex < 0 && !target.hasAttribute("tabindex") && !target.matches("button, input, textarea, select, a[href]")) {
+    target.setAttribute("tabindex", "-1");
+  }
+  target.focus();
+}
+
+export interface InlineOfferViewProps {
+  /** Why the inline offer is shown: once after the first completed chat result, or on an explicit chat request. */
+  trigger: "first-result" | "explicit";
+  onYes: () => void;
+  onNo: () => void;
+}
+
+/** Non-blocking inline ChatGPT import offer (UX G01, #1110): shown once after the first completed chat result or on an
+ *  explicit request in chat. Never blocks the composer and never reads or accesses files before selection and consent. */
+export function InlineOfferView({ trigger, onYes, onNo }: InlineOfferViewProps) {
+  const titleId = useId();
+  return (
+    <section className="gpt-inline" aria-labelledby={titleId} data-testid="gpt-inline-offer" data-trigger={trigger}>
+      <div className="gpt-inline-copy">
+        <h3 id={titleId} className="gpt-inline-title">
+          {t("gptoffer.title")}
+        </h3>
+        <p className="gpt-inline-lead">{t("gptoffer.lead")}</p>
+        <p className="gpt-inline-promise" data-testid="gpt-inline-promise">
+          {t("gptoffer.promise")}
+        </p>
+      </div>
+      <div className="gpt-inline-acts">
+        <Button kind="quiet" onClick={onNo} testId="gpt-inline-no">
+          {t("gptoffer.no")}
+        </Button>
+        <Button kind="primary" onClick={onYes} testId="gpt-inline-yes">
+          {t("gptoffer.yes")}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** Connected inline ChatGPT import offer rendered inside a chat timeline after the first completed result (once) or
+ *  whenever the person explicitly asks to import from ChatGPT. */
+export function ChatgptInlineOffer({
+  chatKey,
+  items,
+  running,
+}: {
+  chatKey: string;
+  items: readonly ChatItem[] | undefined;
+  running: boolean;
+}) {
+  const s = useStore();
+  const shopKey = s.shops.current;
+  const helped = helpedShop(s.shops) !== null;
+  const firstRun = isFirstRunOpen(s.ui);
+  const pending = useChatgptOfferPending();
   const made = useChatgptOfferMade();
+  const activeAuto = useActiveChatgptAutoOffer(shopKey, chatKey);
   const bring = useImportRecord();
-  const [seen, setSeen] = useState<SetupSeen>({ saw: firstRun, finished: false });
-  useEffect(() => setSeen((s) => setupSeen(s, firstRun)), [firstRun]);
-  const finished = seen.finished;
+  const [dismissedExplicit, setDismissedExplicit] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!finished) return;
-    const bringComes = canImport() && (storedWritesCode() || storedOldProfile());
-    if (!shouldOfferChatgpt({ firstRun, made, bring, bringComes })) return;
-    if (chatgptOpen()) return;
-    openChatgpt({ kind: "offer" });
-  }, [finished, firstRun, made, bring]);
+    clearChatgptAutoOfferOnScopeChange(shopKey, chatKey);
+  }, [shopKey, chatKey]);
+
+  const hasResult = hasCompletedChatResult(items, running);
+  const bringComes = canImport() && (storedWritesCode() || storedOldProfile());
+  const canClaimAuto = !helped && shouldShowInlineChatgptOffer({ firstRun, pending, made, bring, bringComes, hasResult });
+
+  useEffect(() => {
+    if (canClaimAuto) claimChatgptAutoOffer(shopKey, chatKey);
+  }, [canClaimAuto, shopKey, chatKey]);
+
+  const latest = latestChatUserMessage(items);
+  const explicitScope = latest ? `${shopKey ?? ""}:${chatKey}:${latest.id}` : null;
+  const showExplicit = !firstRun && latest !== null && explicitScope !== null && dismissedExplicit !== explicitScope && matchChatgptImportRequest(latest.text);
+  const showAuto = !helped && !firstRun && activeAuto && hasResult;
+
+  if (!showExplicit && !showAuto) return null;
+  const trigger: InlineOfferViewProps["trigger"] = showExplicit ? "explicit" : "first-result";
+
+  const onNo = () => {
+    moveFocusOutOfInlineOffer();
+    markChatgptOffered();
+    dismissChatgptAutoOffer();
+    if (showExplicit && explicitScope) setDismissedExplicit(explicitScope);
+  };
+
+  const onYes = () => {
+    markChatgptOffered();
+    dismissChatgptAutoOffer();
+    if (showExplicit && explicitScope) setDismissedExplicit(explicitScope);
+    openChatgpt({ kind: "import" });
+  };
+
+  return (
+    <div className="row row-gpt-inline">
+      <InlineOfferView trigger={trigger} onYes={onYes} onNo={onNo} />
+    </div>
+  );
 }
 
 function RemoveDialog({ ids, title }: { ids: readonly string[]; title: string }) {
@@ -821,7 +939,16 @@ export function ChatgptRows() {
       <div className="st-gh">{t("gpt.group")}</div>
       <div className="st-grp" data-testid="set-chatgpt">
         <Row title={t("gpt.importRow")} hint={t("gpt.importHint")} testId="set-chatgpt-import">
-          <button type="button" className="st-btn" onClick={() => openChatgpt({ kind: "import" })} data-testid="set-chatgpt-import-open">
+          <button
+            type="button"
+            className="st-btn"
+            onClick={() => {
+              markChatgptOffered();
+              dismissChatgptAutoOffer();
+              openChatgpt({ kind: "import" });
+            }}
+            data-testid="set-chatgpt-import-open"
+          >
             {t("gpt.choose")}
           </button>
         </Row>
