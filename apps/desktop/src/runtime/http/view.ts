@@ -20,8 +20,10 @@ import { t, type Key } from "../../i18n";
 import { MEMBER_TEMPLATES } from "../mission";
 import type { Automation, Bot, EventOf, Msg, Routine } from "../../lib/protocol";
 import type { ThreadOpenResult, ThreadRow } from "../../threads/types";
+import { RECENT_RUNS_LIMIT, type RoutineLastRun } from "../routines";
 import { answerable, askId, choicesOf, detailOf, isAsk, shopAskId, type ShopApproval } from "./approvals";
 import { booksText, booksTitle, SHEETS_APPEND } from "./books";
+import { lastRunRow, routineWaitingForYou, runProgressOf, type RoutineRowContext } from "./customize";
 import { ROSTER_ORDER, type Attention, type ShopAction, type ShopAttempt, type ShopPart, type ShopSchedule, type ShopSnapshot, type ShopTask, type TeamRoutine } from "./shop";
 
 /** Buddy's profile name: the lead, whom the connected runtime always lists, and who stands for the team where the app
@@ -343,19 +345,45 @@ export function routineSchedule(r: TeamRoutine): string {
   return r.when;
 }
 
-function teamRoutineOf(r: TeamRoutine): Routine {
+function teamRoutineOf(r: TeamRoutine, ctx?: RoutineRowContext): Routine {
   // The newest run the API listed (item 237t), so the member's Schedule tab and the Automations page say when it last ran and how,
   // rather than dropping it; a run never made, or one this build cannot read, says nothing there. Only a run that ended done or failed
   // goes over: those pages read any status but a done one as a failure, and a skipped, missed or running run is neither.
   const run = r.lastRun && r.lastRun !== "unknown" && (r.lastRun.status === "done" || r.lastRun.status === "failed") ? r.lastRun : null;
-  return { id: r.id, name: r.name || t("rt.untitled"), schedule: routineSchedule(r), next_run_at: r.next === null ? null : sec(r.next), last_run_at: run ? sec(run.instant) : null, last_status: run ? run.status : null, enabled: !r.paused, time_zone: r.timeZone };
+  const pausedWithEveryone = !r.paused && (r.pausedWithEveryone === true || ctx?.teamPaused === true);
+  const waitingForYou = routineWaitingForYou(r, ctx?.waitingTasks);
+  const lastProgress = r.lastRun && r.lastRun !== "unknown" ? runProgressOf(r.lastRun, ctx?.tasks) : null;
+  const recentRuns: RoutineLastRun[] | undefined =
+    r.recentRuns !== undefined
+      ? r.recentRuns.slice(0, RECENT_RUNS_LIMIT).map((one) => lastRunRow(one, ctx?.tasks) as RoutineLastRun)
+      : r.lastRun && r.lastRun !== "unknown"
+        ? [lastRunRow(r.lastRun, ctx?.tasks) as RoutineLastRun]
+        : r.lastRun === null
+          ? []
+          : undefined;
+  return {
+    id: r.id,
+    name: r.name || t("rt.untitled"),
+    schedule: routineSchedule(r),
+    next_run_at: !r.paused && !pausedWithEveryone && r.next !== null ? sec(r.next) : null,
+    last_run_at: run ? sec(run.instant) : null,
+    last_status: run ? run.status : null,
+    enabled: !r.paused,
+    time_zone: r.timeZone,
+    ...(r.paused && r.pausedReason ? { paused_reason: r.pausedReason } : {}),
+    ...(pausedWithEveryone ? { paused_with_everyone: true } : {}),
+    ...(waitingForYou ? { waiting_for_you: true } : {}),
+    ...(lastProgress ? { last_progress: lastProgress } : {}),
+    ...(recentRuns !== undefined ? { recent_runs: recentRuns } : {}),
+  };
 }
 
 /** A member's Schedule tab: Buddy's are the shop's schedules, and each member's are the team's routines that start their
  *  jobs. */
 export function routineRows(snapshot: ShopSnapshot, bot: string = TEAM): Routine[] {
   if (bot === TEAM) return snapshot.schedules.map(routineOf);
-  return (snapshot.routines ?? []).filter((r) => r.member === bot).map(teamRoutineOf);
+  const ctx: RoutineRowContext = { teamPaused: snapshot.team?.paused === true, waitingTasks: asking(snapshot), tasks: snapshot.tasks };
+  return (snapshot.routines ?? []).filter((r) => r.member === bot).map((r) => teamRoutineOf(r, ctx));
 }
 
 const automation = (row: Routine, bot: string, prompt: string, createdAt: number | null): Automation => ({
@@ -374,8 +402,9 @@ const automation = (row: Routine, bot: string, prompt: string, createdAt: number
 /** The Automations page: every schedule, as Buddy's, and every routine of the team, as its member's; paused when it is
  *  switched off. A routine has no prompt of its own: its name says what it does. */
 export function automationRows(snapshot: ShopSnapshot): Automation[] {
+  const ctx: RoutineRowContext = { teamPaused: snapshot.team?.paused === true, waitingTasks: asking(snapshot), tasks: snapshot.tasks };
   return [
     ...snapshot.schedules.map((s) => automation(routineOf(s), TEAM, s.prompt, s.createdAt)),
-    ...(snapshot.routines ?? []).map((r) => automation(teamRoutineOf(r), r.member, "", null)),
+    ...(snapshot.routines ?? []).map((r) => automation(teamRoutineOf(r, ctx), r.member, "", null)),
   ];
 }

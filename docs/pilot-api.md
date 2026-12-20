@@ -3032,15 +3032,21 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 | `GET /v1/admin/routines` | `?tenant=` | `RoutinesView` |
 | `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member? }` | `{ routine: Routine }`, switched on |
 | `POST /v1/admin/routines/pause` | `{ tenant, routineId }` | `{ routine }`. Pausing a paused routine changes nothing and logs nothing |
-| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now |
+| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; clears `pausedReason`) |
 | `POST /v1/admin/routines/remove` | `{ tenant, routineId }` | `{ removed: routineId }`: the routine, its runs and its clock go |
 | `POST /v1/admin/team/pause` | `{ tenant }` | `{ team: Team }`: Pause everyone |
 | `POST /v1/admin/team/resume` | `{ tenant }` | `{ team }` |
 
 The shop's own session (the lifted auth's, whose tenant is the shop) has the same routes for its own shop, with no
-`tenant` in the body (a body that names one is refused): `GET /v1/routines`, `POST /v1/routines`,
-`POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`), the three removal steps below, and
-`POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). The session's read also lists the first-week questions the owner has
+`tenant` in the body (a body that names one is refused): `GET /v1/routines`, `GET /v1/routines/runs?routineId=` (up to
+the newest 10 runs, `RECENT_RUNS_LIMIT`, newest first, while storage keeps up to 30; 404 `not_found` for a routine the
+shop does not have, `no-store`), `POST /v1/routines`,
+`POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`; resume is 409 `member_off` while the
+routine's member is not on the team), the three removal steps below, and
+`POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). Each routine in `RoutinesView` includes `recentRuns` (up to the
+newest 10 runs, newest first, each with optional partial delivery `progress: { sent, total }`), `pausedWithEveryone`
+(true when enabled while `team.paused` is true), and `pausedReason: "member_removed"` when turned off automatically on
+member removal (item 365). The session's read also lists the first-week questions the owner has
 not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
 `unauthorized`, and so does the operator
 key; a helper's session answers 403 `owner_only`, because the team's routines are the owner's; and a person's own
@@ -3076,7 +3082,7 @@ no operator route:
 | `POST /v1/team/add` | `{ member, addId?, expectedShop? }` (`member` is `nam`, `pim` or `ton`; optional `addId` matching `/^[a-zA-Z0-9._-]{1,64}$/`) | `{ team: Team, alreadyAddedByThisRequest?: true }`; 400 `invalid_request` (bad member, bad `addId`, bad `expectedShop`, `tenant`, or any other key); 409 `shop_mismatch` when `expectedShop` does not match the session's shop; replaying an `addId` succeeds only when it matches the member's current `addId` (returning 200 with `alreadyAddedByThisRequest: true` and writing no duplicate audit entry), while any request without `addId` or with a nonmatching `addId` (including a previously retained `addId` after a re-add) returns 409 `already_on` when the member is on, and 409 `already_decided` applies only while the member is off when a retained `addId` is resubmitted (retention in `pastAddIds` is bounded to the last 32 retained IDs per member, so replay protection covers only retained IDs, not permanently); 409 `{ error: "member_limit", limit }` when the shop's configured `memberLimit` is full (item 327b); logged `team.member_added` with `{ memberId }` |
 | `POST /v1/team/removal` | `{ member, expectedShop? }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team`; 409 `shop_mismatch` |
 | `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve, expectedShop? }` | `{ decision }`, settled once by the owner; 409 `shop_mismatch` |
-| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone (and its `addId`) goes with it |
+| `POST /v1/team/remove` | `{ member, approval, expectedShop? }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`, `shop_mismatch`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, a member paused alone (and its `addId`) goes with it, and any enabled routine owned by the member turns off in the same transaction (`paused: true`, `pausedReason: "member_removed"`, logged `routine.paused` with `reason: "member_removed"`; routines already paused by hand stay as they were; item 365) |
 | `POST /v1/team/member/pause` | `{ member, expectedShop? }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
 | `POST /v1/team/member/resume` | `{ member, expectedShop? }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; 409 `shop_mismatch`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
 

@@ -1213,4 +1213,69 @@ describe("item 237t: the card, the last run and Run it again, as drawn", () => {
     const lost = draw(memoryPane(ready([])), routinesPane(ready([r]), { run: { ...RUN, note: { routine: r.id, text: "We could not confirm it started.", bad: true } } }));
     expect(lost).toMatch(/role="alert" data-testid="routine-run-note">We could not confirm it started./);
   });
+
+  it("shows up to the last 10 runs when a routine is opened, with timestamps, statuses, partial progress and See the run (item 365)", async () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => ({
+      status: i === 1 ? ("failed" as const) : ("done" as const),
+      at: NOW / 1000 - i * 3600,
+      reason: i === 1 ? "messages_unavailable" : null,
+      job: `job-${i + 1}`,
+      ...(i === 0 ? { progress: { sent: 2, total: 3 } } : {}),
+    }));
+    const r = await row({ member: "nam", lastRun: twelve[0], recentRuns: twelve });
+    const html = draw(memoryPane(ready([])), routinesPane(ready([r]), { run: RUN, viewerZone: "Asia/Bangkok" }, { open: r.id }));
+    expect(html).toContain('aria-expanded="true"');
+    expect(words(between(html, "routine-member", "routine-runs-heading"))).toContain("Member: Nam");
+    expect(words(between(html, "routine-runs-heading", "routine-runs-list"))).toContain("Last 10 runs");
+    expect(count(between(html, "routine-runs-list"), 'data-testid="routine-run-item"')).toBe(10);
+    expect(words(between(html, "routine-runs-list"))).toContain("2 of 3 sent, 22 Nov, 10:00");
+    expect(words(between(html, "routine-runs-list"))).toContain("Failed 22 Nov, 09:00: the messages could not be read");
+    expect(count(between(html, "routine-runs-list"), 'data-testid="routine-run-see"')).toBe(10);
+
+    // Empty and unknown run histories are shown honestly and distinctly.
+    const empty = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: null, recentRuns: [] })]), { run: RUN }, { open: r.id }));
+    expect(words(between(empty, "routine-runs-empty"))).toContain("No runs yet.");
+    const unknown = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: "unknown", recentRuns: undefined })]), { run: RUN }, { open: r.id }));
+    expect(words(between(unknown, "routine-runs-unknown"))).toContain("Could not read past runs.");
+  });
+
+  it("draws honest routine states: Waiting for you, Paused with everyone, member-removed off reason, and switch mid-save ring (item 365)", async () => {
+    const waiting = await row({ waitingForYou: true });
+    const waitHtml = draw(memoryPane(ready([])), routinesPane(ready([waiting]), { run: RUN }));
+    expect(words(between(waitHtml, "routine-waiting"))).toContain("Waiting for you");
+
+    const pausedAll = await row({ enabled: true, pausedWithEveryone: true, next: null });
+    const pausedAllHtml = draw(memoryPane(ready([])), routinesPane(ready([pausedAll]), { run: RUN }));
+    expect(words(between(pausedAllHtml, "routine-paused-everyone"))).toContain("Paused with everyone");
+    expect(pausedAllHtml).not.toContain('data-testid="routine-run"');
+
+    const removed = await row({ enabled: false, pausedReason: "member_removed", member: "ton", next: null });
+    const removedHtml = draw(memoryPane(ready([])), routinesPane(ready([removed]), { run: RUN }));
+    expect(words(between(removedHtml, "routine-off-reason"))).toContain("Off: Ton was removed from the team");
+    const customHtml = draw(memoryPane(ready([])), routinesPane(ready([removed]), { run: RUN, memberNames: { ton: "P'Ton" } }));
+    expect(words(between(customHtml, "routine-off-reason"))).toContain("Off: P'Ton was removed from the team");
+
+    const switchingHtml = draw(memoryPane(ready([])), routinesPane(ready([waiting]), { run: RUN }, { switching: waiting.id }));
+    expect(switchingHtml).toContain('class="sw busy"');
+    expect(switchingHtml).toContain('aria-busy="true"');
+
+    // Every new routine state string is non-empty across all four dictionaries.
+    for (const l of LANGS) {
+      setLang(l);
+      for (const k of [
+        "routines.waitingForYou",
+        "routines.pausedWithEveryone",
+        "routines.offMemberRemoved",
+        "routines.offMemberRemovedGeneric",
+        "routines.err.memberOff",
+        "routines.last.partial",
+        "routines.last.partialAt",
+        "routines.runs.title",
+        "routines.runs.empty",
+        "routines.runs.unknown",
+      ] as const) {
+        expect(t(k, { member: "Ton", sent: 2, total: 3, when: "10:00", count: 10 }).trim(), `${l}:${k}`).not.toBe("");
+      }
+    }
+  });
 });
