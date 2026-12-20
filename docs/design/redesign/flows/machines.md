@@ -189,7 +189,7 @@ Pull requests that built today's version: #431 #442 #449. Drawn on: P24, C26.
 
 - Loading: Sending… on the button; the sheet can't be swiped away for that second.
 - Error: Face ID failed 3 times: “Use your sign-in link instead” and the card stays waiting.
-- Offline: Yes offline is kept: “Will send when you're back”, with Undo.
+- Offline: Answers are refused and nothing is queued; the card stays visible without answer buttons until you're back online.
 - No permission: Notifications off: the app says so once on the Manut page, with Turn on.
 - Success: Settled card.
 

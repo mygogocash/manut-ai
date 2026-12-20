@@ -184,9 +184,11 @@ export const setPull = (dir, number, pr, read) =>
  *  (each { oid, body }, a thread reply having an empty body) and `comments` (each { body, at }) describe the head's history
  *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed.
  *  `total` is how many commits the pull request has, when more than the page of `commits` shows. */
-export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments, total } = {}) => {
+export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments, first, total } = {}) => {
   const bot = { login: "coderabbitai" };
-  const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z", updatedAt: c.at ?? "2026-12-06T00:00:00Z" }));
+  const mapComment = (c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z", updatedAt: c.updatedAt ?? c.at ?? "2026-12-06T00:00:00Z" });
+  const said = (comments ?? []).map(mapComment);
+  const firstSaid = (first ?? []).map(mapComment);
   // A "still reviewing" comment counts only while it is recent, so the stand-in's is written now, to the second.
   const justNow = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const pr = {
@@ -195,7 +197,7 @@ export const setReview = (dir, number, { open = 0, pending = false, commits, rev
     reviews: { nodes: reviews ? reviews.map((r) => ({ author: bot, commit: { oid: r.oid }, body: r.body ?? "" }))
       : pending ? [] : [{ author: bot, commit: { oid: "h" }, body: "## Actionable comments" }] },
     comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: justNow, updatedAt: justNow }] : [])] },
-    first: { nodes: [] },
+    first: { nodes: firstSaid },
     reviewThreads: { nodes: Array.from({ length: open }, () => ({ isResolved: false, isOutdated: false, comments: { nodes: [{ author: bot }] } })) },
   };
   writeFileSync(join(dir, `cr-${number}.json`), JSON.stringify({ data: { repository: { pullRequest: pr } } }));
