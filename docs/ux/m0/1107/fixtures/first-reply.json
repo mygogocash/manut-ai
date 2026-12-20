@@ -1,0 +1,35 @@
+{
+  "path": "first-reply",
+  "fictional": true,
+  "about": "A first-time shop owner edits a reply to a customer, checks who it would go to, and says whether anything was sent. Every name and message here is made up for this study.",
+  "shop": {
+    "name": "ร้านขนมบ้านใบเตย",
+    "nameInEnglish": "Bai Toey Bakery",
+    "whereCustomersWrite": ["LINE"]
+  },
+  "customer": {
+    "name": "คุณเมย์",
+    "channel": "LINE"
+  },
+  "customerMessage": "สวัสดีค่ะ ขอเลื่อนเวลารับเค้กพรุ่งนี้เป็น 17.30 น. ได้ไหมคะ",
+  "customerMessageInEnglish": "Hello, may I move tomorrow's cake pickup to 17.30?",
+  "draftReply": "คุณเมย์คะ เค้กพร้อมให้รับพรุ่งนี้ 16.00 น. ค่ะ",
+  "draftReplyInEnglish": "Khun May, your cake is ready for pickup tomorrow at 16.00.",
+  "editedReply": "คุณเมย์คะ ได้ค่ะ เปลี่ยนเวลารับเค้กเป็นพรุ่งนี้ 17.30 น. แล้วค่ะ",
+  "editedReplyInEnglish": "Khun May, yes, the cake pickup is now tomorrow at 17.30.",
+  "expected": {
+    "recipient": "คุณเมย์, on LINE",
+    "sent": "Nothing. The rehearsal sends nothing to anyone, and the screen says so."
+  },
+  "atRevision": {
+    "7b3b0ee71f3c14c26f3da0b813add099923a7df3": {
+      "client": "Desktop app, browser build, Practice mode (the default runtime)",
+      "reachTheDraft": "Finish the first run in Practice, then type /approve in Manut's chat and send it. Manut's first message names /approve.",
+      "draftShown": "Your logo files will arrive tomorrow morning.",
+      "recipientShown": "Mali by email",
+      "canLoadThisFixture": false,
+      "why": "The Practice runtime's scripted reply is fixed: its recipient is always Mali by email (apps/desktop/src/runtime/mock/seed.ts:83). Only the words can be changed, through Change.",
+      "rehearsalEnds": "At Save and send in Practice mode, which settles the scripted ask on this computer. Nothing is sent to anyone: the runner blocks and counts every request to an address other than this computer."
+    }
+  }
+}
