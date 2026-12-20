@@ -78,6 +78,13 @@ describe("the day an answer belongs to is the workspace's, in its own zone", () 
 });
 
 describe("recording and counting answers", () => {
+  it("ignores an answer ahead of the clock until its time comes", () => {
+    recordAnswer("shop-a", "later", NOW + 1);
+    reloadAnswers();
+    expect(answeredToday("shop-a", NOW, BANGKOK)).toBe(0);
+    expect(answeredToday("shop-a", NOW + 1, BANGKOK)).toBe(1);
+  });
+
   it("counts the answers since midnight in the zone, and the same answers count differently in another zone", () => {
     const before = Date.UTC(2026, 11, 10, 16, 59, 59); // 23:59:59 on 10 December in Bangkok
     const atMidnight = Date.UTC(2026, 11, 10, 17, 0, 0); // 00:00:00 on 11 December
@@ -172,6 +179,34 @@ describe("the limits of what is kept", () => {
 });
 
 describe("what is stored", () => {
+  it("drops oldest entries across full buckets so long ids survive a reload", () => {
+    // Seed both count caps in one write, then grow as many keys as fit to 120 characters.
+    const w = Array.from({ length: ANSWERS_KEPT_WORKSPACES }, (_, shop) => [
+      String(shop), Array.from({ length: ANSWERS_KEPT_PER_WORKSPACE }, (_, i) => [String(i), NOW - 10_000 + i * ANSWERS_KEPT_WORKSPACES + shop] as const),
+    ] as const);
+    const encode = () => JSON.stringify({ v: 1, w });
+    let room = ANSWERS_MAX_STORED_CHARS - encode().length;
+    for (const [, entries] of w) {
+      for (const [i, [id, at]] of entries.entries()) {
+        const extra = Math.min(room, 120 - id.length);
+        entries[i] = [id.padStart(id.length + extra, "a"), at];
+        room -= extra;
+      }
+    }
+    memory.set(ANSWERS_KEY, encode());
+    expect(memory.get(ANSWERS_KEY)).toHaveLength(ANSWERS_MAX_STORED_CHARS);
+    reloadAnswers();
+    const last = String(ANSWERS_KEPT_WORKSPACES - 1);
+    const newest = "x".repeat(120);
+    recordAnswer(last, newest, NOW);
+    expect(memory.get(ANSWERS_KEY)!.length).toBeLessThanOrEqual(ANSWERS_MAX_STORED_CHARS);
+    expect(stored()["0"]).not.toContain(w[0]![1][0]![0]);
+    expect(stored()[last]).toContain(newest);
+    reloadAnswers();
+    expect(answeredToday(last, NOW, BANGKOK)).toBe(ANSWERS_KEPT_PER_WORKSPACE);
+    expect(answeredToday("0", NOW, BANGKOK)).toBe(ANSWERS_KEPT_PER_WORKSPACE - 1);
+  });
+
   it("is read again by the next start: the same count, from the saved text alone", () => {
     recordAnswer("shop-a", "ask-1", NOW);
     recordAnswer("shop-a", "ask-2", NOW - HOUR);

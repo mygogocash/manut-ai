@@ -20,5 +20,5 @@ export const needs = {
   "needs.waiting": "{n} waiting",
   "needs.groupName": "{who}, {n} waiting",
   "needs.deletedChat": "From a deleted chat",
-  "needs.answeredToday": "You answered {n} today",
+  "needs.answeredToday": "You answered {n} today.",
 };

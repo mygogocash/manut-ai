@@ -124,7 +124,7 @@
 
 /* The column is a place the focus can be put (tabindex -1: after Try again took its banner away, or with nothing waiting), not a
    control, so it draws no ring of its own. */
-.mpage .col[data-testid="needs-col"]:focus {
+.mpage .col.needs-col:focus {
   outline: 0;
 }
 
@@ -146,7 +146,7 @@
 
 /* A card whose chat is gone has nothing to open, so its pointer is the plain one. Its ring when J or K lands on it is the card's own
    (the rule above, `.need:has(.need-open:focus-visible)`, which takes a div as it takes a button). */
-.mpage .need-open[data-testid="needs-gone"] {
+.mpage .need-open.need-gone {
   cursor: default;
 }
 

@@ -169,6 +169,33 @@ describe("when a read failed", () => {
     expect(rereadAsks).toHaveBeenCalledTimes(2);
   });
 
+  it("announces each failed retry without replacing the focused button", async () => {
+    setState({ botsRead: "failed" });
+    rereadAsks.mockResolvedValue(false);
+    await mount();
+    const retry = q("needs-retry")!;
+    retry.focus();
+    for (let i = 0; i < 2; i++) {
+      const previous = q("needs-live")!.firstChild;
+      await act(async () => retry.click());
+      expect(text(q("needs-live"))).toBe("Couldn't load what's waiting.");
+      expect(q("needs-live")!.firstChild).not.toBe(previous);
+      expect(document.activeElement).toBe(retry);
+    }
+  });
+
+  it("leaves focus alone on background recovery, including after the retry button lost focus", async () => {
+    setState({ botsRead: "failed" });
+    await mount();
+    await act(async () => setState({ botsRead: "read" }));
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => setState({ botsRead: "failed" }));
+    q("needs-retry")!.focus();
+    q("needs-retry")!.blur();
+    await act(async () => setState({ botsRead: "read" }));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("is ready for another press when the read threw, since the busy flag is cleared whatever happened", async () => {
     rereadAsks.mockRejectedValueOnce(new Error("bridge closed")).mockResolvedValue(false);
     box.state = base({ botsRead: "failed" });
@@ -293,7 +320,7 @@ describe("You answered N today", () => {
     recordAnswer("shop-a", "r2", justAfterMidnight);
     recordAnswer("shop-a", "r3", morning);
     await mount();
-    expect(text(q("needs-answered"))).toBe("You answered 2 today");
+    expect(text(q("needs-answered"))).toBe("You answered 2 today.");
   });
 
   it("uses this computer's own day for a workspace with no shop, where New York's day began at 05:00Z", async () => {
@@ -309,19 +336,38 @@ describe("You answered N today", () => {
     expect(q("needs-answered")).toBeNull();
     pinComputerZone("Asia/Bangkok");
     await act(async () => setState({}));
-    expect(text(q("needs-answered"))).toBe("You answered 2 today");
+    expect(text(q("needs-answered"))).toBe("You answered 2 today.");
   });
 
-  it("counts only the workspace in view, and follows the person from one workspace to the other", async () => {
+  it("sums listed shops and local answers once each on their own clocks, whichever shop is selected", async () => {
+    vi.useFakeTimers({ now: NOW });
+    pinComputerZone("America/New_York");
+    const list = ["shop-a", "shop-b", "shop-a"].map((id) => ({ id, name: id, owner: "Bee", role: "owner" as const }));
+    const shops = { ...base().shops, list };
+    setState({ shops });
+    recordAnswer("shop-a", "r1", morning);
+    recordAnswer("shop-b", "r1", morning);
+    recordAnswer("", "yesterday", morning);
+    recordAnswer("", "today", NOW);
+    recordAnswer("unlisted", "other", NOW);
+    await mount();
+    expect(text(q("needs-answered"))).toBe("You answered 3 today.");
+    await act(async () => setState({ shops: { ...shops, current: "shop-b" } }));
+    expect(text(q("needs-answered"))).toBe("You answered 3 today.");
+    await act(async () => vi.advanceTimersByTimeAsync(11 * 3_600_000 + 1_000).then(() => undefined));
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
+  });
+
+  it("falls back to the selected workspace while the list is empty", async () => {
     vi.useFakeTimers({ now: NOW });
     recordAnswer("shop-a", "r1", morning);
     recordAnswer("shop-b", "r1", morning);
     recordAnswer("shop-b", "r2", morning);
     recordAnswer("shop-b", "r3", morning);
     await mount();
-    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
     await act(async () => setState({ shops: { ...base().shops, current: "shop-b" } }));
-    expect(text(q("needs-answered"))).toBe("You answered 3 today");
+    expect(text(q("needs-answered"))).toBe("You answered 3 today.");
     await act(async () => setState({ shops: { ...base().shops, current: "shop-c" } }));
     expect(q("needs-answered")).toBeNull();
   });
@@ -331,11 +377,13 @@ describe("You answered N today", () => {
     await mount();
     expect(q("needs-answered")).toBeNull();
     await act(async () => recordAnswer("shop-a", "r1", NOW));
-    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
+    vi.setSystemTime(NOW + 1_000);
     await act(async () => recordAnswer("shop-a", "r1", NOW + 1_000));
-    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
+    vi.setSystemTime(NOW + 2_000);
     await act(async () => recordAnswer("shop-a", "r2", NOW + 2_000));
-    expect(text(q("needs-answered"))).toBe("You answered 2 today");
+    expect(text(q("needs-answered"))).toBe("You answered 2 today.");
   });
 
   it("does not call yesterday's answers today's when the page is left open past midnight", async () => {
@@ -344,12 +392,12 @@ describe("You answered N today", () => {
     recordAnswer("shop-a", "r1", Date.UTC(2026, 11, 11, 3, 0, 0));
     recordAnswer("shop-a", "r2", Date.UTC(2026, 11, 11, 4, 0, 0));
     await mount();
-    expect(text(q("needs-answered"))).toBe("You answered 2 today");
+    expect(text(q("needs-answered"))).toBe("You answered 2 today.");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     // midnight itself has come, and the count is read again a second later
-    expect(text(q("needs-answered"))).toBe("You answered 2 today");
+    expect(text(q("needs-answered"))).toBe("You answered 2 today.");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1_000);
     });
@@ -361,14 +409,14 @@ describe("You answered N today", () => {
     vi.useFakeTimers({ now: NOW });
     recordAnswer("shop-a", "r1", morning);
     await mount();
-    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
     await act(async () => {
       clearHalfDone({ dispatch: () => undefined });
     });
     expect(q("needs-answered")).toBeNull();
     expect(memory.has("manut.answers")).toBe(false);
     await act(async () => recordAnswer("shop-a", "r2", morning));
-    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
     await act(async () => {
       await forgetShop();
     });
@@ -389,6 +437,36 @@ describe("You answered N today", () => {
 
 describe("grouping, per workspace", () => {
   const twentyOne = () => base({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 9)) } });
+
+  it("keeps the fifth card focused inside its opened group when a 21st ask arrives", async () => {
+    setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } });
+    await mount();
+    for (let i = 0; i < 5; i++) document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true }));
+    expect(document.activeElement).toBe(all("needs-open")[4]);
+    const before = text(document.activeElement);
+    await act(async () => setState({ chats: twentyOne().chats }));
+    expect(all("needs-group").filter((g) => g.getAttribute("aria-expanded") === "true")).toHaveLength(1);
+    expect(document.activeElement).toBe(all("needs-open").find((card) => text(card) === before));
+  });
+
+  it("moves a focused header to that member's first remaining card when grouping ends", async () => {
+    setState(twentyOne());
+    await mount();
+    all("needs-group")[1]!.focus();
+    await act(async () => setState({ chats: { Mali: chat(asks("Mali", 12)), Nam: chat(asks("Nam", 8)) } }));
+    expect(document.activeElement).toBe(all("needs-open").find((card) => text(card).includes("Allow Nam-7?")));
+  });
+
+  it("focuses the header before a click hides the focused card", async () => {
+    setState(twentyOne());
+    await mount();
+    const header = q("needs-group")!;
+    act(() => header.click());
+    q("needs-look")!.focus();
+    act(() => header.click());
+    expect(q("needs-look")).toBeNull();
+    expect(document.activeElement).toBe(header);
+  });
 
   it("opens a member's cards from its heading and closes them from it again", async () => {
     box.state = twentyOne();

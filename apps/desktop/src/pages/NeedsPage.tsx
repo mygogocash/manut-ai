@@ -14,7 +14,7 @@
 // the page says "Couldn't load what's waiting" with Try again, above whatever cards it already holds, which a failed read never takes away;
 // past twenty asks the cards are grouped by member with counts (needsStates.ts); a card whose chat is gone says so; J and K move between
 // the cards (needsHooks.ts); and with nothing waiting the page says how many asks the person answered today.
-import { useEffect, useRef, type ReactNode, type Ref } from "react";
+import { useRef, type ReactNode, type Ref } from "react";
 import { Banner, Button, Skeleton } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { askFrom, askText, chatTarget, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
@@ -34,8 +34,8 @@ import { Icon } from "../ui/icons";
 import { actClass, askLines } from "./home";
 import { whenText } from "./job";
 import { Empty, MenuPageFrame } from "./MenuPage";
-import { useAnsweredToday, useAsksRead, useNeedsKeys, useOpenGroups, useRetry } from "./needsHooks";
-import { groupByMember, isGrouped, type AsksRead } from "./needsStates";
+import { useAnsweredToday, useAsksRead, useNeedsFocus, useNeedsKeys, useOpenGroups, useRetry } from "./needsHooks";
+import { groupByMember, isGrouped, memberKey, type AsksRead } from "./needsStates";
 import "./needs.css";
 
 /** One ask as its row shows it. */
@@ -155,6 +155,8 @@ export interface NeedsViewProps {
   onRetry?: () => void;
   /** A read is on its way from Try again. */
   retrying?: boolean;
+  attempt?: number;
+  focus?: ReturnType<typeof useNeedsFocus>;
   /** How many asks the person answered today; none, or 0, says nothing. */
   answered?: number;
   /** The groups whose cards are shown, by `NeedGroup.key`, once the asks are grouped. */
@@ -166,7 +168,7 @@ export interface NeedsViewProps {
 
 const NONE: ReadonlySet<string> = new Set();
 
-export function NeedsView({ rows, read = "ready", onRetry, retrying, answered = 0, open = NONE, onToggle, listRef }: NeedsViewProps) {
+export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, open = NONE, onToggle, listRef }: NeedsViewProps) {
   // The cards are drawn by plain functions, not components, so this view stays a function of its props that a test can call and read.
   const place = new Map(rows.map((r, i) => [r, i] as const));
   const card = (r: NeedRow) => {
@@ -185,11 +187,11 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, answered = 
       </>
     );
     return (
-      <li key={r.key} data-ask>
+      <li key={r.key} data-ask={r.key} data-member={memberKey(r)}>
         <article className="need" data-testid="needs-row">
           {r.gone ? (
             // Nothing to open: the chat is gone. The card can still be reached by J and K, and read.
-            <div className="need-open" tabIndex={-1} aria-describedby={id} data-need-stop data-testid="needs-gone">
+            <div className="need-open need-gone" tabIndex={-1} role="group" aria-labelledby={id} data-need-stop data-testid="needs-gone">
               {head}
             </div>
           ) : (
@@ -214,9 +216,10 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, answered = 
   const groups = isGrouped(rows.length) ? groupByMember(rows) : null;
   return (
     <MenuPageFrame page="needs" title={t("menu.needs")}>
-      <div className="col" ref={listRef} tabIndex={-1} data-testid="needs-col">
+      <div className="col needs-col" ref={listRef} {...focus} tabIndex={-1} data-testid="needs-col">
         {/* One polite region, there before anything is said in it, so that when the last ask goes the page says "Nothing needs you". */}
         <p className="vh" role="status" data-testid="needs-live">
+          {failed && attempt > 0 && !retrying ? <span key={attempt}>{t("needs.loadError")}</span> : null}
           {read === "ready" && rows.length === 0 ? t("needs.emptyTitle") : ""}
         </p>
         {failed && (
@@ -227,7 +230,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, answered = 
             say={t("needs.loadError")}
             action={
               onRetry && (
-                <Button kind="secondary" onClick={onRetry} busy={!!retrying} busyLabel={t("needs.retrying")} testId="needs-retry">
+                <Button kind="secondary" data-retry onClick={onRetry} busy={!!retrying} busyLabel={t("needs.retrying")} testId="needs-retry">
                   {t("failed.retry")}
                 </Button>
               )
@@ -251,7 +254,13 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, answered = 
                       aria-expanded={shown}
                       aria-controls={shown ? list : undefined}
                       aria-label={t("needs.groupName", { who: g.who, n: g.rows.length })}
-                      onClick={() => onToggle?.(g.key)}
+                      data-member={g.key}
+                      onClick={(event) => {
+                        // WebKit can leave focus on the card when the person clicks the heading that hides it.
+                        const header = event.currentTarget;
+                        if (shown && header.parentElement?.contains(document.activeElement)) header.focus();
+                        onToggle?.(g.key);
+                      }}
                       data-need-stop
                       data-testid="needs-group"
                     >
@@ -312,24 +321,13 @@ export function NeedsPage() {
   // The ages move on while asks wait.
   const now = useNow(selectAsks(s).length > 0 || ss.list.some((r) => terminalMark(r)?.status === "needs_you") || Object.values(wf.live).some((l) => l.waiting?.kind === "ask"), 5_000);
   const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)), ...needRows(s, now)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
-  // The answers, the open groups and the asks all belong to one workspace (rule 5), so each is read for the one that is current.
   const workspace = s.shops.current ?? "";
   const read = useAsksRead(s);
-  const { retrying, retry } = useRetry(workspace);
-  const answered = useAnsweredToday(workspace);
+  const { retrying, retry, attempt } = useRetry(workspace, read);
+  const answered = useAnsweredToday(s.shops);
   const { open, toggle } = useOpenGroups(workspace);
   const col = useRef<HTMLDivElement>(null);
   useNeedsKeys(col);
-  // Try again that worked takes its banner away, and the button the focus was on with it: the focus would fall to the top of the page. It
-  // goes to the first card instead (or to the column, when nothing waits), unless the person has already gone somewhere else.
-  const before = useRef(read);
-  useEffect(() => {
-    const was = before.current;
-    before.current = read;
-    if (was !== "failed" || read !== "ready") return;
-    const active = document.activeElement;
-    if (active && active !== document.body && active !== document.documentElement) return;
-    (col.current?.querySelector<HTMLElement>("[data-need-stop]") ?? col.current)?.focus();
-  }, [read]);
-  return <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} answered={answered} open={open} onToggle={toggle} listRef={col} />;
+  const focus = useNeedsFocus(col, rows, read, toggle);
+  return <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} open={open} onToggle={toggle} listRef={col} focus={focus} />;
 }

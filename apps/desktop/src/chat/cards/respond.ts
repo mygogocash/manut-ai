@@ -117,10 +117,10 @@ const bookOf = (store: Pick<Store, "actions">): Map<string, Pending> => {
 /** An ask's identity: the chat, the request the runtime knows it by and its generation (a reopened ask has a new one and its own reservation), written so no two triples can run together. */
 const askKey = (bot: string, requestId: string, askGen?: number): string => JSON.stringify([bot, requestId, askGen ?? null]);
 
-/** What an answer needs to be counted once it is taken (item 362, "You answered N today" on Needs you): the workspace it was given in and
+/** What an answer needs to be counted once it is taken (item 362, "You answered N today" on Needs you): the card's own shop (or the current workspace) and
  *  which session of the app it began in, both read before the first await (CodeRabbit rules 4 and 5), so an answer that finishes after a
  *  switch of workspace still counts for the one it was given in, and one that finishes after a sign-out counts for nothing. */
-const beginAnswer = (store: Store2): { readonly workspace: string; readonly ticket: number } => ({ workspace: store.getState().shops?.current ?? "", ticket: answerTicket() });
+const beginAnswer = (store: Store2, shop?: string) => ({ workspace: shop ?? store.getState().shops?.current ?? "", ticket: answerTicket() });
 
 /** Counts a person's answer that the runtime took. Only an answer a person gave counts (every surface passes `from`; Kit's dial never does).
  *  Bookkeeping after the fact: it decides and sends nothing, and whatever it does can never change what the answer came to. */
@@ -195,7 +195,7 @@ function after(store: Store2, bot: string, id: string, choice: ApprovalChoice, r
   return { kind: "refused", why: "not_taken", words };
 }
 
-type Asked = Pick<ApprovalItem, "id" | "request_id" | "ask_gen" | "revision">;
+type Asked = Pick<ApprovalItem, "id" | "request_id" | "ask_gen" | "revision" | "shop">;
 
 async function send(store: Store2, bot: string, item: Asked, choice: ApprovalChoice, by: string | undefined, opts: SettleOptions): Promise<Settlement> {
   if (opts.beforeSend) {
@@ -246,7 +246,7 @@ export async function settleApprovalOutcome(
   by?: string,
   opts: SettleOptions = {},
 ): Promise<Settlement> {
-  const began = beginAnswer(store);
+  const began = beginAnswer(store, item.shop?.id ?? canonical(store, bot, item.id).item?.shop?.id);
   const settled = await oneAtATime(store, bot, item, () => judge(store, bot, item, choice, opts), () => send(store, bot, item, choice, by, opts));
   // item 212: a person's answer (every surface passes `from`, Kit's dial never does) is counted when the ask had reached them
   // without the dial having looked (src/measures/dial.ts). Nothing is decided or sent by it.
@@ -315,7 +315,7 @@ export async function changeAndSettle(store: Store2, bot: string, item: Asked & 
     if (now.revision === undefined || now.words === undefined) return { kind: "refused", why: "not_offered", words: t("card.notTaken") };
     return now;
   };
-  const began = beginAnswer(store);
+  const began = beginAnswer(store, item.shop?.id ?? canonical(store, bot, item.id).item?.shop?.id);
   const settled = await oneAtATime(store, bot, item, () => check(item), async () => {
     let run: ReviseRun;
     try {

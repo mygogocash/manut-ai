@@ -32,7 +32,8 @@ import { forgetStash } from "./stash";
  *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts) and the notes on a pull
  *     request that wait for its lane's box (tasks/pullNotes.ts); the messages each chat holds to send after its running answer, and the
  *     words waiting for a box (the store, `drafts.cleared`); the messages coding chats keep to send when a limit resets (chat/box/later.ts);
- *     the day's "You answered N today" log (app/answers.ts); and the draft parts of the restart snapshot, written again at once (app/resumeBoot.ts).
+ *     and the draft parts of the restart snapshot, written again at once (app/resumeBoot.ts).
+ *     The separate log of answers already given (app/answers.ts) is cleared for every workspace too.
  *  3. What is shown follows: every box is made again, empty, with none of its file chips, folders or other chips (chat/parts/Composer.tsx
  *     keys its box by `draftGen`), and a lane in a window of its own is given back to main (windows/owner.ts puts `draftGen` in its scope).
  *

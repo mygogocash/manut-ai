@@ -1,9 +1,9 @@
 // Store tests for Needs you's Try again (`rereadAsks`, item 362) and workspace-switch safety on `loadChat` / `peekAsks`:
 // re-reading a failed team list, re-reading only failed or unread online member chats (including empty-string errors),
 // skipping offline members, peeking unlisted profiles, and dropping late chat reads after a workspace switch.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { BridgeStatus } from "../lib/bridge";
-import type { Bot, BotStatus, BridgeEvent } from "../lib/protocol";
+import type { Bot, BotStatus, BridgeEvent, ChatOpenResult } from "../lib/protocol";
 import { asksRead } from "../pages/needsStates";
 import { createStore, selectAsks, type BridgeLike } from "./store";
 
@@ -38,9 +38,10 @@ const makeBot = (name: string, status: BotStatus = "online", is_default = false)
 
 function fixture(opts: {
   bots?: Bot[];
+  refuseSwitch?: boolean;
   failBotsList?: boolean;
   failChat?: Record<string, string | Error>;
-  holdChat?: Record<string, Deferred<{ session_id: string; messages: []; running: false; model: string; provider: string; reasoning: string }>>;
+  holdChat?: Record<string, Deferred<ChatOpenResult>>;
   shops?: { id: string; name: string }[];
   currentShop?: string;
 } = {}) {
@@ -49,7 +50,7 @@ function fixture(opts: {
   let bots = opts.bots ?? [makeBot("nam", "online", true), makeBot("mali", "online"), makeBot("pim", "offline"), makeBot("unlisted", "offline")];
   let failBotsList = opts.failBotsList ?? false;
   const failChat: Record<string, string | Error> = { ...opts.failChat };
-  const holdChat: Record<string, Deferred<{ session_id: string; messages: []; running: false; model: string; provider: string; reasoning: string }>> = { ...opts.holdChat };
+  const holdChat: Record<string, Deferred<ChatOpenResult>> = { ...opts.holdChat };
   let currentShop = opts.currentShop ?? "shop-a";
   const shops = opts.shops ?? [
     { id: "shop-a", name: "Shop A" },
@@ -74,6 +75,7 @@ function fixture(opts: {
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
       if (op === "shops.list") return { shops, current: currentShop, mode: "connected" };
       if (op === "shops.switch") {
+        if (opts.refuseSwitch) throw new Error("switch refused");
         currentShop = String(params.shop);
         return { ok: true };
       }
@@ -99,10 +101,12 @@ function fixture(opts: {
     }) as BridgeLike["request"],
   };
 
-  const store = createStore(bridge, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+  const onWatchMissed = vi.fn();
+  const store = createStore(bridge, { onWatchMissed, watchSeen: { get: () => 0, set: () => {} }, firstRoster: "all", hiddenBots: () => [], resume: () => null });
   return {
     store,
     calls,
+    onWatchMissed,
     emit: (e: BridgeEvent) => event(e),
     setFailBotsList: (v: boolean) => {
       failBotsList = v;
@@ -116,9 +120,9 @@ function fixture(opts: {
 }
 
 describe("store.actions.rereadAsks", () => {
-  it("re-reads bots.list after a failed start, then reads online member chats and peeks unlisted profiles", async () => {
+  it("re-reads bots.list after a failed start, then opens only online listed members", async () => {
     const f = fixture({
-      bots: [makeBot("nam", "online", true), makeBot("mali", "online"), makeBot("pim", "offline"), makeBot("extra", "offline")],
+      bots: [makeBot("nam", "online", true), makeBot("mali", "online"), makeBot("pim", "offline")],
       failBotsList: true,
     });
     await f.store.actions.init();
@@ -132,10 +136,8 @@ describe("store.actions.rereadAsks", () => {
     expect(f.store.getState().botsRead).toBe("failed");
     expect(f.calls.filter((c) => c.op === "chat.open")).toEqual([]);
 
-    // Once bots.list succeeds, rereadAsks lists the team, reads online listed members, skips offline ones, and peeks unlisted ones.
+    // Once bots.list succeeds, rereadAsks lists the team, reads online listed members, and skips offline ones.
     f.setFailBotsList(false);
-    // Put only nam, mali, pim on the roster; leave extra unlisted.
-    f.store.actions.listBot("extra", false);
     f.calls.length = 0;
     expect(await f.store.actions.rereadAsks()).toBe(true);
     expect(f.store.getState().botsRead).toBe("read");
@@ -180,6 +182,47 @@ describe("store.actions.rereadAsks", () => {
     expect(asksRead(f.store.getState(), true)).toBe("ready");
   });
 
+  it.each(["success", "failure"])("keeps a pending start read's %s when the runtime refuses a switch", async (outcome) => {
+    const held = deferred<ChatOpenResult>();
+    const f = fixture({ refuseSwitch: true, holdChat: { mali: held } });
+    const start = f.store.actions.init();
+    await vi.waitFor(() => {
+      expect(f.calls.some((c) => c.op === "chat.open" && c.params.bot === "mali")).toBe(true);
+      expect(f.store.getState().shops.current).toBe("shop-a");
+    });
+    await f.store.actions.switchShop("shop-b");
+    expect(f.calls.some((c) => c.op === "shops.switch")).toBe(true);
+    expect(f.store.getState().shops.current).toBe("shop-a");
+    if (outcome === "success") held.resolve({ session_id: "original", messages: [], running: false, model: "m", provider: "p", reasoning: "high" });
+    else held.reject(new Error("read failed"));
+    await start;
+    const state = f.store.getState();
+    if (outcome === "success") expect(state.chats.mali).toMatchObject({ loaded: true, sessionId: "original" });
+    else expect(state.chats.mali?.openError).toBe("read failed");
+    expect(asksRead(state, true)).toBe(outcome === "success" ? "ready" : "failed");
+  });
+
+  it.each([false, true])("counts missed watch rows from a held peek only if still shown (switch refused: %s)", async (refuseSwitch) => {
+    const f = fixture({ refuseSwitch });
+    await f.store.actions.init();
+    f.store.actions.listBot("unlisted", false);
+    const held = deferred<ChatOpenResult>();
+    f.holdChat.unlisted = held;
+    f.calls.length = 0;
+    const retry = f.store.actions.rereadAsks();
+    expect(f.calls).toContainEqual({ op: "chat.open", params: { bot: "unlisted", existing_only: true } });
+    delete f.holdChat.unlisted;
+    await f.store.actions.switchShop("shop-b");
+    expect(f.store.getState().shops.current).toBe(refuseSwitch ? "shop-a" : "shop-b");
+    held.resolve({
+      session_id: "old", running: false, model: "m", provider: "p", reasoning: "high",
+      messages: [{ id: "w", role: "assistant", text: "update", ts: 2, watch: { name: "deploys", ts: 2 } }],
+    });
+    await retry;
+    expect(f.store.getState().unread.unlisted ?? 0).toBe(refuseSwitch ? 1 : 0);
+    expect(f.onWatchMissed).toHaveBeenCalledTimes(refuseSwitch ? 1 : 0);
+  });
+
   it("drops a late chat.open answer or error from an earlier workspace after a workspace switch", async () => {
     const f = fixture({
       bots: [makeBot("nam", "online", true), makeBot("mali", "online")],
@@ -191,7 +234,7 @@ describe("store.actions.rereadAsks", () => {
     expect(asksRead(f.store.getState(), true)).toBe("failed");
 
     // Start a retry in shop-a whose chat.open for mali stays pending.
-    const pendingMali = deferred<{ session_id: string; messages: []; running: false; model: string; provider: string; reasoning: string }>();
+    const pendingMali = deferred<ChatOpenResult>();
     f.holdChat.mali = pendingMali;
     const retry = f.store.actions.rereadAsks();
 
@@ -218,7 +261,7 @@ describe("store.actions.rereadAsks", () => {
     await f.store.actions.init();
     await f.store.resumed;
 
-    const pendingMali = deferred<{ session_id: string; messages: []; running: false; model: string; provider: string; reasoning: string }>();
+    const pendingMali = deferred<ChatOpenResult>();
     f.holdChat.mali = pendingMali;
     const retry = f.store.actions.rereadAsks();
 

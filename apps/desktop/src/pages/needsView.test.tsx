@@ -159,10 +159,10 @@ describe("when nothing waits", () => {
   it("says how many the person answered today, as its own line under the empty state's words", async () => {
     await draw(<NeedsView rows={[]} read="ready" answered={5} />);
     const note = q("needs-answered")!;
-    expect(text(note)).toBe("You answered 5 today");
+    expect(text(note)).toBe("You answered 5 today.");
     expect(note.parentElement).toBe(q("needs-empty"));
     await draw(<NeedsView rows={[]} read="ready" answered={1} />);
-    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    expect(text(q("needs-answered"))).toBe("You answered 1 today.");
   });
 
   it("says nothing of answers when there were none today, when asks are waiting, or when the read has not ended well", async () => {
@@ -248,6 +248,8 @@ describe("a card whose chat is gone", () => {
     expect(q("needs-open")).toBeNull();
     const stop = q("needs-gone")!;
     // not a tab stop of its own (the page's tab order is the buttons), but a place J and K can put the focus
+    expect(stop.getAttribute("role")).toBe("group");
+    expect(stop.getAttribute("aria-labelledby")).toBe(card.querySelector(".l1")!.id);
     expect(stop.getAttribute("tabindex")).toBe("-1");
     expect(stop.hasAttribute("data-need-stop")).toBe(true);
   });
@@ -299,10 +301,10 @@ describe("J and K", () => {
   it("stops at the ends, and takes no key it does not use there", async () => {
     await draw(<Page rows={[row("a"), row("b")]} />);
     stops()[0]!.focus();
-    press(stops()[0]!, "k");
+    expect(press(stops()[0]!, "k").defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(stops()[0]);
     stops()[1]!.focus();
-    press(stops()[1]!, "j");
+    expect(press(stops()[1]!, "j").defaultPrevented).toBe(false);
     expect(document.activeElement).toBe(stops()[1]);
   });
 

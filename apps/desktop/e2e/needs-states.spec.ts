@@ -157,10 +157,17 @@ test("grouping past 20 asks and J/K keyboard navigation", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("palette")).toHaveCount(0);
 
-  // 21 asks group by member with counts (most waiting first).
+  // A keyboard user's card survives the transition into its group.
+  const focused = page.getByTestId("needs-open").filter({ hasText: "echo f-5" });
+  await focused.focus();
   await emitAsks("default", 1, "h-extra");
   const groups = page.getByTestId("needs-group");
   await expect(groups).toHaveCount(2);
+  await expect(focused).toBeFocused();
+  await expect(groups.first()).toHaveAttribute("aria-expanded", "true");
+  // Dispatch without moving focus to the button, as a WebKit click can do.
+  await groups.first().dispatchEvent("click");
+  await expect(groups.first()).toBeFocused();
   await expect(page.getByTestId("needs-row")).toHaveCount(0);
   await expect(groups.nth(0)).toHaveAttribute("aria-label", "Friren, 12 waiting");
   await expect(groups.nth(1)).toHaveAttribute("aria-label", "Hermes, 9 waiting");
@@ -189,7 +196,7 @@ test("answering an ask shows You answered N today on the all-clear page", async 
 
   await page.getByTestId("menu-needs").click();
   await expect(page.getByTestId("needs-empty")).toBeVisible();
-  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today");
+  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today.");
   await shot(page, "needs-states-answered-dark.png");
 });
 
@@ -224,7 +231,7 @@ test("light theme: error banner, grouped list and answered-today state stay read
   await page.keyboard.press("2");
   await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Approved/);
   await page.getByTestId("menu-needs").click();
-  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today");
+  await expect(page.getByTestId("needs-answered")).toHaveText("You answered 1 today.");
   await shot(page, "needs-states-answered-light.png");
 
   // Grouped state in light theme.

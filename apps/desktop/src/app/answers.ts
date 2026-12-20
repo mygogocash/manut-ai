@@ -21,8 +21,7 @@ export const ANSWERS_KEY = "manut.answers";
 /** An answer is kept this long. A day in any zone began less than 26 hours ago (a zone is at most 14 hours from UTC, and a clock change
  *  moves a day by an hour), so two days always hold today whichever zone tells it. */
 export const ANSWERS_KEEP_MS = 48 * 3_600_000;
-/** Answers kept for one workspace: the oldest go past it. A busy day for a small team is dozens, so this is generous, and it bounds the
- *  stored text to a few tens of kilobytes. */
+/** Answers kept for one workspace: the oldest go past it. A busy day for a small team is dozens, so this is generous. */
 export const ANSWERS_KEPT_PER_WORKSPACE = 500;
 /** Workspaces kept: the one answered in longest ago goes past it. */
 export const ANSWERS_KEPT_WORKSPACES = 20;
@@ -65,8 +64,25 @@ function parse(text: string | null): Book {
 const load = (): Book => (book ??= parse(readStored(ANSWERS_KEY)));
 
 function save(b: Book): void {
-  const w = [...b].map(([workspace, mine]) => [workspace, [...mine]] as const);
-  writeStored(ANSWERS_KEY, JSON.stringify({ v: 1, w }));
+  const encode = () => JSON.stringify({ v: 1, w: [...b].map(([workspace, mine]) => [workspace, [...mine]]) });
+  let text = encode();
+  if (text.length > ANSWERS_MAX_STORED_CHARS) {
+    // Long or escaped ids can fill the read budget before either count cap. Measure each removal in JSON units so we
+    // only encode the whole book once more, even if many entries have to go.
+    const oldest = [...b].flatMap(([workspace, mine]) => [...mine].map(([id, at]) => ({ workspace, mine, id, at })));
+    let size = text.length;
+    for (const { workspace, mine, id, at } of oldest.sort((a, b) => a.at - b.at)) {
+      mine.delete(id);
+      if (mine.size) size -= JSON.stringify([id, at]).length + 1;
+      else {
+        b.delete(workspace);
+        size -= JSON.stringify([workspace, [[id, at]]]).length + (b.size ? 1 : 0);
+      }
+      if (size <= ANSWERS_MAX_STORED_CHARS) break;
+    }
+    text = encode();
+  }
+  writeStored(ANSWERS_KEY, text);
 }
 
 /** Drops what is too old, then what is over the limits, oldest first. */
@@ -144,7 +160,7 @@ export function answeredToday(workspace: string, nowMs: number, zone: string): n
   if (!mine) return 0;
   const from = dayStartIn(zone, nowMs);
   let n = 0;
-  for (const at of mine.values()) if (at >= from) n += 1;
+  for (const at of mine.values()) if (at >= from && at <= nowMs) n += 1;
   return n;
 }
 

@@ -38,12 +38,14 @@ export interface NeedGroup<R> {
   rows: R[];
 }
 
+export const memberKey = (row: { who: string; shop?: string }): string => JSON.stringify([row.shop ?? "", row.who]);
+
 /** The rows grouped by member, the member with the most waiting first and members with the same count in the order their first card
  *  comes in the page's list (a stable sort). A row keeps its place inside its group. */
 export function groupByMember<R extends { who: string; shop?: string }>(rows: readonly R[]): NeedGroup<R>[] {
   const groups = new Map<string, NeedGroup<R>>();
   for (const r of rows) {
-    const key = JSON.stringify([r.shop ?? "", r.who]);
+    const key = memberKey(r);
     const g = groups.get(key);
     if (g) g.rows.push(r);
     else groups.set(key, { key, who: r.who, rows: [r] });

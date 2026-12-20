@@ -301,10 +301,12 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   session that ends without the person's word keeps all of it, as the redesign draws ("Signed out while away: Typing is
   kept."): one the API ended, a new sign-in over the one held, a helper's removal from a shop, and Settings moving the
   choice off the shop, which leaves the session in the keychain, so moving back finds the typing. A deliberate sign-out
-  keeps the prompt history that Up walks (what was sent) and the chats themselves. Each call is in
+  also clears the local log of answers already given across workspaces (`manut.answers`, item 362), unless storage
+  refuses removal of the saved copy. It keeps the prompt history that Up walks (what was sent) and the chats themselves. Each call is in
   `docs/decisions/377-signout-clears-drafts.md`.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
-  and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
+  and every shop's asks are one list, newest first by when each was asked. With nothing waiting, the page counts answers
+  taken on this computer across the listed shops and the local workspace, each since its own midnight. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's
   `mayDecide` says: where a helper may not decide (money, a public post, a payment, a command), the card says "Only Noi can
   approve money" and offers "Ask Noi", the canvas's words for passing it on, which sends `POST

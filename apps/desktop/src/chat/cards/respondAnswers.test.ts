@@ -142,6 +142,16 @@ describe("counting the person's answers through respond.ts", () => {
     expect(answeredToday("shop-a", NOW, BANGKOK)).toBe(2);
   });
 
+  it("credits the approval's own shop even with another selected", async () => {
+    const t = standIn("shop-a");
+    t.approval.shop = { id: "shop-b", name: "B", owner: "Bee", role: "owner" };
+    const p = settleApprovalOutcome(t.store, "buddy", t.approval, "once", undefined, { from: "card" });
+    t.finishApprove({ ok: true });
+    expect(await p).toEqual({ kind: "accepted", choice: "once" });
+    expect(answeredToday("shop-a", NOW, BANGKOK)).toBe(0);
+    expect(answeredToday("shop-b", NOW, BANGKOK)).toBe(1);
+  });
+
   it("counts an answer for the workspace where it began when the user switches workspaces before it finishes", async () => {
     const t = standIn("shop-a");
     const p = settleApprovalOutcome(t.store, "buddy", t.approval, "once", undefined, { from: "card" });
