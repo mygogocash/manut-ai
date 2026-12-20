@@ -1126,6 +1126,47 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.equal(read("no-commits", {}).out, "clean");
     assert.equal(read("no-commits-reply", { reviews: [reply("h")] }).out, "none");
   });
+
+  it("reads CodeRabbit's Review limit reached notice as none, never pending, and re-asks after its wait passes (item 376)", () => {
+    const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOString().replace(/\.\d+Z$/, "Z");
+    const limitBody = (wait) => `<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n> [!WARNING]\n> ## Review limit reached\n> **Next included review available in ${wait}.**\nCurrently processing new changes in this PR.`;
+    const commits = [real("c1", at(120)), real("c2", at(90))];
+    // Fresh "Review limit reached" notice is never pending, even if it also contains processing text or follows a processing marker.
+    const fresh = read("limit-not-pending", { commits, reviews: [review("c1")], comments: [{ body: "Currently processing new changes in this PR.", at: at(6) }, { body: limitBody("40 minutes"), at: at(5) }] });
+    assert.equal(fresh.out, "none");
+
+    // While the advertised wait (40 minutes) has not passed since the rate-limit notice, the ask marker holds and no second ask goes out.
+    const waiting = read("limit-still-waiting", { commits, askedAt: at(10), reviews: [review("c1")], first: [{ body: limitBody("40 minutes"), at: at(90), updatedAt: at(9) }] }, "--ask");
+    assert.equal(waiting.out, "none");
+    assert.equal(waiting.asks, 0);
+
+    // Once the advertised wait (40 minutes) has elapsed after the rate-limit notice, the marker clears and --ask asks again.
+    const ready = read("limit-ready-again", { commits, askedAt: at(50), reviews: [review("c1")], first: [{ body: limitBody("40 minutes"), at: at(90), updatedAt: at(45) }] }, "--ask");
+    assert.equal(ready.out, "none");
+    assert.equal(ready.asks, 1);
+
+    // An older rate-limit notice updated before the newest ask marker does not clear that newer marker.
+    const olderNotice = read("limit-older-than-ask", { commits, askedAt: at(5), reviews: [review("c1")], first: [{ body: limitBody("40 minutes"), at: at(90), updatedAt: at(60) }] }, "--ask");
+    assert.equal(olderNotice.out, "none");
+    assert.equal(olderNotice.asks, 0);
+  });
+
+  it("creates a missing marker folder on --ask and refuses a symlink marker folder (item 376)", () => {
+    const bin = standInGh(join(scratch, "cr-state", "missing-dir"));
+    setReview(bin, 7, { commits: [real("c1"), real("c2")], reviews: [review("c1")] });
+    const missing = join(bin, "nested", "markers");
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: missing, CR_MERGE_CHECK: "0" };
+    const o = spawnSync("bash", [crState, "7", "--ask"], { env, encoding: "utf8" });
+    assert.equal(o.status, 0, o.stderr);
+    assert.equal(o.stdout.trim(), "none");
+    assert.ok(existsSync(join(missing, "cr-asked-7-c2")), "marker created inside newly made folder");
+
+    const sym = join(bin, "sym-markers");
+    symlinkSync(missing, sym);
+    const blocked = spawnSync("bash", [crState, "7", "--ask"], { env: { ...env, CR_ASKED_DIR: sym }, encoding: "utf8" });
+    assert.equal(blocked.status, 1, blocked.stdout);
+    assert.match(blocked.stderr, /symlink/);
+  });
 });
 
 // A merge that settled a conflict in code brings lines no review has seen: #572's merge of alpha rewrote companion.ts on
