@@ -137,13 +137,14 @@ function tokenIn(text: string): string {
 async function deletionView(token: string) {
   const response = await call(`/v1/pilot/deletions/${token}`);
   return { status: response.status, body: (await response.json()) as { state?: string; expiresAt?: string;
-    shopName?: string; requestedBy?: string; error?: string } };
+    shopName?: string; requestedBy?: string; lifetimeHours?: number; error?: string } };
 }
 
 async function decideDeletion(token: string, approve: boolean) {
   const response = await call(`/v1/pilot/deletions/${token}/decision`, { method: "POST",
     headers: { "content-type": "application/json" }, body: JSON.stringify({ approve }) });
-  return { status: response.status, body: (await response.json()) as { state?: string; requestedBy?: string; error?: string } };
+  return { status: response.status, body: (await response.json()) as { state?: string; requestedBy?: string;
+    lifetimeHours?: number; error?: string } };
 }
 
 async function ownedWithEmail(name = "Baan Mali"): Promise<{ shop: Shop; email: string; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
@@ -175,6 +176,7 @@ describe("asking for the deletion link by mail", () => {
     expect(view.body.state).toBe("awaiting_owner");
     expect(view.body.shopName).toBe("Baan Mali");
     expect(view.body.requestedBy).toBe("owner");
+    expect(view.body.lifetimeHours).toBe(1);
     // The link lasts an hour, not the operator's day.
     const lasts = Date.parse(view.body.expiresAt!) - Date.now();
     expect(lasts).toBeGreaterThan(MAILED_DELETION_TTL_MS - 60_000);
@@ -256,15 +258,18 @@ describe("asking for the deletion link by mail", () => {
     const expiredView = await deletionView(token);
     expect(expiredView.body.state).toBe("expired");
     expect(expiredView.body.requestedBy).toBe("owner");
-    expect(await decideDeletion(token, true)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "owner" } });
-    // An expired token whose own expiresAtMs is in the past also reports requestedBy: "owner" on 410.
+    expect(expiredView.body.lifetimeHours).toBe(1);
+    expect(await decideDeletion(token, true)).toEqual({ status: 410,
+      body: { error: "link_expired", requestedBy: "owner", lifetimeHours: 1 } });
+    // An expired token whose own expiresAtMs is in the past also reports requestedBy: "owner" and lifetimeHours: 1 on 410.
     const expiredToken = await mintDeletionToken(bindings.APPROVAL_LINK_SECRET, {
       tenant: shop.tenant,
       confirmationId: await runInDurableObject(auth, async (_instance, state) =>
         (await state.storage.get<{ confirmationId: string }>(`pilot-deletion:${enc(shop.tenant)}`))!.confirmationId),
       expiresAtMs: Date.now() - 1000,
     });
-    expect(await deletionView(expiredToken)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "owner" } });
+    expect(await deletionView(expiredToken)).toEqual({ status: 410,
+      body: { error: "link_expired", requestedBy: "owner", lifetimeHours: 1 } });
     expect(await shopName(shop.tenant)).toBe("Baan Mali");
     // A new ask opens a new confirmation and mails its link: the old claim was the old confirmation's.
     const before = mailsTo(email).length;
@@ -324,8 +329,49 @@ describe("asking for the deletion link by mail", () => {
     // Now the owner asks from Settings: the new link is owner-requested, and the older declined operator link still says operator.
     expect((await askDeletion(owner.person.headers, shop.tenant)).status).toBe(202);
     const ownerToken = tokenIn(mailsTo(email).at(-1)!.text);
-    expect((await deletionView(ownerToken)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "owner" });
-    expect((await deletionView(opToken)).body).toMatchObject({ state: "declined", requestedBy: "operator" });
+    expect((await deletionView(ownerToken)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "owner",
+      lifetimeHours: 1 });
+    expect((await deletionView(opToken)).body).toMatchObject({ state: "declined", requestedBy: "operator",
+      lifetimeHours: 24 });
+  });
+
+  it("reports the true 24-hour lifetime in mail, view, and 410 when Settings reuses a pending 24-hour owner confirmation", async () => {
+    const { shop, email, owner } = await ownedWithEmail("Account Delete Reuse");
+    // Open a 24-hour owner confirmation directly in AuthObject (same shape as ownerDeletesShop when /decide stalls).
+    const auth = bindings.AUTH.get(bindings.AUTH.idFromName("auth"));
+    const opened = await auth.fetch("https://auth/pilot-deletions/open", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-admin": "1" },
+      body: JSON.stringify({
+        tenant: shop.tenant,
+        name: "Account Delete Reuse",
+        deletedBy: null,
+        askedBy: owner.accountId,
+        detail: {
+          tenant: shop.tenant,
+          shopName: "Account Delete Reuse",
+          goes: { messages: 0, replies: 0, payments: 0, lineConnected: false },
+          requestedBy: "owner",
+          lifetimeHours: 24,
+        },
+      }),
+    });
+    expect(opened.status).toBe(200);
+    const confirmationId = ((await opened.json()) as { confirmation: { request: { id: string } } }).confirmation.request.id;
+
+    // Settings reuses that open 24-hour confirmation: mail, view, and 410 expiry must all say 24 hours, never 1 hour.
+    expect((await askDeletion(owner.person.headers, shop.tenant)).status).toBe(202);
+    const mail = mailsTo(email).at(-1)!;
+    expect(mail.text).toContain("for 24 hours");
+    expect(mail.text).not.toContain("for one hour");
+    const token = tokenIn(mail.text);
+    expect((await deletionView(token)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "owner",
+      lifetimeHours: 24 });
+
+    const expiredToken = await mintDeletionToken(bindings.APPROVAL_LINK_SECRET,
+      { tenant: shop.tenant, confirmationId, expiresAtMs: Date.now() - 1000 });
+    expect(await deletionView(expiredToken)).toEqual({ status: 410,
+      body: { error: "link_expired", requestedBy: "owner", lifetimeHours: 24 } });
   });
 });
 

@@ -26,6 +26,7 @@ import {
   APPROVAL_LINK_TTL_MS,
   checkApprovalToken,
   checkDeletionToken,
+  DELETION_LINK_TTL_MS,
   MAILED_DELETION_TTL_MS,
   mintApprovalToken,
   mintDeletionToken,
@@ -61,6 +62,7 @@ import {
   type DecidedConfirmation,
   type DeletionDetail,
   type DeletionGoes,
+  type DeletionLifetimeHours,
   type DeletionRequester,
   type InboundMessage,
   type OpenedConfirmation,
@@ -146,16 +148,18 @@ type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "declined" | "e
 
 /// What the owner's deletion page shows. `goes` is counted afresh while the
 /// shop's data is there, and once it is gone, is what the shop held when the
-/// request opened. `requestedBy` names whether the owner asked from Settings
-/// (1-hour mailed link) or the Manut AI team asked from the console (24-hour
-/// link), so the page always states the true requester and expiry window.
+/// request opened. `requestedBy` names whether the owner or the Manut AI team
+/// asked (omitted for superseded pre-PR confirmations whose requester cannot be
+/// recovered), and `lifetimeHours` names the confirmation's real expiry window
+/// (1 or 24 hours), so the page always states the true requester and lifetime.
 export type DeletionView = {
   shopName: string;
   goes: DeletionGoes;
   state: DeletionState;
   expiresAt: string;
   decidedAt?: string;
-  requestedBy: DeletionRequester;
+  requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
 };
 
 /// A shop's latest deletion request as the console's shop list shows it. The
@@ -671,10 +675,7 @@ async function deletionLinkRoute(
       // the store cannot be reached or holds no such confirmation, still answer 410 without claiming a duration.
       const knownEndpoint = (!leaf && request.method === "GET") || (leaf === "decision" && request.method === "POST");
       const loaded = knownEndpoint ? await loadDeletion(env, checked.claim).catch(() => null) : null;
-      return json({
-        error: "link_expired",
-        ...(loaded ? { requestedBy: deletionRequester(loaded) } : {}),
-      }, 410);
+      return json(expiredLinkBody(loaded), 410);
     }
     if (!leaf && request.method === "GET") {
       const loaded = await loadDeletion(env, checked.claim);
@@ -745,9 +746,12 @@ async function liveGoes(env: PilotEnv, tenant: string): Promise<DeletionGoes | n
   };
 }
 
-/// Who opened this confirmation: stored directly on `detail.requestedBy` for every new confirmation, with fallbacks for
-/// confirmations written before this field existed.
-function deletionRequester(loaded: LoadedDeletion): DeletionRequester {
+/// Who opened this confirmation: stored directly on `detail.requestedBy` for every new confirmation. For a pre-PR
+/// confirmation without `detail.requestedBy`, the current `PilotDeletionRecord` is authoritative when it still points
+/// at this confirmation; once superseded, only a 1-hour lifetime uniquely identifies Settings (`openOwnerDeletionLink`),
+/// whereas a 24-hour legacy confirmation could have been opened by either an operator (`askOwner`) or `ownerDeletesShop`,
+/// so attribution stays unknown (`undefined`) rather than guessing `"operator"`.
+function deletionRequester(loaded: LoadedDeletion): DeletionRequester | undefined {
   if (loaded.detail.requestedBy) return loaded.detail.requestedBy;
   if (loaded.deletion?.confirmationId === loaded.confirmation.request.id) {
     return loaded.deletion.askedBy !== undefined ? "owner" : "operator";
@@ -757,19 +761,50 @@ function deletionRequester(loaded: LoadedDeletion): DeletionRequester {
       expiresAt - loaded.confirmation.request.createdAt <= MAILED_DELETION_TTL_MS) {
     return "owner";
   }
-  return "operator";
+  return undefined;
+}
+
+/// The confirmation's real lifetime bucket in hours (`1` or `24`), stored immutably on `detail.lifetimeHours` for every
+/// new confirmation and derived from `expiresAt - createdAt` for pre-PR confirmations when `expiresAt` is still after
+/// `createdAt`.
+function deletionLifetimeHours(confirmation: ApprovalRecord, detail: DeletionDetail): DeletionLifetimeHours | undefined {
+  if (detail.lifetimeHours !== undefined) return detail.lifetimeHours;
+  const expiresAt = confirmation.request.expiresAt;
+  if (expiresAt === undefined || expiresAt <= confirmation.request.createdAt) return undefined;
+  const span = expiresAt - confirmation.request.createdAt;
+  if (span <= MAILED_DELETION_TTL_MS) return 1;
+  if (span <= DELETION_LINK_TTL_MS) return 24;
+  return undefined;
+}
+
+function expiredLinkBody(loaded: LoadedDeletion | null): {
+  error: "link_expired";
+  requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
+} {
+  if (!loaded) return { error: "link_expired" };
+  const requestedBy = deletionRequester(loaded);
+  const lifetimeHours = deletionLifetimeHours(loaded.confirmation, loaded.detail);
+  return {
+    error: "link_expired",
+    ...(requestedBy ? { requestedBy } : {}),
+    ...(lifetimeHours !== undefined ? { lifetimeHours } : {}),
+  };
 }
 
 async function deletionView(env: PilotEnv, loaded: LoadedDeletion): Promise<DeletionView> {
   const { confirmation, detail } = loaded;
   const state = await deletionLinkState(env, loaded, Date.now());
   const goes = state === "deleted" ? detail.goes : ((await liveGoes(env, detail.tenant)) ?? detail.goes);
+  const requestedBy = deletionRequester(loaded);
+  const lifetimeHours = deletionLifetimeHours(confirmation, detail);
   return {
     shopName: detail.shopName,
     goes,
     state,
     expiresAt: new Date(confirmation.request.expiresAt ?? 0).toISOString(),
-    requestedBy: deletionRequester(loaded),
+    ...(requestedBy ? { requestedBy } : {}),
+    ...(lifetimeHours !== undefined ? { lifetimeHours } : {}),
     ...(confirmation.status === "decided" ? { decidedAt: new Date(confirmation.decision.decidedAt).toISOString() } : {}),
   };
 }
@@ -810,7 +845,7 @@ async function decideDeletionByLink(request: Request, env: PilotEnv, claim: Dele
       return json({ error: "already_decided", view: await deletionView(env, loaded) }, 409);
     }
     if (decided.result.refused === "expired") {
-      return json({ error: "link_expired", requestedBy: deletionRequester(loaded) }, 410);
+      return json(expiredLinkBody(loaded), 410);
     }
     // Not found, withdrawn, not permitted, or an option or revision the link never showed: nothing this link can
     // decide.
@@ -1082,7 +1117,7 @@ async function askOwner(env: PilotEnv, shop: PilotShopRecord, ctx: ExecutionCont
   }
   const goes = await liveGoes(env, shop.tenant).catch(() => null);
   if (!goes) return json({ error: "shop_unavailable" }, 503);
-  const detail: DeletionDetail = { tenant: shop.tenant, shopName: shop.name, goes, requestedBy: "operator" };
+  const detail: DeletionDetail = { tenant: shop.tenant, shopName: shop.name, goes, requestedBy: "operator", lifetimeHours: 24 };
   const response = await authCall(env, "/pilot-deletions/open", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -1182,7 +1217,7 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   }
   const goes = await liveGoes(env, tenant).catch(() => null);
   if (!goes) return { ok: false, error: "shop_unavailable" };
-  const detail: DeletionDetail = { tenant, shopName: shop.name, goes, requestedBy: "owner" };
+  const detail: DeletionDetail = { tenant, shopName: shop.name, goes, requestedBy: "owner", lifetimeHours: 24 };
   const opening = await authCall(env, "/pilot-deletions/open", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -1222,7 +1257,14 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
 /// What opening the owner's own confirmation for a mailed link came to (item 237u, workspace-deletion.ts): the confirmation
 /// that waits, opened now or already open for this same account, with when it ends; or why there is none to mail.
 export type OwnerDeletionLink =
-  | { ok: true; outcome: "opened" | "open"; confirmationId: string; expiresAtMs: number; shopName: string }
+  | {
+      ok: true;
+      outcome: "opened" | "open";
+      confirmationId: string;
+      expiresAtMs: number;
+      shopName: string;
+      lifetimeHours?: DeletionLifetimeHours;
+    }
   | { ok: false; error: "already_confirmed" | "deletion_waiting" | "shop_unavailable" | "audit_unavailable" };
 
 /// Opens the owner's confirmation of deleting their workspace, asked from their own app, for a link mailed to them (item
@@ -1243,7 +1285,15 @@ export async function openOwnerDeletionLink(env: PilotEnv, tenant: string, accou
   if (!shop) return { ok: false, error: "shop_unavailable" };
   const goes = await liveGoes(env, tenant).catch(() => null);
   if (!goes) return { ok: false, error: "shop_unavailable" };
-  const detail: DeletionDetail = { tenant, shopName: shop.name, goes, requestedBy: "owner" };
+  const requestedLifetime: DeletionLifetimeHours | undefined =
+    ttlMs === MAILED_DELETION_TTL_MS ? 1 : ttlMs === DELETION_LINK_TTL_MS ? 24 : undefined;
+  const detail: DeletionDetail = {
+    tenant,
+    shopName: shop.name,
+    goes,
+    requestedBy: "owner",
+    ...(requestedLifetime !== undefined ? { lifetimeHours: requestedLifetime } : {}),
+  };
   const opening = await authCall(env, "/pilot-deletions/open", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -1261,9 +1311,16 @@ export async function openOwnerDeletionLink(env: PilotEnv, tenant: string, accou
     await appendAudit(env, tenant, { actor: { kind: "owner", id: accountId }, action: "deletion.requested",
       subject: { confirmationId }, outcome: "awaiting_owner" });
   }
-  const shown = isDeletionDetail(opened.confirmation.request.detail) ? opened.confirmation.request.detail.shopName : shop.name;
-  return { ok: true, outcome: opened.outcome, confirmationId, expiresAtMs: opened.confirmation.request.expiresAt ?? 0,
-    shopName: shown };
+  const storedDetail = isDeletionDetail(opened.confirmation.request.detail) ? opened.confirmation.request.detail : detail;
+  const lifetimeHours = deletionLifetimeHours(opened.confirmation, storedDetail);
+  return {
+    ok: true,
+    outcome: opened.outcome,
+    confirmationId,
+    expiresAtMs: opened.confirmation.request.expiresAt ?? 0,
+    shopName: storedDetail.shopName,
+    ...(lifetimeHours !== undefined ? { lifetimeHours } : {}),
+  };
 }
 
 /// A shop whose own record is gone: a stopped wipe took it, people and all, so nobody is left to own it. A deletion of it

@@ -17,6 +17,7 @@ import {
   type DeletedShop,
   type Deleting,
   type DeletionGoes,
+  type DeletionLifetimeHours,
   type DeletionRequest,
   type DeletionRequester,
   type DeletionState,
@@ -279,6 +280,7 @@ type FakeConfirmation = {
   goes: DeletionGoes;
   expiresAt: string;
   requestedBy?: DeletionRequester;
+  lifetimeHours?: DeletionLifetimeHours;
   status: "pending" | "decided" | "withdrawn";
   approved?: boolean;
   decidedAt?: string;
@@ -767,6 +769,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       goes: goesOf(shop.tenant)!,
       expiresAt: iso(at + DAY_MS),
       requestedBy: "operator",
+      lifetimeHours: 24,
       status: "pending",
     };
     db.confirmations.push(confirmation);
@@ -792,7 +795,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       goes: state === "deleted" ? confirmation.goes : (goesOf(confirmation.tenant) ?? confirmation.goes),
       state,
       expiresAt: confirmation.expiresAt,
-      requestedBy: confirmation.requestedBy ?? "operator",
+      ...(confirmation.requestedBy ? { requestedBy: confirmation.requestedBy } : {}),
+      ...(confirmation.lifetimeHours !== undefined ? { lifetimeHours: confirmation.lifetimeHours } : {}),
     };
     if (confirmation.decidedAt) view.decidedAt = confirmation.decidedAt;
     return view;
@@ -839,7 +843,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     // The sample of a phone with no connection: the page's own client answers this way when its request never arrives.
     if (token === DEMO_DELETION_TOKENS.offline) throw new ApiError(0, "network");
     if (token === DEMO_DELETION_TOKENS.expiredLink) {
-      throw new ApiError(410, "link_expired", undefined, { deletionRequestedBy: "owner" });
+      throw new ApiError(410, "link_expired", undefined, { deletionRequestedBy: "owner", deletionLifetimeHours: 1 });
     }
     if (db.expiredTokens.includes(token)) throw new ApiError(410, "link_expired");
     const confirmation = db.confirmations.find((c) => c.token === token);
@@ -847,6 +851,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     if (now() >= Date.parse(confirmation.expiresAt)) {
       throw new ApiError(410, "link_expired", undefined, {
         ...(confirmation.requestedBy ? { deletionRequestedBy: confirmation.requestedBy } : {}),
+        ...(confirmation.lifetimeHours !== undefined ? { deletionLifetimeHours: confirmation.lifetimeHours } : {}),
       });
     }
     return confirmation;
@@ -2615,6 +2620,7 @@ function seed(at: number): FakeDb {
       goes: shop.goes,
       expiresAt: later(60),
       requestedBy: "owner",
+      lifetimeHours: 1,
       ...state,
     };
     const record: FakeDeletionRecord = {

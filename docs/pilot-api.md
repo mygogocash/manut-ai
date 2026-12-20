@@ -145,8 +145,9 @@ approval-core settled the request, so a reply a helper declined has one too.
 
 Returns `DeletionView`: the owner's confirmation of deleting one shop's data. Errors: 404
 `{ "error": "link_invalid" }` (not a deletion link this backend signed, or a confirmation it does not hold), 410
-`{ "error": "link_expired", "requestedBy"?: "owner" | "operator" }` (with `requestedBy` when the verified token names
-a stored confirmation, so the page can state the true link lifetime). A confirmation and its record outlive the deleted
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator", "lifetimeHours"?: 1 | 24 }` (including
+`requestedBy` and `lifetimeHours` when the verified token names a stored confirmation whose requester or lifetime is
+known, so the page can state the true requester and link lifetime). A confirmation and its record outlive the deleted
 shop, so the link keeps saying what happened until it expires.
 
 ### `POST /v1/pilot/deletions/{token}/decision`
@@ -156,7 +157,7 @@ then runs the tenant deletion and completes the deletion record, and answers the
 stops before the shop's data is gone the decision still stands, the view answers `deleting`, and the operator's same
 deletion request finishes it. Declining deletes nothing and answers `declined`. A second decision answers 409
 `{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410
-`{ "error": "link_expired", "requestedBy"?: "owner" | "operator" }`,
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator", "lifetimeHours"?: 1 | 24 }`,
 a bad link 404 `link_invalid`. Nothing in the request chooses who decides: whoever holds the link is the owner.
 
 ```ts
@@ -168,8 +169,10 @@ type DeletionView = {
   state: "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
   expiresAt: string;
   decidedAt?: string;
-  // Who asked: "owner" for the 1-hour link mailed from Settings, "operator" for the 24-hour link from the console.
-  requestedBy: "owner" | "operator";
+  // Who asked ("owner" or "operator"); omitted for superseded pre-PR 24-hour confirmations whose requester cannot be recovered.
+  requestedBy?: "owner" | "operator";
+  // Real confirmation lifetime bucket in hours (1 for Settings mailed links, 24 for console or account-deletion confirmations).
+  lifetimeHours?: 1 | 24;
 };
 ```
 

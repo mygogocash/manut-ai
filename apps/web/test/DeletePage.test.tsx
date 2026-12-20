@@ -205,17 +205,46 @@ describe("the owner's deletion page", () => {
     if (state === "expired") expect(screen.getByText("To delete your data, request a new link in Settings.")).toBeTruthy();
   });
 
+  it("shows neutral unattributed wording when requestedBy and lifetimeHours are omitted on an active or expired view", async () => {
+    const { requestedBy: _r, lifetimeHours: _l, ...unattributed } = sampleDeletionView();
+    const { unmount } = renderWithApi(<DeletePage token={TOKEN} />,
+      stubApi({ getDeletion: () => Promise.resolve(unattributed) }));
+    const card = await screen.findByRole("article");
+    expect(within(card).getByText("A deletion of your workspace's data was requested. Nothing is deleted unless you say yes here."))
+      .toBeTruthy();
+    expect(card.textContent).not.toContain("You asked");
+    expect(card.textContent).not.toContain("The Manut AI team asked");
+    unmount();
+
+    renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />,
+      stubApi({ getDeletion: () => Promise.resolve({ ...unattributed, state: "expired" }) }));
+    expect(await screen.findByRole("heading", { name: "Nobody answered in time, so nothing was deleted." })).toBeTruthy();
+    expect(screen.getByText("To delete your data, request a new link in Settings or ask the Manut AI team.")).toBeTruthy();
+  });
+
   it("says 24 hours and names the Manut AI team for an expired operator-requested deletion", async () => {
     renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />,
-      stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView({ state: "expired", requestedBy: "operator" })) }));
+      stubApi({
+        getDeletion: () => Promise.resolve(sampleDeletionView({ state: "expired", requestedBy: "operator", lifetimeHours: 24 })),
+      }));
     expect(await screen.findByRole("heading", { name: "Nobody answered in 24 hours, so nothing was deleted." })).toBeTruthy();
     expect(screen.getByText("To delete your data, ask the Manut AI team for a new link.")).toBeTruthy();
   });
 
-  it("explains an expired owner-requested link (1 hour, request a new link in Settings)", async () => {
+  it("says 24 hours and points to Settings for an expired 24-hour owner-requested deletion", async () => {
+    renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />,
+      stubApi({
+        getDeletion: () => Promise.resolve(sampleDeletionView({ state: "expired", requestedBy: "owner", lifetimeHours: 24 })),
+      }));
+    expect(await screen.findByRole("heading", { name: "Nobody answered in 24 hours, so nothing was deleted." })).toBeTruthy();
+    expect(screen.getByText("To delete your data, request a new link in Settings.")).toBeTruthy();
+  });
+
+  it("explains an expired owner-requested 1-hour link (1 hour, request a new link in Settings)", async () => {
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({
-        getDeletion: () => Promise.reject(new ApiError(410, "link_expired", undefined, { deletionRequestedBy: "owner" })),
+        getDeletion: () => Promise.reject(new ApiError(410, "link_expired", undefined,
+          { deletionRequestedBy: "owner", deletionLifetimeHours: 1 })),
       }));
     expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
     expect(screen.getByText(/Links for deletes last 1 hour, and this one has run out\. If you answered before then/))
@@ -223,10 +252,23 @@ describe("the owner's deletion page", () => {
     expect(screen.getByText(/request a new link in Settings\./)).toBeTruthy();
   });
 
+  it("explains an expired owner-requested 24-hour link (24 hours, request a new link in Settings)", async () => {
+    renderWithApi(<DeletePage token={TOKEN} />,
+      stubApi({
+        getDeletion: () => Promise.reject(new ApiError(410, "link_expired", undefined,
+          { deletionRequestedBy: "owner", deletionLifetimeHours: 24 })),
+      }));
+    expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
+    expect(screen.getByText(/This deletion link lasted 24 hours, and it has run out\./)).toBeTruthy();
+    expect(screen.getByText(/request a new link in Settings\./)).toBeTruthy();
+    expect(screen.queryByText(/1 hour/)).toBeNull();
+  });
+
   it("explains an expired operator-requested link (24 hours, ask the Manut AI team)", async () => {
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({
-        getDeletion: () => Promise.reject(new ApiError(410, "link_expired", undefined, { deletionRequestedBy: "operator" })),
+        getDeletion: () => Promise.reject(new ApiError(410, "link_expired", undefined,
+          { deletionRequestedBy: "operator", deletionLifetimeHours: 24 })),
       }));
     expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
     expect(screen.getByText(/Links from the Manut AI team work for 24 hours, and this one has run out\./)).toBeTruthy();
@@ -234,21 +276,32 @@ describe("the owner's deletion page", () => {
   });
 
   it("falls back to neutral expired-link copy when a 410 omits who requested it", async () => {
-    renderWithApi(<DeletePage token={TOKEN} />,
+    const { unmount } = renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.reject(new ApiError(410, "link_expired")) }));
     expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
     const body = screen.getByText(/This link has run out\. If you answered before then/);
     expect(body.textContent).not.toMatch(/1 hour|24 hours/);
+    unmount();
+
+    // A superseded legacy 24-hour confirmation carries lifetimeHours: 24 with no requester.
+    renderWithApi(<DeletePage token={TOKEN} />,
+      stubApi({
+        getDeletion: () => Promise.reject(new ApiError(410, "link_expired", undefined, { deletionLifetimeHours: 24 })),
+      }));
+    expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
+    expect(screen.getByText(/This deletion link lasted 24 hours, and it has run out\./)).toBeTruthy();
+    expect(screen.getByText(/request a new link in Settings or ask the Manut AI team\./)).toBeTruthy();
   });
 
-  it("keeps the loaded requester's wording when a decision fails with 410 link_expired", async () => {
+  it("keeps the loaded requester and lifetime wording when a decision fails with 410 link_expired", async () => {
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({
-      getDeletion: () => Promise.resolve(sampleDeletionView({ requestedBy: "owner" })),
+      getDeletion: () => Promise.resolve(sampleDeletionView({ requestedBy: "owner", lifetimeHours: 24 })),
       decideDeletion: () => Promise.reject(new ApiError(410, "link_expired")),
     }));
     fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
     expect(await screen.findByRole("heading", { name: "This link has expired" })).toBeTruthy();
-    expect(screen.getByText(/Links for deletes last 1 hour/)).toBeTruthy();
+    expect(screen.getByText(/This deletion link lasted 24 hours/)).toBeTruthy();
+    expect(screen.getByText(/request a new link in Settings\./)).toBeTruthy();
   });
 
   it("explains a link that does not work without assuming it came from LINE", async () => {

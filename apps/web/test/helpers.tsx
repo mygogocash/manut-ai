@@ -107,6 +107,7 @@ export function sampleDeletionView(overrides: Partial<DeletionView> = {}): Delet
     state: "awaiting_owner",
     expiresAt: new Date(Date.now() + 55 * 60 * 1000).toISOString(),
     requestedBy: "owner",
+    lifetimeHours: 1,
     ...overrides,
   };
 }

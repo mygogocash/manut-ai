@@ -292,7 +292,11 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     ["delete", "decisionFailed"],
     ["delete", "decisionUnclear"],
     ["delete", "linkExpiredBody"],
+    ["delete", "ownerLinkExpiredBody24"],
+    ["delete", "ownerLinkExpiredBodyUnknown"],
     ["delete", "operatorLinkExpiredBody"],
+    ["delete", "operatorLinkExpiredBodyUnknown"],
+    ["delete", "unknownLinkExpiredBody24"],
     ["delete", "unknownLinkExpiredBody"],
     ["join", "joinFailed"],
   ];
@@ -377,20 +381,28 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     if (locale === "zh") expect(hint).not.toContain("发送邀请");
   });
 
-  it.each(ALL_LANGUAGES)("states 1 hour for owner-requested deletes, 24 hours for operator-requested deletes, and neither when unknown, in %s", (locale) => {
+  it.each(ALL_LANGUAGES)("states 1 hour, 24 hours, or no duration accurately for each delete link variant, in %s", (locale) => {
     const s = deleteStrings(locale);
     expect(s.expiredTitle).toContain("1");
     expect(s.expiredTitle).not.toContain("24");
     expect(s.linkExpiredBody).toContain("1");
     expect(s.linkExpiredBody).not.toContain("24");
-    expect(s.operatorExpiredTitle).toContain("24");
+    expect(s.expiredTitle24).toContain("24");
+    expect(s.ownerLinkExpiredBody24).toContain("24");
+    expect(s.ownerLinkExpiredBody24).not.toContain("Manut AI");
     expect(s.operatorLinkExpiredBody).toContain("24");
+    expect(s.unknownLinkExpiredBody24).toContain("24");
+    expect(s.unknownExpiredTitle).not.toMatch(/\b(1|24)\b/);
+    expect(s.ownerLinkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
+    expect(s.operatorLinkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
     expect(s.unknownLinkExpiredBody).not.toMatch(/\b(1|24)\b/);
-    // Owner-requested delete copy never claims the Manut AI team asked for it.
+    // Owner-requested and unattributed intros never claim the Manut AI team asked for it.
     expect(s.intro).not.toContain("Manut AI");
+    expect(s.unknownIntro).not.toContain("Manut AI");
     expect(s.keptHint).not.toContain("Manut AI");
     expect(s.expiredHint).not.toContain("Manut AI");
     expect(s.linkExpiredBody).not.toContain("Manut AI");
+    expect(s.ownerLinkExpiredBodyUnknown).not.toContain("Manut AI");
     expect(s.linkInvalidBody).not.toContain("LINE");
   });
 });

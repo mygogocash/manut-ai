@@ -13,6 +13,7 @@ export const ko: DeleteStrings = {
   title: (shop) => `Manut AI가 저장한 ${shop}의 모든 데이터를 삭제할까요?`,
   intro: "워크스페이스 데이터 삭제를 요청하셨습니다. 여기서 '예'라고 답하지 않으면 아무것도 삭제되지 않습니다.",
   operatorIntro: "Manut AI 팀이 워크스페이스 데이터 삭제를 요청했습니다. 여기서 '예'라고 답하지 않으면 아무것도 삭제되지 않습니다.",
+  unknownIntro: "워크스페이스 데이터 삭제가 요청되었습니다. 여기서 '예'라고 답하지 않으면 아무것도 삭제되지 않습니다.",
   whatGoes: "삭제되는 항목:",
   goesDetails: "워크스페이스 정보",
   goesMessages: (n) => `고객 메시지 ${count(n)}건`,
@@ -48,9 +49,11 @@ export const ko: DeleteStrings = {
   operatorKeptHint: "Manut AI 팀이 회원님의 응답을 볼 수 있습니다.",
   expiredTag: "만료됨",
   expiredTitle: "1시간 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
+  expiredTitle24: "24시간 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
+  unknownExpiredTitle: "기한 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
   expiredHint: "데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
-  operatorExpiredTitle: "24시간 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
   operatorExpiredHint: "데이터를 삭제하려면 Manut AI 팀에 새 링크를 요청하세요.",
+  unknownExpiredHint: "데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   alreadyAnswered: (clock) =>
     clock
       ? `이 요청은 ${clock}에 이미 응답되어 이번 응답은 사용되지 않았습니다.`
@@ -59,8 +62,16 @@ export const ko: DeleteStrings = {
   linkExpiredTitle: "이 링크는 만료되었습니다",
   linkExpiredBody:
     "삭제 링크는 1시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
+  ownerLinkExpiredBody24:
+    "이 삭제 링크는 24시간 동안 사용할 수 있었으며 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
+  ownerLinkExpiredBodyUnknown:
+    "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
   operatorLinkExpiredBody:
     "Manut AI 팀의 링크는 24시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 Manut AI 팀에 새 링크를 요청하세요.",
+  operatorLinkExpiredBodyUnknown:
+    "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 Manut AI 팀에 새 링크를 요청하세요.",
+  unknownLinkExpiredBody24:
+    "이 삭제 링크는 24시간 동안 사용할 수 있었으며 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   unknownLinkExpiredBody:
     "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   linkInvalidTitle: "이 링크는 사용할 수 없습니다",

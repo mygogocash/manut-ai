@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ApiError, useApiSetup, type DeletionRequester, type DeletionView } from "../api";
+import { ApiError, useApiSetup, type DeletionLifetimeHours, type DeletionRequester, type DeletionView } from "../api";
 import { formatClock } from "../format";
 import { ActionButton, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
 import { linkLocale } from "../ui/locale";
@@ -45,6 +45,7 @@ export function DeletePage({
   const [phase, setPhase] = useState<Phase>("loading");
   const [view, setView] = useState<DeletionView | null>(null);
   const [expiredBy, setExpiredBy] = useState<DeletionRequester | undefined>(undefined);
+  const [expiredLifetimeHours, setExpiredLifetimeHours] = useState<DeletionLifetimeHours | undefined>(undefined);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [alreadyAnswered, setAlreadyAnswered] = useState(false);
@@ -58,6 +59,7 @@ export function DeletePage({
     let cancelled = false;
     setPhase("loading");
     setExpiredBy(undefined);
+    setExpiredLifetimeHours(undefined);
     api.getDeletion(token).then(
       (next) => {
         if (cancelled) return;
@@ -66,7 +68,10 @@ export function DeletePage({
       },
       (err: unknown) => {
         if (cancelled) return;
-        if (err instanceof ApiError && err.status === 410) setExpiredBy(err.deletionRequestedBy);
+        if (err instanceof ApiError && err.status === 410) {
+          setExpiredBy(err.deletionRequestedBy);
+          setExpiredLifetimeHours(err.deletionLifetimeHours);
+        }
         setPhase(phaseOf(err));
       },
     );
@@ -110,6 +115,7 @@ export function DeletePage({
       }
       if (err.status === 410) {
         setExpiredBy(err.deletionRequestedBy ?? view?.requestedBy);
+        setExpiredLifetimeHours(err.deletionLifetimeHours ?? view?.lifetimeHours);
         return setPhase("linkExpired");
       }
       if (err.status === 404) return setPhase("invalid");
@@ -170,14 +176,9 @@ export function DeletePage({
     );
   } else if (phase === "linkExpired") {
     title = s.linkExpiredTitle;
-    const body = expiredBy === "operator"
-      ? s.operatorLinkExpiredBody
-      : expiredBy === "owner"
-        ? s.linkExpiredBody
-        : s.unknownLinkExpiredBody;
     card = (
       <LinkCard key="link-expired" title={s.linkExpiredTitle}>
-        <p>{body}</p>
+        <p>{expiredLinkCopy(s, expiredBy, expiredLifetimeHours)}</p>
       </LinkCard>
     );
   } else if (view) {
@@ -200,6 +201,23 @@ export function DeletePage({
       {card}
     </LinkPage>
   );
+}
+
+function expiredLinkCopy(
+  s: DeleteStrings,
+  who: DeletionRequester | undefined,
+  lifetimeHours: DeletionLifetimeHours | undefined,
+): string {
+  if (who === "owner") {
+    if (lifetimeHours === 1) return s.linkExpiredBody;
+    if (lifetimeHours === 24) return s.ownerLinkExpiredBody24;
+    return s.ownerLinkExpiredBodyUnknown;
+  }
+  if (who === "operator") {
+    if (lifetimeHours === 24) return s.operatorLinkExpiredBody;
+    return s.operatorLinkExpiredBodyUnknown;
+  }
+  return lifetimeHours === 24 ? s.unknownLinkExpiredBody24 : s.unknownLinkExpiredBody;
 }
 
 function phaseOf(err: unknown): Phase {
@@ -280,9 +298,16 @@ function viewCard(
       };
     }
     case "expired": {
-      const byOperator = view.requestedBy === "operator";
-      const title = byOperator ? s.operatorExpiredTitle : s.expiredTitle;
-      const hint = byOperator ? s.operatorExpiredHint : s.expiredHint;
+      const title = view.lifetimeHours === 1
+        ? s.expiredTitle
+        : view.lifetimeHours === 24
+          ? s.expiredTitle24
+          : s.unknownExpiredTitle;
+      const hint = view.requestedBy === "owner"
+        ? s.expiredHint
+        : view.requestedBy === "operator"
+          ? s.operatorExpiredHint
+          : s.unknownExpiredHint;
       return {
         title,
         card: (
@@ -320,10 +345,14 @@ function AskCard({
   const nameId = `${id}-name`;
   const helpId = `${id}-help`;
   const offlineId = `${id}-offline`;
-  const byOperator = view.requestedBy === "operator";
+  const intro = view.requestedBy === "owner"
+    ? s.intro
+    : view.requestedBy === "operator"
+      ? s.operatorIntro
+      : s.unknownIntro;
   return (
     <LinkCard title={s.title(view.shopName)} tag={<span className="tag">{s.kindTag}</span>}>
-      <p>{byOperator ? s.operatorIntro : s.intro}</p>
+      <p>{intro}</p>
       <div>
         <p className="lc-strong">{s.whatGoes}</p>
         <ul>

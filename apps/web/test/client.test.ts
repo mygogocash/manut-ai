@@ -483,9 +483,24 @@ describe("the API client", () => {
       "/v1/pilot/approvals/twice/decision": json({ error: "already_decided", view: decided }, 409),
       "/v1/pilot/approvals/noconsent/decision": json({ error: "consent_required" }, 403),
       "/v1/pilot/approvals/broken": new Response("oops", { status: 502 }),
-      "/v1/pilot/deletions/expired-owner": json({ error: "link_expired", requestedBy: "owner" }, 410),
-      "/v1/pilot/deletions/expired-op": json({ error: "link_expired", requestedBy: "operator" }, 410),
-      "/v1/pilot/deletions/expired-unknown": json({ error: "link_expired", requestedBy: "bogus" }, 410),
+      "/v1/pilot/deletions/expired-owner": json({ error: "link_expired", requestedBy: "owner", lifetimeHours: 1 }, 410),
+      "/v1/pilot/deletions/expired-owner-24": json({ error: "link_expired", requestedBy: "owner", lifetimeHours: 24 }, 410),
+      "/v1/pilot/deletions/expired-op": json({ error: "link_expired", requestedBy: "operator", lifetimeHours: 24 }, 410),
+      "/v1/pilot/deletions/expired-unknown": json({ error: "link_expired", requestedBy: "bogus", lifetimeHours: 99 }, 410),
+      "/v1/pilot/deletions/omitted-view": json({
+        shopName: "Northlight Studio",
+        goes: { messages: 1, replies: 0, payments: 0, lineConnected: false },
+        state: "awaiting_owner",
+        expiresAt: "2026-11-24T03:00:00Z",
+      }),
+      "/v1/pilot/deletions/bogus-view": json({
+        shopName: "Northlight Studio",
+        goes: { messages: 1, replies: 0, payments: 0, lineConnected: false },
+        state: "awaiting_owner",
+        expiresAt: "2026-11-24T03:00:00Z",
+        requestedBy: "bogus",
+        lifetimeHours: 99,
+      }),
     };
     const { api } = harness(null, (url) => answers[new URL(url).pathname] ?? json({}));
 
@@ -497,15 +512,30 @@ describe("the API client", () => {
       status: 410,
       code: "link_expired",
       deletionRequestedBy: "owner",
+      deletionLifetimeHours: 1,
+    });
+    await expect(api.getDeletion("expired-owner-24")).rejects.toMatchObject({
+      status: 410,
+      code: "link_expired",
+      deletionRequestedBy: "owner",
+      deletionLifetimeHours: 24,
     });
     await expect(api.getDeletion("expired-op")).rejects.toMatchObject({
       status: 410,
       code: "link_expired",
       deletionRequestedBy: "operator",
+      deletionLifetimeHours: 24,
     });
     const unknown = await api.getDeletion("expired-unknown").catch((e: unknown) => e);
     expect(unknown).toBeInstanceOf(ApiError);
     expect((unknown as ApiError).deletionRequestedBy).toBeUndefined();
+    expect((unknown as ApiError).deletionLifetimeHours).toBeUndefined();
+    const omittedView = await api.getDeletion("omitted-view");
+    expect(omittedView.requestedBy).toBeUndefined();
+    expect(omittedView.lifetimeHours).toBeUndefined();
+    const bogusView = await api.getDeletion("bogus-view");
+    expect(bogusView.requestedBy).toBeUndefined();
+    expect(bogusView.lifetimeHours).toBeUndefined();
     const second = await api.decide("twice", true).catch((e: unknown) => e);
     expect(second).toBeInstanceOf(ApiError);
     expect((second as ApiError).code).toBe("already_decided");

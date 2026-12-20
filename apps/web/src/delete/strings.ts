@@ -21,6 +21,7 @@ export type DeleteStrings = {
   title: (shop: string) => string;
   intro: string;
   operatorIntro: string;
+  unknownIntro: string;
   whatGoes: string;
   goesDetails: string;
   goesMessages: (count: number) => string;
@@ -65,14 +66,20 @@ export type DeleteStrings = {
   operatorKeptHint: string;
   expiredTag: string;
   expiredTitle: string;
+  expiredTitle24: string;
+  unknownExpiredTitle: string;
   expiredHint: string;
-  operatorExpiredTitle: string;
   operatorExpiredHint: string;
+  unknownExpiredHint: string;
   alreadyAnswered: (clock: string | null) => string;
 
   linkExpiredTitle: string;
   linkExpiredBody: string;
+  ownerLinkExpiredBody24: string;
+  ownerLinkExpiredBodyUnknown: string;
   operatorLinkExpiredBody: string;
+  operatorLinkExpiredBodyUnknown: string;
+  unknownLinkExpiredBody24: string;
   unknownLinkExpiredBody: string;
   linkInvalidTitle: string;
   /// A link that never worked, or one this backend holds no confirmation for. Nothing can have been deleted through
@@ -98,6 +105,7 @@ export const en: DeleteStrings = {
   title: (shop) => `Delete everything Manut AI stores for ${shop}?`,
   intro: "You asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
   operatorIntro: "The Manut AI team asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
+  unknownIntro: "A deletion of your workspace's data was requested. Nothing is deleted unless you say yes here.",
   whatGoes: "This deletes:",
   goesDetails: "Your workspace's details",
   goesMessages: (n) => count(n, "customer message", "customer messages"),
@@ -133,9 +141,11 @@ export const en: DeleteStrings = {
   operatorKeptHint: "The Manut AI team can see your answer.",
   expiredTag: "Expired",
   expiredTitle: "Nobody answered in 1 hour, so nothing was deleted.",
+  expiredTitle24: "Nobody answered in 24 hours, so nothing was deleted.",
+  unknownExpiredTitle: "Nobody answered in time, so nothing was deleted.",
   expiredHint: "To delete your data, request a new link in Settings.",
-  operatorExpiredTitle: "Nobody answered in 24 hours, so nothing was deleted.",
   operatorExpiredHint: "To delete your data, ask the Manut AI team for a new link.",
+  unknownExpiredHint: "To delete your data, request a new link in Settings or ask the Manut AI team.",
   alreadyAnswered: (clock) =>
     clock
       ? `This request was already answered at ${clock}, so your answer was not used.`
@@ -144,8 +154,16 @@ export const en: DeleteStrings = {
   linkExpiredTitle: "This link has expired",
   linkExpiredBody:
     "Links for deletes last 1 hour, and this one has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings.",
+  ownerLinkExpiredBody24:
+    "This deletion link lasted 24 hours, and it has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings.",
+  ownerLinkExpiredBodyUnknown:
+    "This link has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings.",
   operatorLinkExpiredBody:
     "Links from the Manut AI team work for 24 hours, and this one has run out. If you answered before then, your answer stands. To delete your data now, ask the Manut AI team for a new link.",
+  operatorLinkExpiredBodyUnknown:
+    "This link has run out. If you answered before then, your answer stands. To delete your data now, ask the Manut AI team for a new link.",
+  unknownLinkExpiredBody24:
+    "This deletion link lasted 24 hours, and it has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings or ask the Manut AI team.",
   unknownLinkExpiredBody:
     "This link has run out. If you answered before then, your answer stands. To delete your data now, request a new link in Settings or ask the Manut AI team.",
   linkInvalidTitle: "This link does not work",
