@@ -291,6 +291,7 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // a word of the chat.
   "chat.message_sent": () => "talked with Manut in a chat thread",
   "chat.thread_deleted": () => "deleted a chat thread with Manut",
+  "chat.thread_renamed": () => "renamed a chat thread with Manut",
   // Chat links (docs/pilot-api.md, "Chat links"): a read-only copy of a chat made as a link for seven days, and one stopped. The
   // log names the link and its chat by their ids only, never a word of the copy or the link itself.
   "chat.link_created": () => "shared a chat as a read-only link",

@@ -280,10 +280,19 @@ export function HistoryView({
   onImport,
   pastMore = "none",
   reading = false,
-  workspace = null,
+  offline = false,
+  renamingKey = null,
+  onRenameStart,
+  onRenameClose,
 }: {
   /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
   reading?: boolean;
+  /** Showing cached data offline: disables F2 inline rename. */
+  offline?: boolean;
+  /** Row currently open for inline rename (held in HistoryPage so HistoryView stays a hook-free function of its props). */
+  renamingKey?: string | null;
+  onRenameStart?: (key: string) => void;
+  onRenameClose?: (rowKey: string | undefined, restoreFocus: boolean) => void;
   /** Bring over… (item 101e): opens the offer of Claude Code and Codex work; not drawn without it */
   onImport?: () => void;
   /** History lists fewer past conversations of an agent than the folders brought over hold: a line under the list says so */
@@ -320,14 +329,7 @@ export function HistoryView({
   onLane?: (lane: HistoryLane | "all") => void;
   /** the runtime has older work than the list holds, or Show older has shown all of it (older.ts): the line and the button under the list */
   older?: OlderView;
-  /** Active workspace id: a workspace switch closes an open inline rename (Rule 5). */
-  workspace?: string | null;
 }) {
-  const [renamingKey, setRenamingKey] = useState<string | null>(null);
-  const offline = useShowingCache();
-  useEffect(() => {
-    setRenamingKey(null);
-  }, [workspace]);
   if (helped)
     return (
       <MenuPageFrame page="history" title={t("menu.history")}>
@@ -411,12 +413,7 @@ export function HistoryView({
                         <HistoryRenameInput
                           row={r}
                           onClose={(restoreFocus) => {
-                            setRenamingKey(null);
-                            if (restoreFocus && r.rowKey) {
-                              requestAnimationFrame(() =>
-                                document.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(r.rowKey!)}"] [data-testid="history-row"]`)?.focus(),
-                              );
-                            }
+                            onRenameClose?.(r.rowKey, restoreFocus);
                           }}
                         />
                       ) : (
@@ -426,9 +423,9 @@ export function HistoryView({
                             className="rowl"
                             onClick={(e) => select.click(e, r.rowKey, r.open)}
                             onKeyDown={(e) => {
-                              if (r.rename && !offline && isRenameKey(e)) {
+                              if (r.rename && onRenameStart && !offline && isRenameKey(e)) {
                                 e.preventDefault();
-                                setRenamingKey(r.key);
+                                onRenameStart(r.key);
                                 return;
                               }
                               select.keyDown(e, r.rowKey);
@@ -486,7 +483,7 @@ export function HistoryView({
                             <span className="when">{r.time}</span>
                             {select.selected(r.rowKey) && <span className="vh">, {t("row.selected")}</span>}
                           </button>
-                          {r.rowKey && <HistoryMore row={r} keys={select.actsOn(r.rowKey)} onRename={r.rename ? () => setRenamingKey(r.key) : undefined} />}
+                          {r.rowKey && <HistoryMore row={r} keys={select.actsOn(r.rowKey)} onRename={r.rename && onRenameStart ? () => onRenameStart(r.key) : undefined} />}
                           {r.gptRemove && (
                             <button
                               type="button"
@@ -627,7 +624,12 @@ function useGptHits(query: string, heads: readonly ChatHead[]): { hits: Readonly
 export function HistoryPage() {
   const s = useStore();
   const [query, setQuery] = useState("");
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const offline = useShowingCache();
   const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    setRenamingKey(null);
+  }, [s.shops.current]);
   const find = s.ui.findSeq;
   const findQuery = s.ui.findQuery;
   useEffect(() => {
@@ -687,7 +689,17 @@ export function HistoryPage() {
       onImport={canImport() ? () => openImport() : undefined}
       pastMore={pastNote(past.more, typed, pastFound)}
       reading={reading}
-      workspace={s.shops.current}
+      offline={offline}
+      renamingKey={renamingKey}
+      onRenameStart={setRenamingKey}
+      onRenameClose={(rowKey, restoreFocus) => {
+        setRenamingKey(null);
+        if (restoreFocus && rowKey) {
+          requestAnimationFrame(() =>
+            document.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"] [data-testid="history-row"]`)?.focus(),
+          );
+        }
+      }}
     />
   );
 }

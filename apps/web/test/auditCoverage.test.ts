@@ -118,6 +118,7 @@ const API_AUDIT_ACTIONS = [
   "made.removed",
   "chat.message_sent",
   "chat.thread_deleted",
+  "chat.thread_renamed",
   "chat.link_created",
   "chat.link_stopped",
   "chat.thread_pinned",
