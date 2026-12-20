@@ -2,6 +2,7 @@
 // host's: every instant is a literal UTC time and every zone is named, so no test depends on where or when the suite runs.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { forgetShop, sessionFor } from "../runtime/http";
+import { clearHalfDone } from "./signOutClear";
 import {
   ANSWERS_KEEP_MS,
   ANSWERS_KEPT_PER_WORKSPACE,
@@ -259,5 +260,15 @@ describe("signing out forgets every answer, once, from wherever it is called", (
     // an answer that began after it is the new session's own
     recordAnswer("shop-a", "new", NOW, answerTicket());
     expect(answeredToday("shop-a", NOW, BANGKOK)).toBe(1);
+  });
+
+  it("is cleared immediately by deliberate sign-out (`clearHalfDone`), dropping any in-flight answer", () => {
+    recordAnswer("shop-a", "before", NOW);
+    const inFlight = answerTicket();
+    clearHalfDone({ dispatch: () => undefined });
+    expect(answeredToday("shop-a", NOW, BANGKOK)).toBe(0);
+    expect(memory.has(ANSWERS_KEY)).toBe(false);
+    recordAnswer("shop-a", "late", NOW, inFlight);
+    expect(answeredToday("shop-a", NOW, BANGKOK)).toBe(0);
   });
 });

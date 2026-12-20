@@ -10,7 +10,8 @@
 // written (full, or none) only means the count is held for this run.
 //
 // A day is the workspace's own (lib/zone.ts `workspaceZone`), so "today" is the same day for everyone in a shop and does not move when a
-// laptop travels. Signing out forgets every answer (`onForgetShop`, as the queue of stops does), and a sign-in over another session does too.
+// laptop travels. Deliberate sign-out clears every answer immediately (`clearHalfDone` in app/signOutClear.ts, before signOut awaits
+// storage/API), and every other end of a session forgets them too (`onForgetShop`, as the queue of stops does).
 import { onForgetShop } from "../runtime/http";
 import { changes } from "../lib/changes";
 import { isObj } from "../lib/guards";

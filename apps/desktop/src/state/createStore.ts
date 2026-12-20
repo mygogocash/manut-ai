@@ -851,15 +851,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     opts.onWatchMissed?.(bot, rows, state);
   };
   const loadChat = async (bot: string) => {
+    const at = shopMoves;
     let res: ChatOpenResult;
     const since = now();
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
+      // A read from an earlier workspace never writes its failure into the workspace shown now (CodeRabbit rules 1 and 5).
+      if (shopMoves !== at) return;
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
       dispatch({ type: "chat.failed", bot, message: errText(e) });
       throw e;
     }
+    if (shopMoves !== at) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
   };
@@ -870,9 +874,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const peeking = new Set<string>();
   const peekAsks = async (bot: string) => {
     if (peeking.has(bot)) return;
+    const at = shopMoves;
     peeking.add(bot);
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
+      if (shopMoves !== at) return;
       catchUpWatch(bot, res.messages ?? []);
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */

@@ -7,6 +7,7 @@ import { act, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordAnswer, reloadAnswers } from "../app/answers";
+import { clearHalfDone } from "../app/signOutClear";
 import { setLang } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import type { Bot } from "../lib/protocol";
@@ -253,6 +254,30 @@ describe("when a read failed", () => {
     });
     expect(document.activeElement).toBe(q("elsewhere"));
   });
+
+  it("resets Try again on a workspace switch, so a slow retry from the previous workspace neither locks nor clears the current one", async () => {
+    const pending: ((ok: boolean) => void)[] = [];
+    rereadAsks.mockImplementation(() => new Promise<boolean>((resolve) => pending.push(resolve)));
+    box.state = base({ botsRead: "failed" });
+    box.snapshot = { ...(box.state as AppState), ...box.actions };
+    await mount();
+    act(() => q("needs-retry")!.click());
+    expect(q("needs-retry")!.getAttribute("aria-busy")).toBe("true");
+    expect(rereadAsks).toHaveBeenCalledTimes(1);
+
+    // Switch to shop-b while shop-a's retry is still in flight: shop-b can press Try again right away.
+    await act(async () => setState({ shops: { ...base().shops, current: "shop-b" } }));
+    expect(q("needs-retry")!.hasAttribute("aria-busy")).toBe(false);
+    act(() => q("needs-retry")!.click());
+    expect(rereadAsks).toHaveBeenCalledTimes(2);
+    expect(q("needs-retry")!.getAttribute("aria-busy")).toBe("true");
+
+    // shop-a's older retry finishes first: shop-b's button stays busy until shop-b's own retry finishes.
+    await act(async () => pending[0]!(false));
+    expect(q("needs-retry")!.getAttribute("aria-busy")).toBe("true");
+    await act(async () => pending[1]!(false));
+    expect(q("needs-retry")!.hasAttribute("aria-busy")).toBe(false);
+  });
 });
 
 describe("You answered N today", () => {
@@ -320,10 +345,14 @@ describe("You answered N today", () => {
     recordAnswer("shop-a", "r2", Date.UTC(2026, 11, 11, 4, 0, 0));
     await mount();
     expect(text(q("needs-answered"))).toBe("You answered 2 today");
-    await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
     // midnight itself has come, and the count is read again a second later
     expect(text(q("needs-answered"))).toBe("You answered 2 today");
-    await act(async () => void (await vi.advanceTimersByTimeAsync(1_000)));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+    });
     expect(q("needs-answered")).toBeNull();
     expect(q("needs-empty")).not.toBeNull();
   });
@@ -333,7 +362,16 @@ describe("You answered N today", () => {
     recordAnswer("shop-a", "r1", morning);
     await mount();
     expect(text(q("needs-answered"))).toBe("You answered 1 today");
-    await act(async () => void (await forgetShop()));
+    await act(async () => {
+      clearHalfDone({ dispatch: () => undefined });
+    });
+    expect(q("needs-answered")).toBeNull();
+    expect(memory.has("manut.answers")).toBe(false);
+    await act(async () => recordAnswer("shop-a", "r2", morning));
+    expect(text(q("needs-answered"))).toBe("You answered 1 today");
+    await act(async () => {
+      await forgetShop();
+    });
     expect(q("needs-answered")).toBeNull();
     expect(memory.has("manut.answers")).toBe(false);
   });

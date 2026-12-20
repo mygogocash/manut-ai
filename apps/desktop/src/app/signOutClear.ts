@@ -14,6 +14,7 @@ import { snapshotCleared } from "../computer/snapshot";
 import { onSignOutOnPurpose } from "../runtime/http";
 import { getStore } from "../state/store";
 import { resetHeld } from "../tasks/pullNotes";
+import { clearAnswers } from "./answers";
 import { announceDraftGen, raiseDraftGen } from "./draftScope";
 import { forgetDrafts } from "./drafts";
 import { forgetResumeDrafts } from "./resumeBoot";
@@ -21,16 +22,17 @@ import { forgetStash } from "./stash";
 
 /** Clears what was half done on this computer, in this order:
  *
- *  1. What is under way writes nothing from now on (`draftGen`): a send, a Set aside, a read of a draft's files, a Bring, a thread's removal,
- *     a window snapshot or a message sent when a limit reset that ends later puts back no words and no files, whichever box or chat it would
- *     have reached. The shell is told too (computer/snapshot.ts `snapshotCleared`), so a window it is reading for a press of the snapshot's
- *     key, the person's who pressed it, is never handed to this page; one it handed over before it heard is dropped here.
+ *  1. What is under way writes nothing from now on (`draftGen` and `clearAnswers`): a send, a Set aside, a read of a draft's files, a Bring,
+ *     a thread's removal, a window snapshot, a message sent when a limit reset or an approval answer that ends later puts back no words,
+ *     no files and no "answered today" count, whichever box or chat it would have reached. The shell is told too (computer/snapshot.ts
+ *     `snapshotCleared`), so a window it is reading for a press of the snapshot's key, the person's who pressed it, is never handed to
+ *     this page; one it handed over before it heard is dropped here.
  *  2. Every place that keeps part of a message not sent is emptied: each chat's draft, its mark and its unsent files' words (app/drafts.ts);
  *     the Drafts list of every workspace with the saved copies of its files, the draft whose Undo is offered, the drafts handed to a chat,
  *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts) and the notes on a pull
  *     request that wait for its lane's box (tasks/pullNotes.ts); the messages each chat holds to send after its running answer, and the
  *     words waiting for a box (the store, `drafts.cleared`); the messages coding chats keep to send when a limit resets (chat/box/later.ts);
- *     and the draft parts of the restart snapshot, written again at once (app/resumeBoot.ts).
+ *     the day's "You answered N today" log (app/answers.ts); and the draft parts of the restart snapshot, written again at once (app/resumeBoot.ts).
  *  3. What is shown follows: every box is made again, empty, with none of its file chips, folders or other chips (chat/parts/Composer.tsx
  *     keys its box by `draftGen`), and a lane in a window of its own is given back to main (windows/owner.ts puts `draftGen` in its scope).
  *
@@ -39,6 +41,7 @@ import { forgetStash } from "./stash";
 export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): void } = getStore()): void {
   raiseDraftGen();
   snapshotCleared();
+  clearAnswers();
   store.dispatch({ type: "drafts.cleared" });
   forgetDrafts();
   forgetStash();

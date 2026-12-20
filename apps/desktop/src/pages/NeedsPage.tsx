@@ -315,7 +315,7 @@ export function NeedsPage() {
   // The answers, the open groups and the asks all belong to one workspace (rule 5), so each is read for the one that is current.
   const workspace = s.shops.current ?? "";
   const read = useAsksRead(s);
-  const { retrying, retry } = useRetry();
+  const { retrying, retry } = useRetry(workspace);
   const answered = useAnsweredToday(workspace);
   const { open, toggle } = useOpenGroups(workspace);
   const col = useRef<HTMLDivElement>(null);
@@ -328,7 +328,7 @@ export function NeedsPage() {
     before.current = read;
     if (was !== "failed" || read !== "ready") return;
     const active = document.activeElement;
-    if (active && active !== document.body) return;
+    if (active && active !== document.body && active !== document.documentElement) return;
     (col.current?.querySelector<HTMLElement>("[data-need-stop]") ?? col.current)?.focus();
   }, [read]);
   return <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} answered={answered} open={open} onToggle={toggle} listRef={col} />;

@@ -24,17 +24,21 @@ export function useAsksRead(s: AppState): AsksRead {
 }
 
 /** Try again: reads what the page could not read (the store's `rereadAsks`) and says so while it does. A press while a read is on its
- *  way does nothing, so two presses make one read; a read that ends after the page closed, or after another read began, changes nothing. */
-export function useRetry(): { retrying: boolean; retry: () => void } {
+ *  way does nothing, so two presses make one read; a read that ends after the page closed, after a workspace switch, or after another
+ *  read began changes nothing (CodeRabbit rules 1, 2 and 5). */
+export function useRetry(workspace: string): { retrying: boolean; retry: () => void } {
   const [retrying, setRetrying] = useState(false);
   const turn = useRef(0);
   const busy = useRef(false);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    turn.current += 1;
+    busy.current = false;
+    setRetrying(false);
+    return () => {
       turn.current += 1;
-    },
-    [],
-  );
+      busy.current = false;
+    };
+  }, [workspace]);
   const retry = useCallback(() => {
     if (busy.current) return;
     busy.current = true;
@@ -44,9 +48,12 @@ export function useRetry(): { retrying: boolean; retry: () => void } {
       .actions.rereadAsks()
       .catch(() => false)
       .finally(() => {
-        // Cleared whatever happened, in finally (rule 2); the screen is only touched while this is still the newest read.
-        busy.current = false;
-        if (turn.current === mine) setRetrying(false);
+        // Cleared whatever happened, in finally (rule 2); only the active retry clears busy and the view, so a slow retry from
+        // an earlier workspace can neither unlock nor clear the current workspace's retry (rules 1 and 5).
+        if (turn.current === mine) {
+          busy.current = false;
+          setRetrying(false);
+        }
       });
   }, []);
   return { retrying, retry };
@@ -96,7 +103,7 @@ export function useNeedsKeys(root: RefObject<HTMLElement | null>): void {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
       const step = stepOf(e);
-      if (step === null || keysAreTheirs(e.target)) return;
+      if (step === null || keysAreTheirs(e.target) || keysAreTheirs(document.activeElement)) return;
       const host = root.current;
       // a page that is not in front (inert, hidden) has no keys
       if (!host || host.closest("[inert], [hidden], [aria-hidden='true']")) return;
