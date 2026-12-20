@@ -63,9 +63,10 @@ A section's id is in the page's own table of contents (`grep -o 'id="[^"]*"' doc
 The review of this folder found places where two flows disagree. Until the pages are redrawn, these rulings are the
 spec, and each takes the safer reading:
 
-- **Offline approvals.** A cached card can be answered offline and the answer queues, except a payment and a delete:
-  those are never queued. Offline, their button is disabled with the reason "You are offline. Paying and deleting
-  need a connection." (This overrides the general offline rule in `flows/approvals.md`.)
+- **Offline approvals.** An approval on a connected shop cannot be answered offline and nothing is queued (the owner,
+  15 Dec 2026; 23 and 24 Nov 2026 decisions). A cached card stays visible while offline with "Connect to answer this"
+  (on a web link, "You're offline. Connect to answer."), its answer buttons wait for a connection, and any answer
+  attempted while offline is refused.
 - **A message over 20,000 characters.** "Attach as file" turns the text into a text file, and the 20,000 limit does
   not apply to a file made this way (the usual file size limit does). The other way forward is to shorten it.
 - **Stop while a send is in flight.** A send the person already approved finishes; Stop cancels everything after it.
@@ -73,8 +74,9 @@ spec, and each takes the safer reading:
   already sent." with the sent item still shown.
 - **The microphone** always turns speech into text in the box and leaves it unsent, on the phone as on the desktop.
   There is no voice message.
-- **Approving from a link.** Who may approve follows the permission, not ownership: a helper with "Answer approvals"
-  signs in as themself and can approve a send or a post. Payments and deletes stay with the owner.
+- **Approving from a link.** Who may approve follows `mayDecide` in `packages/approval-core/src/roles.ts` (the owner,
+  15 Dec 2026): a helper with "Answer approvals" signs in as themself and can decide private messages and replies only
+  (`message` and `reply`). Public posts, payments, payment confirmations, commands and deletes stay with the owner.
 - **Danger buttons.** White text on `--aui-red` is about 3.9 to 1. The filled danger button uses a darker red that
   reaches 4.5 to 1 (item 321 picks it and tests it); `--aui-red` stays for dots and outlines.
 
