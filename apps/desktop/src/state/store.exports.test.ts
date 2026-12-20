@@ -164,6 +164,8 @@ const VALUES = [
   "soundOf",
   "SUB_STEPS",
   "subagentEnded",
+  // the four text sizes (item 326c)
+  "TEXT_SIZES",
   "THINKING",
   "THINKING_MAX",
   "turnHasActivity",

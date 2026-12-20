@@ -67,10 +67,17 @@ describe("the type scale", () => {
     }
   });
 
-  it("moves with the setting: 1 at medium, 14/15 at small and 17/15 at large, the message sizes' own steps", () => {
+  it("moves with the setting: 1 at medium, 14/15 at small, 17/15 at large and 1.25 at largest", () => {
     expect(KIT_TYPE_SCALE).toMatch(/--ui-scale: 1;/);
     expect(KIT_TYPE_SCALE).toMatch(/\[data-text="small"\] \{[^}]*--ui-scale: 0\.9333;/);
     expect(KIT_TYPE_SCALE).toMatch(/\[data-text="large"\] \{[^}]*--ui-scale: 1\.1333;/);
+    expect(KIT_TYPE_SCALE).toMatch(/\[data-text="largest"\] \{[^}]*--ui-scale: 1\.25;/);
+    expect(TOKENS).toMatch(/\[data-text="largest"\] \{[^}]*--fs-msg: 19px;[^}]*--lh-box: 26px;[^}]*--fs-read: 21px;[^}]*--fs-read-h: 25px;[^}]*--fs-read-code: 18px;/);
+  });
+
+  it("wraps sidebar rows to two lines at largest so labels do not clip at 125% (item 326c)", () => {
+    const menu = sheet("sidebar/menu.css");
+    expect(menu).toMatch(/\[data-text="largest"\] \.sb \.nav-t,[\s\S]*?\[data-text="largest"\] \.sb \.rec \.rec-t,[\s\S]*?\[data-text="largest"\] \.sb \.acct-n,[\s\S]*?\[data-text="largest"\] \.sb \.sb-mi-n \{[^}]*white-space: normal;[^}]*-webkit-line-clamp: 2;[^}]*line-clamp: 2;/);
   });
 
   it("would catch one: a literal size and a scaled one, read as the walk reads them", () => {

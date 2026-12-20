@@ -469,7 +469,8 @@ export type Palette = "manut" | ThemeId;
  *  and only your messages are bubbles (the default since item 85f: the Chat board's look). */
 export type BubbleStyle = "soft" | "solid" | "open";
 export const BUBBLE_STYLES: BubbleStyle[] = ["soft", "solid", "open"];
-export type TextSize = "small" | "medium" | "large";
+export type TextSize = "small" | "medium" | "large" | "largest";
+export const TEXT_SIZES: TextSize[] = ["small", "medium", "large", "largest"];
 /** How wide the conversation's column runs (item 99b): medium is the Chat board's 696px, the default. */
 export type ChatWidth = "narrow" | "medium" | "wide";
 export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];

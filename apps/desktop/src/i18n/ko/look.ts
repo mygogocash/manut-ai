@@ -18,6 +18,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.small": "작게",
   "look.medium": "보통",
   "look.large": "크게",
+  "look.largest": "가장 크게",
   "look.pvAsk": "502 에러 좀 봐 줄래?",
   "look.pvAnswer": "찾았어요. {path}의 keep-alive 연결이 만료됐어요. 자세한 건 {link}에 있어요.",
   "look.pvLink": "런북",

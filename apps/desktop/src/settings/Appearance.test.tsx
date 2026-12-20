@@ -63,6 +63,13 @@ describe("Settings › General › Appearance", () => {
     expect(renderToString(<Appearance />)).toMatch(/data-testid="width-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>Wide</);
   });
 
+  it("offers all four text sizes including Largest and marks the size in force (item 326c)", () => {
+    const base = renderToString(<Appearance />);
+    for (const label of ["Small", "Medium", "Large", "Largest"]) expect(words(base), label).toContain(label);
+    store.actions.setLook({ text: "largest" });
+    expect(renderToString(<Appearance />)).toMatch(/data-testid="text-seg"[^]*?aria-checked="true" class="ui-mode"[^>]*>Largest</);
+  });
+
   describe("Faces move (item 322)", () => {
     const toggle = (html: string) => /<button type="button" role="switch"[^>]*data-testid="faces-move"[^>]*>/.exec(html)?.[0] ?? "";
     const hint = (html: string) => words(/data-testid="faces-hint"[^>]*>([^<]*)</.exec(html)?.[1] ?? "");
