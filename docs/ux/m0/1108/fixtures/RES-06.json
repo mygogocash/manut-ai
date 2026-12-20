@@ -1,0 +1,15 @@
+{
+  "row": "RES-06",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "One read of one folder for one job; nothing reuses it (#1161).",
+  "given": {
+    "job": "job-7",
+    "folder": "Photos/menu",
+    "grant": null
+  },
+  "when": "The job asks to read one photo; the person allows once; a second attempt asks again.",
+  "expect": "The first read happens once; the second attempt, another job or a changed folder needs a new decision.",
+  "at_base": "Agent requests have plan and permissions kinds (packages/agent-events/src/requests.ts:22) but no grant scoped to one job, one folder and one read.",
+  "existing_test": "none."
+}
