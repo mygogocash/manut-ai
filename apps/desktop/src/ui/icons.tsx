@@ -124,6 +124,9 @@ export const DRAWN = {
   "git-pull-request": <><circle cx="4.5" cy="3.8" r="1.3" /><circle cx="4.5" cy="12.2" r="1.3" /><circle cx="11.5" cy="12.2" r="1.3" /><path d="M4.5 5.1v5.8M11.5 10.9V6.5A1.5 1.5 0 0010 5H7.5M9 3.5L7.5 5 9 6.5" /></>,
   "rows-2": <><rect x="2.5" y="3" width="11" height="10" rx="2" /><path d="M2.5 8h11" /></>,
   "eraser": <><path d="M9.3 3.2l3.5 3.5-6.1 6.1H3.9L2.7 11.6a1.4 1.4 0 010-2zM6.2 6.3l3.5 3.5M7 12.8h6" /></>,
+  // item 358: a lane's Try another way from here, which drew `copy` beside the chat's own Copy button. Lucide's git-fork (one line that
+  // splits into two branches) on this grid, with the circles of git-branch and git-pull-request.
+  "git-fork": <><circle cx="4.5" cy="3.8" r="1.3" /><circle cx="11.5" cy="3.8" r="1.3" /><circle cx="8" cy="12.2" r="1.3" /><path d="M4.5 5.1v1.7c0 .5.4.9.9.9h5.2c.5 0 .9-.4.9-.9V5.1M8 7.7v3.2" /></>,
 } satisfies Record<string, ReactNode>;
 
 export const ICONS = { ...BOARD, ...DRAWN };

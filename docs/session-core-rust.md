@@ -544,6 +544,10 @@ reader take the stop gate so a turn the agent starts by itself is read either be
 held message main has not taken in `HELD_WAIT` (two minutes) so it is never sent late (`docs/decisions/221f-window-core-rest.md`). Item
 221g makes the stop gate each chat's own (`ChatSessions::gate`, dropped with its chat) and stamps each turn's row id (`turn_id`,
 `Turns::observe_stamp`, `turns::row_id`), which main's store and the window's fold both use (`docs/decisions/221g-gate-row-ids.md`).
+Item 221k stamps a row id on a terminal-helper lane's turns too, from the lane's own history (`turns::lane_row_id`, `State::number` in
+`agent_chat/daemon.rs`), the same live and in every replay, and has the journal keep a lane's replay only past the newest ordinal it holds
+of the lane, and each chat's journal gate hear one the same way, so what a lane did while no page held it is kept and streamed once
+(`docs/decisions/221k-window-helper-turns.md`).
 
 What row 212 measures, on a built app, with the same steps before and after each move:
 

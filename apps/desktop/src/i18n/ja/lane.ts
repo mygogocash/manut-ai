@@ -301,6 +301,8 @@ export const lane: Record<keyof typeof en, string> = {
   // The line under the pane's chips in the developer's view, the design canvas's Code board's last line, and its link to the setting (item 251b)
   "lane.pane.viewHint": "オーナーに表示されるのはKitのメモだけです。開発者にはDiff、プレビュー、テストも表示されます。",
   "lane.pane.viewLink": "表示する内容を設定で変更",
+  // The button that closes that line for good, in the pane and in a lane's own window (item 358)
+  "lane.pane.viewClose": "このヒントを閉じる",
   // オーナーのボタン、その一行と「もう一度確認」、確認カードの上の一行 (item 251d)
   "lane.owner.review": "レビューに出す",
   "lane.owner.merge": "この変更を使う",

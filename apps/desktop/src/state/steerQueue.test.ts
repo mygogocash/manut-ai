@@ -702,3 +702,82 @@ describe("a replay held behind a running turn (item 324)", () => {
     expect(store.getState().replyTo.kami).toBeNull();
   });
 });
+
+// Item 377: a sign-out the person chose leaves nothing half done on this computer. A message held behind a running answer, or a steer whose
+// answer was lost, is a message not sent yet: it lives in the chat and would come back as the box's draft after a restart (`heldDrafts`), or
+// go out by itself after the next sign-in, when a chat of the same name is read again. The cleanup's `drafts.cleared` takes them all.
+describe("a deliberate sign-out", () => {
+  it("drops every held message and every unknown steer: none goes out after the turn ends, and a restart keeps none of them", async () => {
+    const { f, store, a, chat } = await busy();
+    await a.send("also check the docs");
+    await a.send("and the tax?");
+    await a.send("one more");
+    // the first one's steer is asked again and its answer is lost: it is the person's to send again, and still held in the chat
+    f.setSteer("uncertain");
+    const [unknown] = heldIds(chat());
+    await a.queueSteer(unknown);
+    expect(chat().items.find((i) => i.id === unknown)).toMatchObject({ steerUnknown: true });
+    expect(heldDrafts(store.getState(), {}).kami).toBe("and the tax?\none more\nalso check the docs");
+    store.dispatch({ type: "drafts.cleared" });
+    expect(chat().queue).toEqual([]);
+    expect(userTexts(chat())).toEqual([]);
+    expect(heldDrafts(store.getState(), {})).toEqual({});
+    await turn(f);
+    await start(f);
+    await turn(f);
+    expect(f.sends()).toEqual([]);
+  });
+
+  it("a steer on its way when it comes puts nothing back when Hermes refuses it afterwards", async () => {
+    const f = fake();
+    let release: (v: unknown) => void = () => {};
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, p: Record<string, unknown>) =>
+      op === "chat.steer" ? (f.calls.push({ op, params: p }), new Promise<unknown>((r) => (release = r))) : (plain as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p)) as BridgeLike["request"];
+    const store = createStore(f.bridge, { now: () => T0, followUp: () => "steer" });
+    await store.actions.init();
+    f.emit({ event: "turn.start", bot: "kami" });
+    void store.actions.send("and the docs");
+    await tick();
+    expect(store.getState().chats.kami.steering).toBeTruthy();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState().chats.kami).toMatchObject({ queue: [], steering: null });
+    // A refusal would put the row back at the head of the queue, to go out when the turn ends.
+    release({ status: "rejected" });
+    await tick();
+    expect(store.getState().chats.kami.queue).toEqual([]);
+    expect(userTexts(store.getState().chats.kami)).toEqual([]);
+    await turn(f);
+    expect(f.sends()).toEqual([]);
+  });
+
+  it("takes every chat's Reply there chip, so the next message typed is sent as the next person sends it", async () => {
+    const { f, store, a } = await busy();
+    await turn(f);
+    a.setReplyTo({ session_id: "e1", source: "slack", place: "#og-dev", kind: "thread" }, "kami");
+    a.setReplyTo({ session_id: "e2", source: "discord", place: "#ops", kind: "channel" }, "friren");
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState().replyTo).toEqual({});
+    await a.send("and the tax?");
+    expect(f.calls.filter((c) => c.op === "chat.send").at(-1)!.params).toEqual({ bot: "kami", text: "and the tax?" });
+    // a chip already taken back leaves nothing to clear: the state stays the same object
+    a.setReplyTo(null, "kami");
+    const after = store.getState();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState()).toBe(after);
+  });
+
+  it("changes nothing when nothing waits, and takes the text an app put in the box", async () => {
+    const { store, a, chat } = await busy();
+    await a.send("held");
+    store.dispatch({ type: "drafts.cleared" });
+    const after = store.getState();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState()).toBe(after);
+    store.dispatch({ type: "ui.draft", bot: "kami", text: "an Edit's words" });
+    expect(store.getState().ui.draft).toMatchObject({ text: "an Edit's words" });
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState().ui.draft).toBeNull();
+    expect(chat().queue).toEqual([]);
+  });
+});

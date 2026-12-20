@@ -4,28 +4,37 @@
 // restart.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_HANDOFFS,
+  MAX_LOOSE_BOXES,
   STASH_KEY,
   STASH_MAX,
   UNDO_MS,
   draftFolders,
   dropDraft,
   filesOf,
+  handBack,
   intoChat,
+  isNewestHandoff,
   joinDraft,
   keepNewest,
+  handLoose,
   letGo,
   parseStash,
+  readFiles,
+  releaseFiles,
   reloadStash,
   setDraftFiles,
   stashDraft,
   stashed,
   takeDraft,
   takeHanded,
+  takeLoose,
   undoLetGo,
   type DraftFiles,
   type Stashed,
 } from "./stash";
 import { clearDrafts, getDraft, setDraft } from "./drafts";
+import { setDraftShop } from "./draftScope";
 import { createStore, type BridgeLike, type OutFile } from "../state/store";
 
 /** A page's storage and the shell's session files, both in memory. */
@@ -70,8 +79,6 @@ const out = (name: string, text: string, kind: OutFile["kind"] = "image"): OutFi
   read: async () => btoa(text),
 });
 
-const tick = () => new Promise((r) => setTimeout(r, 0));
-
 beforeEach(() => clearDrafts());
 afterEach(() => {
   vi.useRealTimers();
@@ -82,7 +89,7 @@ afterEach(() => {
 
 describe("the list", () => {
   it("keeps five, newest first; a sixth lets the oldest go and says which", () => {
-    const e = (n: number): Stashed => ({ id: `d${n}`, text: `draft ${n}`, files: [], at: n, folder: null, from: "home" });
+    const e = (n: number): Stashed => ({ id: `d${n}`, text: `draft ${n}`, files: [], at: n, folder: null, from: "home", shop: "" });
     let list: Stashed[] = [];
     for (let n = 1; n <= STASH_MAX; n++) {
       const r = keepNewest(list, e(n));
@@ -242,7 +249,6 @@ describe("taking a draft into another chat", () => {
     const { files, missing } = await filesOf(handed);
     expect(files.map((f) => [f.name, f.type, f.size])).toEqual([["prices.png", "image/png", 4]]);
     expect(missing).toEqual([]);
-    await tick();
     expect(w.disk.size).toBe(0);
     expect(w.removed).toEqual([d.folder]);
     expect(ops.filter((op) => op.startsWith("chat."))).toEqual([]);
@@ -274,5 +280,373 @@ describe("taking a draft into another chat", () => {
     const { files, missing } = await filesOf(takeDraft(d.id)!);
     expect(files.map((f) => f.name)).toEqual(["b.png"]);
     expect(missing).toEqual(["a.png"]);
+  });
+
+  // The box that takes a draft reads its files and lets the saved copies go only once it holds them: it may be gone before the read ends, and
+  // the draft is then handed back for the next box (Composer.tsx), with its copies still there.
+  it("reads the files without letting their saved copies go, which the box does once it holds them", async () => {
+    const w = world();
+    const d = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    const { files } = await readFiles(taken);
+    expect(files.map((f) => f.name)).toEqual(["a.png"]);
+    expect(w.removed).toEqual([]);
+    expect(w.disk.size).toBe(1);
+    // the fake host removes a folder as it is asked to, so what the call did is there to read at once
+    releaseFiles(taken);
+    expect(w.removed).toEqual([d.folder]);
+    expect(w.disk.size).toBe(0);
+  });
+
+  it("hands a draft back for the next box of the chat to take, with its saved copies in place and kept from the sweep of old folders", async () => {
+    const w = world();
+    const d = (await stashDraft({ text: "words", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    handBack("friren", taken);
+    expect(w.removed).toEqual([]);
+    // SESSIONS prunes every folder that is not named here, and this draft's files are still wanted
+    expect(draftFolders()).toEqual([d.folder]);
+    expect(takeHanded("friren")?.id).toBe(d.id);
+    expect(takeHanded("friren")).toBeNull();
+    // the box that took it holds the files once it has read them, and lets the copies go then
+    releaseFiles(taken);
+    expect(draftFolders()).toEqual([]);
+  });
+
+  // The startup sweep of old session folders builds its keep list once (`draftFolders`, sessions.ts), when the host is ready. A box that took a
+  // draft before that moment has the draft's files only on disk until it has read them, so the folder stays named until they are let go.
+  it("keeps naming a taken draft's folder after a box has taken it, until the box lets its saved copies go", async () => {
+    const w = world();
+    const d = (await stashDraft({ text: "words", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    // out of the list and on its way into a box: no list holds it, and a sweep built now must not remove the files the box is about to read
+    expect(draftFolders()).toEqual([d.folder]);
+    intoChat({ dispatch: () => undefined }, "friren", taken);
+    expect(takeHanded("friren")).toBe(taken);
+    expect(draftFolders()).toEqual([d.folder]);
+    // read, and still wanted: a box that goes before the read ends hands the draft back
+    const { files } = await readFiles(taken);
+    expect(files).toHaveLength(1);
+    expect(draftFolders()).toEqual([d.folder]);
+    releaseFiles(taken);
+    expect(w.removed).toEqual([d.folder]);
+    expect(draftFolders()).toEqual([]);
+  });
+
+  it("names no folder for a taken draft that has no files", async () => {
+    world();
+    const plain = (await stashDraft({ text: "only words", from: "kami" }))!;
+    expect(takeDraft(plain.id)?.folder).toBeNull();
+    expect(draftFolders()).toEqual([]);
+  });
+
+  it("hands a draft back to the workspace its box was opened in, not the one shown now", async () => {
+    world();
+    setDraftShop("shop-a");
+    const d = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }))!;
+    const taken = takeDraft(d.id)!;
+    setDraftShop("shop-b");
+    handBack("friren", taken, "shop-a");
+    expect(takeHanded("friren", "shop-b")).toBeNull();
+    expect(takeHanded("friren", "shop-a")?.id).toBe(d.id);
+  });
+
+  it("keeps a draft handed to the chat since, and lets go of the files of the one handed back, as a box takes one draft at a time", async () => {
+    const w = world();
+    const first = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    const second = (await stashDraft({ text: "", files: [out("b.png", "B")], from: "kami" }, 2))!;
+    const older = takeDraft(first.id)!;
+    intoChat({ dispatch: () => undefined }, "friren", takeDraft(second.id)!);
+    handBack("friren", older);
+    expect(w.removed).toEqual([first.folder]);
+    expect(takeHanded("friren")?.id).toBe(second.id);
+    expect(takeHanded("friren")).toBeNull();
+  });
+
+  // A box that takes the newer draft leaves nothing waiting, so the test for a draft that waits is not enough: the older one is still older.
+  it("lets go of the files of a draft handed back after a newer one was handed and a box took it", async () => {
+    const w = world();
+    const first = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    const second = (await stashDraft({ text: "", files: [out("b.png", "B")], from: "kami" }, 2))!;
+    const older = takeDraft(first.id)!;
+    const newer = takeDraft(second.id)!;
+    intoChat({ dispatch: () => undefined }, "friren", newer);
+    expect(takeHanded("friren")).toBe(newer);
+    expect(isNewestHandoff("friren", newer)).toBe(true);
+    expect(isNewestHandoff("friren", older)).toBe(false);
+    handBack("friren", older);
+    expect(w.removed).toEqual([first.folder]);
+    expect(takeHanded("friren")).toBeNull();
+  });
+
+  it("hands the draft back when nothing newer was handed to the chat in its workspace, whatever the same key was handed in another", async () => {
+    const w = world();
+    setDraftShop("shop-a");
+    const first = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    const older = takeDraft(first.id)!;
+    intoChat({ dispatch: () => undefined }, "friren", older);
+    expect(takeHanded("friren")).toBe(older);
+    // the same chat key in another workspace is another chat: what is handed there is not newer than this
+    setDraftShop("shop-b");
+    const second = (await stashDraft({ text: "", files: [out("b.png", "B")], from: "kami" }, 2))!;
+    intoChat({ dispatch: () => undefined }, "friren", takeDraft(second.id)!);
+    expect(isNewestHandoff("friren", older, "shop-a")).toBe(true);
+    handBack("friren", older, "shop-a");
+    expect(w.removed).toEqual([]);
+    expect(takeHanded("friren", "shop-a")).toBe(older);
+  });
+
+  it("lets go of the saved copies of a draft that waited for a chat's box when a newer one is handed there, which no box could take as well", async () => {
+    const w = world();
+    const first = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    const second = (await stashDraft({ text: "", files: [out("b.png", "B")], from: "kami" }, 2))!;
+    intoChat({ dispatch: () => undefined }, "friren", takeDraft(first.id)!);
+    intoChat({ dispatch: () => undefined }, "friren", takeDraft(second.id)!);
+    expect(w.removed).toEqual([first.folder]);
+    expect(draftFolders()).toEqual([second.folder]);
+    expect(takeHanded("friren")?.id).toBe(second.id);
+  });
+
+  // The record of which draft a chat was handed last outlives the box that took it (an older draft's read can end after that), so it is held for
+  // at most MAX_HANDOFFS chats, the one handed to longest ago forgotten first. A chat it has forgotten has no newer draft to tell of, and a draft
+  // handed back to it is the newest, as it was before the record was kept.
+  it("remembers the draft handed last to at most MAX_HANDOFFS chats, and counts every draft the newest for a chat it has forgotten", async () => {
+    world();
+    for (let n = 0; n <= MAX_HANDOFFS; n++) {
+      const kept = (await stashDraft({ text: "", files: [out("a.png", "A")], from: "kami" }, n + 1))!;
+      intoChat({ dispatch: () => undefined }, `chat${n}`, takeDraft(kept.id)!);
+      takeHanded(`chat${n}`);
+    }
+    const stray = takeDraft((await stashDraft({ text: "", files: [out("z.png", "Z")], from: "kami" }, 1_000))!.id)!;
+    // MAX_HANDOFFS + 1 chats were handed to: the first is forgotten, and the other MAX_HANDOFFS are not
+    expect(isNewestHandoff("chat0", stray)).toBe(true);
+    expect(isNewestHandoff("chat1", stray)).toBe(false);
+    expect(isNewestHandoff(`chat${MAX_HANDOFFS}`, stray)).toBe(false);
+  });
+});
+
+// Item 361: Drafts stay with their workspace. Each workspace lists its own five and Home shows the open one's, a sixth lets go the oldest of
+// its own workspace, one kept before drafts knew their workspace goes to the first workspace shown, and the files handed to a box are the
+// box's in its workspace.
+describe("Drafts by workspace (item 361)", () => {
+  it("lists the open workspace's drafts alone, and keeps the five of each apart", async () => {
+    world();
+    setDraftShop("shop-a");
+    for (let n = 1; n <= STASH_MAX; n++) await stashDraft({ text: `a${n}`, from: "home" }, n);
+    setDraftShop("shop-b");
+    expect(stashed()).toEqual([]);
+    // shop-a's five are no room taken in shop-b: its first is kept and lets none of shop-a's go
+    await stashDraft({ text: "b1", from: "home" }, 10);
+    expect(stashed().map((x) => x.text)).toEqual(["b1"]);
+    setDraftShop("shop-a");
+    expect(stashed().map((x) => x.text)).toEqual(["a5", "a4", "a3", "a2", "a1"]);
+  });
+
+  it("lets go the oldest of the workspace that is full, with its files kept for the Undo, and none of another's", async () => {
+    const w = world();
+    setDraftShop("shop-a");
+    const oldest = (await stashDraft({ text: "a oldest", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    setDraftShop("shop-b");
+    await stashDraft({ text: "b only", from: "home" }, 2);
+    setDraftShop("shop-a");
+    for (let n = 3; n <= 7; n++) await stashDraft({ text: `a${n}`, from: "home" }, n);
+    expect(stashed().map((x) => x.text)).toEqual(["a7", "a6", "a5", "a4", "a3"]);
+    expect(w.removed).toEqual([]);
+    expect(draftFolders()).toContain(oldest.folder);
+    setDraftShop("shop-b");
+    expect(stashed().map((x) => x.text)).toEqual(["b only"]);
+    setDraftShop("shop-a");
+    undoLetGo();
+    expect(stashed().map((x) => x.text)).toContain("a oldest");
+    expect(w.disk.size).toBe(1);
+  });
+
+  it("is kept for the workspace it was set aside in, though another is shown by the time its files are saved", async () => {
+    world();
+    setDraftShop("shop-a");
+    let release!: () => void;
+    const slow: OutFile = { ...out("slow.png", "S"), read: () => new Promise<string>((r) => { release = () => r(btoa("S")); }) };
+    const pending = stashDraft({ text: "slow", files: [slow], from: "kami" });
+    setDraftShop("shop-b");
+    release();
+    const d = (await pending)!;
+    expect(d.shop).toBe("shop-a");
+    expect(stashed()).toEqual([]);
+    setDraftShop("shop-a");
+    expect(stashed().map((x) => x.id)).toEqual([d.id]);
+    // a box that names its workspace files there whichever is open
+    setDraftShop("shop-b");
+    const named = (await stashDraft({ text: "named", from: "kami", shop: "shop-a" }))!;
+    expect(named.shop).toBe("shop-a");
+    expect(stashed()).toEqual([]);
+  });
+
+  it("is listed in the first workspace learnt while its files were being saved, when none was known as it was set aside", async () => {
+    world();
+    let release!: () => void;
+    const slow: OutFile = { ...out("slow.png", "S"), read: () => new Promise<string>((r) => { release = () => r(btoa("S")); }) };
+    const pending = stashDraft({ text: "slow", files: [slow], from: "kami" });
+    // the list names the workspace meanwhile, and what was filed under none went to it then: this one was not filed yet, and is still its own
+    setDraftShop("shop-a");
+    release();
+    const d = (await pending)!;
+    expect(d.shop).toBe("shop-a");
+    expect(stashed().map((x) => x.id)).toEqual([d.id]);
+    // not stranded under none, where no workspace lists it
+    setDraftShop("shop-b");
+    expect(stashed()).toEqual([]);
+    setDraftShop("shop-a");
+    expect(stashed().map((x) => x.id)).toEqual([d.id]);
+  });
+
+  it("hands the files of a draft taken into a chat while none was known to the first workspace learnt, for the box that opens after", async () => {
+    world();
+    const d = (await stashDraft({ text: "with a file", files: [out("a.png", "A")], from: "kami" }))!;
+    intoChat({ dispatch: () => undefined }, "kami", takeDraft(d.id)!);
+    // the list names the workspace before the box opens, and the box that opens in it names that workspace
+    setDraftShop("shop-a");
+    expect(takeHanded("kami", "shop-a")?.id).toBe(d.id);
+    // once
+    expect(takeHanded("kami", "shop-a")).toBeNull();
+  });
+
+  it("hands loose files kept for a box while none was known to the first workspace learnt, once, and not to another's box", () => {
+    world();
+    handLoose("kami", [new File(["x"], "x.png")]);
+    handLoose("kami", [new File(["y"], "y.png")]);
+    setDraftShop("shop-a");
+    expect(takeLoose("kami", "shop-b")).toEqual([]);
+    expect(takeLoose("kami", "shop-a").map((f) => f.name)).toEqual(["x.png", "y.png"]);
+    expect(takeLoose("kami", "shop-a")).toEqual([]);
+  });
+
+  // The files a box leaves unsent when another workspace is shown wait here too (CodeRabbit on #1096), so they are bounded as every
+  // buffer is: the files of at most MAX_LOOSE_BOXES boxes wait, and past that the box that has waited longest lets go of its files.
+  describe("loose files waiting for a box", () => {
+    const wait = (n: number) => handLoose(`chat${n}`, [new File(["x"], `f${n}.txt`)], "shop-a");
+
+    it("keep the files of the most boxes there may be, all of them", () => {
+      world();
+      for (let n = 1; n <= MAX_LOOSE_BOXES; n++) wait(n);
+      for (let n = 1; n <= MAX_LOOSE_BOXES; n++) expect(takeLoose(`chat${n}`, "shop-a").map((f) => f.name)).toEqual([`f${n}.txt`]);
+    });
+
+    it("let go of the oldest box's files when one more box has files waiting, and keep every other", () => {
+      world();
+      for (let n = 1; n <= MAX_LOOSE_BOXES + 1; n++) wait(n);
+      expect(takeLoose("chat1", "shop-a")).toEqual([]);
+      for (let n = 2; n <= MAX_LOOSE_BOXES + 1; n++) expect(takeLoose(`chat${n}`, "shop-a").map((f) => f.name)).toEqual([`f${n}.txt`]);
+    });
+
+    it("add to the files a box has waiting without counting it a second box, so no other box's files are let go for it", () => {
+      world();
+      for (let n = 1; n <= MAX_LOOSE_BOXES; n++) wait(n);
+      // a box that is not the oldest gets another file when every place is taken
+      handLoose("chat2", [new File(["y"], "more.txt")], "shop-a");
+      expect(takeLoose("chat2", "shop-a").map((f) => f.name)).toEqual(["f2.txt", "more.txt"]);
+      expect(takeLoose("chat1", "shop-a").map((f) => f.name)).toEqual(["f1.txt"]);
+    });
+  });
+
+  it("goes to the first workspace shown when it was kept before drafts knew theirs, once, and is saved with it", () => {
+    const w = world();
+    // as an older version saved it: no workspace in the entry
+    w.store.set(STASH_KEY, JSON.stringify([{ id: "d1", text: "kept before", files: [], at: 5, folder: null, from: "kami" }]));
+    reloadStash();
+    expect(stashed().map((x) => x.text)).toEqual(["kept before"]);
+    setDraftShop("shop-a");
+    expect(stashed().map((x) => x.id)).toEqual(["d1"]);
+    expect(JSON.parse(w.store.get(STASH_KEY)!)[0].shop).toBe("shop-a");
+    // it is shop-a's alone: the next workspace shown has none of it
+    setDraftShop("shop-b");
+    expect(stashed()).toEqual([]);
+    setDraftShop("shop-a");
+    expect(stashed().map((x) => x.id)).toEqual(["d1"]);
+  });
+
+  it("goes to the first workspace shown when it was kept before any was known, with the draft let go beside it", async () => {
+    const w = world();
+    for (let n = 1; n <= 6; n++) await stashDraft({ text: `draft ${n}`, files: n === 1 ? [out("a.png", "A")] : [], from: "home" }, n);
+    expect(stashed().map((x) => x.text)).toEqual(["draft 6", "draft 5", "draft 4", "draft 3", "draft 2"]);
+    setDraftShop("shop-a");
+    expect(stashed()).toHaveLength(5);
+    // the Undo came with them: the draft let go is shop-a's
+    undoLetGo();
+    expect(stashed().map((x) => x.text)).toContain("draft 1");
+    expect(w.disk.size).toBe(1);
+  });
+
+  it("ends a workspace's Undo on its own timer, though another is shown by then, and a draft kept in the other is no end to it", async () => {
+    vi.useFakeTimers();
+    const w = world();
+    setDraftShop("shop-a");
+    const first = (await stashDraft({ text: "oldest", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    for (let n = 2; n <= 6; n++) await stashDraft({ text: `draft ${n}`, from: "home" }, n);
+    // shop-b keeps a draft meanwhile: shop-a's files stay for its Undo
+    setDraftShop("shop-b");
+    await stashDraft({ text: "b1", from: "home" }, 7);
+    expect(w.removed).toEqual([]);
+    expect(draftFolders()).toEqual([first.folder]);
+    // the time is up while shop-b is shown: the files go, and there is no Undo to come back to
+    vi.advanceTimersByTime(UNDO_MS + 1);
+    expect(w.removed).toEqual([first.folder]);
+    expect(draftFolders()).toEqual([]);
+    setDraftShop("shop-a");
+    undoLetGo();
+    expect(stashed().map((x) => x.text)).not.toContain("oldest");
+  });
+
+  it("ends the Undo of a draft let go before any workspace was known on its timer once the first workspace has taken it", async () => {
+    vi.useFakeTimers();
+    const w = world();
+    const first = (await stashDraft({ text: "oldest", files: [out("a.png", "A")], from: "kami" }, 1))!;
+    for (let n = 2; n <= 6; n++) await stashDraft({ text: `draft ${n}`, from: "home" }, n);
+    setDraftShop("shop-a");
+    expect(draftFolders()).toContain(first.folder);
+    vi.advanceTimersByTime(UNDO_MS + 1);
+    expect(w.removed).toEqual([first.folder]);
+    undoLetGo();
+    expect(stashed().map((x) => x.text)).not.toContain("oldest");
+  });
+
+  it("reads the workspace an entry was kept in, and none when it cannot name one", () => {
+    const entry = (id: string, shop?: unknown) => ({ id, text: id, files: [], at: Number(id.slice(1)), ...(shop === undefined ? {} : { shop }) });
+    const raw = JSON.stringify([entry("d5", "shop-a"), entry("d4", ""), entry("d3", "a\u0000b"), entry("d2", 7), entry("d1")]);
+    expect(parseStash(raw).map((x) => [x.id, x.shop])).toEqual([["d5", "shop-a"], ["d4", ""], ["d3", ""], ["d2", ""], ["d1", ""]]);
+  });
+
+  it("takes and deletes only the open workspace's drafts: a row left from before a switch leaves another workspace's alone", async () => {
+    const w = world();
+    setDraftShop("shop-a");
+    const d = (await stashDraft({ text: "a's", files: [out("a.png", "A")], from: "kami" }))!;
+    setDraftShop("shop-b");
+    expect(takeDraft(d.id)).toBeNull();
+    dropDraft(d.id);
+    expect(w.removed).toEqual([]);
+    setDraftShop("shop-a");
+    expect(stashed().map((x) => x.id)).toEqual([d.id]);
+    dropDraft(d.id);
+    expect(stashed()).toEqual([]);
+    expect(w.removed).toEqual([d.folder]);
+  });
+
+  it("hands files to the box of the workspace they were handed in: the same member's box in another workspace has none", async () => {
+    world();
+    const store = { dispatch: () => undefined };
+    setDraftShop("shop-a");
+    handLoose("buddy", [new File(["x"], "a.png")]);
+    const d = (await stashDraft({ text: "with a file", files: [out("p.png", "P")], from: "kami" }))!;
+    intoChat(store, "buddy", takeDraft(d.id)!);
+    // the words join that workspace's draft, and nothing of it shows in the other's box
+    expect(getDraft("buddy")).toBe("with a file");
+    setDraftShop("shop-b");
+    expect(getDraft("buddy")).toBe("");
+    expect(takeLoose("buddy")).toEqual([]);
+    expect(takeHanded("buddy")).toBeNull();
+    // and a box that was opened in shop-a takes them there, once, whichever workspace is open by then
+    expect(takeLoose("buddy", "shop-a").map((f) => f.name)).toEqual(["a.png"]);
+    expect(takeLoose("buddy", "shop-a")).toEqual([]);
+    expect(takeHanded("buddy", "shop-a")?.id).toBe(d.id);
+    expect(takeHanded("buddy", "shop-a")).toBeNull();
   });
 });

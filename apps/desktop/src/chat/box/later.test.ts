@@ -2,8 +2,9 @@
 // until), when a waiting message goes (after the reset, the account usable again, within the hour), that it goes once,
 // that one long past its reset asks first, and that the list outlives a restart.
 import { afterEach, describe, expect, it } from "vitest";
+import { raiseDraftGen } from "../../app/draftScope";
 import type { Account, AccountGroup } from "../../lib/protocol";
-import { LATE_MS, WAITING_KEY, allWaiting, cancelWait, decide, limitOf, look, parseWaiting, reloadWaiting, sendWaiting, usable, waitFor, waitingIn, type Waiting } from "./later";
+import { LATE_MS, WAITING_KEY, allWaiting, cancelWait, decide, forgetWaiting, limitOf, look, parseWaiting, reloadWaiting, sendWaiting, usable, waitFor, waitingIn, type Waiting } from "./later";
 
 const NOW_S = 1_800_000_000;
 const acct = (over: Partial<Account> = {}): Account => ({ id: "default", label: "", email: "me@example.com", state: "active", ...over });
@@ -135,6 +136,52 @@ describe("keeping, sending and cancelling", () => {
     expect(waitingIn("agent:s4")).toMatchObject({ late: true, text: "run the tests" });
     await look(ready, (NOW_S + 3602) * 1000, fail);
     expect(tries).toBe(1);
+  });
+
+  it("a deliberate sign-out takes every waiting message off this computer, so none is sent, asked about or given back by Cancel", async () => {
+    const m = withStorage();
+    waitFor("agent:s4", "run the tests", limit, NOW_S * 1000);
+    waitFor("agent:s5", "and the docs", limit, NOW_S * 1000);
+    forgetWaiting();
+    expect(allWaiting()).toEqual([]);
+    expect(m.has(WAITING_KEY)).toBe(false);
+    reloadWaiting();
+    expect(allWaiting()).toEqual([]);
+    const sent: string[] = [];
+    await look(ready, (NOW_S + 3601) * 1000, async (_k, text) => void sent.push(text));
+    expect(sent).toEqual([]);
+    expect(cancelWait("agent:s4")).toBeNull();
+  });
+
+  it("a send on its way when the sign-out comes, refused after it, puts nothing back", async () => {
+    const m = withStorage();
+    waitFor("agent:s4", "run the tests", limit, NOW_S * 1000);
+    let refuse: (e: Error) => void = () => {};
+    const going = sendWaiting("agent:s4", () => new Promise<void>((_r, j) => (refuse = j)));
+    raiseDraftGen();
+    forgetWaiting();
+    refuse(new Error("not running"));
+    expect(await going).toBe(false);
+    expect(waitingIn("agent:s4")).toBeNull();
+    expect(m.has(WAITING_KEY)).toBe(false);
+  });
+
+  it("a look that waited on one send does not mark another to ask once a sign-out has taken it", async () => {
+    withStorage();
+    waitFor("agent:s4", "run the tests", limit, NOW_S * 1000);
+    // due an hour and more ago, so the look marks it to ask instead of sending it
+    waitFor("agent:s5", "and the docs", { ...limit, until: NOW_S - 3600 }, NOW_S * 1000);
+    let release: () => void = () => {};
+    const sent: string[] = [];
+    const send = (_k: string, text: string) => new Promise<void>((r) => ((release = r), sent.push(text)));
+    const looking = look(ready, (NOW_S + 3601) * 1000, send);
+    expect(sent).toEqual(["run the tests"]);
+    raiseDraftGen();
+    forgetWaiting();
+    release();
+    await looking;
+    expect(waitingIn("agent:s5")).toBeNull();
+    expect(allWaiting()).toEqual([]);
   });
 
   it("rejects __proto__ writes, never walks Object.prototype on lookups, and preserves a bot named prototype", () => {

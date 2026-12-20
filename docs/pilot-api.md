@@ -860,7 +860,8 @@ type Memory = {
 
 type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
-  text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included)
+  text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included); a fact made since
+                            // item 364 never holds words that look like a password, a card number or a full ID number
   status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
@@ -919,6 +920,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true", Still true, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so; Correct and Forget still work on it, and one kept confirmed before then is still used until the owner corrects or forgets it |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
 | 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
 | 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
@@ -2688,7 +2690,10 @@ the owner's to grant (the lead's ruling on #425).
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
   same identity, 409 `already_helper` for a current helper, then 409 `helper_limit` once the shop's helpers and its
-  invites that still wait take all three places (item 237i; `MAX_HELPERS` in `@manut/people-rules`). The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
+  invites that still wait take all three places (item 237i; `MAX_HELPERS` in `@manut/people-rules`). The rules also refuse an
+  invite for the owner's own identity (`is_owner`, item 359), but only when told who the owner is, and this API tells them
+  none (it holds the owner's account as an opaque subject, not an address), so it never answers `is_owner` today
+  (`docs/people.md`, "Invites"). The answer's `inviteUrl` is `${WEB_ORIGIN}/join/{token}`
   for the operator to copy: **the API never sends it** (LINE and email sending are parked). 503 `not_configured` with
   `setting` when `WEB_ORIGIN` or `APPROVAL_LINK_SECRET` is missing.
 - **The invite token** is an HMAC-SHA256 under `APPROVAL_LINK_SECRET` in its own domain, `manut-ai/pilot-invite/v1.`,
@@ -3356,6 +3361,7 @@ orders over ฿1,000"), as any fact the team is told to remember. Answers `{ que
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | Blank, or over 280 characters (memory's limit) |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | Memory keeps none of these words (item 364), as the memory routes refuse them; the question stays open |
 | 400 | `invalid_request`, `tenant_required` | Another field, or no valid tenant |
 | 404 | `shop_not_found` | The tenant is not a pilot shop |
 | 404 | `not_found` | The shop has no such question |
@@ -3378,6 +3384,7 @@ keeps the fact's id in one transaction) and asks for no approval: it sends, post
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are blank or over 280 characters, or not text |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | Memory keeps none of these words (item 364), as the memory routes refuse them; the question stays open |
 | 401 | `unauthorized`, `unlinked`, `removed` | No session or one that ended, as every owner route answers it |
 | 403 | `owner_only` | A helper's session, before the body is read |
 | 404 | `not_found` | The shop has no such question, or the session is a person's own sign-in, whose tenant is no shop |

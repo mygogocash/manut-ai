@@ -1,0 +1,17 @@
+{
+  "row": "JOB-04",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "An unknown outcome is not a failure (#1105).",
+  "given": {
+    "action": {
+      "id": "action-1",
+      "state": "unknown",
+      "operation": "line.message.push"
+    }
+  },
+  "when": "The job that holds action-1 is drawn in Connected.",
+  "expect": "The job's stage says not confirmed, with check before trying again; never failed, never done.",
+  "at_base": "DID_NOT holds failed and unknown (apps/desktop/src/runtime/http/work.ts:26), so actionStage reads unknown as failed (apps/desktop/src/runtime/http/work.ts:35-42).",
+  "existing_test": "apps/desktop/src/runtime/http/mission.test.ts covers Activity, which is right; nothing covers the job's stage."
+}

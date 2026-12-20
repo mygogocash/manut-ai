@@ -74,7 +74,7 @@ import {
   answerSlot,
   applyOpened,
 } from "./helpers";
-import { folderKey, isSessionChat } from "./chatKeys";
+import { folderKey, isCodingKey, isSessionChat } from "./chatKeys";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
 import { addUsage, readUsage } from "./usage";
@@ -160,6 +160,8 @@ export type Action =
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
+  /** A deliberate sign-out cleared what was half done (item 377, app/signOutClear.ts). */
+  | { type: "drafts.cleared" }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers; ask_gen?: number }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "peek.loading"; id: string }
@@ -212,6 +214,11 @@ export type Action =
   /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds silently. */
   | { type: "ui.addMemberDraft"; template: string | null; shop: string | null }
   | { type: "ui.addMemberDraft.clear" }
+  /** Shows My team with Pause everyone's own question open, asked for from Settings › Security (item 359); it pauses nothing. */
+  | { type: "ui.pauseAsk"; shop: string | null }
+  | { type: "ui.pauseAsk.clear" }
+  | { type: "ui.memberOpen"; shop: string | null; bot: string }
+  | { type: "ui.memberOpen.clear" }
   | { type: "ui.session"; id: string | null }
   /** After a restart: the panel, Plans view and open session as they were (resume.ts). */
   | { type: "ui.restore"; ui: Pick<Ui, "panelOpen" | "panelTab" | "runId"> & { runsFull: boolean; session: string | null } }
@@ -1076,9 +1083,49 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      // A job of the last shop is not one of this shop's, so its canvas and any Add-member draft close.
-      const ui = { ...state.ui, thread: null, canvas: null, addMemberDraft: null, customizeTab: null, customizeNight: null };
+      // A job of the last shop is not one of this shop's, so its canvas, any Add-member draft and any Pause everyone ask close. Words the app
+      // was putting in a member's box that no box has taken (`ui.draft`, which is by chat key alone) are the last shop's too: the same member's
+      // box in this one must not take them. A coding chat's box is the same in every shop (`isCodingKey`, chatKeys.ts), so what waits
+      // for it still waits. The words of a thread whose removal failed are kept in the draft of their own shop as well (createStore.ts
+      // `removeThread`), so letting go of the event loses none.
+      const draft = state.ui.draft && isCodingKey(state.ui.draft.bot) ? state.ui.draft : null;
+      const ui = {
+        ...state.ui,
+        thread: null,
+        canvas: null,
+        addMemberDraft: null,
+        pauseAsk: null,
+        memberOpen: null,
+        customizeTab: null,
+        customizeNight: null,
+        draft,
+      };
       return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+    }
+    case "drafts.cleared": {
+      // A deliberate sign-out (item 377): the messages each chat holds to send after its running answer, and the steers that may not have
+      // reached the bot, are words the person wrote that have not gone. A restart would put them back in the box (`heldDrafts`), and a
+      // sign-in would send the held ones once the chat is read again, so they leave the chat as Delete takes one (`queue.drop`). Words the
+      // app was putting in a box that no box has taken (`ui.draft`) go too. A steer already on its way to the bot cannot be called back: its row goes
+      // like the others (`queue.drop` ends the steering), and a late answer to it puts nothing back (`queue.steered` on a row no longer queued).
+      // So does each box's "Reply there" chip (`replyTo`): it is part of the next message, which it would send into the conversation the person
+      // picked, and the box made again after the sign-out reads it from here, not from its own state. Only this cleanup dispatches the action,
+      // so a session that only ran out keeps its chips with its typing.
+      let changed = false;
+      const chats: AppState["chats"] = {};
+      for (const [k, c] of Object.entries(state.chats)) {
+        const waiting = [...(c.queue ?? []), ...c.items.flatMap((i) => (i.kind === "user" && i.steerUnknown ? [i.id] : []))];
+        chats[k] = waiting.reduce((at, id) => reduceQueue(at, { type: "queue.drop", bot: k, id }), c);
+        if (chats[k] !== c) changed = true;
+      }
+      const chipped = Object.values(state.replyTo).some((chip) => chip !== null);
+      if (!changed && !state.ui.draft && !chipped) return state;
+      return {
+        ...state,
+        chats: changed ? chats : state.chats,
+        replyTo: chipped ? {} : state.replyTo,
+        ui: state.ui.draft ? { ...state.ui, draft: null } : state.ui,
+      };
     }
     case "elsewhere":
       return {
@@ -1255,6 +1302,16 @@ function reduceUi(state: AppState, a: Action): AppState | undefined {
       };
     case "ui.addMemberDraft.clear":
       return state.ui.addMemberDraft === null ? state : { ...state, ui: { ...state.ui, addMemberDraft: null } };
+    case "ui.pauseAsk":
+      // Like a menu page, My team keeps no way back: it is a place of its own, and the window that asked for it is gone.
+      return { ...state, ui: { ...state.ui, view: "team", back: "chat", pauseAsk: { shop: a.shop, seq: (state.ui.pauseAsk?.seq ?? 0) + 1 } } };
+    case "ui.pauseAsk.clear":
+      return state.ui.pauseAsk === null ? state : { ...state, ui: { ...state.ui, pauseAsk: null } };
+    case "ui.memberOpen":
+      // My team is a place of its own, as a menu page is (`ui.page`): the page the ask was made from is left.
+      return { ...state, ui: { ...state.ui, view: "team", back: "chat", memberOpen: { shop: a.shop, bot: a.bot, seq: (state.ui.memberOpen?.seq ?? 0) + 1 } } };
+    case "ui.memberOpen.clear":
+      return state.ui.memberOpen === null ? state : { ...state, ui: { ...state.ui, memberOpen: null } };
     default:
       return undefined;
   }

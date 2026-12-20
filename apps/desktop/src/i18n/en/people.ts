@@ -96,6 +96,7 @@ export const people = {
   "people.err.name": "A name is 1 to {max} letters.",
   "people.err.identity": "Write a LINE ID, or an email address like name@example.com.",
   "people.err.invite": "Write a name, and a LINE ID or an email address.",
+  "people.err.self": "That is your own account. You can't invite yourself. Write your helper's LINE ID or email address.",
   "people.err.alreadyInvited": "That account already has an invite waiting. Send its link, or cancel it first.",
   "people.err.alreadyHelper": "That person is already a helper.",
   "people.err.inviteGone": "That invite is already gone. The list was refreshed.",

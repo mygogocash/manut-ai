@@ -1,0 +1,31 @@
+{
+  "row": "JOB-01",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Tasks keeps jobs, decisions and unread results apart; Needs you counts decisions only (#1155).",
+  "given": {
+    "jobs": [
+      {
+        "id": "job-1",
+        "state": "running"
+      }
+    ],
+    "asks": [
+      {
+        "id": "req-2",
+        "kind": "reply",
+        "status": "pending"
+      }
+    ],
+    "results": [
+      {
+        "id": "made-1",
+        "seen": false
+      }
+    ]
+  },
+  "when": "Open Needs you and the task list.",
+  "expect": "Needs you shows 1 (req-2). job-1 shows as running, made-1 as unread, req-2 as waiting for you: three separate facts.",
+  "at_base": "Needs you lists open asks only (apps/desktop/src/pages/NeedsPage.tsx:127); unread marks exist for lanes only (apps/desktop/src/code/laneMark.ts:42); no view holds all three.",
+  "existing_test": "apps/desktop/src/pages/menuPages.test.tsx asserts the asks list only."
+}

@@ -8,6 +8,10 @@
 // What the shell took reaches this page on a channel the page makes and gives it (`snapshot_listen`), and not as an app event: an event
 // reaches every window whose page listens for its name, and the second window may listen (item 163p).
 //
+// What a press read is the person's who pressed the key (item 377). The page tells the shell how many deliberate sign-outs it holds
+// (`draftGen`, as it listens and after each sign-out), the shell hands a press over with the number it held as the key went down, and
+// what was taken under another number than the page holds is opened nowhere (`openHanded`).
+//
 // In a plain browser (dev, e2e) `window.__manutAppSnapshot(payload)` stands in for the shell's channel, and with
 // `window.__manutSnapshotMock` set, `window.__manutSnapshot` stands in for its two Settings commands.
 import { useSyncExternalStore } from "react";
@@ -15,6 +19,7 @@ import { t, type Key } from "../i18n";
 import { inTauri } from "../lib/tauri";
 import { changes } from "../lib/changes";
 import { getDraft, setDraft } from "../app/drafts";
+import { draftGen, shopOf } from "../app/draftScope";
 import { handLoose, joinDraft, stashDraft } from "../app/stash";
 import { getStore, selectSidebarBots, type Store } from "../state/store";
 import { homeBot } from "../sidebar/menu";
@@ -174,15 +179,16 @@ export interface Opening {
   home(): string | null;
   /** A new, empty chat with `bot`, opened; null when it could not be made. */
   newThread(bot: string): Promise<string | null>;
-  /** Put `text` and `files` in chat `key`'s box as its unsent draft. */
-  draft(key: string, text: string, files: File[]): void;
-  /** Keep `text` in Drafts on Home, and show Home. */
-  keep(text: string): Promise<void>;
+  /** Put `text` and `files` in chat `key`'s box as its unsent draft. False when nothing was put there: a deliberate sign-out since the
+   *  snapshot was taken cleared what was half done, this with it (item 377). */
+  draft(key: string, text: string, files: File[]): boolean;
+  /** Keep `text` in Drafts on Home, and show Home. False, as for `draft`, when nothing was kept. */
+  keep(text: string): Promise<boolean>;
   notice(n: Notice | null): void;
 }
 
-/** Where a snapshot went: a new chat's box, Drafts on Home, or a notice. */
-export type Opened = { to: "chat"; key: string } | { to: "drafts" } | { to: "notice" };
+/** Where a snapshot went: a new chat's box, Drafts on Home, a notice, or nowhere (a deliberate sign-out since the key was pressed, item 377). */
+export type Opened = { to: "chat"; key: string } | { to: "drafts" } | { to: "notice" } | { to: "none" };
 
 /** Opens what the shell took: a snapshot goes into a new chat's box as its draft, never sent; anything else is a notice. */
 export async function openSnapshot(taken: Taken, o: Opening): Promise<Opened> {
@@ -197,18 +203,24 @@ export async function openSnapshot(taken: Taken, o: Opening): Promise<Opened> {
   const thread = bot ? await o.newThread(bot) : null;
   if (bot && thread) {
     const key = threadKey(bot, thread);
-    o.draft(key, text, picture ? [picture] : []);
-    return { to: "chat", key };
+    return o.draft(key, text, picture ? [picture] : []) ? { to: "chat", key } : { to: "none" };
   }
-  // no chat could be made (no team yet, the runtime away): what was read is kept, never lost and never sent
-  await o.keep(text);
+  // no chat could be made (no team yet, the runtime away): what was read is kept, never lost and never sent; and the notice says it was kept
+  // only when it was
+  if (!(await o.keep(text))) return { to: "none" };
   o.notice({ kind: "kept" });
   return { to: "drafts" };
 }
 
 /** The app's own way of opening a snapshot: Home's member, the store's new chat, the box's draft (`store`: the app's,
- *  or a test's). */
-export function appOpening(store: Store = getStore()): Opening {
+ *  or a test's). `gen`: the number of deliberate sign-outs the press was taken under (item 377), this page's now unless it is said. */
+export function appOpening(store: Store = getStore(), gen: number = draftGen()): Opening {
+  // The workspace the snapshot was taken in. The chat is made for it, which takes a request, and the person may switch before it is made:
+  // what was read then waits in the box that chat has in its own workspace, not in the shown one's (item 361, app/draftScope.ts).
+  const shop = shopOf();
+  // And the session: what was read belongs to the person who pressed the key, and a deliberate sign-out since the key went down, while the
+  // chat is made included, clears what they left half done (item 377, app/signOutClear.ts). It then goes to no box and no Drafts list, for
+  // the next person to find.
   return {
     home() {
       const s = store.getState();
@@ -216,18 +228,62 @@ export function appOpening(store: Store = getStore()): Opening {
     },
     newThread: (bot) => store.actions.newThread(bot),
     draft(key, text, files) {
+      if (draftGen() !== gen) return false;
       // after anything the box already held, as a draft taken from Drafts goes (app/stash.ts `intoChat`)
-      const all = joinDraft(getDraft(key), `${text}\n\n`);
-      setDraft(key, all);
-      handLoose(key, files);
-      store.dispatch({ type: "ui.draft", bot: key, text: all });
+      const all = joinDraft(getDraft(key, shop), `${text}\n\n`);
+      setDraft(key, all, shop);
+      handLoose(key, files, shop);
+      // The box that takes it is the shown workspace's: after a switch the words wait with their chat, and a box of another workspace that
+      // happens to have this key must not take them.
+      if (shopOf(shop) === shopOf()) store.dispatch({ type: "ui.draft", bot: key, text: all });
+      return true;
     },
     async keep(text) {
-      await stashDraft({ text, from: "home" }).catch(() => undefined);
+      if (draftGen() !== gen) return false;
+      await stashDraft({ text, from: "home", shop }).catch(() => undefined);
       store.actions.openPage("home");
+      return true;
     },
     notice: showNotice,
   };
+}
+
+/** The number of deliberate sign-outs a press was taken under, as the shell hands it over (item 377, snap.rs `Handed`): a whole number,
+ *  or null when the payload carries none. */
+function clearedOf(v: unknown): number | null {
+  const n = v && typeof v === "object" ? (v as { cleared?: unknown }).cleared : undefined;
+  return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
+
+/**
+ * Opens what a press took as the shell hands it over (`shell`), or as the browser's stand-in does. What it read is the person's who pressed
+ * the key (item 377): one taken under another number of deliberate sign-outs than this page holds now is opened nowhere, with no box, no
+ * Drafts list and no notice, as the shell drops one itself when it has heard of the sign-out. The shell's always carries the number, and one
+ * without it is refused; the stand-in's may leave it out and is then taken as this page's. Null when the payload is not one this page can
+ * show. `opening`: how a press under that number is opened (a test's, or the app's own).
+ */
+export function openHanded(payload: unknown, shell: boolean, opening: (gen: number) => Opening = (gen) => appOpening(getStore(), gen)): Promise<Opened | null> {
+  const taken = readTaken(payload);
+  const at = clearedOf(payload) ?? (shell ? null : draftGen());
+  if (!taken || at === null) return Promise.resolve(null);
+  if (at !== draftGen()) {
+    // Handed over before the shell heard of the sign-out, or under a number it should not hold (two of the page's words to it crossed): it
+    // is told this page's again, so the next press is taken under it.
+    snapshotCleared();
+    return Promise.resolve({ to: "none" });
+  }
+  return openSnapshot(taken, opening(at));
+}
+
+/** Tells the shell how many deliberate sign-outs this page holds (item 377, snap.rs `Snap::set_cleared`), so a press it reads under the
+ *  number before is never handed over: the cleanup's first step (app/signOutClear.ts), and a press under another number than the page's.
+ *  Main's alone, as `snapshot_listen` is. A refusal or a lost answer changes nothing here: the page drops such a press itself. */
+export function snapshotCleared(): void {
+  if (typeof window === "undefined" || !inTauri()) return;
+  void import("@tauri-apps/api/core")
+    // the number when the word leaves, so a second sign-out meanwhile is the one the shell is told
+    .then(({ invoke }) => invoke("snapshot_cleared", { cleared: draftGen() }))
+    .catch(() => undefined);
 }
 
 let started = false;
@@ -236,20 +292,17 @@ let started = false;
 export function startSnapshots(): void {
   if (started || typeof window === "undefined") return;
   started = true;
-  const open = (payload: unknown) => {
-    const taken = readTaken(payload);
-    return taken ? openSnapshot(taken, appOpening()) : Promise.resolve(null);
-  };
   if (!inTauri()) {
-    (window as unknown as { __manutAppSnapshot?: (p: unknown) => Promise<Opened | null> }).__manutAppSnapshot = open;
+    (window as unknown as { __manutAppSnapshot?: (p: unknown) => Promise<Opened | null> }).__manutAppSnapshot = (payload) => openHanded(payload, false);
     return;
   }
   void import("@tauri-apps/api/core")
     .then(async ({ Channel, invoke }) => {
       // ready to hear before the shell may send: a press that comes the moment it holds the channel is not lost
       const channel = new Channel<unknown>();
-      channel.onmessage = (payload) => void open(payload);
-      await invoke("snapshot_listen", { onTaken: channel });
+      channel.onmessage = (payload) => void openHanded(payload, true);
+      // with the number of deliberate sign-outs the page holds as it listens: a press the shell kept for it is handed over only under that
+      await invoke("snapshot_listen", { onTaken: channel, cleared: draftGen() });
     })
     .catch(() => {
       started = false;

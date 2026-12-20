@@ -63,10 +63,11 @@ export const OWNER_STARTERS: readonly NextSuggestion[] = [
   { id: "prices", label: "room.s.prices", ask: "room.s.pricesAsk" },
 ];
 
-/** What the box says over itself in the Simple view: the flow's empty room while there is nothing to show, else the box's own question
- *  with a line in an owner's words. The developer's view keeps the box's own head. */
-export function simpleHead(nothing: boolean): { title: Key; text: Key } {
-  return nothing ? { title: "room.empty.title", text: "room.empty.text" } : { title: "nextstep.title", text: "room.next.text" };
+/** What the box says over itself in the Simple view: the flow's empty room (its drawing, a centred heading and a line) while there is
+ *  nothing to show, else the box's own question with a line in an owner's words, as a compact heading under the cards (`compact`, item
+ *  358): the room's drawing is the empty room's alone. The developer's view keeps the box's own head. */
+export function simpleHead(nothing: boolean): { title: Key; text: Key; compact?: boolean } {
+  return nothing ? { title: "room.empty.title", text: "room.empty.text" } : { title: "nextstep.title", text: "room.next.text", compact: true };
 }
 
 /** The agents the box offers: the + menu's Chat with Kit rows, so never one that cannot ask before a tool runs (item 139), one turned
@@ -126,19 +127,27 @@ export function NextStepView({
   box: ReactNode;
   empty: boolean;
   onFill: (text: string) => void;
-  head?: { title: Key; text: Key };
+  head?: { title: Key; text: Key; compact?: boolean };
   suggestions?: readonly NextSuggestion[];
   suggestLabel?: Key;
 }) {
   return (
     <section className="next" aria-labelledby="next-h" data-testid="next-step">
-      <div className="empty next-head">
-        <span className="ico" aria-hidden="true">
-          <MenuIcon row="code" />
-        </span>
-        <h2 id="next-h">{t(head.title)}</h2>
-        <p>{t(head.text)}</p>
-      </div>
+      {head.compact ? (
+        // with cards above it, the box is asked of in a heading and a line, left-aligned like the cards: no tile and no centring
+        <div className="next-head next-head-compact" data-testid="next-head-compact">
+          <h2 id="next-h">{t(head.title)}</h2>
+          <p>{t(head.text)}</p>
+        </div>
+      ) : (
+        <div className="empty next-head">
+          <span className="ico" aria-hidden="true">
+            <MenuIcon row="code" />
+          </span>
+          <h2 id="next-h">{t(head.title)}</h2>
+          <p>{t(head.text)}</p>
+        </div>
+      )}
       {box}
       {/* as Paradev's, they go once the box holds words, and come back when it is empty again; a box offered none draws no list.
           Each is the kit's chip (a suggestion in a pill, item 321), which leaves `on` out so it is a plain button that acts. */}

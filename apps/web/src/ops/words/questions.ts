@@ -33,6 +33,13 @@ export function questionErrorText(error: unknown): string {
         return "The team already knows exactly this. Nothing new was saved.";
       case "invalid_text":
         return `Write 1 to ${MAX_TEXT} characters.`;
+      // An answer becomes a fact, and memory never keeps these (item 364).
+      case "looks_like_password":
+        return memoryWords.looksLikePassword;
+      case "looks_like_card_number":
+        return memoryWords.looksLikeCardNumber;
+      case "looks_like_id_number":
+        return memoryWords.looksLikeIdNumber;
       case "full":
         return memoryWords.full;
       case "not_found":

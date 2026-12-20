@@ -98,6 +98,7 @@ export const people: Record<keyof typeof en, string> = {
   "people.err.name": "名字为 1 到 {max} 个字。",
   "people.err.identity": "请填写 LINE ID，或 name@example.com 这样的邮箱地址。",
   "people.err.invite": "请填写名字，以及 LINE ID 或邮箱地址。",
+  "people.err.self": "这是你自己的账号，不能邀请自己。请填写帮手的 LINE ID 或邮箱地址。",
   "people.err.alreadyInvited": "这个账号已经有一个待使用的邀请。请发送它的链接，或先取消它。",
   "people.err.alreadyHelper": "这个人已经是帮手了。",
   "people.err.inviteGone": "这个邀请已经不存在了。名单已刷新。",

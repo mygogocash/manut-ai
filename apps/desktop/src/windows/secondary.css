@@ -231,11 +231,42 @@
 }
 /* The board's last line under the chips (item 251b), as quiet as the pane's other notes and a size smaller than its text. */
 .second-pane-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin: 0;
   padding: 8px 12px 0;
   font-size: var(--fs-12);
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+.second-pane-hint-t {
+  flex: 1;
+  min-width: 0;
+}
+/* The line's close (item 358), as the main window's pane draws it (code/lanepane.css `.lp-hint-x`): a 24px square, the least a pointer
+   target may be, pulled out of the line's height so a one-line note does not grow to hold it. */
+.second-pane-hint-x {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: -4px -4px -4px 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--rad-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: 1;
+  cursor: pointer;
+}
+.second-pane-hint-x:hover {
+  background: var(--hover);
+  color: var(--ink);
 }
 .second-pane-body {
   flex: 1;

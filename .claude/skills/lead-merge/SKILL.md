@@ -7,9 +7,10 @@ description: The lead's routine for one plan item in Manut AI - start a helper's
 
 One item is one branch in one worktree and one pull request, built by a helper, merged by the lead into `alpha`, the
 working branch. `docs/handoff.md` says what runs now and `docs/plan.md` has the items. The owner, 2 Dec 2026: `main` is
-production, and alpha goes to it through a release pull request when the owner decides; `pilot/week-1`, the working
-branch until then, is frozen at 2e330d38, where alpha started, and is never pushed again. The owner merges to `main`;
-the lead never does. A release pull request comes from a branch made at alpha's commit, never from alpha itself: the
+production; `alpha` reaches `main` through the Promote alpha workflow, which opens a release pull request on every green
+`alpha` and merges it once its own CI passes (item 200; nothing deploys from `main`, and the lead itself still never
+merges to `main`). `pilot/week-1`, the working branch before it, is frozen at 2e330d38, where alpha started, and is never
+pushed again. A release pull request comes from a branch made at alpha's commit, never from alpha itself: the
 repository deletes a merged pull request's head branch, as merging #1 deleted `pilot/week-1` on 26 Nov
 (`docs/decisions/2026-12-02-owner-answers.md`).
 
@@ -96,9 +97,8 @@ Read its report for what it did NOT do or could not check, then:
    ```
    Since item 128 each language's words are a folder of area files, one per key prefix (`apps/desktop/src/i18n/README.md`),
    so two items meet only when both add to one area, at the end of its object, or both add an area (its import and
-   spread in `<lang>.ts`); `keep-both.py` keeps both of either. A conflict in `src/i18n/snapshot/*.json` is settled by
-   taking either side and writing it again once the dictionaries are merged: `UPDATE_I18N_SNAPSHOT=1 pnpm
-   --filter @manut/desktop exec vitest run src/i18n/snapshot.test.ts`. A branch made before item 128 adds its keys to
+   spread in `<lang>.ts`); `keep-both.py` keeps both of either. (There is no dictionary snapshot
+   to settle: item 128 dropped it on 26 Nov 2026, once the split was proven.) A branch made before item 128 adds its keys to
    the old one-file `en.ts`, `ja.ts`, `ko.ts` and `zh.ts`: take the lead's four (`git checkout --theirs
    apps/desktop/src/i18n/{en,ja,ko,zh}.ts`), then carry the branch's keys into their areas:
    ```bash

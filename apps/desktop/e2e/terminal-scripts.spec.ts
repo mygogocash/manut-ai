@@ -1,5 +1,5 @@
 // Saved terminal scripts use the existing terminal-panel mock style. CI runs this spec; no real agent is started.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chatOpen } from "./start";
 import { mock, openApp } from "./term-find-helpers";
 const PROJECT = "/home/you/code/web-app";
@@ -79,6 +79,64 @@ test("the palette shows a script's key and uses the same Run action", async ({ p
   await row.click();
   await expect(page.getByTestId("palette")).toBeHidden();
   await expect.poll(async () => (await calls(page)).filter((c) => c.op === "write").map((c) => c.data)).toContain("echo script-first\rpwd\r");
+});
+
+test("with no saved script the dock has no bar: Scripts… is a small button in the tab row beside the new-terminal button, and focus returns to it (item 358)", async ({ page }) => {
+  await open(page);
+  const dock = page.getByTestId("termpanel");
+  const box = async (l: Locator) => (await l.boundingBox())!;
+  await expect(page.getByTestId("script-bar")).toHaveCount(0);
+  // the tab row is the dock's first row: a row of 45px for one button no longer stands above it (the dock's own top edge is 1px)
+  expect((await box(dock.locator(".termpanel-bar"))).y - (await box(dock)).y).toBeLessThan(4);
+  // Scripts… follows the new-terminal button in the same row, centred with it, and is no taller than the row's other buttons
+  const manage = dock.locator(".termpanel-bar").getByTestId("script-manage");
+  await expect(manage).toHaveCount(1);
+  const plus = await box(dock.getByTestId("termpanel-new"));
+  const at = await box(manage);
+  expect(Math.abs(at.y + at.height / 2 - (plus.y + plus.height / 2))).toBeLessThan(2);
+  expect(at.x - (plus.x + plus.width)).toBeGreaterThanOrEqual(0);
+  expect(at.x - (plus.x + plus.width)).toBeLessThan(16);
+  expect(at.height).toBeLessThanOrEqual(24);
+  await expect(manage).toHaveAttribute("aria-expanded", "false");
+  // its sheet opens above it and stays in the window
+  const sheet = page.getByTestId("script-sheet");
+  await manage.click();
+  await expect(sheet).toBeVisible();
+  await expect(manage).toHaveAttribute("aria-expanded", "true");
+  const shown = await box(sheet);
+  const view = page.viewportSize()!;
+  expect(shown.x).toBeGreaterThanOrEqual(0);
+  expect(shown.x + shown.width).toBeLessThanOrEqual(view.width);
+  expect(shown.y).toBeGreaterThanOrEqual(0);
+  expect(shown.y + shown.height).toBeLessThanOrEqual(at.y);
+  // every way out gives the focus back to the button that opened it: Escape, Cancel, and the button itself, which is no press outside
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+  await expect(manage).toBeFocused();
+  await manage.click();
+  await expect(sheet).toBeVisible();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(manage).toBeFocused();
+  await manage.click();
+  await expect(sheet).toBeVisible();
+  await manage.click();
+  await expect(sheet).toBeHidden();
+  await expect(manage).toBeFocused();
+  // saving the first script draws the bar, and the button is in it now, with the focus
+  await add(page, "Checks");
+  await expect(page.getByTestId("script-bar")).toHaveCount(1);
+  await expect(page.getByTestId("script-run")).toHaveText([/Checks/]);
+  await expect(dock.locator(".termpanel-bar").getByTestId("script-manage")).toHaveCount(0);
+  await expect(page.getByTestId("script-bar").getByTestId("script-manage")).toBeFocused();
+  // and removing the last one takes the bar away again, with Scripts… back in the tab row and the focus on it
+  await page.getByTestId("script-manage").click();
+  await page.getByLabel("Edit a saved script").selectOption({ label: "Checks" });
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByTestId("script-bar")).toHaveCount(0);
+  await expect(dock.locator(".termpanel-bar").getByTestId("script-manage")).toBeFocused();
 });
 
 test("composing Enter and Escape neither save nor close the script sheet", async ({ page }) => {

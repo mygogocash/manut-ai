@@ -359,12 +359,15 @@ test("Search: the newest chats before typing, a member by name with the count sa
   await expect(page.getByTestId("palette-group-recent")).toContainText("Late parcels");
   await expect(page.getByTestId("palette-count")).toHaveText("");
 
-  // a member, by name: their main chat
+  // a member, by name: their page on My team (item 359, team.md "⌘K, then type a member's name"), where Message opens their main chat
   await page.getByTestId("palette-input").fill("friren");
   const member = page.locator('[data-testid="palette-row"][data-row="member:friren"]');
   await expect(member).toContainText("Team member");
   await expect(page.getByTestId("palette-count")).toHaveText(/^\d+ results?$/);
   await member.click();
+  await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
+  await expect(page.getByTestId("menu-team")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("member-message").click();
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText("Friren");
 
   // nothing matches: what was searched, then the ways forward; the ask only puts the words in Home's box
@@ -376,6 +379,24 @@ test("Search: the newest chats before typing, a member by name with the count sa
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(homeAsk(page)).toHaveValue("zzzz");
   expect(await calls(/^chat\.send$|^thread\.create$/)).toEqual([]);
+});
+
+test("Search: a member found by name opens their page by the keyboard alone, and Back returns to their tile on My team (item 359)", async ({ page }) => {
+  await begin(page);
+  await page.getByTestId("menu-search").click();
+  await page.getByTestId("palette-input").fill("friren");
+  await expect(page.locator('[data-testid="palette-row"][data-row="member:friren"]')).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+  await expect(page.getByTestId("member-page")).toHaveAttribute("data-member", "friren");
+  // as for every row that opens a page, the palette gave the keyboard back to the sidebar's Search first; Back is a stop in the page
+  await page.getByTestId("member-back").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("member-page")).toHaveCount(0);
+  await expect(page.getByTestId("team-friren")).toBeFocused();
+  // nothing opens the page again by itself: it was asked for once
+  await page.waitForTimeout(400);
+  await expect(page.getByTestId("member-page")).toHaveCount(0);
 });
 
 test("Search leaves out a chat the person archived: not among the newest before typing, not found by its title, and still in History's Archive", async ({ page }) => {

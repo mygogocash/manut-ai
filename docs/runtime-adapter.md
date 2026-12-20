@@ -562,8 +562,26 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   what happened, the cost its runs reported in whole satang, how long the runs took (none while one runs or a time is
   missing), and one trace step per run in the API's own codes. No recipient is listed: the API names a customer only by a
   LINE id. The activity log is each draft a member wrote (`drafted`, a new status; a reply's words private), each action
-  waiting for the owner (`needs_you`) and each one that went out (`sent`, with who approved it), newest first, and it
-  claims no span (`keptMonths: null`), since the tasks are kept until the shop deletes them. `team.state` is the team, the
+  waiting for the owner (`needs_you`), each one that went out (`sent`, or `posted` for a post), and each one that was
+  approved and did not end as sent (item 360): `failed`, the API's `failed`, with a red tag. A
+  failed LINE reply says it did not go out, since LINE documents that a refused push sends nothing (`pushLineMessage`);
+  any other failed action says only that nothing is known to have gone out, because the broker also settles as failed a
+  browser write the site answered with its form kept after the press (the outpost's `submit_refused`) and a Linear create
+  answered with no issue (`createLinearIssue`), neither of which proves that nothing was applied. `unconfirmed` is the
+  API's `unknown`, a call whose answer was lost or is doubtful, which the line says as "We could not confirm" with an amber
+  tag and a note to check before trying again, never as failed and never as done. (The job's own stage, in History and the
+  inspector's Recent work, still reads an `unknown` action as `failed`: `actionStage`'s `DID_NOT`.) A line that was
+  approved says how, from the decider the API recorded (`approval.by`): "You approved it" for the owner's own, "Allowance:
+  you said this may go out without asking" for `allowance:<id>` (approval-core's `allowanceIdOf`), and "Approved before it
+  went out" for a helper or a decider the app cannot place ("Approved before we tried it" on a failed or unconfirmed line,
+  which must not say it went out). There is no "Automatic" line: task-object.ts records a decider
+  wherever it writes `approved`, and a member's draft already says it needs no approval. A failed or unconfirmed line is
+  dated when the action was handed to its provider, else when it was approved, else when it was proposed, so that it does
+  not drop out of the log for want of a time. The log is newest first, and it claims no span (`keptMonths: null`), since
+  the tasks are kept until the shop deletes them. Its CSV has a UTC time column (ISO 8601, to the second, with its own
+  date) beside the local time. The export is one file (the shell refuses a body over 32 MiB); the design's split of a log
+  over 10,000 lines into one file a month waits for a shell command that saves several files
+  (`docs/decisions/360-activity-story.md`). `team.state` is the team, the
   routines a pause would hold and the jobs running now (each one whose request waits in Needs you marked `waiting`), with
   `holds: "jobs"` when the team's read says `jobs: "safe_point"` and `holds: "routines"` otherwise; for a shop the person helps at it is
   refused, "Only Noi can see and change the team at Ran Pa Noi.", and for the signed-in tenant it is still "not yet".
@@ -971,9 +989,13 @@ read, which the page says as two different lines; a shop schedule has none and n
   exact words displayed, then its press sends `{ approval, seenRevision, approve }` to `/removal/decision`. Only a settled
   yes permits `{ id, approval }` to `/forget`. Cancel settles no and deletes nothing. Never a `shop`, `tenant` or `role`, which
   the API refuses. What the API would refuse is refused here first, by rules said once beside the protocol (`src/runtime/memory.ts`):
-  words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, said by
-  asking `@manut/shop-memory` itself (its `remember` on an empty memory), and an id that is not 1 to 64 characters is a fact that is
-  gone (`not_found`). The answer is read field by field: it must be a whole fact, and the one asked about, or the change is
+  words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, and words that
+  look like they hold a password, a card number or a full Thai ID number (no passport number and no other country's ID number is
+  read) are `looks_like_password`, `looks_like_card_number` or `looks_like_id_number` (item 364), each said by asking
+  `@manut/shop-memory` itself (`textRefusal`), so such words never leave the Mac to be kept (Remember, Correct, an answer), and
+  leave it only as a kept fact's own words in Forget's `/removal`, which checks only that they can be a fact's
+  (`removalTextRefusal`): they are the fact's words as kept, and one kept before item 364 may look private, which is why it is
+  forgotten. An id that is not 1 to 64 characters is a fact that is gone (`not_found`). The answer is read field by field: it must be a whole fact, and the one asked about, or the change is
   `unavailable`, never taken as done. Forget's answer names the fact and holds none of it.
 - **What a routine's change sends.** `POST /v1/routines` with exactly `{ name, action, trigger }` (the name trimmed, the timing with
   only the fields of its kind), and `asksFirst` only when it was said. It sends no time zone and no member: the API's own apply, the
@@ -1002,6 +1024,8 @@ read, which the page says as two different lines; a shop schedule has none and n
   | --- | --- |
   | 409 `already_known` | "Your team already knows this." |
   | 400 `invalid_text` | "Say it in 1 to 280 characters." |
+  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | "That looks like it holds a card number, so your team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out." (and the same for a password or a PIN, "the password or PIN out", and a full ID number, "the ID number out"); the ChatGPT check says it in its one polite line with the thing's number ("Thing 2: That looks like ...") |
+  | the same, to "It's true", Still true or a pick (a fact kept before item 364) | "That fact looks like it holds a card number. Your team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell your team again without the card number if you need to." (and the same for a password or a PIN, and a full ID number); the doubt card offers Forget beside such a side, since one side of a disagreement cannot be corrected |
   | 409 `full` (memory) | "Your team already holds 200 facts. Forget one first." |
   | 404 `not_found` (a fact) | "That fact is gone already." |
   | 403 `owner_only` | the owner-only words above |
@@ -1068,7 +1092,9 @@ the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`
   trimmed, and the owner session of the shop the card's id names, never the one the switcher shows by then: no shop, tenant or role.
   It asks for no approval, since the answer is the owner's own fact as what the Memory page remembers is, and it sends, posts, pays
   and deletes nothing. What the API would refuse is refused here first, with nothing sent: words that cannot be a fact are
-  `invalid_text` (`factTextRefusal`, the rule said once beside the protocol), an id that names none of the person's shops or questions
+  `invalid_text`, and words that look like a password, a card number or a full Thai ID number (no passport number and no other
+  country's ID number is read) its `looks_like_*` (`factTextRefusal`, the rule said once beside the protocol), an id that names
+  none of the person's shops or questions
   is `not_found`, a shop the person only helps at is `owner_only`, and a question the shop's latest read no longer lists is
   `already_answered` and its card closes. The API's answer is read field by field: it must name the question, or the change is
   `unavailable` and the question stays asked. A 200 takes the question off what `chat.open` replays at once, and the shop is read
@@ -1081,6 +1107,7 @@ the team's fact (item 238a, 3 Dec 2026; the design is `docs/connected-writes.md`
   | 409 `already_known` | "The team already knows exactly this." | stays asked |
   | 409 `full` | "The team already knows 200 facts. Forget one in Customize › Memory and routines first." | stays asked |
   | 400 `invalid_text` | "Say it in 1 to 280 characters." (memory's own words) | stays asked |
+  | 400 `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | memory's own words ("That looks like it holds a card number, so your team won't keep these words. ...") | stays asked |
   | 404 `not_found` | "That is not in this shop any more." | closes, not answered |
   | 403 `owner_only` | the owner-only words ("Only Fon can see and change the team at Baan Mali.") | stays asked |
   | 401 `removed`, `unlinked` | the departure's own words ("You no longer have access to Baan Mali. ...") | closes, not answered, with those words |

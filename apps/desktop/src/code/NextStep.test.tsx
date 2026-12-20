@@ -150,6 +150,24 @@ describe("the box in the Simple view (item 328)", () => {
     expect(t("nextstep.text")).toMatch(/branch/);
   });
 
+  it("draws the empty room's drawing for the empty room alone: with lanes shown the head is a compact heading and a line, with no tile (item 358)", () => {
+    const room = (nothing: boolean) => renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(nothing)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
+    // nothing is being built: the room's tile, its centred heading and its line
+    expect(room(true)).toContain('<div class="empty next-head">');
+    expect(room(true)).toMatch(/<span class="ico" aria-hidden="true">/);
+    expect(room(true)).not.toContain("next-head-compact");
+    // lanes shown: the same question and line, as a compact head the heading names the box by (`aria-labelledby`), and no tile
+    const some = room(false);
+    expect(some).toContain('<div class="next-head next-head-compact" data-testid="next-head-compact"><h2 id="next-h">What should Kit build?</h2>');
+    expect(some).not.toContain('class="empty next-head"');
+    expect(some).not.toMatch(/class="ico"/);
+    expect(some).toContain('aria-labelledby="next-h"');
+    // the developer's box keeps its own head, which is the room's drawing too, since there it is shown only while the project is empty
+    const developer = renderToString(<NextStepView box={null} empty onFill={vi.fn()} />);
+    expect(developer).toContain('<div class="empty next-head">');
+    expect(developer).not.toContain("next-head-compact");
+  });
+
   it("offers the three starters a business asks for first, which fill the box and send nothing", () => {
     const onFill = vi.fn();
     const html = renderToString(<NextStepView box={null} empty onFill={onFill} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);

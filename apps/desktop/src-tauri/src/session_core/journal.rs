@@ -17,6 +17,11 @@
 //! The types a page receives ([`Entry`], [`Delivered`], [`Hello`], [`Subscribed`], [`Read`]) are written here once and their
 //! TypeScript is generated from them (`src/sessions/journalProtocol.gen.ts`, by the test `the_page_types_are_current`).
 //!
+//! A replay of a lane the terminal helper keeps (a reconnect's, a reloaded page's or a restarted app's) is kept only past the newest
+//! ordinal (`daemon_event`) the journal holds of the lane, so each of the lane's events is kept once, and what it did while no page
+//! held it is kept too (item 221k); a replay of anything else is not kept. Each session's log holds the newest ordinal of its
+//! [`LANE_MARKS`] most recently kept lanes, read from its file at the session's first append of a run.
+//!
 //! Streamed `delta` events are not journalled: each is a piece of an answer the `message` event after it repeats whole, so
 //! keeping them would only multiply the file, and a piece masked alone could hold half of a key the whole message masks. A running
 //! turn's words are kept beside the journal instead, in memory, masked and bounded, for a lane's own window (item 221j,
@@ -167,10 +172,54 @@ pub struct Scope {
     pub shows: Box<dyn Fn() -> bool + Send>,
 }
 
+/// The most lane processes whose newest ordinal one session's log keeps (item 221k). Only a session's newest lane is ever replayed (a
+/// Resume or a Restart closes the one before), so at one more the least recently kept one is let go, and an event of it offered again
+/// would be journalled again.
+pub const LANE_MARKS: usize = 8;
+/// The longest lane process a `daemon_event` may name and still be read as a lane's (item 221k): the app's own are at most `lane-`, a
+/// SESSIONS id of 64 bytes, a dash and sixteen digits. A longer one is no lane's, and its event is kept as any other event is.
+pub const LANE_PROCESS_MAX: usize = 128;
+
+/// The lane process and ordinal an event of a lane the terminal helper keeps carries (`daemon_event`, `<process>:<n>`, item 221k): the
+/// process before the last colon and a whole number from 1 after it, as the page reads the app's own (`daemonOrdinal` in
+/// `sessions/sessions.ts`), with the process at most [`LANE_PROCESS_MAX`] bytes. None for anything else, which is kept as any event is.
+/// A chat's journal gate reads it the same way (`agent_chat/adopt.rs`).
+pub(crate) fn lane_ordinal(event: &Value) -> Option<(&str, u64)> {
+    let mark = event.get("daemon_event")?.as_str()?;
+    let (process, n) = mark.rsplit_once(':')?;
+    let n: u64 = n.parse().ok()?;
+    (!process.is_empty() && process.len() <= LANE_PROCESS_MAX && n >= 1).then_some((process, n))
+}
+
+/// The newest ordinal this journal holds of each lane process of one session (item 221k), the most recently kept last, at most
+/// [`LANE_MARKS`]. A lane's ordinals only grow, live and in every replay of it (`agent_chat/daemon.rs`), so a replayed event at or
+/// below its lane's mark is one the journal holds already: what a page, or an earlier run, journalled as it happened.
+#[derive(Default, Debug, Clone, PartialEq)]
+struct LaneMarks(VecDeque<(String, u64)>);
+
+impl LaneMarks {
+    fn holds(&self, process: &str, n: u64) -> bool {
+        self.0.iter().any(|(p, newest)| p == process && n <= *newest)
+    }
+
+    fn note(&mut self, process: &str, n: u64) {
+        let newest = match self.0.iter().position(|(p, _)| p == process) {
+            Some(at) => self.0.remove(at).map_or(n, |(_, m)| m.max(n)),
+            None => n,
+        };
+        self.0.push_back((process.to_string(), newest));
+        while self.0.len() > LANE_MARKS {
+            self.0.pop_front();
+        }
+    }
+}
+
 /// One session's part of the journal in this run.
 #[derive(Default)]
 struct Log {
     seq: u64,
+    /// The newest ordinal held of each of the session's lanes (item 221k), from its file at the first touch of this run, then as it appends.
+    lanes: LaneMarks,
     mem: VecDeque<(Entry, usize)>,
     bytes: usize,
     /// The cursor and seq of the newest entry memory let go of (0: none).
@@ -306,8 +355,9 @@ impl Journal {
     }
 
     /// Keep `event` of session `session`, and send it to every subscribed window. None for what is not kept: a session id that is
-    /// none of the page's, something that is not an event, or a streamed `delta`.
-    pub fn append(&self, session: &str, event: Value) -> Option<Entry> {
+    /// none of the page's, something that is not an event, a streamed `delta`, or a replayed event (`replay`) this journal holds or
+    /// cannot tell that it does not (item 221k).
+    pub fn append(&self, session: &str, mut event: Value) -> Option<Entry> {
         if !valid_session(session) {
             return None;
         }
@@ -315,17 +365,36 @@ impl Journal {
         if kind == "delta" {
             return None;
         }
+        // Item 221k: a replay of a lane the terminal helper keeps (a reconnect's, a reloaded page's or a restarted app's) is kept only
+        // past the newest ordinal the journal holds of the lane, so what the lane did while no page held it is kept once and what was
+        // journalled as it happened is not kept again. A replay of anything else is refused, as the journal holds it from the run
+        // that lived it. Looked at before the masking, so a replay of a long history masks nothing it refuses, and again below,
+        // under the lock that appends. What is kept of a replay is kept as the lane lived it, without the mark.
+        let replayed = event.get("replay") == Some(&Value::Bool(true));
+        let lane = lane_ordinal(&event).map(|(p, n)| (p.to_string(), n));
+        if replayed {
+            let (process, n) = lane.as_ref()?;
+            let mut st = self.state();
+            if self.log_in(&mut st, session).is_some_and(|log| log.lanes.holds(process, *n)) {
+                return None;
+            }
+        }
+        if let Some(fields) = event.as_object_mut() {
+            fields.remove("replay");
+        }
         let event = masked(event, "");
         let mut guard = self.state();
         let st: &mut State = &mut guard;
-        if !st.logs.contains_key(session) {
-            // a file that cannot be read now is not a new journal: caching zero would number the next entry 1 after the file's
-            // own 10, and a read would then skip the older ones. The event is not kept and the next one tries the scan again.
-            let Some((seq, sealed)) = self.scan_disk(session) else {
-                eprintln!("Manut AI: the journal of {session} could not be read, so an event of it was not kept");
+        let Some(log) = self.log_in(st, session) else {
+            // a file that cannot be read now is not a new journal (`log_in`): the event is not kept and the next one tries the scan again
+            eprintln!("Manut AI: the journal of {session} could not be read, so an event of it was not kept");
+            return None;
+        };
+        if let Some((process, n)) = &lane {
+            if replayed && log.lanes.holds(process, *n) {
                 return None;
-            };
-            st.logs.insert(session.to_string(), Log { seq, sealed, ..Log::default() });
+            }
+            log.lanes.note(process, *n);
         }
         st.cursor += 1;
         let cursor = st.cursor;
@@ -502,13 +571,23 @@ impl Journal {
         }
     }
 
-    /// The newest seq the file holds, and whether it holds a marker of a newer version.
-    /// None when the file exists and could not be read whole.
-    fn scan_disk(&self, session: &str) -> Option<(u64, bool)> {
-        let Some(p) = self.file(session) else { return Some((0, false)) };
-        let (last, sealed, complete) = scan_last(&p);
+    /// The newest seq the file holds, whether it holds a marker of a newer version, and the newest ordinal it holds of each lane
+    /// (item 221k). None when the file exists and could not be read whole.
+    fn scan_disk(&self, session: &str) -> Option<(u64, bool, LaneMarks)> {
+        let Some(p) = self.file(session) else { return Some((0, false, LaneMarks::default())) };
+        let (last, lanes, sealed, complete) = scan_last(&p);
         // a marker of a newer version ends the reading on purpose: that file is sealed, not unreadable
-        (complete || sealed).then_some((last, sealed))
+        (complete || sealed).then_some((last, sealed, lanes))
+    }
+
+    /// Session `session`'s log in this run, made at its first touch from what its file holds. None while the file exists and cannot
+    /// be read whole: caching zero would number the next entry 1 after the file's own 10, and a read would then skip the older ones.
+    fn log_in<'a>(&self, st: &'a mut State, session: &str) -> Option<&'a mut Log> {
+        if !st.logs.contains_key(session) {
+            let (seq, sealed, lanes) = self.scan_disk(session)?;
+            st.logs.insert(session.to_string(), Log { seq, sealed, lanes, ..Log::default() });
+        }
+        st.logs.get_mut(session)
     }
 
     /// Send every entry this run kept after cursor `after` to `send`, in cursor order, and give the sessions whose entries after
@@ -862,32 +941,38 @@ fn ends_a_line(f: &mut File) -> std::io::Result<bool> {
     Ok(b[0] == b'\n')
 }
 
+/// What [`scan_lines`] says of a file, with the entries counted and never kept: the newest seq, the newest ordinal of each lane the
+/// terminal helper keeps (item 221k, at most [`LANE_MARKS`] of them), whether a newer version's marker ended the reading, and whether
+/// the file was read whole. The first append of a restored session needs only these, and holds the journal's lock while it reads, so a
+/// file near `SESSION_FILE` must not become a `Vec` of its parsed lines (CodeRabbit on #419).
+fn scan_last(path: &Path) -> (u64, LaneMarks, bool, bool) {
+    let mut lanes = LaneMarks::default();
+    let f = match File::open(path) {
+        Ok(f) => f,
+        Err(e) => return (0, lanes, false, e.kind() == std::io::ErrorKind::NotFound),
+    };
+    let mut last = 0;
+    for raw in BufReader::new(f).split(b'\n') {
+        let Ok(raw) = raw else { return (last, lanes, false, false) };
+        let Ok(line) = String::from_utf8(raw) else { continue };
+        match parse_line(&line) {
+            Some(Line::Marker { version, .. }) if version > VERSION as u64 => return (last, lanes, true, true),
+            Some(Line::Entry(e)) => {
+                last = e.seq;
+                if let Some((process, n)) = lane_ordinal(&e.event) {
+                    lanes.note(process, n);
+                }
+            }
+            _ => {}
+        }
+    }
+    (last, lanes, false, true)
+}
+
 /// Every entry of a file, each with the `started` of the run that wrote it, in the file's order. A line that does not parse (one
 /// a crash cut short, even inside a multibyte character) is passed over; a marker of a newer version ends the reading. With them,
 /// whether the reading stopped at a marker of a newer version, and whether the whole file was read (a missing
 /// file is a whole, empty one; a read that failed is not, and what came before it is only a prefix).
-/// What [`scan_lines`] says of a file, with the entries counted and never kept: the newest seq, whether a newer version's
-/// marker ended the reading, and whether the file was read whole. The first append of a restored session needs only these, and
-/// holds the journal's lock while it reads, so a file near `SESSION_FILE` must not become a `Vec` of its parsed lines
-/// (CodeRabbit on #419).
-fn scan_last(path: &Path) -> (u64, bool, bool) {
-    let f = match File::open(path) {
-        Ok(f) => f,
-        Err(e) => return (0, false, e.kind() == std::io::ErrorKind::NotFound),
-    };
-    let mut last = 0;
-    for raw in BufReader::new(f).split(b'\n') {
-        let Ok(raw) = raw else { return (last, false, false) };
-        let Ok(line) = String::from_utf8(raw) else { continue };
-        match parse_line(&line) {
-            Some(Line::Marker { version, .. }) if version > VERSION as u64 => return (last, true, true),
-            Some(Line::Entry(e)) => last = e.seq,
-            _ => {}
-        }
-    }
-    (last, false, true)
-}
-
 fn scan_lines(path: &Path) -> (Vec<(String, Entry)>, bool, bool) {
     let f = match File::open(path) {
         Ok(f) => f,
@@ -976,8 +1061,107 @@ mod tests {
         }
         let p = dir.join("journal").join("s1.jsonl");
         let (lines, sealed, complete) = scan_lines(&p);
-        assert_eq!(scan_last(&p), (lines.last().map(|(_, e)| e.seq).unwrap(), sealed, complete));
-        assert_eq!(scan_last(&dir.join("none.jsonl")), (0, false, true));
+        assert_eq!(scan_last(&p), (lines.last().map(|(_, e)| e.seq).unwrap(), LaneMarks::default(), sealed, complete));
+        assert_eq!(scan_last(&dir.join("none.jsonl")), (0, LaneMarks::default(), false, true));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The lane process the tests' kept lane events carry (item 221k), shaped as `agent_chat/daemon.rs` makes a lane's record id.
+    const LANE: &str = "lane-s153-0123456789abcdef";
+
+    /// An event of a kept lane with its ordinal, as `agent_chat/daemon.rs` stamps it live.
+    fn lane_msg(process: &str, n: u64, text: &str) -> Value {
+        json!({"event": "message", "id": format!("m-{text}"), "text": text, "daemon_event": format!("{process}:{n}")})
+    }
+
+    /// The same event in a replay of the lane.
+    fn replayed(mut event: Value) -> Value {
+        event["replay"] = json!(true);
+        event
+    }
+
+    /// Item 221k: a kept lane's replay is kept only past the newest ordinal the journal holds of the lane. A reconnect's replay from
+    /// the history's start, with the lane's live events arriving between its own, keeps only what the lane did while no page heard it,
+    /// once each, in order and without the replay's mark; a refused event takes no place; and an event heard live is always kept.
+    #[test]
+    fn a_kept_lanes_replay_is_kept_once_by_its_ordinal_with_live_events_between() {
+        let j = Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE);
+        assert!(j.append("s1", lane_msg(LANE, 1, "a")).is_some());
+        assert!(j.append("s1", lane_msg(LANE, 2, "b")).is_some());
+        // the replay's 1, the live 3, the replay's 2, 3 and 4 (which the lane said while the connection was down), the live 5
+        assert!(j.append("s1", replayed(lane_msg(LANE, 1, "a"))).is_none());
+        assert!(j.append("s1", lane_msg(LANE, 3, "c")).is_some());
+        assert!(j.append("s1", replayed(lane_msg(LANE, 2, "b"))).is_none());
+        assert!(j.append("s1", replayed(lane_msg(LANE, 3, "c"))).is_none());
+        let missed = j.append("s1", replayed(lane_msg(LANE, 4, "d"))).unwrap();
+        assert!(missed.event.get("replay").is_none(), "kept as the lane lived it: {}", missed.event);
+        let e = j.append("s1", lane_msg(LANE, 5, "e")).unwrap();
+        assert_eq!((e.cursor, e.seq), (5, 5), "a refused event takes no place");
+        assert!(j.append("s1", replayed(lane_msg(LANE, 4, "d"))).is_none(), "the missed one is kept once");
+        assert_eq!(texts(&j.read("s1", None, READ_MAX).unwrap().entries), ["a", "b", "c", "d", "e"]);
+        // the same ordinal in another session is that session's own
+        assert!(j.append("s2", replayed(lane_msg(LANE, 1, "a"))).is_some());
+        // an event heard live is the reader's one delivery of it, kept even at an ordinal the journal holds
+        assert!(j.append("s1", lane_msg(LANE, 2, "again")).is_some());
+        // an event with no ordinal is kept as any event is, each time it comes, and its replay never
+        assert!(j.append("s1", msg("plain")).is_some());
+        assert!(j.append("s1", msg("plain")).is_some());
+        assert!(j.append("s1", replayed(msg("plain"))).is_none());
+        // nor is the replay of one whose ordinal is no lane's
+        let long = format!("{}:5", "p".repeat(LANE_PROCESS_MAX + 1));
+        for odd in ["", ":3", "lane-x", "lane-x:0", "lane-x:-1", "lane-x:three", long.as_str()] {
+            let e = json!({"event": "message", "id": "m-odd", "text": "odd", "daemon_event": odd});
+            assert!(j.append("s1", e.clone()).is_some(), "{odd}");
+            assert!(j.append("s1", replayed(e)).is_none(), "{odd} is no lane's");
+        }
+        // the longest process a lane may have is still read as one
+        let longest = "p".repeat(LANE_PROCESS_MAX);
+        assert!(j.append("s1", replayed(lane_msg(&longest, 1, "long"))).is_some());
+        assert!(j.append("s1", replayed(lane_msg(&longest, 1, "long"))).is_none());
+    }
+
+    /// Item 221k: after the app starts again the journal knows from the file which of a kept lane's events it holds, so the replay of a
+    /// restarted app's first attach keeps only what the lane did while the app was closed, numbered after the file's own.
+    #[test]
+    fn a_restarted_app_keeps_only_what_a_kept_lane_did_while_it_was_closed() {
+        let dir = temp("lane-restart");
+        let j = Journal::open(dir.join("journal"));
+        j.append("s1", lane_msg(LANE, 1, "a")).unwrap();
+        j.append("s1", lane_msg(LANE, 2, "b")).unwrap();
+        drop(j);
+        let again = Journal::open(dir.join("journal"));
+        assert!(again.append("s1", replayed(lane_msg(LANE, 1, "a"))).is_none());
+        assert!(again.append("s1", replayed(lane_msg(LANE, 2, "b"))).is_none());
+        let c = again.append("s1", replayed(lane_msg(LANE, 3, "c"))).unwrap();
+        assert_eq!(c.seq, 3);
+        assert_eq!(texts(&again.read("s1", None, READ_MAX).unwrap().entries), ["a", "b", "c"]);
+        // a lane the file never held is new
+        assert!(again.append("s1", replayed(lane_msg("lane-s153-fedcba9876543210", 1, "x"))).is_some());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Item 221k: a session's log keeps the marks of at most `LANE_MARKS` lane processes. At one more the least recently kept is let go
+    /// and its replay is kept again, while the others are still held, both in this run and as a restarted app reads them from the file.
+    #[test]
+    fn a_sessions_log_keeps_the_marks_of_its_newest_lanes_up_to_the_limit() {
+        let dir = temp("lane-marks");
+        let j = Journal::open(dir.join("journal"));
+        let process = |i: usize| format!("lane-s1-{i:016x}");
+        for i in 0..=LANE_MARKS {
+            j.append("s1", lane_msg(&process(i), 1, "first")).unwrap();
+        }
+        for i in 1..=LANE_MARKS {
+            assert!(j.append("s1", replayed(lane_msg(&process(i), 1, "again"))).is_none(), "lane {i} is held");
+        }
+        assert!(j.append("s1", replayed(lane_msg(&process(0), 1, "again"))).is_some(), "the least recently kept lane was let go");
+        drop(j);
+        // the file holds lanes 0 to LANE_MARKS and then 0 again, so 1 is now the least recently kept
+        let again = Journal::open(dir.join("journal"));
+        for i in (2..=LANE_MARKS).chain([0]) {
+            assert!(again.append("s1", replayed(lane_msg(&process(i), 1, "again"))).is_none(), "lane {i} is held, read from the file");
+        }
+        assert!(again.append("s1", replayed(lane_msg(&process(1), 1, "again"))).is_some(), "the file's least recently kept lane was let go");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

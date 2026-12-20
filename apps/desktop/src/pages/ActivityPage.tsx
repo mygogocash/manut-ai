@@ -102,7 +102,9 @@ const KIND_KEY: Record<ActivityKind, Key> = {
   settings: "act.kind.settings",
 };
 const RANGE_KEY: Record<Range, Key> = { today: "act.range.today", "7": "act.range.7", "30": "act.range.30", custom: "act.range.custom" };
-/** How an event ended, in the canvas's words and colours: green is done, amber waits on the owner. */
+/** How an event ended, in the canvas's words and colours: green is done, amber needs the owner (an ask that waits, or an outcome
+ *  nobody can confirm), red is a failure (flows/more.md: "Failures are listed too, in red words"). An outcome nobody can confirm is
+ *  never red and never green: it is neither failed nor done (item 360). */
 const STATUS: Record<string, { word: Key; cls: string }> = {
   sent: { word: "act.st.sent", cls: "tag ok" },
   checked: { word: "act.st.checked", cls: "tag ok" },
@@ -111,6 +113,8 @@ const STATUS: Record<string, { word: Key; cls: string }> = {
   changed: { word: "act.st.changed", cls: "tag" },
   needs_you: { word: "act.st.needs", cls: "tag warn" },
   drafted: { word: "act.st.drafted", cls: "tag" },
+  failed: { word: "act.st.failed", cls: "tag err" },
+  unconfirmed: { word: "act.st.unsure", cls: "tag warn" },
 };
 /** A status the app does not know is shown as the runtime wrote it, never dropped. */
 const statusTag = (status: string): { text: string; cls: string } => {
@@ -141,7 +145,7 @@ function countLine(n: number, f: Filters): string {
 /** The words an export is written in, in the owner's language. `nameOf` says a person's name. */
 export function activityWords(nameOf: (who: string) => string): ExportWords {
   return {
-    header: [t("act.csv.date"), t("act.csv.time"), t("act.who"), t("act.dt.kind"), t("act.csv.event"), t("act.dt.item"), t("act.dt.approved"), t("act.csv.status"), t("act.dt.where"), t("act.dt.undo"), t("act.csv.note"), t("act.csv.text")],
+    header: [t("act.csv.date"), t("act.csv.time"), t("act.csv.utc"), t("act.who"), t("act.dt.kind"), t("act.csv.event"), t("act.dt.item"), t("act.dt.approved"), t("act.csv.status"), t("act.dt.where"), t("act.dt.undo"), t("act.csv.note"), t("act.csv.text")],
     who: nameOf,
     kind: kindLabel,
     status: (s) => statusTag(s).text,
@@ -350,7 +354,8 @@ function Details({ e, p }: { e: ActivityEvent; p: ActivityViewProps }) {
       {text.kind === "shown" && (
         <div className="soft shown">
           <div className="lab2">
-            <span className="mut">{text.private ? t("act.msgSent") : t("act.postText")}</span>
+            {/* Only a message that went out is "as sent": one that waits, failed, could not be confirmed or is a draft was not (item 360). */}
+            <span className="mut">{text.private ? (e.status === "sent" ? t("act.msgSent") : t("act.msgText")) : t("act.postText")}</span>
             {text.canHide && (
               <button type="button" className="lk" onClick={() => p.onHide(e.id)} data-testid="act-hide">
                 {t("act.hide")}

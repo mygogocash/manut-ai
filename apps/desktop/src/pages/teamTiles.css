@@ -855,6 +855,105 @@
   }
 }
 
+/* ---- a member's own page ---------------------------------------------------------------------------------------------------- */
+
+/* The page of one member (MemberPage.tsx; flows/team.md, "Open a member"): the face with what the member does and its status, then what
+   it may do without asking, then its last jobs. It used to borrow the model picker's class, `.mp`, whose global rules (a pill 26px high,
+   in one row, that does not wrap) drew the whole page as that pill with its face, role and Message spilling out under it, and its
+   `.mp-h`, `.mp-list` and `.mp-note` brought the picker's too (item 359). The classes here are the page's own, `mem`, and nothing else
+   in the app uses them. The frame is the Team page's, as before: .pane, .teamp and the centred 736px column below. */
+.mpage .mem-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 14px;
+}
+/* The face at the left, then what the member does and its status; Message sits at the right until the window is too narrow for it and
+   it wraps under them, still inside the page. */
+.mpage .mem-id {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+/* What the member is doing now, under its status word: the tile's line (.tt-line), here in full, since the page has the room. The words
+   are in one polite region and how long the turn has run is beside it. "A member with a failed job shows 'Needs a look' in red words,
+   with the reason on its page": the words, and the reason read from the job's steps, are red for a member that needs a look. */
+.mpage .mem-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  max-width: 100%;
+  min-width: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.mpage .mem-said {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.mpage .mem-line .when {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.mpage .mem-line[data-kind="stuck"] .words,
+.mpage .mem-line[data-kind="stuck"] .why {
+  color: var(--aui-danger);
+}
+/* "the full role is on the member's page" (flows/team.md): the tile cuts a long role at two lines, here it wraps and is never cut. */
+.mpage .mem-role {
+  max-width: 100%;
+  font-size: var(--fs-14);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.mpage .mem-h {
+  margin: 12px 0 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+/* What the member may do: a word on the left and its standing on the right, in rows as the helper's powers are on People. */
+.mpage .mem-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mpage .mem-list > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-13-5);
+}
+.mpage .mem-list > li:first-child {
+  border-top: 0;
+}
+@media (max-width: 520px) {
+  .mpage .mem-list > li {
+    min-height: 44px;
+  }
+}
+.mpage .mem-note {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+/* Try again keeps the width of its words and sits under the line that says the read failed, not across the page. */
+.mpage .mem-retry {
+  align-self: flex-start;
+}
+
 /* ---- the page's column ---------------------------------------------------------------------------------------------------- */
 
 /* QA round 2: the grid and People sat at the left of a wide window while Home, chats and Code centre theirs. The page's column is

@@ -17,7 +17,7 @@
 // drawn (rule 3).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ApprovalChoice } from "../lib/protocol";
-import { answersSummary, asClarifyAnswers, isCoreRow } from "../state/helpers";
+import { answersSummary, asClarifyAnswers, coreRowId, isCoreRow } from "../state/helpers";
 import { foldJournalItems } from "../sessions/journalFold";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
@@ -255,7 +255,7 @@ const RESTARTS: ReadonlySet<string> = new Set(["message", "tool.start", "clarify
 /** The kinds that end the turn a stream belongs to. */
 const ENDS: ReadonlySet<string> = new Set(["turn.end", "exit", "turn.start"]);
 
-/** The row id of the turn this run's entries show running (item 221g's `turn_id` on its `turn.start`), or null. */
+/** The row id of the turn `entries` show running (the `turn_id` the core put on its `turn.start`, items 221g and 221k), or null. */
 export function runningTurnId(entries: readonly Entry[]): string | null {
   for (let i = entries.length - 1; i >= 0; i--) {
     const ev = entries[i]!.event as { event?: unknown; turn_id?: unknown } | null;
@@ -509,8 +509,16 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     watchStream();
   };
   // Item 221j: whether the running turn's words are worth reading now: someone draws the feed (the lane reads it only while main is away),
-  // it is live, it can name the display, and this run's entries show a turn the core numbered running.
-  const streamWanted = () => !stopped && listeners.size > 0 && status === "live" && display !== undefined && runningTurnId(entries) !== null;
+  // it is live, it can name the display, and what it folds shows a turn the core numbered running. An older page counts as the fold counts
+  // it (item 221k), for a lane the terminal helper keeps alone: such a lane can run one turn across a restart of the app, whose start is
+  // then the run before's, while a chat of the app's own never outlives the app's run, so a turn of one that started before this run's
+  // entries ended with the run before (an app that stopped mid-turn), and is never read.
+  const streamWanted = () => {
+    if (stopped || listeners.size === 0 || status !== "live" || display === undefined) return false;
+    const first = entries[0]?.seq ?? Infinity;
+    const running = runningTurnId([...older.filter((e) => e.seq < first), ...entries]);
+    return running !== null && (running.startsWith("cl-") || runningTurnId(entries) !== null);
+  };
   const readStream = async () => {
     streamTimer = null;
     if (!streamWanted() || streamBusy || display === undefined) return;
@@ -572,6 +580,8 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     }
     dirty = true;
     tell();
+    // the page may hold the start of a turn that still runs, a kept lane's from before a restart of the app (item 221k)
+    watchStream();
   };
   const start = async (tries: number) => {
     const mine = ++generation;
@@ -787,6 +797,19 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
   };
 }
 
+/** The lane and the number of a turn of a lane the terminal helper keeps, as a row the core named for it says them (item 221k): `cl-`, the
+ *  lane's sixteen digits, the number, and `-a` on the turn's kept answer. Null for any other row. */
+function laneTurn(itemId: string): { lane: string; n: string } | null {
+  const id = coreRowId(itemId.endsWith("-a") ? itemId.slice(0, -2) : itemId);
+  return id?.startsWith("cl-") ? { lane: id.slice(3, 19), n: id.slice(20) } : null;
+}
+
+/** Whether turn number `a` is at or below `b`, both written as the core writes them (a whole number from one, no leading zero). Compared
+ *  as written: twenty digits can be past what a number holds exactly. */
+function atMost(a: string, b: string): boolean {
+  return a.length < b.length || (a.length === b.length && a <= b);
+}
+
 /** The lane's rows while main's snapshot is not answering (`stale`): the snapshot's rows older than the first one the core's fold also
  *  holds, then the fold's rows, which are this run's and newer, then the snapshot's asks after that point, which the fold keeps no card
  *  of. With no row in common the fold is wholly newer than the snapshot (a restored chat's rows carry other ids), so it follows all of
@@ -797,13 +820,32 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
  *  journalled; a turn main heard of before the fold read it) is known to be no row of the fold's, and is kept, right after the nearest
  *  earlier row of main's the fold holds too. Any other row of main's there is left out as before: with an id of main's own count (a
  *  snapshot from before the change, a turn the core did not number) it cannot be told from a fold row named otherwise, so keeping it
- *  could draw one turn twice. */
+ *  could draw one turn twice.
+ *
+ *  Item 221k: a lane the terminal helper keeps has its turns named by the core too (`cl-`), and main names every turn a replay of the lane
+ *  brings, while the journal may hold the lane's earlier turns from a build before that item, unnumbered, which the fold names by its own
+ *  count. So such a row of main's is kept only when the fold holds a row of the same lane numbered at or below it: from that turn on the
+ *  journal names each turn as main does. The rows of a lane whose turns the fold holds none of yet are left out until it does. */
 export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]): readonly ViewItem[] {
   if (!rows.length) return items;
   const folded = new Set(rows.map((r) => r.itemId));
   const first = items.findIndex((i) => folded.has(i.itemId));
   const older = (first === -1 ? items : items.slice(0, first)).filter((i) => !folded.has(i.itemId));
   if (first === -1) return [...older, ...rows].slice(-FEED_ROWS);
+  // the lowest number of each kept lane's turns the fold names as the core does
+  const numbered = new Map<string, string>();
+  for (const r of rows) {
+    const turn = laneTurn(r.itemId);
+    if (!turn) continue;
+    const low = numbered.get(turn.lane);
+    if (low === undefined || !atMost(low, turn.n)) numbered.set(turn.lane, turn.n);
+  }
+  const keeps = (itemId: string) => {
+    const turn = laneTurn(itemId);
+    if (!turn) return isCoreRow(itemId);
+    const low = numbered.get(turn.lane);
+    return low !== undefined && atMost(low, turn.n);
+  };
   const asks: ViewItem[] = [];
   // main's own core-named rows, by the id of the fold's row they follow
   const after = new Map<string, ViewItem[]>();
@@ -811,7 +853,7 @@ export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]):
   for (const i of items.slice(first + 1)) {
     if (folded.has(i.itemId)) anchor = i.itemId;
     else if (i.kind === "ask") asks.push(i);
-    else if (isCoreRow(i.itemId)) after.set(anchor, [...(after.get(anchor) ?? []), i]);
+    else if (keeps(i.itemId)) after.set(anchor, [...(after.get(anchor) ?? []), i]);
   }
   const merged: ViewItem[] = [];
   for (const r of rows) {

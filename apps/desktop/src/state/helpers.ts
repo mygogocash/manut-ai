@@ -63,9 +63,10 @@ export function rewind(c: Chat, id?: string): Chat {
 /** How long a status that came before its turn still opens that turn (Hermes sends it right before). */
 export const EARLY_STATUS_MS = 5_000;
 
-/** A row id the session core gave a turn (item 221g, `row_id` in `session_core/turns.rs`): `ct-`, the run's sixteen hex digits, a dash
- *  and the turn's number. Exact, so nothing an agent or a page could send is read as one. */
-const CORE_ROW = /^ct-[0-9a-f]{16}-[1-9][0-9]{0,19}$/;
+/** A row id the session core gave a turn (`session_core/turns.rs`): `ct-` and the run's sixteen hex digits for a chat of the app's own
+ *  (item 221g, `row_id`), or `cl-` and sixteen hex digits of the lane's record id for a lane the terminal helper keeps (item 221k,
+ *  `lane_row_id`); then a dash and the turn's number. Exact, so nothing an agent or a page could send is read as one. */
+const CORE_ROW = /^c[tl]-[0-9a-f]{16}-[1-9][0-9]{0,19}$/;
 
 /** The core's row id `v`, or null when it is none. */
 export function coreRowId(v: unknown): string | null {

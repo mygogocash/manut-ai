@@ -1,0 +1,22 @@
+{
+  "row": "APR-10",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "An edit on one device makes every older review unusable; only one operation is authorised (#1153, #1152).",
+  "given": {
+    "runtime": "connected",
+    "reply": {
+      "action": "action-1",
+      "revision": 1,
+      "text": "รับของได้ 17.00 น."
+    },
+    "open": [
+      "desktop at revision 1",
+      "phone"
+    ]
+  },
+  "when": "The phone changes the pickup to 17.30 น.; then the desktop approves revision 1.",
+  "expect": "The desktop's answer is refused changed and nothing is sent; the edited reply is reviewed before any new decision.",
+  "at_base": "Connected cannot revise: approval.revise is not built (apps/desktop/src/runtime/http/host.ts:2200) and the pilot refuses a second open reply (apps/api/src/pilot.ts:1704). Only Practice revises (apps/desktop/src/runtime/mock/host.ts:1703-1707). The rule itself is approval-core's (packages/approval-core/src/standing.ts:34-36).",
+  "existing_test": "apps/api/test/session-decisions.test.ts plants a revision 2 directly; no test makes the edit through Connected."
+}

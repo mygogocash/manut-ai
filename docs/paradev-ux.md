@@ -204,8 +204,10 @@ keyboard while it is open, as the palette does. The palette's rows carry the per
 Search board draws it, only where the row does what the key does (New chat or terminal, Settings › General, and two rows added for
 it, the side menu's switch and the sheet); its foot says Return, Esc and the palette's own key. Buttons name the key in their tooltip
 and `aria-keyshortcuts` (Search, the side menu's Hide and Show, Settings, Details, the + menu, the terminal panel's Hide, the graph's
-Full view), and the Lanes band's New lane and the empty Terminals row show the + menu's key beside what they open. Every one reads
-the key the person set (`src/app/keyHints.ts`), and shows none for an action they gave none.
+Full view), and the empty Terminals row shows the + menu's key beside what it opens. The Lanes band's New lane shows none since item
+358, though it opens the same menu: it opens it on Chat with Kit for the project, while the key opens it plain, so the two are
+different actions and a key names one. Every key shown reads the key the person set (`src/app/keyHints.ts`), and shows none for an
+action they gave none.
 
 **Built (item 354, `docs/decisions/354-palette-parity.md`).** AI editors open their commands on ⇧⌘P (Ctrl+Shift+P off a Mac), so Search
 has it as a second default beside ⌘K: settable in Settings › Shortcuts, listed on the key sheet, giving way to a key the person saved
@@ -214,6 +216,12 @@ commands. Put up for review is offered while the open lane's header button is Pu
 same flow the button does (the draft, then its one ask; `code/laneReview.ts`); it shows no key, since the button has none. Show
 terminals or Hide terminals, by the panel's state, shows the `terminal` key (⌃` by default) and is offered wherever that key works. Neither
 sends or settles anything, and no Run tests row exists: a project's test script is already a command.
+
+**Built (item 358, `docs/decisions/358-review-leftovers.md`).** ⌘P is Quick open's key, and it did nothing where no lane offers its
+files. There it now opens the command palette as ⌘K does (a second press closes it), so it never lands on nothing; with a lane that
+offers its files open it stays Quick open. The owner's view draws no files (item 251b), so it is the first case there too. The key is the
+action's, so a person who moved Quick open to another key has that key do both and ⌘P nothing, and a key saved for another action stays
+that action's. A terminal off a Mac keeps Ctrl+P for its program.
 
 ### An agent's state, and needing the person
 

@@ -14,7 +14,9 @@ import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "..
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
-import { getDraft } from "../app/drafts";
+import { cutDraft } from "../app/draftCut";
+import { getDraft, putWordsBack, setDraft } from "../app/drafts";
+import { draftGen, setDraftShop, shopOf } from "../app/draftScope";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -218,6 +220,14 @@ export interface Actions {
   /** Opens My team with AddMember pre-filled on a role from chat (item 327b); never adds a member silently. */
   openAddMember(template?: string | null): void;
   clearAddMemberDraft(): void;
+  /** Shows My team of the viewed shop with Pause everyone's own question open (item 359, Settings › Security). It only asks: nothing is
+   *  paused until Pause is pressed in the question there, which is the one way the team is paused. */
+  openPauseAsk(): void;
+  clearPauseAsk(): void;
+  /** Shows My team of the viewed shop with `bot`'s own page open (item 359, the command menu's member rows). The page is a view inside My
+   *  team, not a route, so this is an ask My team reads once; a member My team does not list opens nothing. */
+  openMemberPage(bot: string): void;
+  clearMemberOpen(): void;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
    *  its way, and waited for by one. */
   teamRename(member: string, name: string): Promise<void>;
@@ -611,11 +621,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "error" && a.message) recordError("chat", a.message);
     else if (a.type === "send.failed") recordError("chat", a.error);
     else if (a.type === "chat.failed") recordError("chat", a.message);
+    // A deliberate sign-out: what each held row would send goes with the rows, whether or not any is left (reducer.ts `drafts.cleared`, item 377).
+    // Every reader of `held` goes through a row in the queue or an unknown steer, which that action drops, and ids are never used twice, so
+    // nothing could send these after it. They are let go here so the words and the readers of their files do not stay in memory after it.
+    if (a.type === "drafts.cleared") held.clear();
     const next = reduce(state, a);
     if (next === state) return;
     if (a.type === "shop.switched") navigation.clear();
     else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     state = next;
+    // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
+    // must already read the new workspace's. A null (signed out, no list) leaves the workspace that was open.
+    if (a.type === "shops") setDraftShop(state.shops.current);
     if (a.type === "event" && a.ev.event === "turn.start") {
       clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
     }
@@ -1664,6 +1681,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamResumeMember: (member) => whileShown(() => memberHold(member, false)),
     openAddMember: (template = null) => dispatch({ type: "ui.addMemberDraft", template, shop: state.shops.current }),
     clearAddMemberDraft: () => dispatch({ type: "ui.addMemberDraft.clear" }),
+    openPauseAsk: () => dispatch({ type: "ui.pauseAsk", shop: state.shops.current }),
+    clearPauseAsk: () => dispatch({ type: "ui.pauseAsk.clear" }),
+    openMemberPage: (bot) => dispatch({ type: "ui.memberOpen", shop: state.shops.current, bot }),
+    clearMemberOpen: () => dispatch({ type: "ui.memberOpen.clear" }),
     teamAdd: (member, addId) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
@@ -2340,6 +2361,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async removeThread(bot, thread, approval) {
       const key = threadKey(bot, thread);
+      // The workspace the thread is in: a switch while the removal is on its way must not hand what the thread held to another workspace's box
+      // (item 361).
+      const shop = shopOf();
+      // And the session: a deliberate sign-out while the removal is on its way clears what the thread held, which must not come back after it
+      // (item 377, app/draftScope.ts `draftGen`).
+      const gen = draftGen();
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
       goneThreads.add(key);
@@ -2351,8 +2378,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
-        const typed = getDraft(key).trim();
-        if (texts.length) dispatch({ type: "ui.draft", bot: key, text: [...texts, ...(typed ? [typed] : [])].join("\n") });
+        const typed = getDraft(key, shop).trim();
+        if (texts.length && draftGen() === gen) {
+          const back = [...texts, ...(typed ? [typed] : [])].join("\n");
+          // The words are the thread's draft in its own workspace first, whichever is shown. The removal ran in the background, so no box may
+          // be open for the thread to take them, and a switch before one opens lets go of what waits for a box (`ui.draft`, reducer.ts
+          // `shop.switched`): the draft is where they are found when the person is back in that workspace. A box that is open takes the same
+          // words from the event, which only the workspace shown is sent: no box of another has this thread's key.
+          // A draft holds DRAFT_CAP characters. What the thread held and what was typed since can be more than that together: then what was
+          // typed keeps its room, whole, the held words give way at their end, and the draft is marked as put back short, so the box says so
+          // (`putWordsBack`), where `setDraft` would cut the person's own words off the end in silence.
+          if (cutDraft(back) === back) setDraft(key, back, shop);
+          else putWordsBack(key, [texts.join("\n")], typed, shop);
+          if (shopOf(shop) === shopOf()) dispatch({ type: "ui.draft", bot: key, text: back });
+        }
         if (state.ui.thread === thread) void loadThread(bot, thread);
         throw e;
       }

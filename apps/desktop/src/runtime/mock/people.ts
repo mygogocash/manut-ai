@@ -39,6 +39,9 @@ export const PRACTICE_JOIN = "https://practice.manut.invalid/join/";
 
 /** The owner's name in the sample, as the canvas has her. */
 const OWNER = "Fon";
+/** The owner's own account in the sample, which the rules refuse an invite for (`is_owner`, item 359: "You can't invite yourself"). The
+ *  connected API names no address for its owner, so only Practice can show this. `.example` never resolves (RFC 2606). */
+const OWNER_ACCOUNT: PersonIdentity = { kind: "email", address: "fon@example.com" };
 const MINT = "practice-helper-mint";
 const BEAM = "practice-invite-beam";
 
@@ -104,7 +107,7 @@ export class PracticePeople {
     const nowMs = now * 1000;
     return {
       shop,
-      owner: { name: OWNER, devices: 1 },
+      owner: { name: OWNER, devices: 1, identity: { ...OWNER_ACCOUNT } },
       helpers: this.state.helpers.map((h) => {
         const seen = h.sessions.map((s) => this.devices[s]?.lastSeenAt).filter((v): v is number => typeof v === "number");
         return {
@@ -133,8 +136,8 @@ export class PracticePeople {
     if (!kept) return refused("invalid_name", "A name is 1 to 80 letters.");
     const who = identityOk(identity);
     if (!who) return refused("bad_identity", "Write a LINE ID, or an email address.");
-    // Run rules preflight on a dry id without mutating state so already_invited / already_helper / helper_limit fail up front.
-    const check = makeInvite(this.state, "practice-preflight", who, now * 1000);
+    // Run rules preflight on a dry id without mutating state so is_owner / already_invited / already_helper / helper_limit fail up front.
+    const check = makeInvite(this.state, "practice-preflight", who, now * 1000, OWNER_ACCOUNT);
     if (!check.ok) return refused(check.refused, `The invite was refused: ${check.refused}.`);
     const id = `practice-invite-ask-${++this.seq}`;
     const opened = openTransition(
@@ -199,7 +202,7 @@ export class PracticePeople {
       heldApproval = held;
     }
     const id = `practice-invite-${++this.seq}`;
-    const made = makeInvite(this.state, id, who, now * 1000);
+    const made = makeInvite(this.state, id, who, now * 1000, OWNER_ACCOUNT);
     if (!made.ok) return refused(made.refused, `The invite was refused: ${made.refused}.`);
     const shown = this.invite(made.invite, now * 1000, kept);
     if (!shown) return refused("unavailable", "The invite could not be shown.");

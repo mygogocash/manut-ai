@@ -258,6 +258,29 @@ describe("the empty page (item 307)", () => {
     expect(/<button[^>]*disabled=""[^>]*data-testid="art-empty-share"/.test(draw({ state: { kind: "ready", shop: "s", publishing: "feature_disabled" } }))).toBe(true);
   });
 
+  it("says nothing is published only once the list was read: every other state keeps its own words (item 358)", () => {
+    // "the read failed" and "there is nothing" are two states, shown differently: an empty list stands in for neither a failed read,
+    // a read not made yet nor a switch that is off
+    const unread: ArtifactsViewProps["state"][] = [
+      { kind: "switched_off" },
+      { kind: "practice" },
+      { kind: "signed_out" },
+      { kind: "reading" },
+      { kind: "failed", code: "unavailable", message: t("art.err.unavailable") },
+    ];
+    for (const state of unread) {
+      const html = draw({ state, links: [] });
+      expect(html, state.kind).not.toContain('data-testid="artifacts-empty"');
+      expect(words(html), state.kind).not.toContain("No public links yet");
+    }
+    // a failed read has its own way to try again, and the empty page has none of its words
+    const failed = draw({ state: { kind: "failed", code: "unavailable", message: t("art.err.unavailable") }, links: [] });
+    expect(failed).toContain('data-testid="art-retry"');
+    expect(failed).toContain('data-state="failed"');
+    // and a read that worked with nothing in it says so
+    expect(words(draw({ links: [] }))).toContain("No public links yet");
+  });
+
   it("draws a button it cannot use outlined and faint, never as a grey filled primary", () => {
     const css = readFileSync(join(__dirname, "home.css"), "utf8");
     const rule = /\.mpage \.btn\.dark:disabled \{([^}]*)\}/.exec(css)?.[1] ?? "";
