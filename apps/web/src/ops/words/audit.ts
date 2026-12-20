@@ -510,6 +510,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   sign_in_interrupted: "The site asked for more than the saved sign-in, such as a check that you are a person or a code, so the outpost stopped there.",
   grant_refused: "There was no sign-in to type.",
   submit_refused: "The site refused what was submitted and kept the form.",
+  submit_refused_after_press: "The site kept the form with an error after it was pressed.",
   not_run: "The outpost did not run the step, so nothing was submitted.",
   navigation_refused: "The page or one of its frames tried to go to a site the step may not use before anything was pressed, so the outpost stopped and nothing was submitted.",
   timed_out: "The step took too long.",
@@ -555,6 +556,7 @@ const WRITE_REPORT_REASONS: Readonly<Record<string, string>> = {
   origin_not_allowed: "The page or one of its frames went off the page's site. It is not known whether the site took the form.",
   timed_out: "The step took too long. It is not known whether the site took the form.",
   browser_error: "The browser stopped part way. It is not known whether the site took the form.",
+  submit_refused_after_press: "The site kept the form with an error after it was pressed. It is not known whether the site took the form.",
 };
 
 /// The refusals of a write step's report that come after the write was settled from it: the switches, the owner's consent, and

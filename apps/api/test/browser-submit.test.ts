@@ -808,6 +808,10 @@ describe("reporting a write step", () => {
     expect((await stored(s, timedOut.requestId)).action.state).toBe("unknown");
     const wandered = await run("four", { outcome: "failed", code: "origin_not_allowed" });
     expect((await stored(s, wandered.requestId)).action.state).toBe("unknown");
+    // A site keeping the form with an error after the press settles unknown, whereas submit_refused before the press stays failed (item 360b).
+    const refusedAfterPress = await run("four and a half", { outcome: "failed", code: "submit_refused_after_press" });
+    expect((await stored(s, refusedAfterPress.requestId)).action.state).toBe("unknown");
+    expect(await outcome(nam, refusedAfterPress.step.stepId)).toMatchObject({ state: "failed", code: "submit_refused_after_press" });
     // A submit brings back no text.
     const texted = await asked(nam, { ...reply(signInId), values: [{ field: "textarea", value: "five" }] });
     await ownerDecides(s, texted);
@@ -816,7 +820,7 @@ describe("reporting a write step", () => {
     await refusal(await mac.report(step.stepId, { outcome: "done", text: "Sent" }), 400, "invalid_report");
     expect((await stored(s, texted)).action.state).toBe("dispatching");
     expect((await audit(s.tenant)).filter((entry) => entry.action === "dispatch.settled").map((entry) => entry.outcome))
-      .toEqual(["failed", "failed", "failed", "failed", "unknown", "unknown"]);
+      .toEqual(["failed", "failed", "failed", "failed", "unknown", "unknown", "unknown"]);
   });
 
   it("records what the outpost did even when its outcome can no longer land in the attempt", async () => {

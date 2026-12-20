@@ -1015,6 +1015,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(auditReasonText("task_unavailable")).toBe("The task could not be read.");
     // How an outpost may say a write step went, in words too.
     expect(auditReasonText("submit_refused")).toBe("The site refused what was submitted and kept the form.");
+    expect(auditReasonText("submit_refused_after_press")).toBe("The site kept the form with an error after it was pressed.");
     expect(auditReasonText("not_run")).toBe("The outpost did not run the step, so nothing was submitted.");
     expect(auditReasonText("navigation_refused")).toBe("The page or one of its frames tried to go to a site the step may not use "
       + "before anything was pressed, so the outpost stopped and nothing was submitted.");
@@ -1312,6 +1313,8 @@ describe("the audit log's words for a browser write, from the ask to how it sett
     expect(read("browser_error")).toBe("The browser stopped part way. It is not known whether the site took the form.");
     expect(read("origin_not_allowed"))
       .toBe("The page or one of its frames went off the page's site. It is not known whether the site took the form.");
+    expect(read("submit_refused_after_press"))
+      .toBe("The site kept the form with an error after it was pressed. It is not known whether the site took the form.");
     // A report the attempt could not take back leaves the write as the outpost said it went.
     for (const reason of ["attempt_ended", "consent_required", "feature_disabled", "task_unavailable"]) {
       expect(auditReasonText(reason, report("refused", reason)), reason)
