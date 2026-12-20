@@ -17,6 +17,24 @@ export type { DiffLayout };
 const lineText = (text: string): string => maskSecrets(text) || " ";
 const markOf = (kind: DiffRow["kind"]): string => (kind === "add" ? "+" : kind === "del" ? "−" : "");
 
+/** The word a screen reader says of a line a change touched (item 367). A line's colour and the + or − beside it are for the eye, so
+ *  without a word a person who hears the diff hears an added line, a removed one and one of context alike. A line of context says
+ *  nothing: only what changed is named, as the spec has it ("added" or "removed" spoken). */
+const SAID: Partial<Record<DiffRow["kind"], Key>> = { add: "diff.lineAdded", del: "diff.lineRemoved" };
+
+/** The spoken word of one line, out of sight (work.css `.dv-say`). `data-find-skip` keeps it out of what Find in a chat reads
+ *  (chat/find/read.ts), so a search for "added" never lands on a line that only says it, and the style keeps it out of what a drag
+ *  selects, so a copied selection and a note on the lines (diffNote.ts reads `.dv-t` alone) hold the code and nothing else. The
+ *  space after the word keeps it from running into the code where something reads a row's text as one string. */
+function Said({ kind }: { kind: DiffRow["kind"] }) {
+  const key = SAID[kind];
+  return key ? (
+    <span className="dv-say" data-find-skip>
+      {t(key)}{" "}
+    </span>
+  ) : null;
+}
+
 /** What opens a numbered line in the person's editor (item 249): the editor's name for the button's words, and what pressing it does for
  *  one file at one line. The pane supplies it only while an editor is installed here. */
 export interface DiffOpen {
@@ -52,8 +70,9 @@ function NumberedLine({ r, press }: { r: DiffRow; press?: Press | null }) {
     <div className={`dv-l ${r.kind} n`} data-kind={r.kind} data-row={r.index} data-old={r.old} data-new={r.new}>
       <Num n={r.old} press={removed ? press : null} />
       <Num n={r.new} press={removed ? null : press} />
-      <span className="dv-m" aria-hidden="true">
-        {markOf(r.kind)}
+      <span className="dv-m">
+        <span aria-hidden="true">{markOf(r.kind)}</span>
+        <Said kind={r.kind} />
       </span>
       <span className="dv-t">{lineText(r.text)}</span>
     </div>
@@ -69,8 +88,9 @@ function SplitCell({ r, side, press }: { r: DiffRow | undefined; side: "old" | "
   return (
     <div className={`dv-l ${r.kind} n s`} data-kind={r.kind} data-row={r.index} data-side={side} data-old={r.old} data-new={r.new}>
       <Num n={side === "old" ? r.old : r.new} press={opens ? press : null} />
-      <span className="dv-m" aria-hidden="true">
-        {markOf(r.kind)}
+      <span className="dv-m">
+        <span aria-hidden="true">{markOf(r.kind)}</span>
+        <Said kind={r.kind} />
       </span>
       <span className="dv-t">{lineText(r.text)}</span>
     </div>
@@ -166,7 +186,14 @@ function DiffFileView({ f, testId, layout, numbered, controls }: { f: DiffFile; 
               const k = l.startsWith("@@") ? "hunk" : l[0] === "+" ? "add" : l[0] === "-" ? "del" : "ctx";
               return (
                 <div key={i} className={`dv-l ${k}`} data-kind={k}>
-                  {k === "hunk" ? "⋯" : lineText(l.slice(1))}
+                  {k === "hunk" ? (
+                    "⋯"
+                  ) : (
+                    <>
+                      <Said kind={k} />
+                      <span className="dv-t">{lineText(l.slice(1))}</span>
+                    </>
+                  )}
                 </div>
               );
             })

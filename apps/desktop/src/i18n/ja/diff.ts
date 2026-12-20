@@ -8,4 +8,9 @@ export const diff: Record<keyof typeof en, string> = {
   "diff.binary": "バイナリファイルのため、表示する行はありません。",
   "diff.tooLarge": "大きすぎて表示できません。",
   "diff.leftOut": "表示していません。この一覧がすでに長いためです。",
+  "diff.lineAdded": "追加",
+  "diff.lineRemoved": "削除",
+  "diff.mark.add": "追加",
+  "diff.mark.update": "変更",
+  "diff.mark.delete": "削除",
 };
