@@ -10,7 +10,7 @@
 ///   through the deletion record and wipe that exist (pilot.ts, `decideDeletionByLink`). The link is in the mail alone:
 ///   never in an answer, a log line or a URL this Worker logs.
 
-import { mintDeletionToken, usableSecret } from "./approval-link";
+import { MAILED_DELETION_TTL_MS, mintDeletionToken, usableSecret } from "./approval-link";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { EmailSendError, senderFor, type CodeEmail, type SenderEnv } from "./email-sender";
@@ -33,9 +33,9 @@ import { authCall, tenantCall } from "./tenant-data";
 export const RENAME_PATH = "/v1/shops/rename";
 export const WORKSPACE_DELETION_PATH = "/v1/shops/deletion";
 
-/// How long a mailed link lasts: an hour, as the canvas says ("Links for deletes last 1 hour"), where the operator's lasts a
-/// day (approval-link.ts, `DELETION_LINK_TTL_MS`). The owner asked for it a moment ago, from the app in front of them.
-export const MAILED_DELETION_TTL_MS = 3600 * 1000;
+/// Re-exported from approval-link.ts so callers and tests keep the same name: an hour, as the canvas says
+/// ("Links for deletes last 1 hour"), where the operator's lasts a day (approval-link.ts, `DELETION_LINK_TTL_MS`).
+export { MAILED_DELETION_TTL_MS };
 
 const MAX_BODY_BYTES = 4 * 1024;
 

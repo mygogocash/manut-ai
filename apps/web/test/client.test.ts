@@ -483,6 +483,9 @@ describe("the API client", () => {
       "/v1/pilot/approvals/twice/decision": json({ error: "already_decided", view: decided }, 409),
       "/v1/pilot/approvals/noconsent/decision": json({ error: "consent_required" }, 403),
       "/v1/pilot/approvals/broken": new Response("oops", { status: 502 }),
+      "/v1/pilot/deletions/expired-owner": json({ error: "link_expired", requestedBy: "owner" }, 410),
+      "/v1/pilot/deletions/expired-op": json({ error: "link_expired", requestedBy: "operator" }, 410),
+      "/v1/pilot/deletions/expired-unknown": json({ error: "link_expired", requestedBy: "bogus" }, 410),
     };
     const { api } = harness(null, (url) => answers[new URL(url).pathname] ?? json({}));
 
@@ -490,6 +493,19 @@ describe("the API client", () => {
     await expect(api.getApproval("bad")).rejects.toMatchObject({ status: 404, code: "link_invalid" });
     await expect(api.decide("noconsent", true)).rejects.toMatchObject({ status: 403, code: "consent_required" });
     await expect(api.getApproval("broken")).rejects.toMatchObject({ status: 502, code: "http_502" });
+    await expect(api.getDeletion("expired-owner")).rejects.toMatchObject({
+      status: 410,
+      code: "link_expired",
+      deletionRequestedBy: "owner",
+    });
+    await expect(api.getDeletion("expired-op")).rejects.toMatchObject({
+      status: 410,
+      code: "link_expired",
+      deletionRequestedBy: "operator",
+    });
+    const unknown = await api.getDeletion("expired-unknown").catch((e: unknown) => e);
+    expect(unknown).toBeInstanceOf(ApiError);
+    expect((unknown as ApiError).deletionRequestedBy).toBeUndefined();
     const second = await api.decide("twice", true).catch((e: unknown) => e);
     expect(second).toBeInstanceOf(ApiError);
     expect((second as ApiError).code).toBe("already_decided");

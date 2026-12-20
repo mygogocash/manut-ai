@@ -49,14 +49,19 @@ export type SharedChatView = {
   messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
 };
 
+/// Who asked for a workspace deletion: the owner from Settings (1-hour mailed link) or the Manut AI team from the
+/// console (24-hour link).
+export type DeletionRequester = "owner" | "operator";
+
 /// The owner's deletion page. `goes` is counted afresh while the shop's data is there and, once it is gone, is what
-/// the shop held when the operator asked.
+/// the shop held when the request opened.
 export type DeletionView = {
   shopName: string;
   goes: DeletionGoes;
   state: DeletionState;
   expiresAt: string;
   decidedAt?: string;
+  requestedBy?: DeletionRequester;
 };
 
 /// A shop's latest deletion request, as the shop list carries it. The link is re-minted on each read at the same
@@ -1223,6 +1228,8 @@ export interface PilotApi {
 export type ApiErrorDetails = {
   /// The settled deletion page, on a 409 `already_decided` from a deletion link.
   deletionView?: DeletionView;
+  /// Who requested the deletion link, on a 410 `link_expired` from a deletion link.
+  deletionRequestedBy?: DeletionRequester;
   /// What a deletion could not wipe, on a 500 `wipe_incomplete`.
   failed?: string[];
   /// When and by whom a shop was deleted, on a 404 `tenant_deleted`. `deletedBy` is null for a service token.
@@ -1249,6 +1256,7 @@ export class ApiError extends Error {
   readonly code: string;
   readonly view: ApprovalView | undefined;
   readonly deletionView: DeletionView | undefined;
+  readonly deletionRequestedBy: DeletionRequester | undefined;
   readonly failed: string[] | undefined;
   readonly deletedAt: string | undefined;
   readonly deletedBy: string | null | undefined;
@@ -1265,6 +1273,7 @@ export class ApiError extends Error {
     this.code = code;
     this.view = view;
     this.deletionView = details.deletionView;
+    this.deletionRequestedBy = details.deletionRequestedBy;
     this.failed = details.failed;
     this.deletedAt = details.deletedAt;
     this.deletedBy = details.deletedBy;

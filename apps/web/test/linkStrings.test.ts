@@ -292,6 +292,8 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     ["delete", "decisionFailed"],
     ["delete", "decisionUnclear"],
     ["delete", "linkExpiredBody"],
+    ["delete", "operatorLinkExpiredBody"],
+    ["delete", "unknownLinkExpiredBody"],
     ["join", "joinFailed"],
   ];
 
@@ -373,5 +375,22 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     const hint = joinStrings(locale).wrongEmailHint("SENTINELALPHA");
     expect(hint).toMatch(RECEIVED[locale]);
     if (locale === "zh") expect(hint).not.toContain("发送邀请");
+  });
+
+  it.each(ALL_LANGUAGES)("states 1 hour for owner-requested deletes, 24 hours for operator-requested deletes, and neither when unknown, in %s", (locale) => {
+    const s = deleteStrings(locale);
+    expect(s.expiredTitle).toContain("1");
+    expect(s.expiredTitle).not.toContain("24");
+    expect(s.linkExpiredBody).toContain("1");
+    expect(s.linkExpiredBody).not.toContain("24");
+    expect(s.operatorExpiredTitle).toContain("24");
+    expect(s.operatorLinkExpiredBody).toContain("24");
+    expect(s.unknownLinkExpiredBody).not.toMatch(/\b(1|24)\b/);
+    // Owner-requested delete copy never claims the Manut AI team asked for it.
+    expect(s.intro).not.toContain("Manut AI");
+    expect(s.keptHint).not.toContain("Manut AI");
+    expect(s.expiredHint).not.toContain("Manut AI");
+    expect(s.linkExpiredBody).not.toContain("Manut AI");
+    expect(s.linkInvalidBody).not.toContain("LINE");
   });
 });

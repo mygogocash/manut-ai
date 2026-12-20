@@ -1071,6 +1071,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       goes: { messages: 2, replies: 1, payments: 1, lineConnected: true },
       state: "awaiting_owner",
       expiresAt: asked.body.expiresAt,
+      requestedBy: "operator",
     } });
   });
 
@@ -1083,7 +1084,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     expect(decided.status).toBe(200);
     expect(decided.body).toEqual({ shopName: "Baan Somtam",
       goes: { messages: 2, replies: 1, payments: 1, lineConnected: true },
-      state: "deleted", expiresAt: asked.body.expiresAt, decidedAt: expect.any(String) });
+      state: "deleted", expiresAt: asked.body.expiresAt, decidedAt: expect.any(String), requestedBy: "operator" });
 
     const { deletion } = await deletionRecord(shop.tenant);
     expect(deletion?.counts).toMatchObject({ tasksWiped: 1, connectionsWiped: 1 });
@@ -1172,8 +1173,12 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       { ...claim, confirmationId: crypto.randomUUID(), expiresAtMs: Date.now() + 3600_000 });
     const tampered = `${nowhere.split(".")[0]}.${mac}`;
 
-    expect(await deletionView(expired)).toEqual({ status: 410, body: { error: "link_expired" } });
-    expect(await decideDeletion(expired, true)).toEqual({ status: 410, body: { error: "link_expired" } });
+    expect(await deletionView(expired)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "operator" } });
+    expect(await decideDeletion(expired, true)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "operator" } });
+    // An expired token whose confirmation does not exist still answers 410 without claiming a requester.
+    const expiredNowhere = await mintDeletionToken(LINK_SECRET,
+      { ...claim, confirmationId: crypto.randomUUID(), expiresAtMs: Date.now() - 1000 });
+    expect(await deletionView(expiredNowhere)).toEqual({ status: 410, body: { error: "link_expired" } });
     for (const bad of [forged, tampered, `${payload}.${"A".repeat(43)}`, "garbage", nowhere]) {
       expect(await deletionView(bad)).toEqual({ status: 404, body: { error: "link_invalid" } });
       expect(await decideDeletion(bad, true)).toEqual({ status: 404, body: { error: "link_invalid" } });
@@ -1198,8 +1203,10 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       await state.storage.put(key, { ...stored, request: { ...stored!.request, expiresAt: Date.now() - 1000 } });
     });
 
-    expect((await deletionView(token)).body.state).toBe("expired");
-    expect(await decideDeletion(token, true)).toEqual({ status: 410, body: { error: "link_expired" } });
+    const expiredView = await deletionView(token);
+    expect(expiredView.body.state).toBe("expired");
+    expect(expiredView.body.requestedBy).toBe("operator");
+    expect(await decideDeletion(token, true)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "operator" } });
     expect(await messages(shop.tenant)).toHaveLength(2);
     expect((await listedShop(shop.tenant))?.deletion).toMatchObject({ state: "expired" });
 
@@ -1227,7 +1234,7 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     expect((await linkPost(deletionToken, "decision", { approve: true })).status).toBe(404);
     expect(await messages(shop.tenant)).toHaveLength(2);
     expect((await view(replyToken)).body).toMatchObject({ state: "proposed", needsConsent: true });
-    expect((await deletionView(deletionToken)).body.state).toBe("awaiting_owner");
+    expect((await deletionView(deletionToken)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "operator" });
     expect(pushes()).toHaveLength(0);
 
     // The separation is in the MAC itself: a payload each check would accept, signed with the real secret under

@@ -8,6 +8,7 @@ import {
   type CreatedLineConnection,
   type CreatedShop,
   type DeletedShop,
+  type DeletionRequester,
   type DeletionView,
   type SharedChatView,
   type EmailCodeSent,
@@ -911,8 +912,11 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
   const failed = Array.isArray(record.failed) && record.failed.every((part) => typeof part === "string")
     ? (record.failed as string[])
     : undefined;
+  const deletionRequestedBy: DeletionRequester | undefined =
+    record.requestedBy === "owner" || record.requestedBy === "operator" ? record.requestedBy : undefined;
   return new ApiError(response.status, code, view, {
     ...(isDeletionView(record.view) ? { deletionView: record.view } : {}),
+    ...(deletionRequestedBy ? { deletionRequestedBy } : {}),
     ...(failed ? { failed } : {}),
     ...(typeof record.deletedAt === "string" ? { deletedAt: record.deletedAt } : {}),
     ...(typeof record.deletedBy === "string" || record.deletedBy === null ? { deletedBy: record.deletedBy } : {}),

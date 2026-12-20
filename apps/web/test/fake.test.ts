@@ -154,10 +154,10 @@ describe("the fake, deleting workspaces as the API does", () => {
     const token = deletionTokenOf(link.confirmUrl);
     expect(await api.getDeletion(token)).toEqual({ shopName: "Northlight Studio",
       goes: { messages: 7, replies: 6, payments: 2, lineConnected: true }, state: "awaiting_owner",
-      expiresAt: link.expiresAt });
+      expiresAt: link.expiresAt, requestedBy: "operator" });
     const done = await api.decideDeletion(token, true);
     expect(done).toEqual({ shopName: "Northlight Studio", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
-      state: "deleted", expiresAt: link.expiresAt, decidedAt: "2026-11-23T03:00:00.000Z" });
+      state: "deleted", expiresAt: link.expiresAt, decidedAt: "2026-11-23T03:00:00.000Z", requestedBy: "operator" });
     expect(await api.getDeletion(token)).toEqual(done);
     const second = await api.decideDeletion(token, false).catch((e: unknown) => e);
     expect(second).toMatchObject({ status: 409, code: "already_decided", deletionView: done });
@@ -194,8 +194,9 @@ describe("the fake, deleting workspaces as the API does", () => {
     const first = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
     now += 24 * 60 * 60 * 1000;
     await expect(api.getDeletion(deletionTokenOf(first.confirmUrl))).rejects.toMatchObject({ status: 410,
-      code: "link_expired" });
-    await expect(api.decideDeletion(deletionTokenOf(first.confirmUrl), true)).rejects.toMatchObject({ status: 410 });
+      code: "link_expired", deletionRequestedBy: "operator" });
+    await expect(api.decideDeletion(deletionTokenOf(first.confirmUrl), true)).rejects.toMatchObject({ status: 410,
+      deletionRequestedBy: "operator" });
     expect((await api.listShops()).find((shop) => shop.tenant === "shop_baanmali")?.deletion?.state).toBe("expired");
     const again = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
     expect(again.confirmUrl).not.toBe(first.confirmUrl);
@@ -248,12 +249,13 @@ describe("the fake, deleting workspaces as the API does", () => {
 
   it("answers the demo deletion links in every state", async () => {
     const api = fake();
-    expect((await api.getDeletion(DEMO_DELETION_TOKENS.waiting)).state).toBe("awaiting_owner");
+    expect(await api.getDeletion(DEMO_DELETION_TOKENS.waiting)).toMatchObject({ state: "awaiting_owner", requestedBy: "owner" });
     expect((await api.getDeletion(DEMO_DELETION_TOKENS.deleting)).state).toBe("deleting");
     expect((await api.getDeletion(DEMO_DELETION_TOKENS.deleted)).state).toBe("deleted");
     expect((await api.getDeletion(DEMO_DELETION_TOKENS.kept)).state).toBe("declined");
-    expect((await api.getDeletion(DEMO_DELETION_TOKENS.unanswered)).state).toBe("expired");
-    await expect(api.getDeletion(DEMO_DELETION_TOKENS.expiredLink)).rejects.toMatchObject({ status: 410 });
+    expect(await api.getDeletion(DEMO_DELETION_TOKENS.unanswered)).toMatchObject({ state: "expired", requestedBy: "owner" });
+    await expect(api.getDeletion(DEMO_DELETION_TOKENS.expiredLink)).rejects.toMatchObject({ status: 410,
+      deletionRequestedBy: "owner" });
     // None of them touches the console's shops.
     expect((await api.listShops()).map((shop) => [shop.name, shop.deletion])).toEqual([
       ["Northlight Studio", undefined], ["Willow Tutoring", undefined]]);

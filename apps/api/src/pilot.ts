@@ -26,6 +26,7 @@ import {
   APPROVAL_LINK_TTL_MS,
   checkApprovalToken,
   checkDeletionToken,
+  MAILED_DELETION_TTL_MS,
   mintApprovalToken,
   mintDeletionToken,
   type ApprovalClaim,
@@ -60,6 +61,7 @@ import {
   type DecidedConfirmation,
   type DeletionDetail,
   type DeletionGoes,
+  type DeletionRequester,
   type InboundMessage,
   type OpenedConfirmation,
   type Payment,
@@ -144,13 +146,16 @@ type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "declined" | "e
 
 /// What the owner's deletion page shows. `goes` is counted afresh while the
 /// shop's data is there, and once it is gone, is what the shop held when the
-/// operator asked.
+/// request opened. `requestedBy` names whether the owner asked from Settings
+/// (1-hour mailed link) or the Manut AI team asked from the console (24-hour
+/// link), so the page always states the true requester and expiry window.
 export type DeletionView = {
   shopName: string;
   goes: DeletionGoes;
   state: DeletionState;
   expiresAt: string;
   decidedAt?: string;
+  requestedBy: DeletionRequester;
 };
 
 /// A shop's latest deletion request as the console's shop list shows it. The
@@ -659,7 +664,18 @@ async function deletionLinkRoute(
   if (request.method === "OPTIONS") return linkPreflight(request, env);
   const answer = await (async (): Promise<Response> => {
     const checked = await checkDeletionToken(env.APPROVAL_LINK_SECRET, token, Date.now());
-    if (!checked.ok) return json({ error: checked.error }, checked.error === "link_expired" ? 410 : 404);
+    if (!checked.ok) {
+      if (checked.error === "link_invalid") return json({ error: "link_invalid" }, 404);
+      // The HMAC verified, so this is a genuine expired deletion token. Look up its stored confirmation so the page can
+      // state the true link lifetime (1 hour for an owner-requested link, 24 hours for an operator-requested one); if
+      // the store cannot be reached or holds no such confirmation, still answer 410 without claiming a duration.
+      const knownEndpoint = (!leaf && request.method === "GET") || (leaf === "decision" && request.method === "POST");
+      const loaded = knownEndpoint ? await loadDeletion(env, checked.claim).catch(() => null) : null;
+      return json({
+        error: "link_expired",
+        ...(loaded ? { requestedBy: deletionRequester(loaded) } : {}),
+      }, 410);
+    }
     if (!leaf && request.method === "GET") {
       const loaded = await loadDeletion(env, checked.claim);
       return loaded ? json(await deletionView(env, loaded)) : json({ error: "link_invalid" }, 404);
@@ -729,6 +745,21 @@ async function liveGoes(env: PilotEnv, tenant: string): Promise<DeletionGoes | n
   };
 }
 
+/// Who opened this confirmation: stored directly on `detail.requestedBy` for every new confirmation, with fallbacks for
+/// confirmations written before this field existed.
+function deletionRequester(loaded: LoadedDeletion): DeletionRequester {
+  if (loaded.detail.requestedBy) return loaded.detail.requestedBy;
+  if (loaded.deletion?.confirmationId === loaded.confirmation.request.id) {
+    return loaded.deletion.askedBy !== undefined ? "owner" : "operator";
+  }
+  const expiresAt = loaded.confirmation.request.expiresAt;
+  if (expiresAt !== undefined && expiresAt > loaded.confirmation.request.createdAt &&
+      expiresAt - loaded.confirmation.request.createdAt <= MAILED_DELETION_TTL_MS) {
+    return "owner";
+  }
+  return "operator";
+}
+
 async function deletionView(env: PilotEnv, loaded: LoadedDeletion): Promise<DeletionView> {
   const { confirmation, detail } = loaded;
   const state = await deletionLinkState(env, loaded, Date.now());
@@ -738,6 +769,7 @@ async function deletionView(env: PilotEnv, loaded: LoadedDeletion): Promise<Dele
     goes,
     state,
     expiresAt: new Date(confirmation.request.expiresAt ?? 0).toISOString(),
+    requestedBy: deletionRequester(loaded),
     ...(confirmation.status === "decided" ? { decidedAt: new Date(confirmation.decision.decidedAt).toISOString() } : {}),
   };
 }
@@ -777,7 +809,9 @@ async function decideDeletionByLink(request: Request, env: PilotEnv, claim: Dele
     if (decided.result.refused === "already_decided") {
       return json({ error: "already_decided", view: await deletionView(env, loaded) }, 409);
     }
-    if (decided.result.refused === "expired") return json({ error: "link_expired" }, 410);
+    if (decided.result.refused === "expired") {
+      return json({ error: "link_expired", requestedBy: deletionRequester(loaded) }, 410);
+    }
     // Not found, withdrawn, not permitted, or an option or revision the link never showed: nothing this link can
     // decide.
     return json({ error: "link_invalid" }, 404);
@@ -1048,7 +1082,7 @@ async function askOwner(env: PilotEnv, shop: PilotShopRecord, ctx: ExecutionCont
   }
   const goes = await liveGoes(env, shop.tenant).catch(() => null);
   if (!goes) return json({ error: "shop_unavailable" }, 503);
-  const detail: DeletionDetail = { tenant: shop.tenant, shopName: shop.name, goes };
+  const detail: DeletionDetail = { tenant: shop.tenant, shopName: shop.name, goes, requestedBy: "operator" };
   const response = await authCall(env, "/pilot-deletions/open", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -1148,7 +1182,7 @@ export async function ownerDeletesShop(env: PilotEnv, tenant: string, accountId:
   }
   const goes = await liveGoes(env, tenant).catch(() => null);
   if (!goes) return { ok: false, error: "shop_unavailable" };
-  const detail: DeletionDetail = { tenant, shopName: shop.name, goes };
+  const detail: DeletionDetail = { tenant, shopName: shop.name, goes, requestedBy: "owner" };
   const opening = await authCall(env, "/pilot-deletions/open", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },
@@ -1209,7 +1243,7 @@ export async function openOwnerDeletionLink(env: PilotEnv, tenant: string, accou
   if (!shop) return { ok: false, error: "shop_unavailable" };
   const goes = await liveGoes(env, tenant).catch(() => null);
   if (!goes) return { ok: false, error: "shop_unavailable" };
-  const detail: DeletionDetail = { tenant, shopName: shop.name, goes };
+  const detail: DeletionDetail = { tenant, shopName: shop.name, goes, requestedBy: "owner" };
   const opening = await authCall(env, "/pilot-deletions/open", {
     method: "POST",
     headers: { "content-type": "application/json", "x-admin": "1" },

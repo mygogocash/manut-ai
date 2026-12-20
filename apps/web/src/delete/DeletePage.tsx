@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ApiError, useApiSetup, type DeletionView } from "../api";
+import { ApiError, useApiSetup, type DeletionRequester, type DeletionView } from "../api";
 import { formatClock } from "../format";
 import { ActionButton, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
 import { linkLocale } from "../ui/locale";
@@ -44,6 +44,7 @@ export function DeletePage({
   const online = useOnline();
   const [phase, setPhase] = useState<Phase>("loading");
   const [view, setView] = useState<DeletionView | null>(null);
+  const [expiredBy, setExpiredBy] = useState<DeletionRequester | undefined>(undefined);
   const [busy, setBusy] = useState<Busy>(null);
   const [error, setError] = useState<string | null>(null);
   const [alreadyAnswered, setAlreadyAnswered] = useState(false);
@@ -56,6 +57,7 @@ export function DeletePage({
   useEffect(() => {
     let cancelled = false;
     setPhase("loading");
+    setExpiredBy(undefined);
     api.getDeletion(token).then(
       (next) => {
         if (cancelled) return;
@@ -63,7 +65,9 @@ export function DeletePage({
         setPhase("ready");
       },
       (err: unknown) => {
-        if (!cancelled) setPhase(phaseOf(err));
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 410) setExpiredBy(err.deletionRequestedBy);
+        setPhase(phaseOf(err));
       },
     );
     return () => {
@@ -104,7 +108,10 @@ export function DeletePage({
           return;
         }
       }
-      if (err.status === 410) return setPhase("linkExpired");
+      if (err.status === 410) {
+        setExpiredBy(err.deletionRequestedBy ?? view?.requestedBy);
+        return setPhase("linkExpired");
+      }
       if (err.status === 404) return setPhase("invalid");
     }
     // The answer may or may not have landed. Ask before letting the owner press again; a second press is safe
@@ -163,9 +170,14 @@ export function DeletePage({
     );
   } else if (phase === "linkExpired") {
     title = s.linkExpiredTitle;
+    const body = expiredBy === "operator"
+      ? s.operatorLinkExpiredBody
+      : expiredBy === "owner"
+        ? s.linkExpiredBody
+        : s.unknownLinkExpiredBody;
     card = (
       <LinkCard key="link-expired" title={s.linkExpiredTitle}>
-        <p>{s.linkExpiredBody}</p>
+        <p>{body}</p>
       </LinkCard>
     );
   } else if (view) {
@@ -255,25 +267,31 @@ function viewCard(
         ),
       };
     }
-    case "declined":
+    case "declined": {
+      const byOperator = view.requestedBy === "operator";
       return {
         title: s.keptTitle,
         card: (
           <LinkCard key="kept" title={s.keptTitle} tag={<span className="tag">{s.keptTag}</span>}>
-            <p className="hint">{s.keptHint}</p>
+            <p className="hint">{byOperator ? s.operatorKeptHint : s.keptHint}</p>
             {answeredAt}
           </LinkCard>
         ),
       };
-    case "expired":
+    }
+    case "expired": {
+      const byOperator = view.requestedBy === "operator";
+      const title = byOperator ? s.operatorExpiredTitle : s.expiredTitle;
+      const hint = byOperator ? s.operatorExpiredHint : s.expiredHint;
       return {
-        title: s.expiredTitle,
+        title,
         card: (
-          <LinkCard key="expired" title={s.expiredTitle} tag={<span className="tag">{s.expiredTag}</span>}>
-            <p className="hint">{s.expiredHint}</p>
+          <LinkCard key="expired" title={title} tag={<span className="tag">{s.expiredTag}</span>}>
+            <p className="hint">{hint}</p>
           </LinkCard>
         ),
       };
+    }
   }
 }
 
@@ -302,9 +320,10 @@ function AskCard({
   const nameId = `${id}-name`;
   const helpId = `${id}-help`;
   const offlineId = `${id}-offline`;
+  const byOperator = view.requestedBy === "operator";
   return (
     <LinkCard title={s.title(view.shopName)} tag={<span className="tag">{s.kindTag}</span>}>
-      <p>{s.intro}</p>
+      <p>{byOperator ? s.operatorIntro : s.intro}</p>
       <div>
         <p className="lc-strong">{s.whatGoes}</p>
         <ul>

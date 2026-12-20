@@ -1,5 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mintDeletionToken } from "../src/approval-link";
 import { testOutbox } from "../src/email-sender";
 import { sha256Hex } from "../src/auth";
 import { MAX_END_SIGN_INS } from "../src/auth-object";
@@ -136,13 +137,13 @@ function tokenIn(text: string): string {
 async function deletionView(token: string) {
   const response = await call(`/v1/pilot/deletions/${token}`);
   return { status: response.status, body: (await response.json()) as { state?: string; expiresAt?: string;
-    shopName?: string; error?: string } };
+    shopName?: string; requestedBy?: string; error?: string } };
 }
 
 async function decideDeletion(token: string, approve: boolean) {
   const response = await call(`/v1/pilot/deletions/${token}/decision`, { method: "POST",
     headers: { "content-type": "application/json" }, body: JSON.stringify({ approve }) });
-  return { status: response.status, body: (await response.json()) as { state?: string; error?: string } };
+  return { status: response.status, body: (await response.json()) as { state?: string; requestedBy?: string; error?: string } };
 }
 
 async function ownedWithEmail(name = "Baan Mali"): Promise<{ shop: Shop; email: string; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
@@ -164,6 +165,8 @@ describe("asking for the deletion link by mail", () => {
     const sent = mailsTo(email);
     expect(sent).toHaveLength(before + 1);
     expect(sent.at(-1)!.subject).toBe("Confirm deleting your Manut AI workspace");
+    expect(sent.at(-1)!.text).toContain('You asked to delete the workspace "Baan Mali" in Manut AI.');
+    expect(sent.at(-1)!.text).toContain("for one hour");
     const token = tokenIn(sent.at(-1)!.text);
     // Nothing is deleted yet: the workspace is all there, and the page waits for the owner.
     expect(await shopName(shop.tenant)).toBe("Baan Mali");
@@ -171,6 +174,7 @@ describe("asking for the deletion link by mail", () => {
     expect(view.status).toBe(200);
     expect(view.body.state).toBe("awaiting_owner");
     expect(view.body.shopName).toBe("Baan Mali");
+    expect(view.body.requestedBy).toBe("owner");
     // The link lasts an hour, not the operator's day.
     const lasts = Date.parse(view.body.expiresAt!) - Date.now();
     expect(lasts).toBeGreaterThan(MAILED_DELETION_TTL_MS - 60_000);
@@ -249,8 +253,18 @@ describe("asking for the deletion link by mail", () => {
       const stored = await state.storage.get<{ request: Record<string, unknown> }>(key);
       await state.storage.put(key, { ...stored, request: { ...stored!.request, expiresAt: Date.now() - 1000 } });
     });
-    expect((await deletionView(token)).body.state).toBe("expired");
-    expect(await decideDeletion(token, true)).toEqual({ status: 410, body: { error: "link_expired" } });
+    const expiredView = await deletionView(token);
+    expect(expiredView.body.state).toBe("expired");
+    expect(expiredView.body.requestedBy).toBe("owner");
+    expect(await decideDeletion(token, true)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "owner" } });
+    // An expired token whose own expiresAtMs is in the past also reports requestedBy: "owner" on 410.
+    const expiredToken = await mintDeletionToken(bindings.APPROVAL_LINK_SECRET, {
+      tenant: shop.tenant,
+      confirmationId: await runInDurableObject(auth, async (_instance, state) =>
+        (await state.storage.get<{ confirmationId: string }>(`pilot-deletion:${enc(shop.tenant)}`))!.confirmationId),
+      expiresAtMs: Date.now() - 1000,
+    });
+    expect(await deletionView(expiredToken)).toEqual({ status: 410, body: { error: "link_expired", requestedBy: "owner" } });
     expect(await shopName(shop.tenant)).toBe("Baan Mali");
     // A new ask opens a new confirmation and mails its link: the old claim was the old confirmation's.
     const before = mailsTo(email).length;
@@ -294,6 +308,24 @@ describe("asking for the deletion link by mail", () => {
       expect(line).not.toContain("/delete/");
       expect(line).not.toContain(email);
     }
+  });
+
+  it("keeps requestedBy truthful on each link even after an operator request is declined and replaced by an owner request", async () => {
+    const { shop, email, owner } = await ownedWithEmail("Keep Truth");
+    // Make the workspace live so an operator deletion opens an owner confirmation instead of wiping immediately.
+    expect((await asSession(owner.headers, "PUT", "/v1/consent/cloud", { enabled: true })).status).toBe(200);
+    const opAsked = await admin<{ confirmUrl: string }>("POST", "/v1/admin/pilot/deletions",
+      { tenant: shop.tenant, confirmName: "Keep Truth" });
+    expect(opAsked.status).toBe(202);
+    const opToken = tokenIn(opAsked.body.confirmUrl);
+    expect((await deletionView(opToken)).body.requestedBy).toBe("operator");
+    expect((await decideDeletion(opToken, false)).body.state).toBe("declined");
+
+    // Now the owner asks from Settings: the new link is owner-requested, and the older declined operator link still says operator.
+    expect((await askDeletion(owner.person.headers, shop.tenant)).status).toBe(202);
+    const ownerToken = tokenIn(mailsTo(email).at(-1)!.text);
+    expect((await deletionView(ownerToken)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "owner" });
+    expect((await deletionView(opToken)).body).toMatchObject({ state: "declined", requestedBy: "operator" });
   });
 });
 

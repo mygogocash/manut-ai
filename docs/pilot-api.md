@@ -33,8 +33,9 @@ All bodies are JSON. Times are ISO 8601 strings in UTC. Money is in satang (inte
   signs the owner link it was sent under, and stops working once the shop is unlinked or linked to another LINE user
   ("Owner messages on LINE", below); the console's links do not, and are unchanged.
 - The deletion link is the same kind of capability: an HMAC-SHA256 with the same secret over the tenant, one owner
-  confirmation's id and its expiry. It names exactly one confirmation and expires after 24 hours, with it. Each
-  kind of link is signed under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
+  confirmation's id and its expiry. It names exactly one confirmation and expires with it (after 1 hour when the owner
+  asked from Settings by email, or after 24 hours when an operator asked from the console). Each kind of link is signed
+  under its own domain tag (`manut-ai/pilot-approval/v1.`, `manut-ai/pilot-deletion/v1.`),
   so a reply link can never delete a shop and a deletion link can never approve a reply or record consent.
 - A sign-in code sent by email, once the owner turns that on, is kept only as an HMAC-SHA256 with the same secret under
   a domain tag of its own (`manut-ai/email-code/v1.`), never as the code, so no code's MAC can pass as a link's
@@ -144,8 +145,9 @@ approval-core settled the request, so a reply a helper declined has one too.
 
 Returns `DeletionView`: the owner's confirmation of deleting one shop's data. Errors: 404
 `{ "error": "link_invalid" }` (not a deletion link this backend signed, or a confirmation it does not hold), 410
-`{ "error": "link_expired" }`. A confirmation and its record outlive the deleted shop, so the link keeps saying
-what happened until it expires.
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator" }` (with `requestedBy` when the verified token names
+a stored confirmation, so the page can state the true link lifetime). A confirmation and its record outlive the deleted
+shop, so the link keeps saying what happened until it expires.
 
 ### `POST /v1/pilot/deletions/{token}/decision`
 
@@ -153,18 +155,21 @@ Body `{ "approve": true }` or `{ "approve": false }`, else 400 `invalid_request`
 then runs the tenant deletion and completes the deletion record, and answers the view as `deleted`; if the wipe
 stops before the shop's data is gone the decision still stands, the view answers `deleting`, and the operator's same
 deletion request finishes it. Declining deletes nothing and answers `declined`. A second decision answers 409
-`{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410 `link_expired`,
+`{ "error": "already_decided", "view": DeletionView }`. A confirmation past its expiry answers 410
+`{ "error": "link_expired", "requestedBy"?: "owner" | "operator" }`,
 a bad link 404 `link_invalid`. Nothing in the request chooses who decides: whoever holds the link is the owner.
 
 ```ts
 type DeletionView = {
   shopName: string;
-  // Counted afresh while the shop's data is there; once it is deleted, what the shop held when the operator asked.
+  // Counted afresh while the shop's data is there; once it is deleted, what the shop held when the request opened.
   // `payments` counts both ledgers the deletion takes: customers' order payments and the shop's subscription payments.
   goes: { messages: number; replies: number; payments: number; lineConnected: boolean };
   state: "awaiting_owner" | "deleting" | "deleted" | "declined" | "expired";
   expiresAt: string;
   decidedAt?: string;
+  // Who asked: "owner" for the 1-hour link mailed from Settings, "operator" for the 24-hour link from the console.
+  requestedBy: "owner" | "operator";
 };
 ```
 
@@ -173,7 +178,8 @@ type DeletionView = {
 - `deleted`: the shop's data is deleted. The wipe's very last step, taking the shop off the operator's list, may still
   be left; the operator's same request finishes it ("Export and deletion", below).
 - `declined`: the owner kept the data; nothing was deleted.
-- `expired`: nobody answered in 24 hours; nothing was deleted.
+- `expired`: nobody answered before the link ran out (1 hour for an owner-requested link, 24 hours for an
+  operator-requested one); nothing was deleted.
 
 ## Operator routes (all under the admin gate)
 
@@ -1942,7 +1948,8 @@ type OwnerCard = {
     stalled past its 2-minute claim and was taken over can neither send nor overwrite what the newer push recorded.
   - It is one Flex Message bubble: the shop's name, the customer's name and message, the draft, and one button that
     opens the approval page. The texts are clipped to 500 characters, since the page shows them in full. Its
-    `altText` is plain: "{shop}: Nam drafted a reply to {customer}. It waits for your OK."
+    `altText` (LINE's lock-screen and chat-list notification preview) is plain "Something needs you", never naming the
+    customer, workspace, message or amount.
   - Every push of one card to one owner link carries one retry key, made from the shop, the action id and the owner
     link, so a new owner's card is never taken by LINE for the one the owner before had. It is never the action id
     itself, which the shop's own channel uses for the customer's reply.

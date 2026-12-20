@@ -105,7 +105,8 @@ export function sampleDeletionView(overrides: Partial<DeletionView> = {}): Delet
     shopName: "Northlight Studio",
     goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
     state: "awaiting_owner",
-    expiresAt: new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString(),
+    expiresAt: new Date(Date.now() + 55 * 60 * 1000).toISOString(),
+    requestedBy: "owner",
     ...overrides,
   };
 }
