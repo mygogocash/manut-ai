@@ -1,0 +1,21 @@
+{
+  "row": "DSP-08",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Accepted, delivered and read have different evidence (#1144, #1153).",
+  "given": {
+    "action": {
+      "id": "action-4",
+      "state": "confirmed",
+      "receipt": {
+        "sentMessages": [
+          "461230966842064897"
+        ]
+      }
+    }
+  },
+  "when": "The job and its card are drawn in Connected.",
+  "expect": "Sent (accepted by LINE). Delivered and Read only with a provider's report for that recipient; none exists, so neither is shown.",
+  "at_base": "Connected jobs carry recipients: [] (apps/desktop/src/runtime/http/work.ts:158); Delivered and Read come only from Practice's seed (apps/desktop/src/runtime/mock/seed.ts:184).",
+  "existing_test": "none."
+}

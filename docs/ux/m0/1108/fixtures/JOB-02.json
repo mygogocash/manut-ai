@@ -1,0 +1,16 @@
+{
+  "row": "JOB-02",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Say nothing waits only after a whole read; a failed or missing read is its own state with Try again (#1079).",
+  "given": {
+    "runtime": "connected",
+    "link": "signed_out | offline with nothing kept | unavailable",
+    "store": "no ask read since the app opened",
+    "asks": []
+  },
+  "when": "Open the app in that state, then Needs you.",
+  "expect": "The failure and Try again (or Sign in again). Never 'Nothing needs you'.",
+  "at_base": "NeedsView draws the empty state whenever its rows are empty (apps/desktop/src/pages/NeedsPage.tsx:158), and with no ask read since the app opened, they are. A sign-out after a read does not reach this state: the runtime forgets the shop (apps/desktop/src/runtime/http/host.ts:478-499), but the store keeps the chats and the asks it listed (apps/desktop/src/state/reducer.ts:1043-1056), and Needs you shows them (gap G-25).",
+  "existing_test": "apps/desktop/src/pages/menuPages.test.tsx asserts the empty words for an empty list, which is the gap's own behaviour."
+}
