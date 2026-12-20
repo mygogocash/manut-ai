@@ -1,0 +1,18 @@
+{
+  "row": "WS-02",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "A draft stays with its workspace (#1078).",
+  "given": {
+    "workspaces": [
+      "ws-a",
+      "ws-b"
+    ],
+    "member": "kami (in both)",
+    "draftInWsA": "รับของ 17.30 น. นะ"
+  },
+  "when": "Type the draft in ws-a, switch to ws-b, open kami's chat.",
+  "expect": "ws-b's composer is empty; switching back to ws-a shows the draft.",
+  "at_base": "Drafts are a Map keyed by the member's name (apps/desktop/src/app/drafts.ts:10, apps/desktop/src/chat/parts/Timeline.tsx:331), so ws-b shows ws-a's draft.",
+  "existing_test": "none at the base commit; PR #1096 adds one."
+}

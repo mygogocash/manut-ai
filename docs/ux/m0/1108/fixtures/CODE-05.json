@@ -1,0 +1,17 @@
+{
+  "row": "CODE-05",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "In the Simple view an owner can start and see the page Kit made (#1089).",
+  "given": {
+    "view": "simple",
+    "lane": {
+      "state": "ready",
+      "preview": "not started"
+    }
+  },
+  "when": "Open the lane.",
+  "expect": "A way to start the preview and see the page.",
+  "at_base": "The preview pane is drawn only in the developer's view (apps/desktop/src/code/viewChoice.ts:12, apps/desktop/src/code/ownerLane.tsx:40-47).",
+  "existing_test": "none."
+}

@@ -1,0 +1,14 @@
+{
+  "row": "RES-04",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Accepting copy has no public effect; publishing is a separate named review (#1154).",
+  "given": {
+    "draft": "โปรโมชันสุดสัปดาห์",
+    "publishSwitch": "off"
+  },
+  "when": "Accept the draft, then reopen it.",
+  "expect": "Accepted and private; no publish request exists and none was approved.",
+  "at_base": "There is no accepted state; publishing is its own owner-only public_post ask (apps/desktop/src/runtime/artifactAsks.ts:1-18), off by default (apps/api/src/artifacts.ts:1-12).",
+  "existing_test": "none for accepting."
+}
