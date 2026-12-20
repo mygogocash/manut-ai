@@ -36,8 +36,8 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-async function stubShell(page: Page) {
-  await page.addInitScript(() => {
+async function stubShell(page: Page, summaryZone?: string) {
+  await page.addInitScript((zone) => {
     localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
     const w = window as unknown as Stage;
     w.__saves = [];
@@ -94,12 +94,14 @@ async function stubShell(page: Page) {
             return reply(200, { items: [] });
           case "GET /v1/routines":
             return reply(200, { tenant: shop.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
+          case "GET /v1/feed/summary":
+            return zone ? reply(200, { on: false, hour: 8, minute: 0, timeZone: zone, language: "en", maxDailySatang: null }) : reply(404, { error: "not_found" });
           default:
             return reply(404, { error: "not_found" });
         }
       },
     };
-  });
+  }, summaryZone);
 }
 
 async function openExport(page: Page) {
@@ -127,13 +129,13 @@ test.describe("Download CSV in the desktop app", () => {
     // Focus returns to Export CSV rather than falling to document.body when the dialog closes.
     await expect(page.getByTestId("act-export")).toBeFocused();
     const [saved] = await saves(page);
-    expect(saved.name).toBe("manut-activity-2026-11-24.csv");
+    expect(saved.name).toBe("activity-2026-11.csv");
     expect(saved.keys).toEqual(["name", "text"]);
-    expect(saved.text.startsWith("Date,Time,Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n")).toBe(true);
+    expect(saved.text.startsWith("Date,Time (Asia/Bangkok),Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n")).toBe(true);
   });
 
-  // Item 360 (flows/more.md, Activity: "the CSV adds the UTC time in a second column"). The clock is fixed at 03:00 UTC on 24 November
-  // and the zone is Bangkok (UTC+7), so the local columns and the UTC one are exact.
+  // Item 360 + 360b (flows/more.md, Activity: "Times are in the shop's time zone; the CSV adds the UTC time in a second column").
+  // The clock is fixed at 03:00 UTC on 24 November and the computer's zone is pinned to Asia/Bangkok (UTC+7).
   test("holds each moment's UTC time, with its own date, beside the local time", async ({ page }) => {
     await stubShell(page);
     await openExport(page);
@@ -141,13 +143,30 @@ test.describe("Download CSV in the desktop app", () => {
     await expect(page.getByTestId("act-export-saved")).toHaveText("Downloaded");
     const [saved] = await saves(page);
     const [header, ...rows] = saved.text.split("\r\n");
-    expect(header.split(",").slice(0, 4)).toEqual(["Date", "Time", "Time (UTC)", "Who"]);
+    expect(header.split(",").slice(0, 4)).toEqual(["Date", "Time (Asia/Bangkok)", "Time (UTC)", "Who"]);
     // 09:59 here is 02:59 UTC the same day. 01:30 here on the 24th is 18:30 UTC on the 23rd: a UTC time with no date of its own
     // would read as the 24th, so the column holds the whole moment
     expect(rows.map((row) => row.split(",").slice(0, 3).join(","))).toEqual([
       "2026-11-24,09:59,2026-11-24T02:59:00Z",
       "2026-11-24,09:58,2026-11-24T02:58:00Z",
       "2026-11-24,01:30,2026-11-23T18:30:00Z",
+    ]);
+  });
+
+  test("uses the workspace's time zone from the summary endpoint when it differs from this computer's zone (item 360b)", async ({ page }) => {
+    await stubShell(page, "Asia/Tokyo");
+    await openExport(page);
+    await page.getByTestId("act-export-go").click();
+    await expect(page.getByTestId("act-export-saved")).toHaveText("Downloaded");
+    const [saved] = await saves(page);
+    expect(saved.name).toBe("activity-2026-11.csv");
+    const [header, ...rows] = saved.text.split("\r\n");
+    expect(header.split(",").slice(0, 4)).toEqual(["Date", "Time (Asia/Tokyo)", "Time (UTC)", "Who"]);
+    // Asia/Tokyo is UTC+9: 02:59 UTC is 11:59 JST, and 18:30 UTC on the 23rd is 03:30 JST on the 24th.
+    expect(rows.map((row) => row.split(",").slice(0, 3).join(","))).toEqual([
+      "2026-11-24,11:59,2026-11-24T02:59:00Z",
+      "2026-11-24,11:58,2026-11-24T02:58:00Z",
+      "2026-11-24,03:30,2026-11-23T18:30:00Z",
     ]);
   });
 

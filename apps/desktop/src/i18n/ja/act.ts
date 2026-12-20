@@ -111,6 +111,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.exp.downloaded": "ダウンロードしました",
   "act.csv.date": "日付",
   "act.csv.time": "時刻",
+  "act.csv.timeIn": "時刻 ({zone})",
   "act.csv.utc": "時刻 (UTC)",
   "act.csv.event": "イベント",
   "act.csv.status": "状態",

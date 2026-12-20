@@ -19,6 +19,7 @@ import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
 import { Avatar, PersonFace } from "../ui";
 import {
   ALL,
+  dayIn,
   EXPORT_START,
   exportCsv,
   exportEvents,
@@ -27,6 +28,7 @@ import {
   filterReduce,
   filtersOn,
   groupDays,
+  localTimeZone,
   NO_FILTERS,
   parseDay,
   RANGES,
@@ -34,6 +36,8 @@ import {
   SAVE_NOT_YET,
   selectedEvent,
   textView,
+  validTimeZone,
+  ZONE_READ_TIMEOUT_MS,
   type ExportAction,
   type ExportState,
   type ExportWords,
@@ -50,7 +54,6 @@ import { OwnersOnly } from "./OwnersOnly";
 import { saveCsv, type SaveResult } from "./saveFile";
 import { ShowOlder } from "./ShowOlder";
 import { Icon } from "../ui/icons";
-import { pad } from "../lib/pad";
 
 interface Person {
   id: string;
@@ -142,20 +145,50 @@ function countLine(n: number, f: Filters): string {
   return t("act.countLine", { count: n === 1 ? t("act.nEvent") : t("act.nEvents", { n }), range });
 }
 
-/** The words an export is written in, in the owner's language. `nameOf` says a person's name. */
-export function activityWords(nameOf: (who: string) => string): ExportWords {
+/** The words an export is written in, in the owner's language. `nameOf` says a person's name; `zone` is named in the
+ *  local-time column header so the reader knows which zone the Date and Time columns use. */
+export function activityWords(nameOf: (who: string) => string, zone: string = localTimeZone()): ExportWords {
+  const safeZone = validTimeZone(zone) ?? localTimeZone();
   return {
-    header: [t("act.csv.date"), t("act.csv.time"), t("act.csv.utc"), t("act.who"), t("act.dt.kind"), t("act.csv.event"), t("act.dt.item"), t("act.dt.approved"), t("act.csv.status"), t("act.dt.where"), t("act.dt.undo"), t("act.csv.note"), t("act.csv.text")],
+    header: [t("act.csv.date"), t("act.csv.timeIn", { zone: safeZone }), t("act.csv.utc"), t("act.who"), t("act.dt.kind"), t("act.csv.event"), t("act.dt.item"), t("act.dt.approved"), t("act.csv.status"), t("act.dt.where"), t("act.dt.undo"), t("act.csv.note"), t("act.csv.text")],
     who: nameOf,
     kind: kindLabel,
     status: (s) => statusTag(s).text,
   };
 }
 
-/** The file's name: the day it was made. */
-export function csvName(nowMs: number): string {
-  const d = new Date(nowMs);
-  return `manut-activity-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.csv`;
+/** The file's name: `activity-YYYY-MM.csv` for the month of `nowMs` in `zone` (item 360b). */
+export function csvName(nowMs: number, zone: string = localTimeZone()): string {
+  const safeZone = validTimeZone(zone) ?? localTimeZone();
+  const day = dayIn(nowMs, safeZone) || dayIn(Date.now(), safeZone);
+  return `activity-${day.slice(0, 7)}.csv`;
+}
+
+/** Reads the workspace's time zone with a bounded wait (`ZONE_READ_TIMEOUT_MS`). Uses `summary.timeZone` only when the
+ *  response still matches `shopId` and `Intl` accepts the zone; otherwise falls back to this computer's time zone. */
+export async function readExportZone(
+  shopId: string | null,
+  readSummary: () => Promise<{ shop: string; summary: { timeZone: string } | null }>,
+  timeoutMs: number = ZONE_READ_TIMEOUT_MS,
+): Promise<string> {
+  const fallback = localTimeZone();
+  if (!shopId) return fallback;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), timeoutMs);
+  });
+  try {
+    const answer = await Promise.race([
+      readSummary().catch(() => null),
+      timeout,
+    ]);
+    if (answer && answer.shop === shopId) {
+      return validTimeZone(answer.summary?.timeZone) ?? fallback;
+    }
+    return fallback;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 /** Makes the file the export describes and hands it to the saver. "nothing" when no kind is chosen, so no file is made. */
@@ -165,9 +198,11 @@ export async function downloadCsv(
   nowMs: number,
   words: ExportWords,
   save: (name: string, text: string) => Promise<SaveResult> = saveCsv,
+  zone: string = localTimeZone(),
 ): Promise<SaveResult | "nothing"> {
   if (x.kinds.length === 0) return "nothing";
-  return save(csvName(nowMs), exportCsv(events, x, nowMs, words));
+  const safeZone = validTimeZone(zone) ?? localTimeZone();
+  return save(csvName(nowMs, safeZone), exportCsv(events, x, nowMs, words, safeZone));
 }
 
 
@@ -715,8 +750,14 @@ export function ActivityPage() {
         if (state.kind !== "ready" || saving.current) return;
         saving.current = true;
         const gen = scopeGen.current;
-        void downloadCsv(state.value.events, exporting, Date.now(), activityWords(nameOf))
-          .then((r) => {
+        const targetShop = shopId;
+        const events = state.value.events;
+        const snapshot = exporting;
+        void (async () => {
+          try {
+            const zone = await readExportZone(targetShop, () => getStore().actions.updatesSummary());
+            if (scopeGen.current !== gen) return;
+            const r = await downloadCsv(events, snapshot, Date.now(), activityWords(nameOf, zone), saveCsv, zone);
             if (scopeGen.current !== gen) return;
             if (r === "not_yet") onExport(SAVE_NOT_YET);
             else if (r === "failed") onExport(SAVE_FAILED);
@@ -730,10 +771,10 @@ export function ActivityPage() {
               }
               onExport({ type: "saved" });
             }
-          })
-          .finally(() => {
+          } finally {
             if (scopeGen.current === gen) saving.current = false;
-          });
+          }
+        })();
       }}
       onBack={() => s.closeSettings()}
       onRetry={() => {

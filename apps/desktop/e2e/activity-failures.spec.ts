@@ -214,10 +214,9 @@ test.describe("failures in the activity log (item 360)", () => {
   });
 
   // A failure says what did not happen, so its title is longer than a line of the log has been. It must wrap inside its row and leave
-  // the tag where a person can see it. Checked at the window's default width and at a narrower one: the window's smallest, 900
-  // (src-tauri/tauri.conf.json), can leave the inspector standing over the list's right edge, which hides every line's tag there,
-  // the unchanged "Sent" line's too, so it is not a width this test can hold the new lines to.
-  for (const width of [1280, 1024]) {
+  // the tag where a person can see it across desktop widths down to the window's smallest, 900px (src-tauri/tauri.conf.json),
+  // both with the right panel closed and while it slides over the page at <=1099px (item 360b).
+  for (const width of [1280, 1024, 900]) {
     test(`keeps every line's words and its tag where a person can see them at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await stubShop(page);
@@ -235,4 +234,38 @@ test.describe("failures in the activity log (item 360)", () => {
       expect(tall).toBeGreaterThan(short);
     });
   }
+
+  test("keeps every line's words and its tag where a person can see them at 900px with the right panel open", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await stubShop(page);
+    await openActivity(page);
+    // Simulate the overlay right panel being open at <=1099px (app.css slides .details over the page under .window.panel-open,
+    // and while open `.details` is not inert).
+    await page.evaluate(() => {
+      document.querySelector('[data-testid="window"]')?.classList.add("panel-open");
+      const details = document.querySelector<HTMLElement>('[data-testid="details"]');
+      if (details) {
+        details.inert = false;
+        details.setAttribute("aria-hidden", "false");
+      }
+    });
+    // Wait for .details's slide transition to settle so elementFromPoint reflects its final resting position.
+    await expect
+      .poll(async () => {
+        const box = await page.getByTestId("details").boundingBox();
+        return box !== null && Math.abs(box.x + box.width - 900) < 1;
+      })
+      .toBe(true);
+    const list = page.locator('[data-arrive="activity"]');
+    expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+    for (const id of [UNSURE, ALLOWED, FAILED, LONG]) {
+      const line = row(page, id);
+      await line.scrollIntoViewIfNeeded();
+      expect(await seen(line.locator(".tag")), `${id}: the tag`).toBe(true);
+      expect(await seen(line.getByTestId(`act-pick-${id}`)), `${id}: the title`).toBe(true);
+    }
+    const tall = (await row(page, LONG).boundingBox())!.height;
+    const short = (await row(page, FAILED).boundingBox())!.height;
+    expect(tall).toBeGreaterThan(short);
+  });
 });

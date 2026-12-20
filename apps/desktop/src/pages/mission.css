@@ -295,6 +295,13 @@
   flex-direction: column;
   min-height: 100%;
 }
+/* At widths up to 1099px, the app's right panel (.details) slides over the main column instead of pushing it aside
+   (app.css). Reserving its width keeps the Activity log's right-edge status tags out from under it (item 360b). */
+@media (max-width: 1099px) {
+  .window.panel-open .actv {
+    padding-right: var(--panel-w);
+  }
+}
 .actv .mut {
   color: var(--aui-muted);
 }

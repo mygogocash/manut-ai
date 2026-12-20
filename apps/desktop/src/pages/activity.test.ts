@@ -5,6 +5,7 @@ import { setLang, t } from "../i18n";
 import { ACTIVITY_KINDS, OWNER, type ActivityEvent } from "../runtime/mission";
 import {
   ALL,
+  dayIn,
   EXPORT_START,
   exportCsv,
   exportEvents,
@@ -14,10 +15,13 @@ import {
   filtersOn,
   groupDays,
   inRange,
+  localTimeZone,
   NO_FILTERS,
   SAVE_FAILED,
   selectedEvent,
   textView,
+  timeIn,
+  validTimeZone,
   widenFor,
   type ExportState,
   type Filters,
@@ -307,6 +311,54 @@ describe("the export", () => {
       const [header, ...rows] = exportCsv(plain, start({ range: "30" }), NOW, words).split("\r\n");
       expect(rows).toHaveLength(3);
       for (const row of rows) expect(row.split(",")).toHaveLength(header.split(",").length);
+    });
+  });
+
+  describe("dates and times in a workspace's time zone (item 360b)", () => {
+    it("formats dayIn and timeIn in the requested zone and never emits 24:00 at midnight", () => {
+      // 2026-12-31T17:00:00Z is midnight 2027-01-01 00:00 in Asia/Bangkok (UTC+7)
+      const bangkokMidnight = Date.UTC(2026, 11, 31, 17, 0, 0);
+      expect(dayIn(bangkokMidnight, "Asia/Bangkok")).toBe("2027-01-01");
+      expect(timeIn(bangkokMidnight, "Asia/Bangkok")).toBe("00:00");
+      expect(dayIn(bangkokMidnight, "UTC")).toBe("2026-12-31");
+      expect(timeIn(bangkokMidnight, "UTC")).toBe("17:00");
+
+      // Check midnight across several zones so no ICU build ever produces "24:00"
+      const midnights: [number, string][] = [
+        [Date.UTC(2026, 11, 20, 0, 0, 0), "UTC"],
+        [Date.UTC(2026, 11, 20, 17, 0, 0), "Asia/Bangkok"],
+        [Date.UTC(2026, 11, 20, 15, 0, 0), "Asia/Tokyo"],
+        [Date.UTC(2026, 11, 20, 5, 0, 0), "America/New_York"],
+      ];
+      for (const [ms, zone] of midnights) {
+        const formatted = timeIn(ms, zone);
+        expect(formatted, zone).toBe("00:00");
+        expect(formatted, zone).not.toBe("24:00");
+      }
+
+      // Invalid timestamps produce empty strings rather than throwing
+      expect(dayIn(Number.NaN, "Asia/Bangkok")).toBe("");
+      expect(timeIn(Number.NaN, "Asia/Bangkok")).toBe("");
+    });
+
+    it("validates IANA zones with Intl and falls back cleanly for invalid ones", () => {
+      expect(validTimeZone("Asia/Bangkok")).toBe("Asia/Bangkok");
+      expect(validTimeZone("UTC")).toBe("UTC");
+      expect(validTimeZone("Mars/Olympus")).toBeNull();
+      expect(validTimeZone("")).toBeNull();
+      expect(validTimeZone(null)).toBeNull();
+      expect(validTimeZone(localTimeZone())).toBe(localTimeZone());
+    });
+
+    it("writes CSV Date and Time in the given zone while keeping the UTC column exact", () => {
+      const instant = Date.UTC(2026, 10, 23, 18, 30, 0) / 1000;
+      const csv = exportCsv([ev({ at: instant })], start({ range: "custom" }), NOW, {
+        ...words,
+        header: ["Date", "Time (Asia/Bangkok)", "Time (UTC)", ...words.header.slice(3)],
+      }, "Asia/Bangkok");
+      const [header, row] = csv.split("\r\n");
+      expect(header.split(",").slice(0, 3)).toEqual(["Date", "Time (Asia/Bangkok)", "Time (UTC)"]);
+      expect(row.split(",").slice(0, 3)).toEqual(["2026-11-24", "01:30", "2026-11-23T18:30:00Z"]);
     });
   });
 
