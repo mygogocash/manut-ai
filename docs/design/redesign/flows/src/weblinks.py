@@ -13,7 +13,7 @@ dict(id="join-link",title="Join link",area="Web links",refs="#405 #411",screens=
  entry=["The link in the invite email or LINE message"],
  done="The helper is signed in and inside the shop.",
  steps=[
-  ("Open the link","Who invited you, to which shop, and exactly what you'll be able to do. One button.","Join.","—","Fronk ชวนคุณมาช่วยที่ บ้านขนมแดง · เข้าร่วม / Join",web(one('<h5>Fronk invited you to help at บ้านขนมแดง</h5><span class="mu">You may: chat with the team, answer sends and posts.</span>',btn('Join','p','h'),note('Not you? Just close this page.')),u='manut.ai/join/…')),
+  ("Open the link","Who invited you, to which shop, and exactly what you'll be able to do. One button.","Join.","—","Fronk ชวนคุณมาช่วยที่ บ้านขนมแดง · เข้าร่วม / Join",web(one('<h5>Fronk invited you to help at บ้านขนมแดง</h5><span class="mu">You may: chat with the team, answer private messages and replies.</span>',btn('Join','p','h'),note('Not you? Just close this page.')),u='manut.ai/join/…')),
   ("Sign in or sign up","The same link-by-email page as anyone, with the invited address filled in.","Send me a link.","—","",web(one('<h5>Create your sign-in</h5>',fld('Email','fai@example.com'),btn('Send me a link','p')),u='manut.ai/join/…')),
   ("In","Open in the app if it's installed, or carry on in the browser.","Pick.","—","เปิดในแอป · ใช้ในเบราว์เซอร์ต่อ",web(one('<h5>You’re in</h5><span class="mu">Welcome to บ้านขนมแดง, ฝ้าย.</span>',btn('Open the app','p'),btn('Continue in the browser')),u='manut.ai/join/…')),
  ],
