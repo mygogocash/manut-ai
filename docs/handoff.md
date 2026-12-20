@@ -4,6 +4,38 @@ Written so a new session in any tool can continue without the earlier conversati
 (rules and the owner's standing permissions), then this file, `docs/plan.md` and `docs/decisions/` (since item 128,
 one file per item beside `archive.md`, which holds every decision made before; its `README.md` says how to add one).
 
+## Now (20 Dec 2026)
+
+Newer than every section below; where they differ, this one holds.
+
+- **Who leads.** This T3 Code session leads in `~/.t3/worktrees/manut-ai/lead` (`origin/alpha`), while Orca stays off
+  so only one lead merges and marks (`docs/decisions/2026-12-20-owner-answers.md`).
+- **Multi-provider lanes and AGY priority.** Antigravity (`gemini-4-neon`) on Fronk's prepaid package (included usage
+  only, per-use billing off) is the first-choice builder and runs parallel file-disjoint builders ahead of the
+  CodeRabbit queue so included credits are used before they reset. Antigravity's third-party Claude quota is exhausted
+  until ~26 Dec 2026, so hard items (agent core, money, sign-in, security, approvals, native code) and hard/large
+  (> 2,000 lines) pre-reviews run on Claude (`claude-opus-5-5`). Codex (`gpt-6.3-astra`, using the signed-in Codex home
+  with the most usage left; `~/.codex`, `~/.codex-info-gogocash-co`, `~/.codex-personal` and `~/.codex-sub1` are
+  signed in on ChatGPT Team) is the second builder only when Gemini hits its package limit or underperforms. CodeRabbit
+  remains the merge gate for product PRs; docs and marks PRs merge on green CI.
+- **UX roadmap (#1106) M1–M5 unblocked.** All three M0 pull requests (#1169, #1170, #1171) merged into `alpha` on
+  20 Dec, and M1 through M5 now run automatically in dependency order.
+- **Merged on 20 Dec (so far).** #1169 (UX R02 states), #1170 (UX U01 reuse), #1171 (UX R01 journeys), Dependabot
+  #1137 (5 dev-dep minor/patch bumps) and #1139 (`@xterm/xterm` 6.1.0-beta.340). #433 (item 299 Blacksmith CI) was
+  closed as superseded by #491 (Depot runners), keeping branch `chore/ci-runner`. Dependabot #1138 and #1140 were asked
+  to rebase after #1137/#1139 updated `pnpm-lock.yaml`.
+- **Rescued and pushed.** `fix/needs-you-states` (362, commit `3aef99187`) and `feat/diff-file-column` (367, commit
+  `24a2c197f`) were committed as WIP and pushed to origin.
+- **In flight.** #1180 (377, CodeRabbit fixes on Claude Opus), 367 (`feat/diff-file-column`), 369 (`fix/weblinks-truth`),
+  372 (`feat/simple-owner-preview`), 379 (`docs/align-offline-approvals`), 365 (`feat/routines-states`), 366
+  (`feat/rename-chat`), #1130 (`feat/ux-1130-command-groups`), #1110 (`feat/ux-1110-skip-setup`), 376
+  (`chore/lead-tools-376`), and #1092 (`fix/crpm9a-stream-mask`, queued behind #1180 due to `docs/second-window.md`
+  overlap).
+- **Disk.** 22 verified old worktrees (all merged or clean in `alpha`) and `~/Library/Caches/manut-ai-cargo-target-221k`
+  (8.6 GB) were removed; `agent-a763151939fff8229` was kept because its commit `f3bbed96e` is not an ancestor of
+  `alpha`. macOS APFS Time Machine local snapshots currently hold the reclaimed blocks purgeable (~14 GiB reported
+  free on `/System/Volumes/Data`).
+
 ## Now (15 Dec 2026)
 
 Newer than every section below; where they differ, this one holds.
