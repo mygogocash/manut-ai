@@ -1,0 +1,18 @@
+{
+  "row": "RES-02",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Every version stays findable and one is accepted; a late answer to v1 cannot overwrite v2 (#1158).",
+  "given": {
+    "result": "promo page",
+    "versions": [
+      "v1",
+      "v2"
+    ],
+    "accepted": null
+  },
+  "when": "Accept v2, then a delayed change request for v1 arrives.",
+  "expect": "v2 stays accepted; v1's answer opens the latest comparison.",
+  "at_base": "A made item is kept once per workspace and attempt (apps/api/src/made-store.ts:14); there is no version chain or accepted mark.",
+  "existing_test": "none."
+}

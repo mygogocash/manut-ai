@@ -1,0 +1,19 @@
+{
+  "row": "WS-04",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Removing a member ends their pending asks through approval-core's withdrawTransition (#1090).",
+  "given": {
+    "member": "helper-1",
+    "pendingAsk": {
+      "id": "req-1",
+      "kind": "reply",
+      "status": "pending",
+      "revision": 1
+    }
+  },
+  "when": "The owner removes helper-1 (POST /routines/team/remove), then someone answers req-1 at revision 1.",
+  "expect": "req-1 reads superseded (withdrawn); the answer is refused superseded and nothing is sent.",
+  "at_base": "The removal route changes the team record only (apps/api/src/routine-store.ts:780-801); req-1 stays pending and answerable.",
+  "existing_test": "none."
+}
