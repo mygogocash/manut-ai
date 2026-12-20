@@ -114,12 +114,12 @@
   display: none;
   align-items: center;
 }
-.lane-view-overflow-btn[data-held="true"] {
+.lane-view-overflow > .k-icon[data-held="true"] {
   opacity: 0.7;
 }
 .lane-view-menu-h {
   padding: 4px 10px 4px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;

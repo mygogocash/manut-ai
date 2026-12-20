@@ -237,7 +237,7 @@ function LaneViewOverflow({
       <button
         ref={triggerRef}
         type="button"
-        className="ui-ib k-icon lane-view-overflow-btn"
+        className="ui-ib k-icon"
         aria-label={t("lane.viewSwitch.overflow")}
         title={why ?? t("lane.viewSwitch.overflowTip")}
         aria-haspopup="menu"
