@@ -234,7 +234,8 @@ test("a key the chat shows masked is found masked: the key itself is never a mat
   await group(page, 1).getByTestId("activity-step").click();
   const line = group(page, 1).locator(".dv-l.add");
   await expect(line).toBeVisible();
-  const drawn = ((await line.textContent()) ?? "").trim();
+  // `.dv-t` holds what is drawn on screen; `.dv-say` is the screen-reader cue ("added ") skipped by Find (item 367)
+  const drawn = ((await line.locator(".dv-t").textContent()) ?? "").trim();
   expect(drawn).toContain("PROMPTPAY_KEY");
   expect(drawn).not.toContain(KEY);
   expect(await tl(page).textContent()).not.toContain(KEY);
