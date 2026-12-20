@@ -28,8 +28,10 @@ export function jobOffers(job: Pick<Job, "stage" | "next">): JobNextAct[] {
 
 /** The line a job that ended badly shows when its runtime has no road for what its stage would offer, so the person is told
  *  rather than left with nothing to press; null when there is an offer, or nothing to offer at this stage. `redo` says whether
- *  Do it again with a note is there, which then is the way to run the job again. */
+ *  Do it again with a note is there, which then is the way to run the job again. An unconfirmed job always explains why no
+ *  retry is offered, because the send may already have gone out. */
 export function noOfferLine(job: Pick<Job, "stage" | "next" | "redo">): Key | null {
+  if (job.stage === "unconfirmed") return "canvas.next.unconfirmed";
   // A runtime that lists `next`, even empty, has the road: an empty list says nothing is left to do for this job (a failed step
   // already skipped), which is not "not here yet".
   if (!BY_STAGE[job.stage] || job.next !== undefined) return null;

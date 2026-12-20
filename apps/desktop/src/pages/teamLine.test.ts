@@ -54,6 +54,7 @@ describe("why a member is not at work", () => {
   it("is when the last job finished for a member with nothing to do, not counting a job still open", () => {
     const jobs = [job({ id: "a", stage: "sent", at: 2_000 }), job({ id: "b", stage: "checked", at: 5_000 }), job({ id: "c", stage: "working", at: 9_000 }), job({ id: "d", stage: "proposed", at: 9_500 }), job({ id: "e", stage: "failed", at: 4_000 })];
     expect(teamLine({ ...base, status: "idle", jobs })).toEqual({ kind: "idle", last: 5_000 });
+    expect(teamLine({ ...base, status: "idle", jobs: [...jobs, job({ id: "f", stage: "unconfirmed", at: 6_000 })] })).toEqual({ kind: "idle", last: 6_000 });
     expect(teamLine({ ...base, status: "idle", jobs: [jobs[2], jobs[3]] })).toEqual({ kind: "idle", last: null });
     expect(teamLine({ ...base, status: "idle" })).toEqual({ kind: "idle", last: null });
   });

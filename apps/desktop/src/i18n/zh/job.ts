@@ -9,6 +9,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.step.checked": "已核对",
   "job.step.drafted": "已起草",
   "job.step.failed": "失败",
+  "job.step.unconfirmed": "未确认",
   "job.step.cancelled": "你已取消",
   "job.step.partly": "部分完成",
   "job.to.waiting": "等待中",

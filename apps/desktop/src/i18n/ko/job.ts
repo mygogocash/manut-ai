@@ -9,6 +9,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.step.checked": "확인됨",
   "job.step.drafted": "초안 작성됨",
   "job.step.failed": "실패",
+  "job.step.unconfirmed": "확인 안 됨",
   "job.step.cancelled": "내가 취소함",
   "job.step.partly": "일부 완료",
   "job.to.waiting": "대기 중",

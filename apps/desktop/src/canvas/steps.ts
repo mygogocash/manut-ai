@@ -51,7 +51,7 @@ export const PLANNED_STEP_CHARS_MAX = 200;
 /** The stages a job is still going in: it works, waits for the owner, or is held by Pause everyone. */
 const GOING: ReadonlySet<JobStage> = new Set<JobStage>(["proposed", "approved", "working", "paused"]);
 /** The stages after which a step still marked running did not finish. */
-const CUT: ReadonlySet<JobStage> = new Set<JobStage>(["cancelled", "paused", "failed", "partly"]);
+const CUT: ReadonlySet<JobStage> = new Set<JobStage>(["cancelled", "paused", "failed", "unconfirmed", "partly"]);
 
 /** Whether the job has ended, so Stop gives way to Do it again, Something was wrong and Replay. */
 export const jobEnded = (stage: JobStage): boolean => !GOING.has(stage);
@@ -133,6 +133,7 @@ const TAG: Record<JobStage, { word: Key; tone: "work" | "wait" | "ok" | "bad" | 
   drafted: { word: "canvas.tag.done", tone: "ok" },
   cancelled: { word: "canvas.tag.stopped", tone: "idle" },
   failed: { word: "canvas.tag.look", tone: "bad" },
+  unconfirmed: { word: "canvas.tag.unconfirmed", tone: "wait" },
   partly: { word: "canvas.tag.look", tone: "wait" },
 };
 

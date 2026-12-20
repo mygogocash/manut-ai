@@ -41,6 +41,7 @@ const TAG: Record<JobStage, { word: Key; cls: string }> = {
   sent: { word: "job.step.sent", cls: "tag ok" },
   checked: { word: "job.step.checked", cls: "tag ok" },
   failed: { word: "job.step.failed", cls: "tag err" },
+  unconfirmed: { word: "job.step.unconfirmed", cls: "tag warn" },
   cancelled: { word: "job.step.cancelled", cls: "tag" },
   partly: { word: "job.step.partly", cls: "tag warn" },
   drafted: { word: "job.step.drafted", cls: "tag ok" },

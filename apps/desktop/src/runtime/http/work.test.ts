@@ -78,6 +78,16 @@ describe("where a job stands", () => {
     // the request left with no answer (expired, withdrawn): nothing went out
     expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "expired" }] }), false, T)).toBe("cancelled");
     expect(stageOf(task({ attempts: [asked], actions: [] }), false, T)).toBe("cancelled");
+    // an action whose outcome is unknown reads unconfirmed, never failed, while confirmed and approved stay ahead of it (item 360b)
+    expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "unknown" }] }), false, T)).toBe("unconfirmed");
+    expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "unknown" }, { ...action, id: "x2", state: "failed" }] }), false, T)).toBe("unconfirmed");
+    expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "confirmed" }, { ...action, id: "x2", state: "unknown" }] }), false, T)).toBe("sent");
+    expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "approved" }, { ...action, id: "x2", state: "unknown" }] }), false, T)).toBe("approved");
+    expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "failed" }] }), false, T)).toBe("failed");
+    // a failed member run or failed task with an unknown action also reads unconfirmed
+    expect(stageOf(task({ attempts: [attempt({ outcome: "failed", reason: "budget" })], actions: [{ ...action, state: "unknown" }] }), false, T)).toBe("unconfirmed");
+    expect(stageOf(task({ attempts: [], state: "failed", actions: [{ ...action, state: "unknown" }] }), false, T)).toBe("unconfirmed");
+    expect(stageOf(task({ attempts: [], state: "failed", actions: [{ ...action, state: "failed" }] }), false, T)).toBe("failed");
   });
 
   it("gives a run no time it does not know, and a job that is still running no total time", () => {
@@ -116,6 +126,14 @@ describe("what a member's job offers next (item 237o2)", () => {
     for (const state of ["confirmed", "unknown", "failed", "dispatching", "proposed"]) {
       expect(job([asked], { actions: [{ ...action, state }] })?.next, state).toEqual([]);
     }
+    // A failed run with an unknown action reads unconfirmed and never offers retry or skip, so a send that may have gone out is never repeated (item 360b).
+    const unconfirmed = job([attempt({ outcome: "failed", reason: "budget" })], { actions: [{ ...action, state: "unknown" }] });
+    expect(unconfirmed?.stage).toBe("unconfirmed");
+    expect(unconfirmed?.next).toEqual([]);
+    // A failed run with only a failed action stays failed and keeps retry and skip.
+    const failedOnly = job([attempt({ outcome: "failed", reason: "budget" })], { actions: [{ ...action, state: "failed" }] });
+    expect(failedOnly?.stage).toBe("failed");
+    expect(failedOnly?.next).toEqual(["retry", "skip"]);
   });
 
   it("reads a skipped run as Partly done, its step struck as skipped, with nothing left to offer, and moves the job's time", () => {

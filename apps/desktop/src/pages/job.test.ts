@@ -81,6 +81,7 @@ describe("a stage", () => {
     ["sent", "Sent", "tag ok"],
     ["checked", "Checked", "tag ok"],
     ["failed", "Failed", "tag err"],
+    ["unconfirmed", "Not confirmed", "tag warn"],
     ["cancelled", "Cancelled by you", "tag"],
     ["partly", "Partly done", "tag warn"],
   ];

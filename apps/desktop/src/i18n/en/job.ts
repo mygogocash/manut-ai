@@ -7,6 +7,7 @@ export const job = {
   "job.step.checked": "Checked",
   "job.step.drafted": "Drafted",
   "job.step.failed": "Failed",
+  "job.step.unconfirmed": "Not confirmed",
   "job.step.cancelled": "Cancelled by you",
   "job.step.partly": "Partly done",
   "job.to.waiting": "Waiting",
