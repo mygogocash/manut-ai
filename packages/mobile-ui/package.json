@@ -27,7 +27,7 @@
     "@manut/ui-kit": "workspace:*",
     "@manut/voice": "workspace:*",
     "@xterm/addon-fit": "0.12.0-beta.334",
-    "@xterm/xterm": "6.1.0-beta.338"
+    "@xterm/xterm": "6.1.0-beta.340"
   },
   "peerDependencies": {
     "react": "^19",

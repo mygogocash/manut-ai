@@ -1,0 +1,17 @@
+{
+  "row": "DEP-01",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Show deployment only with its own evidence (#1116).",
+  "given": {
+    "pullRequest": {
+      "state": "merged",
+      "base": "main"
+    },
+    "deployment": null
+  },
+  "when": "Draw the lane after the merge.",
+  "expect": "Merged, and may be deployed from there. Never Live.",
+  "at_base": "The owner's view says a merge may be deployed and that the app cannot know what is built (apps/desktop/src/code/ownerButton.tsx:198-200); the flow spec draws Live after publishing (docs/design/redesign/flows/code.md:51-56).",
+  "existing_test": "none."
+}
