@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-// Interactive DOM regression tests for UX U02 (#1130): keyboard-only navigation across duplicate titles in different
-// groups, active workspace display, loading/failed/offline inline recovery with scoped retry, late response rejection
-// across workspace switches, selection stability, focus restoration on every close path, authorization boundaries, and locales.
-import { act } from "react";
+// Interactive DOM regression tests driving real OpenPalette for UX U02 (#1130): keyboard-only navigation across
+// duplicate titles in different groups, initial selection locking before any arrow press, active workspace display,
+// loading/failed/offline inline recovery outside role="listbox" with polite live-region announcements and scoped retry,
+// late response rejection across workspace switches, live authorization re-checks, focus restoration, and all four locales.
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDrafts, setDraft } from "../app/drafts";
@@ -10,12 +11,12 @@ import { setDraftShop } from "../app/draftScope";
 import { forgetKeys } from "../app/keys";
 import { reloadStash } from "../app/stash";
 import { LANGS, setLang, t } from "../i18n";
-import { OpError } from "../runtime/opError";
 import type { MadeItem } from "../runtime/made";
 import type { JobRow } from "../runtime/mission";
+import { OpError } from "../runtime/opError";
 import { createStore, type BridgeLike, type Store } from "../state/store";
 import { OpenPalette, PaletteView } from "./Palette";
-import type { Group } from "./groups";
+import { usePlace, type BoxPlace } from "./places";
 import type { PaletteSourceFetchers } from "./sources";
 import { closePalette, openPalette, paletteOpen } from "./state";
 
@@ -102,6 +103,13 @@ function pressKey(target: HTMLElement, key: string, extra: KeyboardEventInit = {
   return ev;
 }
 
+/** Test harness that registers an optional chat-box place so Actions includes voice mode alongside the other four groups. */
+function WithBoxPlace({ box, fetchers }: { box: BoxPlace | null; fetchers: PaletteSourceFetchers }) {
+  usePlace("box", box);
+  const [key] = useState(0);
+  return <OpenPalette key={key} leaving={false} mode="commands" fetchers={fetchers} />;
+}
+
 describe("Palette interactive UX U02 recovery, navigation, authorization and focus", () => {
   let host: HTMLDivElement;
   let root: Root;
@@ -162,68 +170,127 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     vi.restoreAllMocks();
   });
 
-  it("navigates solely by keyboard across duplicate titles in different groups and opens each exact destination", async () => {
-    const opened: string[] = [];
-    const groups: Group[] = [
-      { key: "chats", heading: "pal.chats", icon: "clock", rows: [{ id: "chat:dup", label: "Voice", run: () => opened.push("chat") }] },
-      { key: "files-drafts", heading: "pal.filesDrafts", icon: "file-text", rows: [{ id: "draft:dup", label: "Voice", run: () => opened.push("draft") }] },
-      { key: "members", heading: "pal.members", icon: "user", rows: [{ id: "member:dup", label: "Voice", run: () => opened.push("member") }] },
-      { key: "actions", heading: "pal.do", icon: "chevron-right", rows: [{ id: "do:dup", label: "Voice", run: () => opened.push("action") }] },
-      { key: "settings", heading: "pal.settings", icon: "gear", rows: [{ id: "go:settings:voice", label: "Voice", run: () => opened.push("settings") }] },
+  it("drives real OpenPalette solely by keyboard across duplicate titles in all five groups and opens each exact destination", async () => {
+    setDraft("nam", "Voice", "shop-a");
+    const openThreadSpy = vi.spyOn(fixture.store.actions, "openThread");
+    const selectBotSpy = vi.spyOn(fixture.store.actions, "selectBot");
+    const openMemberSpy = vi.spyOn(fixture.store.actions, "openMemberPage");
+    const openSettingsSpy = vi.spyOn(fixture.store.actions, "openSettings");
+    const toggleModeSpy = vi.fn();
+
+    const box: BoxPlace = {
+      micLive: () => false,
+      modeLive: () => false,
+      spoken: () => "English",
+      toggleMic: () => {},
+      toggleMode: toggleModeSpy,
+    };
+    const idleFetchers: PaletteSourceFetchers = {
+      chats: async () => ({ jobs: [], shop: "shop-a" }),
+      filesDrafts: async () => ({ items: [], shop: "shop-a" }),
+    };
+
+    const steps: Array<{ rowId: string; group: string; verify: () => void }> = [
+      { rowId: "chat:nam:t-voice", group: "chats", verify: () => expect(openThreadSpy).toHaveBeenCalledWith("nam", "t-voice") },
+      { rowId: "draft:chat:nam", group: "files-drafts", verify: () => expect(selectBotSpy).toHaveBeenCalledWith("nam") },
+      { rowId: "member:voice", group: "members", verify: () => expect(openMemberSpy).toHaveBeenCalledWith("voice") },
+      { rowId: "do:voice-mode", group: "actions", verify: () => expect(toggleModeSpy).toHaveBeenCalledTimes(1) },
+      { rowId: "go:settings:voice", group: "settings", verify: () => expect(openSettingsSpy).toHaveBeenCalledWith("voice") },
     ];
 
-    let cursor = 0;
-    const render = () =>
-      act(() => {
-        root.render(
-          <PaletteView
-            query="voice"
-            workspace="Northlight Studio"
-            groups={groups}
-            cursor={cursor}
-            onQuery={() => {}}
-            onPick={(r) => r.run()}
-            onHover={(i) => {
-              cursor = i;
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "ArrowDown") {
-                cursor = (cursor + 1) % 5;
-                render();
-              } else if (e.key === "Enter") {
-                groups[cursor].rows[0].run();
-              }
-            }}
-            onBackdrop={() => {}}
-          />,
-        );
-      });
-    render();
+    for (let targetIdx = 0; targetIdx < steps.length; targetIdx += 1) {
+      const mount = document.createElement("div");
+      host.append(mount);
+      const paletteRoot = createRoot(mount);
+      openPalette(null);
 
-    const input = host.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
-    expect(host.querySelector('[data-testid="palette-workspace"]')?.textContent).toBe("Workspace: Northlight Studio");
-
-    const expectedGroups = ["chats", "files-drafts", "members", "actions", "settings"];
-    for (let i = 0; i < expectedGroups.length; i += 1) {
-      expect(input.getAttribute("aria-activedescendant")).toBe(`palette-opt-${i}`);
-      const active = host.querySelector<HTMLElement>(`#palette-opt-${i}`)!;
-      expect(active.getAttribute("aria-selected")).toBe("true");
-      expect(active.getAttribute("data-group")).toBe(expectedGroups[i]);
-      expect(active.textContent).toContain("Voice");
-      act(() => {
-        pressKey(input, "Enter");
+      await act(async () => {
+        paletteRoot.render(<WithBoxPlace box={box} fetchers={idleFetchers} />);
       });
-      if (i < expectedGroups.length - 1) {
-        act(() => {
+      await settle();
+
+      const input = mount.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
+      expect(mount.querySelector('[data-testid="palette-workspace"]')?.textContent).toBe("Workspace: Northlight Studio");
+      await act(async () => setInputValue(input, "voice"));
+      await settle();
+
+      const rows = [...mount.querySelectorAll<HTMLElement>('[data-testid="palette-row"]')];
+      const idx = rows.findIndex((el) => el.getAttribute("data-row") === steps[targetIdx].rowId);
+      expect(idx, steps[targetIdx].rowId).toBeGreaterThanOrEqual(0);
+      expect(rows[idx].getAttribute("data-group")).toBe(steps[targetIdx].group);
+
+      for (let k = 0; k < idx; k += 1) {
+        await act(async () => {
           pressKey(input, "ArrowDown");
         });
       }
-    }
+      expect(input.getAttribute("aria-activedescendant")).toBe(`palette-opt-${idx}`);
+      expect(mount.querySelector(`#palette-opt-${idx}`)?.getAttribute("aria-selected")).toBe("true");
 
-    expect(opened).toEqual(["chat", "draft", "member", "action", "settings"]);
+      await act(async () => {
+        pressKey(input, "Enter");
+      });
+      expect(paletteOpen()).toBe(false);
+      steps[targetIdx].verify();
+
+      act(() => paletteRoot.unmount());
+      mount.remove();
+    }
   });
 
-  it("keeps local entries navigable while remote sources load, preserves selection stability when remote rows prepend, and recovers via keyboard-only scoped retry", async () => {
+  it("locks the initial highlighted row before any arrow or hover press so prepended remote rows do not hijack Enter", async () => {
+    // Remove local chats matching "voice" so Members ("Voice") renders first at index 0 before remote Chats arrive.
+    fixture.store.dispatch({ type: "threads", bot: "nam", threads: [] });
+    const chatsDeferred = deferred<{ jobs: JobRow[]; shop: string }>();
+    const openMemberSpy = vi.spyOn(fixture.store.actions, "openMemberPage");
+    const openJobSpy = vi.spyOn(fixture.store.actions, "openJob");
+
+    const fetchers: PaletteSourceFetchers = {
+      chats: () => chatsDeferred.promise,
+      filesDrafts: async () => ({ items: [], shop: "shop-a" }),
+    };
+
+    const mount = document.createElement("div");
+    host.append(mount);
+    const paletteRoot = createRoot(mount);
+    openPalette(null);
+
+    await act(async () => {
+      paletteRoot.render(<OpenPalette leaving={false} mode="commands" fetchers={fetchers} />);
+    });
+    const input = mount.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
+
+    await act(async () => setInputValue(input, "voice"));
+    await settle();
+
+    // Without pressing any arrow key or hovering, index 0 is member:voice and is immediately pinned.
+    expect(input.getAttribute("aria-activedescendant")).toBe("palette-opt-0");
+    expect(mount.querySelector("#palette-opt-0")?.getAttribute("data-row")).toBe("member:voice");
+
+    // Remote Chats resolves and prepends two matches ABOVE member:voice.
+    await act(async () => {
+      chatsDeferred.resolve({
+        jobs: [makeJob("r1", "Voice remote 1", 900), makeJob("r2", "Voice remote 2", 800)],
+        shop: "shop-a",
+      });
+      for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    });
+
+    // Selection stayed pinned on member:voice (shifted to index 2), NOT hijacked by r1 at index 0!
+    const activeId = input.getAttribute("aria-activedescendant")!;
+    expect(activeId).toBe("palette-opt-2");
+    expect(mount.querySelector(`#${activeId}`)?.getAttribute("data-row")).toBe("member:voice");
+
+    await act(async () => {
+      pressKey(input, "Enter");
+    });
+    expect(openMemberSpy).toHaveBeenCalledWith("voice");
+    expect(openJobSpy).not.toHaveBeenCalled();
+
+    act(() => paletteRoot.unmount());
+  });
+
+  it("renders source failures outside role='listbox', announces them even with other results, keeps local rows navigable, and recovers via keyboard-only scoped retry", async () => {
     setDraft("nam", "Voice note draft", "shop-a");
     let chatAttempts = 0;
     const chatsDeferred = deferred<{ jobs: JobRow[]; shop: string }>();
@@ -256,16 +323,28 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     const input = mount.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
     expect(mount.querySelector('[data-testid="palette-workspace"]')?.textContent).toBe("Workspace: Northlight Studio");
 
-    // Type "voice": local chat, local draft, member, and settings are all immediately navigable even though
+    // Type "voice": local chat, local draft, member, and settings are immediately navigable even though
     // remote Chats failed and remote Files and drafts is still loading.
     await act(async () => setInputValue(input, "voice"));
     await settle();
 
-    expect(mount.querySelector('[data-testid="palette-source-failed-chats"]')).not.toBeNull();
+    const listbox = mount.querySelector<HTMLElement>('[role="listbox"]')!;
+    const recovery = mount.querySelector<HTMLElement>('[data-testid="palette-recovery"]')!;
+    // Failure notice and interactive Try again button sit OUTSIDE role="listbox".
+    expect(listbox.querySelector("button")).toBeNull();
+    expect(listbox.querySelector('[data-testid="palette-source-failed-chats"]')).toBeNull();
+    expect(recovery.querySelector('[data-testid="palette-source-failed-chats"]')).not.toBeNull();
     expect(mount.querySelector('[data-testid="palette-source-loading-files-drafts"]')).not.toBeNull();
     expect(mount.querySelector('[data-testid="palette-status"]')).toBeNull();
 
-    // Move selection onto Settings › Voice using keyboard arrows (after local chat, local draft, and member).
+    // Polite live region announces BOTH the result count AND the Chats failure even when other groups have matches.
+    const liveRegion = mount.querySelector<HTMLElement>('[data-testid="palette-count"]')!;
+    expect(liveRegion.getAttribute("role")).toBe("status");
+    expect(liveRegion.getAttribute("aria-live")).toBe("polite");
+    expect(liveRegion.textContent).toContain("results");
+    expect(liveRegion.textContent).toContain("Search temporarily unavailable");
+
+    // Move selection onto Settings › Voice using keyboard arrows.
     const rowsBefore = [...mount.querySelectorAll<HTMLElement>('[data-testid="palette-row"]')];
     expect(rowsBefore.map((el) => el.getAttribute("data-row"))).toEqual(
       expect.arrayContaining(["chat:nam:t-voice", "draft:chat:nam", "member:voice", "go:settings:voice"]),
@@ -274,20 +353,28 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     expect(settingsIdxBefore).toBeGreaterThan(2);
 
     for (let i = 0; i < settingsIdxBefore; i += 1) {
-      await act(async () => pressKey(input, "ArrowDown"));
+      await act(async () => {
+        pressKey(input, "ArrowDown");
+      });
     }
     expect(input.getAttribute("aria-activedescendant")).toBe(`palette-opt-${settingsIdxBefore}`);
     expect(mount.querySelector(`#palette-opt-${settingsIdxBefore}`)?.getAttribute("data-row")).toBe("go:settings:voice");
 
-    // Use keyboard Tab to focus the inline scoped Retry button for Chats, then Shift+Tab wraps back to input, then Tab back to Retry.
-    await act(async () => pressKey(input, "Tab"));
+    // Use keyboard Tab to focus the inline scoped Retry button for Chats, Shift+Tab wraps back to input, Tab back to Retry.
+    await act(async () => {
+      pressKey(input, "Tab");
+    });
     const retryBtn = mount.querySelector<HTMLButtonElement>('[data-testid="palette-retry-chats"]')!;
     expect(document.activeElement).toBe(retryBtn);
 
-    await act(async () => pressKey(retryBtn, "Tab", { shiftKey: true }));
+    await act(async () => {
+      pressKey(retryBtn, "Tab", { shiftKey: true });
+    });
     expect(document.activeElement).toBe(input);
 
-    await act(async () => pressKey(input, "Tab"));
+    await act(async () => {
+      pressKey(input, "Tab");
+    });
     expect(document.activeElement).toBe(retryBtn);
 
     // Activate scoped Retry: focus returns to input BEFORE the Retry button unmounts, and only Chats retries.
@@ -308,7 +395,7 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
       for (let i = 0; i < 8; i += 1) await Promise.resolve();
     });
 
-    // Selection stayed locked onto Settings › Voice even though its index shifted down when remote rows prepended!
+    // Selection stayed locked onto Settings › Voice even though its index shifted down when remote rows prepended.
     const activeId = input.getAttribute("aria-activedescendant")!;
     const activeIndex = Number(activeId.replace("palette-opt-", ""));
     expect(activeIndex).toBeGreaterThan(settingsIdxBefore);
@@ -318,7 +405,9 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     expect(mount.querySelector('[data-testid="palette-source-failed-chats"]')).toBeNull();
 
     // Escape closes palette and restores focus to opener.
-    await act(async () => pressKey(input, "Escape"));
+    await act(async () => {
+      pressKey(input, "Escape");
+    });
     expect(paletteOpen()).toBe(false);
     expect(document.activeElement).toBe(opener);
 
@@ -382,7 +471,7 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     expect(rowIds).toContain("chat:job:b-only");
     expect(rowIds).not.toContain("chat:job:a-secret");
 
-    // In helper workspace Shop B, owner-only destinations (Activity, Automations, Add a member, Settings › Permission) are not offered.
+    // In helper workspace Shop B, owner-only destinations (Activity, Automations, Settings › Permission) are not offered.
     await act(async () => setInputValue(input, "activity"));
     await settle();
     const helperActivityIds = [...mount.querySelectorAll<HTMLElement>('[data-testid="palette-row"]')].map((r) => r.getAttribute("data-row"));
@@ -393,24 +482,29 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     const helperConsentIds = [...mount.querySelectorAll<HTMLElement>('[data-testid="palette-row"]')].map((r) => r.getAttribute("data-row"));
     expect(helperConsentIds).not.toContain("go:settings:consent");
 
-    // Simulate going offline: inline offline notice appears while local rows stay navigable.
+    // Simulate going offline: inline offline notice appears outside listbox while local rows stay navigable.
     fixture.offline = true;
     await act(async () => setInputValue(input, "voice"));
     await settle();
-    expect(mount.querySelector('[data-testid="palette-source-offline-chats"]')).not.toBeNull();
+    expect(mount.querySelector('[data-testid="palette-recovery"] [data-testid="palette-source-offline-chats"]')).not.toBeNull();
     expect(mount.querySelector('[data-row="go:settings:voice"]')).not.toBeNull();
 
     // Pressing Escape while focused on the offline Retry button still closes and restores focus to opener.
     const retryOffline = mount.querySelector<HTMLButtonElement>('[data-testid="palette-retry-chats"]')!;
     await act(async () => retryOffline.focus());
-    await act(async () => pressKey(retryOffline, "Escape"));
+    await act(async () => {
+      pressKey(retryOffline, "Escape");
+    });
     expect(paletteOpen()).toBe(false);
     expect(document.activeElement).toBe(opener);
 
     act(() => paletteRoot.unmount());
   });
 
-  it("prevents focus loss on backdrop mousedown, falls back cleanly if opener was removed, and blocks unauthorized row selection", async () => {
+  it("drives real OpenPalette to block stale chat selection after a mid-flight workspace switch and restore focus on backdrop click or opener removal", async () => {
+    const openThreadSpy = vi.spyOn(fixture.store.actions, "openThread");
+    const openDraftSpy = vi.spyOn(fixture.store.actions, "openDraft");
+
     const opener = document.createElement("button");
     opener.textContent = "Open";
     const fallbackBtn = document.createElement("button");
@@ -422,48 +516,49 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     host.append(mount);
     const paletteRoot = createRoot(mount);
 
-    const blockedRun = vi.fn();
-    let allowed = false;
-    const onBackdrop = () => closePalette();
-
     opener.focus();
     openPalette(opener);
 
-    await act(async () => {
-      paletteRoot.render(
-        <PaletteView
-          query="secret"
-          workspace="Northlight Studio"
-          groups={[
-            {
-              key: "actions",
-              heading: "pal.do",
-              icon: "chevron-right",
-              rows: [{ id: "do:owner-only", label: "Owner only", authorize: () => allowed, run: blockedRun }],
-            },
-          ]}
-          cursor={0}
-          onQuery={() => {}}
-          onPick={(row) => {
-            if (row.authorize && !row.authorize()) return;
-            closePalette();
-            row.run();
-          }}
-          onHover={() => {}}
-          onKeyDown={() => {}}
-          onBackdrop={onBackdrop}
-        />,
-      );
-    });
+    const fetchers: PaletteSourceFetchers = {
+      chats: async () => ({ jobs: [], shop: "shop-a" }),
+      filesDrafts: async () => ({ items: [makeMade("m-stale", "Voice brief", "job-stale")], shop: "shop-a" }),
+    };
 
-    // Picking a row whose live authorization check fails refuses to run or open it.
     await act(async () => {
-      mount.querySelector<HTMLElement>('[data-row="do:owner-only"]')!.click();
+      paletteRoot.render(<OpenPalette leaving={false} mode="commands" fetchers={fetchers} />);
     });
-    expect(blockedRun).not.toHaveBeenCalled();
+    await settle();
+
+    const input = mount.querySelector<HTMLInputElement>('[data-testid="palette-input"]')!;
+    await act(async () => setInputValue(input, "voice"));
+    await settle();
+
+    // Verify Shop A's chat row is currently highlighted at index 0 in real OpenPalette.
+    expect(mount.querySelector("#palette-opt-0")?.getAttribute("data-row")).toBe("chat:nam:t-voice");
+
+    // Simulate a workspace switch in the store before the Enter handler reads live store state (before React re-renders).
+    const baseState = fixture.store.getState();
+    const switchedState = { ...baseState, shops: { ...baseState.shops, current: "shop-b" } };
+    const getStateSpy = vi.spyOn(fixture.store, "getState").mockReturnValue(switchedState);
+
+    await act(async () => {
+      pressKey(input, "Enter");
+    });
+    // Live authorization guard inside real OpenPalette refused the stale Shop A chat row.
+    expect(openThreadSpy).not.toHaveBeenCalled();
+    expect(openDraftSpy).not.toHaveBeenCalled();
     expect(paletteOpen()).toBe(true);
 
-    // Backdrop mousedown calls preventDefault() so the browser does not steal focus back to document.body after restoreFocus.
+    // Same for clicking the rendered Shop A made draft row while store is already on Shop B.
+    const madeRowEl = mount.querySelector<HTMLElement>('[data-row="made:m-stale"]')!;
+    await act(async () => {
+      madeRowEl.click();
+    });
+    expect(openDraftSpy).not.toHaveBeenCalled();
+    expect(paletteOpen()).toBe(true);
+    getStateSpy.mockRestore();
+
+    // Real OpenPalette backdrop mousedown calls preventDefault() and restores focus to opener.
     const backdrop = mount.querySelector<HTMLElement>('[data-testid="palette-backdrop"]')!;
     const md = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
     await act(async () => {
@@ -483,7 +578,7 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
     act(() => paletteRoot.unmount());
   });
 
-  it("renders group headings, workspace indicator, and recovery labels across all four supported locales", () => {
+  it("renders group headings, workspace indicator, and plain recovery labels across all four supported locales", () => {
     for (const lang of LANGS) {
       setLang(lang);
       act(() => {
@@ -497,14 +592,14 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
                 heading: "pal.chats",
                 icon: "clock",
                 rows: [],
-                source: { phase: "failed", message: t("pal.sourceFailed"), retry: () => {} },
+                source: { phase: "failed", retry: () => {} },
               },
               {
                 key: "files-drafts",
                 heading: "pal.filesDrafts",
                 icon: "file-text",
                 rows: [],
-                source: { phase: "offline", message: t("pal.sourceOffline"), retry: () => {} },
+                source: { phase: "offline", retry: () => {} },
               },
               { key: "members", heading: "pal.members", icon: "user", rows: [{ id: "member:nam", label: "Nam", run: () => {} }] },
               { key: "actions", heading: "pal.do", icon: "chevron-right", rows: [{ id: "go:code", label: "Code", run: () => {} }] },
@@ -526,8 +621,8 @@ describe("Palette interactive UX U02 recovery, navigation, authorization and foc
       expect(text, lang).toContain(t("pal.members"));
       expect(text, lang).toContain(t("pal.do"));
       expect(text, lang).toContain(t("pal.settings"));
-      expect(text, lang).toContain(t("pal.sourceFailed"));
-      expect(text, lang).toContain(t("pal.sourceOffline"));
+      expect(text, lang).toContain(t("pal.sourceFailed", { group: t("pal.chats") }));
+      expect(text, lang).toContain(t("pal.sourceOffline", { group: t("pal.filesDrafts") }));
       expect(text, lang).toContain(t("pal.retry"));
     }
   });

@@ -221,3 +221,112 @@ for (const theme of ["light", "dark"] as const) {
     await expect(composer).toBeFocused();
   });
 }
+
+test("UX U02: shows loading, failed with scoped Try again recovery, and offline states while keeping other groups navigable", async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
+    localStorage.setItem("manut.onboarded", "1");
+    localStorage.setItem("manut.lang", "en");
+    const w = window as unknown as { __madeMode: "hang" | "fail" | "offline" | "ok"; __releaseMade?: () => void };
+    w.__madeMode = "hang";
+    const now = Date.now();
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
+    const studio = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon", role: "owner" };
+    let n = 0;
+    (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+      transformCallback: () => ++n,
+      invoke: async (cmd: string, args: { url?: string; method?: string }) => {
+        if (cmd === "windows_bootstrap") return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
+        if (cmd === "api_session_read") {
+          return JSON.stringify({ v: 1, origin: "https://dev.manut.xyz", tenant: "apple:owner-1", deviceId: "device-1", accessToken: "access-1", refreshToken: "refresh-1", accessExpiresAt: now + 3_600_000, signedInAt: now });
+        }
+        if (cmd === "shop_cache_write" || cmd === "shop_cache_read" || cmd === "shop_cache_clear") return null;
+        if (cmd !== "api_request") return null;
+        const url = new URL(String(args.url));
+        const key = `${args.method} ${url.pathname}`;
+        if (key === "GET /v1/shops") return reply(200, { shops: [studio] });
+        if (key === "POST /v1/shops/session") {
+          return reply(200, {
+            shop: { id: studio.id, name: studio.name, ownerName: studio.ownerName },
+            role: "owner",
+            session: { accessToken: "mos1.shop-a", expiresAt: iso(now + 30 * 86_400_000) },
+            account: { id: "owner-account-1" },
+          });
+        }
+        if (key === "POST /v1/feed/ticket") return reply(404, { error: "not_found" });
+        if (key === "GET /v1/approvals") return reply(200, { state: url.searchParams.get("state") ?? "open", approvals: [] });
+        if (key === "GET /v1/tasks") return reply(200, { tasks: [] });
+        if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
+        if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
+        if (key === "GET /v1/routines") return reply(200, { tenant: studio.id, team: { paused: false, since: null, members: ["nam"] }, routines: [] });
+        if (key === "GET /v1/made") {
+          if (w.__madeMode === "hang") {
+            await new Promise<void>((res) => {
+              w.__releaseMade = res;
+            });
+            return reply(503, { error: "unavailable" });
+          }
+          if (w.__madeMode === "fail") return reply(503, { error: "unavailable" });
+          if (w.__madeMode === "offline") return Promise.reject("offline");
+          return reply(200, {
+            items: [
+              {
+                id: "made-winter",
+                kind: "page",
+                name: "Winter voice menu",
+                member: "nam",
+                taskId: "task-winter",
+                createdAt: now,
+                body: { format: "markdown", text: "# Winter voice menu" },
+              },
+            ],
+            next: null,
+          });
+        }
+        return reply(404, { error: "not_found" });
+      },
+    };
+  });
+
+  await page.goto("/");
+  await expect(page.getByTestId("shop-switch")).toContainText("Northlight Studio");
+  const key = await mod(page);
+
+  // 1. Loading state: Files and drafts shows skeleton/loading while Settings stays navigable.
+  await page.keyboard.press(`${key}+k`);
+  await expect(page.getByTestId("palette")).toBeVisible();
+  await expect(page.getByTestId("palette-workspace")).toContainText("Workspace: Northlight Studio");
+  await page.getByTestId("palette-input").fill("voice");
+  await expect(page.getByTestId("palette-source-loading-files-drafts")).toBeVisible();
+  await expect(page.locator('[data-testid="palette-row"][data-row="go:settings:voice"]')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as { __releaseMade?: () => void }).__releaseMade))).toBe(true);
+
+  // 2. Failed state: releasing the hung request with 503 renders recovery outside role="listbox" with scoped Try again.
+  await page.evaluate(() => {
+    (window as unknown as { __madeMode: string }).__madeMode = "fail";
+    (window as unknown as { __releaseMade?: () => void }).__releaseMade?.();
+  });
+  const recovery = page.getByTestId("palette-recovery");
+  await expect(recovery.getByTestId("palette-source-failed-files-drafts")).toBeVisible();
+  await expect(page.locator('[role="listbox"] button')).toHaveCount(0);
+  await expect(page.locator('[data-testid="palette-row"][data-row="go:settings:voice"]')).toBeVisible();
+
+  // 3. Offline state: retrying while offline renders the offline notice with scoped Try again while Settings stays navigable.
+  await page.evaluate(() => {
+    (window as unknown as { __madeMode: string }).__madeMode = "offline";
+  });
+  await recovery.getByTestId("palette-retry-files-drafts").click();
+  await expect(recovery.getByTestId("palette-source-offline-files-drafts")).toBeVisible();
+  await expect(page.locator('[data-testid="palette-row"][data-row="go:settings:voice"]')).toBeVisible();
+
+  // 4. Scoped recovery: retrying once online populates Files and drafts and clears the failure banner.
+  await page.evaluate(() => {
+    (window as unknown as { __madeMode: string }).__madeMode = "ok";
+  });
+  await recovery.getByTestId("palette-retry-files-drafts").click();
+  await expect(page.getByTestId("palette-group-files-drafts")).toContainText("Winter voice menu");
+  await expect(page.getByTestId("palette-recovery")).toHaveCount(0);
+});

@@ -210,22 +210,36 @@ describe("PaletteSourceLoader", () => {
     loader.dispose();
   });
 
-  it("drops responses whose shop tag does not match the active workspace and drops late completions after dispose", async () => {
+  it("settles mismatched-workspace responses as failed with scoped retry instead of hanging in loading, and drops late completions after dispose", async () => {
     const pending = deferred<{ jobs: JobRow[]; shop: string }>();
+    let madeCalls = 0;
     const loader = new PaletteSourceLoader(
       {
         chats: () => pending.promise,
-        filesDrafts: async () => ({ items: [makeMade("wrong", "Wrong shop item")], shop: "other-shop" }),
+        filesDrafts: async () => {
+          madeCalls += 1;
+          if (madeCalls === 1) return { items: [makeMade("wrong", "Wrong shop item")], shop: "other-shop" };
+          return { items: [makeMade("right", "Shop A item")], shop: "shop-a" };
+        },
       },
       noop,
     );
 
     loader.sync({ workspace: "shop-a", query: "x", offline: false, switching: false });
     await flush();
-    // Cross-workspace tagged made.list answer is ignored.
+    // Cross-workspace tagged made.list answer is dropped and settled as failed with a scoped retry (never stuck loading).
     expect(loader.state.made).toEqual([]);
+    expect(loader.state.filesDrafts.phase).toBe("failed");
+    expect(loader.state.filesDrafts.message).toBe(t("pal.sourceFailed", { group: t("pal.filesDrafts") }));
+    expect(loader.state.filesDrafts.retry).toBeTypeOf("function");
 
-    // Dispose before pending chats resolves.
+    // Scoped retry recovers cleanly once the matching workspace responds.
+    loader.state.filesDrafts.retry!();
+    await flush();
+    expect(loader.state.filesDrafts.phase).toBe("ready");
+    expect(loader.state.made.map((m) => m.id)).toEqual(["right"]);
+
+    // Dispose before pending chats resolves drops the late completion.
     loader.dispose();
     pending.resolve({ jobs: [makeJob("late", "Late after close")], shop: "shop-a" });
     await flush();
@@ -247,8 +261,9 @@ describe("PaletteSourceLoader", () => {
 
     loader.sync({ workspace: "shop-a", query: "job", offline: true, switching: false });
     expect(loader.state.chats.phase).toBe("offline");
-    expect(loader.state.chats.message).toBe(t("pal.sourceOffline"));
+    expect(loader.state.chats.message).toBe(t("pal.sourceOffline", { group: t("pal.chats") }));
     expect(loader.state.filesDrafts.phase).toBe("offline");
+    expect(loader.state.filesDrafts.message).toBe(t("pal.sourceOffline", { group: t("pal.filesDrafts") }));
 
     // Reconnect triggers automatic recovery.
     online = true;
@@ -288,17 +303,17 @@ describe("PaletteSourceLoader", () => {
     expect(classifySourceError(new OpError("not_yet", "Not yet"), false)).toEqual({ kind: "unsupported" });
     expect(classifySourceError(new OpError("owner_only", "Owner only"), false)).toEqual({ kind: "auth" });
     expect(classifySourceError(new OpError("signed_out", "Signed out"), false)).toEqual({ kind: "auth" });
-    expect(classifySourceError(new OpError("offline", "No network"), false)).toEqual({
+    expect(classifySourceError(new OpError("offline", "No network"), false, "chats")).toEqual({
       kind: "offline",
-      message: t("pal.sourceOffline"),
+      message: t("pal.sourceOffline", { group: t("pal.chats") }),
     });
-    expect(classifySourceError(new Error("boom"), true)).toEqual({
+    expect(classifySourceError(new Error("boom"), true, "files-drafts")).toEqual({
       kind: "offline",
-      message: t("pal.sourceOffline"),
+      message: t("pal.sourceOffline", { group: t("pal.filesDrafts") }),
     });
-    expect(classifySourceError(new Error("boom"), false)).toEqual({
+    expect(classifySourceError(new Error("boom"), false, "files-drafts")).toEqual({
       kind: "failed",
-      message: t("pal.sourceFailed"),
+      message: t("pal.sourceFailed", { group: t("pal.filesDrafts") }),
     });
   });
 
@@ -322,8 +337,9 @@ describe("PaletteSourceLoader", () => {
 });
 
 describe("filesDraftsRows authorization and workspace boundaries", () => {
-  it("lists only active-workspace drafts and authorized destinations, and re-checks workspace before running", () => {
+  it("lists only active-workspace drafts and authorized destinations, and re-checks workspace and role before running", () => {
     let current = "shop-a";
+    let owner = true;
     const opened: string[] = [];
 
     const rows = filesDraftsRows({
@@ -353,6 +369,7 @@ describe("filesDraftsRows authorization and workspace boundaries", () => {
       sessions: [{ id: "sess-1", title: "Checkout refactor" }],
       actions: {
         isCurrentWorkspace: () => current === "shop-a",
+        isAuthorizedForMade: () => current === "shop-a" && owner,
         openHome: () => opened.push("home"),
         openBot: (b) => opened.push(`bot:${b}`),
         openThread: (b, th) => opened.push(`thread:${b}:${th}`),
@@ -379,15 +396,23 @@ describe("filesDraftsRows authorization and workspace boundaries", () => {
     expect(ids).not.toContain("draft:chat:agent:gone");
     expect(ids).toContain("made:m1");
 
-    // Works while workspace matches.
-    rows.find((r) => r.id === "made:m1")!.run();
+    // Works while workspace and owner role match.
+    const madeRow = rows.find((r) => r.id === "made:m1")!;
+    madeRow.run();
     expect(opened).toEqual(["draft:job-1"]);
 
-    // Switching workspace before running blocks opening the stale match.
-    current = "shop-b";
-    const madeRow = rows.find((r) => r.id === "made:m1")!;
+    // Losing owner role in the same workspace blocks opening the remote made row.
+    owner = false;
     expect(madeRow.authorize?.()).toBe(false);
     madeRow.run();
+    expect(opened).toEqual(["draft:job-1"]);
+
+    // Switching workspace also blocks opening stale local drafts.
+    owner = true;
+    current = "shop-b";
+    const draftRow = rows.find((r) => r.id === "draft:chat:nam")!;
+    expect(draftRow.authorize?.()).toBe(false);
+    draftRow.run();
     expect(opened).toEqual(["draft:job-1"]);
   });
 });
@@ -433,7 +458,7 @@ describe("grouped typed results, within-group caps, and selection stability", ()
     const degraded = buildGroups(baseCtx(), "zzzz", [], {
       sources: {
         chats: { phase: "failed", message: "Failed", retry },
-        "files-drafts": { phase: "offline", message: t("pal.sourceOffline"), retry },
+        "files-drafts": { phase: "offline", message: t("pal.sourceOffline", { group: t("pal.filesDrafts") }), retry },
         members: { phase: "ready" },
       },
     });

@@ -32,9 +32,11 @@ export interface FilesDraftsInput {
   threads: Readonly<Record<string, readonly ThreadRow[]>>;
   /** Known local coding sessions. */
   sessions: readonly { id: string; title?: string; agentTitle?: string; promptTitle?: string; cwd?: string }[];
-  /** Navigation callbacks; `isCurrentWorkspace` re-checks the active workspace right before opening. */
+  /** Navigation callbacks; `isCurrentWorkspace` and `isAuthorizedForMade` re-check workspace and role right before opening. */
   actions: {
     isCurrentWorkspace: () => boolean;
+    /** Optional role/ownership re-check for remote team-made items; defaults to `isCurrentWorkspace`. */
+    isAuthorizedForMade?: () => boolean;
     openHome: () => void;
     openBot: (bot: string) => void;
     openThread: (bot: string, thread: string) => void;
@@ -148,6 +150,7 @@ export function filesDraftsRows(input: FilesDraftsInput): Row[] {
   }
 
   // 4. Remote workspace team-made drafts and files (from made.list).
+  const guardMade = () => (input.actions.isAuthorizedForMade ? input.actions.isAuthorizedForMade() : guardWorkspace());
   for (const item of input.made) {
     const who = botMap.get(item.who) ?? item.who;
     rows.push({
@@ -156,9 +159,9 @@ export function filesDraftsRows(input: FilesDraftsInput): Row[] {
       hint: who,
       keywords: [item.kind, who],
       icon: madeIcon(item.kind),
-      authorize: guardWorkspace,
+      authorize: guardMade,
       run: () => {
-        if (!guardWorkspace()) return;
+        if (!guardMade()) return;
         if (item.chat?.job) {
           if (item.status === "draft") input.actions.openDraft(item.chat.job);
           else input.actions.openJob(item.chat.job);

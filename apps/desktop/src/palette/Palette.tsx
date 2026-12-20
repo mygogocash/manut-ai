@@ -104,15 +104,33 @@ export function pointerMoved(last: { x: number; y: number } | null, x: number, y
   return last !== null && (last.x !== x || last.y !== y);
 }
 
-/** One polite announcement string for the palette's status live region: result count when matches exist, else first degraded source. */
+/** Formats one degraded source's user-facing message, naming its group in plain words. */
+function sourceNoticeText(group: Group): string {
+  const src = group.source;
+  if (!src) return "";
+  if (src.message) return src.message;
+  const label = group.heading ? t(group.heading as Key) : t("pal.chats");
+  return t(src.phase === "offline" ? "pal.sourceOffline" : "pal.sourceFailed", { group: label });
+}
+
+/** One polite announcement string for the palette's status live region: combines typed result count with any degraded source
+ *  notices so failures are announced even when other groups still have matches. */
 function liveAnnouncement(query: string, results: number, groups: readonly Group[]): string {
-  if (query.trim() && results > 0) return t(results === 1 ? "pal.count1" : "pal.count", { n: results });
+  const parts: string[] = [];
+  if (query.trim() && results > 0) {
+    parts.push(t(results === 1 ? "pal.count1" : "pal.count", { n: results }));
+  }
+  const seen = new Set<string>();
   for (const g of groups) {
     if (g.source?.phase === "failed" || g.source?.phase === "offline") {
-      return g.source.message ?? t(g.source.phase === "offline" ? "pal.sourceOffline" : "pal.sourceFailed");
+      const msg = sourceNoticeText(g);
+      if (msg && !seen.has(msg)) {
+        seen.add(msg);
+        parts.push(msg);
+      }
     }
   }
-  return "";
+  return parts.join(" ");
 }
 
 export function PaletteView(p: PaletteViewProps) {
@@ -124,6 +142,8 @@ export function PaletteView(p: PaletteViewProps) {
   const total = flat(p.groups).length;
   const results = resultCount(p.groups);
   const liveText = liveAnnouncement(p.query, results, p.groups);
+  const listGroups = p.groups.filter((g) => g.rows.length > 0 || g.source?.phase === "loading");
+  const degradedSources = p.groups.filter((g) => g.source?.phase === "failed" || g.source?.phase === "offline");
   // where the pointer was at its last move over the list (none yet: the first move only notes it)
   const pointer = useRef<{ x: number; y: number } | null>(null);
   return (
@@ -192,7 +212,7 @@ export function PaletteView(p: PaletteViewProps) {
           aria-label={t(p.mode === "files" ? "files.quickOpen" : "pal.title")}
           data-testid="palette-list"
         >
-          {p.groups.map((g) => {
+          {listGroups.map((g) => {
             const headingId = g.heading ? `palette-group-h-${g.key}` : undefined;
             const headingText = g.heading ? t(g.heading as Key) : "";
             const src = g.source;
@@ -256,39 +276,47 @@ export function PaletteView(p: PaletteViewProps) {
                     <span className="pal-skel-bar" style={{ width: "44%" }} />
                   </div>
                 )}
-                {(src?.phase === "failed" || src?.phase === "offline") && (
-                  <div
-                    className={`pal-src pal-src-${src.phase}`}
-                    data-testid={`palette-source-${src.phase}-${g.key}`}
-                    data-source={g.key}
-                  >
-                    <Icon name="circle-alert" />
-                    <span className="pal-src-msg">
-                      {src.message ?? t(src.phase === "offline" ? "pal.sourceOffline" : "pal.sourceFailed")}
-                    </span>
-                    {src.retry && (
-                      <Button
-                        kind="quiet"
-                        className="pal-retry"
-                        aria-label={headingText ? t("pal.retrySource", { source: headingText }) : t("pal.retry")}
-                        testId={`palette-retry-${g.key}`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => (p.onRetry ? p.onRetry(g.key, src.retry!) : src.retry!())}
-                      >
-                        {t("pal.retry")}
-                      </Button>
-                    )}
-                  </div>
-                )}
               </li>
             );
           })}
-          {total === 0 && p.groups.length === 0 && (
+          {total === 0 && listGroups.length === 0 && degradedSources.length === 0 && (
             <li role="presentation" className="pal-none" data-testid="palette-none">
               {t("pal.none")}
             </li>
           )}
         </ul>
+        {/* Source failure and offline notices live outside role="listbox" so interactive Try again buttons keep valid ARIA roles. */}
+        {degradedSources.length > 0 && (
+          <div className="pal-recovery" data-testid="palette-recovery">
+            {degradedSources.map((g) => {
+              const src = g.source!;
+              const headingText = g.heading ? t(g.heading as Key) : "";
+              return (
+                <div
+                  key={g.key}
+                  className={`pal-src pal-src-${src.phase}`}
+                  data-testid={`palette-source-${src.phase}-${g.key}`}
+                  data-source={g.key}
+                >
+                  <Icon name="circle-alert" />
+                  <span className="pal-src-msg">{sourceNoticeText(g)}</span>
+                  {src.retry && (
+                    <Button
+                      kind="quiet"
+                      className="pal-retry"
+                      aria-label={headingText ? t("pal.retrySource", { source: headingText }) : t("pal.retry")}
+                      testId={`palette-retry-${g.key}`}
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => (p.onRetry ? p.onRetry(g.key, src.retry!) : src.retry!())}
+                    >
+                      {t("pal.retry")}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
         {/* The Search board's foot: what Return and Esc do, and, at the end, the key that opens this box (the person's own, and
             nothing when they gave it none). */}
         <div className="pal-foot" data-testid="palette-foot">
@@ -632,6 +660,7 @@ export function OpenPalette({
       sessions: laneStores.ss.list,
       actions: {
         isCurrentWorkspace: isSameWorkspace,
+        isAuthorizedForMade: isOwnerNow,
         openHome: () => s.openPage("home"),
         openBot: (bot) => void s.selectBot(bot),
         openThread: (bot, thread) => void s.openThread(bot, thread),
@@ -669,7 +698,7 @@ export function OpenPalette({
       if (laneFilePlace && files.failed) {
         return {
           phase: "failed",
-          message: t("pal.sourceFailed"),
+          message: t("pal.sourceFailed", { group: t("pal.filesDrafts") }),
           retry: () => void loadFiles(laneFilePlace.dir),
         };
       }
@@ -683,7 +712,7 @@ export function OpenPalette({
       s.botsRead === "failed"
         ? {
             phase: conn.offline ? "offline" : "failed",
-            message: t(conn.offline ? "pal.sourceOffline" : "pal.sourceFailed"),
+            message: t(conn.offline ? "pal.sourceOffline" : "pal.sourceFailed", { group: t("pal.members") }),
             retry: () => void getStore().actions.reloadBots(),
           }
         : s.botsRead === "pending"
@@ -724,6 +753,14 @@ export function OpenPalette({
   const entries = useMemo(() => selectableEntries(groups), [groups]);
   const resolved = resolveSelection(entries, selection.key, selection.index);
   const at = resolved.index;
+
+  // Pin the rendered highlighted row immediately (even before any arrow or hover press) so remote rows arriving above
+  // index 0 never hijack Enter onto a different item.
+  useEffect(() => {
+    if (resolved.key !== null && selection.key !== resolved.key) {
+      setSelection({ key: resolved.key, index: resolved.index });
+    }
+  }, [resolved.key, resolved.index, selection.key]);
 
   const pick = (row: Row | undefined) => {
     if (!row) return;

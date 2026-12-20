@@ -56,21 +56,30 @@ const UNSUPPORTED_CODES = new Set(["unknown_op", "not_yet", "not_offered", "prac
 /** Refusal codes that enforce a session or role boundary: never show remote data and never claim a network failure. */
 const AUTH_BOUNDARY_CODES = new Set(["signed_out", "no_shop", "owner_only", "not_permitted", "not_a_helper"]);
 
+const SOURCE_GROUP_HEADING: Record<RemoteSourceKey, "pal.chats" | "pal.filesDrafts"> = {
+  chats: "pal.chats",
+  "files-drafts": "pal.filesDrafts",
+};
+
+const groupLabelOf = (key: RemoteSourceKey): string => t(SOURCE_GROUP_HEADING[key]);
+
 /** Classifies a failed source read into unsupported (idle), auth-blocked (idle), offline, or failed. */
 export function classifySourceError(
   err: unknown,
   offlineNow: boolean,
+  sourceKey: RemoteSourceKey = "chats",
 ): { kind: "unsupported" } | { kind: "auth" } | { kind: "offline"; message: string } | { kind: "failed"; message: string } {
+  const group = groupLabelOf(sourceKey);
   if (isBridgeError(err)) {
     if (UNSUPPORTED_CODES.has(err.code)) return { kind: "unsupported" };
     if (AUTH_BOUNDARY_CODES.has(err.code)) return { kind: "auth" };
-    if (err.code === "offline") return { kind: "offline", message: t("pal.sourceOffline") };
-    if (offlineNow) return { kind: "offline", message: t("pal.sourceOffline") };
-    const message = saysWhy({ code: err.code }) && err.message ? err.message : t("pal.sourceFailed");
+    if (err.code === "offline") return { kind: "offline", message: t("pal.sourceOffline", { group }) };
+    if (offlineNow) return { kind: "offline", message: t("pal.sourceOffline", { group }) };
+    const message = saysWhy({ code: err.code }) && err.message ? err.message : t("pal.sourceFailed", { group });
     return { kind: "failed", message };
   }
-  if (offlineNow) return { kind: "offline", message: t("pal.sourceOffline") };
-  return { kind: "failed", message: t("pal.sourceFailed") };
+  if (offlineNow) return { kind: "offline", message: t("pal.sourceOffline", { group }) };
+  return { kind: "failed", message: t("pal.sourceFailed", { group }) };
 }
 
 interface Slot<T> {
@@ -145,8 +154,8 @@ export class PaletteSourceLoader {
       this.resetSlot(this.chats, workspace, offline ? "offline" : "loading");
       this.resetSlot(this.filesDrafts, workspace, !allowRemoteFilesDrafts ? "idle" : offline ? "offline" : "loading");
       if (offline) {
-        this.chats.message = t("pal.sourceOffline");
-        if (allowRemoteFilesDrafts) this.filesDrafts.message = t("pal.sourceOffline");
+        this.chats.message = t("pal.sourceOffline", { group: groupLabelOf("chats") });
+        if (allowRemoteFilesDrafts) this.filesDrafts.message = t("pal.sourceOffline", { group: groupLabelOf("files-drafts") });
         this.emit();
       } else {
         this.load("chats");
@@ -162,7 +171,7 @@ export class PaletteSourceLoader {
         this.resetSlot(this.filesDrafts, workspace, "idle");
         this.emit();
       } else if (offline) {
-        this.markOffline(this.filesDrafts);
+        this.markOffline("files-drafts", this.filesDrafts);
         this.emit();
       } else {
         this.load("files-drafts");
@@ -172,8 +181,8 @@ export class PaletteSourceLoader {
     if (offline !== this.offline) {
       this.offline = offline;
       if (offline) {
-        this.markOffline(this.chats);
-        if (this.allowRemoteFilesDrafts) this.markOffline(this.filesDrafts);
+        this.markOffline("chats", this.chats);
+        if (this.allowRemoteFilesDrafts) this.markOffline("files-drafts", this.filesDrafts);
         this.emit();
       } else {
         let kicked = false;
@@ -193,7 +202,7 @@ export class PaletteSourceLoader {
       this.query = query;
       if (this.fetchers.queryScoped?.chats && this.chats.supported) {
         if (this.offline) {
-          this.markOffline(this.chats);
+          this.markOffline("chats", this.chats);
           this.emit();
         } else {
           this.load("chats");
@@ -201,7 +210,7 @@ export class PaletteSourceLoader {
       }
       if (this.allowRemoteFilesDrafts && this.fetchers.queryScoped?.["files-drafts"] && this.filesDrafts.supported) {
         if (this.offline) {
-          this.markOffline(this.filesDrafts);
+          this.markOffline("files-drafts", this.filesDrafts);
           this.emit();
         } else {
           this.load("files-drafts");
@@ -243,12 +252,12 @@ export class PaletteSourceLoader {
     slot.started = false;
   }
 
-  private markOffline<T>(slot: Slot<T>): void {
+  private markOffline<T>(key: RemoteSourceKey, slot: Slot<T>): void {
     if (!slot.supported) return;
     this.abortSlot(slot);
     // Keep already-loaded workspace items usable while marking the source offline (CodeRabbit rule 2).
     slot.phase = "offline";
-    slot.message = t("pal.sourceOffline");
+    slot.message = t("pal.sourceOffline", { group: groupLabelOf(key) });
   }
 
   private load(key: RemoteSourceKey): void {
@@ -278,8 +287,14 @@ export class PaletteSourceLoader {
         .then(
           (res) => {
             if (isStale()) return;
-            // Drop any response tagged for a different workspace than the one now active.
-            if (res.shop !== undefined && workspace !== null && res.shop !== workspace) return;
+            // Drop any response tagged for a different workspace and settle as failed with scoped retry instead of hanging in loading.
+            if (res.shop !== undefined && workspace !== null && res.shop !== workspace) {
+              this.chats.abort = null;
+              this.chats.phase = "failed";
+              this.chats.message = t("pal.sourceFailed", { group: groupLabelOf("chats") });
+              this.emit();
+              return;
+            }
             this.chats.abort = null;
             this.chats.items = res.jobs.slice(0, SOURCE_ITEM_CAP);
             this.chats.shop = workspace;
@@ -289,7 +304,7 @@ export class PaletteSourceLoader {
           },
           (err) => {
             if (isStale()) return;
-            this.handleFailure(this.chats, err);
+            this.handleFailure("chats", this.chats, err);
           },
         );
     } else {
@@ -298,7 +313,13 @@ export class PaletteSourceLoader {
         .then(
           (res) => {
             if (isStale()) return;
-            if (workspace !== null && res.shop !== null && res.shop !== workspace) return;
+            if (workspace !== null && res.shop !== null && res.shop !== workspace) {
+              this.filesDrafts.abort = null;
+              this.filesDrafts.phase = "failed";
+              this.filesDrafts.message = t("pal.sourceFailed", { group: groupLabelOf("files-drafts") });
+              this.emit();
+              return;
+            }
             this.filesDrafts.abort = null;
             this.filesDrafts.items = res.items.slice(0, SOURCE_ITEM_CAP);
             this.filesDrafts.shop = workspace;
@@ -308,15 +329,15 @@ export class PaletteSourceLoader {
           },
           (err) => {
             if (isStale()) return;
-            this.handleFailure(this.filesDrafts, err);
+            this.handleFailure("files-drafts", this.filesDrafts, err);
           },
         );
     }
   }
 
-  private handleFailure<T>(slot: Slot<T>, err: unknown): void {
+  private handleFailure<T>(key: RemoteSourceKey, slot: Slot<T>, err: unknown): void {
     slot.abort = null;
-    const classified = classifySourceError(err, this.offline);
+    const classified = classifySourceError(err, this.offline, key);
     if (classified.kind === "unsupported") {
       slot.supported = false;
       slot.phase = "idle";

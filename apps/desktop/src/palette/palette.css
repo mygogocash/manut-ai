@@ -142,11 +142,18 @@
   border-radius: var(--rad-sm);
   background: var(--aui-subtle);
 }
+.pal-recovery {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--line);
+}
 .pal-src {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-top: 2px;
   padding: 6px 10px;
   border-radius: var(--rad);
   font-size: var(--fs-12-5);
