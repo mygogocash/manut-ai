@@ -1110,16 +1110,15 @@ impl ChatSessions {
         // A lane reopened after the app restarted masks its exit reason with what its start was given, read again now: the
         // account's variables, and the values kept for a custom agent's registry entry. A keychain that cannot be read leaves
         // those out of the masking rather than refusing the reopening, which is the one exception to that masking.
-        let mut kept: Vec<String> = account_env.iter().map(|(_, v)| v.clone()).collect();
+        state.kept = zeroize::Zeroizing::new(account_env.iter().map(|(_, v)| v.clone()).collect());
         #[cfg(not(test))]
         if keepable(agent) == Some(Kind::Custom) {
             if let Some(c) = crate::custom_agents::lookup(agent).filter(|c| !c.registry.is_empty()) {
                 if let Ok(values) = crate::acp_env::for_start(&c) {
-                    kept.extend(values.iter().map(|(_, v)| v.clone()));
+                    state.kept.extend(values.iter().map(|(_, v)| v.clone()));
                 }
             }
         }
-        state.kept = zeroize::Zeroizing::new(kept);
         // A running ACP lane reopened has its MCP servers asked again (item 268b, the owner's choice of 6 Dec 2026): the person's
         // approvals and the app's own list are read now, as a new start reads them, never seeded by name, so a server whose
         // approval was taken back while the app was away is not handed to a conversation the agent opens from here on. An ended

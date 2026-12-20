@@ -107,6 +107,7 @@ function ComposerBox({
   tools,
   action,
   foot,
+  routeStatus,
   heldNote,
   onNewThread,
   history,
@@ -172,6 +173,8 @@ function ComposerBox({
   action?: ReactNode;
   /** A quiet line under the box (a session's folder and account). */
   foot?: ReactNode;
+  /** This box owns the attachments, including files that did not start as draft text. */
+  routeStatus?: (attached: boolean) => ReactNode;
   /** A quiet line shown while the box holds unsent text or files that the draft will not send (a New session that
    *  opens as a terminal). */
   heldNote?: string;
@@ -1472,7 +1475,7 @@ function ComposerBox({
   // oxlint-disable-next-line react/jsx-no-constructed-context-values
   const toolsEl = tools ? <BoxDraftContext.Provider value={{ text, set: edit }}>{tools}</BoxDraftContext.Provider> : null;
 
-  return (
+  const composer = (
     <div
       className="cw"
       ref={wrap}
@@ -1657,5 +1660,11 @@ function ComposerBox({
       )}
       {foot}
     </div>
+  );
+  return (
+    <>
+      {routeStatus?.(good.length > 0 || folders.length > 0)}
+      {composer}
+    </>
   );
 }

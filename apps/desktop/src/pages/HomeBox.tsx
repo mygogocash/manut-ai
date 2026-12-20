@@ -189,8 +189,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   const shown = box && fresh ? newChatBox(box, picks) : box;
   return (
     <div className="hbox" data-testid="home-box" ref={wrap}>
-      <RouteStatusBar chatKey={HOME_BOX} bot={member ?? null} homeRoute={route} />
       <Composer
+        routeStatus={(attached) => <RouteStatusBar chatKey={HOME_BOX} bot={member ?? null} homeRoute={route} toolRequested={attached} />}
         bot={bot}
         running={false}
         offline={false}

@@ -6,7 +6,7 @@
 //
 // Rules enforced:
 // - Practice labels stay clearly separate from Connected.
-// - Never assume unknown cost is free: every non-sample route without an authoritative budget/allowance read
+// - Never assume unknown cost is free: a known workspace budget still
 //   explicitly marks cost as unknown before sending.
 // - Never silently switch providers: when a selected route is unavailable, show why and offer explicit setup or
 //   route-switching actions that keep the unsent draft intact.
@@ -38,6 +38,11 @@ export type RouteReadiness =
   | "ready"
   | "checking"
   | "missing_credentials"
+  | "no_keychain"
+  | "unknown"
+  | "owner_only"
+  | "agent_off"
+  | "unsupported_agent"
   | "locked_keychain"
   | "changed_provider"
   | "disconnected_service"
@@ -87,6 +92,7 @@ export interface RouteStatus {
 export type KeyProbe =
   | { state: "loading" }
   | { state: "ready"; kept: Record<Provider, boolean> }
+  | { state: "unknown" }
   | { state: "locked" }
   | { state: "unavailable" };
 
@@ -126,19 +132,12 @@ export interface RouteProbeInput {
   helped?: { name: string; owner: string } | null;
   /** True when the unsent message carries a file/tool request unsupported by text-only or sample routes. */
   hasUnsupportedToolInput?: boolean;
-  /** Previously resolved ready responder for this workspace+chat so provider switches are surfaced clearly. */
+  /** Responder used for the most recent send for this workspace+chat so provider switches are surfaced clearly. */
   previous?: { routeKind: RouteKind; responder: string } | null;
 }
 
 const NOT_YET: readonly BuiltinId[] = ["codex", "omo"];
 const BUDDY_AGENTS: readonly BuiltinId[] = ["claude"];
-
-/** Classifies a keychain status error so unsupported OSes stay separate from locked or denied keychains (any non-unavailable
- *  failure fails closed as locked so we never silently switch providers). */
-export function classifyKeyStatusError(e: unknown): "locked" | "unavailable" {
-  const word = String(e instanceof Error ? e.message : e).trim();
-  return word === "unavailable" ? "unavailable" : "locked";
-}
 
 function disabledAgent(agents: readonly AgentInfo[]): AgentId | null {
   return BUDDY_AGENTS.find((id) => agents.some((a) => a.id === id && !!a.path && a.off)) ?? null;
@@ -156,6 +155,12 @@ function readinessLabelOf(r: RouteReadiness): string {
       return t("chat.route.state.checking");
     case "missing_credentials":
       return t("chat.route.state.missing");
+    case "no_keychain":
+    case "unknown":
+    case "owner_only":
+    case "agent_off":
+    case "unsupported_agent":
+      return t(`chat.route.state.${r}`);
     case "locked_keychain":
       return t("chat.route.state.locked");
     case "changed_provider":
@@ -246,6 +251,22 @@ function practiceAlternatives(
 /** Resolves who will actually answer the next message, whether that route is ready, its known usage source, and
  *  explicit recovery actions before the user sends. */
 export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
+  const status = resolveCurrent(input);
+  const previous = input.previous;
+  if (
+    previous &&
+    status.workspaceMode === "practice" &&
+    status.readiness === "ready" &&
+    status.routeKind !== "local_lane" &&
+    (previous.routeKind !== status.routeKind || previous.responder !== status.responder)
+  ) {
+    const change = t("chat.route.detail.changedFrom", { previous: previous.responder, responder: status.responder });
+    status.detail = status.detail ? t("chat.route.detail.both", { first: change, second: status.detail }) : change;
+  }
+  return status;
+}
+
+function resolveCurrent(input: RouteProbeInput): RouteStatus {
   const restartNote = pendingRestart(input.saved, input.started)
     ? t("chat.route.detail.changedPending", { active: workspaceNameOf(input.started), saved: workspaceNameOf(input.saved) })
     : null;
@@ -306,7 +327,7 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
         "connected",
         "connected_service",
         responder,
-        "missing_credentials",
+        "owner_only",
         { kind: "workspace_budget_unknown" },
         t("rt.chat.ownerOnly", { owner: input.helped.owner || t("nc.theOwner"), shop: input.helped.name || t("shops.aShop") }),
         [],
@@ -314,8 +335,8 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
       );
     }
     // PROV-03 / Gap G-17: if Settings › Manut's AI names another route, state honestly that Connected uses Manut AI's service.
-    const connectedNote =
-      input.choice.runtime !== "auto" ? t("chat.route.detail.connectedNote") : restartNote;
+    const note = input.choice.runtime !== "auto" ? t("chat.route.detail.connectedNote") : null;
+    const connectedNote = note && restartNote ? t("chat.route.detail.both", { first: note, second: restartNote }) : note ?? restartNote;
     return makeStatus("connected", "connected_service", responder, "ready", usage, connectedNote, [], false);
   }
 
@@ -436,16 +457,16 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
     if (input.keys.state === "loading") {
       return makeStatus("practice", "own_key", responder, "checking", usage, null, [], false);
     }
-    if (input.keys.state === "locked" || input.keys.state === "unavailable") {
+    if (input.keys.state !== "ready") {
       return makeStatus(
         "practice",
         "own_key",
         responder,
-        "locked_keychain",
+        input.keys.state === "unavailable" ? "no_keychain" : input.keys.state === "locked" ? "locked_keychain" : "unknown",
         usage,
-        input.keys.state === "unavailable" ? t("bai.unavailable") : t("bai.err.keychainLocked"),
+        input.keys.state === "unavailable" ? t("bai.unavailable") : input.keys.state === "locked" ? t("bai.err.keychainLocked") : null,
         [
-          ...(input.keys.state === "locked" ? [{ kind: "retry_check" as const, label: t("chat.route.act.retry") }] : []),
+          ...(input.keys.state !== "unavailable" ? [{ kind: "retry_check" as const, label: t("chat.route.act.retry") }] : []),
           { kind: "open_ai_settings", label: t("chat.route.act.setupAi") },
           ...practiceAlternatives(input.keys, readyAgent, { own: provider }),
         ],
@@ -454,8 +475,7 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
     }
     const keptKeys = input.keys.kept;
     if (!keptKeys[provider]) {
-      const otherSaved = PROVIDERS.some((p) => p !== provider && keptKeys[p]);
-      const changed = (input.previous !== null && input.previous !== undefined && input.previous.responder !== responder) || otherSaved;
+      const changed = input.previous && input.previous.responder !== responder;
       return makeStatus(
         "practice",
         "own_key",
@@ -487,17 +507,13 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
         false,
       );
     }
-    const switchedDetail =
-      input.previous && input.previous.responder !== responder
-        ? t("chat.route.detail.changedFrom", { previous: input.previous.responder, responder })
-        : restartNote;
     return makeStatus(
       "practice",
       "own_key",
       responder,
       "ready",
       usage,
-      switchedDetail,
+      restartNote,
       [{ kind: "open_ai_settings", label: t("chat.route.act.change") }],
       false,
     );
@@ -527,7 +543,7 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
         "practice",
         "coding_agent",
         name,
-        "changed_provider",
+        "agent_off",
         { kind: "agent_plan_unknown", agent: name },
         t("buddy.off", { agent: name }),
         [
@@ -543,7 +559,7 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
         "practice",
         "coding_agent",
         names,
-        "unsupported_tool",
+        "unsupported_agent",
         { kind: "unknown" },
         t("chat.route.detail.unsupportedAgent", { agents: names }),
         [
@@ -569,120 +585,19 @@ export function resolveRouteStatus(input: RouteProbeInput): RouteStatus {
     );
   }
 
-  // 5. Automatic route ("auto"): show the exact responder that will answer BEFORE sending; never hide a locked keychain.
-  if (input.keys.state === "loading" || input.agents.state === "loading") {
+  // Auto uses the same status, attachment checks and recovery actions as the route it picks.
+  if (input.hosted?.on) return resolveCurrent({ ...input, choice: { ...input.choice, runtime: "hosted" } });
+  if (input.keys.state === "loading") {
     return makeStatus("practice", "coding_agent", t("buddy.anyAgent"), "checking", { kind: "unknown" }, null, [], false);
   }
-  if (input.keys.state === "locked") {
-    const providerName = PROVIDER_NAME[input.choice.provider];
-    return makeStatus(
-      "practice",
-      "own_key",
-      t("bai.who", { provider: providerName }),
-      "locked_keychain",
-      { kind: "own_provider_unknown", provider: providerName },
-      t("bai.err.keychainLocked"),
-      [
-        { kind: "retry_check", label: t("chat.route.act.retry") },
-        { kind: "open_ai_settings", label: t("chat.route.act.setupAi") },
-        ...practiceAlternatives(input.keys, readyAgent),
-      ],
-      false,
-    );
+  if (input.keys.state === "locked" || input.keys.state === "unknown") {
+    return resolveCurrent({ ...input, choice: { ...input.choice, runtime: "own" } });
   }
-  if (input.hosted && input.hosted.on) {
-    return makeStatus(
-      "practice",
-      "hosted_allowance",
-      t("bai.hosted"),
-      "ready",
-      { kind: "hosted_allowance", spentSatang: input.hosted.spentSatang, allowanceSatang: input.hosted.allowanceSatang },
-      restartNote,
-      [{ kind: "open_ai_settings", label: t("chat.route.act.change") }],
-      false,
-    );
-  }
-  const savedProvider =
-    input.keys.state === "ready"
-      ? input.keys.kept[input.choice.provider]
-        ? input.choice.provider
-        : PROVIDERS.find((p) => input.keys.state === "ready" && input.keys.kept[p])
-      : undefined;
-  if (savedProvider) {
-    const providerName = PROVIDER_NAME[savedProvider];
-    const responder = t("bai.who", { provider: providerName });
-    const usage: UsageSource = { kind: "own_provider_unknown", provider: providerName };
-    if (input.hasUnsupportedToolInput) {
-      return makeStatus(
-        "practice",
-        "own_key",
-        responder,
-        "unsupported_tool",
-        usage,
-        t("chat.route.detail.unsupportedToolOwn", { provider: providerName }),
-        [
-          ...practiceAlternatives(input.keys, readyAgent, { own: savedProvider }),
-          { kind: "open_ai_settings", label: t("chat.route.act.change") },
-        ],
-        false,
-      );
-    }
-    return makeStatus(
-      "practice",
-      "own_key",
-      responder,
-      "ready",
-      usage,
-      restartNote,
-      [{ kind: "open_ai_settings", label: t("chat.route.act.change") }],
-      false,
-    );
-  }
-  if (readyAgent) {
-    const name = agentDef(readyAgent).label;
-    return makeStatus(
-      "practice",
-      "coding_agent",
-      name,
-      "ready",
-      { kind: "agent_plan_unknown", agent: name },
-      restartNote,
-      [{ kind: "open_ai_settings", label: t("chat.route.act.change") }],
-      true,
-    );
-  }
-  if (offAgent) {
-    const name = agentDef(offAgent).label;
-    return makeStatus(
-      "practice",
-      "coding_agent",
-      name,
-      "changed_provider",
-      { kind: "agent_plan_unknown", agent: name },
-      t("buddy.off", { agent: name }),
-      [
-        { kind: "open_providers_settings", label: t("chat.route.act.openProviders") },
-        { kind: "open_ai_settings", label: t("chat.route.act.setupAi") },
-        { kind: "use_sample", label: t("chat.route.act.useSample") },
-      ],
-      true,
-    );
-  }
-  if (unsupported.length > 0) {
-    const names = listText(unsupported);
-    return makeStatus(
-      "practice",
-      "coding_agent",
-      names,
-      "unsupported_tool",
-      { kind: "unknown" },
-      t("chat.route.detail.unsupportedAgent", { agents: names }),
-      [
-        { kind: "open_ai_settings", label: t("chat.route.act.setupAi") },
-        { kind: "use_sample", label: t("chat.route.act.useSample") },
-      ],
-      false,
-    );
+  const kept = input.keys.state === "ready" ? input.keys.kept : null;
+  const provider = kept?.[input.choice.provider] ? input.choice.provider : PROVIDERS.find((p) => kept?.[p]);
+  if (provider) return resolveCurrent({ ...input, choice: { runtime: "own", provider } });
+  if (readyAgent || offAgent || unsupported.length || input.agents.state === "loading") {
+    return resolveCurrent({ ...input, choice: { ...input.choice, runtime: "agent" } });
   }
   return makeStatus(
     "practice",

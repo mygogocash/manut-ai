@@ -13,7 +13,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { Button, Tag, type TagTone } from "@manut/ui-kit";
 import "./routeStatus.css";
 import { useConnection } from "../app/connection";
-import { onDraftChange, unsentWordsOf } from "../app/drafts";
 import { t } from "../i18n";
 import { BUDDY } from "../lib/lead";
 import type { Bot } from "../lib/protocol";
@@ -21,18 +20,18 @@ import { helpedShop } from "../lib/shops";
 import type { AskRoute } from "../pages/home";
 import { runtimeKind, startedRuntime } from "../runtime";
 import { useLinkState, useShowingCache } from "../runtime/link";
-import { aiChoice, onAiChoice, setAiChoice, type OwnKeyHost } from "../runtime/ownKey";
+import { aiChoice, classifyKeyStatusError, lastRoute, onAiChoice, onRouteUsed, PROVIDER_NAME, routeScope, setAiChoice, validKeyStatus, type OwnKeyHost } from "../runtime/ownKey";
 import {
-  classifyKeyStatusError,
   resolveRouteStatus,
   type AgentProbe,
   type KeyProbe,
   type RouteAction,
-  type RouteKind,
+  type RouteProbeInput,
   type RouteReadiness,
   type RouteStatus,
 } from "../runtime/providerRoute";
 import { readRuntimeSetting } from "../runtime/setting";
+import { agentDef } from "../sessions/agents";
 import { getHost, type BuddyHost } from "../sessions/host";
 import { useStore } from "../state/store";
 import { spentKey, useBudget } from "../sidebar/budget";
@@ -40,8 +39,19 @@ import { useBotReady } from "./connect/ready";
 
 export type RouteProbeHost = Pick<OwnKeyHost, "ownKeyStatus"> & Pick<BuddyHost, "agents">;
 
-/** Cap tracked workspace+chat scopes so long sessions with many threads keep memory bounded (CodeRabbit rule 6). */
-const MAX_TRACKED_SCOPES = 50;
+function previousRoute(provider: string | undefined): RouteProbeInput["previous"] {
+  switch (provider) {
+    case "openai":
+    case "anthropic":
+      return { routeKind: "own_key", responder: t("bai.who", { provider: PROVIDER_NAME[provider] }) };
+    case "sample":
+      return { routeKind: "practice_sample", responder: t("chat.route.responder.sample") };
+    case "claude":
+      return { routeKind: "coding_agent", responder: agentDef("claude").label };
+    default:
+      return null;
+  }
+}
 
 function readinessTone(r: RouteReadiness): TagTone {
   switch (r) {
@@ -49,10 +59,15 @@ function readinessTone(r: RouteReadiness): TagTone {
       return "ok";
     case "checking":
       return "work";
+    case "owner_only":
+    case "agent_off":
+    case "unsupported_agent":
     case "missing_credentials":
     case "changed_provider":
     case "unsupported_tool":
       return "wait";
+    case "no_keychain":
+    case "unknown":
     case "locked_keychain":
     case "disconnected_service":
       return "bad";
@@ -91,7 +106,8 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
   const inlineAction = ready && status.actions.length === 1 ? status.actions[0] : null;
   const rowActions = inlineAction ? [] : status.actions;
   // Announce readiness/responder transitions politely once per change without moving focus.
-  const liveText = status.readiness === "checking" ? "" : `${status.workspaceLabel} · ${status.responder} · ${status.readinessLabel} · ${status.usageLabel}`;
+  const liveText = status.readiness === "checking" || status.readiness === "disconnected_service" ? "" :
+    t("chat.route.live", { responder: status.responder, readiness: status.readinessLabel });
   return (
     <div className="rs-wrap">
       <section
@@ -104,7 +120,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
       >
         <div className="rs-top">
           <Tag
-            tone={status.workspaceMode === "connected" ? "work" : "idle"}
+            tone="idle"
             testId="route-workspace"
             extra={{ "data-workspace-mode": status.workspaceMode }}
           >
@@ -140,7 +156,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
               </p>
             )}
             {rowActions.length > 0 && (
-              <div className="rs-actions" role="group" aria-label={t("chat.route.region")} data-testid="route-actions">
+              <div className="rs-actions" role="group" aria-label={t("chat.route.actions")} data-testid="route-actions">
                 {rowActions.map((a, idx) => (
                   <Button
                     key={`${a.kind}-${a.provider ?? ""}`}
@@ -156,7 +172,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
             )}
           </>
         )}
-        <span className="rs-sr" role="status" aria-live="polite" data-testid="route-live">
+        <span className="k-vh" role="status" aria-live="polite" data-testid="route-live">
           {liveText}
         </span>
       </section>
@@ -173,7 +189,7 @@ export interface RouteStatusBarProps {
   homeRoute?: AskRoute | null;
   /** Optional probe host override for focused tests. */
   host?: RouteProbeHost;
-  /** Optional explicit override when a caller knows an unsupported tool request is pending. */
+  /** Files or folders in the current composer. */
   toolRequested?: boolean;
 }
 
@@ -187,11 +203,6 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
   const saved = readRuntimeSetting();
   const kind = runtimeKind(started);
   const choice = useSyncExternalStore(onAiChoice, aiChoice, aiChoice);
-  const unsentWords = useSyncExternalStore(
-    onDraftChange,
-    () => unsentWordsOf(chatKey),
-    () => "",
-  );
   const botReady = useBotReady(bot?.name ?? "");
 
   const isLane = homeRoute?.to === "lane";
@@ -202,14 +213,12 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
   const [keys, setKeys] = useState<KeyProbe>({ state: "loading" });
   const [agents, setAgents] = useState<AgentProbe>({ state: "loading" });
   const [retryTick, setRetryTick] = useState(0);
-  const genRef = useRef(0);
   const wrapRef = useRef<HTMLDivElement>(null);
-  // Keyed by workspace + chat so a provider switch in one workspace never leaks into another (CodeRabbit rule 5).
-  const [previousByScope, setPreviousByScope] = useState<Record<string, { routeKind: RouteKind; responder: string }>>({});
-  const scopeKey = `${s.shops.current ?? ""}:${chatKey}`;
+  // Home sends to the selected chat. The shell uses that chat's key when it records the responder.
+  const scope = routeScope(s.shops.current, homeRoute ? targetBot ?? chatKey : chatKey);
+  const used = useSyncExternalStore(onRouteUsed, () => lastRoute(scope), () => undefined);
 
   useEffect(() => {
-    const gen = ++genRef.current;
     if (!needsPracticeProbe) return;
     const probeHost = host ?? getHost();
     setKeys({ state: "loading" });
@@ -217,37 +226,35 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     let live = true;
     void probeHost.ownKeyStatus().then(
       (kept) => {
-        if (!live || gen !== genRef.current) return;
-        const valid = kept && typeof kept === "object" && typeof kept.openai === "boolean" && typeof kept.anthropic === "boolean";
-        setKeys({ state: "ready", kept: valid ? kept : { openai: false, anthropic: false } });
+        if (!live) return;
+        setKeys(validKeyStatus(kept) ? { state: "ready", kept } : { state: "unknown" });
       },
       (err: unknown) => {
-        if (!live || gen !== genRef.current) return;
+        if (!live) return;
         setKeys({ state: classifyKeyStatusError(err) });
       },
     );
     void probeHost.agents().then(
       (list) => {
-        if (!live || gen !== genRef.current) return;
+        if (!live) return;
         setAgents({ state: "ready", list: Array.isArray(list) ? list : [] });
       },
       () => {
-        if (!live || gen !== genRef.current) return;
+        if (!live) return;
         setAgents({ state: "error" });
       },
     );
     return () => {
       live = false;
     };
-  }, [needsPracticeProbe, choice.runtime, choice.provider, s.shops.current, s.ui.view, retryTick, host]);
+  }, [needsPracticeProbe, choice, s.shops.current, retryTick, host]);
 
   const helped = helpedShop(s.shops);
-  const activeModel =
-    targetBot
-      ? s.models[targetBot]?.current.model || s.chats[targetBot]?.model || bot?.model || ""
-      : "";
+  // A thread can have a different model from its main chat.
+  const modelFor = (key: string) => s.models[key]?.current.model || s.chats[key]?.model;
+  const activeModel = targetBot ? modelFor(chatKey) || modelFor(targetBot) || bot?.model || "" : "";
   const budget = useBudget(s.shops.current, spentKey(s.chats));
-  const previous = previousByScope[scopeKey] ?? null;
+  const previous = kind === "mock" && targetBot === BUDDY ? previousRoute(used) : null;
 
   const status = resolveRouteStatus({
     runtimeKind: kind,
@@ -268,20 +275,9 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     botModel: activeModel,
     budget,
     helped: helped ? { name: helped.name, owner: helped.owner } : null,
-    hasUnsupportedToolInput: toolRequested || unsentWords.trim().length > 0,
+    hasUnsupportedToolInput: toolRequested,
     previous,
   });
-
-  useEffect(() => {
-    if (status.readiness !== "ready") return;
-    setPreviousByScope((cur) => {
-      const existing = cur[scopeKey];
-      if (existing && existing.routeKind === status.routeKind && existing.responder === status.responder) return cur;
-      const entries = Object.entries(cur).filter(([k]) => k !== scopeKey);
-      entries.push([scopeKey, { routeKind: status.routeKind, responder: status.responder }]);
-      return Object.fromEntries(entries.slice(-MAX_TRACKED_SCOPES));
-    });
-  }, [scopeKey, status.readiness, status.routeKind, status.responder]);
 
   const focusComposer = useCallback(() => {
     const container = wrapRef.current?.closest(".pane, .hbox") ?? document;
@@ -289,32 +285,19 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     composer?.focus();
   }, []);
 
-  const clearPrevious = useCallback(() => {
-    setPreviousByScope((cur) => {
-      if (!(scopeKey in cur)) return cur;
-      const next = { ...cur };
-      delete next[scopeKey];
-      return next;
-    });
-  }, [scopeKey]);
-
   const handleAction = useCallback(
     (action: RouteAction) => {
       switch (action.kind) {
         case "use_sample":
-          // Clear previous route for this chat before explicit switch so the chosen route reads cleanly as Ready.
-          clearPrevious();
           focusComposer();
           setAiChoice({ ...aiChoice(), runtime: "sample" });
           return;
         case "use_own_key":
           if (!action.provider) return;
-          clearPrevious();
           focusComposer();
           setAiChoice({ runtime: "own", provider: action.provider });
           return;
         case "use_agent":
-          clearPrevious();
           focusComposer();
           setAiChoice({ ...aiChoice(), runtime: "agent" });
           return;
@@ -331,11 +314,12 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
           s.openSettings("general");
           return;
         case "retry_check":
+          focusComposer();
           setRetryTick((n) => n + 1);
           return;
       }
     },
-    [clearPrevious, focusComposer, s],
+    [focusComposer, s],
   );
 
   return (

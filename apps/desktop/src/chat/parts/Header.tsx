@@ -60,7 +60,7 @@ export function WorkspaceModeBadge() {
   return (
     <span className="head-ws-mode">
       <Tag
-        tone={mode === "connected" ? "work" : "idle"}
+        tone="idle"
         testId="head-workspace-mode"
         extra={{ "data-workspace-mode": mode }}
       >

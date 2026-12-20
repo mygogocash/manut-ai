@@ -103,8 +103,8 @@ export function Chat() {
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
-        <RouteStatusBar chatKey={bot.name} bot={bot} />
         <Composer
+          routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}
           bot={bot}
           running={!!chat?.turn}

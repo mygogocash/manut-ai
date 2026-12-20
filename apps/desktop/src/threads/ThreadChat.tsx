@@ -98,8 +98,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
-        <RouteStatusBar chatKey={key} bot={bot} />
         <Composer
+          routeStatus={(attached) => <RouteStatusBar chatKey={key} bot={bot} toolRequested={attached} />}
           key={key}
           bot={as}
           running={!!chat?.turn}

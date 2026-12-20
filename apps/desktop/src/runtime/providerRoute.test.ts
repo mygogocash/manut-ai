@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
-import { classifyKeyStatusError, resolveRouteStatus, type RouteProbeInput } from "./providerRoute";
+import { classifyKeyStatusError } from "./ownKey";
+import { resolveRouteStatus, type RouteProbeInput } from "./providerRoute";
 
 afterEach(() => setLang("en"));
 
@@ -94,7 +95,7 @@ describe("pre-send route and readiness status (UX G03, #1112)", () => {
   });
 
   it("surfaces locked keychain in both own-key and automatic modes without silently falling back", () => {
-    expect(classifyKeyStatusError(new Error("keychain locked"))).toBe("locked");
+    expect(classifyKeyStatusError("keychain")).toBe("locked");
     expect(classifyKeyStatusError(new Error("unavailable"))).toBe("unavailable");
 
     const autoLocked = resolveRouteStatus(
@@ -120,7 +121,16 @@ describe("pre-send route and readiness status (UX G03, #1112)", () => {
     expect(ownLocked.actions.map((a) => a.kind)).toEqual(["retry_check", "open_ai_settings", "use_sample"]);
   });
 
-  it("surfaces changed provider when switching to an unconfigured key or disabling an agent", () => {
+  it("only reports changes from a known send, including on Auto", () => {
+    const keys = { state: "ready", kept: { openai: false, anthropic: true } } as const;
+    const other = resolveRouteStatus(basePractice({ choice: { runtime: "own", provider: "openai" }, keys }));
+    expect(other.readiness).toBe("missing_credentials");
+    expect(other.detail).not.toContain("changed");
+    const auto = resolveRouteStatus(basePractice({ keys, previous: { routeKind: "own_key", responder: "OpenAI (your key)" } }));
+    expect(auto.detail).toContain("changed from OpenAI (your key) to Anthropic (your key)");
+  });
+
+  it("distinguishes switching to an unconfigured key from turning an agent off", () => {
     const switchedToMissing = resolveRouteStatus(
       basePractice({
         choice: { runtime: "own", provider: "anthropic" },
@@ -139,7 +149,8 @@ describe("pre-send route and readiness status (UX G03, #1112)", () => {
         agents: { state: "ready", list: [CLAUDE_OFF] },
       }),
     );
-    expect(disabledClaude.readiness).toBe("changed_provider");
+    expect(disabledClaude.readiness).toBe("agent_off");
+    expect(disabledClaude.readinessLabel).toBe("Turned off in Providers");
     expect(disabledClaude.actions.some((a) => a.kind === "open_providers_settings")).toBe(true);
     expect(disabledClaude.actions.some((a) => a.kind === "use_sample")).toBe(true);
   });
@@ -151,7 +162,7 @@ describe("pre-send route and readiness status (UX G03, #1112)", () => {
         agents: { state: "ready", list: [CODEX_ONLY] },
       }),
     );
-    expect(codexOnly.readiness).toBe("unsupported_tool");
+    expect(codexOnly.readiness).toBe("unsupported_agent");
     expect(codexOnly.detail).toContain("Codex");
     expect(codexOnly.actions.some((a) => a.kind === "use_sample")).toBe(true);
 
@@ -187,6 +198,12 @@ describe("pre-send route and readiness status (UX G03, #1112)", () => {
     expect(ready.usageSource).toEqual({ kind: "workspace_budget", spentSatang: 18_600, capSatang: 30_000 });
     expect(ready.usageLabel).toContain("฿186");
     expect(ready.usageLabel).toContain("฿300");
+    expect(ready.usageLabel).toContain("cost unknown before sending");
+    const helper = resolveRouteStatus(baseConnected({ helped: { name: "Studio", owner: "Fon" } }));
+    expect(helper.readinessLabel).toBe("Only the owner can chat");
+    const pending = resolveRouteStatus(baseConnected({ saved: { mode: "practice" }, choice: { runtime: "sample", provider: "openai" } }));
+    expect(pending.detail).toContain("workspace service");
+    expect(pending.detail).toContain("Restart to use Practice");
 
     // Unknown budget is explicitly labeled unknown, never free.
     const unknownBudget = resolveRouteStatus(baseConnected({ budget: null }));

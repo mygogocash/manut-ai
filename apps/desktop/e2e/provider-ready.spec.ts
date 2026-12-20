@@ -56,9 +56,9 @@ async function practicePage(page: Page, init: { choice?: { runtime: string; prov
 
 type ApiCall = { method?: string; path?: string; bearer?: string | null; body?: unknown };
 
-async function stubConnectedShell(page: Page, opts: { offline?: boolean } = {}) {
+async function stubConnectedShell(page: Page, opts: { offline?: boolean; trouble?: boolean } = {}) {
   await page.addInitScript(
-    ({ owner, chatId, offline }) => {
+    ({ owner, chatId, offline, trouble }) => {
       (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
       localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
       const w = window as unknown as { __calls: ApiCall[]; __offline: boolean };
@@ -84,7 +84,8 @@ async function stubConnectedShell(page: Page, opts: { offline?: boolean } = {}) 
           const url = new URL(String(args.url));
           const body = args.body ? JSON.parse(args.body) : null;
           w.__calls.push({ method: args.method, path: url.pathname, bearer: args.bearer ?? null, body });
-          if (w.__offline) return reply(503, { error: "unavailable" });
+          if (w.__offline && trouble) return reply(503, { error: "unavailable" });
+          if (w.__offline) throw "offline";
           const key = `${args.method} ${url.pathname}`;
           if (key === "GET /v1/shops") return reply(200, { shops: [{ ...mali, role: "owner" }] });
           if (key === "POST /v1/shops/session") {
@@ -118,7 +119,7 @@ async function stubConnectedShell(page: Page, opts: { offline?: boolean } = {}) 
         },
       };
     },
-    { owner: OWNER_MALI, chatId: CHAT_ID, offline: !!opts.offline },
+    { owner: OWNER_MALI, chatId: CHAT_ID, offline: !!opts.offline, trouble: !!opts.trouble },
   );
 }
 
@@ -155,11 +156,21 @@ test("Practice shows responder, readiness and unknown cost before send, retains 
   await shot(page, "practice-sample-light");
 
   // Send the retained draft on Practice sample: answers locally with zero provider/agent session calls.
-  const callsBefore = (await sessionCalls(page)).filter((c) => c.op === "buddy.start" || c.op === "buddy.input").length;
+  const callsBefore = (await sessionCalls(page)).filter((c) => c.op === "buddy.start" || c.op === "buddy.input" || c.op === "own_key_chat").length;
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "Practice sample reply" })).toBeVisible();
-  const callsAfter = (await sessionCalls(page)).filter((c) => c.op === "buddy.start" || c.op === "buddy.input").length;
+  const callsAfter = (await sessionCalls(page)).filter((c) => c.op === "buddy.start" || c.op === "buddy.input" || c.op === "own_key_chat").length;
   expect(callsAfter).toBe(callsBefore);
+});
+
+test("Retry returns keyboard focus to the composer even when the keychain stays locked", async ({ page }) => {
+  await page.addInitScript(() => { (window as unknown as { __manutOwnKeyLocked: boolean }).__manutOwnKeyLocked = true; });
+  await practicePage(page, { choice: { runtime: "own", provider: "openai" } });
+  const retry = page.getByTestId("route-act-retry");
+  await retry.focus();
+  await page.keyboard.press("Enter");
+  await expect(retry).toBeVisible();
+  await expect(page.getByTestId("composer")).toBeFocused();
 });
 
 test("changed provider retains draft without silently switching back to the previously saved key", async ({ page }) => {
@@ -171,6 +182,12 @@ test("changed provider retains draft without silently switching back to the prev
   await page.getByTestId("bai-save-openai").click();
   await expect(page.getByTestId("bai-kept-openai")).toHaveText("Key saved");
   await page.getByTestId("bai-road").getByText("Your own AI key").click();
+  await page.keyboard.press("Escape");
+  await openChat(page, "buddy", "Manut");
+  await page.getByTestId("composer").fill("Use the saved key");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "through your OpenAI key" })).toBeVisible();
+  await openSettings(page, "ai");
   await page.getByTestId("bai-provider").getByText("Anthropic").click();
   await page.keyboard.press("Escape");
 
@@ -188,9 +205,24 @@ test("changed provider retains draft without silently switching back to the prev
   await expect(page.getByTestId("route-responder")).toContainText("OpenAI (your key)");
   await expect(page.getByTestId("route-readiness")).toHaveText("Ready");
   await expect(composer).toHaveValue(draft);
+
+  // The last send used OpenAI. Change the setting outside the bar and come back with both keys saved.
+  await openSettings(page, "ai");
+  await page.getByTestId("bai-draft-anthropic").fill("sk-ant-made-up-0000000000000000000000");
+  await page.getByTestId("bai-save-anthropic").click();
+  await expect(page.getByTestId("bai-kept-anthropic")).toHaveText("Key saved");
+  await page.getByTestId("bai-provider").getByText("Anthropic").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("route-readiness")).toHaveText("Ready");
+  await expect(page.getByTestId("route-detail")).toContainText("Responder changed from OpenAI (your key) to Anthropic (your key)");
+  await expect(composer).toHaveValue(draft);
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "through your Anthropic key" })).toBeVisible();
+  await expect(page.getByTestId("route-detail")).toHaveCount(0);
 });
 
 test("Connected shows Connected badge, Manut AI service responder and budget, preserves /v1/chat/messages, and keeps draft when disconnected", async ({ page }) => {
+  await page.clock.install();
   await stubConnectedShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
@@ -198,6 +230,9 @@ test("Connected shows Connected badge, Manut AI service responder and budget, pr
 
   await expect(page.getByTestId("head-workspace-mode")).toHaveText("Connected");
   await expect(page.getByTestId("route-workspace")).toHaveText("Connected");
+  for (const badge of ["head-workspace-mode", "route-workspace"]) {
+    await expect(page.getByTestId(badge)).toHaveAttribute("data-tone", "idle");
+  }
   await expect(page.getByTestId("route-responder")).toContainText("Manut AI (dev.manut.xyz · claude-haiku-5-5)");
   await expect(page.getByTestId("route-readiness")).toHaveText("Ready");
   await expect(page.getByTestId("route-usage")).toContainText("฿186 of ฿300");
@@ -209,6 +244,29 @@ test("Connected shows Connected badge, Manut AI service responder and budget, pr
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "Connected workspace reply." })).toBeVisible();
   const sent = await page.evaluate(() => ((window as unknown as { __calls: ApiCall[] }).__calls ?? []).filter((c) => c.method === "POST" && c.path === "/v1/chat/messages"));
   expect(sent).toHaveLength(1);
+
+  const draft = "Keep this during service trouble";
+  await page.getByTestId("composer").fill(draft);
+  await page.evaluate(() => { (window as unknown as { __offline: boolean }).__offline = true; });
+  // Advance the workspace poll without making the test wait a minute.
+  await page.clock.fastForward(61_000);
+  await expect(page.getByTestId("route-readiness")).toHaveText("Service disconnected");
+  await expect(page.getByTestId("composer")).toHaveValue(draft);
+  await expect(page.getByTestId("route-live")).toBeEmpty();
+  await expect(page.getByTestId("composer-away")).toHaveAttribute("role", "status");
+  await expect(page.getByTestId("chat-trouble")).toHaveCount(0);
+});
+
+test("only the banner announces service trouble with a draft", async ({ page }) => {
+  await stubConnectedShell(page, { offline: true, trouble: true });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-trouble")).toBeVisible();
+  await page.getByTestId("menu-new").click();
+  await page.getByTestId("composer").fill("Keep my draft");
+  await expect(page.getByTestId("nc-trouble").getByRole("status")).not.toBeEmpty();
+  await expect(page.getByTestId("route-live")).toBeEmpty();
+  await expect(page.getByTestId("composer-away")).toBeVisible();
+  await expect(page.getByTestId("composer-away")).not.toHaveAttribute("role", "status");
 });
 
 test("localized route bar renders cleanly in Chinese without overflow and keeps button targets >= 24px", async ({ page }) => {

@@ -8,7 +8,7 @@
 // emptied: the page never holds it after that and is never handed it back, only whether one is kept.
 //
 // `BuddyAiView` draws a given state so a test can draw it; `BuddyAiPage` reads and changes it through the host.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { openExternal } from "../lib/openExternal";
@@ -16,6 +16,9 @@ import { Modes } from "../ui/Modes";
 import { getHost } from "../sessions/host";
 import {
   aiChoice,
+  classifyKeyStatusError,
+  validKeyStatus,
+  type KeyStatusError,
   failureSaid,
   KEY_PAGE,
   keysChanged,
@@ -53,7 +56,7 @@ export interface BuddyAiViewProps {
   /** the backend's word on the allowance could not be read: the row says so, rather than that it is closed */
   hostedUnknown?: boolean;
   /** which providers have a key kept; null while it is read, "unavailable" where this computer keeps none */
-  kept: Record<Provider, boolean> | null | "unavailable";
+  kept: Record<Provider, boolean> | null | KeyStatusError;
   drafts: Record<Provider, string>;
   notes: Record<Provider, KeyNote>;
   busy: Provider | null;
@@ -113,7 +116,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
     ...(p.hostedOn ? [{ value: "hosted" as const, label: t("bai.hosted") }] : []),
     { value: "own", label: t("bai.own") },
     { value: "agent", label: t("bai.agent") },
-    ...(p.sampleOn ? [{ value: "sample" as const, label: t("bai.sample") }] : []),
+    ...(p.sampleOn || p.choice.runtime === "sample" ? [{ value: "sample" as const, label: t("bai.sample") }] : []),
   ];
   const hint: Record<Runtime, string> = {
     auto: t("bai.autoHint"),
@@ -122,7 +125,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
     agent: t("bai.agentHint"),
     sample: t("bai.sampleHint"),
   };
-  const kept = p.kept && p.kept !== "unavailable" ? p.kept : null;
+  const kept = typeof p.kept === "object" ? p.kept : null;
   return (
     <div className="st-page" data-testid="buddy-ai-page">
       <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
@@ -133,7 +136,7 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         </div>
       )}
       <div className="st-grp">
-        <Row title={t("bai.road")} hint={hint[p.choice.runtime]}>
+        <Row title={t("bai.road")} hint={p.choice.runtime === "sample" && p.connectedNote ? "" : hint[p.choice.runtime]}>
           <Modes label={t("bai.road")} value={p.choice.runtime} onChange={(v) => p.onRuntime(v as Runtime)} options={roads} testId="bai-road" />
         </Row>
         {p.hostedOn && p.hostedUse ? (
@@ -170,9 +173,9 @@ export function BuddyAiView(p: BuddyAiViewProps) {
         </Row>
       </div>
       <div className="st-gh">{t("bai.keys")}</div>
-      {p.kept === "unavailable" ? (
+      {typeof p.kept === "string" ? (
         <div className="st-note" data-testid="bai-unavailable">
-          {t("bai.unavailable")}
+          {p.kept === "unavailable" ? t("bai.unavailable") : p.kept === "locked" ? t("bai.err.keychainLocked") : t("chat.route.state.unknown")}
         </div>
       ) : (
         <div className="st-grp">
@@ -286,18 +289,26 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- only a switch of workspace or runtime starts a read; the prop is read once at that moment
   }, [hosted, shop]);
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang, byFeature: read0.byFeature } : null;
-  const [kept, setKept] = useState<Record<Provider, boolean> | null | "unavailable">(null);
+  const [kept, setKept] = useState<Record<Provider, boolean> | null | KeyStatusError>(null);
   const [drafts, setDrafts] = useState(none);
   const [notes, setNotes] = useState(noNotes);
   const [busy, setBusy] = useState<Provider | null>(null);
   useEffect(() => onAiChoice(() => setChoice(aiChoice())), []);
-  const read = () =>
-    host.ownKeyStatus().then(setKept, (e: unknown) => setKept(String(e instanceof Error ? e.message : e) === "unavailable" ? "unavailable" : { openai: false, anthropic: false }));
+  const generation = useRef(0);
+  const read = useCallback(async () => {
+    const mine = ++generation.current;
+    try {
+      const result = await host.ownKeyStatus();
+      if (mine === generation.current) setKept(validKeyStatus(result) ? result : "unknown");
+    } catch (error) {
+      if (mine === generation.current) setKept(classifyKeyStatusError(error));
+    }
+  }, [host]);
   useEffect(() => {
     void read();
-    // read once when the page opens
-    // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const invalidate = () => { generation.current += 1; };
+    return invalidate;
+  }, [read]);
   const note = (x: Provider, n: KeyNote) => setNotes((all) => ({ ...all, [x]: n }));
   const run = async (x: Provider, work: () => Promise<KeyTest | "saved" | "removed">) => {
     setBusy(x);

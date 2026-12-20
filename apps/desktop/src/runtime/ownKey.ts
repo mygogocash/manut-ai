@@ -1,5 +1,6 @@
-// Where Buddy gets its AI (item 304, docs/buddy-ai.md). Three roads, picked in Settings › Buddy's AI:
+// Where Buddy gets its AI (item 304, docs/buddy-ai.md). Four roads, picked in Settings › Buddy's AI:
 //
+// - sample: a local Practice reply, only by explicit choice. It uses no key or agent.
 // - hosted: Manut AI's own free allowance, through apps/api (hosted.ts, item 304b). Off until the owner sets its size and
 //   prices, so it shows as "coming soon" unless the backend says it is on (`GET /v1/buddy/hosted`), and is taken only where
 //   the runtime hands `ChoosingBuddy` a hosted Buddy (Practice has no backend, so it hands none).
@@ -9,7 +10,8 @@
 // - agent: the coding agent on this computer (Claude Code), as before (mock/buddy.ts), for developers.
 //
 // With no choice made ("auto"), Buddy takes the first that can answer: hosted when it is on, then a kept key, then the
-// coding agent. So a person with only a ChatGPT account gets an answer once they paste a key, and no terminal is needed.
+// coding agent. A computer with no keychain can still use its agent. An unreadable status or a failed key send
+// stops the attempt without trying another provider. Status checks ask only whether items exist.
 //
 // On the key's road and the allowance's, Buddy answers in words only: the shell offers the model no tool, so nothing it says acts, and nothing
 // here opens an ask. Anything that acts stays on the roads that go through approval-core, as today.
@@ -65,11 +67,16 @@ const DEFAULT_CHOICE: AiChoice = { runtime: "auto", provider: "openai" };
 const CHOICE_KEY = "manut.buddy.ai";
 const RUNTIMES: readonly string[] = ["auto", "hosted", "own", "agent", "sample"];
 
-/** Whether a keychain error indicates the keychain is locked or access was denied rather than absent on this OS. */
-export function isKeychainLockedError(e: unknown): boolean {
-  const word = String(e instanceof Error ? e.message : e).trim();
-  if (!word || word === "unavailable" || word === "none" || word === "refused") return false;
-  return /lock|keychain|denied|auth|canceled|cancelled|interaction/i.test(word);
+export type KeyStatusError = "locked" | "unavailable" | "unknown";
+
+/** Tauri rejects with the shell's short codes. A bad provider or malformed reply tells us nothing about saved keys. */
+export function classifyKeyStatusError(e: unknown): KeyStatusError {
+  const code = e instanceof Error ? e.message : e;
+  return code === "keychain" ? "locked" : code === "unavailable" ? "unavailable" : "unknown";
+}
+
+export function validKeyStatus(value: unknown): value is Record<Provider, boolean> {
+  return !!value && typeof value === "object" && PROVIDERS.every((p) => typeof (value as Record<Provider, unknown>)[p] === "boolean");
 }
 
 export type ChoiceStore = Pick<Storage, "getItem" | "setItem">;
@@ -223,7 +230,7 @@ export class KeyBuddy implements BuddyMind {
               ? "refused"
               : word === "unavailable"
                 ? "unavailable"
-                : isKeychainLockedError(e)
+                : classifyKeyStatusError(e) === "locked"
                   ? "locked"
                   : "failed";
         finish((o) => {
@@ -356,6 +363,26 @@ export class SampleBuddy implements BuddyMind {
   }
 }
 
+// Remember only provider ids, never prompts or translated display names. Evict the oldest conversation first.
+export const MAX_TRACKED_SCOPES = 50;
+const sentRoutes = new Map<string, string>();
+const routeListeners = new Set<() => void>();
+export const routeScope = (shop: string | null, chat: string) => JSON.stringify([shop, chat]);
+export const lastRoute = (scope: string) => sentRoutes.get(scope);
+export function onRouteUsed(fn: () => void): () => void {
+  routeListeners.add(fn);
+  return () => routeListeners.delete(fn);
+}
+function rememberRoute(scope: string, provider: string): void {
+  sentRoutes.delete(scope);
+  if (provider) sentRoutes.set(scope, provider);
+  if (sentRoutes.size > MAX_TRACKED_SCOPES) {
+    const oldest = sentRoutes.keys().next();
+    if (!oldest.done) sentRoutes.delete(oldest.value);
+  }
+  for (const fn of routeListeners) fn();
+}
+
 /** What the choosing Buddy reads to pick a road. */
 export interface Roads {
   /** The choice the person made (or "auto"). */
@@ -406,7 +433,7 @@ export class ChoosingBuddy implements BuddyMind {
 
   /** The road the next message takes, or a refusal sentinel when none can answer. Explicit "sample" never queries keys,
    *  hosted or agents. A locked keychain refuses rather than silently falling back to another provider (UX G03, #1112). */
-  async pick(): Promise<BuddyMind | "hosted" | "sample" | "locked" | "unavailable" | null> {
+  async pick(): Promise<BuddyMind | "hosted" | "sample" | KeyStatusError | null> {
     const seq = ++this.picks;
     const choice = this.roads.choice();
     if (choice.runtime === "sample") {
@@ -421,30 +448,24 @@ export class ChoosingBuddy implements BuddyMind {
     }
     const hostedOn = this.hostedMind && (choice.runtime === "auto" || choice.runtime === "hosted") ? await this.roads.hosted().catch(() => false) : false;
     const wantsKeys = (choice.runtime === "auto" && !hostedOn) || choice.runtime === "own";
-    // An explicit choice does not need the key status, and the read can wait on the keychain being unlocked, so it must
-    // not hold up the coding agent or the hosted message.
     let keys: Record<Provider, boolean> = { openai: false, anthropic: false };
-    let keyError: "locked" | "unavailable" | null = null;
+    let keyError: KeyStatusError | null = null;
     if (wantsKeys) {
       try {
-        keys = await this.roads.keys();
+        const result = await this.roads.keys();
+        if (validKeyStatus(result)) keys = result;
+        else keyError = "unknown";
       } catch (e: unknown) {
-        const word = String(e instanceof Error ? e.message : e).trim();
-        if (isKeychainLockedError(e)) {
-          keyError = "locked";
-        } else if (word === "unavailable" && choice.runtime === "own") {
-          keyError = "unavailable";
-        } else if (word !== "unavailable") {
-          keyError = "locked";
-        }
+        const error = classifyKeyStatusError(e);
+        if (error !== "unavailable" || choice.runtime === "own") keyError = error;
       }
     }
-    let next: BuddyMind | "hosted" | "sample" | "locked" | "unavailable" | null;
+    let next: BuddyMind | "hosted" | "sample" | KeyStatusError | null;
     if (hostedOn && this.hostedMind) next = this.hostedMind;
     else if (choice.runtime === "hosted") next = "hosted";
     else if (choice.runtime === "agent") next = this.agent;
     else if (keyError) {
-      if (choice.runtime === "own" && seq === this.picks) this.key.use(choice.provider);
+      if (seq === this.picks) this.key.use(choice.provider);
       next = keyError;
     } else if (choice.runtime === "own") {
       if (seq === this.picks) this.key.use(choice.provider);
@@ -459,7 +480,7 @@ export class ChoosingBuddy implements BuddyMind {
         next = this.agent.who().provider ? this.agent : null;
       }
     }
-    const mind = typeof next === "string" || next === null ? (choice.runtime === "own" ? this.key : this.agent) : next;
+    const mind = typeof next === "string" || next === null ? (keyError ? this.key : this.agent) : next;
     if (seq === this.picks && mind !== this.road) {
       this.road = mind;
       this.whoChanged();
@@ -493,6 +514,11 @@ export class ChoosingBuddy implements BuddyMind {
           out.end("done");
           return;
         }
+        if (road === "unknown") {
+          out.say(t("chat.route.state.unknown"));
+          out.end("error");
+          return;
+        }
         if (road === "locked") {
           out.say(t("bai.err.keychainLocked"));
           out.end("error");
@@ -514,7 +540,9 @@ export class ChoosingBuddy implements BuddyMind {
           return;
         }
         this.used.set(turn.key, road);
+        const provider = road.who().provider;
         road.send(turn, out);
+        if (turn.routeScope) rememberRoute(turn.routeScope, provider);
       })
       .catch(() => {
         if (!current()) return;
@@ -552,6 +580,8 @@ export class ChoosingBuddy implements BuddyMind {
     this.hostedMind?.closeAll();
     this.sampleMind?.closeAll();
     this.used.clear();
+    sentRoutes.clear();
+    for (const fn of routeListeners) fn();
   }
   box(key: string): AgentBox {
     return this.road.box(key);
@@ -658,6 +688,8 @@ export function setAiChoice(next: AiChoice): void {
 }
 /** A key was saved or removed: Buddy picks its road again, as for a new choice. */
 export function keysChanged(): void {
+  // A new snapshot lets useSyncExternalStore see a key edit even when the selected provider stays the same.
+  current = { ...aiChoice() };
   for (const fn of [...choiceListeners]) fn();
 }
 export function onAiChoice(fn: () => void): () => void {

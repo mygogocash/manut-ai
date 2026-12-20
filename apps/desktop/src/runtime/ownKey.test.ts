@@ -3,8 +3,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
+import { resolveRouteStatus, type KeyProbe } from "./providerRoute";
 import { MockHost } from "../sessions/host";
-import { ChoosingBuddy, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, isKeychainLockedError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+import { lastRoute, MAX_TRACKED_SCOPES, routeScope, ChoosingBuddy, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, classifyKeyStatusError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
 
@@ -201,6 +202,57 @@ function agentMind(there: boolean): BuddyMind & { sent: number } {
 
 describe("the choosing Buddy", () => {
   const roads = (choice: AiChoice, kept = { openai: false, anthropic: false }) => ({ choice: () => choice, keys: async () => kept, hosted: async () => false });
+
+  it.each([
+    ["sample", "empty", true, "sample", "practice_sample", "ready"],
+    ["own", "saved", true, "openai", "own_key", "ready"],
+    ["auto", "other", true, "anthropic", "own_key", "ready"],
+    ["auto", "empty", true, "claude", "coding_agent", "ready"],
+    ["agent", "locked", true, "claude", "coding_agent", "ready"],
+    ["auto", "locked", true, "locked", "own_key", "locked_keychain"],
+    ["own", "unavailable", true, "unavailable", "own_key", "no_keychain"],
+    ["auto", "unavailable", true, "claude", "coding_agent", "ready"],
+    ["auto", "unknown", true, "unknown", "own_key", "unknown"],
+    ["auto", "empty", false, null, "own_key", "missing_credentials"],
+  ] as const)("matches the bar to pick for %s with %s keys and agent %s", async (runtime, state, there, expected, routeKind, readiness) => {
+    const choice = { runtime, provider: "openai" } as const;
+    const kept = { openai: state === "saved", anthropic: state === "other" };
+    const keys: KeyProbe = state === "locked" || state === "unavailable" || state === "unknown" ? { state } : { state: "ready", kept };
+    const chooser = new ChoosingBuddy(agentMind(there), new KeyBuddy(() => shell([], kept)), {
+      choice: () => choice,
+      keys: async () => {
+        if (state === "unknown") return null as unknown as typeof kept;
+        if (state === "locked" || state === "unavailable") throw new Error(state === "locked" ? "keychain" : state);
+        return kept;
+      },
+      hosted: async () => false,
+    }, null, new SampleBuddy());
+    const picked = await chooser.pick();
+    const provider = typeof picked === "string" || !picked ? picked : picked.who().provider;
+    expect(provider).toBe(expected);
+    const bar = resolveRouteStatus({
+      runtimeKind: "mock", started: { mode: "practice" }, saved: { mode: "practice" }, bot: "buddy", choice, keys,
+      agents: { state: "ready", list: there ? [{ id: "claude", label: "Claude Code", path: "/bin/claude", off: false }] : [] },
+      link: null, showingCache: false, conn: { open: true, offline: false, trouble: false, away: false },
+    });
+    expect([bar.routeKind, bar.readiness]).toEqual([routeKind, readiness]);
+    if (picked !== null) expect(bar.responder).toBe(chooser.who().model);
+    if (routeKind === "own_key" && picked !== null) expect(chooser.box("buddy").agent).toBe(state === "other" ? "anthropic" : "openai");
+  });
+
+  it("keeps only the latest 50 sent routes, isolated by workspace and conversation", async () => {
+    const buddy = new ChoosingBuddy(agentMind(false), new KeyBuddy(() => shell([])), roads({ runtime: "sample", provider: "openai" }), null, new SampleBuddy());
+    for (let i = 0; i <= MAX_TRACKED_SCOPES; i++) {
+      const r = recorder();
+      buddy.send({ ...turn(), routeScope: routeScope("one", String(i)) }, r.out);
+      await r.ended;
+    }
+    expect(lastRoute(routeScope("one", "0"))).toBeUndefined();
+    expect(lastRoute(routeScope("one", "1"))).toBe("sample");
+    expect(lastRoute(routeScope("two", "1"))).toBeUndefined();
+    buddy.closeAll();
+    expect(lastRoute(routeScope("one", "1"))).toBeUndefined();
+  });
 
   it("on automatic answers through a kept key first, then the agent, and with neither says how to set one up", async () => {
     const agent = agentMind(true);
@@ -408,7 +460,7 @@ describe("the stand-in shell", () => {
     expect(buddy.who().provider).toBe("anthropic");
     // the first (own, openai) answers last and must not move the road back
     releases[0]({ openai: true, anthropic: true });
-    await new Promise((res) => setTimeout(res, 10));
+    await Promise.resolve();
     expect(buddy.who().provider).toBe("anthropic");
   });
 
@@ -446,13 +498,14 @@ describe("the stand-in shell", () => {
     const r2 = recorder();
     sample.send(turn("cancel me"), r2.out);
     sample.interrupt("buddy");
-    await new Promise((res) => setTimeout(res, 10));
+    await Promise.resolve();
     expect(r2.seen.end).toBeNull();
   });
 
   it("refuses a locked keychain without silently falling back to the coding agent or another provider", async () => {
-    expect(isKeychainLockedError(new Error("keychain locked"))).toBe(true);
-    expect(isKeychainLockedError(new Error("unavailable"))).toBe(false);
+    expect(classifyKeyStatusError("keychain")).toBe("locked");
+    expect(classifyKeyStatusError("unavailable")).toBe("unavailable");
+    expect(classifyKeyStatusError("provider")).toBe("unknown");
     const agent = agentMind(true);
     const keyHost = shell([{ event: "delta", text: "k" }, { event: "done" }]);
     const buddy = new ChoosingBuddy(
@@ -461,7 +514,7 @@ describe("the stand-in shell", () => {
       {
         choice: () => ({ runtime: "auto", provider: "openai" }),
         keys: async () => {
-          throw new Error("keychain locked");
+          throw "keychain";
         },
         hosted: async () => false,
       },
@@ -497,7 +550,7 @@ describe("the stand-in shell", () => {
   it("reports locked keychain cleanly from KeyBuddy.send without falling back", async () => {
     const host = shell([]);
     host.ownKeyChat = async () => {
-      throw new Error("user interaction not allowed (keychain locked)");
+      throw "keychain";
     };
     const r = recorder();
     new KeyBuddy(() => host, "anthropic").send(turn("hi"), r.out);
