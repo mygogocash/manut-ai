@@ -154,7 +154,7 @@ dict(id="helper-perms",title="A helper's powers and hours",area="People",refs="#
  entry=["A person's row on My team","Settings › People"],
  done="The change applies at once, on every device the helper uses.",
  steps=[
-  ("Open a person","Their powers as switches, their hours, and when they were last here.","Flip a switch (it slides in 0.15s).","Saved at once; a small “Saved” appears by the switch.","คุยกับทีม · ตอบคำขอ · เห็นเรื่องเงิน · หยุดทุกคน",desk(hd(ic('back')+'&nbsp;ฝ้าย',right=btn('Remove…','g'))+col(lst(li('Chat with the team',sw(True)),li('Answer approvals',sw(True,'h'),sub='Sends and posts only. Never payments.'),li('See money',sw(False)),li('Pause everyone',sw(True))),lst(li('Hours','Mon–Sat 09:00–18:00 ›'),li('Last here','Today 13:52'))),on='team')),
+  ("Open a person","Their powers as switches, their hours, and when they were last here.","Flip a switch (it slides in 0.15s).","Saved at once; a small “Saved” appears by the switch.","คุยกับทีม · ตอบคำขอ · เห็นเรื่องเงิน · หยุดทุกคน",desk(hd(ic('back')+'&nbsp;ฝ้าย',right=btn('Remove…','g'))+col(lst(li('Chat with the team',sw(True)),li('Answer approvals',sw(True,'h'),sub='Private messages and replies only. Never public posts or payments.'),li('See money',sw(False)),li('Pause everyone',sw(True))),lst(li('Hours','Mon–Sat 09:00–18:00 ›'),li('Last here','Today 13:52'))),on='team')),
   ("Set hours","Days as chips, then from and to.","Pick days and times.","Outside hours the helper can read but not act, and sees why.","นอกเวลางาน อ่านได้อย่างเดียว / Outside your hours. Read only.",desk(hd('ฝ้าย'),on='team',overlay=ask('<b>Hours</b><div style="display:flex;gap:3px">'+''.join(chip(d,'', 'on' if d!='Sun' else '') for d in ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'])+'</div><div class="pr2">'+fld('From','09:00')+fld('To','18:00',s='f')+'</div><div class="acts">'+btn('Save','p')+btn('Any time','g')+'</div>',w=84))),
   ("Remove a person","The same removal ask as anywhere.","Remove.","They are signed out everywhere within a minute.","",desk(hd('ฝ้าย'),on='team',overlay=ask('<b>Remove ฝ้าย?</b><span class="mu">ฝ้าย is signed out of บ้านขนมแดง on every device. What they did stays in Activity.</span><div class="acts">'+btn('Remove ฝ้าย','d')+btn('Keep','','f')+'</div>'))),
  ],
@@ -162,7 +162,7 @@ dict(id="helper-perms",title="A helper's powers and hours",area="People",refs="#
  shots=[("Saving","A ring beside the switch.",solo(lst(li('Answer approvals','<i class="spin"></i>'+sw(True))),cls='top')),
   ("Couldn't save","The switch goes back; the reason shows.",solo(lst(li('See money',sw(False),sub='<span style="color:var(--bad)">Couldn’t save. Try again.</span>')),cls='top')),
   ("Switch states","Off, on, hover, focus, disabled.",solo('<div style="display:flex;gap:10px;align-items:center">'+sw(False)+sw(True)+sw(True,'h')+sw(True,'f')+sw(False,'x')+'</div>',cls='top'))],
- edges=["Payments and deletes can never be given to a helper.","Changing powers while the helper is mid-action: the action in flight completes under the old powers, the next one uses the new.","Hours follow the shop's time zone, shown under the fields."],
+ edges=["Public posts, payments, payment confirmations, commands and deletes can never be given to a helper.","Changing powers while the helper is mid-action: the action in flight completes under the old powers, the next one uses the new.","Hours follow the shop's time zone, shown under the fields."],
  kb="Each switch is role switch with its state read aloud. Day chips are toggle buttons with full day names.",
  resp="Phone: one list, same switches at 44px rows."),
 
@@ -171,7 +171,7 @@ dict(id="helper-view",title="What a helper sees",area="People",refs="#411 #430",
  entry=["The invite link (see web links)","Signing in as a helper"],
  done="The helper can do their part and nothing else.",
  steps=[
-  ("Join","The invite page: who invited them, to which shop, and what they may do.","Join.","Signs up or in, then lands in the shop.","Fronk ชวนคุณมาช่วยที่ บ้านขนมแดง",brw('manut.ai/join/…',one('<h5>Fronk invited you to help at บ้านขนมแดง</h5><span class="mu">You may: chat with the team, answer sends and posts.</span>',btn('Join','p','h')))),
+  ("Join","The invite page: who invited them, to which shop, and what they may do.","Join.","Signs up or in, then lands in the shop.","Fronk ชวนคุณมาช่วยที่ บ้านขนมแดง",brw('manut.ai/join/…',one('<h5>Fronk invited you to help at บ้านขนมแดง</h5><span class="mu">You may: chat with the team, answer private messages and replies.</span>',btn('Join','p','h')))),
   ("The helper's app","The same sidebar without Code, More › Settings rows they can't use, or Add on My team. Their own chats only.","Chat, answer what they may.","—","",desk(hd('New chat')+'<div class="cl" style="flex:1;justify-content:center;align-items:center"><p class="big" style="font-size:13px">ฝ้าย วันนี้ให้ช่วยอะไรดี</p></div>'+box(chips=[ASK]),on='new',ws='บ้านขนมแดง · Helper',need=1)),
   ("A closed door","Something they can't do shows read-only with one line saying who can.","—","No error, no dead end.","เฉพาะ Fronk ที่อนุมัติได้ / Only Fronk can approve this",desk(hd('Needs you')+col(card('Spend · from Kit','Pay <b>฿349.00</b> for baandang.co for one year',sub=ic('lock','xs')+' Only Fronk can approve this.')),on='need',ws='บ้านขนมแดง · Helper',need=1)),
  ],

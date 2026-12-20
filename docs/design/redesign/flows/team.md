@@ -363,7 +363,7 @@ Pull requests that built today's version: #411 #430. Drawn on: P11, C15, C16.
 
 **Edge cases**
 
-- Payments and deletes can never be given to a helper.
+- Public posts, payments, payment confirmations, commands and deletes can never be given to a helper.
 - Changing powers while the helper is mid-action: the action in flight completes under the old powers, the next one uses the new.
 - Hours follow the shop's time zone, shown under the fields.
 
