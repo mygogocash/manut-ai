@@ -177,3 +177,47 @@ test("the palette follows the key set on the key page: its foot and its rows nam
   await page.keyboard.press(`${key}+k`);
   await expect(page.getByTestId("palette")).toHaveCount(0);
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`UX U02 (${theme}): groups typed results with workspace indicator and restores focus on backdrop dismissal`, async ({ page }) => {
+    await mock("mock.shops", {
+      shops: [{ id: "shop-a", name: "Northlight Studio", role: "owner", owner: "Fon" }],
+      current: "shop-a",
+    });
+    await page.addInitScript((mode) => {
+      localStorage.setItem("manut.theme", mode);
+    }, theme);
+    await page.emulateMedia({ colorScheme: theme });
+    await open(page);
+    const key = await mod(page);
+
+    // Put a local draft in Kami's composer so Files and drafts has a real workspace-scoped entry.
+    const composer = page.getByTestId("composer");
+    await composer.fill("Kami draft note");
+    await composer.focus();
+
+    await page.keyboard.press(`${key}+k`);
+    await expect(page.getByTestId("palette")).toBeVisible();
+    await expect(page.getByTestId("palette-workspace")).toContainText("Workspace: Northlight Studio");
+
+    // Typing "kami" produces visible grouped results (Files and drafts, Members, Settings) in spec order.
+    await page.getByTestId("palette-input").fill("kami");
+    await expect(page.getByTestId("palette-group-files-drafts")).toBeVisible();
+    await expect(page.getByTestId("palette-group-files-drafts").locator(".pal-h-label")).toHaveText("Files and drafts");
+    await expect(page.getByTestId("palette-group-members")).toBeVisible();
+    await expect(page.getByTestId("palette-group-members").locator(".pal-h-label")).toHaveText("Members");
+    await expect(page.getByTestId("palette-group-settings")).toBeVisible();
+    await expect(page.getByTestId("palette-group-settings").locator(".pal-h-label")).toHaveText("Settings");
+
+    // Keyboard navigation steps across groups without leaving the input.
+    const firstActive = await page.getByTestId("palette-input").getAttribute("aria-activedescendant");
+    await page.keyboard.press("ArrowDown");
+    const secondActive = await page.getByTestId("palette-input").getAttribute("aria-activedescendant");
+    expect(secondActive).not.toBe(firstActive);
+
+    // Clicking the backdrop closes the palette and restores focus to the composer instead of dropping to body.
+    await page.getByTestId("palette-backdrop").click({ position: { x: 8, y: 8 } });
+    await expect(page.getByTestId("palette")).toHaveCount(0);
+    await expect(composer).toBeFocused();
+  });
+}
