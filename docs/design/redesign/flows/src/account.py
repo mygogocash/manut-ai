@@ -191,7 +191,7 @@ dict(id="offline",title="Offline, reconnecting, and reload",area="App",refs="#40
   ("Something broke on this screen","One screen fails, the app doesn't.",desk(hd('Activity')+empty('manut','idle','This page didn’t load','The rest of the app is fine.',btn('Reload this page')),on='more')),
   ("Signed out while away","Typing is kept.",solo(bnr('warn','You were signed out. Your draft is saved.','Sign in'),cls='top')),
   ("Not loaded yet","Skeleton plus the reason.",solo('<div class="lst"><div class="li"><div class="lm">'+sk(60,40)+'</div></div></div><span class="mu">Needs a connection</span>',cls='top'))],
- edges=["Deletes, payments and pairing are never queued offline; they're disabled with the reason.","A queued message can be edited or removed before it sends.","After 24h offline, queued sends ask again instead of going out stale.","The banner is the only offline signal: no dialogs, no red badges."],
+ edges=["Approvals, deletes, payments and pairing are never queued offline; they wait for a connection with the reason.","A queued message can be edited or removed before it sends.","After 24h offline, queued sends ask again instead of going out stale.","The banner is the only offline signal: no dialogs, no red badges."],
  kb="The banner is a polite live region; “Offline” and “Back online” are each announced once.",
  resp="Same on the phone, under the top bar."),
 ]

@@ -445,7 +445,7 @@ Pull requests that built today's version: #406 #427. Drawn on: C27.
 
 **Edge cases**
 
-- Deletes, payments and pairing are never queued offline; they're disabled with the reason.
+- Approvals, deletes, payments and pairing are never queued offline; they wait for a connection with the reason.
 - A queued message can be edited or removed before it sends.
 - After 24h offline, queued sends ask again instead of going out stale.
 - The banner is the only offline signal: no dialogs, no red badges.

@@ -1,0 +1,38 @@
+{
+  "path": "parallel",
+  "fictional": true,
+  "about": "An engineer is writing the next instruction in one lane, looks for the one lane among ten whose test result is out of date, reads why, and comes back to the unsent instruction. Every title and folder here is made up for this study.",
+  "project": {
+    "name": "oven-web",
+    "folder": "/home/you/code/oven-web",
+    "branch": "main"
+  },
+  "lanes": [
+    "Add a delivery fee to the checkout total.",
+    "Show the cake prices in baht on the menu page.",
+    "Fix the pickup time picker on phones.",
+    "Add a pandan chiffon photo to the menu.",
+    "Translate the order form into Thai.",
+    "Round the PromptPay amount to satang.",
+    "Add an allergy note under each cake.",
+    "Make the opening hours match the shop sign.",
+    "Show sold out on finished cakes.",
+    "Add a LINE contact button to the footer."
+  ],
+  "originalLane": 1,
+  "staleLane": 7,
+  "originalDraft": "Next: show the delivery fee on the receipt too.",
+  "states": {
+    "checked": "The lane's last test run passed and no file changed since.",
+    "stale": "The lane's last test run passed, then a file changed, so the result is of older code."
+  },
+  "atRevision": {
+    "7b3b0ee71f3c14c26f3da0b813add099923a7df3": {
+      "client": "Desktop app, browser build, Practice mode; lanes run on the browser's stand-in session host (apps/desktop/src/sessions/host.mock.ts)",
+      "makeTheStart": "Start the ten lanes in oven-web with the messages above, in order. Send /kit pass in each (the stand-in edits src/checkout.tsx and runs 14 tests that pass). Then send /kit shop in lane 7 (the stand-in changes a file after that run). Open lane 1 last.",
+      "staleShownAs": "Not run yet: the tag in the lane list and in the open lane's header, and the words in the sidebar row's tooltip beside its dot. The stale state's own line, Kit changed the code after the last test run., is the list tag's tooltip and the list row's details, not visible text in the list (C5); the lane's Tests view says A file changed after this run, so the result is of older code (gap G-23 in #1169).",
+      "ciShown": "Not set up: a lane's row names its pull request's checks in its details when it has one (apps/desktop/src/code/Lanes.tsx:600-601), but these lanes have no pull request, and making ten lanes CI-green in the browser build was not tried. Separating local results from remote checks is #1116.",
+      "filters": "Not supported: no filter by state or freshness in the lane list. Owned by #1119."
+    }
+  }
+}
