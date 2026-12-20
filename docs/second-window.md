@@ -224,7 +224,12 @@ and a coding session's files kept for Rewind are made there, and a message that 
 turn's end, as main's own do. While main and the window are both open, main holds a waiting message; the core holds one only while main is
 away. The window lists what it holds (`core_lane_held`, `windows/heldSends.ts`): waiting, being sent by main, not sent, or unconfirmed
 (the page that took it went before it said), and one main has not taken can be taken back into the box (`core_lane_unsend`), after which
-it is never sent. A lost answer is said as "could not confirm" and never sent again by itself. A Stop names the turn the window was shown
+it is never sent. A deliberate sign-out in main (item 377) has the core forget every held message of every lane with its words
+(`core_lane_cleared`, main's alone), and main's page sends none it took before the sign-out: each is settled not sent, and the one main
+was sending is not handed over once the sign-out has come, even after the wait for the session's files. The one message this misses is
+one a window sends through the core after that and before its lane goes back to main, which happens only while main is not answering,
+so only when main's page loads again or fails in that second. A lost answer is said as "could not confirm" and never sent again by
+itself. A Stop names the turn the window was shown
 running (the number the core stamps on each `turn.start` and `turn.end`); the core stops it only while that turn runs, under a gate no
 message passes meanwhile, and a Stop for a turn that ended, or with no turn running, does nothing and says so. A question the core
 decided reads with the words it was answered with, which its `ask.decided` line keeps beside the person's own messages. Since item 221i the window draws Kit's line under a command: main's page, which alone can read it (the session's folder, its keys, the project's settings and the command reader), gives the core the lines it draws for each open ask of a lane through `core_ask_says` (main's alone, not in `CORE_WINDOW_COMMANDS`), the core keeps them as one `ask.says` line of the chat's journal, masked and cut like any journalled text (at most 4 lines of 600 UTF-16 units), once per ask and ask generation and only while that ask is open, and the window draws them where main's card does. An ask that came while main's page was away has none and keeps the plain card; a line is words only and changes nothing of what an answer does. Since item 221f:

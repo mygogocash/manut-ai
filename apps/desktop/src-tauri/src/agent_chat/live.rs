@@ -828,6 +828,12 @@ impl ChatSessions {
         self.lane_held.lock().unwrap().prune(keep);
     }
 
+    /// Main's page ran a deliberate sign-out's cleanup (item 377, `core_lane_cleared`): every message a lane's own window held for main
+    /// goes, with its words ([`crate::session_core::lane_held::LaneHeld::forget_all`]).
+    pub fn lane_cleared(&self) {
+        self.lane_held.lock().unwrap().forget_all();
+    }
+
     /// Stop turn `turn` of SESSIONS row `session`'s running chat, from a lane's own window (items 221d and 221e, `core_lane_stop`), through
     /// the path main's Stop takes, [`ChatSessions::input`] with `Interrupt`. The window names the turn it was shown (the number the core
     /// stamped on its `turn.start`); with no turn running it does nothing (`not_running`), and with another turn running than the one it

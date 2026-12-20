@@ -34,6 +34,7 @@ import { suggestOn, suggestWorks } from "../lib/suggest";
 import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./titleWords";
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
+import { draftGen } from "../app/draftScope";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type PastChat, type SessionHost } from "./host";
@@ -43,7 +44,7 @@ import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
 import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifyErrorsEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
-import { createSteerQueue } from "./steerQueue";
+import { createSteerQueue, SIGNED_OUT } from "./steerQueue";
 import { createWindowHeld, pageName } from "./windowHeld";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
 import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
@@ -1686,7 +1687,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     store: () => store(),
     keyOf: (id) => keys.get(id),
     isAgent: (id) => procs.get(id)?.kind === "agent",
-    input: (id, i) => input(id, i),
+    input: (id, i, still) => input(id, i, LOCAL_OWNER, undefined, still),
     dispatchChat: (id, ev) => dispatchChat(id, ev),
     note: (id, text) => note(id, text),
     steers: (id) => steersOf(rec(id)?.agent ?? ""),
@@ -1718,12 +1719,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  running turn, false when nothing was sent. While a turn runs it waits (the steer queue); with `how` "steer" (the chat
    *  box's Cmd+Enter or Settings' choice, chat/box/keys.ts) it is handed to the running turn at once, as its ↵ does, when
    *  the agent takes a steer and nothing waits ahead of it. `posted`: a card put these words here, they are not the person's own
-   *  typing, so the prompt history never learns the row (`local.user`'s `posted`). */
-  const send = async (id: string, text: string, how?: FollowUp, posted?: boolean): Promise<boolean> => {
+   *  typing, so the prompt history never learns the row (`local.user`'s `posted`). `gen`: the number of deliberate sign-outs the words
+   *  belong to (app/draftScope.ts `draftGen`), for a message manut held and now sends on the person's behalf (a lane window's, windowHeld.ts):
+   *  once a sign-out has moved it, the message is not handed over, even after the wait for the session's files, and its row goes
+   *  (item 377). A message the person sends from main's own box has none: its Send was pressed, and it is on its way. */
+  const send = async (id: string, text: string, how?: FollowUp, posted?: boolean, gen?: number): Promise<boolean> => {
     if (machineUpdateHeld()) return false;
     const t = text.trim();
     const key = keys.get(id);
     if (!t || !key) return false;
+    const ended = () => gen !== undefined && draftGen() !== gen;
+    if (ended()) return false;
     // one working agent in a lane: the box holds it while the chat it continues (or that continues it) works (item 97)
     if (waitsFor(id)) return false;
     const st = store();
@@ -1742,10 +1748,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (pt) patchRec(id, { promptTitle: pt });
     }
     try {
-      await input(id, { kind: "send", text: t, id: lid });
+      await input(id, { kind: "send", text: t, id: lid }, LOCAL_OWNER, undefined, () => (ended() ? SIGNED_OUT : null));
       return true;
     } catch (e) {
-      st.dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      // stopped by a sign-out (CodeRabbit on #1180): no row is left to send the signed-out person's words again
+      if (ended()) st.dispatch({ type: "queue.unsent", bot: key, id: lid });
+      else st.dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
       return false;
     }
   };
@@ -1756,7 +1764,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const windowHeld = createWindowHeld({
     host,
     page: pageName(),
-    send: (id, text) => send(id, text, "queue"),
+    send: (id, text, gen) => send(id, text, "queue", undefined, gen),
     ready: (id) => {
       const p = procs.get(id);
       return p?.kind === "agent" && p.hostId !== undefined && keys.has(id);

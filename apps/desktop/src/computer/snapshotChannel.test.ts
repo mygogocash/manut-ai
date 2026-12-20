@@ -11,7 +11,7 @@ const tauri = vi.hoisted(() => ({
   invoked: [] as [string, Record<string, unknown> | undefined][],
   listened: [] as string[],
   /** what the shell answers a command with, or a rejection */
-  answer: (_command: string): Promise<unknown> => Promise.resolve(null),
+  answer: (_command: string, _args?: Record<string, unknown>): Promise<unknown> => Promise.resolve(null),
 }));
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {
@@ -22,7 +22,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   },
   invoke: async (command: string, args?: Record<string, unknown>) => {
     tauri.invoked.push([command, args]);
-    return tauri.answer(command);
+    return tauri.answer(command, args);
   },
 }));
 // the page's store is not made here: it asks the shell about other things as it starts, and nothing below opens a chat
@@ -126,6 +126,77 @@ describe("the page's side of the snapshot's key", () => {
     startSnapshots();
     await settle();
     expect(asked().map(([, args]) => args?.cleared)).toEqual([1]);
+  });
+
+  it("tells the shell to forget the messages a lane's own window held for main", async () => {
+    const { clearHalfDone } = await import("../app/signOutClear");
+    clearHalfDone({ dispatch: () => {} });
+    await settle();
+    expect(tauri.invoked.filter(([command]) => command === "core_lane_cleared")).toEqual([["core_lane_cleared", undefined]]);
+  });
+
+  // CodeRabbit on #1180: the page's storage refuses the sign-out's number, main's page loads again with the number before it, and a press
+  // read before the sign-out arrives under that number. The shell keeps the higher number (snap.rs `Snap::listen`) and answers the listen
+  // with it; the page takes it up, so the press is opened nowhere, even were the shell to hand it over, and a press after it opens.
+  it("a page loaded again after a sign-out its storage refused takes up the shell's number, and opens nothing read before the sign-out", async () => {
+    const kept = new Map<string, string>();
+    let refuse = false;
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (refuse) throw new Error("QuotaExceededError");
+        kept.set(k, v);
+      },
+      removeItem: (k: string) => void kept.delete(k),
+    });
+    // the shell: the higher of what it keeps and what the page says, as its answer to a listen
+    let shell = 0;
+    tauri.answer = (command, args) => {
+      const n = typeof args?.cleared === "number" ? args.cleared : 0;
+      if (command === "snapshot_listen" || command === "snapshot_cleared") shell = Math.max(shell, n);
+      return Promise.resolve(command === "snapshot_listen" ? shell : null);
+    };
+    const first = await import("./snapshot");
+    first.startSnapshots();
+    await settle();
+    refuse = true;
+    const { clearHalfDone } = await import("../app/signOutClear");
+    clearHalfDone({ dispatch: () => {} });
+    await settle();
+    expect(shell).toBe(1);
+    expect(kept.has("manut.signOutClears")).toBe(false);
+    // main's page loads again: its storage still says no sign-out
+    vi.resetModules();
+    refuse = false;
+    const { startSnapshots } = await import("./snapshot");
+    const { draftGen } = await import("../app/draftScope");
+    expect(draftGen()).toBe(0);
+    startSnapshots();
+    await settle();
+    expect(asked().at(-1)?.[1]?.cleared).toBe(0);
+    expect(draftGen()).toBe(1);
+    expect(kept.get("manut.signOutClears")).toBe("1");
+    tauri.channels.at(-1)!.onmessage({ cleared: 0, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("none");
+    tauri.channels.at(-1)!.onmessage({ cleared: 1, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("needs");
+  });
+
+  it("takes up a number above its own that a press arrives under before the shell's answer to its listen, and opens that press nowhere", async () => {
+    const { startSnapshots } = await import("./snapshot");
+    const { draftGen } = await import("../app/draftScope");
+    startSnapshots();
+    await settle();
+    tauri.channels[0].onmessage({ cleared: 2, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("none");
+    expect(draftGen()).toBe(2);
+    expect(told()).toEqual([]);
+    tauri.channels[0].onmessage({ cleared: 2, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("needs");
   });
 
   it("tries again on the next call when the shell would not take the channel", async () => {

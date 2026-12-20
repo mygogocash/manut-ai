@@ -823,6 +823,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
     case "queue.steered":
     case "queue.resend":
     case "queue.idle":
+    case "queue.unsent":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
       return reduceEvent(state, a.ev, a.now);

@@ -146,6 +146,23 @@ export function announceDraftGen(): void {
   clears.emitSnapshot();
 }
 
+/** The shell's number of deliberate sign-outs, as it answers main's page listening for snapshots (computer/snapshot.ts, snap.rs
+ *  `Snap::listen`). The shell lasts as long as the app, and the page's session storage can refuse a write, so a page loaded again after a
+ *  sign-out whose number was not kept reads the number before it while the shell holds the one after (CodeRabbit on #1180). The page takes
+ *  that number up, so nothing begun under the one before is taken for this page's, and keeps it for its next load where storage lets it.
+ *  It never lowers the number: anything but a whole number above it changes nothing. */
+export function adoptDraftGen(n: unknown): void {
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n <= cleared) return;
+  cleared = n;
+  try {
+    sessionStorage.setItem(CLEARED_KEY, String(cleared));
+  } catch {
+    // refused again: the memo of the kept window's scope goes, as in `raiseDraftGen`, and the shell answers the next load the same way
+    sessionMemo.set(null);
+  }
+  clears.emitSnapshot();
+}
+
 /** A number that changes when a deliberate sign-out has cleared what was half done: every box is made again with it. */
 export function useDraftGen(): number {
   return useSyncExternalStore(clears.subscribe, draftGen, () => 0);

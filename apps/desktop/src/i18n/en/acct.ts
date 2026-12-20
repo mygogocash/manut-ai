@@ -36,6 +36,7 @@ export const acct = {
   "acct.err.offline": "No answer came back. If deleting started, pressing again finishes it.",
   "acct.err.failed": "Your account could not be deleted just now. Nothing was deleted. Try again in a moment.",
   "acct.err.signedOut": "You were signed out. Sign in again to delete your account.",
+  "acct.err.ended": "The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else on this Mac changed.",
   "acct.done": "Your account is deleted.",
   "acct.doneShops": "Deleted with it: {shops}.",
   "acct.doneLeft": "You no longer help at {shops}.",

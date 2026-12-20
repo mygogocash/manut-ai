@@ -468,7 +468,10 @@ export class ApiSession {
     const chain = this.chain;
     const result = readAccountDeletion(await this.write("/v1/account/deletion", { owned: owned.map(({ shop, name }) => ({ shop, name })) }));
     if (result.kind !== "deleted") return result;
-    if (chain !== this.chain) return result;
+    // The sign-in it was asked under ended here before the answer came (Sign out meanwhile, the API ending the session, or another sign-in):
+    // the account is gone, but what this computer holds now is not that account's, so the caller is told apart and acts on nothing here
+    // (CodeRabbit on #1180), and nothing is ended or cleared.
+    if (chain !== this.chain) return { kind: "deleted_after_end", ...(result.apple ? { apple: result.apple } : {}) };
     // The person ended the account on purpose: what they left half done on this computer goes, as with Sign out (item 377).
     this.leftOnPurpose();
     this.letGo();
@@ -817,6 +820,9 @@ export type AccountDeletion =
   /** Done. `shops` were deleted with it and `left` are the shops the person no longer helps at; `apple` is what became of
    *  the Sign in with Apple link, for an account made with Apple only. */
   | { kind: "deleted"; shops: ShopName[]; left: ShopName[]; apple?: AppleEnd }
+  /** Deleted, with the answer come after the sign-in it was asked under had ended here (item 377): the account is gone, and nothing on this
+   *  computer is changed for it, since what the computer holds now is not that account's. `apple` as for `deleted`. */
+  | { kind: "deleted_after_end"; apple?: AppleEnd }
   /** 409 `owned_changed`: the shops the account owns are not the ones sent, which `owned` lists as they now are. Nothing
    *  was deleted. */
   | { kind: "owned_changed"; owned: ShopName[] }

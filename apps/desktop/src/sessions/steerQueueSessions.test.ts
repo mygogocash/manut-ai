@@ -6,6 +6,7 @@ import { createSessions } from "./sessions";
 import { createStore, type BridgeLike } from "../state/store";
 import { learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
+import { raiseDraftGen } from "../app/draftScope";
 
 test("Steer is offered only to the agents with their own mid-turn input; the others say why", () => {
   expect([...STEERS]).toEqual(["claude", "codex", "pi", "omp", "omo"]);
@@ -22,8 +23,9 @@ test("Steer is offered only to the agents with their own mid-turn input; the oth
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 
-/** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). */
-async function setup(agent = "codex", failSends: string[] = [], interruptEnds = true, learn = false) {
+/** `learn`: the store has the prompt history's tap in its way, as the app's own store has (state/store.ts, item 248). `more`: more of the
+ *  shell, for a test that needs it. */
+async function setup(agent = "codex", failSends: string[] = [], interruptEnds = true, learn = false, more: Record<string, unknown> = {}) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   let sink: (e: ChatEvent) => void = () => {};
   const inputs: ChatInput[] = [];
@@ -44,6 +46,7 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
       if (i.kind === "interrupt" && interruptEnds) sink({ event: "turn.end", outcome: "interrupted" });
     },
     chatClose: async () => {},
+    ...more,
   } as unknown as SessionHost;
   const store = createStore(bridge, learn ? { onAction: (a, s) => learnPrompt(a, s) } : {});
   const ss = createSessions(host, () => store);
@@ -59,6 +62,98 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
 }
 
 const sends = (inputs: ChatInput[]) => inputs.filter((i) => i.kind === "send").map((i) => (i as { text: string }).text);
+
+/** The shell's copies of a session's files, whose `take` (the one a coding session's send waits for before its hand-over, sessions.ts
+ *  `input`) waits while it is shut. */
+function gatedFiles() {
+  let gate: Promise<void> = Promise.resolve();
+  let open = () => {};
+  let entered = () => {};
+  let taking: Promise<void> = Promise.resolve();
+  const files = new Proxy(
+    {},
+    {
+      get: (_t, name) => {
+        if (name === "then") return undefined;
+        if (name !== "take") return async () => ({});
+        return async () => {
+          entered();
+          await gate;
+          return { n: 1 };
+        };
+      },
+    },
+  );
+  return {
+    files,
+    shut() {
+      gate = new Promise<void>((r) => (open = r));
+      taking = new Promise<void>((r) => (entered = r));
+    },
+    open: () => open(),
+    /** Resolves once a send waits on the shut copy. */
+    taking: () => taking,
+  };
+}
+
+// Item 377 (CodeRabbit on #1180): a message manut holds and sends on the person's behalf waits for the session's files to be kept before it
+// is handed over. A deliberate sign-out meanwhile ends it: its words are the signed-out person's, so they never reach the agent, and its row
+// goes, with nothing offered to send again.
+test("a held message waiting for the session's files when the person signs out on purpose is not handed over, and its row goes", async () => {
+  const g = gatedFiles();
+  const t = await setup("codex", [], true, false, { turnFiles: g.files });
+  await t.ss.send(t.id, "my private words");
+  expect(t.row("my private words")?.held).toBe(true);
+  g.shut();
+  t.end();
+  await g.taking();
+  raiseDraftGen();
+  t.store.dispatch({ type: "drafts.cleared" });
+  g.open();
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first"]);
+  expect(t.row("my private words")).toBeUndefined();
+  expect(t.chat().pendingTurn ?? null).toBeNull();
+  // the chat does not wait on it: the next message goes at once
+  await t.ss.send(t.id, "next");
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first", "next"]);
+});
+
+test("a lane window's message main took before a deliberate sign-out is not handed over after it, and none is settled sent", async () => {
+  const g = gatedFiles();
+  let heard: (session: string) => void = () => {};
+  const settled: Array<[string, boolean]> = [];
+  const held = [
+    { command_id: "w-1", text: "window words" },
+    { command_id: "w-2", text: "more window words" },
+  ];
+  const t = await setup("codex", [], true, false, {
+    turnFiles: g.files,
+    laneTake: async (session: string) => held.splice(0).map((m) => ({ session, ...m })),
+    laneSettle: async (_session: string, commandId: string, _page: string, sent: boolean) => void settled.push([commandId, sent]),
+    onLaneHeld: (fn: (session: string) => void) => {
+      heard = fn;
+      return () => {};
+    },
+  });
+  // no turn runs, so main's send hands the first over at once, after the session's files are kept
+  t.end();
+  await t.tick();
+  g.shut();
+  heard(t.id);
+  await g.taking();
+  raiseDraftGen();
+  t.store.dispatch({ type: "drafts.cleared" });
+  g.open();
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first"]);
+  expect(settled).toEqual([
+    ["w-1", false],
+    ["w-2", false],
+  ]);
+  expect(t.row("window words")).toBeUndefined();
+});
 
 test("a message sent mid-turn is held in manut, then goes out when the turn ends, one per turn", async () => {
   const t = await setup();

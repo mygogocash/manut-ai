@@ -310,7 +310,10 @@ person", so this is the design, written before the code, and what was built from
   many deliberate sign-outs it holds as it listens and after each one (`snapshot_cleared`), the shell hands a press over
   with the number it held as the key went down and drops it when a sign-out has come since, kept or not, and the page opens
   it only under the number it holds as it arrives, so a sign-out while a window is read never puts that window's words in
-  the next person's box.
+  the next person's box. The shell's number never goes down: it keeps the highest it was told and answers the page's
+  listen with it, and a page loaded again after a sign-out whose number its storage refused to keep takes that number up,
+  so a press read before the sign-out is not that page's either. The one gap: a sign-out whose word never reached the shell
+  and whose number the storage refused.
 - **No permission, no surprise.** Without Accessibility the key reads nothing and Manut AI opens on one line ("To read a
   window, Manut AI needs Accessibility...") with the same Open button Settings › Computer has, which opens the pane and
   grants nothing. macOS is never asked: no prompting call is named in `computer/` (`mod.rs`

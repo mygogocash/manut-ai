@@ -8,6 +8,7 @@
 //
 // `createSteerQueue` takes everything it reads as `SteerQueueDeps`, so its rules can be read apart from the sessions store; the
 // store's own tests (steerQueueSessions.test.ts) drive it through `createSessions`.
+import { draftGen } from "../app/draftScope";
 import { editBack } from "../state/queue";
 import type { Store } from "../state/store";
 import type { ChatEvent, ChatInput } from "./host";
@@ -21,7 +22,9 @@ export interface SteerQueueDeps {
   keyOf(id: string): string | undefined;
   /** Session `id` runs as one of the app's agent chats (a Hermes folder chat goes through the bridge instead). */
   isAgent(id: string): boolean;
-  input(id: string, i: ChatInput): Promise<void>;
+  /** Hands `i` to session `id`'s agent. `still` is asked right before the hand-over, after every wait before it, and a code it answers
+   *  refuses the send (sessions.ts `input`). */
+  input(id: string, i: ChatInput, still?: () => string | null): Promise<void>;
   dispatchChat(id: string, ev: ChatEvent): void;
   note(id: string, text: string): void;
   /** Whether session `id`'s agent takes a steer (its own mid-turn input). */
@@ -30,13 +33,18 @@ export interface SteerQueueDeps {
   draftOf(key: string): string;
   /** Runs `fn` once the current call stack is done, as the turn's end does before the next message goes. */
   later?(fn: () => void): void;
+  /** How many deliberate sign-outs main's page has run (app/draftScope.ts `draftGen`, or a test's own count). */
+  gen?(): number;
 }
 
 const HOLD_MARK = "agent-hold";
+/** Why a send that began before a deliberate sign-out is refused after it (item 377). */
+export const SIGNED_OUT = "signed_out";
 
 export function createSteerQueue(d: SteerQueueDeps) {
-  /** What each held row sends, by its bubble id. */
-  const heldInputs = new Map<string, { id: string; input: SendInput; sent?: () => void }>();
+  /** What each held row sends, by its bubble id, with the number of deliberate sign-outs it was held under. */
+  const heldInputs = new Map<string, { id: string; input: SendInput; sent?: () => void; gen: number }>();
+  const genOf = d.gen ?? draftGen;
   /** Sessions whose running turn Send now stopped: its end sends the chosen one first and keeps the rest waiting. */
   const sendingNow = new Set<string>();
   const later = d.later ?? ((fn: () => void) => void setTimeout(fn, 0));
@@ -54,10 +62,15 @@ export function createSteerQueue(d: SteerQueueDeps) {
     // no text kept for it, or the send fails: no turn starts, so no turn.end would ever send the next one
     if (!h) return later(() => void sendHead(id));
     h.sent?.();
+    // A deliberate sign-out while it waits to be handed over (the session's files are kept first, sessions.ts `input`; item 377): its words
+    // are the signed-out person's and its row has left the queue, so `drafts.cleared` did not drop it. It is not handed over, and its row
+    // goes as Delete takes one (`queue.unsent`), never offered to send again (CodeRabbit on #1180).
+    const ended = () => genOf() !== h.gen;
     try {
-      await d.input(id, h.input);
+      await d.input(id, h.input, () => (ended() ? SIGNED_OUT : null));
     } catch (e) {
-      d.store().dispatch({ type: "send.failed", bot: key, id: head, error: errText(e) });
+      if (ended()) d.store().dispatch({ type: "queue.unsent", bot: key, id: head });
+      else d.store().dispatch({ type: "send.failed", bot: key, id: head, error: errText(e) });
       later(() => void sendHead(id));
     }
   };
@@ -74,7 +87,7 @@ export function createSteerQueue(d: SteerQueueDeps) {
     /** Holds `i` as row `lid` of session `id`'s chat: `show` puts the row down, `sent` runs once it goes out. */
     hold(id: string, key: string, lid: string, i: SendInput, show: () => void, sent?: () => void): void {
       if (chatOf(key)?.steering !== HOLD_MARK) d.store().dispatch({ type: "queue.steering", bot: key, id: HOLD_MARK });
-      heldInputs.set(lid, { id, input: i, sent });
+      heldInputs.set(lid, { id, input: i, sent, gen: genOf() });
       show();
       // the row reads "Waiting", as a message the agent queued does
       d.dispatchChat(id, { event: "message.queued", id: lid });

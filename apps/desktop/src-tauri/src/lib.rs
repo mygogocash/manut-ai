@@ -2863,6 +2863,15 @@ fn core_lane_settle(webview: tauri::Webview, shell: State<'_, Shell>, session: S
     Ok(shell.chats.lane_settle(&session, &command_id, &page, how))
 }
 
+/// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts): every message a lane's own window held for main goes,
+/// with its words, so no page hands one to a later sign-in. Main's page alone, as the take and the settle are.
+#[tauri::command]
+fn core_lane_cleared(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<(), String> {
+    main_only(&webview)?;
+    shell.chats.lane_cleared();
+    Ok(())
+}
+
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's
 /// files: a closed row's chat is not kept on disk after it.
 #[tauri::command]
@@ -3838,6 +3847,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         core_lane_unsend,
         core_lane_take,
         core_lane_settle,
+        core_lane_cleared,
         buddy_start,
         buddy_input,
         buddy_file_save,
@@ -4454,9 +4464,9 @@ mod tests {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
-        // review of 163n the one that hands it dictation's words on one, and since item 377 the one main's page tells of a deliberate sign-out,
-        // so a press read before it is never handed to the page
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "snapshot_cleared", "voice_listen"] {
+        // review of 163n the one that hands it dictation's words on one, and since item 377 the two main's page tells of a deliberate
+        // sign-out, so a press read before it is never handed to the page and a window's held message never goes to a later sign-in
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "snapshot_cleared", "core_lane_cleared", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

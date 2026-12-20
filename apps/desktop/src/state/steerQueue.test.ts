@@ -6,9 +6,10 @@
 // nothing; the last block runs on a pick of Wait for it, where Enter holds the message and Cmd+Enter (`how: "steer"`)
 // steers that one in.
 import { describe, expect, it } from "vitest";
-import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat, type ReplyChip } from "./store";
+import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat, type OutFile, type ReplyChip } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
+import { raiseDraftGen } from "../app/draftScope";
 import { editBack } from "./queue";
 
 const T0 = 1_800_000_000_000;
@@ -397,6 +398,15 @@ describe("reduceQueue (pure)", () => {
     const once = reduceQueue(c0, { type: "queue.take", bot: "kami", id: "a", now: T0 });
     expect(reduceQueue(once, { type: "queue.take", bot: "kami", id: "a", now: T0 })).toBe(once);
   });
+  it("unsent (item 377): a row a sign-out stopped on its way out goes, and the chat stops waiting for its turn", () => {
+    const taken = reduceQueue(base().chats.kami, { type: "queue.take", bot: "kami", id: "a", now: T0 + 5000 });
+    const gone = reduceQueue(taken, { type: "queue.unsent", bot: "kami", id: "a" });
+    expect(gone.items.map((i) => i.id)).toEqual(["b"]);
+    expect(gone.queue).toEqual(["b"]);
+    expect(gone.pendingTurn).toBeNull();
+    // one already gone changes nothing
+    expect(reduceQueue(gone, { type: "queue.unsent", bot: "kami", id: "a" })).toBe(gone);
+  });
   it("a message held before any answer shows still reads under that answer", () => {
     const ev = (e: Record<string, unknown>) => ({ bot: "kami", ...e }) as BridgeEvent;
     let s = reduce(initialState(), { type: "local.user", bot: "kami", id: "q", text: "q", now: T0 });
@@ -765,6 +775,69 @@ describe("a deliberate sign-out", () => {
     const after = store.getState();
     store.dispatch({ type: "drafts.cleared" });
     expect(store.getState()).toBe(after);
+  });
+
+  // CodeRabbit on #1180: once the answer ends, a held message with files is on its way out, its row out of the queue, while each file is
+  // read and attached. A sign-out then (app/signOutClear.ts raises the count, then the store's `drafts.cleared` runs), and a sign-in after
+  // it, must not let it go on with the signed-out person's words and files.
+  const pending = () => {
+    let release!: (data: string) => void;
+    let fail!: (e: Error) => void;
+    let reading!: () => void;
+    const started = new Promise<void>((r) => (reading = r));
+    const file: OutFile = {
+      name: "notes.txt",
+      size: 5,
+      kind: "file",
+      url: null,
+      attach: "file",
+      read: () =>
+        new Promise<string>((ok, no) => {
+          release = ok;
+          fail = no;
+          reading();
+        }),
+    };
+    return { file, started, release: (d: string) => release(d), fail: (e: Error) => fail(e) };
+  };
+
+  it("stops a held message whose file is still being read: nothing is attached or sent, and no row offers it again", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    const [id] = heldIds(chat());
+    // the answer ends: the held message goes out, and its file is being read
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    expect(chat()).toMatchObject({ queue: [], pendingTurn: id });
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    read.release(btoa("notes"));
+    await tick();
+    await tick();
+    expect(f.count("chat.attach")).toBe(0);
+    expect(f.sends()).toEqual([]);
+    expect(userTexts(chat())).toEqual([]);
+    expect(chat().pendingTurn).toBeNull();
+    // the chat does not wait on it: the next message goes at once
+    await a.send("hello again");
+    expect(f.sends()).toEqual(["hello again"]);
+  });
+
+  it("a read that fails after the sign-out leaves no row marked not sent, which would offer the words again", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    read.fail(new Error("unreadable"));
+    await tick();
+    await tick();
+    expect(f.count("chat.attach")).toBe(0);
+    expect(chat().items.some((i) => i.kind === "user" && (i.text === "my private notes" || !!i.error))).toBe(false);
+    expect(chat().pendingTurn).toBeNull();
   });
 
   it("changes nothing when nothing waits, and takes the text an app put in the box", async () => {

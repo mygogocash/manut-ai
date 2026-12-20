@@ -28,10 +28,10 @@ import { Row } from "./DevRow";
 export type AccountStatus = "practice" | "signed_out" | "loading" | "signed_in" | "deleted";
 
 /** What went wrong with the last press, in the words the page has for each. */
-export type DeleteError = "changed" | "name" | "running" | "incomplete" | "offline" | "failed" | "signedOut";
+export type DeleteError = "changed" | "name" | "running" | "incomplete" | "offline" | "failed" | "signedOut" | "ended";
 
 export type DeleteStep =
-  | { kind: "what"; error?: DeleteError }
+  | { kind: "what"; error?: DeleteError; apple?: AppleEnd }
   | { kind: "confirm"; busy: boolean; error?: DeleteError }
   | { kind: "done"; shops: ShopName[]; left: ShopName[]; apple?: AppleEnd };
 
@@ -69,13 +69,17 @@ const ERRORS: Record<DeleteError, Key> = {
   offline: "acct.err.offline",
   failed: "acct.err.failed",
   signedOut: "acct.err.signedOut",
+  ended: "acct.err.ended",
 };
 
-/** The error a press came to, or null for a deletion. */
+/** The error a press came to, or null for a deletion of the sign-in held now. A deletion whose answer came after its sign-in ended here is
+ *  said as `ended`, and changes nothing on this computer. */
 export function errorOf(result: AccountDeletion): DeleteError | null {
   switch (result.kind) {
     case "deleted":
       return null;
+    case "deleted_after_end":
+      return "ended";
     case "owned_changed":
       return "changed";
     case "name_mismatch":
@@ -192,6 +196,17 @@ const APPLE_LINE: Record<AppleEnd, Key> = {
   gave_up: "acct.apple.manual",
 };
 
+/** A deletion whose answer came after its sign-in had ended here (item 377): said where the page's errors are, with what became of Apple's
+ *  link when the API said, and nothing else, since nothing on this computer changed with it. */
+function Ended({ apple }: { apple?: AppleEnd }) {
+  return (
+    <>
+      <Said error="ended" />
+      {apple && <p data-testid="delete-apple">{t(APPLE_LINE[apple])}</p>}
+    </>
+  );
+}
+
 function Done({ step, onRestart }: { step: Extract<DeleteStep, { kind: "done" }>; onRestart: () => void }) {
   return (
     <div className="st-del-done" role="status" data-testid="delete-done">
@@ -230,6 +245,7 @@ export function DeleteAccountView(p: DeleteAccountViewProps) {
       <div className="st-page st-del" data-testid="delete-account" data-step="none">
         {head}
         <p className="st-del-none">{status === "practice" ? t("acct.practiceHint") : status === "loading" ? "" : t("acct.signedOutHint")}</p>
+        {step.kind === "what" && step.error === "ended" && <Ended apple={step.apple} />}
       </div>
     );
   }
@@ -242,7 +258,7 @@ export function DeleteAccountView(p: DeleteAccountViewProps) {
           <div className="st-del-spec">{t("acct.step1")}</div>
           <h3 id="delete-title-1">{t("acct.ask")}</h3>
           <p>{t("acct.undo")}</p>
-          <Said error={step.error} />
+          {step.error === "ended" ? <Ended apple={step.apple} /> : <Said error={step.error} />}
           <div className="st-del-acts">
             <button type="button" className="st-btn" onClick={p.onContinue} data-testid="delete-continue">
               {t("acct.continue")}
@@ -326,14 +342,36 @@ export function DeleteAccountPage() {
     // A name not typed as shown is said beside its field, and nothing is sent.
     if (!namesTyped(shownOwned, typed)) return setStep({ kind: "confirm", busy: false, error: "name" });
     setStep({ kind: "confirm", busy: true });
-    const result = await sessionFor(origin).deleteAccount(shownOwned.map((shop) => ({ shop: shop.id, name: typed[shop.id] ?? "" })));
+    const session = sessionFor(origin);
+    // Taken before the request: it moves with every sign-in and every end, so it tells an answer about the sign-in held now from one about
+    // a sign-in that ended here while the request was on its way.
+    const chain = session.signInChain;
+    const result = await session.deleteAccount(shownOwned.map((shop) => ({ shop: shop.id, name: typed[shop.id] ?? "" })));
     const error = errorOf(result);
+    if (result.kind === "deleted_after_end") {
+      // The account asked about is gone, but its sign-in ended here before the answer came (CodeRabbit on #1180): what this computer holds
+      // now is not that account's, so the runtime chosen for the next start, General's row and the page's lists stay as they are, and the
+      // page says what happened, with nothing typed kept.
+      setOwned(null);
+      setTyped({});
+      setStep({ kind: "what", error: "ended", ...(result.apple ? { apple: result.apple } : {}) });
+      return;
+    }
     if (result.kind === "deleted") {
       // Practice from the next start, and the read kept of the shop forgotten with it (runtime/link.ts).
       saveRuntimeChoice(readRuntimeSetting(), { mode: "practice" });
       const done: Extract<DeleteStep, { kind: "done" }> = { kind: "done", shops: result.shops, left: result.left, ...(result.apple ? { apple: result.apple } : {}) };
       deletedThisRun = done;
       setStep(done);
+      return;
+    }
+    if (session.signInChain !== chain) {
+      // Any other answer about a sign-in that ended here while it was on its way (Sign out, the API ending it, or someone else's sign-in):
+      // its list of workspaces and its error are that sign-in's, so none of it is shown over whoever is here now, and the page starts again
+      // from its first step with nothing typed (CodeRabbit on #1180). None of these answers is a finished deletion, so nothing else changes.
+      setOwned(null);
+      setTyped({});
+      setStep({ kind: "what" });
       return;
     }
     if (result.kind === "owned_changed") {

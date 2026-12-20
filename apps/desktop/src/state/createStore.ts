@@ -607,8 +607,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const slashLists = new Map<string, Promise<SlashCommand[]>>();
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
-  // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
+  // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state, with the number of
+  // deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), which its send compares after every wait (`sendHeld`)
+  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; gen: number }>();
   const flushing = new Set<string>();
   const interrupting = new Set<string>();
   const dispatch = (a: Action, remember = true) => {
@@ -678,15 +679,32 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "queue.take", bot, id, now: now() });
       if (!p) return;
       held.delete(id);
+      // A deliberate sign-out while this message's files are read and attached (item 377): its row has left the queue, so the cleanup's
+      // `drafts.cleared` does not drop it, and its words and files are the signed-out person's. After every wait the number it was held
+      // under is compared, and once it moved nothing more goes: no file is attached, the message is not sent, and its row goes as Delete
+      // takes one (`queue.unsent`), never offered to send again (CodeRabbit on #1180). A file attached before the sign-out stays where
+      // Hermes keeps attachments, with no message that names it.
+      const ended = () => draftGen() !== p.gen;
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
         let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
-          for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
+          for (const f of p.files) {
+            const data = await f.read();
+            if (ended()) {
+              dispatch({ type: "queue.unsent", bot, id });
+              return;
+            }
+            results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: data }));
+          }
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
           files = heldFiles(results);
+        }
+        if (ended()) {
+          dispatch({ type: "queue.unsent", bot, id });
+          return;
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
@@ -694,7 +712,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
+        // a read, an attachment or the send that failed after the sign-out leaves no row to send the signed-out person's words again
+        if (ended()) dispatch({ type: "queue.unsent", bot, id });
+        else dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
     } finally {
       flushing.delete(bot);
@@ -729,7 +749,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const followUpOf = opts.followUp ?? (() => savedFollowUp("member"));
   const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp) => {
     if (!mustHold(state, key)) return false;
-    held.set(id, { bot: key, ...p });
+    held.set(id, { bot: key, ...p, gen: draftGen() });
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));

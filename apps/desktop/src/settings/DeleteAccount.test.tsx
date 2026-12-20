@@ -135,6 +135,7 @@ describe("the page", () => {
       offline: "No answer came back. If deleting started, pressing again finishes it.",
       failed: "Your account could not be deleted just now. Nothing was deleted. Try again in a moment.",
       signedOut: "You were signed out. Sign in again to delete your account.",
+      ended: "The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else on this Mac changed.",
     };
     for (const [error, text] of Object.entries(said) as [DeleteError, string][]) {
       const html = view({ step: { kind: "confirm", busy: false, error } });
@@ -161,6 +162,23 @@ describe("the page", () => {
     const email = view({ status: "signed_out", step: { kind: "done", shops: [], left: [] } });
     expect(email).not.toContain("delete-apple");
     expect(words(email)).toContain("Your account is deleted.");
+  });
+
+  // Item 377 (CodeRabbit on #1180): the account asked about is gone, but its sign-in ended here first; what the computer holds now is not
+  // that account's, so the page says so, with Apple's line when the API gave one, and draws no done step, no Practice line and no Restart.
+  it("a deletion answered after its sign-in ended says so, signed in as someone else or signed out, and offers nothing of a done step", () => {
+    const shown = words(view({ step: { kind: "what", error: "ended", apple: "gave_up" } }));
+    expect(shown).toContain("This cannot be undone. The account you asked to delete is deleted. Its sign-in had ended here before the answer " +
+      "came, so nothing else on this Mac changed.");
+    expect(shown).toContain("open Sign in with Apple in your Apple Account settings and stop using it with Manut AI.");
+    for (const html of [view({ step: { kind: "what", error: "ended" } }), view({ status: "signed_out", step: { kind: "what", error: "ended" } })]) {
+      expect(html).toMatch(/role="alert" data-testid="delete-error"/);
+      expect(words(html)).toContain("Its sign-in had ended here before the answer came, so nothing else on this Mac changed.");
+      expect(html).not.toContain("delete-done");
+      expect(html).not.toContain("delete-restart");
+      expect(words(html)).not.toContain("Practice mode at the next start");
+    }
+    expect(words(view({ status: "signed_out", step: { kind: "what", error: "ended" } }))).toContain("You are not signed in");
   });
 
   it("reads in every language with nothing left in English but the names", () => {
@@ -193,5 +211,6 @@ describe("the rules the page keeps", () => {
     expect(errorOf({ kind: "signed_out" })).toBe("signedOut");
     expect(errorOf({ kind: "offline" })).toBe("offline");
     expect(errorOf({ kind: "failed" })).toBe("failed");
+    expect(errorOf({ kind: "deleted_after_end" })).toBe("ended");
   });
 });

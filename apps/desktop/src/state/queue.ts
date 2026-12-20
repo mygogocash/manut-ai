@@ -31,7 +31,10 @@ export type QueueAction =
   /** Send, on a steer whose answer never came: it goes out next as a normal message. */
   | { type: "queue.resend"; bot: string; id: string }
   /** A send whose turn never started (Hermes ran no turn for it): stop waiting on it. */
-  | { type: "queue.idle"; bot: string; id: string };
+  | { type: "queue.idle"; bot: string; id: string }
+  /** A message a deliberate sign-out stopped on its way out (item 377): its row had left the queue, so `drafts.cleared` could not drop it.
+   *  It goes as Delete takes one, and the chat stops waiting for its turn. */
+  | { type: "queue.unsent"; bot: string; id: string };
 
 const toEnd = (c: Chat, id: string, patch: (m: MessageItem) => MessageItem): Chat => {
   const row = c.items.find((i): i is MessageItem => i.kind === "user" && i.id === id);
@@ -164,6 +167,19 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
     }
     case "queue.idle":
       return c.pendingTurn === a.id ? { ...c, pendingTurn: null } : c;
+    case "queue.unsent": {
+      // Its words are the signed-out person's and never went, so the row goes wherever it is, with nothing offered to send again. The
+      // answer kept above it stays above the next row, as for `queue.drop`.
+      const row = c.items.some((i) => i.kind === "user" && i.id === a.id);
+      if (!row && c.pendingTurn !== a.id && !queue.includes(a.id)) return c;
+      const moved = c.turn?.before === a.id ? patchTurn(c, (t) => ({ ...t, before: nextBefore(c, a.id) })) : c;
+      return {
+        ...(row ? withItems(moved, moved.items.filter((i) => !(i.kind === "user" && i.id === a.id))) : moved),
+        queue: without,
+        ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
+        ...(c.steering === a.id ? { steering: null } : {}),
+      };
+    }
   }
 }
 
