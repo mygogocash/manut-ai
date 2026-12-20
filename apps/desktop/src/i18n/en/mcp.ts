@@ -113,7 +113,7 @@ export const mcp = {
   "mcp.app.saving": "Saving",
   "mcp.app.check": "Check format",
   "mcp.app.checking": "Checking format",
-  "mcp.app.check.note": "This checks the format only. Manut AI does not start the program or contact the address, so it cannot tell whether the server answers.",
+  "mcp.app.check.note": "Manut AI checks the fields, compares the name with saved server lists and looks for the program on this Mac. It checks whether saved secrets are in the keychain without reading their values. It does not start the program or contact the address.",
   "mcp.app.check.passed": "Format looks valid. Nothing was saved.",
   "mcp.app.check.failed": "Could not check. Nothing was saved.",
   // what the shell refused, by the part of the form it is about and a code (src-tauri/src/mcp_servers.rs; appServersForm.test.ts holds

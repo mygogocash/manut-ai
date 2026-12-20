@@ -281,15 +281,6 @@ pub fn read_draft(raw: serde_json::Value) -> Checked<Draft> {
     serde_json::from_value(raw).map_err(|_| Refusal::new("form", "bad_request"))
 }
 
-/// Settings' MCP server commands answer the main window alone, checked inside the handler beside `app_invoke` (`lib.rs`).
-pub fn check_caller(label: &str) -> Checked {
-    if label == crate::MAIN {
-        Ok(())
-    } else {
-        Err(Refusal::failed())
-    }
-}
-
 // ---- the keychain, and everything else this module asks of the computer -------------------------------------------------
 
 /// The keychain, as far as this list needs it: whether an item is there, put a value in (replacing one), take an item out, and
@@ -1091,30 +1082,8 @@ fn withheld(e: &Entry, is_marked: Option<bool>) -> Option<&'static str> {
     }
 }
 
-/// Adds a server, or changes one (`draft.adding`). Everything is checked before anything is written. Then the secret values
-/// go to the keychain, each sealed to where it goes ([`seal_of`]), the secrets the entry no longer names leave it, and the file
-/// is written last, so a refusal leaves the list as it was; a server that could not be written leaves no item of its own in the
-/// keychain.
-///
-/// A value left empty keeps the one that is kept, so the save reads it to check its seal. One sealed to the entry as the list
-/// had it is sealed again to the entry as it is now: a change made here, in Settings, is the person's. One sealed to anything
-/// else is not kept, and the person types it again (`secrets.value_again`): its server was changed outside the app, which a
-/// save must not take as the person's choice of where the value goes, or it was saved by slice a, before values were sealed,
-/// or by a save that did not finish. Listing never reads a value, and a save reads only the kept values of the server it saves.
-///
-/// Every save is a new generation ([`Entry::generation`]): each of the server's values is sealed again with it, a typed one and
-/// a kept one alike, and the file that names the generation is written last. Until then no value of this save goes anywhere,
-/// and once it is written every value carries it, so a session gets the values of one finished save, never some of each.
-///
-/// An Edit carries the digest its form was drawn from ([`Draft::digest`]); one that is not the server's digest now is refused
-/// (`form.list_changed`) before anything is read.
-///
-/// A name cannot be changed (it keys the keychain items and every agent's tool names), nor what a server is (a program or an
-/// address): remove it and add it again.
-/// Pure field validation shared by [`save`] and [`check`]: checks the server name, kind-specific syntax, secret names, and
-/// secret values against `kept` (the secret names already stored on the server when editing without changing auth mode).
-/// Does not touch the filesystem, keychain, or process table, and returns the normalised secret names on success.
-pub fn checked_fields(draft: &Draft, kept: &[String]) -> Checked<Vec<String>> {
+/// Validates the fields without I/O and returns the secret names, normalising a bearer token's name.
+fn checked_fields(draft: &Draft, kept: &[String]) -> Checked<Vec<String>> {
     check_name(&draft.name)?;
     match draft.kind {
         Kind::Program => {
@@ -1180,6 +1149,25 @@ fn check_list_entry(cx: &Context, servers: &[Entry], draft: &Draft) -> Checked<(
     Ok((at, old))
 }
 
+/// Build the same entry for the size preview and the save. Only Save computes the real seal and mark.
+fn entry_for(draft: &Draft, names: Vec<String>, old: Option<&Entry>, now: u64, generation: String) -> Entry {
+    Entry {
+        name: draft.name.clone(),
+        kind: draft.kind,
+        program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
+        args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
+        address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
+        bearer: draft.bearer,
+        secrets: names,
+        sealed: String::new(),
+        generation,
+        on: old.is_none_or(|o| o.on),
+        added: old.map_or(now, |o| o.added),
+        changed: now.max(old.map_or(0, |o| o.added)),
+        mark: String::new(),
+    }
+}
+
 /// Checks `draft`'s format, name rules, runnable program presence, kept secret presence, and file-size cap without taking
 /// [`for_a_change`], calling [`new_generation`], calling [`Vault::value`]/[`Vault::put`]/[`Vault::clear`], writing any file,
 /// starting any program, or logging anything (UX U05). Kept secret rows use [`Vault::kept`] alone.
@@ -1205,22 +1193,9 @@ pub fn check(cx: &Context, draft: &Draft) -> Checked {
     // Verify the file-size cap with placeholder 64-hex digests so `check` agrees with `save` on `form.too_big` without calling
     // `new_generation()`, reading `entry-key`, or writing to disk.
     let placeholder = "0".repeat(DIGEST_LEN);
-    let now = (cx.now)();
-    let preview = Entry {
-        name: draft.name.clone(),
-        kind: draft.kind,
-        program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
-        args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
-        address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
-        bearer: draft.bearer,
-        secrets: names,
-        sealed: placeholder.clone(),
-        generation: placeholder.clone(),
-        on: old.as_ref().is_none_or(|o| o.on),
-        added: old.as_ref().map_or(now, |o| o.added),
-        changed: now.max(old.as_ref().map_or(0, |o| o.added)),
-        mark: placeholder,
-    };
+    let mut preview = entry_for(draft, names, old.as_ref(), (cx.now)(), placeholder.clone());
+    preview.sealed = placeholder.clone();
+    preview.mark = placeholder;
     match at {
         Some(i) => servers[i] = preview,
         None => servers.push(preview),
@@ -1229,6 +1204,26 @@ pub fn check(cx: &Context, draft: &Draft) -> Checked {
     Ok(())
 }
 
+/// Adds a server, or changes one (`draft.adding`). Everything is checked before anything is written. Then the secret values
+/// go to the keychain, each sealed to where it goes ([`seal_of`]), the secrets the entry no longer names leave it, and the file
+/// is written last, so a refusal leaves the list as it was; a server that could not be written leaves no item of its own in the
+/// keychain.
+///
+/// A value left empty keeps the one that is kept, so the save reads it to check its seal. One sealed to the entry as the list
+/// had it is sealed again to the entry as it is now: a change made here, in Settings, is the person's. One sealed to anything
+/// else is not kept, and the person types it again (`secrets.value_again`): its server was changed outside the app, which a
+/// save must not take as the person's choice of where the value goes, or it was saved by slice a, before values were sealed,
+/// or by a save that did not finish. Listing never reads a value, and a save reads only the kept values of the server it saves.
+///
+/// Every save is a new generation ([`Entry::generation`]): each of the server's values is sealed again with it, a typed one and
+/// a kept one alike, and the file that names the generation is written last. Until then no value of this save goes anywhere,
+/// and once it is written every value carries it, so a session gets the values of one finished save, never some of each.
+///
+/// An Edit carries the digest its form was drawn from ([`Draft::digest`]); one that is not the server's digest now is refused
+/// (`form.list_changed`) before any secret value is read.
+///
+/// A name cannot be changed (it keys the keychain items and every agent's tool names), nor what a server is (a program or an
+/// address): remove it and add it again.
 pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     if !cx.available {
         return Err(no("form", "unavailable"));
@@ -1247,22 +1242,7 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
 
     // The entry as it will be kept, whose values are sealed to it, with this save's own generation.
     let generation = new_generation().ok_or_else(|| no("form", "failed"))?;
-    let now = (cx.now)();
-    let mut entry = Entry {
-        name: draft.name.clone(),
-        kind: draft.kind,
-        program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
-        args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
-        address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
-        bearer: draft.bearer,
-        secrets: names.clone(),
-        sealed: String::new(),
-        generation,
-        on: old.as_ref().is_none_or(|o| o.on),
-        added: old.as_ref().map_or(now, |o| o.added),
-        changed: now.max(old.as_ref().map_or(0, |o| o.added)),
-        mark: String::new(),
-    };
+    let mut entry = entry_for(draft, names.clone(), old.as_ref(), (cx.now)(), generation);
     entry.sealed = recipient(&entry);
 
     // A value left empty keeps the one that is kept, if one is: a secret that was not on the entry, or that signed in another
@@ -2970,7 +2950,9 @@ mod tests {
         for i in 0..MAX_SERVERS {
             save(&f.cx, &program(&format!("server-{i}"), vec![])).unwrap();
         }
-        assert_eq!(refused(save(&f.cx, &program("one-more", vec![]))), ("form", "too_many", None));
+        let extra = program("one-more", vec![]);
+        assert_eq!(refused(check(&f.cx, &extra)), ("form", "too_many", None));
+        assert_eq!(refused(save(&f.cx, &extra)), ("form", "too_many", None));
     }
 
     #[test]
@@ -2993,6 +2975,7 @@ mod tests {
         let before = on_disk(&f);
         // a refused save changed nothing: not the file, not the list, and made no item in the vault
         let with_secret = Draft { secrets: vec![secret("K", KEY)], ..big("one-more") };
+        assert_eq!(refused(check(&f.cx, &with_secret)), ("form", "too_big", None));
         assert_eq!(refused(save(&f.cx, &with_secret)), ("form", "too_big", None));
         assert_eq!(on_disk(&f), before);
         assert!(f.keychain.accounts().is_empty());
@@ -4554,6 +4537,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn check_and_save_distinguish_a_missing_kept_item_from_a_failed_lookup() {
+        let f = fixture("check-kept");
+        save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
+        let edit = change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")]));
+        let before = on_disk(&f);
+
+        *f.keychain.fail_kept.lock().unwrap() = true;
+        *f.keychain.fail_value.lock().unwrap() = true;
+        assert_eq!(refused(check(&f.cx, &edit)), ("form", "keychain", None));
+        assert_eq!(refused(save(&f.cx, &edit)), ("form", "keychain", None));
+
+        *f.keychain.fail_kept.lock().unwrap() = false;
+        *f.keychain.fail_value.lock().unwrap() = false;
+        f.keychain.items.lock().unwrap().remove(&account("shop-db", "SHOP_KEY")).unwrap();
+        assert_eq!(refused(check(&f.cx, &edit)), ("secrets", "value_missing", Some("1".into())));
+        assert_eq!(refused(save(&f.cx, &edit)), ("secrets", "value_missing", Some("1".into())));
+        assert_eq!(on_disk(&f), before);
+    }
+
     /// UX U05: a refusal JSON from `check` never contains a secret value, `user:pass@`, or `?token=` from the draft.
     #[test]
     fn check_refusal_json_never_leaks_secret_userinfo_or_query_token() {
@@ -4606,25 +4609,6 @@ mod tests {
             assert!(!json.contains(secret_val), "secret leaked in {json}");
             assert!(!json.contains(userinfo), "userinfo leaked in {json}");
             assert!(!json.contains(query_token), "query token leaked in {json}");
-        }
-    }
-
-    /// UX U05: a caller that is not the main window is refused, and both `mcp_servers_check` and `mcp_servers_save` enforce
-    /// `check_caller` before reading the draft or spawning blocking work.
-    #[test]
-    fn check_caller_refuses_non_main_windows_and_handlers_enforce_it() {
-        assert_eq!(check_caller(crate::MAIN), Ok(()));
-        for label in ["secondary", "outpost", "preview", "main-forged", "Main", ""] {
-            assert_eq!(check_caller(label), Err(Refusal::failed()), "{label}");
-        }
-        let lib = include_str!("lib.rs");
-        for command in ["async fn mcp_servers_check(", "async fn mcp_servers_save("] {
-            let body = &lib[lib.find(command).unwrap_or_else(|| panic!("{command} missing in lib.rs"))..];
-            let body = &body[..body.find("\n}\n").unwrap()];
-            let guard = body.find("mcp_servers::check_caller(webview.label())?;").unwrap_or_else(|| panic!("{command} does not check caller"));
-            let read = body.find("mcp_servers::read_draft").unwrap();
-            let spawn = body.find("spawn_blocking").unwrap();
-            assert!(guard < read && guard < spawn, "{command} must check caller before read_draft and spawn_blocking");
         }
     }
 

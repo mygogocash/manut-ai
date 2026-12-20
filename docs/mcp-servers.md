@@ -39,15 +39,17 @@ Settings › MCP and Skills gets a section at the top, **Manut AI's servers**, a
     `bearer` is the one secret of a bearer token (its keychain account is `<server>/bearer`), so a header may not take
     it, and a header and a token can never share an item.
   - **Check format** (UX U05): beside Save and Cancel, the form offers **Check format** (`type="button"`, so pressing
-    Enter in a field still submits Save). A standing note explains before the check runs that it checks the format only
-    and that Manut AI does not start the program or contact the address, so it cannot tell whether the server answers.
-    The shell command `mcp_servers_check` runs the same field, name, runnable-path, kept-secret presence (`vault.kept`
-    only, leaving seal verification to `mcp_servers_save` so check never reads secret values from the keychain), and
-    1 MiB list-size checks as `mcp_servers_save` (with placeholder digests for the size check), takes no write lock,
-    writes no file, starts no program, and logs nothing. Results appear in one polite `role="status"` live region bound to the form's generation counter (`formGen`), so an edit, server switch, project
-    change, close, or unmount invalidates any in-flight or passed check back to `idle` and drops late answers. An
-    unanswered check times out after 10,000 ms (`CHECK_TIMEOUT_MS`) to `"Could not check. Nothing was saved."` Save
-    still runs its own full validation and seal checks itself; a passed check skips nothing.
+    Enter in a field still submits Save). The button's description explains what Manut AI checks. It compares the
+    name with saved lists, checks the fields and looks for the program on this Mac. It never starts the program or
+    contacts the address, so it cannot tell whether the server answers.
+    After the list and edit checks, both commands validate field formats before program and keychain lookups.
+    `mcp_servers_check` checks for kept items with `vault.kept` without reading their values. It measures the
+    1 MiB list limit with placeholder digests and takes no write lock. Save repeats validation and checks seals.
+    Results appear in one polite `role="status"` region bound to the form's generation (`formGen`). An edit,
+    server switch, project change, close or unmount invalidates the result and drops late answers. A keychain
+    or bridge failure or a timeout after 10,000 ms (`CHECK_TIMEOUT_MS`) shows "Could not check. Nothing was saved."
+    If Check or Save finds a stale edit, the form closes and a list alert explains why. The list controls stay
+    disabled while Manut AI reads the list again.
 - Each server's row shows its name, what it is (a program by the name or path typed; an address by its host alone, since
   a path or query is where a key may have been put), which agents get it ("For Claude Code, Codex and the ACP agents"; an
   address "... and the ACP agents that take an address"; "Off: no agent gets it"), the names of its secrets, and a switch

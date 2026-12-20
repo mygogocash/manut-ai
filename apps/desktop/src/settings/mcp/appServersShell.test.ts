@@ -232,7 +232,9 @@ describe("the browser stand-in", () => {
     for (const withheld of ["changed", "earlier"] as const) {
       const { g, shell } = fresh();
       g.__manutAppServers!.list.servers.push({ ...SERVER, kind: "program", withheld });
-      expect(await shell.save(edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] })), withheld).toEqual({ ok: false, refusal: { field: "secrets", why: "value_again", with: "1" } });
+      const kept = edit(g, { secrets: [{ name: "SHOP_KEY", value: "" }] });
+      expect(await shell.check(kept), withheld).toEqual({ ok: true });
+      expect(await shell.save(kept), withheld).toEqual({ ok: false, refusal: { field: "secrets", why: "value_again", with: "1" } });
       const typed = await shell.save(edit(g, { secrets: [{ name: "SHOP_KEY", value: SECRET }] }));
       expect(typed.ok && typed.list.servers[0], withheld).not.toHaveProperty("withheld");
       expect(JSON.stringify(typed)).not.toContain(SECRET);

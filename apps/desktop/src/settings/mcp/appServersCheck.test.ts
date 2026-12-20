@@ -20,6 +20,7 @@ function deferred<T>() {
 
 describe("createFormatChecker", () => {
   it("drops a late answer when an edit happens while checking and the answer arrives last", async () => {
+    vi.useFakeTimers();
     const seen: CheckState[] = [];
     const checker = createFormatChecker((s) => seen.push(s));
     const pending = deferred<CheckOutcome>();
@@ -28,8 +29,10 @@ describe("createFormatChecker", () => {
     expect(checker.state).toEqual({ kind: "checking", gen: 0 });
     expect(checker.busy).toBe(true);
 
+    expect(vi.getTimerCount()).toBe(1);
     // User edits the form before the answer comes back.
     checker.invalidate();
+    expect(vi.getTimerCount()).toBe(0);
     expect(checker.formGen).toBe(1);
     expect(checker.state).toEqual({ kind: "idle", gen: 1 });
     expect(checker.busy).toBe(false);
@@ -71,8 +74,10 @@ describe("createFormatChecker", () => {
   });
 
   it("returns to idle when an edit follows a passed check", async () => {
+    vi.useFakeTimers();
     const checker = createFormatChecker();
     await checker.run(async () => ({ ok: true }));
+    expect(vi.getTimerCount()).toBe(0);
     expect(checker.state).toEqual({ kind: "passed", gen: 0 });
     expect(checker.busy).toBe(false);
 

@@ -112,7 +112,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.saving": "正在保存",
   "mcp.app.check": "检查格式",
   "mcp.app.checking": "正在检查格式",
-  "mcp.app.check.note": "这只会检查格式。Manut AI 不会启动程序，也不会连接地址，所以无法判断服务器是否会响应。",
+  "mcp.app.check.note": "Manut AI 会检查输入的内容，对照已保存的服务器列表核对名称，并检查这台 Mac 上是否有该程序。它只检查钥匙串中是否有已保存的机密信息，不会读取具体的值，也不会启动程序或连接该地址。",
   "mcp.app.check.passed": "格式有效，尚未保存。",
   "mcp.app.check.failed": "无法检查，未保存任何内容。",
   "mcp.app.why.name.empty": "请给服务器起个名称。",

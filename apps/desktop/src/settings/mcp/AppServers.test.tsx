@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../../i18n";
 import { AppServers, AppServersView, type AppServersViewProps } from "./AppServers";
+import { createFormatChecker } from "./appServersCheck";
 import { emptyForm, formFrom, withBearer, withKind, type FormState } from "./appServersForm";
 import type { AppServer, AppServersList } from "./appServersShell";
 import { McpSkillsView } from "./McpSkillsPage";
@@ -374,6 +375,15 @@ describe("the form to add a server", () => {
     expect(words(html)).toContain(t("mcp.app.check.note"));
     expect(html.match(/role="status"/g)).toHaveLength(1);
     expect(html).not.toContain('role="alert"');
+  });
+
+  it.each(["keychain", "failed"])("reports a failed check for form.%s without Save's warning", async (why) => {
+    const check = await createFormatChecker().run(async () => ({ ok: false, refusal: { field: "form", why } }));
+    expect(check.kind).toBe("failed");
+    const text = words(draw({ form: adding(), check }));
+    expect(text).toContain(t("mcp.app.check.failed"));
+    expect(text).not.toContain(t("mcp.app.why.form.keychain"));
+    expect(text).not.toContain(t("mcp.app.why.form.failed"));
   });
 
   it("renders checking, passed, refused, and failed format-check states without duplicate live regions", () => {

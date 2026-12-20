@@ -106,7 +106,12 @@ export function createFormatChecker(onChange?: (state: CheckState) => void): For
         if (settled.outcome.ok) {
           return publish({ kind: "passed", gen });
         }
-        return publish({ kind: "refused", gen, refusal: settled.outcome.refusal });
+        const { refusal } = settled.outcome;
+        // A lookup or bridge failure says nothing about the fields. Save's keychain warning implies a possible write.
+        if (refusal.field === "form" && (refusal.why === "keychain" || refusal.why === "failed")) {
+          return publish({ kind: "failed", gen });
+        }
+        return publish({ kind: "refused", gen, refusal });
       } finally {
         cancel();
         if (activeCancel === cancel) activeCancel = null;

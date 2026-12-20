@@ -494,8 +494,7 @@ async fn acp_registry_preview(id: String) -> Result<acp_registry::RegistryPrevie
     tauri::async_runtime::spawn_blocking(move || acp_registry::preview_here(&id)).await.map_err(|e| e.to_string())?
 }
 
-/// Item 263c: the ACP registry card's keys answer the main window only, checked here in each handler, since Settings is
-/// main's page and no other window (the second window, the outpost, a preview, a forged label) has a reason to reach one.
+/// Only the main window hosts Settings. Guard ACP registry keys and MCP draft Save and Check in their handlers.
 fn main_window_only(label: &str) -> Result<(), String> {
     if label == MAIN { Ok(()) } else { Err("main_only".into()) }
 }
@@ -1620,7 +1619,7 @@ async fn mcp_servers_list() -> Result<mcp_servers::Listing, mcp_servers::Refusal
 /// whose own servers a new name must be new to as well.
 #[tauri::command]
 async fn mcp_servers_save(webview: tauri::Webview, draft: serde_json::Value, cwd: Option<String>) -> Result<mcp_servers::Listing, mcp_servers::Refusal> {
-    mcp_servers::check_caller(webview.label())?;
+    main_window_only(webview.label()).map_err(|_| mcp_servers::Refusal::failed())?;
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
@@ -1628,10 +1627,10 @@ async fn mcp_servers_save(webview: tauri::Webview, draft: serde_json::Value, cwd
 }
 
 /// Checks a draft server's format and name rules without locking, reading secret values, writing files, starting any program,
-/// or changing the list (UX U05). Refusals match `mcp_servers_save` and never echo user-typed text.
+/// or changing the list (UX U05). Seal checks belong to Save. Refusals never echo user-typed text.
 #[tauri::command]
 async fn mcp_servers_check(webview: tauri::Webview, draft: serde_json::Value, cwd: Option<String>) -> Result<(), mcp_servers::Refusal> {
-    mcp_servers::check_caller(webview.label())?;
+    main_window_only(webview.label()).map_err(|_| mcp_servers::Refusal::failed())?;
     let draft = mcp_servers::read_draft(draft)?;
     let home = user_home().map_err(|_| mcp_servers::Refusal::failed())?;
     let cx = move || mcp_servers::Context::system(home).in_project(cwd.map(PathBuf::from));
@@ -4063,6 +4062,19 @@ mod tests {
             let body = &body[..body.find("\n}\n").unwrap()];
             let check = body.find("main_window_only(webview.label())?;").unwrap_or_else(|| panic!("{command} does not check its window"));
             assert!(check < body.find("spawn_blocking").unwrap(), "{command} checks its window after the keychain call");
+        }
+    }
+
+    /// Both MCP draft handlers must check the window before reading the draft or starting work.
+    #[test]
+    fn only_the_main_window_can_check_or_save_mcp_servers() {
+        let src = include_str!("lib.rs");
+        for command in ["async fn mcp_servers_check(", "async fn mcp_servers_save("] {
+            let body = &src[src.find(command).unwrap()..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let guard = body.find("main_window_only(webview.label()).map_err(|_| mcp_servers::Refusal::failed())?;").unwrap();
+            assert!(guard < body.find("mcp_servers::read_draft").unwrap(), "{command} reads the draft before checking the caller");
+            assert!(guard < body.find("spawn_blocking").unwrap(), "{command} starts work before checking the caller");
         }
     }
 

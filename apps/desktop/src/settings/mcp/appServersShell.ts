@@ -245,6 +245,8 @@ interface MockState {
   refuse?: Refusal;
   /** The next save, check, switch or removal waits until this settles, once, so a spec can look at the page while a command is under way. */
   hold?: Promise<void>;
+  /** Hold just the next list read so a spec can observe a refresh after a stale edit. */
+  holdList?: Promise<void>;
   /** Saves so far, across every shell on this list, so that no two saves ever give a server the same digest. */
   saves?: number;
 }
@@ -273,8 +275,8 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     m.hold = undefined;
     if (h) await h;
   };
-  /** Shared draft validation for the mock `save` and `check`, so both refuse the same invalid drafts without mutating state. */
-  const validateDraft = (draft: AppDraft): { err: { ok: false; refusal: Refusal } } | { err: null; at: number; old: AppServer | null; names: string[]; keptBefore: string[] } => {
+  /** Check only tests for a kept item. Save also verifies its seal. */
+  const validateDraft = (draft: AppDraft, operation: "check" | "save"): { err: { ok: false; refusal: Refusal } } | { err: null; at: number; old: AppServer | null; names: string[]; keptBefore: string[] } => {
     if (!draft.name) return { err: refuse("name", "empty") };
     const at = m.list.servers.findIndex((s) => s.name === draft.name);
     if (draft.adding && at >= 0) return { err: refuse("name", "listed") };
@@ -301,13 +303,16 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     for (const [i, s] of draft.secrets.entries()) {
       if (s.value !== "") continue;
       if (!keptBefore.includes(names[i]!)) return { err: refuse("secrets", "value_missing", String(i + 1)) };
-      if (unsealed) return { err: refuse("secrets", "value_again", String(i + 1)) };
+      if (operation === "save" && unsealed) return { err: refuse("secrets", "value_again", String(i + 1)) };
     }
     return { err: null, at, old, names, keptBefore };
   };
   return {
     async list() {
       m.calls.push({ op: "list" });
+      const pending = m.holdList;
+      m.holdList = undefined;
+      if (pending) await pending;
       return answer();
     },
     async check(draft, project) {
@@ -315,7 +320,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       await held();
       const no = refused();
       if (no) return no;
-      const checked = validateDraft(draft);
+      const checked = validateDraft(draft, "check");
       return checked.err ?? { ok: true };
     },
     async save(draft, project) {
@@ -323,7 +328,7 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
       await held();
       const no = refused();
       if (no) return no;
-      const checked = validateDraft(draft);
+      const checked = validateDraft(draft, "save");
       if (checked.err) return checked.err;
       const { at, old, names, keptBefore } = checked;
       const now = Math.floor(Date.now() / 1000);

@@ -112,7 +112,7 @@ export const mcp: Record<keyof typeof en, string> = {
   "mcp.app.saving": "保存しています",
   "mcp.app.check": "形式を確認",
   "mcp.app.checking": "形式を確認しています",
-  "mcp.app.check.note": "これは形式だけを確認します。Manut AI はプログラムを起動せず、アドレスにも接続しないため、サーバーが応答するかどうかは分かりません。",
+  "mcp.app.check.note": "Manut AI は入力内容を確認し、名前を保存済みのサーバー一覧と照合して、この Mac にプログラムがあるか調べます。キーチェーンに機密情報が保存されているかどうかだけを確認し、値は読み取りません。プログラムを起動したり、アドレスに接続したりすることはありません。",
   "mcp.app.check.passed": "形式に問題はありません。まだ保存されていません。",
   "mcp.app.check.failed": "確認できませんでした。何も保存していません。",
   "mcp.app.why.name.empty": "サーバーの名前を入力してください。",

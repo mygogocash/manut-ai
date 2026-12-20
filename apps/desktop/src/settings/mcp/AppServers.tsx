@@ -10,7 +10,7 @@
 // again then), so the section is always drawn: the Developer switch that hid it while nothing used the list is gone.
 //
 // `AppServersView` draws from props alone, so a test renders each state; `AppServers` asks the shell and keeps the form.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@manut/ui-kit";
 import { listText, t, tx } from "../../i18n";
 import { holdImeEnter } from "../../lib/ime";
@@ -223,6 +223,7 @@ function Secrets({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: 
 }
 
 function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: AppServersViewProps }) {
+  const noteId = useId();
   const invalid = refusal ?? (p.check.kind === "refused" ? p.check.refusal : null);
   const bad = (field: Refusal["field"]) => (invalid?.field === field ? true : undefined);
   const program = f.kind === "program";
@@ -343,7 +344,7 @@ function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: App
 
       <Secrets f={f} refusal={invalid} p={p} />
 
-      <div className="as-help" data-testid="app-f-check-note">
+      <div className="as-help" id={noteId} data-testid="app-f-check-note">
         {t("mcp.app.check.note")}
       </div>
       {/* Single polite live region for format-check status; Save refusals clear check state so only one live region speaks at a time. */}
@@ -366,7 +367,7 @@ function Form({ f, refusal, p }: { f: FormState; refusal: Refusal | null; p: App
         <button type="submit" className="st-btn dark" disabled={p.busy} aria-busy={p.busy || undefined} data-testid="app-f-save">
           {p.busy ? t("mcp.app.saving") : t("mcp.app.save")}
         </button>
-        <Button kind="secondary" type="button" disabled={p.busy} busy={checking} busyLabel={t("mcp.app.checking")} onClick={p.onCheck} testId="app-f-check">
+        <Button kind="secondary" type="button" disabled={p.busy} aria-describedby={noteId} busy={checking} busyLabel={t("mcp.app.checking")} onClick={p.onCheck} testId="app-f-check">
           {t("mcp.app.check")}
         </Button>
         <button type="button" className="st-btn" disabled={p.busy} onClick={p.onCancel} data-testid="app-f-cancel">
@@ -467,6 +468,8 @@ export function AppServers({ project }: { project: string }) {
   const [line, setLine] = useState<Refusal | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const formRef = useRef(form);
+  formRef.current = form;
   const live = useRef(true);
   const checkerRef = useRef<FormatChecker | null>(null);
   const prevProject = useRef(project);
@@ -499,22 +502,36 @@ export function AppServers({ project }: { project: string }) {
   /** One command: the list it answers with replaces the one shown, and a refusal goes to where the person is looking. */
   const run = async (go: () => Promise<Outcome>, refused: (r: Refusal) => void, done: () => void) => {
     setBusy(true);
+    let o: Outcome;
     try {
-      const o = await go();
-      if (!live.current) return;
-      if (o.ok) {
-        setState({ kind: "list", list: o.list });
-        done();
-      } else {
-        refused(o.refusal);
-      }
+      o = await go();
     } finally {
+      // A refusal can start another command. Clear this one first so the refresh keeps its own busy flag.
       if (live.current) setBusy(false);
+    }
+    if (!live.current) return;
+    if (o.ok) {
+      setState({ kind: "list", list: o.list });
+      done();
+    } else {
+      refused(o.refusal);
     }
   };
 
   const servers = state.kind === "list" ? state.list.servers : [];
   const shell = getAppServersShell();
+  const closeForm = () => {
+    checker().invalidate();
+    setForm(null);
+    setRefusal(null);
+  };
+  const refreshIfStale = (r: Refusal) => {
+    if (r.field !== "form" || r.why !== "list_changed") return false;
+    closeForm();
+    setLine(r);
+    void run(() => shell.list(), setLine, () => undefined);
+    return true;
+  };
   return (
     <AppServersView
       state={state}
@@ -549,7 +566,12 @@ export function AppServers({ project }: { project: string }) {
         setRefusal(null);
         setLine(null);
         const draft = toDraft(form);
-        void checker().run(() => shell.check(draft, project));
+        const current = checker();
+        const gen = current.formGen;
+        void current.run(() => shell.check(draft, project)).then((result) => {
+          // A cancelled run can return the next form's state. Only this draft may close its own form.
+          if (live.current && gen === current.formGen && result.kind === "refused") refreshIfStale(result.refusal);
+        });
       }}
       onSave={() => {
         if (!form) return;
@@ -558,30 +580,12 @@ export function AppServers({ project }: { project: string }) {
         void run(
           () => shell.save(toDraft(form), project),
           (r) => {
-            if (r.field !== "form" || r.why !== "list_changed") {
-              setRefusal(r);
-              return;
-            }
-            // The form was opened before another window of the app changed this server, and the shell kept nothing of it. The form
-            // closes, the page says why, and the list is read again, so the person opens the server as it is now.
-            checker().invalidate();
-            setForm(null);
-            setRefusal(null);
-            setLine(r);
-            void run(() => shell.list(), setLine, () => undefined);
+            if (!refreshIfStale(r)) setRefusal(r);
           },
-          () => {
-            checker().invalidate();
-            setForm(null);
-            setRefusal(null);
-          },
+          closeForm,
         );
       }}
-      onCancel={() => {
-        checker().invalidate();
-        setForm(null);
-        setRefusal(null);
-      }}
+      onCancel={closeForm}
       onSwitch={(name, on) => {
         setLine(null);
         void run(() => shell.switch(name, on), setLine, () => undefined);
@@ -603,14 +607,7 @@ export function AppServers({ project }: { project: string }) {
           },
           () => {
             setRemoving(null);
-            // a form open for the server that is gone has nothing left to change
-            setForm((f) => {
-              if (f && f.name === name) {
-                checker().invalidate();
-                return null;
-              }
-              return f;
-            });
+            if (formRef.current?.name === name) closeForm();
           },
         );
       }}
