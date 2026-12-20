@@ -78,7 +78,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
-import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
+import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice, SampleBuddy } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t, type Key } from "../../i18n";
@@ -2553,11 +2553,17 @@ export function sharedHost(): MockHost {
   // keychain by the shell, or the coding agent; Manut AI's hosted allowance stays "coming soon" here, since Practice has
   // no backend to ask whether it is on.
   if (shared) return shared;
-  const chooser = new ChoosingBuddy(new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)), new KeyBuddy(() => getHost()), {
-    choice: aiChoice,
-    keys: () => getHost().ownKeyStatus(),
-    hosted: async () => false,
-  });
+  const chooser = new ChoosingBuddy(
+    new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)),
+    new KeyBuddy(() => getHost()),
+    {
+      choice: aiChoice,
+      keys: () => getHost().ownKeyStatus(),
+      hosted: async () => false,
+    },
+    null,
+    new SampleBuddy(),
+  );
   onAiChoice(() => void chooser.pick());
   return (shared = new MockHost({ buddy: chooser }));
 }

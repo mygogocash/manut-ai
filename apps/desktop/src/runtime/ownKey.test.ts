@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
 import { MockHost } from "../sessions/host";
-import { ChoosingBuddy, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+import { ChoosingBuddy, decodeByFeature, decodeHosted, decodeHostedStatus, failureSaid, isKeychainLockedError, KeyBuddy, linesFor, METER_FEATURES, parseChoice, readChoice, SampleBuddy, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
 
@@ -420,5 +420,89 @@ describe("the stand-in shell", () => {
     buddy.send(turn(), r.out);
     await r.ended;
     expect(agent.sent).toBe(1);
+  });
+
+  // UX G03 (#1112): Practice sample never contacts any provider, and a locked keychain never silently falls back.
+  it("parses sample as a valid runtime and SampleBuddy answers locally with zero provider calls", async () => {
+    expect(parseChoice(JSON.stringify({ runtime: "sample", provider: "openai" }))).toEqual({ runtime: "sample", provider: "openai" });
+    const keys = vi.fn(async () => ({ openai: true, anthropic: true }));
+    const hosted = vi.fn(async () => true);
+    const agent = agentMind(true);
+    const keyHost = shell([{ event: "delta", text: "nope" }, { event: "done" }]);
+    const sample = new SampleBuddy();
+    const buddy = new ChoosingBuddy(agent, new KeyBuddy(() => keyHost), { choice: () => ({ runtime: "sample", provider: "openai" }), keys, hosted }, agentMind(true), sample);
+    const r = recorder();
+    buddy.send(turn("hello sample"), r.out);
+    await r.ended;
+    expect(r.seen.end).toBe("done");
+    expect(r.seen.said[0]).toContain("Practice sample reply");
+    expect(keys).not.toHaveBeenCalled();
+    expect(hosted).not.toHaveBeenCalled();
+    expect(agent.sent).toBe(0);
+    expect(keyHost.chats).toHaveLength(0);
+    expect(buddy.who()).toEqual({ model: "Practice sample", provider: "sample" });
+    await expect(sample.saveFile("a.txt", new Uint8Array())).rejects.toThrow(/Practice sample/);
+    // Stop before microtask settles drops the pending sample reply (rule 1).
+    const r2 = recorder();
+    sample.send(turn("cancel me"), r2.out);
+    sample.interrupt("buddy");
+    await new Promise((res) => setTimeout(res, 10));
+    expect(r2.seen.end).toBeNull();
+  });
+
+  it("refuses a locked keychain without silently falling back to the coding agent or another provider", async () => {
+    expect(isKeychainLockedError(new Error("keychain locked"))).toBe(true);
+    expect(isKeychainLockedError(new Error("unavailable"))).toBe(false);
+    const agent = agentMind(true);
+    const keyHost = shell([{ event: "delta", text: "k" }, { event: "done" }]);
+    const buddy = new ChoosingBuddy(
+      agent,
+      new KeyBuddy(() => keyHost),
+      {
+        choice: () => ({ runtime: "auto", provider: "openai" }),
+        keys: async () => {
+          throw new Error("keychain locked");
+        },
+        hosted: async () => false,
+      },
+    );
+    const r = recorder();
+    buddy.send(turn("hello"), r.out);
+    await r.ended;
+    expect(r.seen.end).toBe("error");
+    expect(r.seen.said[0]).toContain("keychain is locked");
+    expect(agent.sent).toBe(0);
+    expect(keyHost.chats).toHaveLength(0);
+
+    // Explicit own-key with unavailable keychain also refuses instead of silently using the agent.
+    const buddyUnavailable = new ChoosingBuddy(
+      agent,
+      new KeyBuddy(() => keyHost),
+      {
+        choice: () => ({ runtime: "own", provider: "openai" }),
+        keys: async () => {
+          throw new Error("unavailable");
+        },
+        hosted: async () => false,
+      },
+    );
+    const r2 = recorder();
+    buddyUnavailable.send(turn("hello"), r2.out);
+    await r2.ended;
+    expect(r2.seen.end).toBe("error");
+    expect(r2.seen.said[0]).toContain("no keychain");
+    expect(agent.sent).toBe(0);
+  });
+
+  it("reports locked keychain cleanly from KeyBuddy.send without falling back", async () => {
+    const host = shell([]);
+    host.ownKeyChat = async () => {
+      throw new Error("user interaction not allowed (keychain locked)");
+    };
+    const r = recorder();
+    new KeyBuddy(() => host, "anthropic").send(turn("hi"), r.out);
+    await r.ended;
+    expect(r.seen.end).toBe("error");
+    expect(r.seen.said[0]).toContain("keychain is locked");
   });
 });

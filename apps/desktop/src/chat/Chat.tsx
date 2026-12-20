@@ -21,6 +21,7 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { RouteStatusBar } from "./RouteStatusBar";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -102,6 +103,7 @@ export function Chat() {
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
+        <RouteStatusBar chatKey={bot.name} bot={bot} />
         <Composer
           key={bot.name}
           bot={bot}

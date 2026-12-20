@@ -1,4 +1,6 @@
+import { Tag } from "@manut/ui-kit";
 import type { Bot } from "../../lib/protocol";
+import { runtimeKind } from "../../runtime";
 import { useStore } from "../../state/store";
 import { slots } from "../../features";
 import { Avatar } from "../../ui";
@@ -33,6 +35,8 @@ export function Header({ bot }: { bot: Bot }) {
       </button>
       {/* Bypass on in this chat (item 356): the chip's words, beside the name while it is on */}
       <BuddySkipMark box={s.ui.thread ? null : (s.agentBox[bot.name] ?? null)} />
+      {/* Keep Practice workspace labels clearly separate from Connected without adding to head-right (UX G03, #1112). */}
+      <WorkspaceModeBadge />
       {Places && <Places bot={bot} />}
       {/* Manut's own chat is the Manut page, whose updates from the team are a page of their own (item 333a). The button sits
           beside the right side rather than in it, which keeps the panel's button alone there as item 85f left it. */}
@@ -46,6 +50,23 @@ export function Header({ bot }: { bot: Bot }) {
         <PanelButton bot={bot} />
       </div>
     </header>
+  );
+}
+
+export function WorkspaceModeBadge() {
+  const kind = runtimeKind();
+  if (kind !== "mock" && kind !== "http") return null;
+  const mode = kind === "http" ? "connected" : "practice";
+  return (
+    <span className="head-ws-mode">
+      <Tag
+        tone={mode === "connected" ? "work" : "idle"}
+        testId="head-workspace-mode"
+        extra={{ "data-workspace-mode": mode }}
+      >
+        {t(mode === "connected" ? "chat.route.workspace.connected" : "chat.route.workspace.practice")}
+      </Tag>
+    </span>
   );
 }
 

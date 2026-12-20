@@ -57,6 +57,10 @@ export interface BuddyAiViewProps {
   drafts: Record<Provider, string>;
   notes: Record<Provider, KeyNote>;
   busy: Provider | null;
+  /** Whether Practice sample is offered as an explicit zero-provider road (Practice mode only). */
+  sampleOn?: boolean;
+  /** Whether Connected mode is active: shows a note that Connected chats currently use Manut AI's workspace service (PROV-03). */
+  connectedNote?: boolean;
   onRuntime: (runtime: Runtime) => void;
   onProvider: (provider: Provider) => void;
   onDraft: (provider: Provider, value: string) => void;
@@ -109,13 +113,25 @@ export function BuddyAiView(p: BuddyAiViewProps) {
     ...(p.hostedOn ? [{ value: "hosted" as const, label: t("bai.hosted") }] : []),
     { value: "own", label: t("bai.own") },
     { value: "agent", label: t("bai.agent") },
+    ...(p.sampleOn ? [{ value: "sample" as const, label: t("bai.sample") }] : []),
   ];
-  const hint: Record<Runtime, string> = { auto: t("bai.autoHint"), hosted: t("bai.hostedHint"), own: t("bai.ownHint"), agent: t("bai.agentHint") };
+  const hint: Record<Runtime, string> = {
+    auto: t("bai.autoHint"),
+    hosted: t("bai.hostedHint"),
+    own: t("bai.ownHint"),
+    agent: t("bai.agentHint"),
+    sample: t("bai.sampleHint"),
+  };
   const kept = p.kept && p.kept !== "unavailable" ? p.kept : null;
   return (
     <div className="st-page" data-testid="buddy-ai-page">
       <div className="st-gh st-gh0 st-gh-title">{t("bai.page")}</div>
       <div className="st-note">{t("bai.intro")}</div>
+      {p.connectedNote && (
+        <div className="st-note" data-testid="bai-connected-note">
+          {t("bai.connectedNote")}
+        </div>
+      )}
       <div className="st-grp">
         <Row title={t("bai.road")} hint={hint[p.choice.runtime]}>
           <Modes label={t("bai.road")} value={p.choice.runtime} onChange={(v) => p.onRuntime(v as Runtime)} options={roads} testId="bai-road" />
@@ -304,6 +320,8 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
       hostedOn={hostedOn || !!hostedUse}
       hostedUse={hostedUse}
       hostedUnknown={read0?.on === "unknown"}
+      sampleOn={!hosted && runtimeKind() === "mock"}
+      connectedNote={!!hosted || runtimeKind() === "http"}
       kept={kept}
       drafts={drafts}
       notes={notes}
