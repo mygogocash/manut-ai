@@ -126,7 +126,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
           {inlineAction && (
             <>
               <span className="rs-spacer" aria-hidden="true" />
-              <Button kind="quiet" className="rs-btn" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
+              <Button kind="quiet" className="rs-act" testId={actionTestId(inlineAction)} onClick={() => onAction(inlineAction)}>
                 {inlineAction.label}
               </Button>
             </>
@@ -145,7 +145,7 @@ export function RouteStatusView({ status, onAction }: RouteStatusViewProps) {
                   <Button
                     key={`${a.kind}-${a.provider ?? ""}`}
                     kind={idx === 0 ? "primary" : "secondary"}
-                    className="rs-btn"
+                    className="rs-act"
                     testId={actionTestId(a)}
                     onClick={() => onAction(a)}
                   >
@@ -218,7 +218,8 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     void probeHost.ownKeyStatus().then(
       (kept) => {
         if (!live || gen !== genRef.current) return;
-        setKeys({ state: "ready", kept });
+        const valid = kept && typeof kept === "object" && typeof kept.openai === "boolean" && typeof kept.anthropic === "boolean";
+        setKeys({ state: "ready", kept: valid ? kept : { openai: false, anthropic: false } });
       },
       (err: unknown) => {
         if (!live || gen !== genRef.current) return;
@@ -228,7 +229,7 @@ export function RouteStatusBar({ chatKey, bot, homeRoute, host, toolRequested = 
     void probeHost.agents().then(
       (list) => {
         if (!live || gen !== genRef.current) return;
-        setAgents({ state: "ready", list });
+        setAgents({ state: "ready", list: Array.isArray(list) ? list : [] });
       },
       () => {
         if (!live || gen !== genRef.current) return;

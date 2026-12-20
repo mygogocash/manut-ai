@@ -75,7 +75,7 @@
   gap: 6px;
 }
 
-.rs-btn.k-btn {
+.rs-act.k-btn {
   min-height: 24px;
   padding: 2px 10px;
   font-size: var(--fs-12, 12px);

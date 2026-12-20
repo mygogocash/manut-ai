@@ -231,4 +231,15 @@ describe("RouteStatusBar pre-send readiness and draft retention (UX G03, #1112)"
       expect(btn("route-act-use-sample")?.textContent).toBe(t("chat.route.act.useSample"));
     }
   });
+
+  it("handles null or malformed probe responses from minimal shell stubs without crashing", async () => {
+    setAiChoice({ runtime: "auto", provider: "openai" });
+    const nullHost: RouteProbeHost = {
+      ownKeyStatus: vi.fn(async () => null as unknown as Record<Provider, boolean>),
+      agents: vi.fn(async () => null as unknown as AgentInfo[]),
+    };
+    await renderWithComposer(nullHost);
+    expect(text("route-workspace")).toBe("Practice");
+    expect(text("route-readiness")).toBe("Setup needed");
+  });
 });
