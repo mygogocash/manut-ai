@@ -555,9 +555,12 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   language (every day, weekdays, one weekday, one day of the month) and the API's own words otherwise.
 - **Mission Control.** A job is a task (`work.ts`): its member is the one whose run has it now (the newest claimed; a job
   passed on is the member it went to), else Buddy. Where it stands: waiting for the owner first; then the member's run
-  (running, drafted, checked when a run found nothing to write, failed, cancelled; a run that stopped to ask, once its
-  request is over, stands where its action settled); then its actions (sent, approved, failed, or cancelled when every one
-  was declined or ran out of time); then the task's own state. Its timeline is each run's claim and each action's
+  (running, drafted, checked when a run found nothing to write, failed, unconfirmed when a failed run has an `unknown`
+  action, cancelled; a run that stopped to ask, once its request is over, stands where its action settled); then its
+  actions (sent, approved, unconfirmed when any action is `unknown`, failed, or cancelled when every one was declined or
+  ran out of time); then the task's own state (`failed` also becomes `unconfirmed` when any action is `unknown`). When
+  any action is `unknown`, `nextOf` returns `[]` so a send that may have gone out is never offered for retry or skip
+  (item 360b). Its timeline is each run's claim and each action's
   proposal, approval and send, at the times the API kept. A job's page shows the goal (the task's objective), the draft as
   what happened, the cost its runs reported in whole satang, how long the runs took (none while one runs or a time is
   missing), and one trace step per run in the API's own codes. No recipient is listed: the API names a customer only by a
@@ -565,12 +568,11 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   waiting for the owner (`needs_you`), each one that went out (`sent`, or `posted` for a post), and each one that was
   approved and did not end as sent (item 360): `failed`, the API's `failed`, with a red tag. A
   failed LINE reply says it did not go out, since LINE documents that a refused push sends nothing (`pushLineMessage`);
-  any other failed action says only that nothing is known to have gone out, because the broker also settles as failed a
-  browser write the site answered with its form kept after the press (the outpost's `submit_refused`) and a Linear create
-  answered with no issue (`createLinearIssue`), neither of which proves that nothing was applied. `unconfirmed` is the
+  any other failed action keeps `rt.ev.undoFailedOther` ("Nothing is known to have gone out.") because older desktops
+  still report `submit_refused` for a refusal after the press (item 360b added `submit_refused_after_press` and tightened
+  Linear create so only explicit `success: false` settles `failed`). `unconfirmed` is the
   API's `unknown`, a call whose answer was lost or is doubtful, which the line says as "We could not confirm" with an amber
-  tag and a note to check before trying again, never as failed and never as done. (The job's own stage, in History and the
-  inspector's Recent work, still reads an `unknown` action as `failed`: `actionStage`'s `DID_NOT`.) A line that was
+  tag and a note to check before trying again, never as failed and never as done. A line that was
   approved says how, from the decider the API recorded (`approval.by`): "You approved it" for the owner's own, "Allowance:
   you said this may go out without asking" for `allowance:<id>` (approval-core's `allowanceIdOf`), and "Approved before it
   went out" for a helper or a decider the app cannot place ("Approved before we tried it" on a failed or unconfirmed line,
@@ -578,8 +580,11 @@ asks, Mission Control showed Buddy alone, and every write but an answer was "not
   wherever it writes `approved`, and a member's draft already says it needs no approval. A failed or unconfirmed line is
   dated when the action was handed to its provider, else when it was approved, else when it was proposed, so that it does
   not drop out of the log for want of a time. The log is newest first, and it claims no span (`keptMonths: null`), since
-  the tasks are kept until the shop deletes them. Its CSV has a UTC time column (ISO 8601, to the second, with its own
-  date) beside the local time. The export is one file (the shell refuses a body over 32 MiB); the design's split of a log
+  the tasks are kept until the shop deletes them. Its CSV is named `activity-YYYY-MM.csv`, writes Date and 24-hour Time
+  in the workspace's time zone read from `updates.summary` (falling back to this computer's zone on mismatch, invalid
+  zone, error or a 2-second timeout; aborted if the workspace switches during the read), names that zone in the header,
+  and keeps the UTC time column (ISO 8601, to the second, with its own date) beside it (item 360b). The export is one
+  file (the shell refuses a body over 32 MiB); the design's split of a log
   over 10,000 lines into one file a month waits for a shell command that saves several files
   (`docs/decisions/360-activity-story.md`). `team.state` is the team, the
   routines a pause would hold and the jobs running now (each one whose request waits in Needs you marked `waiting`), with
