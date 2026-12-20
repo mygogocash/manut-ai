@@ -101,6 +101,26 @@ const PAGE_DEFAULT = 50;
 export const PAGE_MAX = 200;
 /// A thread's title: its first message's first words, on one line.
 const TITLE_CHARS = 60;
+/// The longest title the owner may give a chat thread by hand (item 366), in code points.
+export const MAX_TITLE_CHARS = 80;
+/// The longest title a model may write automatically for a chat thread (item 366), matching the initial first-words cap.
+export const AUTO_TITLE_MAX_CHARS = TITLE_CHARS;
+/// Control characters and Unicode line or paragraph separators refused in a chat title, so every title stays on one line.
+export const TITLE_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}]/u;
+/// Invisible formatting marks (zero-width spaces, direction overrides, BOM, soft hyphen, tag chars) stripped from model titles.
+function stripInvisibleTitleMarks(s: string): string {
+  let out = "";
+  for (const ch of s) {
+    const cp = ch.codePointAt(0)!;
+    const hidden =
+      cp === 0x00ad || cp === 0x034f || cp === 0x061c || cp === 0x180e ||
+      (cp >= 0x200b && cp <= 0x200f) || (cp >= 0x202a && cp <= 0x202e) ||
+      (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x2066 && cp <= 0x206f) ||
+      cp === 0xfeff || (cp >= 0xfff9 && cp <= 0xfffb) || (cp >= 0xe0000 && cp <= 0xe007f);
+    if (!hidden) out += ch;
+  }
+  return out;
+}
 /// The longest title of a conversation that a message names as the one its words were sent on from, in characters (code points).
 export const MAX_FROM_CHARS = 120;
 /// What such a title never holds, so the line that names it in the model's request can neither end nor split: any control
@@ -128,9 +148,11 @@ export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 
 /// `files` is how many of the thread's messages came with a file, left out while there are none. A companion segment says
 /// so (`companion`), its number from 1 (`segment`), and the segment it continues, if any (`continues`), which may name one
-/// the owner has since removed.
+/// the owner has since removed. `titleCustom` marks a title the owner set by hand (item 366) so an auto-generated title
+/// never replaces it; `titleGenerated` records that an auto-generated title was already settled once.
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
-  files?: number; companion?: true; segment?: number; continues?: string; pinned?: true };
+  files?: number; companion?: true; segment?: number; continues?: string; pinned?: true;
+  titleCustom?: true; titleGenerated?: true };
 /// A text file kept with the owner's message: its name and its words, both masked by the Worker.
 export type KeptTextFile = { name: string; text: string };
 /// A picture or a PDF the owner attached (item 238j3, `docs/buddy-files.md`, "Masking and storage"): its masked name, its kind,
@@ -162,7 +184,7 @@ type MessageRecord = {
 /// What a route answers for a thread and a message: ISO times, as the rest of the API answers them. A message read back names
 /// its file and how many characters it has, not its words, so a page of a thread stays small; the export carries the words.
 export type ThreadView = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
-  companion?: true; segment?: number; continues?: string; pinned?: true };
+  companion?: true; segment?: number; continues?: string; pinned?: true; titleCustom?: true };
 export type MessageView = {
   id: string;
   from: "owner" | "buddy";
@@ -210,7 +232,8 @@ function threadView(thread: ThreadRecord): ThreadView {
     messageCount: thread.count,
     ...(thread.companion ? { companion: true as const, segment: thread.segment ?? 1 } : {}),
     ...(thread.continues !== undefined ? { continues: thread.continues } : {}),
-    ...(thread.pinned === true ? { pinned: true as const } : {}) };
+    ...(thread.pinned === true ? { pinned: true as const } : {}),
+    ...(thread.titleCustom === true ? { titleCustom: true as const } : {}) };
 }
 
 function messageView(message: MessageRecord): MessageView {
@@ -275,6 +298,49 @@ function isKeptMediaFile(file: unknown): file is KeptMediaFile {
   if (file.kind === "pdf") return keys === "bytes,kind,name,pages" && isWhole(file.pages, 1, MAX_PDF_PAGES);
   return file.kind === "image" && keys === "bytes,heightPx,kind,name,widthPx" &&
     isWhole(file.widthPx, 1, MAX_IMAGE_EDGE_PX) && isWhole(file.heightPx, 1, MAX_IMAGE_EDGE_PX);
+}
+
+/// Whether `title` can be kept as a chat thread's title: 1 to MAX_TITLE_CHARS code points once trimmed, nothing left to
+/// trim, on one line with no control character.
+export function isChatTitle(title: unknown): title is string {
+  if (typeof title !== "string" || title !== title.trim()) return false;
+  const length = [...title].length;
+  return length >= 1 && length <= MAX_TITLE_CHARS && !TITLE_REFUSED.test(title);
+}
+
+/// Cleans a model-written short title to plain words on one line (mirroring `src-tauri/src/title_run.rs`'s `clean_title`):
+/// strips invisible marks, control chars, Markdown images/links, HTML tags and bare URLs, removes surrounding quotes and a
+/// trailing full stop, masks secrets before truncating, and cuts to `max` code points. Returns `""` when nothing remains.
+export function cleanAutoTitle(raw: string, max = AUTO_TITLE_MAX_CHARS): string {
+  const plainLine = (line: string): string => {
+    let s = stripInvisibleTitleMarks(line)
+      .replace(/[\p{Cc}\p{Zl}\p{Zp}\t]+/gu, " ")
+      .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+      .replace(/!\[[^\]\n]*\]\([^)\n]*\)?/g, "")
+      .replace(/!\[[^\]\n]*\](?:\[[^\]\n]*\])?/g, "")
+      .replace(/\[([^\]\n]*)\]\([^)\n]*\)?/g, "$1")
+      .replace(/\[([^\]\n]*)\]\[[^\]\n]*\]/g, "$1")
+      .replace(/<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>/g, "")
+      .replace(/<\/?[A-Za-z!?][^>\n]*>?/g, "")
+      .replace(/(?:\b[a-z][a-z0-9+.-]*:\/\/|\bwww\.|\b(?:mailto|data|javascript|file|vbscript):|(?:^|[\s(])\/\/)[^\s<>()[\]]*/gi, " ");
+    s = s.replace(/\s+/g, " ").trim();
+    return s;
+  };
+  const first = raw.split(/\r?\n/).map(plainLine).find((l) => l.length > 0) ?? "";
+  if (!first) return "";
+  let t = first.replace(/^[#*\s]+/, "").replace(/\*+$/, "").trim();
+  for (const [open, close] of [['"', '"'], ["'", "'"], ["“", "”"], ["「", "」"], ["`", "`"]] as const) {
+    if ([...t].length > 1 && t.startsWith(open) && t.endsWith(close)) {
+      t = t.slice(open.length, t.length - close.length).trim();
+    }
+  }
+  t = t.replace(/[.。]+$/, "").trim();
+  if (!t) return "";
+  // Redact secrets before truncating so a cut can never leave half a secret behind.
+  const masked = maskSecrets(t).replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
+  if (!masked) return "";
+  const chars = [...masked];
+  return chars.length <= max ? masked : `${chars.slice(0, max - 1).join("").trimEnd()}…`;
 }
 
 /// A thread's title: the first words of the owner's first message, on one line without control chars, masked and cut at TITLE_CHARS.
@@ -445,6 +511,34 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       answer = storage.transactionSync(() => pin(storage.kv, tenant, thread, pinned, actor));
       break;
     }
+    case "/chat/rename": {
+      // Exactly the tenant, the thread, the new title and who asked: nothing else rides on a rename.
+      if (thread === null || !isChatTitle(body.title) ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "title", "actor"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const actor = actorOr(body.actor, { kind: "owner" });
+      const title = body.title;
+      answer = storage.transactionSync(() => rename(storage.kv, tenant, thread, title, actor));
+      break;
+    }
+    case "/chat/title/admit": {
+      if (thread === null || !Object.keys(body).every((key) => ["tenant", "thread"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      answer = storage.transactionSync(() => admitAutoTitle(storage.kv, tenant, thread));
+      break;
+    }
+    case "/chat/title/apply": {
+      if (thread === null || typeof body.title !== "string" ||
+          (body.title !== "" && !isChatTitle(body.title)) ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "title"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const title = body.title;
+      answer = storage.transactionSync(() => applyAutoTitle(storage.kv, tenant, thread, title));
+      break;
+    }
     case "/chat/model": {
       // Exactly the tenant, the model and who asked. The Worker has checked the model against the gateway's price table; the
       // object checks it again, so a model the gateway cannot price (and so cannot cap) is never kept, whoever writes.
@@ -600,6 +694,67 @@ function pin(kv: SyncKvStorage, tenant: string, id: string, pinned: boolean, act
   const action = pinned ? "chat.thread_pinned" : "chat.thread_unpinned";
   auditPutSync(kv, tenant, actor ? { actor, action, subject: { threadId: id }, outcome: "ok" } : null, action);
   return { status: 200, body: { thread: threadView(updated) } };
+}
+
+/// The owner's rename of one task thread, masked and marked `titleCustom: true` so no auto-generated title can replace it
+/// afterwards, with its audit entry naming the thread by its id alone, in one transaction. A companion segment is refused
+/// (409 `not_renamable`), and renaming to the exact title already set by hand changes nothing and writes no second entry.
+function rename(kv: SyncKvStorage, tenant: string, id: string, title: string, actor: AuditActor | undefined): Answer {
+  const threads = readThreads(kv, tenant);
+  const current = threads.find((one) => one.id === id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (current.companion) return { status: 409, body: { error: "not_renamable" } };
+  // Redact before cutting in case masking expands a short secret past MAX_TITLE_CHARS.
+  const next = [...maskSecrets(title)].slice(0, MAX_TITLE_CHARS).join("").trim();
+  if (!next) return { status: 400, body: { error: "invalid_title" } };
+  if (current.title === next && current.titleCustom === true) return { status: 200, body: { thread: threadView(current) } };
+  const updated: ThreadRecord = { ...current, title: next, titleCustom: true };
+  // Keep the list order and updatedAt intact: renaming arranges the sidebar without pulling an older chat into Today.
+  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  auditPutSync(kv, tenant, actor ? { actor, action: "chat.thread_renamed", subject: { threadId: id }, outcome: "ok" } : null,
+    "chat.thread_renamed");
+  return { status: 200, body: { thread: threadView(updated) } };
+}
+
+/// Checks whether a task thread may receive a one-time model-generated title and returns its first exchange for the prompt.
+/// A thread the owner already renamed by hand (`titleCustom`), or one that already had a generated title settled
+/// (`titleGenerated`), answers `ready: false` so the Worker spends no model call.
+function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string): Answer {
+  const threads = readThreads(kv, tenant);
+  const current = threads.find((one) => one.id === id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (current.companion) return { status: 409, body: { error: "not_renamable" } };
+  if (current.titleCustom === true || current.titleGenerated === true) {
+    return { status: 200, body: { ready: false, thread: threadView(current) } };
+  }
+  const firstTwo = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), limit: 2 })].map(([, m]) => m);
+  const owner = firstTwo.find((m) => m.from === "owner");
+  const buddy = firstTwo.find((m) => m.from === "buddy");
+  if (!owner || !buddy) return { status: 409, body: { error: "not_ready" } };
+  return { status: 200, body: { ready: true, thread: threadView(current), owner: owner.text, buddy: buddy.text } };
+}
+
+/// Commits a model-generated short title once, re-checking inside the transaction after the model await: if the owner
+/// renamed the thread manually (`titleCustom`) or a concurrent title call already won (`titleGenerated`), the late title
+/// is dropped and the current record stays untouched. An empty `title` marks the attempt settled while keeping the initial
+/// first-words title.
+function applyAutoTitle(kv: SyncKvStorage, tenant: string, id: string, title: string): Answer {
+  const threads = readThreads(kv, tenant);
+  const current = threads.find((one) => one.id === id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (current.companion) return { status: 409, body: { error: "not_renamable" } };
+  if (current.titleCustom === true || current.titleGenerated === true) {
+    return { status: 200, body: { thread: threadView(current), generated: false } };
+  }
+  const next = title === "" ? "" : cleanAutoTitle(title, AUTO_TITLE_MAX_CHARS);
+  if (!next) {
+    const settled: ThreadRecord = { ...current, titleGenerated: true };
+    kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? settled : one)));
+    return { status: 200, body: { thread: threadView(settled), generated: false } };
+  }
+  const updated: ThreadRecord = { ...current, title: next, titleGenerated: true };
+  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  return { status: 200, body: { thread: threadView(updated), generated: true } };
 }
 
 /// The owner's deletion of one thread: its record and every message, with the audit entry, in one transaction. A thread

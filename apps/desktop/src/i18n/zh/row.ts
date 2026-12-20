@@ -52,6 +52,14 @@ export const row: Record<keyof typeof en, string> = {
   // Share… are drawn where the flow puts them and wait for the runtime to rename and share a chat; Delete… waits for the
   // connection while the API cannot be reached
   "row.rename": "重命名",
+  "row.renameLabel": "重命名聊天",
+  "row.renameEmpty": "请输入聊天名称。",
+  "row.renameTooLong": "名称不能超过 {max} 个字符。",
+  "row.renameOneLine": "名称必须为单行。",
+  "row.renameInvalid": "此名称无法用于聊天。",
+  "row.renameTask": "团队工作聊天会保留其任务名称。",
+  "row.renamed": "已重命名为 {name}",
+  "row.renameFailed": "无法重命名此聊天：{error}",
   "row.share": "共享…",
   "row.soon": "暂不可用",
   "row.needsConnection": "需要连接网络",

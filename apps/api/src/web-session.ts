@@ -246,6 +246,23 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callChat,
     },
   }],
+  // The owner's manual rename and one-time auto-title on a task thread (item 366).
+  ["/v1/web/chat/threads/rename", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/rename",
+      keys: { exact: ["id", "title"] },
+      target: callChat,
+    },
+  }],
+  ["/v1/web/chat/threads/title", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/title",
+      keys: { exact: ["id"] },
+      target: callChat,
+    },
+  }],
   // The workspace's model menu with each model's price (items 238i and 238ic): the same read and the same pick as the
   // desktop's, with the owner's session. A pick carries exactly `model` besides `shop`, so no other field reaches the
   // chat route, and choosing asks nothing there because every message is still held against the monthly cap.

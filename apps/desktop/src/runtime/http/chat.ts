@@ -45,6 +45,7 @@ import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
 import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/protocol";
 import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/types";
+import { chatTitleProblemWords, chatTitleToSend, maskChatTitle, MAX_CHAT_TITLE } from "../../threads/title";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
 import { OpError } from "../opError";
@@ -61,6 +62,9 @@ const chatThreadPath = (id: string) => `${CHAT_THREADS_PATH}/${encodeURIComponen
 export const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
 export const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
 export const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
+/** Renames one task conversation (`POST`, `{ id, title, expectedShop }`) and one-time auto-title (`POST`, `{ id, expectedShop }`). */
+export const CHAT_RENAME_PATH = "/v1/chat/threads/rename";
+export const CHAT_TITLE_PATH = "/v1/chat/threads/title";
 /** How many older messages a press of Show older reads: the API's own default page, written out so the request says it. */
 const OLDER_PAGE = 50;
 /** The page of a conversation's messages before `before` (a message id), `GET`, oldest first. */
@@ -168,6 +172,7 @@ export interface ChatThreadView {
   createdAt: number;
   updatedAt: number;
   messageCount: number;
+  titleCustom?: true;
 }
 
 /** One message of a conversation (`Message`), its time in ms. `stopReason` is on Buddy's, as the provider gave it. `sentOnFrom` and
@@ -201,7 +206,7 @@ function decodeChatThread(v: unknown): ChatThreadView | null {
   const updatedAt = msOf(v.updatedAt);
   const messageCount = count(v.messageCount);
   if (createdAt === null || updatedAt === null || messageCount === null) return null;
-  return { id: v.id, title: v.title, createdAt, updatedAt, messageCount };
+  return { id: v.id, title: v.title, createdAt, updatedAt, messageCount, ...(v.titleCustom === true ? { titleCustom: true as const } : {}) };
 }
 
 /** A message of a conversation, or null when its id, author, words or time cannot be read. `sentOnFrom` and `noted` are read strictly and
@@ -305,6 +310,12 @@ interface Conversation {
   shop: string;
   api: string | null;
   title: string;
+  /** The owner renamed this conversation by hand (item 366): an auto-generated title never replaces it. */
+  titleCustom?: boolean;
+  /** An auto-generated title was already attempted once for this conversation. */
+  titleGenerated?: boolean;
+  /** Monotonic version bumped on every local rename or applied auto-title so a stale list read cannot revert it. */
+  titleVer: number;
   /** ms */
   createdAt: number;
   updatedAt: number;
@@ -353,6 +364,10 @@ export class BuddyChat {
   /** The API's ids of the conversations removed this run. A read of the list that was on its way when one was removed may still name
    *  it, and must not bring it back into the list; the ids are never reused, so keeping them for the run is safe. */
   private readonly gone = new Set<string>();
+  /** Monotonic counter incremented on every title change so stale list reads do not overwrite newer renames (Rule 1). */
+  private titleGen = 0;
+  /** Monotonic counter incremented on `forget()` (sign-out or stop) so in-flight renames or title calls drop cleanly. */
+  private forgottenGen = 0;
 
   constructor(private readonly link: ChatLink) {}
 
@@ -389,6 +404,7 @@ export class BuddyChat {
 
   /** Forgets everything: the person signed out, or the host stopped. */
   forget(): void {
+    this.forgottenGen += 1;
     this.held.clear();
     this.removals.clear();
     this.main = null;
@@ -478,7 +494,8 @@ export class BuddyChat {
     if (!conv) {
       const now = this.link.now();
       this.made += 1;
-      conv = { id: `chat-new-${now.toString(36)}-${this.made}`, shop: shop.id, api: null, title: typeof p.title === "string" ? p.title.trim() : "", createdAt: now, updatedAt: now, count: 0, key };
+      const title = typeof p.title === "string" ? p.title.trim() : "";
+      conv = { id: `chat-new-${now.toString(36)}-${this.made}`, shop: shop.id, api: null, title, ...(title ? { titleCustom: true } : {}), titleVer: 0, createdAt: now, updatedAt: now, count: 0, key };
       this.convs.set(conv.id, conv);
     }
     return { ...rowOf(conv), model: "", provider: "", reasoning: "" };
@@ -498,6 +515,7 @@ export class BuddyChat {
     // The conversations the API had made before this read went out: only these can be gone from what it lists. One a message made
     // while the read was on its way may be missing from an answer the API gave before it, and is kept.
     const before = new Set([...this.convs.values()].filter((c) => c.shop === shop && c.api !== null).map((c) => c.api));
+    const beforeTitleGen = this.titleGen;
     const answer = await this.link.read(shop, CHAT_THREADS_PATH);
     const views = answer.kind === "ok" ? decodeChatThreads(answer.json) : null;
     if (answer.kind === "left") {
@@ -514,7 +532,11 @@ export class BuddyChat {
         if (this.gone.has(view.id)) continue;
         // what a message answered while the read was on its way said of a conversation is newer than the read, and stays
         const known = this.convs.get(this.byApi.get(view.id) ?? view.id);
-        if (!known || known.updatedAt <= view.updatedAt) this.remember(shop, view);
+        if (!known || known.updatedAt <= view.updatedAt) {
+          // A rename that finished after this read started stays ahead of the stale title in the read (Rule 1).
+          const keepLocalTitle = !!known && known.titleVer > beforeTitleGen;
+          this.remember(shop, keepLocalTitle ? { ...view, title: known.title, ...(known.titleCustom ? { titleCustom: true as const } : {}) } : view);
+        }
       }
     }
     return [...this.convs.values()].filter((c) => c.shop === shop).map(rowOf);
@@ -604,6 +626,80 @@ export class BuddyChat {
     return this.inTurn(conv, () => this.erase(conv, approval));
   }
 
+  /** `thread.rename` for a conversation with Manut (item 366): validates and trims before sending, checks workspace scope,
+   *  posts to `POST /v1/chat/threads/rename` with `expectedShop`, and keeps the old title untouched on any refusal (Rule 2). */
+  async rename(id: string, rawTitle: unknown, expectedShop?: string): Promise<{ thread: string; title: string }> {
+    this.link.live();
+    const conv = this.convs.get(id);
+    if (!conv) throw new OpError("not_found", t("rt.notFound"));
+    if (typeof expectedShop === "string" && expectedShop !== conv.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+    const checked = chatTitleToSend(rawTitle);
+    if (!checked.ok) throw new OpError(checked.code === "too_long" ? "title_too_long" : "invalid_title", chatTitleProblemWords(checked.code));
+    this.owned(conv.shop, "rt.chat.renameOwnerOnly");
+    return this.inTurn(conv, async () => {
+      this.link.live();
+      if (typeof expectedShop === "string" && expectedShop !== conv.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      const shop = this.owned(conv.shop, "rt.chat.renameOwnerOnly");
+      const forgot = this.forgottenGen;
+      if (conv.api === null) {
+        const masked = maskChatTitle(checked.title);
+        if (!masked) throw new OpError("invalid_title", chatTitleProblemWords("empty"));
+        conv.title = masked;
+        conv.titleCustom = true;
+        conv.titleVer = ++this.titleGen;
+        this.link.emit({ event: "thread.renamed", bot: TEAM, thread: conv.id, title: conv.title });
+        return { thread: conv.id, title: conv.title };
+      }
+      const answer = await this.link.write(shop.id, CHAT_RENAME_PATH, { id: conv.api, title: checked.title, expectedShop: shop.id });
+      if (this.forgottenGen !== forgot || this.convs.get(conv.id) !== conv) throw new OpError("signed_out", t("rt.signedOut"));
+      if (answer.kind !== "ok") {
+        if (answer.kind === "refused" && answer.code === "thread_not_found") this.drop(conv);
+        throw this.refusal(answer, shop, "rename");
+      }
+      const updated = isObj(answer.json) ? decodeChatThread(answer.json.thread) : null;
+      if (!updated) throw new OpError("unavailable", t("rt.chat.unreadable"));
+      conv.title = updated.title;
+      conv.titleCustom = true;
+      conv.titleVer = ++this.titleGen;
+      this.link.emit({ event: "thread.renamed", bot: TEAM, thread: conv.id, title: conv.title });
+      return { thread: conv.id, title: conv.title };
+    });
+  }
+
+  /** `thread.auto_title` for a newly created conversation with Manut (item 366): asks `POST /v1/chat/threads/title` once
+   *  to replace the initial first-words title with a model-written short title, never overwriting a manual rename and
+   *  falling back quietly to the initial title on any refusal or failure. */
+  async autoTitle(id: string, expectedShop?: string): Promise<{ thread: string; title: string; generated: boolean }> {
+    const conv = this.convs.get(id);
+    if (!conv || conv.api === null || conv.titleCustom || conv.titleGenerated) {
+      return { thread: id, title: conv?.title ?? "", generated: false };
+    }
+    if (typeof expectedShop === "string" && expectedShop !== conv.shop) return { thread: id, title: conv.title, generated: false };
+    try {
+      this.link.live();
+      const shop = this.owned(conv.shop, "rt.chat.renameOwnerOnly");
+      conv.titleGenerated = true;
+      const forgot = this.forgottenGen;
+      const ver = conv.titleVer;
+      const apiId = conv.api;
+      const answer = await this.link.write(shop.id, CHAT_TITLE_PATH, { id: apiId, expectedShop: shop.id });
+      if (this.forgottenGen !== forgot || this.convs.get(conv.id) !== conv || conv.titleCustom || conv.titleVer !== ver) {
+        return { thread: conv.id, title: conv.title, generated: false };
+      }
+      if (answer.kind !== "ok" || !isObj(answer.json) || answer.json.generated !== true) {
+        return { thread: conv.id, title: conv.title, generated: false };
+      }
+      const updated = decodeChatThread(answer.json.thread);
+      if (!updated || !updated.title) return { thread: conv.id, title: conv.title, generated: false };
+      conv.title = updated.title;
+      conv.titleVer = ++this.titleGen;
+      this.link.emit({ event: "thread.renamed", bot: TEAM, thread: conv.id, title: conv.title });
+      return { thread: conv.id, title: conv.title, generated: true };
+    } catch {
+      return { thread: conv.id, title: conv.title, generated: false };
+    }
+  }
+
   // ---- inside ------------------------------------------------------------------------------------------------------
 
   /** Where a message with `session` goes: no session is Buddy's main chat, and any other must be a conversation this run knows. */
@@ -620,8 +716,8 @@ export class BuddyChat {
   }
 
   /** The shop a chat is of, checked here with nothing sent: one of the person's shops, which they own. `words` is what a helper's
-   *  shop is refused with: a message and a removal say it differently. */
-  private owned(shop: string | null, words: "rt.chat.ownerOnly" | "rt.chat.removeOwnerOnly" = "rt.chat.ownerOnly"): ShopRow {
+   *  shop is refused with: a message, a rename and a removal say it differently. */
+  private owned(shop: string | null, words: "rt.chat.ownerOnly" | "rt.chat.removeOwnerOnly" | "rt.chat.renameOwnerOnly" = "rt.chat.ownerOnly"): ShopRow {
     if (shop === null || !this.link.inShops()) throw new OpError("no_shop", t("rt.chat.noShop"));
     const row = this.link.shopRow(shop);
     if (!row) throw new OpError("not_found", t("rt.notFound"));
@@ -674,7 +770,15 @@ export class BuddyChat {
     }
     const exchange = decodeExchange(answer.json);
     if (!exchange) throw new OpError("unavailable", t("rt.chat.unreadable"));
+    const customTitleBefore = target.conv?.api === null && target.conv.titleCustom ? target.conv.title : null;
     const conv = this.remember(shop.id, exchange.thread, target.conv?.id);
+    if (customTitleBefore) {
+      // The person renamed a prepared chat before sending its first message: preserve it and sync it to the API thread.
+      conv.title = customTitleBefore;
+      conv.titleCustom = true;
+      conv.titleVer = ++this.titleGen;
+      void this.link.write(shop.id, CHAT_RENAME_PATH, { id: exchange.thread.id, title: customTitleBefore, expectedShop: shop.id }).catch(() => undefined);
+    }
     if (target.main) target.main.api = exchange.thread.id;
     const at = { bot: TEAM, ...(target.conv ? { session: target.conv.id } : {}) };
     // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
@@ -720,9 +824,17 @@ export class BuddyChat {
    *  holds that same record (`inTurn`), and must see the API's id. Its name is the API's, the owner's first words (a started conversation's
    *  brief), since Manut AI's lines are fields of their own and never part of them (item 102l-5). */
   private remember(shop: string, view: ChatThreadView, id = this.byApi.get(view.id) ?? view.id): Conversation {
-    const said = { shop, api: view.id, title: view.title, createdAt: view.createdAt, updatedAt: view.updatedAt, count: view.messageCount };
+    const said = {
+      shop,
+      api: view.id,
+      title: view.title,
+      ...(view.titleCustom ? { titleCustom: true } : {}),
+      createdAt: view.createdAt,
+      updatedAt: view.updatedAt,
+      count: view.messageCount,
+    };
     const was = this.convs.get(id);
-    const conv: Conversation = was ? Object.assign(was, said) : { id, key: null, ...said };
+    const conv: Conversation = was ? Object.assign(was, said) : { id, key: null, titleVer: 0, ...said };
     this.convs.set(id, conv);
     this.byApi.set(view.id, id);
     return conv;
@@ -734,8 +846,8 @@ export class BuddyChat {
     if (this.main && conv.api !== null && this.main.api === conv.api) this.main.api = null;
   }
 
-  /** The API's refusal of a message (`send`), of a read of a conversation (`read`) or of its removal (`remove`), in the person's words. */
-  private refusal(answer: Refused, shop: ShopRow, what: "send" | "read" | "remove"): OpError {
+  /** The API's refusal of a message (`send`), of a read (`read`), of a rename (`rename`) or of a removal (`remove`), in the person's words. */
+  private refusal(answer: Refused, shop: ShopRow, what: "send" | "read" | "remove" | "rename"): OpError {
     if (answer.kind === "left") return this.link.departed(shop.id, answer.departure);
     if (answer.kind === "signed_out") return new OpError("signed_out", t("rt.signedOut"));
     if (answer.kind === "offline") return new OpError("offline", t("rt.offline"));
@@ -743,6 +855,7 @@ export class BuddyChat {
       // The API's own 5xx answers (`not_configured`, `meter_unavailable`, `provider_error`, `chat_unavailable`) come before anything is
       // kept. Any other, and a request that got no answer, may have come after: it is said as no answer, and nothing is sent again.
       if (what === "read") return new OpError("unavailable", t("rt.unavailable"));
+      if (what === "rename") return new OpError("unavailable", t("rt.chat.renameUnavailable"));
       // a removal that got no answer may have gone through, so it says that, and a second press is safe: a conversation already gone is
       // `thread_not_found`, which leaves the list
       if (what === "remove") return new OpError("unavailable", t("rt.chat.removeUnavailable"));
@@ -751,6 +864,14 @@ export class BuddyChat {
       return new OpError("unavailable", t("rt.chat.noReply"));
     }
     const json = isObj(answer.json) ? answer.json : {};
+    if (what === "rename") {
+      if (answer.code === "thread_not_found") return new OpError(answer.code, t("rt.chat.threadGone"));
+      if (answer.code === "owner_only") return new OpError(answer.code, t("rt.chat.renameOwnerOnly", { owner: shop.owner, shop: shop.name }));
+      if (answer.code === "shop_mismatch") return new OpError(answer.code, t("team.shopMoved"));
+      if (answer.code === "title_too_long") return new OpError(answer.code, t("row.renameTooLong", { max: num(json.maxChars) ?? MAX_CHAT_TITLE }));
+      if (answer.code === "invalid_title") return new OpError(answer.code, t("row.renameInvalid"));
+      return new OpError(answer.code || "refused", t("rt.chat.renameRefused"));
+    }
     if (what === "remove") {
       // the removal route stays open with the chat switched off, so the chat's other refusals are not its own
       if (answer.code === "thread_not_found") return new OpError(answer.code, t("rt.chat.threadGone"));

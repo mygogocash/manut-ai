@@ -67,12 +67,17 @@ describe("what a row's menu offers", () => {
     expect(chatLines(["restore"])).toEqual(["rename", "share", "sep", "restore"]);
   });
 
-  it("draws Rename and Share… where the redesign puts them, saying they cannot be used yet, and only on one chat's menu", () => {
+  it("draws Rename enabled when given an opener, or unavailable with its reason when not", () => {
     setLang("en");
     const one = renderToString(createElement(RowMenu, { rowKey: "thread:b:t", kind: "chat", mark: undefined, name: "Weekend sale post", at: { x: 4, y: 4 }, onDismiss: () => undefined }));
     const ids = [...one.matchAll(/role="menuitem"[^>]*data-testid="row-([a-z]+)"/g)].map((m) => m[1]);
     expect(ids).toEqual(["rename", "pin", "share", "snooze", "settle", "archive"]);
     for (const id of ["rename", "share"]) expect(one).toMatch(new RegExp(`class="row-mi soon" aria-disabled="true" title="Not available yet" aria-description="Not available yet" data-testid="row-${id}"`));
+    const active = renderToString(createElement(RowMenu, { rowKey: "thread:b:t", kind: "chat", mark: undefined, name: "Weekend sale post", at: { x: 4, y: 4 }, onDismiss: () => undefined, rename: { open: () => undefined } }));
+    expect(active).toContain('class="row-mi" data-testid="row-rename"');
+    expect(active).not.toContain('aria-disabled="true" title="Not available yet" aria-description="Not available yet" data-testid="row-rename"');
+    const customWhy = renderToString(createElement(RowMenu, { rowKey: "thread:b:t", kind: "chat", mark: undefined, name: "Weekend sale post", at: { x: 4, y: 4 }, onDismiss: () => undefined, rename: { why: "Needs a connection" } }));
+    expect(customWhy).toContain('aria-disabled="true" title="Needs a connection" aria-description="Needs a connection" data-testid="row-rename"');
     expect(one).toMatch(/data-testid="row-share">[\s\S]*?Share…<\/button><div class="row-sep" role="separator"><\/div><button[^>]*data-testid="row-snooze"/);
     // a lane's and a terminal's menus, and several chats at once, are as they were
     const lane = renderToString(createElement(RowMenu, { rowKey: "session:s1", kind: "lane", mark: undefined, name: "Fix the build", at: { x: 4, y: 4 }, onDismiss: () => undefined }));
@@ -83,7 +88,7 @@ describe("what a row's menu offers", () => {
   });
 
   it("has words for every choice in all four languages", () => {
-    const keys: Key[] = ["row.pin", "row.unpin", "row.snooze", "row.snooze.hour", "row.snooze.tomorrow", "row.snooze.week", "row.settle", "row.wake", "row.archive", "row.restore", "row.snooze.done", "row.snooze.doneTip", "row.snooze.pick", "row.pick.date", "row.pick.time", "row.pick.late", "row.snoozedDone", "row.done.pin", "row.done.snooze", "row.done.settle", "row.done.archive", "row.why.quiet", "row.why.quiet1", "row.why.merged", "row.count", "row.selected", "inbox.group", "inbox.working", "inbox.workingHint", "inbox.quiet", "inbox.quietHint", "inbox.merged", "inbox.mergedHint", "inbox.day1", "inbox.days", "menu.working", "row.rename", "row.share", "row.soon", "row.needsConnection"];
+    const keys: Key[] = ["row.pin", "row.unpin", "row.snooze", "row.snooze.hour", "row.snooze.tomorrow", "row.snooze.week", "row.settle", "row.wake", "row.archive", "row.restore", "row.snooze.done", "row.snooze.doneTip", "row.snooze.pick", "row.pick.date", "row.pick.time", "row.pick.late", "row.snoozedDone", "row.done.pin", "row.done.snooze", "row.done.settle", "row.done.archive", "row.why.quiet", "row.why.quiet1", "row.why.merged", "row.count", "row.selected", "inbox.group", "inbox.working", "inbox.workingHint", "inbox.quiet", "inbox.quietHint", "inbox.merged", "inbox.mergedHint", "inbox.day1", "inbox.days", "menu.working", "row.rename", "row.renameLabel", "row.renameEmpty", "row.renameTooLong", "row.renameOneLine", "row.renameInvalid", "row.renameTask", "row.renamed", "row.renameFailed", "row.share", "row.soon", "row.needsConnection"];
     for (const l of LANGS) {
       setLang(l);
       for (const k of keys) expect(t(k), `${l} ${k}`).not.toBe(k);

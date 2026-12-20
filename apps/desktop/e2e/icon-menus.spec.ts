@@ -123,11 +123,11 @@ for (const theme of ["light", "dark"] as const)
       oneColumn(rows);
       // the canvas's menu row: 34px
       expect(new Set(rows.map((r) => r.h))).toEqual(new Set([34]));
-      // keyboard focus is unchanged by the icons: the first entry that can be pressed has it (a chat's Rename, first since item
-      // 323, is drawn but not working yet and is passed over), and the icons are hidden from a screen reader
-      await expect(menu.getByTestId("row-rename")).toHaveAttribute("aria-disabled", "true");
+      // keyboard focus is unchanged by the icons: the first entry that can be pressed has it (Rename is enabled since item 366),
+      // and the icons are hidden from a screen reader
+      await expect(menu.getByTestId("row-rename")).not.toHaveAttribute("aria-disabled", "true");
       await expect(menu.locator('[role="menuitem"]:not([aria-disabled="true"])').first()).toBeFocused();
-      await expect(menu.getByTestId("row-pin")).toBeFocused();
+      await expect(menu.getByTestId("row-rename")).toBeFocused();
       expect(await menu.locator(".mi-ic").evaluateAll((els) => els.every((e) => e.getAttribute("aria-hidden") === "true"))).toBe(true);
       await shoot(page, `row-menu-${theme}-${width}`);
     });

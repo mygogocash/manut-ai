@@ -243,6 +243,8 @@ export type Action =
   | { type: "threads.loading"; on: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
+  /** One thread's title changed (manual rename or one-time auto-title): updates only its title without moving its day/order. */
+  | { type: "thread.renamed"; bot: string; thread: string; title: string }
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
@@ -952,6 +954,17 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
       const i = list.findIndex((r) => r.thread === a.row.thread);
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+    }
+    case "thread.renamed": {
+      const list = state.threads[a.bot];
+      if (!list) return state;
+      let changed = false;
+      const rows = list.map((r) => {
+        if (r.thread !== a.thread || r.title === a.title) return r;
+        changed = true;
+        return { ...r, title: a.title };
+      });
+      return changed ? { ...state, threads: { ...state.threads, [a.bot]: rows } } : state;
     }
     case "thread.note":
       return touchChat(state, a.bot, (c) => {

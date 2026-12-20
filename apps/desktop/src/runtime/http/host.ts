@@ -322,7 +322,7 @@ const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pa
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide", "thread.rename", "thread.auto_title"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -2254,6 +2254,17 @@ export class HttpHost {
         // the team's work and a member's threads are told
         if (p.bot === TEAM && isConversationId(p.thread)) throw notFound();
         return notYet();
+      },
+      "thread.rename": (p) => {
+        member(p);
+        if (p.bot === TEAM && this.chat.knows(p.thread)) return this.chat.rename(p.thread, p.title, p.shop);
+        if (p.bot === TEAM && isConversationId(p.thread)) throw notFound();
+        return notYet();
+      },
+      "thread.auto_title": (p) => {
+        member(p);
+        if (p.bot === TEAM && this.chat.knows(p.thread)) return this.chat.autoTitle(p.thread, p.shop);
+        return { thread: p.thread, title: "", generated: false };
       },
       // Show older, in a conversation: the page of messages before the one a screen already shows (chat.ts).
       "thread.older": (p) => {

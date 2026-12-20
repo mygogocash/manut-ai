@@ -207,6 +207,8 @@ export const AUDIT_ACTIONS = [
   "chat.link_stopped",
   "chat.thread_pinned",
   "chat.thread_unpinned",
+  // The owner renaming a chat thread (item 366, chat-store.ts): names the thread by its id alone, never the old or new title.
+  "chat.thread_renamed",
   // The owner choosing the model Buddy answers with (item 238i); its subject names the model, a key of the gateway's price table.
   "chat.model_changed",
   // The owner turning Manut's daily summary on or off (item 333c, summary-store.ts): the summary spends the shop's model budget

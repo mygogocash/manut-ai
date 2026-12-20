@@ -182,6 +182,10 @@ export const rt = {
   "rt.chat.removeRefused": "The API did not remove this chat. It is still in the list.",
   "rt.chat.removeUnavailable": "No reply from the API, so it is not known whether this chat was removed. Check the chat list before trying again.",
   "rt.chat.removeApproval": "This confirmation cannot remove this chat. Cancel and choose Remove again.",
+  // what a rename says when the API did not do it, and who may rename (item 366)
+  "rt.chat.renameOwnerOnly": "Only {owner} can rename chats at {shop}.",
+  "rt.chat.renameRefused": "The API did not rename this chat. Its name did not change.",
+  "rt.chat.renameUnavailable": "No reply from the API, so it is not known whether this chat was renamed. Check the chat list before trying again.",
   // a member's name and face on the connected runtime (src/runtime/http/identity.ts)
   "rt.name.tooLong": "Use a name of {max} characters or fewer.",
   "rt.name.oneLine": "Use a name on one line.",

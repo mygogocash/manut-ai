@@ -694,6 +694,10 @@ export interface ServedShops {
   /** Buddy's answer to a message, as the stand-in provider gives it: the owner's words, and what else came with them (`note`: Manut AI's
    *  note to Buddy, which the API gives the model and does not keep; `sentOnFrom`: the title the API gives the model as the mark) */
   chatAnswer: (text: string, sent: { note?: string; sentOnFrom?: string }) => { text: string; stopReason?: string };
+  /** Optional refusal for `POST /v1/chat/threads/rename`; null to succeed. */
+  chatRenameRefusal: FakeAnswer | null;
+  /** Optional short title returned by `POST /v1/chat/threads/title` (null returns `{ generated: false }`). */
+  chatTitle: ((thread: FakeChatThread) => string | null) | null;
 }
 
 /** One conversation as apps/api's chat keeps it (chat-store.ts), its times as the API answers them. */
@@ -702,6 +706,8 @@ export interface FakeChatThread {
   title: string;
   createdAt: string;
   updatedAt: string;
+  titleCustom?: true;
+  titleGenerated?: true;
   messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
     file?: { name: string; chars: number } | { name: string; kind: "picture" | "pdf"; bytes: number } }[];
 }
@@ -845,6 +851,8 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     chatModelRefusal: null,
     seedChat: () => undefined,
     chatAnswer: (text) => ({ text: `Manut's answer to: ${text}`, stopReason: "end_turn" }),
+    chatRenameRefusal: null,
+    chatTitle: null,
   };
   /** The shop a shop-session request is for, or the 401 to answer; null when the bearer is not a shop session. */
   const shopOf = (req: Recorded): { shop: string; role: "owner" | "helper" } | FakeAnswer | null => {
@@ -1364,6 +1372,40 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     stored.consumed = true;
     threads.splice(at, 1);
     return { status: 200, json: { id: body.id } };
+  }));
+  api.on("POST", "/v1/chat/threads/rename", (req) => owned(req, (shop) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !("id" in body) || !("title" in body) ||
+        !Object.keys(body).every((k) => k === "id" || k === "title" || k === "expectedShop") ||
+        typeof body.id !== "string" || typeof body.title !== "string") {
+      return { status: 400, json: { error: "invalid_request" } };
+    }
+    if ("expectedShop" in body && body.expectedShop !== shop) return { status: 409, json: { error: "shop_mismatch" } };
+    const trimmed = body.title.trim();
+    if (!trimmed || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(trimmed)) return { status: 400, json: { error: "invalid_title" } };
+    if ([...trimmed].length > 80) return { status: 400, json: { error: "title_too_long", maxChars: 80 } };
+    if (served.chatRenameRefusal) return served.chatRenameRefusal;
+    const c = served.chat[shop]?.find((x) => x.id === body.id);
+    if (!c) return { status: 404, json: { error: "thread_not_found" } };
+    c.title = trimmed;
+    c.titleCustom = true;
+    return { status: 200, json: { thread: { ...view(c), titleCustom: true } } };
+  }));
+  api.on("POST", "/v1/chat/threads/title", (req) => owned(req, (shop) => {
+    const body = req.body as Record<string, unknown> | null;
+    if (!body || typeof body !== "object" || Array.isArray(body) || !("id" in body) ||
+        !Object.keys(body).every((k) => k === "id" || k === "expectedShop") || typeof body.id !== "string") {
+      return { status: 400, json: { error: "invalid_request" } };
+    }
+    if ("expectedShop" in body && body.expectedShop !== shop) return { status: 409, json: { error: "shop_mismatch" } };
+    const c = served.chat[shop]?.find((x) => x.id === body.id);
+    if (!c) return { status: 404, json: { error: "thread_not_found" } };
+    if (c.titleCustom || c.titleGenerated) return { status: 200, json: { thread: view(c), generated: false } };
+    c.titleGenerated = true;
+    const next = served.chatTitle?.(c)?.trim() ?? "";
+    if (!next) return { status: 200, json: { thread: view(c), generated: false } };
+    c.title = next;
+    return { status: 200, json: { thread: view(c), generated: true } };
   }));
 }
 
