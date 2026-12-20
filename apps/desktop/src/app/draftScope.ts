@@ -13,6 +13,7 @@
 import { useSyncExternalStore } from "react";
 import { changes } from "../lib/changes";
 import { isCodingKey } from "../state/chatKeys";
+import { sessionMemo } from "../windows/scopeMemo";
 import { isShopId, SHOP_SEP as SEP } from "./draftCut";
 
 // Whether an id can name a workspace is draftCut.ts's to say, as the restart snapshot asks it too without taking this module along, and
@@ -132,7 +133,11 @@ export function raiseDraftGen(): void {
   try {
     sessionStorage.setItem(CLEARED_KEY, String(cleared));
   } catch {
-    // Kept for this page only: everything it guards here still holds, and a reload of the page gives back a lane window opened since.
+    // Kept for this page only, which everything it guards here still reads. Main's page loaded again would read the number before it, the
+    // one a lane window opened before this sign-out was bound to, and take that window up with the words it holds (windows/display.ts
+    // `takeUp`). So the memo of the kept window's scope goes: with none, that page gives any kept window back. A removal frees room rather
+    // than taking it, so it holds where this write was refused for lack of it. A window opened since is given back by that page too.
+    sessionMemo.set(null);
   }
 }
 

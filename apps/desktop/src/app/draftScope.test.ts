@@ -184,6 +184,44 @@ describe("the deliberate sign-outs so far", () => {
     expect(again.draftGen()).toBe(2);
   });
 
+  // A lane's own window opened before the sign-out is bound to the number before it, which main's page loaded again would read when the new
+  // one could not be kept, and take that window up with the words it holds (windows/display.ts `takeUp`). The memo of the window's scope goes
+  // instead, and that page gives the window back (display.test.ts: "when this page has no memo of it").
+  const WINDOW_SCOPE = "manut.window.scope";
+  const full = (values: Map<string, string>) => ({
+    getItem: (k: string) => values.get(k) ?? null,
+    setItem: () => {
+      throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+    },
+    removeItem: (k: string) => void values.delete(k),
+  });
+
+  it("lets the kept lane window's scope go when the number cannot be kept, so main's page loaded again has no window to take up", async () => {
+    const values = new Map([[WINDOW_SCOPE, JSON.stringify(["mock", "shop-a", 0])]]);
+    vi.stubGlobal("sessionStorage", full(values));
+    vi.resetModules();
+    const m = await import("./draftScope");
+    m.raiseDraftGen();
+    expect(m.draftGen()).toBe(1);
+    expect(values.has(WINDOW_SCOPE)).toBe(false);
+    // the page loaded again reads the number from before the sign-out, and no scope a window could match
+    vi.resetModules();
+    expect((await import("./draftScope")).draftGen()).toBe(0);
+    expect((await import("../windows/scopeMemo")).sessionMemo.get()).toBeNull();
+  });
+
+  it("keeps the kept lane window's scope when the number is kept: the page loaded again reads the new number and compares it", async () => {
+    const storage = { ...kept(), removeItem: (k: string) => void storage.values.delete(k) };
+    storage.values.set(WINDOW_SCOPE, JSON.stringify(["mock", "shop-a", 0]));
+    vi.stubGlobal("sessionStorage", storage);
+    vi.resetModules();
+    const m = await import("./draftScope");
+    m.raiseDraftGen();
+    expect(storage.values.get(WINDOW_SCOPE)).toBe(JSON.stringify(["mock", "shop-a", 0]));
+    vi.resetModules();
+    expect((await import("./draftScope")).draftGen()).toBe(1);
+  });
+
   it("starts from none where there is no session storage, it refuses, or it holds no count, and still goes up", async () => {
     const refusing = {
       getItem: () => {

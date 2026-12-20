@@ -3998,6 +3998,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,
+        computer::snap::snapshot_cleared,
         threads_mcp::threads_mcp_settings,
         threads_mcp::threads_mcp_set,
         threads_mcp::threads_mcp_listen,
@@ -4453,8 +4454,9 @@ mod tests {
         // main's to call: the caller guard gives a registered secondary only the bridge, and none of these is on it (item 163g adds the
         // two that give the display back and read it, and item 163l the two that bring a window forward)
         // and, since item 163p, the two that hand main's page a program's call and a snapshot on a channel it made, and since the lead's
-        // review of 163n the one that hands it dictation's words on one
-        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "voice_listen"] {
+        // review of 163n the one that hands it dictation's words on one, and since item 377 the one main's page tells of a deliberate sign-out,
+        // so a press read before it is never handed to the page
+        for owner_only in ["windows_open_secondary", "windows_close_secondary", "windows_display", "windows_take_carried", "windows_focus_target", "windows_focus_main", "threads_mcp_listen", "snapshot_listen", "snapshot_cleared", "voice_listen"] {
             assert!(command_names().iter().any(|n| n == owner_only), "{owner_only} is not wired");
             assert!(!super::windows::BRIDGE_COMMANDS.contains(&owner_only), "{owner_only} is on the bridge");
         }

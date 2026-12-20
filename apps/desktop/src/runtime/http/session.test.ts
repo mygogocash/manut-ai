@@ -1,6 +1,6 @@
 // Signing the desktop in to apps/api with the sign-in the lifted backend has (/v1/auth/exchange, /refresh, /session),
 // keeping the session in the keychain, refreshing it before it expires, and ending it.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ApiSession, REFRESH_EARLY_MS, type StoredSession } from "./session";
 import { clock, fakeApi, memoryVault, ORIGIN, tokens, type FakeApi } from "./testkit";
 
@@ -567,6 +567,39 @@ describe("the hook for a sign-out the person chose", () => {
     kept.api.on("POST", "/v1/account/deletion", { status: 409, json: { error: "deletion_running" } });
     expect((await kept.session.deleteAccount([])).kind).toBe("running");
     expect(kept.log).toEqual(["POST /v1/account/deletion"]);
+  });
+
+  it("is not called, and nothing is ended, by a deletion whose answer comes after the session it was asked under ended here", async () => {
+    // signed out while the deletion was on its way, and someone else signed in before its answer came
+    const swap = chosen(stored(clock().now()));
+    swap.api
+      .on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [], left: [] } })
+      .on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } })
+      .on("POST", "/v1/auth/exchange", { status: 200, json: tokens(2, "apple:owner-2") });
+    const answer = swap.api.hold("POST", "/v1/account/deletion");
+    const deleting = swap.session.deleteAccount([]);
+    await vi.waitFor(() => expect(swap.api.to("POST", "/v1/account/deletion")).toHaveLength(1));
+    await swap.session.signOut();
+    expect((await swap.session.signIn(IDENTITY, NONCE)).kind).toBe("signed_in");
+    const before = [...swap.log];
+    answer.release();
+    expect((await deleting).kind).toBe("deleted");
+    // the answer ran nothing: no second clear of what was half done, no end, and the new sign-in is held here and in the keychain
+    expect(swap.log).toEqual(before);
+    expect(swap.log.filter((l) => l === "on purpose")).toEqual(["on purpose"]);
+    expect(swap.session.state).toMatchObject({ kind: "signed_in", tenant: "apple:owner-2" });
+    expect(kept(swap.vault)?.tenant).toBe("apple:owner-2");
+    // signed out while it was on its way, and nobody signed in since: the Sign out cleared once, and the answer clears nothing more
+    const out = chosen(stored(clock().now()));
+    out.api.on("POST", "/v1/account/deletion", { status: 200, json: { deleted: true, shops: [], left: [] } }).on("DELETE", "/v1/auth/session", { status: 200, json: { revoked: true } });
+    const later = out.api.hold("POST", "/v1/account/deletion");
+    const asked = out.session.deleteAccount([]);
+    await vi.waitFor(() => expect(out.api.to("POST", "/v1/account/deletion")).toHaveLength(1));
+    await out.session.signOut();
+    later.release();
+    expect((await asked).kind).toBe("deleted");
+    expect(out.log).toEqual(["POST /v1/account/deletion", "on purpose", "ended", "DELETE /v1/auth/session"]);
+    expect(out.session.state).toEqual({ kind: "signed_out" });
   });
 
   it("never lets a hook that throws stop the sign-out", async () => {

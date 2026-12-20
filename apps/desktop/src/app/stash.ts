@@ -249,17 +249,22 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
   const kept: DraftFile[] = [];
   try {
     for (const f of outs) {
+      // a sign-out while the last file was saved: no other file is read
       if (draftGen() !== gen) break;
-      const path = await files().saveFile(folder!, f.name, bytesOf(await (f.readOriginal ?? f.read)()));
+      const bytes = bytesOf(await (f.readOriginal ?? f.read)());
+      // and one while this file was read: its bytes are not saved, so nothing of the ended session is written after its cleanup ran
+      if (draftGen() !== gen) break;
+      const path = await files().saveFile(folder!, f.name, bytes);
       kept.push({ name: f.name, size: f.size, kind: f.kind, path, ...(typeof f.modified === "number" ? { modified: f.modified } : {}) });
     }
   } catch (e) {
     removeFolder(folder);
     throw e;
   }
-  // The sign-out's cleanup ran while the files were saved: their copies go, after the last save has ended, and nothing joins the list.
+  // The sign-out's cleanup ran while the files were read or saved: the copies of those saved go, after the last save has ended, and nothing
+  // joins the list. A save either ends in `kept` or throws above, so with none kept no folder was made, and none is asked to be removed.
   if (draftGen() !== gen) {
-    removeFolder(folder);
+    if (kept.length) removeFolder(folder);
     return null;
   }
   // None known when it began means the workspace that has taken what was filed under none since, if one has: that happens once, so an entry

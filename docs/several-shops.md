@@ -279,20 +279,29 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   the 100 whose last hand-off is remembered (`MAX_HANDOFFS`, in memory only): past that an older draft counts as the
   newest, and the files of both can reach the chat's box.
 - **Signing out on purpose leaves nothing half done (item 377).** Sign out in Settings (the account's panel or the
-  Developer page), and an account deletion the API has confirmed, clear what every shop and every coding chat on this
-  computer had not sent, not only the signing-out account's, since drafts are kept by shop and chat and not by account: each
-  box's draft with the words of its files made by Attach as file and the mark that it came back short; every shop's Drafts
-  on Home with the saved copies of their files; a draft handed to a chat and not yet taken, and the files waiting in memory
-  for a box; the chips carried into a chat and the notes held for a pull request's lane; the messages a chat holds to send
-  after its running answer and the steers that may not have reached the bot; the messages a coding chat keeps for when its
-  limit resets; and the drafts in the restart snapshot (`manut.resume`), which is written again at once. The box open then
-  is made again, empty, and so is every box opened after. A send, a Set aside, a read of a draft's files, a Bring, a
-  thread's removal or a window snapshot being opened that ends after the sign-out puts nothing back, and a coding chat in a
-  window of its own goes back to the main window at the window's next check, about a second later (`WATCH_MS`). A session
-  that ends without the person's word keeps all of it, as the redesign draws ("Signed out while away: Typing is kept."):
-  one the API ended, a new sign-in over the one held, a helper's removal from a shop, and Settings moving the choice off the
-  shop, which leaves the session in the keychain, so moving back finds the typing. A deliberate sign-out keeps the prompt
-  history that Up walks (what was sent) and the chats themselves. Each call is in
+  Developer page), and an account deletion the API has confirmed while the sign-in it was asked under is still held,
+  clear what every shop and every coding chat on this computer had not sent, not only the signing-out account's, since
+  drafts are kept by shop and chat and not by account: each box's draft with the words of its files made by Attach as
+  file and the mark that it came back short; every shop's Drafts on Home with the saved copies of their files; a draft
+  handed to a chat and not yet taken, and the files waiting in memory for a box; the chips carried into a chat, its
+  Reply there chip and the notes held for a pull request's lane; the messages a chat holds to send after its running
+  answer and the steers that may not have reached the bot; the messages a coding chat keeps for when its limit resets;
+  and the drafts in the restart snapshot (`manut.resume`), which is written again at once. Each goes from this run's
+  memory at once, and the copy kept for the next start goes too, except where storage refuses that write, which only a
+  storage that refuses writes altogether does (an emptier copy takes less room): the Drafts list and the chips then stay
+  stored and come back at the next start, the restart snapshot keeps its drafts only when storage refuses both writing
+  it again and removing it, the messages kept for a limit's reset stay only when it refuses their removal, and the saved
+  copies of a Drafts entry's files stay on disk, listed nowhere, when the shell cannot remove them. The box open then is
+  made again, empty, and so is every box opened after. A send, a Set aside, a read of a draft's files, a Bring, a
+  thread's removal, Ask several's start, or a window snapshot being read or opened that ends after the sign-out puts
+  nothing back, and a coding chat in a window of its own goes back to the main window at the window's next check, about
+  a second later (`WATCH_MS`), or, while an operation main runs for that window is under way, once it ends or after at
+  most five seconds (`RETURN_WAIT_MS`). A deletion whose answer comes after that sign-in has ended here (Sign out
+  pressed meanwhile, the API ending the session, or another sign-in) runs no cleanup of its own and ends no session. A
+  session that ends without the person's word keeps all of it, as the redesign draws ("Signed out while away: Typing is
+  kept."): one the API ended, a new sign-in over the one held, a helper's removal from a shop, and Settings moving the
+  choice off the shop, which leaves the session in the keychain, so moving back finds the typing. A deliberate sign-out
+  keeps the prompt history that Up walks (what was sent) and the chats themselves. Each call is in
   `docs/decisions/377-signout-clears-drafts.md`.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop

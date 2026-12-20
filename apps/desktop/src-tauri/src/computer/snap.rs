@@ -24,6 +24,10 @@
 //! - **No permission, no surprise.** Without Accessibility nothing is read and the page is told what is missing; nothing
 //!   here asks macOS for anything (mod.rs `reading_the_permissions_never_prompts` reads this file too). A picture of the
 //!   window comes only when the person turned it on and Screen capture is already allowed.
+//! - **Nothing from before a deliberate sign-out (item 377).** A press takes the number of deliberate sign-outs main's page
+//!   holds as the key goes down ([`Snap::cleared`]), and what it read is handed over with that number ([`Handed`]) only while
+//!   it is still the page's: a sign-out while the window is read drops it here ([`Snap::set_cleared`]), and the page drops
+//!   one that reaches it after its own sign-out (`computer/snapshot.ts`).
 
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", test))]
@@ -357,13 +361,26 @@ pub struct Snap {
 /// a busy Mac; a snapshot older than this is not what the person is waiting for any more, and a press since then has replaced it.
 pub const KEEP_UNHEARD: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// The page's channel, and what a press took while there was none (item 163n): the newest only, with when it was taken, kept for the
-/// next page that listens. Before, a press while main's page was loading again was dropped, and one handed on the channel of a page that
-/// had gone went into the new page, which never made it.
+/// The page's channel, and what a press took while there was none (item 163n): the newest only, with the number of deliberate sign-outs
+/// it was taken under and when, kept for the next page that listens. Before, a press while main's page was loading again was dropped, and
+/// one handed on the channel of a page that had gone went into the new page, which never made it.
 #[derive(Default)]
 struct Handover {
-    channel: Option<Channel<Taken>>,
-    unheard: Option<(Taken, std::time::Instant)>,
+    channel: Option<Channel<Handed>>,
+    unheard: Option<(Taken, u64, std::time::Instant)>,
+    /// How many times a deliberate sign-out has cleared what was half done, as main's page last said (item 377, app/draftScope.ts
+    /// `draftGen`): `snapshot_listen` says it, and `snapshot_cleared` after each sign-out. A press takes it as the key goes down, and
+    /// what it took is handed over, now or to a page that listens later, only while it is still the page's.
+    cleared: u64,
+}
+
+/// What a press took as the page is handed it: with the number of deliberate sign-outs main's page held when the key went down (item
+/// 377), which the page compares with its own before it opens anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Handed {
+    cleared: u64,
+    #[serde(flatten)]
+    taken: Taken,
 }
 
 impl Snap {
@@ -461,20 +478,39 @@ impl Snap {
         self.busy.store(false, Ordering::SeqCst);
     }
 
-    /// Main's page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one). What a press took
-    /// while no page listened is handed to it first, when it is not older than `KEEP_UNHEARD` (item 163n).
-    pub fn listen(&self, channel: Channel<Taken>) {
-        self.listen_at(channel, std::time::Instant::now());
+    /// Main's page listens on `channel` from now on, in place of any it gave before (a reloaded page gives a new one), and holds `cleared`
+    /// deliberate sign-outs (item 377). What a press took while no page listened is handed to it first, when it is not older than
+    /// `KEEP_UNHEARD` (item 163n) and was taken under that same number: one taken before a sign-out the page has had since is dropped.
+    pub fn listen(&self, channel: Channel<Handed>, cleared: u64) {
+        self.listen_at(channel, cleared, std::time::Instant::now());
     }
 
-    fn listen_at(&self, channel: Channel<Taken>, now: std::time::Instant) {
+    fn listen_at(&self, channel: Channel<Handed>, cleared: u64, now: std::time::Instant) {
         let Ok(mut held) = self.page.lock() else { return };
-        if let Some((taken, at)) = held.unheard.take() {
-            if now.saturating_duration_since(at) <= KEEP_UNHEARD {
-                let _ = channel.send(taken);
+        held.cleared = cleared;
+        if let Some((taken, at_cleared, at)) = held.unheard.take() {
+            if at_cleared == held.cleared && now.saturating_duration_since(at) <= KEEP_UNHEARD {
+                let _ = channel.send(Handed { cleared: at_cleared, taken });
             }
         }
         held.channel = Some(channel);
+    }
+
+    /// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts) and holds `cleared` from now on. A press being read
+    /// now was taken under the number before, so it is dropped when it is handed over, and one kept for a page is dropped at once.
+    pub fn set_cleared(&self, cleared: u64) {
+        let Ok(mut held) = self.page.lock() else { return };
+        held.cleared = cleared;
+        if held.unheard.as_ref().is_some_and(|(_, at_cleared, _)| *at_cleared != held.cleared) {
+            held.unheard = None;
+        }
+    }
+
+    /// The number of deliberate sign-outs main's page holds now (item 377): a press takes it as the key goes down. A lock that a panic left
+    /// poisoned hands nothing over either way (`hand_over_at`), so what it reads then is never compared.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn cleared(&self) -> u64 {
+        self.page.lock().map(|held| held.cleared).unwrap_or(0)
     }
 
     /// Main's page started again (item 163n: `windows_bootstrap`, which each page of main asks first, once): the channel the page before
@@ -486,23 +522,28 @@ impl Snap {
         }
     }
 
-    /// Hands what a press took to the page that listens: true when it was handed over. With no page listening, or one whose channel
-    /// cannot be sent on (its page is gone), it is kept for the next page that listens, the newest press only (item 163n), and false.
+    /// Hands what a press took under `cleared` deliberate sign-outs to the page that listens: true when it was handed over. One taken under
+    /// another number than the page holds now (a sign-out came while the window was read, item 377) is dropped, and false. With no page
+    /// listening, or one whose channel cannot be sent on (its page is gone), it is kept for the next page that listens, the newest press
+    /// only (item 163n), and false.
     #[cfg(any(target_os = "macos", test))]
-    pub fn hand_over(&self, taken: Taken) -> bool {
-        self.hand_over_at(taken, std::time::Instant::now())
+    pub fn hand_over(&self, taken: Taken, cleared: u64) -> bool {
+        self.hand_over_at(taken, cleared, std::time::Instant::now())
     }
 
     #[cfg(any(target_os = "macos", test))]
-    fn hand_over_at(&self, taken: Taken, now: std::time::Instant) -> bool {
+    fn hand_over_at(&self, taken: Taken, cleared: u64, now: std::time::Instant) -> bool {
         let Ok(mut held) = self.page.lock() else { return false };
+        if cleared != held.cleared {
+            return false;
+        }
         if let Some(channel) = held.channel.as_ref() {
-            if channel.send(taken.clone()).is_ok() {
+            if channel.send(Handed { cleared, taken: taken.clone() }).is_ok() {
                 return true;
             }
             held.channel = None;
         }
-        held.unheard = Some((taken, now));
+        held.unheard = Some((taken, cleared, now));
         false
     }
 }
@@ -708,23 +749,34 @@ pub fn pressed<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     if !snap.begin() {
         return;
     }
+    // What the window holds is the person's who pressed the key: it is handed over under the page's number of deliberate sign-outs as the
+    // key goes down, so a sign-out while it is read drops it (item 377).
+    let cleared = snap.cleared();
     let picture = snap.setting().picture;
     let app = app.clone();
     std::thread::spawn(move || {
         let taken = take(&super::mac::Mac::new(), picture);
         crate::tray::show_main(&app);
         if let Some(snap) = app.try_state::<Snap>() {
-            snap.hand_over(taken);
+            snap.hand_over(taken, cleared);
             snap.end();
         }
     });
 }
 
-/// Main's page is ready to open what a press takes: from now on it is handed over on `on_taken` (item 163p). A command of main's alone (the
-/// caller guard gives a registered secondary the bridge and no other), so the channel is always main's page's.
+/// Main's page is ready to open what a press takes: from now on it is handed over on `on_taken` (item 163p), and the page holds `cleared`
+/// deliberate sign-outs (item 377). A command of main's alone (the caller guard gives a registered secondary the bridge and no other), so
+/// the channel is always main's page's.
 #[tauri::command]
-pub fn snapshot_listen(snap: tauri::State<'_, Snap>, on_taken: Channel<Taken>) {
-    snap.listen(on_taken);
+pub fn snapshot_listen(snap: tauri::State<'_, Snap>, on_taken: Channel<Handed>, cleared: u64) {
+    snap.listen(on_taken, cleared);
+}
+
+/// Main's page ran a deliberate sign-out's cleanup and holds `cleared` sign-outs from now on (item 377, app/signOutClear.ts): a press read
+/// before it is never handed over. Main's alone, as `snapshot_listen` is.
+#[tauri::command]
+pub fn snapshot_cleared(snap: tauri::State<'_, Snap>, cleared: u64) {
+    snap.set_cleared(cleared);
 }
 
 /// Settings › Computer reads where the snapshot's key stands.
@@ -1115,41 +1167,47 @@ mod tests {
         use tauri::ipc::InvokeResponseBody;
         let snap = Snap::start(None, Box::new(Nowhere), true);
         let taken = || take(&Stand::new(), false);
-        assert!(!snap.hand_over(Taken::Nothing { why: "noFront" }), "no page is listening: kept for the next that does");
+        assert!(!snap.hand_over(Taken::Nothing { why: "noFront" }, 0), "no page is listening: kept for the next that does");
         let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
         let down = Arc::new(AtomicBool::new(false));
         let (sink, gone) = (heard.clone(), down.clone());
-        snap.listen(Channel::new(move |body| {
-            if gone.load(Ordering::SeqCst) {
-                return Err(tauri::Error::WebviewNotFound);
-            }
-            let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
-            sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
-            Ok(())
-        }));
-        assert!(snap.hand_over(taken()));
+        snap.listen(
+            Channel::new(move |body| {
+                if gone.load(Ordering::SeqCst) {
+                    return Err(tauri::Error::WebviewNotFound);
+                }
+                let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+                sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+                Ok(())
+            }),
+            0,
+        );
+        assert!(snap.hand_over(taken(), 0));
         {
             let heard = heard.lock().unwrap();
             assert_eq!(heard.len(), 2, "what was kept is handed over first, once the page listens");
-            assert_eq!(heard[0], serde_json::json!({"kind": "nothing", "why": "noFront"}));
+            assert_eq!(heard[0], serde_json::json!({"cleared": 0, "kind": "nothing", "why": "noFront"}));
             assert_eq!(heard[1]["kind"], "snapshot");
             assert_eq!(heard[1]["app"], "TextEdit");
         }
         // a page that listens again takes over, and the first hears nothing more: nothing was kept, so nothing is handed again
         let second: Arc<Mutex<Vec<Value>>> = Arc::default();
         let sink = second.clone();
-        snap.listen(Channel::new(move |body| {
-            let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
-            sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
-            Ok(())
-        }));
-        assert!(snap.hand_over(Taken::Nothing { why: "locked" }));
+        snap.listen(
+            Channel::new(move |body| {
+                let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+                sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+                Ok(())
+            }),
+            0,
+        );
+        assert!(snap.hand_over(Taken::Nothing { why: "locked" }, 0));
         assert_eq!((heard.lock().unwrap().len(), second.lock().unwrap().len()), (2, 1));
-        assert_eq!(second.lock().unwrap()[0], serde_json::json!({"kind": "nothing", "why": "locked"}));
+        assert_eq!(second.lock().unwrap()[0], serde_json::json!({"cleared": 0, "kind": "nothing", "why": "locked"}));
         // a channel whose page has gone is not a page
         down.store(true, Ordering::SeqCst);
-        snap.listen(Channel::new(|_| Err(tauri::Error::WebviewNotFound)));
-        assert!(!snap.hand_over(taken()));
+        snap.listen(Channel::new(|_| Err(tauri::Error::WebviewNotFound)), 0);
+        assert!(!snap.hand_over(taken(), 0));
     }
 
     /// Main's page starts again (item 163n, the lead's review of 163p). The channel the page before it gave is let go, since what is sent
@@ -1172,14 +1230,14 @@ mod tests {
         };
         let snap = Snap::start(None, Box::new(Nowhere), true);
         let (old, old_heard) = heard_on();
-        snap.listen(old);
+        snap.listen(old, 0);
         snap.page_gone();
         let pressed = Instant::now();
-        assert!(!snap.hand_over_at(Taken::Nothing { why: "locked" }, pressed));
-        assert!(!snap.hand_over_at(take(&Stand::new(), false), pressed), "the newest press replaces the one kept");
+        assert!(!snap.hand_over_at(Taken::Nothing { why: "locked" }, 0, pressed));
+        assert!(!snap.hand_over_at(take(&Stand::new(), false), 0, pressed), "the newest press replaces the one kept");
         assert!(old_heard.lock().unwrap().is_empty(), "nothing goes into the page that is gone");
         let (new, new_heard) = heard_on();
-        snap.listen_at(new, pressed + KEEP_UNHEARD);
+        snap.listen_at(new, 0, pressed + KEEP_UNHEARD);
         {
             let heard = new_heard.lock().unwrap();
             assert_eq!(heard.len(), 1);
@@ -1187,16 +1245,76 @@ mod tests {
         }
         // handed over once: a page that listens after it is not handed it again
         let (again, again_heard) = heard_on();
-        snap.listen(again);
+        snap.listen(again, 0);
         assert!(again_heard.lock().unwrap().is_empty());
         // older than the bound when the page listens: not handed over
         snap.page_gone();
-        assert!(!snap.hand_over_at(Taken::Nothing { why: "locked" }, pressed));
+        assert!(!snap.hand_over_at(Taken::Nothing { why: "locked" }, 0, pressed));
         let (late, late_heard) = heard_on();
-        snap.listen_at(late, pressed + KEEP_UNHEARD + Duration::from_millis(1));
+        snap.listen_at(late, 0, pressed + KEEP_UNHEARD + Duration::from_millis(1));
         assert!(late_heard.lock().unwrap().is_empty());
-        assert!(snap.hand_over(Taken::Nothing { why: "noFront" }), "the late page is the page now");
+        assert!(snap.hand_over(Taken::Nothing { why: "noFront" }, 0), "the late page is the page now");
         assert_eq!(late_heard.lock().unwrap().len(), 1);
+    }
+
+    /// A deliberate sign-out while a press is read (item 377): what the window held is the person's who pressed the key, so it is handed
+    /// over only under the number of sign-outs the page held as the key went down. A sign-out the page says meanwhile drops it, whether
+    /// the page listens or it waits for a page that loads again; a press after the sign-out is the page's as before; and a press kept under
+    /// another number than the one a page listens with is dropped.
+    #[test]
+    fn a_press_read_across_a_deliberate_sign_out_never_reaches_the_page() {
+        use std::sync::Arc;
+        use tauri::ipc::InvokeResponseBody;
+        let heard_on = || {
+            let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let sink = heard.clone();
+            let channel = Channel::new(move |body| {
+                let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+                sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+                Ok(())
+            });
+            (channel, heard)
+        };
+        let snap = Snap::start(None, Box::new(Nowhere), true);
+        let (page, heard) = heard_on();
+        snap.listen(page, 4);
+        // the key goes down under the page's number, and the person signs out while the window is read
+        let at_press = snap.cleared();
+        assert_eq!(at_press, 4);
+        snap.set_cleared(5);
+        assert!(!snap.hand_over(take(&Stand::new(), false), at_press));
+        assert!(heard.lock().unwrap().is_empty(), "nothing read before the sign-out reaches the page");
+        // a press after it is the page's
+        let after = snap.cleared();
+        assert_eq!(after, 5);
+        assert!(snap.hand_over(take(&Stand::new(), false), after));
+        {
+            let heard = heard.lock().unwrap();
+            assert_eq!(heard.len(), 1);
+            assert_eq!((heard[0]["cleared"].clone(), heard[0]["kind"].clone()), (serde_json::json!(5), serde_json::json!("snapshot")));
+        }
+        // kept for a page that loads again, and a sign-out comes before it listens: dropped at once, so the next page hears nothing of it
+        snap.page_gone();
+        assert!(!snap.hand_over(take(&Stand::new(), false), 5));
+        snap.set_cleared(6);
+        let (next, next_heard) = heard_on();
+        snap.listen(next, 6);
+        assert!(next_heard.lock().unwrap().is_empty());
+        // kept under the number a page listens with, which the page may say again meanwhile: handed to it, once
+        snap.page_gone();
+        assert!(!snap.hand_over(Taken::Nothing { why: "locked" }, 6));
+        snap.set_cleared(6);
+        let (same, same_heard) = heard_on();
+        snap.listen(same, 6);
+        assert_eq!(same_heard.lock().unwrap().clone(), vec![serde_json::json!({"cleared": 6, "kind": "nothing", "why": "locked"})]);
+        // kept under another number than a page listens with (its word of a sign-out never came, and it loaded again with the number it
+        // saved): dropped, and that page's number holds from then on
+        snap.page_gone();
+        assert!(!snap.hand_over(Taken::Nothing { why: "locked" }, 6));
+        let (other, other_heard) = heard_on();
+        snap.listen(other, 7);
+        assert!(other_heard.lock().unwrap().is_empty());
+        assert_eq!(snap.cleared(), 7);
     }
 
     /// The key's side holds no emitter: nothing that listens for an event name, in any window, can hear a snapshot. The module's own source
@@ -1231,6 +1349,10 @@ mod tests {
         assert!(v.get("picture").is_none());
         assert_eq!(serde_json::to_value(Taken::Refused { app: "Safari".into(), own_page: true }).unwrap(), serde_json::json!({"kind": "refused", "app": "Safari", "ownPage": true}));
         assert_eq!(serde_json::to_value(Taken::Nothing { why: "own" }).unwrap(), serde_json::json!({"kind": "nothing", "why": "own"}));
+        // handed over beside the number of deliberate sign-outs it was taken under (item 377), in the same object
+        let handed = serde_json::to_value(Handed { cleared: 2, taken: take(&Stand::new(), false) }).unwrap();
+        assert_eq!((handed["cleared"].clone(), handed["kind"].clone(), handed["app"].clone()), (serde_json::json!(2), serde_json::json!("snapshot"), serde_json::json!("TextEdit")));
+        assert_eq!(serde_json::to_value(Handed { cleared: 0, taken: Taken::Nothing { why: "own" } }).unwrap(), serde_json::json!({"cleared": 0, "kind": "nothing", "why": "own"}));
         let shown = serde_json::to_value(Snap::start(None, Box::new(Nowhere), true).shown()).unwrap();
         assert_eq!(shown, serde_json::json!({"on": false, "keys": SUGGESTED, "shown": "⌃⌥⌘M", "picture": false, "status": "off", "suggested": SUGGESTED, "suggestedShown": "⌃⌥⌘M"}));
     }

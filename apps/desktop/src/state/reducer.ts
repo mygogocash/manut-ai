@@ -1108,6 +1108,9 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       // sign-in would send the held ones once the chat is read again, so they leave the chat as Delete takes one (`queue.drop`). Words the
       // app was putting in a box that no box has taken (`ui.draft`) go too. A steer already on its way to the bot cannot be called back: its row goes
       // like the others (`queue.drop` ends the steering), and a late answer to it puts nothing back (`queue.steered` on a row no longer queued).
+      // So does each box's "Reply there" chip (`replyTo`): it is part of the next message, which it would send into the conversation the person
+      // picked, and the box made again after the sign-out reads it from here, not from its own state. Only this cleanup dispatches the action,
+      // so a session that only ran out keeps its chips with its typing.
       let changed = false;
       const chats: AppState["chats"] = {};
       for (const [k, c] of Object.entries(state.chats)) {
@@ -1115,8 +1118,14 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         chats[k] = waiting.reduce((at, id) => reduceQueue(at, { type: "queue.drop", bot: k, id }), c);
         if (chats[k] !== c) changed = true;
       }
-      if (!changed && !state.ui.draft) return state;
-      return { ...state, chats: changed ? chats : state.chats, ui: state.ui.draft ? { ...state.ui, draft: null } : state.ui };
+      const chipped = Object.values(state.replyTo).some((chip) => chip !== null);
+      if (!changed && !state.ui.draft && !chipped) return state;
+      return {
+        ...state,
+        chats: changed ? chats : state.chats,
+        replyTo: chipped ? {} : state.replyTo,
+        ui: state.ui.draft ? { ...state.ui, draft: null } : state.ui,
+      };
     }
     case "elsewhere":
       return {

@@ -36,6 +36,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 beforeEach(() => {
   vi.resetModules();
+  // the number of deliberate sign-outs is kept in the page's session storage (app/draftScope.ts), which this runtime has too: none yet
+  globalThis.sessionStorage?.clear();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
   tauri.channels.length = 0;
   tauri.invoked.length = 0;
@@ -47,6 +49,8 @@ afterEach(() => vi.unstubAllGlobals());
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 /** What the page asked of the shell about its snapshots. */
 const asked = () => tauri.invoked.filter(([command]) => command === "snapshot_listen");
+/** Each number of deliberate sign-outs the page told the shell it holds since it listened (item 377). */
+const told = () => tauri.invoked.filter(([command]) => command === "snapshot_cleared").map(([, args]) => args);
 /** The notice the page shows now, read the way the page reads it. */
 async function noticeKind() {
   const { useSnapshotNotice } = await import("./snapshot");
@@ -61,9 +65,11 @@ describe("the page's side of the snapshot's key", () => {
     await settle();
     expect(tauri.channels).toHaveLength(1);
     expect(asked()).toHaveLength(1);
-    // the shell's command takes the channel as `on_taken`, which Tauri names `onTaken` on this side
-    expect(Object.keys(asked()[0][1] ?? {})).toEqual(["onTaken"]);
+    // the shell's command takes the channel as `on_taken`, which Tauri names `onTaken` on this side, and the number of deliberate sign-outs
+    // the page holds (item 377), none yet
+    expect(Object.keys(asked()[0][1] ?? {})).toEqual(["onTaken", "cleared"]);
     expect(asked()[0][1]?.onTaken).toBe(tauri.channels[0]);
+    expect(asked()[0][1]?.cleared).toBe(0);
     expect(tauri.listened).toEqual([]);
     // once per page load
     startSnapshots();
@@ -80,10 +86,46 @@ describe("the page's side of the snapshot's key", () => {
     tauri.channels[0].onmessage(null);
     await settle();
     expect(await noticeKind()).toBe("none");
-    // what the shell says when Accessibility is not on: the notice with the button that opens its pane
+    // the shell hands each press over with the number of deliberate sign-outs it was taken under (item 377), so one without it is refused
     tauri.channels[0].onmessage({ kind: "needs", what: "accessibility" });
     await settle();
+    expect(await noticeKind()).toBe("none");
+    // what the shell says when Accessibility is not on: the notice with the button that opens its pane
+    tauri.channels[0].onmessage({ cleared: 0, kind: "needs", what: "accessibility" });
+    await settle();
     expect(await noticeKind()).toBe("needs");
+  });
+
+  // item 377: what a press read is the person's who pressed the key, and the shell may hand it over before it hears of a sign-out
+  it("tells the shell of a deliberate sign-out, opens nothing a press took before it, and tells the shell again when one comes", async () => {
+    const { startSnapshots } = await import("./snapshot");
+    const { clearHalfDone } = await import("../app/signOutClear");
+    startSnapshots();
+    await settle();
+    clearHalfDone({ dispatch: () => {} });
+    await settle();
+    expect(told()).toEqual([{ cleared: 1 }]);
+    // handed over under the number before, as the shell had not heard yet: no notice, nothing opened, and the shell is told the page's again
+    tauri.channels[0].onmessage({ cleared: 0, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("none");
+    expect(told()).toEqual([{ cleared: 1 }, { cleared: 1 }]);
+    // a press under the page's number opens as before, and tells the shell nothing
+    tauri.channels[0].onmessage({ cleared: 1, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("needs");
+    expect(told()).toHaveLength(2);
+    // a page that listens again says the number it holds, and the shell keeps a press for it only under that
+    expect(asked().map(([, args]) => args?.cleared)).toEqual([0]);
+  });
+
+  it("tells the shell the number it holds when it listens after a deliberate sign-out", async () => {
+    const { clearHalfDone } = await import("../app/signOutClear");
+    clearHalfDone({ dispatch: () => {} });
+    const { startSnapshots } = await import("./snapshot");
+    startSnapshots();
+    await settle();
+    expect(asked().map(([, args]) => args?.cleared)).toEqual([1]);
   });
 
   it("tries again on the next call when the shell would not take the channel", async () => {

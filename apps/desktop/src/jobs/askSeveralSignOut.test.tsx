@@ -48,9 +48,9 @@ describe("Ask several and a deliberate sign-out", () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), words);
       box().dispatchEvent(new Event("input", { bubbles: true }));
     });
-  const ask = async (words: string) => {
+  const ask = async (words: string, onClose: () => void = () => undefined) => {
     await act(async () => {
-      root.render(<AskSeveralPanel at="/w/shop" accountWord={() => ""} onBack={() => undefined} onClose={() => undefined} />);
+      root.render(<AskSeveralPanel at="/w/shop" accountWord={() => ""} onBack={() => undefined} onClose={onClose} />);
     });
     await type(words);
     await act(async () => {
@@ -59,6 +59,8 @@ describe("Ask several and a deliberate sign-out", () => {
     await vi.waitFor(() => expect(world.asked).toEqual([words]));
   };
   const refuse = () => act(async () => world.answer?.({ ok: false, refused: { why: "no_lane" }, ids: [] }));
+  const start = () => act(async () => world.answer?.({ ok: true, ids: ["lane-1", "lane-2"] }));
+  const problem = () => host.querySelector('[data-testid="ask-problem"]');
 
   beforeEach(() => {
     setLang("en");
@@ -87,5 +89,39 @@ describe("Ask several and a deliberate sign-out", () => {
     await refuse();
     expect(box().value).toBe("");
     expect(getDraft("agent:several")).toBe("");
+  });
+
+  it("closes the menu once when the lanes start and nothing ended the session", async () => {
+    const onClose = vi.fn();
+    await ask("compare the two plans", onClose);
+    await start();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the menu as it is when the lanes start after a deliberate sign-out: the answer is the ended session's", async () => {
+    const onClose = vi.fn();
+    await ask("compare the two plans", onClose);
+    await act(async () => clearHalfDone());
+    await start();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("says nothing and leaves the box the next person is typing in when the lanes refuse after a deliberate sign-out", async () => {
+    await ask("compare the two plans");
+    await act(async () => clearHalfDone());
+    await type("the next person's ask");
+    const typing = box();
+    await refuse();
+    expect(problem()).toBeNull();
+    // the same box, not one made again, with what was typed after the sign-out
+    expect(box()).toBe(typing);
+    expect(box().value).toBe("the next person's ask");
+    expect(getDraft("agent:several")).toBe("the next person's ask");
+  });
+
+  it("says why when the lanes refuse and nothing ended the session", async () => {
+    await ask("compare the two plans");
+    await refuse();
+    expect(problem()?.textContent).toBe("This folder is not a repository, so no agent can start in a lane of its own. Nothing was started.");
   });
 });

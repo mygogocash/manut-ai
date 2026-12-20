@@ -17,12 +17,23 @@ import { clearHalfDone, startSignOutClear } from "./signOutClear";
 import { draftFolders, handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded, takeLoose, undoLetGo } from "./stash";
 
 const outFile = (name: string, text: string): OutFile => ({ name, size: text.length, kind: "file", url: null, attach: "file", read: async () => btoa(text) });
+/** `outFile`, whose reads are recorded in `reads` by name as each begins; with `held`, a read ends only once that has settled. */
+const readFile = (name: string, text: string, reads: string[], held: Promise<void> = Promise.resolve()): OutFile => ({
+  ...outFile(name, text),
+  read: async () => {
+    reads.push(name);
+    await held;
+    return btoa(text);
+  },
+});
 const row: BoardRow = { source: "github", repo: "o/r", folder: "/code/shop", pull: { number: 12, title: "T", url: "u", head: "fix/x", base: "main", state: "open", labels: [], author: "noi", created: 1, updated: 2, checks: null, review: "changes", conflict: false, same: false } };
 
-/** A disk for the saved copies of Drafts' files: what was saved, and the folders it was told to remove. `hold` makes each save wait for
+/** A disk for the saved copies of Drafts' files: what was saved, each save asked of it by file name as it began (kept apart from what was
+ *  saved, so a save asked for counts whether or not it landed), and the folders it was told to remove. `hold` makes each save wait for
  *  `release`, and `saving` is told when the first one has begun. */
 function disk(hold = false) {
   const saved = new Map<string, Uint8Array>();
+  const saves: string[] = [];
   const removed: string[] = [];
   let release: () => void = () => undefined;
   const gate = hold ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve();
@@ -30,6 +41,7 @@ function disk(hold = false) {
   const saving = new Promise<void>((resolve) => (began = resolve));
   setDraftFiles(() => ({
     saveFile: async (folder, name, data) => {
+      saves.push(name);
       began();
       await gate;
       const path = `/saved/${folder}/${name}`;
@@ -39,7 +51,7 @@ function disk(hold = false) {
     readFile: async (path) => saved.get(path) ?? Promise.reject(new Error("not saved")),
     removeFiles: async (folder) => void removed.push(folder),
   }));
-  return { removed, release: () => release(), saving };
+  return { saves, removed, release: () => release(), saving };
 }
 
 /** Everything a person can leave half done, in shop-a and shop-b and in a coding chat, and the saved folders it made. */
@@ -157,16 +169,37 @@ describe("a deliberate sign-out", () => {
 
   it("keeps nothing of a Set aside whose files were still being saved: the copies go once the save ends, and the list stays empty", async () => {
     const d = disk(true);
+    const reads: string[] = [];
     setDraftShop("shop-a");
-    const saving = stashDraft({ text: "set aside as I left", files: [outFile("a.txt", "a"), outFile("b.txt", "b")], from: "buddy" });
+    const saving = stashDraft({ text: "set aside as I left", files: [readFile("a.txt", "a", reads), readFile("b.txt", "b", reads)], from: "buddy" });
     await d.saving;
     clearHalfDone();
     d.release();
     expect(await saving).toBeNull();
     expect(stashed()).toEqual([]);
     expect(JSON.parse(localStorage.getItem(STASH_KEY) ?? "[]")).toEqual([]);
-    // the folder the save made is removed after its last file landed in it, and the second file was never saved
-    expect(d.removed).toHaveLength(1);
+    // the second file was neither read nor saved, and the folder the first save made is removed once that save has landed
+    expect(reads).toEqual(["a.txt"]);
+    expect(d.saves).toEqual(["a.txt"]);
+    expect(d.removed).toEqual([expect.stringMatching(/^s9\d{8}$/)]);
+  });
+
+  it("saves nothing of a Set aside whose first file was still being read, and asks for no folder to be removed, since none was made", async () => {
+    const d = disk();
+    const reads: string[] = [];
+    let readEnds: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (readEnds = resolve));
+    setDraftShop("shop-a");
+    const saving = stashDraft({ text: "set aside as I left", files: [readFile("a.txt", "a", reads, held), readFile("b.txt", "b", reads)], from: "buddy" });
+    // the first read has begun: a Set aside reads each file as it reaches it, before anything waits
+    expect(reads).toEqual(["a.txt"]);
+    clearHalfDone();
+    readEnds();
+    expect(await saving).toBeNull();
+    expect(d.saves).toEqual([]);
+    expect(reads).toEqual(["a.txt"]);
+    expect(d.removed).toEqual([]);
+    expect(stashed()).toEqual([]);
   });
 
   it("clears again, on a second Sign out, what was typed between the two", async () => {

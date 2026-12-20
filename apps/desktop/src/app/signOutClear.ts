@@ -10,6 +10,7 @@
 // holds, while the account's list of workspaces can be empty or old at the moment of a sign-out (offline, or not read yet).
 import { forgetCarried } from "../chat/box/carry";
 import { forgetWaiting } from "../chat/box/later";
+import { snapshotCleared } from "../computer/snapshot";
 import { onSignOutOnPurpose } from "../runtime/http";
 import { getStore } from "../state/store";
 import { resetHeld } from "../tasks/pullNotes";
@@ -22,7 +23,8 @@ import { forgetStash } from "./stash";
  *
  *  1. What is under way writes nothing from now on (`draftGen`): a send, a Set aside, a read of a draft's files, a Bring, a thread's removal,
  *     a window snapshot or a message sent when a limit reset that ends later puts back no words and no files, whichever box or chat it would
- *     have reached.
+ *     have reached. The shell is told too (computer/snapshot.ts `snapshotCleared`), so a window it is reading for a press of the snapshot's
+ *     key, the person's who pressed it, is never handed to this page; one it handed over before it heard is dropped here.
  *  2. Every place that keeps part of a message not sent is emptied: each chat's draft, its mark and its unsent files' words (app/drafts.ts);
  *     the Drafts list of every workspace with the saved copies of its files, the draft whose Undo is offered, the drafts handed to a chat,
  *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts) and the notes on a pull
@@ -36,6 +38,7 @@ import { forgetStash } from "./stash";
  *  app's, or a test's. */
 export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): void } = getStore()): void {
   raiseDraftGen();
+  snapshotCleared();
   store.dispatch({ type: "drafts.cleared" });
   forgetDrafts();
   forgetStash();

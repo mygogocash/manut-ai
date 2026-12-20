@@ -305,7 +305,12 @@ person", so this is the design, written before the code, and what was built from
   Drafts on Home and a line says so.
   What the shell took reaches main's page on a channel the page gave `snapshot_listen` (item 163p), never as an app event: a
   listener in the second window would hear an event, and a snapshot holds the words of whatever window was in front. With no
-  page listening a press is read and dropped.
+  page listening, a press is kept for the next page that listens, the newest only and for at most 30 seconds
+  (`KEEP_UNHEARD`, item 163n). A press belongs to the person who pressed the key (item 377): main's page tells the shell how
+  many deliberate sign-outs it holds as it listens and after each one (`snapshot_cleared`), the shell hands a press over
+  with the number it held as the key went down and drops it when a sign-out has come since, kept or not, and the page opens
+  it only under the number it holds as it arrives, so a sign-out while a window is read never puts that window's words in
+  the next person's box.
 - **No permission, no surprise.** Without Accessibility the key reads nothing and Manut AI opens on one line ("To read a
   window, Manut AI needs Accessibility...") with the same Open button Settings › Computer has, which opens the pane and
   grants nothing. macOS is never asked: no prompting call is named in `computer/` (`mod.rs`

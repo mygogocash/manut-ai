@@ -223,12 +223,20 @@ export function AskSeveralPanel({ at, accountWord, onBack, onClose, initial }: {
     const tidy = picks.map((p) => tidyPick(p, choices as AgentChoices));
     const refused = askRefusal({ cwd: at, hasMessage: !!text.trim() || files.length > 0, picks: tidy, agents: ss.agents ?? [], groups: accounts.groups });
     const res = refused ? { ok: false as const, refused, ids: [] as string[] } : await getSessions().startJob({ cwd: at, text, files, picks: tidy });
-    if (res.ok) return onClose();
+    // A deliberate sign-out came while the lanes were started: the answer is the ended session's, and it changes nothing here. It does not close
+    // the menu, say why the lanes were refused, give the words back or make again the box the person may be typing in now (which the sign-out
+    // emptied and made again, Composer.tsx). A refusal still throws, so the box's send ends as a failure, which gives nothing back after a
+    // sign-out either.
+    const current = draftGen() === gen;
+    if (res.ok) {
+      if (current) onClose();
+      return;
+    }
     const words = res.refused.why === "no_lane" ? t("several.err.noLane") : refusalWords(res.refused, ss.agents);
+    if (!current) throw new Error(words);
     setProblem(words);
-    // the words come back in a fresh box; files stay in the one that threw. Not after a deliberate sign-out, which emptied this box with
-    // every other and made it again (Composer.tsx): what was typed before it does not come back.
-    if (draftGen() === gen) setDraft(BOX_KEY, text);
+    // the words come back in a fresh box; files stay in the one that threw
+    setDraft(BOX_KEY, text);
     setAgain((n) => n + 1);
     throw new Error(words);
   };

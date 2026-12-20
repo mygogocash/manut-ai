@@ -142,7 +142,8 @@ export interface SessionOptions {
    *  sign-in, so what was read with it, the saved read of the shop, is forgotten with it. It runs before anything
    *  waits on the API. A failure in it never stops a sign-out. */
   onEnd?: () => unknown;
-  /** Called when the person ends the session here on purpose: `signOut`, and `deleteAccount` once the API has said the account is gone.
+  /** Called when the person ends the session here on purpose: `signOut`, and `deleteAccount` once the API has said the account is gone, while
+   *  the sign-in the deletion was asked under is still the one held (an answer that comes after it ended calls nothing).
    *  Never when the API ends the session (`end`), when a new sign-in replaces a session this computer held, or when another origin's
    *  session is ended: what the person left half done on this computer goes with a sign-out they chose, and a session that only ran out
    *  keeps it (item 377). It runs first, before `onEnd` and before anything waits. A failure in it never stops a sign-out. */
@@ -458,10 +459,16 @@ export class ApiSession {
    *  session of it. It is sent as an ask is answered (`write`): once, and once more only after a 401, which the API
    *  answers from the session before it reads the body. Once the API says it is done, the session and the shop sessions
    *  are forgotten here as a sign-out forgets them, with no call back: the API ended them all. Any other answer leaves the
-   *  session as it is, so the person can press again, which finishes a deletion that stopped part way. */
+   *  session as it is, so the person can press again, which finishes a deletion that stopped part way. An answer that comes
+   *  after the sign-in it was sent under ended here (a Sign out, the API ending it, or a sign-out and someone else's sign-in
+   *  while it was on its way) still says the account is deleted, and changes nothing here: the sign-in held now, if any, is
+   *  not the deleted account's, so its drafts and its session stay. */
   async deleteAccount(owned: readonly { shop: string; name: string }[]): Promise<AccountDeletion> {
+    // Before the request: `chain` moves with every sign-in and every end, and a refresh while it is asked does not move it.
+    const chain = this.chain;
     const result = readAccountDeletion(await this.write("/v1/account/deletion", { owned: owned.map(({ shop, name }) => ({ shop, name })) }));
     if (result.kind !== "deleted") return result;
+    if (chain !== this.chain) return result;
     // The person ended the account on purpose: what they left half done on this computer goes, as with Sign out (item 377).
     this.leftOnPurpose();
     this.letGo();

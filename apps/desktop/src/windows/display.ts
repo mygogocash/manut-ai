@@ -16,6 +16,7 @@ import { setForwarder } from "./holder";
 import type { LaneAccess } from "./laneOwner";
 import { bindOwnerLane, ownerLaneAccess } from "./owner";
 import { sameTarget, type LaneTarget } from "./protocol";
+import { sessionMemo, type ScopeMemo } from "./scopeMemo";
 import { secondWindowOn } from "./secondWindowSetting";
 
 /** How long a window has to be given its view before main takes the lane back, with the window closed: the secondary's own screens
@@ -70,33 +71,6 @@ interface DisplayDeps {
    *  a reload closed the window before item 221, and it still does. On by default, so a stand-in need not say. */
   enabled?(): boolean;
 }
-
-/** The scope (runtime and shop, `LaneAccess.scope`) the lane in the window was moved under, kept for the next page of main. */
-interface ScopeMemo {
-  get(): string | null;
-  set(scope: string | null): void;
-}
-
-const MEMO_KEY = "manut.window.scope";
-/** Session storage, which a reload of main's page keeps. Storage that cannot be read or written is no memo, so no kept window is taken
- *  up, which is the window closing as it did before item 221. */
-const sessionMemo: ScopeMemo = {
-  get() {
-    try {
-      return sessionStorage.getItem(MEMO_KEY);
-    } catch {
-      return null;
-    }
-  },
-  set(scope) {
-    try {
-      if (scope === null) sessionStorage.removeItem(MEMO_KEY);
-      else sessionStorage.setItem(MEMO_KEY, scope);
-    } catch {
-      /* no memo: the next page gives a kept window back */
-    }
-  },
-};
 
 /** How a kept window was dealt with by the page after the one that moved its lane (item 221). `none`: no window was kept for this page.
  *  `taken`: the lane is shown in it again, from this page. `given_back`: it was closed, the lane being gone, under another scope, or not
