@@ -10,6 +10,7 @@ export const diff: Record<keyof typeof en, string> = {
   "diff.leftOut": "表示していません。この一覧がすでに長いためです。",
   "diff.lineAdded": "追加",
   "diff.lineRemoved": "削除",
+  "diff.changedFiles": "変更されたファイル",
   "diff.mark.add": "追加",
   "diff.mark.update": "変更",
   "diff.mark.delete": "削除",

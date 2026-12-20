@@ -10,6 +10,7 @@ export const diff = {
   "diff.lineAdded": "added",
   "diff.lineRemoved": "removed",
   // What a screen reader says of a file in the Diff's file column; the letter beside it (M, A, D) stays as git writes it.
+  "diff.changedFiles": "Changed files",
   "diff.mark.add": "Added",
   "diff.mark.update": "Modified",
   "diff.mark.delete": "Deleted",

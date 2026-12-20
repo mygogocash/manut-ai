@@ -10,6 +10,7 @@ export const diff: Record<keyof typeof en, string> = {
   "diff.leftOut": "표시하지 않았어요. 이 목록이 이미 길어요.",
   "diff.lineAdded": "추가됨",
   "diff.lineRemoved": "삭제됨",
+  "diff.changedFiles": "변경된 파일",
   "diff.mark.add": "추가됨",
   "diff.mark.update": "수정됨",
   "diff.mark.delete": "삭제됨",

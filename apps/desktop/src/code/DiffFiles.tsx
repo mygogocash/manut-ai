@@ -2,14 +2,14 @@
 // writes beside a changed file (M, A or D), beside the lines. Choosing a file shows its changes (PaneDiff.tsx decides how). It is a
 // tree as the spec says ("the file tree is a tree"), drawn as the Files tab's tree is (FolderTree.tsx): one row in the tab order, the
 // arrow keys to move between files, Home and End to go to the ends, Enter or Space to choose. What each key does is decided in
-// diffFiles.ts; this draws the rows and carries the keys to it.
+// diffFilesModel.ts; this draws the rows and carries the keys to it.
 //
 // A file's state is never told by colour alone: its letter is beside it for the eye, and its word ("Modified", "Added", "Deleted") is
 // read out. A commit's files are a group named by the commit, and the work not committed yet or the whole list is a group with no heading,
 // which the scope switch already names.
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "../i18n";
-import { FILE_MARK, groupsOf, pressOnFiles, scrollToShow, splitPath, type FileActions, type FileRow } from "./diffFiles";
+import { FILE_MARK, groupsOf, pressOnFiles, scrollToShow, splitPath, type FileActions, type FileRow } from "./diffFilesModel";
 import type { Entry, Section } from "./paneReview";
 import "./diffFiles.css";
 
@@ -35,7 +35,7 @@ function Row({ row, selected, stop, onFocus, onPick, press, hold }: {
   const { entry, at, place, of } = row;
   const { file } = entry;
   const { name, dir } = splitPath(file.path);
-  const mark = FILE_MARK[file.kind];
+  const mark = FILE_MARK[file.kind] ?? FILE_MARK.update;
   const renamed = file.from ? t("diff.renamed", { from: file.from }) : null;
   return (
     <div
@@ -57,12 +57,26 @@ function Row({ row, selected, stop, onFocus, onPick, press, hold }: {
       onKeyDown={(e) => press(e, at)}
     >
       <span className="pd-fi-name mono">{name}</span>
-      {dir && <span className="pd-fi-dir mono">{dir}</span>}
-      <span className="pd-fi-mark" data-kind={file.kind} aria-hidden="true">
+      {dir && (
+        <>
+          {" "}
+          <span className="pd-fi-dir mono">{dir}</span>
+        </>
+      )}
+      <span className="pd-fi-mark" data-kind={file.kind} aria-hidden="true" title={t(mark.word)}>
         {mark.letter}
+      </span>{" "}
+      <span className="dv-say" data-find-skip>
+        {t(mark.word)}
       </span>
-      <span className="dv-say">{t(mark.word)}</span>
-      {renamed && <span className="dv-say">{renamed}</span>}
+      {renamed && (
+        <>
+          {" "}
+          <span className="dv-say" data-find-skip>
+            {renamed}
+          </span>
+        </>
+      )}
     </div>
   );
 }
@@ -83,6 +97,7 @@ export function DiffFiles({ entries, selected, onPick, heading }: DiffFilesProps
     const row = shown === undefined ? undefined : held.current.get(shown);
     if (list && row) list.scrollTop = scrollToShow(list.scrollTop, list.clientHeight, row.offsetTop, row.offsetHeight);
   }, [shown]);
+  if (entries.length === 0) return null;
   const hold = (key: string, el: HTMLElement | null) => {
     if (el) held.current.set(key, el);
     else held.current.delete(key);
@@ -104,11 +119,11 @@ export function DiffFiles({ entries, selected, onPick, heading }: DiffFilesProps
     <Row key={row.entry.key} row={row} selected={row.at === selected} stop={row.entry.key === stop} onFocus={setFocused} onPick={onPick} press={press} hold={hold} />
   );
   return (
-    <div role="tree" className="pd-files" ref={box} aria-label={t("lane.pane.diff.changedFiles")} data-testid="lane-diff-files">
-      {groups.map((g) =>
+    <div role="tree" className="pd-files" ref={box} aria-label={t("diff.changedFiles")} data-testid="lane-diff-files">
+      {groups.map((g, gi) =>
         g.section.commit ? (
-          <div key={g.section.id} role="group" className="pd-fg" aria-labelledby={`${id}-${g.section.id}`} data-testid="lane-diff-files-group" data-section={g.section.id}>
-            <div id={`${id}-${g.section.id}`} className="pd-fh" aria-hidden="true">
+          <div key={g.section.id} role="group" className="pd-fg" aria-labelledby={`${id}-g-${gi}`} data-testid="lane-diff-files-group" data-section={g.section.id}>
+            <div id={`${id}-g-${gi}`} className="pd-fh" aria-hidden="true">
               {heading(g.section)}
             </div>
             {g.rows.map(rowOf)}

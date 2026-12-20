@@ -102,6 +102,7 @@
 }
 .dv-l.add::before {
   content: "+";
+  content: "+" / "";
   color: var(--ok);
 }
 .dv-l.del {
@@ -109,6 +110,7 @@
 }
 .dv-l.del::before {
   content: "−";
+  content: "−" / "";
   color: var(--danger);
 }
 .dv-l.hunk,

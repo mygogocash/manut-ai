@@ -89,6 +89,7 @@ export function pressOnFiles(e: TreeKey, entries: readonly Entry[], at: number, 
 /** Where a column scrolled to `viewTop` and `viewHeight` tall must scroll for the row at `rowTop`, `rowHeight` tall to be in it: where
  *  it is already when the row is in view, else the least that brings it in (the row's top when it is taller than the column). */
 export function scrollToShow(viewTop: number, viewHeight: number, rowTop: number, rowHeight: number): number {
+  if (viewHeight <= 0) return viewTop;
   if (rowTop < viewTop) return rowTop;
   if (rowTop + rowHeight > viewTop + viewHeight) return Math.min(rowTop, rowTop + rowHeight - viewHeight);
   return viewTop;

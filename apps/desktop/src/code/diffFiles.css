@@ -6,8 +6,10 @@
    is 380px to 640px wide at first (a person can widen it, and side by side asks for more), and the lines carry two gutters and a mark
    before their text, so a column beside them would leave a narrow pane's lines too little: the container's width decides, not the window's.
    The state of a file is never told by colour alone: its letter is beside it, and its word is read out (work.css `.dv-say`). */
-:is(.lpane, .prs-pull-diff) .pd-cols {
+:is(.lpane, .prs-pull-diff) .pd {
   container: pdcols / inline-size;
+}
+:is(.lpane, .prs-pull-diff) .pd-cols {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
@@ -50,6 +52,7 @@
   color: var(--aui-muted);
 }
 :is(.lpane, .prs-pull-diff) .pd-fi {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: 6px;
