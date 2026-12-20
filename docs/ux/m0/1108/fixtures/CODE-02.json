@@ -1,0 +1,22 @@
+{
+  "row": "CODE-02",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Local and remote results each name their revision; a green run cannot satisfy a newer revision (#1116).",
+  "given": {
+    "laneHead": "abc1234",
+    "localRun": {
+      "head": "abc1234",
+      "result": "passed"
+    },
+    "pullRequestChecks": {
+      "head": "9f8e7d6",
+      "passed": 12,
+      "failed": 0
+    }
+  },
+  "when": "Draw the lane's row.",
+  "expect": "Tests passed here for abc1234; CI not checked for abc1234 (its green is for 9f8e7d6).",
+  "at_base": "The row shows the pull request's checks first, else the lane's run (apps/desktop/src/code/LaneRowLine.tsx:49-57); TaskChecks has counts and names but no head or read time (apps/desktop/src/tasks/types.ts:36-43).",
+  "existing_test": "apps/desktop/src/code/LaneRowLine.test.tsx asserts today's single slot."
+}
