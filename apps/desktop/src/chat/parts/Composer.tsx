@@ -42,6 +42,15 @@ import { frontAfter, handDraft, handReturned, handSpent, handWords, leaveWords, 
 
 const MAX_H = 200;
 
+// A pending send or hand-off must see the last committed box, even if React discards a later render.
+function useCommittedRef<T>(value: T) {
+  const ref = useRef(value);
+  useLayoutEffect(() => {
+    ref.current = value;
+  }, [value]);
+  return ref;
+}
+
 /** How tall the text may grow before it scrolls inside the box: 40% of the window (the flow's "grows line by line up to 40% of
  *  the window"), and never less than the 200px it always had, so a short window still shows a few lines. chat.css says the same. */
 export function boxMaxHeight(windowHeight: number = typeof window === "undefined" ? 0 : window.innerHeight): number {
@@ -89,7 +98,7 @@ export function Composer(props: Parameters<typeof ComposerBox>[0]) {
  * Cmd+Enter the other, for that one message (chat/box/keys.ts); a quiet line under the box says which. With no answer
  * running both keys send. Cmd+S puts the draft aside, words, folders and files, in Drafts on Home (app/stash.ts), and a
  * draft taken from there into this chat brings its files along. Notes on a selection and other chats' context (item 97,
- * chat/box/carry.ts) are chips above the text, kept by this chat's key: a send puts the ones that may go here in front of
+ * chat/box/carry.ts) are chips above the text, kept with this chat's draft by workspace and key. A send puts the ones that may go here in front of
  * the text and clears them, Cmd+S takes them along as that same text. */
 function ComposerBox({
   bot,
@@ -322,7 +331,7 @@ function ComposerBox({
   const [err, setErr] = useState<string | null>(null);
   /** Cmd+S just put the draft aside: one quiet line says where it went, until the person types again. */
   const [aside, setAside] = useState(false);
-  /** The words of a long file came back as this chat's draft with some of them left out for want of room (app/drafts.ts `putWordsBack`):
+  /** Words put back into a draft or joined to it on adoption did not all fit (app/drafts.ts):
    *  one line says so, from the moment the person comes back until they change the draft. */
   const [leftOut, setLeftOut] = useState(() => draftLeftOut(bot.name, home));
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -336,7 +345,7 @@ function ComposerBox({
   /** The one red line over the box: what went wrong with the last send, else why the message waits for a red file to be removed. */
   const redLine = err ?? (stuck ? t("att.stuck", { name: stuck.name }) : null);
   // notes and other chats' context this chat's box carries (item 97); only the ones that may go here count as something to send
-  const carried = useCarried(bot.name);
+  const carried = useCarried(bot.name, home);
   const going = goes(carried, scope);
   const has = text.trim().length > 0 || good.length > 0 || folders.length > 0 || going.length > 0;
   /** What goes: the carried chips that may, then the text with its folders on their own lines. */
@@ -348,7 +357,7 @@ function ComposerBox({
     if (!going.length) return;
     tookIn(bot.name, going);
     const took = new Set(going.map((c) => c.id));
-    setCarried(bot.name, getCarried(bot.name).filter((c) => !took.has(c.id)));
+    setCarried(bot.name, getCarried(bot.name, home).filter((c) => !took.has(c.id)), home);
   };
   const store = useStore();
   // A switch of workspace keeps a coding chat's box mounted (`Composer` makes every other chat's box again), so it ends a pick still waiting
@@ -370,10 +379,20 @@ function ComposerBox({
   // box (`takeWords`). A render sets it, and so does every text the box accepts, as it is accepted (`edit`): two changes in one task,
   // before the box has drawn, each build on the one before and not on the text of the last render, so the second never drops the first.
   const nowText = useRef(text);
-  nowText.current = text;
+  useLayoutEffect(() => {
+    nowText.current = text;
+  }, [text]);
+  // Only the prefix that survived each edit can still belong to a send from an earlier box. Clearing and
+  // retyping the same words is observable even though the final value alone cannot tell those edits apart.
+  const inherited = useRef(text);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
+    if (!next.startsWith(inherited.current)) {
+      let i = 0;
+      while (i < next.length && next[i] === inherited.current[i]) i++;
+      inherited.current = next.slice(0, i);
+    }
     recall.current = null;
     setForced(false);
     setAside(false);
@@ -567,8 +586,7 @@ function ComposerBox({
   };
   // the offer's answer comes after a call, when the box may have moved on: the newest render's insert is the one that runs, and an
   // answer for an offer that is gone never gets here (`resuming`, above)
-  const insertLatest = useRef(insertMention);
-  insertLatest.current = insertMention;
+  const insertLatest = useCommittedRef(insertMention);
   const pickMention = (m: Member) => {
     if (isPaused(m) && onResumeMember) setOffer({ member: m, busy: false, error: null, at: 0 });
     else insertMention(m);
@@ -777,7 +795,9 @@ function ComposerBox({
 
   // The chips as the last render drew them: what `add` checks a new file against, and what the cleanup below lets go of.
   const latest = useRef(chips);
-  latest.current = chips;
+  useLayoutEffect(() => {
+    latest.current = chips;
+  }, [chips]);
   // The words each Attach as file chip was made of, by the chip's id, in the order they were made (the effect below puts them back).
   const asWords = useRef(new Map<string, string>());
 
@@ -795,30 +815,28 @@ function ComposerBox({
   // them (`front`), so that the draft it writes keeps what was typed first and whole while the box shows everything. Two sends that
   // fail together hand their words in one task, before the box has drawn: what it holds is then `nowText`, which `edit` keeps ahead of
   // the render, so the second goes in front of the first and neither is dropped.
-  const takeWords = useRef<(words: readonly string[]) => void>(() => undefined);
-  takeWords.current = (words) => {
+  const takeWords = useCommittedRef((words: readonly string[]) => {
     const put = words.join("\n\n");
     if (!put.trim() || cleared()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     front.current = frontAfter(front.current, held, put);
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
-  };
+  });
   // This box listens as the one opened in `home`, here and for the spent words below: boxWords.ts reaches only the boxes of the workspace
   // a hand-off names, so a send that ends in the other workspace cannot change what this one holds.
-  useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words), home), [bot.name, home]);
+  useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words), home), [bot.name, home, takeWords]);
   // Words a send took after the box that began it had gone (boxWords.ts `handSpent`): this box opened again meanwhile and read its draft
   // while they were still in it. They come out of what it holds as they would have from the box that sent them (`spend`), so its next
   // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Only as whole
   // words at the start (`leftOfReopened`): a message written over them that begins with the same letters is not cut. Mid-walk through
   // earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
-  const takeSpent = useRef<(taken: string) => void>(() => undefined);
-  takeSpent.current = (taken) => {
-    if (cleared()) return;
+  const takeSpent = useCommittedRef((taken: string) => {
+    if (cleared() || !inherited.current.startsWith(taken)) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     const left = leftOfReopened(taken, held);
     if (left !== held) edit(left);
-  };
-  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken), home), [bot.name, home]);
+  });
+  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken), home), [bot.name, home, takeSpent]);
   /** A send, or a Set aside, went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if
    *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which read the draft with
    *  the words in it and takes them out by their text (`takeSpent`; item 324), else out of the draft this box left, which is then all
@@ -833,7 +851,7 @@ function ComposerBox({
     if (rev !== null) settleSent(bot.name, taken, rev, home);
   };
   const add = useCallback(
-    (files: File[]) => {
+    (files: File[], focus = true) => {
       setErr(null);
       // A red chip does not count: a file turned away (could not be read, a twenty-first) may be chosen again once it can go, and the
       // new choice takes the red chip's place, which is counted afresh against the room left (attachFiles.ts `takeFiles`).
@@ -855,7 +873,7 @@ function ComposerBox({
           setChips((cur) => cur.map(drop));
         });
       }
-      ref.current?.focus();
+      if (focus) ref.current?.focus();
     },
     [say],
   );
@@ -872,8 +890,7 @@ function ComposerBox({
 
   // A draft taken from Home's Drafts into this chat (app/stash.ts): its files join the box, read back from their saved
   // copies. Its words came as the chat's draft.
-  const takeDraftFiles = useRef<(h: Stashed) => void>(() => undefined);
-  takeDraftFiles.current = (h) => {
+  const takeDraftFiles = useCommittedRef((h: Stashed) => {
     // A draft that reaches a box a deliberate sign-out has cleared is not shown, read or handed on: its saved copies go (item 377).
     if (cleared()) return releaseFiles(h);
     void readFiles(h).then(({ files, missing }) => {
@@ -895,16 +912,15 @@ function ComposerBox({
       if (files.length) add(files);
       if (missing.length) setErr(t("stash.missing", { names: missing.join(", ") }));
     });
-  };
-  useEffect(() => listenForDraft(bot.name, (h) => takeDraftFiles.current(h), home), [bot.name, home]);
+  });
+  useEffect(() => listenForDraft(bot.name, (h) => takeDraftFiles.current(h), home), [bot.name, home, takeDraftFiles]);
   // The files of a send that did not go, after a switch of workspace took the box that began it (boxWords.ts `handReturned`): this box
   // opened again meanwhile, before the send had ended, and so found none of them. They join it as files that are chosen do, and are kept
   // through the next switch as any other file in it is.
-  const takeReturned = useRef<(files: readonly File[]) => void>(() => undefined);
-  takeReturned.current = (files) => {
-    if (!cleared()) add([...files]);
-  };
-  useEffect(() => listenForReturned(bot.name, (files) => takeReturned.current(files), home), [bot.name, home]);
+  const takeReturned = useCommittedRef((files: readonly File[]) => {
+    if (!cleared()) add([...files], false);
+  });
+  useEffect(() => listenForReturned(bot.name, (files) => takeReturned.current(files), home), [bot.name, home, takeReturned]);
   const draftN = store.ui.draft?.n;
   useEffect(() => {
     // a box a deliberate sign-out has cleared takes nothing more: the one made in its place takes what is handed after the sign-out
@@ -914,7 +930,7 @@ function ComposerBox({
     if (own.length) add(own);
     const h = takeHanded(bot.name, home);
     if (h) takeDraftFiles.current(h);
-  }, [bot.name, home, draftN, add, bornGen]);
+  }, [bot.name, home, draftN, add, bornGen, takeDraftFiles]);
 
   /** Cmd+S: the draft leaves the box for Drafts on Home, with its folders and files. Nothing is sent. A file that cannot
    *  be saved keeps the whole draft in the box, with the reason. The box stays open while a file is copied, so only what the save took
@@ -1080,7 +1096,22 @@ function ComposerBox({
     const settle = () => {
       if (settled) return;
       settled = true;
+      if (cleared()) return;
       wentFrom(taken);
+      setFolders([]);
+      sentCarried();
+      // Home can fail to open the chat after reporting the send. Its files belong to the bubble
+      // from this point, including their preview URLs. Files added since belong to the next message.
+      if (good.length && onSendFiles) {
+        const took = new Set(good.map((c) => c.id));
+        releaseWords(asWords.current, took);
+        latest.current = leftAfter(latest.current, took);
+        setChips((cur) => leftAfter(cur, took));
+        for (const id of took) {
+          given.current.delete(id);
+          handedOver.current.delete(id);
+        }
+      }
     };
     if (!good.length || !onSendFiles) {
       let took = onSend(body, how, key, home, settle);
@@ -1100,8 +1131,6 @@ function ComposerBox({
       // a deliberate sign-out while it was on its way cleared the box and its chips: nothing is left of them to take out (item 377)
       if (took === false || cleared()) return;
       settle();
-      setFolders([]);
-      sentCarried();
       return;
     }
     setSending(true);
@@ -1113,9 +1142,9 @@ function ComposerBox({
     const made = [...asWords.current].filter(([id]) => good.some((c) => c.id === id));
     const madeWords = made.map(([, words]) => words);
     const madeIds = new Set(made.map(([id]) => id));
-    /** The send did not go, and what it took is the box's again. `unreadable` are the files that could not be read when their first byte was
-     *  asked for, which are in no state to be sent: a box that is still open shows them red, and one that has gone does not keep them. */
+    /** A file that failed either read stays red in an open box and does not come back after a switch. */
     const releaseFailed = (unreadable: ReadonlySet<string> = new Set()) => {
+      if (settled) return;
       for (const c of good) {
         handedOver.current.delete(c.id);
         given.current.delete(c.id);
@@ -1125,11 +1154,17 @@ function ComposerBox({
       // for the chat now, to the next one or to the draft (item 377).
       if (cleared()) return;
       // the files are the box's again, and so are their words, kept for a restart
-      if (mounted.current) return keepUnsent();
+      if (mounted.current) {
+        if (unreadable.size) {
+          for (const c of good) if (unreadable.has(c.id) && c.url) URL.revokeObjectURL(c.url);
+          const mark = (c: Chip): Chip => unreadable.has(c.id) ? { ...c, url: null, reason: t("att.cantRead"), broken: true } : c;
+          latest.current = latest.current.map(mark);
+          setChips((cur) => cur.map(mark));
+        }
+        return keepUnsent();
+      }
       // the box has gone: its entry held only this send's words, which go back below as the draft or to the box open now
       setUnsentWords(bot.name, [], owner, home);
-      // A send that said it had gone did go, whatever fails after that (Home opens the chat once the ask is taken): nothing of it comes back.
-      if (settled) return;
       // When a switch of workspace is what took the box, its leave handed on none of the files this send had, as they were the send's. They
       // come back as they stay in a box that is still open: to the box open for this chat in the workspace this one was opened in now, or to
       // wait for the next, by the rules the leave gives any unsent file: not one that Attach as file made, whose words come back below, and
@@ -1145,10 +1180,10 @@ function ComposerBox({
       // file unsent would leave them: in front of what was typed, which is the draft already (it is written as it changes).
       if (!handWords(bot.name, madeWords, home)) putWordsBack(bot.name, madeWords, getDraft(bot.name, home), home);
     };
+    const lost = new Set<string>();
     try {
       // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own
       // chip red and the message waits for it to be removed, as the flow says. Nothing is sent, and no file is held whole to find out.
-      const lost = new Set<string>();
       await Promise.all(
         good.map(async (c) => {
           if ((await c.probe?.()) === false) lost.add(c.id);
@@ -1161,13 +1196,6 @@ function ComposerBox({
       }
       if (lost.size) {
         releaseFailed(lost);
-        setChips((cur) =>
-          cur.map((c) => {
-            if (!lost.has(c.id)) return c;
-            if (c.url) URL.revokeObjectURL(c.url);
-            return { ...c, url: null, reason: t("att.cantRead"), broken: true as const };
-          }),
-        );
         return;
       }
       // From here the send holds the files, so their words leave what is kept for a restart (`keepUnsent`); a send that fails gives
@@ -1178,26 +1206,28 @@ function ComposerBox({
       else setUnsentWords(bot.name, [], owner, home);
       // `taken` is what the box held when Send was pressed, so a caller that clears its own copy of the draft clears only that, not words
       // typed while the files were checked, and `home` is the workspace it was held in, which another may have replaced as the shown one
-      if ((await onSendFiles(body, good, how, key, taken, home, settle)) === false) {
-        releaseFailed();
+      // The sender reads lazily and may wrap the error. Record the id where the read actually fails,
+      // so an attachment refused by the server still comes back when its own read succeeded.
+      const outgoing = good.map((chip) => ({
+        ...chip,
+        read: async () => {
+          try {
+            return await chip.read();
+          } catch (error) {
+            lost.add(chip.id);
+            throw error;
+          }
+        },
+      }));
+      if ((await onSendFiles(body, outgoing, how, key, taken, home, settle)) === false) {
+        releaseFailed(lost);
         return;
       }
       // a deliberate sign-out while it was on its way cleared the box, its chips and its files' words: nothing is left to settle (item 377)
       if (cleared()) return;
       settle();
-      // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
-      setFolders([]);
-      sentCarried();
-      // only the files this send took leave. Red chips stay, as they were never sent, and so does a picture pasted or a file
-      // dropped while it was on its way: the box stayed open, and those are the next message's
-      const took = new Set(good.map((c) => c.id));
-      // the words behind a file made by Attach as file went with it, and a box that stays open need not keep them
-      releaseWords(asWords.current, took);
-      setChips((cur) => leftAfter(cur, took));
-      // those files have left the box, so nothing need remember that the send was given them
-      for (const id of took) given.current.delete(id);
     } catch (e) {
-      releaseFailed();
+      releaseFailed(lost);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
@@ -1684,7 +1714,7 @@ function ComposerBox({
           {t("stash.put")}
         </div>
       )}
-      {/* The words of a long file came back as this draft, and some did not fit in it (item 324): said as the person comes back, in an
+      {/* Some words did not fit when this draft was put back or adopted. Say so as the person comes back, in an
           alert so a screen reader hears it with the box it opens in, and kept until they change the draft. */}
       {leftOut && (
         <div className="cmp-keys" role="alert" data-testid="composer-left-out">

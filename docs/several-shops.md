@@ -243,8 +243,10 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   the box of a shop with none is empty. The same goes for the words of files attached as text and not yet sent, for the mark
   that a draft came back short, and for the Drafts on Home, which hold at most five for each shop. A coding chat belongs to no
   shop, so its box is the same in every one. A draft kept before item 361 names no shop: it goes to the first shop the app
-  learns, once. The restart snapshot (`manut.resume`) names the shop it closed on and also holds the words of the other shops,
-  at most 50 drafts and as many files' words in all, the newest kept. After a restart each shop's drafts keep their order and
+  learns, once. If it joins a draft already there, the shop's own words come first and the box warns when the combined
+  draft was shortened to fit 20,000 characters. The restart snapshot (`manut.resume`) names the shop it closed on and also
+  holds the words of the other shops, at most 50 drafts and as many files' words in all, the newest kept. After a restart
+  each shop's drafts keep their order and
   the shops go by their newest draft, and how two shops' drafts were written between each other is not kept, so at the limit
   the one left out is the oldest of the shop written to least recently, which is the oldest of all unless the writes
   interleaved. A shop that was not shown when the app closed finds its words when it is shown. While the team of the shop
@@ -257,21 +259,22 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   of the one shown by then. When no box of that chat is open, it takes them only while that draft is still the one the box
   left: a draft that has been cleared and typed again, written over, put back or filled from Drafts since is the person's own
   and stays whole, even when it holds the same words again or begins with the sent ones. A box of that chat that is open
-  again by then read the draft with the sent words in it, and takes them out of what it holds by their text, as item 324
-  decided: as whole words at the start, so what was typed after them stays and a message that only begins with the same
-  letters ("High priority" over "Hi") is not cut. Where that box cannot tell, it takes a message that begins with the sent
-  words and a space for what was typed after them, and the very words typed again for the ones that went. A box that is still
+  again takes out only whole words at the start that survived each edit since it reopened. Clearing the box and typing
+  "Hi" or "Hi again" anew keeps the new message. Replacing "Hi" with "High priority" keeps it too. A single edit from
+  "Hi" to "Hi again" looks like an append, so only "again" stays. Reopening once more loses that edit history. A box that is still
   open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
   once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
   yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not
   kept that way: a file a send has taken, one made by Attach as file (its words come back as the draft), one marked with an
   error, and the files of a box the person leaves for another chat, as before; a coding chat's box is the same in every shop
-  and keeps its own. The files of a send that does not go come back from the send instead: to the box of that chat in that
-  shop if one is open when the send ends, and else for the next to open, in memory only, except a file that could not be
-  read, one made by Attach as file, and every file of a send that went or said it had. A refusal that comes after a switch
-  took the box is not shown again: its error line, the red chip of a file that could not be read and the folders named for
+  and keeps its own. After a workspace switch, files from a refused send return to the original chat in its own workspace
+  without moving focus, or wait in memory for that box to reopen. This excludes a file that failed its first-byte check
+  or full read, one made by Attach as file, and files of a send that reported success even if opening the chat then failed.
+  A refusal that comes after a switch took the box is not shown again. Its error line, the red chip of a file that
+  could not be read and the folders named for
   the message (a switch clears them) are not there when the person comes back, only the words and the files. The files of
-  at most 20 boxes wait, and the box that has waited longest lets go of its files first. A draft taken into a chat from
+  at most 20 boxes wait. A 21st box displaces the one waiting longest. Each box keeps the last 20 files handed to it,
+  dropping older files first. Neither limit shows a notice in the other workspace. A draft taken into a chat from
   Home's Drafts keeps its files' saved copies until a box holds them, and the sweep of old folders at startup leaves them
   alone until then: a box that goes first (a switch makes a new one) hands the draft to the box open for that chat in its
   shop, or keeps it for the next to open, in memory only, so quitting before then loses the files. When a newer draft has

@@ -13,6 +13,7 @@ import { clearDrafts, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
 import { handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded, takeLoose } from "../../app/stash";
 import { getStore, type OutFile } from "../../state/store";
 import { MAX_BYTES } from "./attachFiles";
+import { carry, forgetCarried, getCarried, noteChip } from "../box/carry";
 import { handReturned, handSpent, handWords } from "./boxWords";
 import { Composer } from "./Composer";
 
@@ -97,10 +98,37 @@ describe("a draft in the box stays with its workspace", () => {
     act(() => root.unmount());
     host.remove();
     clearDrafts();
+    forgetCarried();
     // the Drafts list is kept in storage, and a test that sets a draft aside leaves it there
     localStorage.clear();
     reloadStash();
     setDraftFiles(null);
+  });
+
+  it("shows the shortened draft warning on opening a joined draft, until the next edit", async () => {
+    setDraft("buddy", "xy");
+    setDraft("buddy", "a".repeat(DRAFT_CAP - 3), "shop-a");
+    await inShop("shop-a");
+    await draw();
+    expect(host.querySelector('[data-testid="composer-left-out"]')?.getAttribute("role")).toBe("alert");
+    await type("new text");
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+  });
+
+  it("removes sent chips only in the workspace of a slow send, even with the same id elsewhere", async () => {
+    let finish!: (ok: boolean) => void;
+    await inShop("shop-a");
+    carry("buddy", noteChip("first", "", {}, "same")!);
+    await draw("buddy", { onSend: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    await enter();
+    await inShop("shop-b");
+    expect(host.querySelector('[data-testid="carry-chip"]')).toBeNull();
+    const second = noteChip("second", "", {}, "same")!;
+    await act(async () => { carry("buddy", second); });
+    await act(async () => finish(true));
+    expect(getCarried("buddy")).toEqual([second]);
+    await inShop("shop-a");
+    expect(getCarried("buddy")).toEqual([]);
   });
 
   // Each test starts with no workspace known (`clearDrafts`, in the cleanup above, forgets the one it was told of).
@@ -237,8 +265,9 @@ describe("a draft in the box stays with its workspace", () => {
 
     it("takes out of what it holds the words a send took, named by the chat's key", async () => {
       await inShop("shop-a");
+      setDraft("buddy", "Translate a message");
       await draw();
-      await type("Translate a message");
+      expect(box().value).toBe("Translate a message");
       let took = false;
       await act(async () => {
         took = handSpent("buddy", "Translate a message");
@@ -594,17 +623,15 @@ describe("a draft in the box stays with its workspace", () => {
         expect(getDraft("buddy", "shop-a")).toBe("there");
       });
 
-      // The exception, kept as item 324 decided it: a box that was cleared and typed again to the very words that went cannot say that they
-      // are not the ones that went, and they are taken. A draft nobody has open is another matter, below.
-      it("takes the very words typed again in the box that opened again for the ones that went", async () => {
+      it.each(["Hi", "Hi again"])("keeps %s typed anew after clearing the reopened box", async (fresh) => {
         await sentAndBack();
         await type("");
-        await type("Hi");
+        await type(fresh);
         await act(async () => {
           end(true);
         });
-        expect(box().value).toBe("");
-        expect(getDraft("buddy", "shop-a")).toBe("");
+        expect(box().value).toBe(fresh);
+        expect(getDraft("buddy", "shop-a")).toBe(fresh);
       });
 
       it("leaves a draft typed anew to the very words that went when no box is open to be told", async () => {
@@ -950,6 +977,11 @@ describe("a draft in the box stays with its workspace", () => {
         await refuse(send);
         // shop-b's box for the same member is not this send's to give files to
         expect(chips()).toEqual([]);
+        // Count before the box can hide a second hand-off by removing duplicates.
+        const waiting = takeLoose("buddy", "shop-a");
+        expect(waiting.map((f) => f.name)).toEqual(["notes.txt"]);
+        expect(takeLoose("buddy", "shop-a")).toEqual([]);
+        handLoose("buddy", waiting, "shop-a");
         await inShop("shop-a");
         expect(chips()).toEqual(["notes.txt"]);
         // once: the box that took it carries its own file on the next way round, and no second copy is added
@@ -1073,6 +1105,61 @@ describe("a draft in the box stays with its workspace", () => {
       await inShop("shop-a");
       expect(chips()).toEqual([]);
       expect(box().value).toBe("");
+    });
+
+    it("keeps focus outside the box when a refused file returns", async () => {
+      probing();
+      const send = sender();
+      await press(send.onSendFiles);
+      await send.called();
+      await inShop("shop-b");
+      await inShop("shop-a");
+      host.tabIndex = 0;
+      await act(async () => host.focus());
+      await send.end(false);
+      expect(chips()).toEqual(["notes.txt"]);
+      expect(document.activeElement).toBe(host);
+    });
+
+    it("drops only the files already sent when opening the chat fails with the same box open", async () => {
+      probing();
+      let finish!: () => void;
+      const gate = new Promise<void>((resolve) => (finish = resolve));
+      await press(async (_text, _files, _how, _key, _taken, _shop, settle) => {
+        await gate;
+        settle?.();
+        throw new Error("could not open");
+      });
+      await paste(new File(["x"], "next.txt"));
+      await act(async () => finish());
+      expect(chips()).toEqual(["next.txt"]);
+      expect(host.textContent).toContain("could not open");
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(chips()).toEqual(["next.txt"]);
+    });
+
+    it("does not return a file that passed its probe but failed its full read after switching", async () => {
+      probing();
+      const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(() => {
+        throw new Error("gone");
+      });
+      try {
+        let finish!: () => void;
+        const gate = new Promise<void>((resolve) => (finish = resolve));
+        await press(async (_text, files) => {
+          await gate;
+          await files[1].read();
+        }, [new File(["a"], "kept.txt"), new File(["b"], "gone.txt")]);
+        await inShop("shop-b");
+        await act(async () => finish());
+        expect(read).toHaveBeenCalledOnce();
+        expect(chips()).toEqual([]);
+        await inShop("shop-a");
+        expect(chips()).toEqual(["kept.txt"]);
+      } finally {
+        read.mockRestore();
+      }
     });
 
     describe("a file that cannot be read when its first byte is asked for", () => {

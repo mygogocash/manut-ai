@@ -118,6 +118,16 @@ describe("draftRev", () => {
     expect(draftRev("buddy", "shop-b")).not.toBe(seen[1]);
   });
 
+  it.each([0, 1])("marks an adopted draft only when the joined words exceed the cap by one (%i over)", (over) => {
+    const own = "x".repeat(DRAFT_CAP - 3);
+    setDraft("buddy", own, "shop-a");
+    setDraft("buddy", "猫" + "y".repeat(over));
+    setDraftShop("shop-a");
+    expect(getDraft("buddy")).toBe(own + "\n\n猫");
+    expect(draftLeftOut("buddy")).toBe(over === 1);
+    expect(draftLeftOut("buddy", "shop-b")).toBe(false);
+  });
+
   it("goes with a draft filed under none to the first workspace learnt, and is new where its words joined a draft that workspace had", () => {
     setDraft("buddy", "typed before");
     setDraft("friren", "typed before");

@@ -70,8 +70,8 @@ export function leftOfDraft(sent: string, now: string): string {
  *  after them is the next message: it stays, and its next Enter does not send the words that went a second time. The words are taken only
  *  as whole words at the start, so that they are followed by a space or a line break, or end the box, or end in a gap themselves. A message
  *  written over them that merely begins with the same letters is the person's, and none of it is cut (`High priority` over `Hi`; item 361,
- *  CodeRabbit on #1096). What this cannot tell apart is a message that begins with the very words that went and then a gap, written over
- *  them, from words typed after them: it takes that for the latter, as item 324 decided, since a box cannot know which the person meant. */
+ *  CodeRabbit on #1096). Composer checks that this prefix survived each edit first. A single replacement that preserves it
+ *  and adds a gap looks like an append, so it still counts as one (item 324). */
 export function leftOfReopened(sent: string, now: string): string {
   if (!sent.trim()) return now;
   if (now === sent) return "";
@@ -321,21 +321,23 @@ onShopMoved(() => fns.emitSnapshot());
 
 // The first workspace shown takes what was filed under none (draftScope.ts): the words typed before the list said which workspace this is,
 // and those kept before drafts knew their workspace. A draft typed under the workspace already (one kept for it, and one typed under none
-// since) keeps both, the earlier first, as nothing typed may be dropped.
+// since) keeps the workspace's own first and marks the draft if the joined words did not fit.
 onAdopt((shop) => {
   for (const [slot, text] of [...drafts]) {
     if (!isUnfiled(slot)) continue;
     drafts.delete(slot);
     const to = slotOf(slot, shop);
     const own = drafts.get(to);
-    drafts.set(to, own ? cutDraft(`${own}\n\n${text}`) : text);
+    const joined = own ? `${own}\n\n${text}` : text;
+    const kept = cutDraft(joined);
+    drafts.set(to, kept);
     // a draft that only moved is the write it was, which a box that named none when it began still means (`settleSent`); one that joined
     // the words the workspace already had is a new one
     const rev = revs.get(slot);
     revs.delete(slot);
     if (own || rev === undefined) revs.set(to, ++revSeq);
     else revs.set(to, rev);
-    if (leftOut.delete(slot)) leftOut.add(to);
+    if (leftOut.delete(slot) || kept !== joined) markLeftOut(slot, shop);
   }
   for (const [slot, owners] of [...unsent]) {
     if (!isUnfiled(slot)) continue;

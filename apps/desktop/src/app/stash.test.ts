@@ -3,6 +3,7 @@
 // draft taken into a chat fills that chat's box with its words and files and sends nothing; the list comes back after a
 // restart.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_FILES } from "../chat/parts/attachFiles";
 import {
   MAX_HANDOFFS,
   MAX_LOOSE_BOXES,
@@ -523,6 +524,26 @@ describe("Drafts by workspace (item 361)", () => {
   // The files a box leaves unsent when another workspace is shown wait here too (CodeRabbit on #1096), so they are bounded as every
   // buffer is: the files of at most MAX_LOOSE_BOXES boxes wait, and past that the box that has waited longest lets go of its files.
   describe("loose files waiting for a box", () => {
+    it.each(["another hand-off", "adoption"])("drops the oldest file when %s takes one box one over its limit", (way) => {
+      world();
+      const files = Array.from({ length: MAX_FILES + 1 }, (_, i) => new File(["x"], `f${i}.txt`));
+      handLoose("kami", files.slice(0, 10), way === "adoption" ? "" : "shop-a");
+      handLoose("kami", files.slice(10), "shop-a");
+      setDraftShop("shop-a");
+      expect(takeLoose("kami").map((f) => f.name)).toEqual(files.slice(1).map((f) => f.name));
+      expect(takeLoose("kami")).toEqual([]);
+    });
+
+    it("keeps the waiting order across adoption when a twenty-first box arrives", () => {
+      world();
+      handLoose("first", [new File(["x"], "first.txt")]);
+      for (let n = 1; n < MAX_LOOSE_BOXES; n++) wait(n);
+      setDraftShop("shop-a");
+      wait(MAX_LOOSE_BOXES);
+      expect(takeLoose("first")).toEqual([]);
+      expect(takeLoose("chat1").map((f) => f.name)).toEqual(["f1.txt"]);
+    });
+
     const wait = (n: number) => handLoose(`chat${n}`, [new File(["x"], `f${n}.txt`)], "shop-a");
 
     it("keep the files of the most boxes there may be, all of them", () => {

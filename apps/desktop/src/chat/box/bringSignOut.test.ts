@@ -18,9 +18,12 @@ vi.mock("./contextReader", () => ({ appReader: () => ({}) }));
 
 const { bringInto } = await import("./Bring");
 const { getCarried, setCarried } = await import("./carry");
-const { raiseDraftGen } = await import("../../app/draftScope");
+const { raiseDraftGen, resetDraftShop, setDraftShop } = await import("../../app/draftScope");
 
-afterEach(() => setCarried("buddy", []));
+afterEach(() => {
+  setCarried("buddy", []);
+  resetDraftShop();
+});
 
 describe("bringing another chat's context into a box", () => {
   const ref = { kind: "thread" as const, bot: "kami", thread: "t1" };
@@ -29,6 +32,18 @@ describe("bringing another chat's context into a box", () => {
     read.wait = Promise.resolve();
     expect(await bringInto("buddy", {}, ref)).toBeNull();
     expect(getCarried("buddy").map((c) => c.id)).toEqual(["t-kami"]);
+  });
+
+  it("drops a read that outlived its workspace even after a switch back", async () => {
+    setDraftShop("a");
+    read.wait = Promise.resolve();
+    const bringing = bringInto("buddy", {}, ref);
+    setDraftShop("b");
+    setDraftShop("a");
+    await bringing;
+    expect(getCarried("buddy")).toEqual([]);
+    setDraftShop("b");
+    expect(getCarried("buddy")).toEqual([]);
   });
 
   it("puts no chip in any box when a deliberate sign-out came while the chat was read", async () => {

@@ -14,6 +14,7 @@
 // T3 Code (pingdotgg/t3code, commit e75534b3e5658002b9a47c7881fa1efef9797fbd, MIT) keeps a stash of prompts with their
 // pictures (`promptStashStore.ts`); its idea is reimplemented here against the app's own files and boxes.
 import { useSyncExternalStore } from "react";
+import { MAX_FILES } from "../chat/parts/attachFiles";
 import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
@@ -375,11 +376,12 @@ onAdopt((shop) => {
     const to = slotOf(slot, shop);
     if (!newest.has(to)) newest.set(to, id);
   }
-  for (const [slot, files] of [...loose]) {
-    if (!isUnfiled(slot)) continue;
-    loose.delete(slot);
-    const to = slotOf(slot, shop);
-    loose.set(to, [...files, ...(loose.get(to) ?? [])]);
+  // Replay in waiting order so moving a box does not make it the newest. Two slots may now be one box.
+  const waiting = [...loose];
+  loose.clear();
+  for (const [slot, files] of waiting) {
+    const to = isUnfiled(slot) ? slotOf(slot, shop) : slot;
+    queueFiles(to, files);
   }
 });
 
@@ -391,10 +393,13 @@ export const MAX_LOOSE_BOXES = 20;
 
 /** Hands `files` to chat `key`'s box in `shop` (the open workspace when none is named: a caller that waited before it hands them names the
  *  workspace it began in). At most `MAX_LOOSE_BOXES` boxes wait: a box with no files waiting that would be one more takes the place of the
- *  box that has waited longest. */
+ *  box that has waited longest. Each box keeps its newest MAX_FILES files in hand-off order. */
 export function handLoose(key: string, files: readonly File[], shop?: string): void {
   if (!files.length) return;
-  const slot = slotOf(key, shop);
+  queueFiles(slotOf(key, shop), files);
+}
+
+function queueFiles(slot: string, files: readonly File[]): void {
   const waiting = loose.get(slot);
   if (!waiting) {
     for (const [oldest] of loose) {
@@ -402,7 +407,7 @@ export function handLoose(key: string, files: readonly File[], shop?: string): v
       loose.delete(oldest);
     }
   }
-  loose.set(slot, [...(waiting ?? []), ...files]);
+  loose.set(slot, [...(waiting ?? []), ...files.slice(-MAX_FILES)].slice(-MAX_FILES));
 }
 
 /** The files handed to chat `key`'s box as they are, once. */
