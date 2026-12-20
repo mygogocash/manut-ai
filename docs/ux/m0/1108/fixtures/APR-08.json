@@ -1,0 +1,18 @@
+{
+  "row": "APR-08",
+  "kind": "synthetic",
+  "label": "not measured",
+  "rule": "Open for the owner: the code never queues an offline answer; the flow spec queues one.",
+  "given": {
+    "link": "offline",
+    "card": {
+      "id": "req-3",
+      "revision": 1,
+      "shownFrom": "kept read"
+    }
+  },
+  "when": "The person presses Send it.",
+  "expect": "Code (today): refused with Connect to answer this, nothing queued, nothing sent when back. Spec: kept and marked Will send when you’re back, with Undo.",
+  "at_base": "apps/desktop/src/runtime/http/host.ts:438-446 refuses; docs/design/redesign/flows/approvals.md:23, docs/design/redesign/flows/approvals.md:68 and docs/design/redesign/flows/approvals.md:114 queue; #1153 rules out an offline settlement queue.",
+  "existing_test": "apps/desktop/src/runtime/http/offline.test.ts proves the code's side; nothing can prove the spec's side until the owner decides."
+}
