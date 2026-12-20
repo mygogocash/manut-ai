@@ -68,6 +68,22 @@ export const memoryWords = {
   alreadyKnown: "The team already knows this: a fact says the same.",
   full: `The team already holds ${MAX_FACTS} facts. Forget one to make room.`,
   invalidText: `Write between 1 and ${MAX_TEXT} characters.`,
+  // Words given that look like they hold a password, a card number or a full ID number (item 364): the kind of thing they
+  // looked like, never the words, and that these words are not kept.
+  looksLikePassword:
+    "That looks like it holds a password or a PIN, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the password or PIN out.",
+  looksLikeCardNumber:
+    "That looks like it holds a card number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the card number out.",
+  looksLikeIdNumber:
+    "That looks like it holds a full ID number, so the team won't keep these words. What it knows can end up in its answers to anyone. Change them to leave the ID number out.",
+  // The same, of a fact kept before item 364 that "It's true" would let the team use: it is still kept, so these never say it
+  // is not, and they say how to remove it.
+  looksLikePasswordKept:
+    "That fact looks like it holds a password or a PIN. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the password or PIN if it's needed.",
+  looksLikeCardNumberKept:
+    "That fact looks like it holds a card number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the card number if it's needed.",
+  looksLikeIdNumberKept:
+    "That fact looks like it holds a full ID number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the ID number if it's needed.",
   gone: "That fact is already gone. The list was refreshed.",
   saveUnavailable: "The API could not read or save what the team knows. Try again.",
 } as const;
@@ -115,6 +131,12 @@ export function memoryErrorText(error: unknown): string {
         return memoryWords.full;
       case "invalid_text":
         return memoryWords.invalidText;
+      case "looks_like_password":
+        return memoryWords.looksLikePassword;
+      case "looks_like_card_number":
+        return memoryWords.looksLikeCardNumber;
+      case "looks_like_id_number":
+        return memoryWords.looksLikeIdNumber;
       case "not_found":
         return memoryWords.gone;
       case "memory_unavailable":
@@ -122,4 +144,20 @@ export function memoryErrorText(error: unknown): string {
     }
   }
   return errorText(error);
+}
+
+/// What the API said to "It's true" that changed nothing. A fact kept before item 364 whose words look private is refused
+/// for them and is still kept, so that is said in words that never say it is not; the rest as `memoryErrorText`.
+export function confirmErrorText(error: unknown): string {
+  if (error instanceof ApiError && !isAuthError(error)) {
+    switch (error.code) {
+      case "looks_like_password":
+        return memoryWords.looksLikePasswordKept;
+      case "looks_like_card_number":
+        return memoryWords.looksLikeCardNumberKept;
+      case "looks_like_id_number":
+        return memoryWords.looksLikeIdNumberKept;
+    }
+  }
+  return memoryErrorText(error);
 }

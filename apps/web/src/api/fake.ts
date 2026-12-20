@@ -2262,6 +2262,9 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
 /// How each refusal of the package is answered: the API's statuses for the memory routes.
 const MEMORY_STATUS: Record<Refusal, number> = {
   invalid_text: 400,
+  looks_like_password: 400,
+  looks_like_card_number: 400,
+  looks_like_id_number: 400,
   invalid_source: 400,
   not_found: 404,
   already_known: 409,

@@ -37,16 +37,28 @@ describe("what words can be a fact", () => {
     expect(factTextRefusal(text)).toBe("invalid_text");
   });
 
+  // Item 364: words that look like they hold what memory never keeps are refused by what they looked like, not as invalid_text,
+  // so a screen can say why. The numbers are made up; the shapes are all in packages/shop-memory/test/private.test.ts.
+  const secret: [string, unknown, string][] = [
+    ["a card number in groups", "Card 4111 1111 1111 1111", "looks_like_card_number"],
+    ["a Thai ID number in Thai digits", "๑-๒๓๔๕-๖๗๘๙๐-๑๒-๑", "looks_like_id_number"],
+    ["a password after a colon", "Admin password: hunter2", "looks_like_password"],
+  ];
+  it.each(secret)("refuses %s by what it looked like", (_what, text, reason) => {
+    expect(factTextRefusal(text)).toBe(reason);
+  });
+
   it("is the rule Practice keeps, which applies the same package to its own memory", async () => {
     const rt = new MockRuntime(new MockHost());
     await rt.connect();
-    for (const [what, text] of [...taken, ...refused]) {
+    const rules = new Set(["invalid_text", "looks_like_password", "looks_like_card_number", "looks_like_id_number"]);
+    for (const [what, text] of [...taken, ...refused, ...secret]) {
       const outcome = await rt.request("memory.remember", { shop: OWN_SHOP, text: text as string }).then(
         () => null,
         (e: { code: string }) => e.code,
       );
       // `already_known` and `full` are about the memory it holds, which the rule has no say in
-      expect(outcome === "invalid_text" ? "invalid_text" : null, what).toBe(factTextRefusal(text));
+      expect(outcome !== null && rules.has(outcome) ? outcome : null, what).toBe(factTextRefusal(text));
     }
   });
 });

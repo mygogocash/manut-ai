@@ -371,6 +371,17 @@ describe("what goes wrong", () => {
     await waitFor(() => expect(getMemory).toHaveBeenCalledTimes(2));
   });
 
+  it("says why It's true would not let the team use a fact kept before memory refused private words, and leaves it waiting", async () => {
+    const getMemory = vi.fn(async (): Promise<Memory> => ({ tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 }));
+    const confirmFact = vi.fn(async () => { throw new ApiError(400, "looks_like_card_number"); });
+    memoryView(stubApi({ getMemory, confirmFact }), owner, "t1");
+    fireEvent.click(await screen.findByRole("button", { name: "It's true" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "That fact looks like it holds a card number. The team still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell the team again without the card number if it's needed.");
+    expect(screen.getByRole("button", { name: "It's true" })).toBeTruthy();
+    expect(getMemory).toHaveBeenCalledTimes(1);
+  });
+
   it("says the team is full when it holds 200 facts, and keeps what was typed", async () => {
     const rememberFact = vi.fn(async () => { throw new ApiError(409, "full"); });
     memoryView(stubApi({ getMemory: async () => ({ tenant: "t1", facts: [], forgottenCount: 0 }), rememberFact }), owner, "t1");
