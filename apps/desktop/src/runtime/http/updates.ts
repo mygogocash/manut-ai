@@ -29,7 +29,8 @@ export function decodeSummary(v: unknown): SummarySwitch | null {
   if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
   const language = (SUMMARY_LANGUAGES as readonly unknown[]).includes(v.language) ? (v.language as SummaryLanguage) : "en";
   const cost = typeof v.maxDailySatang === "number" && Number.isSafeInteger(v.maxDailySatang) && v.maxDailySatang >= 0 ? v.maxDailySatang : null;
-  return { on: v.on, hour, minute, timeZone: v.timeZone, language, maxDailySatang: cost };
+  const updatedAt = typeof v.updatedAt === "string" && Number.isFinite(Date.parse(v.updatedAt)) ? v.updatedAt : null;
+  return { on: v.on, hour, minute, timeZone: v.timeZone, updatedAt, language, maxDailySatang: cost };
 }
 
 function decodeOpens(v: unknown): UpdateOpens | null {

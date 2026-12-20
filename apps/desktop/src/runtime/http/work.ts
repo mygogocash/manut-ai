@@ -67,19 +67,18 @@ function attemptStage(a: ShopAttempt, task: ShopTask, nowMs: number): JobStage {
 
 /** Where a task stands as a job. Waiting for the owner comes first, as everywhere; then a member's run; then its actions;
  *  then the task's own state. A run that stopped to ask, whose request is no longer waiting, stands where its actions
- *  settled, or `cancelled` when none did (the request expired or was withdrawn). A failed run or task whose action may
- *  have gone out reads `unconfirmed`, never `failed`, so it is never retried blindly. */
+ *  settled, or `cancelled` when none did (the request expired or was withdrawn). A failed or cancelled run or task whose action may
+ *  have gone out reads `unconfirmed` so the owner knows to check first. */
 export function stageOf(task: ShopTask, waiting: boolean, nowMs: number): JobStage {
   if (waiting) return "proposed";
   const run = memberOf(task) === task.attempts.at(-1)?.executor ? task.attempts.at(-1) : undefined;
   if (run) {
     const stage = attemptStage(run, task, nowMs);
     if (stage === "proposed") return actionStage(task) ?? "cancelled";
-    return stage === "failed" && mayHaveGone(task) ? "unconfirmed" : stage;
+    return (stage === "failed" || stage === "cancelled") && mayHaveGone(task) ? "unconfirmed" : stage;
   }
   if (task.state === "paused") return "paused";
-  if (task.state === "failed") return mayHaveGone(task) ? "unconfirmed" : "failed";
-  if (task.state === "cancelled") return "cancelled";
+  if (task.state === "failed" || task.state === "cancelled") return mayHaveGone(task) ? "unconfirmed" : task.state;
   const settled = actionStage(task);
   if (settled) return settled;
   return task.state === "completed" ? "checked" : "working";
@@ -176,7 +175,8 @@ const DECLINED = new Set(["rejected", "expired"]);
 /** What a member's job offers next on Connected (item 237o2; `POST /v1/jobs/next`), as apps/api/src/jobs-next.ts `nextOffers`
  *  decides it: Try again and Skip for a newest run that failed (or can no longer act) and was not skipped; Start it again for one
  *  the owner stopped, or one that asked and whose every request was declined or ran out; nothing for one still running, done,
- *  skipped or waiting, or whose send went or may have gone. Only a member's job has the road: any other task has no `next`, and
+ *  skipped or waiting. Any unknown action blocks retry, skip and restart even after a failure or stop, because the send may
+ *  have gone out. Only a member's job has the road: any other task has no `next`, and
  *  the canvas says it cannot be tried again from here. */
 export function nextOf(task: ShopTask, nowMs: number): JobNextAct[] | undefined {
   const run = task.attempts.at(-1);
@@ -292,10 +292,9 @@ function actionEvent(task: ShopTask, a: ShopAction, waiting: boolean, kinds: Map
   const tried = a.dispatchedAt ?? a.approvedAt ?? a.proposedAt;
   if (tried !== null && a.state === "failed") {
     // A LINE reply is said not to have gone out: its `failed` is a refusal before sending (connectors/line.ts `pushLineMessage`: an
-    // invalid payload, or a 4xx, of which LINE documents that the messages are not sent). The broker settles other actions failed
-    // on weaker evidence: a browser write the site answered with the form kept, after the press (the outpost's `submit_refused`),
-    // and a Linear create answered with no issue (broker-actions.ts `createLinearIssue`). So of those the line says only that
-    // nothing is known to have gone out, never that nothing did or that there is nothing to undo (rule 7).
+    // invalid payload, or a 4xx, of which LINE documents that the messages are not sent). Older outposts still report
+    // `submit_refused` after a press, and pre-360b Linear creates with no issue id could settle as failed. Keep
+    // `rt.ev.undoFailedOther` for those records because a failure alone cannot prove nothing went out.
     const undo = t(line ? "rt.ev.undoFailed" : "rt.ev.undoFailedOther");
     return { ...base, at: sec(tried), title: t(line ? "rt.ev.failedReply" : "rt.ev.failed", name), approval: approvedWords(a, false), status: "failed", undo };
   }

@@ -95,7 +95,7 @@ async function stubShell(page: Page, summaryZone?: string) {
           case "GET /v1/routines":
             return reply(200, { tenant: shop.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
           case "GET /v1/feed/summary":
-            return zone ? reply(200, { on: false, hour: 8, minute: 0, timeZone: zone, language: "en", maxDailySatang: null }) : reply(404, { error: "not_found" });
+            return zone ? reply(200, { on: false, hour: 8, minute: 0, timeZone: zone, updatedAt: "2026-11-21T08:00:00Z", language: "en", maxDailySatang: null }) : reply(404, { error: "not_found" });
           default:
             return reply(404, { error: "not_found" });
         }

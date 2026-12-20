@@ -7,11 +7,11 @@ import type { Job, JobRow, TraceStep } from "../runtime/mission";
 import { load, type Load } from "./load";
 import { reasonOf } from "./teamLine";
 
-/** The job whose failure may say why the member needs a look: its newest job, when that one failed. An older failure that a newer job
+/** The job whose failure may say why the member needs a look: its newest job, when it failed or is unconfirmed. An older failure that a newer job
  *  has followed is not why the member needs a look now. `jobs` are the member's own, in any order. */
 export function failedJobOf(jobs: readonly JobRow[]): JobRow | null {
   const newest = [...jobs].sort((a, b) => b.at - a.at)[0];
-  return newest?.stage === "failed" ? newest : null;
+  return newest?.stage === "failed" || newest?.stage === "unconfirmed" ? newest : null;
 }
 
 /** What the newest step of a job's trace that failed says, cut as a tile cuts a reason (`reasonOf`), or null when no step failed or the

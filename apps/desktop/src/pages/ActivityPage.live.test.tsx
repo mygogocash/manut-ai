@@ -7,7 +7,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { ActivityEvent } from "../runtime/mission";
-import { localTimeZone, ZONE_READ_TIMEOUT_MS } from "./activity";
+import { pinComputerZone } from "../lib/zone";
+import { ZONE_READ_TIMEOUT_MS } from "./activity";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -22,7 +23,8 @@ const h = vi.hoisted(() => {
     st,
     listeners,
     events: [] as ActivityEvent[],
-    updatesSummary: undefined as unknown as () => Promise<{ shop: string; summary: { timeZone: string } | null }>,
+    updatesSummary: undefined as unknown as () => Promise<{ shop: string; summary: { timeZone: string; updatedAt: string | null } | null }>,
+    savePending: null as Promise<void> | null,
     saved: [] as { name: string; text: string }[],
   };
 });
@@ -48,6 +50,7 @@ vi.mock("../state/store", () => ({
 vi.mock("./saveFile", () => ({
   saveCsv: async (name: string, text: string) => {
     h.saved.push({ name, text });
+    if (h.savePending) await h.savePending;
     return "saved" as const;
   },
 }));
@@ -78,12 +81,15 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
   // Fixed instant: 2026-12-31T17:30:00Z (2027-01-01 00:30 in Asia/Bangkok, 2027-01-01 02:30 in Asia/Tokyo).
   const INSTANT_MS = Date.UTC(2026, 11, 31, 17, 30, 0);
 
+  const local = "America/New_York";
   beforeEach(() => {
+    pinComputerZone(local);
     vi.useFakeTimers();
     vi.setSystemTime(INSTANT_MS);
     setLang("en");
     h.st.shops.current = "pilot:a";
     h.saved = [];
+    h.savePending = null;
     h.events = [
       {
         id: "t1:a1",
@@ -98,10 +104,10 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
         where: "LINE Official Account",
         undo: "",
         note: "",
-        text: null,
+        text: { private: true, body: "Private test message" },
       },
     ];
-    h.updatesSummary = async () => ({ shop: "pilot:a", summary: { timeZone: "Asia/Tokyo" } });
+    h.updatesSummary = async () => ({ shop: "pilot:a", summary: { timeZone: "Asia/Tokyo", updatedAt: "2026-12-20T15:00:00Z" } });
     host = document.createElement("div");
     document.body.append(host);
     root = createRoot(host);
@@ -110,6 +116,7 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    pinComputerZone("Asia/Bangkok");
     vi.useRealTimers();
   });
 
@@ -131,8 +138,88 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
     expect(row.split(",").slice(0, 3)).toEqual(["2027-01-01", "02:30", "2026-12-31T17:30:00Z"]);
   });
 
+  it("uses the computer's clock when Bangkok is the unsaved summary default", async () => {
+    h.updatesSummary = async () => ({ shop: "pilot:a", summary: { timeZone: "Asia/Bangkok", updatedAt: null } });
+    await openDialog();
+    act(() => q("act-export-go")!.click());
+    await flush();
+    expect(h.saved[0].name).toBe("activity-2026-12.csv");
+    expect(h.saved[0].text).toContain(`Time (${local}),Time (UTC)`);
+  });
+
+  async function startPrivateExport() {
+    let finish!: () => void;
+    h.updatesSummary = () => new Promise((resolve) => {
+      finish = () => resolve({ shop: "pilot:a", summary: null });
+    });
+    await openDialog();
+    act(() => q("act-export-text")!.click());
+    act(() => q("act-export-go")!.click());
+    return finish;
+  }
+
+  it("cancels a private export before the zone arrives", async () => {
+    const finish = await startPrivateExport();
+    act(() => q("act-export-cancel")!.click());
+    finish();
+    await flush();
+    expect(h.saved).toHaveLength(0);
+  });
+
+  it("drops a private export if the text option is unticked during the read", async () => {
+    const finish = await startPrivateExport();
+    act(() => q("act-export-text")!.click());
+    finish();
+    await flush();
+    expect(h.saved).toHaveLength(0);
+    expect(q("act-export-go")!.getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("allows a new export without reusing the cancelled dialog's private text", async () => {
+    const finish = await startPrivateExport();
+    act(() => q("act-export-cancel")!.click());
+    h.updatesSummary = async () => ({ shop: "pilot:a", summary: null });
+    act(() => q("act-export")!.click());
+    act(() => q("act-export-go")!.click());
+    await flush();
+    finish();
+    await flush();
+    expect(h.saved).toHaveLength(1);
+    expect(h.saved[0].text).toContain("Order #1");
+    expect(h.saved[0].text).not.toContain("Private test message");
+  });
+
+  it("marks Download busy and saves once for two presses during the read", async () => {
+    const finish = await startPrivateExport();
+    const go = q("act-export-go")!;
+    expect(go.getAttribute("aria-busy")).toBe("true");
+    expect(go.getAttribute("aria-disabled")).toBe("true");
+    act(() => go.click());
+    finish();
+    await flush();
+    expect(h.saved).toHaveLength(1);
+    expect(h.saved[0].text).toContain("Private test message");
+  });
+
+  it("ignores a late native save result while the reopened dialog is preparing another file", async () => {
+    let finishSave!: () => void;
+    h.savePending = new Promise((resolve) => (finishSave = resolve));
+    await openDialog();
+    act(() => q("act-export-go")!.click());
+    await flush();
+    expect(h.saved).toHaveLength(1);
+    expect(q("act-export-go")!.getAttribute("aria-busy")).toBe("true");
+    act(() => q("act-export-cancel")!.click());
+    h.updatesSummary = () => new Promise(() => {});
+    act(() => q("act-export")!.click());
+    act(() => q("act-export-go")!.click());
+    finishSave();
+    await flush();
+    expect(q("act-export-saved")!.textContent).toBe("");
+    expect(q("act-export-go")!.getAttribute("aria-busy")).toBe("true");
+  });
+
   it("falls back to this computer's zone when reading updatesSummary fails", async () => {
-    const local = localTimeZone();
     h.updatesSummary = () => Promise.reject(new Error("offline"));
     await openDialog();
     act(() => q("act-export-go")!.click());
@@ -143,7 +230,6 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
   });
 
   it("falls back to this computer's zone when reading updatesSummary times out after ZONE_READ_TIMEOUT_MS", async () => {
-    const local = localTimeZone();
     h.updatesSummary = () => new Promise(() => {});
     await openDialog();
     act(() => q("act-export-go")!.click());
@@ -159,7 +245,7 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
   });
 
   it("aborts and saves nothing if the workspace switches while the zone read is in flight", async () => {
-    let resolveZone!: (v: { shop: string; summary: { timeZone: string } | null }) => void;
+    let resolveZone!: (v: { shop: string; summary: { timeZone: string; updatedAt: string | null } | null }) => void;
     h.updatesSummary = () => new Promise((r) => (resolveZone = r));
     await openDialog();
     act(() => q("act-export-go")!.click());
@@ -167,7 +253,7 @@ describe("ActivityPage mounted CSV export zone resolution (item 360b)", () => {
     // Switch workspaces before the zone read resolves.
     act(() => setShop("pilot:b"));
     await flush();
-    resolveZone({ shop: "pilot:a", summary: { timeZone: "Asia/Tokyo" } });
+    resolveZone({ shop: "pilot:a", summary: { timeZone: "Asia/Tokyo", updatedAt: "2026-12-20T15:00:00Z" } });
     await flush();
     expect(h.saved).toHaveLength(0);
   });

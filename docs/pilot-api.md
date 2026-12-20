@@ -2977,8 +2977,10 @@ The owner tries a failed step again, skips it, or starts a stopped job again (it
 `act` is `retry`, `skip` or `restart`. `pressId` is the press's own id, made once on the screen (8 to 64 characters of
 `A-Z a-z 0-9 _ -`; the desktop sends a UUID), and `attemptId` the task's newest attempt as the screen read it.
 
-- **What each job offers.** A member's job whose newest attempt failed (or is past its lease or deadline, so it can no longer
-  act) and was not skipped offers `retry` and `skip`. One the owner stopped (`cancelled`) offers `restart` unless an action of the task is `dispatching`
+- **What each job offers.** An `unknown` action blocks retry, skip and restart even after a failure or stop. A new press
+  for an unavailable choice returns 409 `not_offered` without a claim. Otherwise a member's job whose newest attempt
+  failed (or is past its lease or deadline, so it can no longer act) and was not skipped offers `retry` and `skip`.
+  One the owner stopped (`cancelled`) offers `restart` unless an action of the task is `dispatching`
   (a send the owner approved, which a stop does not stop, may still go); one that asked and whose every request was since
   declined or ran out offers `restart`. A request past its time without a decision counts as ran out, though its action is
   still stored `proposed` (`effectiveActionState`). The newest attempt is the last claimed in the task's log; one whose claim

@@ -7,85 +7,42 @@
 import { ACTIVITY_KINDS, type ActivityEvent, type ActivityKind } from "../runtime/mission";
 import { toCsv } from "./csv";
 import { byDay, type HistoryDay } from "./history";
+import { computerZone, dateTimeFormatter } from "../lib/zone";
 import { pad } from "../lib/pad";
 
 /** Maximum time to wait when reading the workspace's time zone before falling back to this computer's zone. */
 export const ZONE_READ_TIMEOUT_MS = 2_000;
-/** Cap cached zone formatters so dynamic time zones cannot grow memory without bound. */
-const MAX_ZONE_FORMATTERS = 16;
-const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
-
-/** Returns `zone` trimmed when `Intl.DateTimeFormat` accepts it as a time zone, else null. */
-export function validTimeZone(zone: string | null | undefined): string | null {
-  if (typeof zone !== "string") return null;
-  const trimmed = zone.trim();
-  if (!trimmed) return null;
-  try {
-    new Intl.DateTimeFormat("en-GB", { timeZone: trimmed });
-    return trimmed;
-  } catch {
-    return null;
-  }
-}
-
-/** This computer's IANA time zone as `Intl` reports it, falling back to `"UTC"` if unreadable. */
-export function localTimeZone(): string {
-  try {
-    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    return validTimeZone(zone) ?? "UTC";
-  } catch {
-    return "UTC";
-  }
-}
-
-function zoneFormatter(zone: string): Intl.DateTimeFormat {
-  const safe = validTimeZone(zone) ?? localTimeZone();
-  const cached = zoneFormatters.get(safe);
-  if (cached) return cached;
-  const fmt = new Intl.DateTimeFormat("en-GB", {
-    timeZone: safe,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-  if (zoneFormatters.size >= MAX_ZONE_FORMATTERS) {
-    const oldest = zoneFormatters.keys().next().value;
-    if (oldest !== undefined) zoneFormatters.delete(oldest);
-  }
-  zoneFormatters.set(safe, fmt);
-  return fmt;
-}
 
 function zonedParts(ms: number, zone: string): { year: string; month: string; day: string; hour: string; minute: string } | null {
   if (!Number.isFinite(ms)) return null;
   const d = new Date(ms);
   if (Number.isNaN(d.getTime())) return null;
   const map: Record<string, string> = {};
-  for (const p of zoneFormatter(zone).formatToParts(d)) {
+  const formatter = dateTimeFormatter(zone);
+  if (!formatter) return null;
+  for (const p of formatter.formatToParts(d)) {
     if (p.type !== "literal") map[p.type] = p.value;
   }
-  const year = (map.year ?? "").padStart(4, "0");
-  const month = (map.month ?? "").padStart(2, "0");
-  const day = (map.day ?? "").padStart(2, "0");
-  // Normalize "24" to "00" so midnight is always "00:00" and never "24:00" across ICU builds.
-  const rawHour = (map.hour ?? "").padStart(2, "0");
-  const hour = rawHour === "24" ? "00" : rawHour;
-  const minute = (map.minute ?? "").padStart(2, "0");
+  const { year, month, day, hour, minute } = map;
   if (!year || !month || !day || !hour || !minute) return null;
-  return { year, month, day, hour, minute };
+  return {
+    year: year.padStart(4, "0"),
+    month: month.padStart(2, "0"),
+    day: day.padStart(2, "0"),
+    // Some ICU builds still report midnight as 24:00.
+    hour: hour === "24" ? "00" : hour.padStart(2, "0"),
+    minute: minute.padStart(2, "0"),
+  };
 }
 
 /** A moment (ms) as its calendar day `YYYY-MM-DD` in `zone`, or "" when the instant is invalid. */
-export function dayIn(ms: number, zone: string = localTimeZone()): string {
+export function dayIn(ms: number, zone: string = computerZone() ?? "UTC"): string {
   const p = zonedParts(ms, zone);
   return p ? `${p.year}-${p.month}-${p.day}` : "";
 }
 
 /** A moment (ms) as 24-hour `HH:MM` (never "24:00") in `zone`, or "" when the instant is invalid. */
-export function timeIn(ms: number, zone: string = localTimeZone()): string {
+export function timeIn(ms: number, zone: string = computerZone() ?? "UTC"): string {
   const p = zonedParts(ms, zone);
   return p ? `${p.hour}:${p.minute}` : "";
 }
@@ -313,7 +270,7 @@ export interface ExportWords {
 }
 
 
-/** A moment (ms) as its day on this computer, `YYYY-MM-DD`: how a range of dates and the file's day column write a day. */
+/** A moment (ms) as its day on this computer, `YYYY-MM-DD`: how a range of dates writes a day. */
 function dayOf(ms: number): string {
   const d = new Date(ms);
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -333,13 +290,12 @@ function utcOf(atSec: number): string {
  *  page shows (`exportEvents`), while dates and times are written in `zone`. The words column holds the shop's own post
  *  text always and a customer's message text only when the export was asked to include it, so the message stays out of a file
  *  unless it is chosen. `words.header` has one cell for each of these, in this order. */
-export function exportCsv(events: readonly ActivityEvent[], x: ExportState, nowMs: number, words: ExportWords, zone: string = localTimeZone()): string {
-  const safeZone = validTimeZone(zone) ?? localTimeZone();
+export function exportCsv(events: readonly ActivityEvent[], x: ExportState, nowMs: number, words: ExportWords, zone: string = computerZone() ?? "UTC"): string {
   const rows = exportEvents(events, x, nowMs).map((e) => {
     const ms = e.at * 1000;
     return [
-      dayIn(ms, safeZone),
-      timeIn(ms, safeZone),
+      dayIn(ms, zone),
+      timeIn(ms, zone),
       utcOf(e.at),
       words.who(e.who),
       words.kind(e.kind),

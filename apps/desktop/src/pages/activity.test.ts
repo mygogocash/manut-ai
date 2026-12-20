@@ -1,6 +1,7 @@
 // The activity log's rules, apart from the page: which events a filter keeps, how they group into days, what a
 // customer's message shows and when, and what an export holds. Times are this computer's, as the page's are.
 import { afterEach, describe, expect, it } from "vitest";
+import { computerZone, validTimeZone } from "../lib/zone";
 import { setLang, t } from "../i18n";
 import { ACTIVITY_KINDS, OWNER, type ActivityEvent } from "../runtime/mission";
 import {
@@ -15,13 +16,11 @@ import {
   filtersOn,
   groupDays,
   inRange,
-  localTimeZone,
   NO_FILTERS,
   SAVE_FAILED,
   selectedEvent,
   textView,
   timeIn,
-  validTimeZone,
   widenFor,
   type ExportState,
   type Filters,
@@ -263,7 +262,8 @@ describe("the export", () => {
   });
 
   it("is one header row and one row per event, a time and a date, the way a spreadsheet reads them", () => {
-    const rows = exportCsv(events, start(), NOW, words).split("\r\n");
+    // The fixture uses local Date constructors, independent of the pinned fallback zone.
+    const rows = exportCsv(events, start(), NOW, words, Intl.DateTimeFormat().resolvedOptions().timeZone).split("\r\n");
     expect(rows).toHaveLength(1 + 3);
     expect(rows[0]).toBe("Date,Time,Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text");
     // the events are built from this computer's own clock, so the UTC cell is whatever that instant is in UTC: its own test is below
@@ -347,7 +347,7 @@ describe("the export", () => {
       expect(validTimeZone("Mars/Olympus")).toBeNull();
       expect(validTimeZone("")).toBeNull();
       expect(validTimeZone(null)).toBeNull();
-      expect(validTimeZone(localTimeZone())).toBe(localTimeZone());
+      expect(validTimeZone(computerZone() ?? "UTC")).toBe(computerZone() ?? "UTC");
     });
 
     it("writes CSV Date and Time in the given zone while keeping the UTC column exact", () => {

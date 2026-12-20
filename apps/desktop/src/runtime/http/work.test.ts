@@ -84,6 +84,7 @@ describe("where a job stands", () => {
     expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "confirmed" }, { ...action, id: "x2", state: "unknown" }] }), false, T)).toBe("sent");
     expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "approved" }, { ...action, id: "x2", state: "unknown" }] }), false, T)).toBe("approved");
     expect(stageOf(task({ attempts: [asked], actions: [{ ...action, state: "failed" }] }), false, T)).toBe("failed");
+    expect(stageOf(task({ attempts: [], state: "cancelled", actions: [{ ...action, state: "unknown" }] }), false, T)).toBe("unconfirmed");
     // a failed member run or failed task with an unknown action also reads unconfirmed
     expect(stageOf(task({ attempts: [attempt({ outcome: "failed", reason: "budget" })], actions: [{ ...action, state: "unknown" }] }), false, T)).toBe("unconfirmed");
     expect(stageOf(task({ attempts: [], state: "failed", actions: [{ ...action, state: "unknown" }] }), false, T)).toBe("unconfirmed");
@@ -130,6 +131,9 @@ describe("what a member's job offers next (item 237o2)", () => {
     const unconfirmed = job([attempt({ outcome: "failed", reason: "budget" })], { actions: [{ ...action, state: "unknown" }] });
     expect(unconfirmed?.stage).toBe("unconfirmed");
     expect(unconfirmed?.next).toEqual([]);
+    const stopped = job([attempt({ outcome: "cancelled" })], { actions: [{ ...action, state: "unknown" }] });
+    expect(stopped?.stage).toBe("unconfirmed");
+    expect(stopped?.next).toEqual([]);
     // A failed run with only a failed action stays failed and keeps retry and skip.
     const failedOnly = job([attempt({ outcome: "failed", reason: "budget" })], { actions: [{ ...action, state: "failed" }] });
     expect(failedOnly?.stage).toBe("failed");

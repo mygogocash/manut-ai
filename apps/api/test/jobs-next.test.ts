@@ -342,6 +342,25 @@ describe("Start it again", () => {
 });
 
 describe("what a stopped or unanswered job offers", () => {
+  it.each(["retry", "skip", "restart"])("refuses %s without claiming a press when a send is unknown", async (act) => {
+    noOutbound();
+    const o = await ownedShop();
+    const taskId = act === "restart" ? await stopped(o) : await failed(o);
+    const attemptId = await newest(o.shop.tenant, taskId);
+    await runInDurableObject(taskStub(taskId), async (_i, state) => {
+      await state.storage.put("action:act-1", {
+        id: "act-1", taskId, state: "unknown", operationType: "x", targetResourceId: "t", recipients: [], payload: {},
+        proposedAt: new Date().toISOString(), approvedAt: null, approvedBy: "", dispatchedAt: null,
+        expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+      });
+    });
+    const pressId = press();
+    expect(await next(o.owner.headers, { taskId, act, pressId, attemptId }))
+      .toEqual({ status: 409, body: { error: "not_offered" } });
+    expect((await taskNext(o.shop.tenant, taskId, `/next/${pressId}`)).body).toEqual({ press: null });
+    expect(await indexed(o)).toEqual([taskId]);
+  });
+
   it("offers no restart while a send is dispatching, and reads an approval that ran out unanswered as expired", async () => {
     noOutbound();
     const o = await ownedShop();

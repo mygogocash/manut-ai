@@ -1014,7 +1014,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(auditReasonText("unseal_failed")).toBe("The vault could not open the saved password.");
     expect(auditReasonText("task_unavailable")).toBe("The task could not be read.");
     // How an outpost may say a write step went, in words too.
-    expect(auditReasonText("submit_refused")).toBe("The site refused what was submitted and kept the form.");
+    expect(auditReasonText("submit_refused")).toBe("The site would not take the form as it was typed.");
     expect(auditReasonText("submit_refused_after_press")).toBe("The site kept the form with an error after it was pressed.");
     expect(auditReasonText("not_run")).toBe("The outpost did not run the step, so nothing was submitted.");
     expect(auditReasonText("navigation_refused")).toBe("The page or one of its frames tried to go to a site the step may not use "
@@ -1298,8 +1298,8 @@ describe("the audit log's words for a browser write, from the ask to how it sett
     const report = (outcome: string, reason: string) => entry({ actor: outpost, action: "browser_step.reported",
       subject: { ...write, stepId: "st1", outpostId: "o1" }, outcome, reason });
     const read = (reason: string) => auditReasonText(reason, report("failed", reason));
-    // The codes that are about writes keep their words, which already say that nothing was submitted.
-    expect(read("submit_refused")).toBe("The site refused what was submitted and kept the form.");
+    // Older reports can use submit_refused even after a press, so the words leave that open.
+    expect(read("submit_refused")).toBe("The site would not take the form as it was typed.");
     expect(read("not_run")).toBe("The outpost did not run the step, so nothing was submitted.");
     expect(read("navigation_refused")).toBe(auditReasonText("navigation_refused"));
     expect(read("navigation_refused")).toMatch(/nothing was submitted\.$/);

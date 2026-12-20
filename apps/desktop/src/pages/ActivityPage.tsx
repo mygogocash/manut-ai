@@ -6,12 +6,14 @@
 // A customer's message text stays hidden until the owner shows it for that event, is never searched, and is left out of an
 // export unless that export ticks "Include customer message text". Saving is the shell's own save dialog (saveFile.ts, item
 // 237b): the page sends a name and the text, never a path. A host with no save command says "not yet", a failed save says so.
-import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import "./mission.css";
 import { hhmm, monthDay } from "../app/time";
 import { memberName } from "../lib/lead";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
+import { computerZone, validTimeZone } from "../lib/zone";
+import type { SummarySwitch } from "../runtime/updates";
 import { helpedShop } from "../lib/shops";
 import { OWNER, ACTIVITY_KINDS, type ActivityEvent, type ActivityKind, type OlderState } from "../runtime/mission";
 import { selectSidebarBots, getStore, useStore } from "../state/store";
@@ -28,7 +30,6 @@ import {
   filterReduce,
   filtersOn,
   groupDays,
-  localTimeZone,
   NO_FILTERS,
   parseDay,
   RANGES,
@@ -36,7 +37,6 @@ import {
   SAVE_NOT_YET,
   selectedEvent,
   textView,
-  validTimeZone,
   ZONE_READ_TIMEOUT_MS,
   type ExportAction,
   type ExportState,
@@ -80,6 +80,7 @@ export interface ActivityViewProps {
   onShow: (id: string) => void;
   onHide: (id: string) => void;
   exporting: ExportState;
+  exportBusy?: boolean;
   onExport: (a: ExportAction) => void;
   onDownload: () => void;
   /** the "Jobs and chats" tab: back to History */
@@ -146,11 +147,12 @@ function countLine(n: number, f: Filters): string {
 }
 
 /** The words an export is written in, in the owner's language. `nameOf` says a person's name; `zone` is named in the
- *  local-time column header so the reader knows which zone the Date and Time columns use. */
-export function activityWords(nameOf: (who: string) => string, zone: string = localTimeZone()): ExportWords {
-  const safeZone = validTimeZone(zone) ?? localTimeZone();
+ *  clock header unless it would duplicate the UTC timestamp header. */
+export function activityWords(nameOf: (who: string) => string, zone: string = computerZone() ?? "UTC"): ExportWords {
+  const safeZone = validTimeZone(zone) ?? computerZone() ?? "UTC";
+  const time = safeZone === "UTC" ? t("act.csv.time") : t("act.csv.timeIn", { zone: safeZone });
   return {
-    header: [t("act.csv.date"), t("act.csv.timeIn", { zone: safeZone }), t("act.csv.utc"), t("act.who"), t("act.dt.kind"), t("act.csv.event"), t("act.dt.item"), t("act.dt.approved"), t("act.csv.status"), t("act.dt.where"), t("act.dt.undo"), t("act.csv.note"), t("act.csv.text")],
+    header: [t("act.csv.date"), time, t("act.csv.utc"), t("act.who"), t("act.dt.kind"), t("act.csv.event"), t("act.dt.item"), t("act.dt.approved"), t("act.csv.status"), t("act.dt.where"), t("act.dt.undo"), t("act.csv.note"), t("act.csv.text")],
     who: nameOf,
     kind: kindLabel,
     status: (s) => statusTag(s).text,
@@ -158,20 +160,19 @@ export function activityWords(nameOf: (who: string) => string, zone: string = lo
 }
 
 /** The file's name: `activity-YYYY-MM.csv` for the month of `nowMs` in `zone` (item 360b). */
-export function csvName(nowMs: number, zone: string = localTimeZone()): string {
-  const safeZone = validTimeZone(zone) ?? localTimeZone();
-  const day = dayIn(nowMs, safeZone) || dayIn(Date.now(), safeZone);
+export function csvName(nowMs: number, zone: string = computerZone() ?? "UTC"): string {
+  const day = dayIn(nowMs, zone) || dayIn(Date.now(), zone);
   return `activity-${day.slice(0, 7)}.csv`;
 }
 
 /** Reads the workspace's time zone with a bounded wait (`ZONE_READ_TIMEOUT_MS`). Uses `summary.timeZone` only when the
- *  response still matches `shopId` and `Intl` accepts the zone; otherwise falls back to this computer's time zone. */
+ *  setting was saved for this workspace. The API also supplies a zone for an untouched default. */
 export async function readExportZone(
   shopId: string | null,
-  readSummary: () => Promise<{ shop: string; summary: { timeZone: string } | null }>,
+  readSummary: () => Promise<{ shop: string; summary: Pick<SummarySwitch, "timeZone" | "updatedAt"> | null }>,
   timeoutMs: number = ZONE_READ_TIMEOUT_MS,
 ): Promise<string> {
-  const fallback = localTimeZone();
+  const fallback = computerZone() ?? "UTC";
   if (!shopId) return fallback;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<null>((resolve) => {
@@ -182,8 +183,8 @@ export async function readExportZone(
       readSummary().catch(() => null),
       timeout,
     ]);
-    if (answer && answer.shop === shopId) {
-      return validTimeZone(answer.summary?.timeZone) ?? fallback;
+    if (answer?.shop === shopId && answer.summary?.updatedAt) {
+      return validTimeZone(answer.summary.timeZone) ?? fallback;
     }
     return fallback;
   } finally {
@@ -198,11 +199,10 @@ export async function downloadCsv(
   nowMs: number,
   words: ExportWords,
   save: (name: string, text: string) => Promise<SaveResult> = saveCsv,
-  zone: string = localTimeZone(),
+  zone: string = computerZone() ?? "UTC",
 ): Promise<SaveResult | "nothing"> {
   if (x.kinds.length === 0) return "nothing";
-  const safeZone = validTimeZone(zone) ?? localTimeZone();
-  return save(csvName(nowMs, safeZone), exportCsv(events, x, nowMs, words, safeZone));
+  return save(csvName(nowMs, zone), exportCsv(events, x, nowMs, words, zone));
 }
 
 
@@ -319,8 +319,9 @@ function ExportDialog({ log, p, onClose }: { log: Log; p: ActivityViewProps; onC
           <button type="button" className="btn ghost" onClick={onClose} data-testid="act-export-cancel">
             {t("act.exp.cancel")}
           </button>
-          <button type="button" className="btn dark" aria-disabled={none} onClick={() => !none && p.onDownload()} data-testid="act-export-go">
-            {t("act.exp.go")}
+          <button type="button" className="btn dark" aria-disabled={none || !!p.exportBusy} aria-busy={p.exportBusy}
+            onClick={() => !none && !p.exportBusy && p.onDownload()} data-testid="act-export-go">
+            {t(p.exportBusy ? "act.working" : "act.exp.go")}
           </button>
         </span>
       </div>
@@ -676,25 +677,27 @@ export function ActivityPage() {
     setReads((n) => n + 1);
   });
   const [filters, onFilter] = useReducer(filterReduce, NO_FILTERS);
-  const [exporting, onExport] = useReducer(exportReduce, EXPORT_START);
+  const [exporting, dispatchExport] = useReducer(exportReduce, EXPORT_START);
+  const [exportBusy, setExportBusy] = useState(false);
   const saving = useRef(false);
-  const scopeGen = useRef(0);
+  const exportGen = useRef(0);
   const shopId = s.shops.current;
-  const lastShop = useRef(shopId);
-  // Invalidate any in-flight save on unmount so a late resolution never updates unmounted state.
-  useEffect(() => {
+  // A press covers only this dialog and its exact options. Even unticking text during a slow read cancels that press.
+  function onExport(action: ExportAction) {
+    exportGen.current += 1;
+    saving.current = false;
+    setExportBusy(false);
+    dispatchExport(action);
+  }
+  // Invalidate before a late answer can reach the native saver after a workspace change or unmount.
+  useLayoutEffect(() => {
+    setExportBusy(false);
+    dispatchExport({ type: "close" });
+    dispatchExport({ type: "clearSaved" });
     return () => {
-      scopeGen.current += 1;
+      exportGen.current += 1;
       saving.current = false;
     };
-  }, []);
-  // Switching workspaces clears the previous workspace's "Downloaded" line and drops any in-flight save from it.
-  useEffect(() => {
-    if (lastShop.current === shopId) return;
-    lastShop.current = shopId;
-    scopeGen.current += 1;
-    saving.current = false;
-    onExport({ type: "clearSaved" });
   }, [shopId]);
   const [picked, setPicked] = useState<string | null>(null);
   // Which customers' messages are showing is this page's and no one else's: it is not kept, so leaving the page hides them.
@@ -745,22 +748,24 @@ export function ActivityPage() {
         })
       }
       exporting={exporting}
+      exportBusy={exportBusy}
       onExport={onExport}
       onDownload={() => {
         if (state.kind !== "ready" || saving.current) return;
         saving.current = true;
-        const gen = scopeGen.current;
+        setExportBusy(true);
+        const gen = exportGen.current;
         const targetShop = shopId;
         const events = state.value.events;
         const snapshot = exporting;
         void (async () => {
           try {
             const zone = await readExportZone(targetShop, () => getStore().actions.updatesSummary());
-            if (scopeGen.current !== gen) return;
+            if (exportGen.current !== gen) return;
             const r = await downloadCsv(events, snapshot, Date.now(), activityWords(nameOf, zone), saveCsv, zone);
-            if (scopeGen.current !== gen) return;
-            if (r === "not_yet") onExport(SAVE_NOT_YET);
-            else if (r === "failed") onExport(SAVE_FAILED);
+            if (exportGen.current !== gen) return;
+            if (r === "not_yet") dispatchExport(SAVE_NOT_YET);
+            else if (r === "failed") dispatchExport(SAVE_FAILED);
             else if (r === "saved") {
               // Move focus to the Export CSV button before closing the dialog so focus never falls to document.body.
               if (typeof document !== "undefined") {
@@ -772,7 +777,10 @@ export function ActivityPage() {
               onExport({ type: "saved" });
             }
           } finally {
-            if (scopeGen.current === gen) saving.current = false;
+            if (exportGen.current === gen) {
+              saving.current = false;
+              setExportBusy(false);
+            }
           }
         })();
       }}

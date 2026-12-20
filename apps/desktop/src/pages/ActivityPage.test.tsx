@@ -6,7 +6,8 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { OWNER, type ActivityEvent } from "../runtime/mission";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import { EXPORT_START, localTimeZone, NO_FILTERS, type ExportState, type Filters } from "./activity";
+import { computerZone } from "../lib/zone";
+import { EXPORT_START, NO_FILTERS, type ExportState, type Filters } from "./activity";
 import { LOADING, type Load } from "./load";
 import { ActivityView, activityWords, csvName, downloadCsv, readExportZone, type ActivityViewProps } from "./ActivityPage";
 import { saveCsv } from "./saveFile";
@@ -315,7 +316,7 @@ describe("Export to CSV", () => {
 });
 
 describe("making the file", () => {
-  const ctx = async (zone = localTimeZone()) => {
+  const ctx = async (zone = computerZone() ?? "UTC") => {
     const { events } = await demoLog();
     return { events, zone, words: activityWords((who) => WHO[who]?.name ?? who, zone) };
   };
@@ -327,7 +328,8 @@ describe("making the file", () => {
   });
 
   it("hands the saver the file with the customer's message left out, and asks nothing of it when no kind is chosen", async () => {
-    const { events, zone, words } = await ctx();
+    // BOOT is a local Date, independent of the pinned fallback zone.
+    const { events, zone, words } = await ctx(Intl.DateTimeFormat().resolvedOptions().timeZone);
     const saved: { name: string; text: string }[] = [];
     const save = async (name: string, text: string) => {
       saved.push({ name, text });
@@ -337,7 +339,8 @@ describe("making the file", () => {
     expect(saved).toHaveLength(1);
     expect(saved[0].name).toBe("activity-2026-11.csv");
     expect(saved[0].text.split("\r\n")).toHaveLength(1 + 12);
-    expect(saved[0].text.startsWith(`Date,Time (${zone}),Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n`)).toBe(true);
+    const clock = zone === "UTC" ? "Time" : `Time (${zone})`;
+    expect(saved[0].text.startsWith(`Date,${clock},Time (UTC),Who,Kind,Event,Item,Approved,Status,Where,Can it be undone,Note,Text\r\n`)).toBe(true);
     // the demo's clock is this computer's, so its UTC cell is that moment in UTC (the unit test in activity.test.ts fixes the instants)
     expect(saved[0].text.split("\r\n")[1]).toMatch(/^2026-11-22,09:30,\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00Z,Kit,Code,/);
     expect(saved[0].text).not.toContain("Hi Ploy, a gentle reminder that invoice 118 is now two weeks overdue");
@@ -346,14 +349,30 @@ describe("making the file", () => {
     expect(saved).toHaveLength(1);
   });
 
+  it("distinguishes the clock from the full UTC timestamp when both use UTC", () => {
+    expect(activityWords((who) => who, "UTC").header.slice(0, 3)).toEqual(["Date", "Time", "Time (UTC)"]);
+  });
+
+  it("clears the timeout when the saved zone arrives first", async () => {
+    vi.useFakeTimers();
+    try {
+      const summary = { updatedAt: "2026-12-20T15:00:00Z", timeZone: "Asia/Tokyo" };
+      expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary }))).toBe("Asia/Tokyo");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("resolves the workspace zone only when shop matches and Intl accepts it, falling back on error or timeout", async () => {
-    const local = localTimeZone();
-    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary: { timeZone: "Asia/Tokyo" } }))).toBe("Asia/Tokyo");
-    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:other", summary: { timeZone: "Asia/Tokyo" } }))).toBe(local);
-    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary: { timeZone: "Not/A_Zone" } }))).toBe(local);
+    const local = computerZone() ?? "UTC";
+    const summary = { updatedAt: "2026-12-20T15:00:00Z", timeZone: "Asia/Tokyo" };
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary }))).toBe("Asia/Tokyo");
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:other", summary }))).toBe(local);
+    expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary: { ...summary, timeZone: "Not/A_Zone" } }))).toBe(local);
     expect(await readExportZone("pilot:a", async () => ({ shop: "pilot:a", summary: null }))).toBe(local);
     expect(await readExportZone("pilot:a", async () => Promise.reject(new Error("offline")))).toBe(local);
-    expect(await readExportZone(null, async () => ({ shop: "pilot:a", summary: { timeZone: "Asia/Tokyo" } }))).toBe(local);
+    expect(await readExportZone(null, async () => ({ shop: "pilot:a", summary }))).toBe(local);
 
     vi.useFakeTimers();
     try {
