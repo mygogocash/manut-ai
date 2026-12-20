@@ -213,6 +213,56 @@ describe("Connected (HttpHost) chat rename, workspace isolation, and auto-title"
     expect(await pendingAuto).toEqual({ thread: created2.thread, title: "Custom Shipping", generated: false });
     expect((await req("thread.open", { bot: "buddy", thread: created2.thread })).title).toBe("Custom Shipping");
   });
+
+  it("awaits pre-first-send rename sync on post and reverts honestly with an error event if the rename sync fails", async () => {
+    // Case 1: rename before first message succeeds -> awaited before chat.send resolves, server holds titleCustom, list() and autoTitle() keep it.
+    const ok = await openedConnected();
+    ok.shops.chatTitle = () => "Auto Overwrite Attempt";
+    const prep1 = await ok.req("thread.create", { bot: "buddy", key: "prep-1" });
+    await ok.req("thread.rename", { bot: "buddy", thread: prep1.thread, title: "Custom Before Send", shop: SHOP_A.id });
+    expect(ok.api.to("POST", CHAT_RENAME_PATH)).toHaveLength(0);
+
+    await ok.req("chat.send", { bot: "buddy", session: prep1.thread, text: "First message words" });
+    expect(ok.api.to("POST", CHAT_RENAME_PATH)).toHaveLength(1);
+    expect((await ok.req("thread.list", { bot: "buddy" })).threads.find((r: ThreadRow) => r.thread === prep1.thread)?.title)
+      .toBe("Custom Before Send");
+    expect(await ok.req("thread.auto_title", { bot: "buddy", thread: prep1.thread, shop: SHOP_A.id }))
+      .toEqual({ thread: prep1.thread, title: "Custom Before Send", generated: false });
+    expect(ok.api.to("POST", CHAT_TITLE_PATH)).toHaveLength(0);
+
+    // Case 2: rename before first message fails to sync (503) -> message succeeds, title reverts honestly to server's first words, error event emitted.
+    const bad = await openedConnected();
+    bad.shops.chatRenameRefusal = { status: 503, json: { error: "chat_unavailable" } };
+    const prep2 = await bad.req("thread.create", { bot: "buddy", key: "prep-2" });
+    await bad.req("thread.rename", { bot: "buddy", thread: prep2.thread, title: "Unsaved Custom Title", shop: SHOP_A.id });
+
+    await bad.req("chat.send", { bot: "buddy", session: prep2.thread, text: "Server first words" });
+    expect(bad.api.to("POST", CHAT_RENAME_PATH)).toHaveLength(1);
+    expect((await bad.req("thread.open", { bot: "buddy", thread: prep2.thread })).title).toBe("Server first words");
+    const syncEvent = bad.events.find(
+      (e) => (e as { event: string; thread?: string; error?: string }).event === "thread.renamed" &&
+        (e as { thread?: string }).thread === prep2.thread &&
+        typeof (e as { error?: string }).error === "string",
+    ) as { title?: string; error?: string } | undefined;
+    expect(syncEvent?.title).toBe("Server first words");
+    expect(syncEvent?.error).toBeTruthy();
+    // Auto-title does not run on top of a chat whose pre-send rename failed to sync.
+    expect(await bad.req("thread.auto_title", { bot: "buddy", thread: prep2.thread, shop: SHOP_A.id }))
+      .toEqual({ thread: prep2.thread, title: "Server first words", generated: false });
+    expect(bad.api.to("POST", CHAT_TITLE_PATH)).toHaveLength(0);
+  });
+
+  it("does not request auto-title for existing threads with more than 2 messages", async () => {
+    const { api, shops, req } = await openedConnected();
+    shops.chatTitle = () => "Should Not Run";
+    await req("chat.open", { bot: "buddy" });
+    await req("chat.send", { bot: "buddy", text: "First exchange" });
+    const id = chatId(1);
+    await req("chat.send", { bot: "buddy", session: id, text: "Second exchange" });
+    expect(await req("thread.auto_title", { bot: "buddy", thread: id, shop: SHOP_A.id }))
+      .toEqual({ thread: id, title: "First exchange", generated: false });
+    expect(api.to("POST", CHAT_TITLE_PATH)).toHaveLength(0);
+  });
 });
 
 describe("Store renameThread and automatic titling integration", () => {
@@ -233,6 +283,7 @@ describe("Store renameThread and automatic titling integration", () => {
           return {
             threads: [
               { thread: "t-old", title: "Old chat", cwd: "", started_at: 1000, last: 1000, running: false, needs: false, message_count: 2 },
+              { thread: "t-legacy", title: "Legacy chat", cwd: "", started_at: 1500, last: 1500, running: false, needs: false, message_count: 4 },
               { thread: "t-new", title: "New chat", cwd: "", started_at: 2000, last: 2000, running: false, needs: false, message_count: 2 },
             ],
           };
@@ -258,6 +309,11 @@ describe("Store renameThread and automatic titling integration", () => {
 
     // turn.end on the manually renamed chat does NOT request auto-title.
     for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-old", outcome: "done" } as BridgeEvent);
+    await vi.runAllTimersAsync();
+    expect(autoCalls).toEqual([]);
+
+    // turn.end on a legacy chat with message_count > 2 does NOT request auto-title.
+    for (const fn of listeners) fn({ event: "turn.end", bot: "nam", session: "t-legacy", outcome: "done" } as BridgeEvent);
     await vi.runAllTimersAsync();
     expect(autoCalls).toEqual([]);
 

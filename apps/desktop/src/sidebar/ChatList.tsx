@@ -180,7 +180,9 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
           cancelRename(false);
           return;
         }
-        setError(chatTitleProblemWords(checked.code));
+        const msg = chatTitleProblemWords(checked.code);
+        setError(msg);
+        announce(msg);
         inputRef.current?.focus();
         return;
       }
@@ -208,8 +210,8 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
               ? (err as { message: string }).message
               : t("row.renameInvalid");
         setError(msg);
-        if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => inputRef.current?.focus());
-        else inputRef.current?.focus();
+        announce(msg);
+        inputRef.current?.focus();
       } finally {
         if (mountedRef.current && genRef.current === myGen) setSaving(false);
       }
@@ -289,13 +291,15 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
             type="text"
             className="rec-rename"
             value={draft}
-            disabled={saving}
+            readOnly={saving}
+            aria-busy={saving || undefined}
             aria-label={t("row.renameLabel")}
             aria-invalid={error ? "true" : undefined}
             aria-describedby={error ? errId : undefined}
             spellCheck={false}
             data-testid="row-rename-input"
             onChange={(e) => {
+              if (saving) return;
               setDraft(e.target.value);
               if (error) setError(null);
             }}
@@ -325,7 +329,7 @@ export function ChatRow({ item, select, offline = false, workspace = null, arriv
             }}
           />
           {error && (
-            <span id={errId} className="rec-rename-err" role="alert" data-testid="row-rename-error">
+            <span id={errId} className="rec-rename-err" data-testid="row-rename-error">
               {error}
             </span>
           )}

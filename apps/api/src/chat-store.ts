@@ -105,6 +105,8 @@ const TITLE_CHARS = 60;
 export const MAX_TITLE_CHARS = 80;
 /// The longest title a model may write automatically for a chat thread (item 366), matching the initial first-words cap.
 export const AUTO_TITLE_MAX_CHARS = TITLE_CHARS;
+/// How long an in-flight auto-title claim prevents a second concurrent or retried model call on the same thread (60s).
+export const TITLE_CLAIM_TTL_MS = 60_000;
 /// Control characters and Unicode line or paragraph separators refused in a chat title, so every title stays on one line.
 export const TITLE_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}]/u;
 /// Invisible formatting marks (zero-width spaces, direction overrides, BOM, soft hyphen, tag chars) stripped from model titles.
@@ -152,7 +154,7 @@ export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 /// never replaces it; `titleGenerated` records that an auto-generated title was already settled once.
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
   files?: number; companion?: true; segment?: number; continues?: string; pinned?: true;
-  titleCustom?: true; titleGenerated?: true };
+  titleCustom?: true; titleGenerated?: true; titleClaim?: { nonce: string; until: number } };
 /// A text file kept with the owner's message: its name and its words, both masked by the Worker.
 export type KeptTextFile = { name: string; text: string };
 /// A picture or a PDF the owner attached (item 238j3, `docs/buddy-files.md`, "Masking and storage"): its masked name, its kind,
@@ -523,20 +525,32 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       break;
     }
     case "/chat/title/admit": {
-      if (thread === null || !Object.keys(body).every((key) => ["tenant", "thread"].includes(key))) {
+      if (thread === null || !isTime(body.nowMs) ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "nowMs"].includes(key))) {
         return json({ error: "invalid_request" }, 400);
       }
-      answer = storage.transactionSync(() => admitAutoTitle(storage.kv, tenant, thread));
+      const nowMs = body.nowMs;
+      answer = storage.transactionSync(() => admitAutoTitle(storage.kv, tenant, thread, nowMs));
       break;
     }
     case "/chat/title/apply": {
-      if (thread === null || typeof body.title !== "string" ||
-          (body.title !== "" && !isChatTitle(body.title)) ||
-          !Object.keys(body).every((key) => ["tenant", "thread", "title"].includes(key))) {
+      if (thread === null || typeof body.claim !== "string" || body.claim.length === 0 || body.claim.length > 128 ||
+          typeof body.title !== "string" || (body.title !== "" && !isChatTitle(body.title)) ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "claim", "title"].includes(key))) {
         return json({ error: "invalid_request" }, 400);
       }
+      const claim = body.claim;
       const title = body.title;
-      answer = storage.transactionSync(() => applyAutoTitle(storage.kv, tenant, thread, title));
+      answer = storage.transactionSync(() => applyAutoTitle(storage.kv, tenant, thread, claim, title));
+      break;
+    }
+    case "/chat/title/release": {
+      if (thread === null || typeof body.claim !== "string" || body.claim.length === 0 || body.claim.length > 128 ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "claim"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const claim = body.claim;
+      answer = storage.transactionSync(() => releaseAutoTitle(storage.kv, tenant, thread, claim));
       break;
     }
     case "/chat/model": {
@@ -708,7 +722,8 @@ function rename(kv: SyncKvStorage, tenant: string, id: string, title: string, ac
   const next = [...maskSecrets(title)].slice(0, MAX_TITLE_CHARS).join("").trim();
   if (!next) return { status: 400, body: { error: "invalid_title" } };
   if (current.title === next && current.titleCustom === true) return { status: 200, body: { thread: threadView(current) } };
-  const updated: ThreadRecord = { ...current, title: next, titleCustom: true };
+  const { titleClaim: _dropClaim, ...base } = current;
+  const updated: ThreadRecord = { ...base, title: next, titleCustom: true };
   // Keep the list order and updatedAt intact: renaming arranges the sidebar without pulling an older chat into Today.
   kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.thread_renamed", subject: { threadId: id }, outcome: "ok" } : null,
@@ -716,10 +731,11 @@ function rename(kv: SyncKvStorage, tenant: string, id: string, title: string, ac
   return { status: 200, body: { thread: threadView(updated) } };
 }
 
-/// Checks whether a task thread may receive a one-time model-generated title and returns its first exchange for the prompt.
-/// A thread the owner already renamed by hand (`titleCustom`), or one that already had a generated title settled
-/// (`titleGenerated`), answers `ready: false` so the Worker spends no model call.
-function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string): Answer {
+/// Checks whether a task thread may receive a one-time model-generated title, claims it in-flight with an expiring nonce
+/// before any model call is sent, and returns its first exchange for the prompt. A thread renamed by hand (`titleCustom`),
+/// already settled (`titleGenerated`), holding a live in-flight claim (`titleClaim.until > nowMs`), or older than its first
+/// exchange (`count > 2`, settled without calling the model) answers `ready: false` so the Worker spends no model call.
+function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string, nowMs: number): Answer {
   const threads = readThreads(kv, tenant);
   const current = threads.find((one) => one.id === id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
@@ -727,34 +743,59 @@ function admitAutoTitle(kv: SyncKvStorage, tenant: string, id: string): Answer {
   if (current.titleCustom === true || current.titleGenerated === true) {
     return { status: 200, body: { ready: false, thread: threadView(current) } };
   }
+  if (current.count > 2) {
+    const { titleClaim: _dropClaim, ...base } = current;
+    const settled: ThreadRecord = { ...base, titleGenerated: true };
+    kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? settled : one)));
+    return { status: 200, body: { ready: false, thread: threadView(settled) } };
+  }
+  if (current.titleClaim && current.titleClaim.until > nowMs) {
+    return { status: 200, body: { ready: false, thread: threadView(current) } };
+  }
   const firstTwo = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, id), limit: 2 })].map(([, m]) => m);
   const owner = firstTwo.find((m) => m.from === "owner");
   const buddy = firstTwo.find((m) => m.from === "buddy");
   if (!owner || !buddy) return { status: 409, body: { error: "not_ready" } };
-  return { status: 200, body: { ready: true, thread: threadView(current), owner: owner.text, buddy: buddy.text } };
+  const claim = crypto.randomUUID();
+  const claimed: ThreadRecord = { ...current, titleClaim: { nonce: claim, until: nowMs + TITLE_CLAIM_TTL_MS } };
+  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? claimed : one)));
+  return { status: 200, body: { ready: true, claim, thread: threadView(claimed), owner: owner.text, buddy: buddy.text } };
 }
 
-/// Commits a model-generated short title once, re-checking inside the transaction after the model await: if the owner
-/// renamed the thread manually (`titleCustom`) or a concurrent title call already won (`titleGenerated`), the late title
-/// is dropped and the current record stays untouched. An empty `title` marks the attempt settled while keeping the initial
-/// first-words title.
-function applyAutoTitle(kv: SyncKvStorage, tenant: string, id: string, title: string): Answer {
+/// Commits a model-generated short title once on a matching claim nonce, re-checking inside the transaction after the model
+/// await: if the owner renamed the thread manually (`titleCustom`), a title already settled (`titleGenerated`), or the claim
+/// was cleared/replaced by another caller, the late title is dropped and the current record stays untouched. An empty `title`
+/// marks the attempt settled while keeping the initial first-words title.
+function applyAutoTitle(kv: SyncKvStorage, tenant: string, id: string, claim: string, title: string): Answer {
   const threads = readThreads(kv, tenant);
   const current = threads.find((one) => one.id === id);
   if (!current) return { status: 404, body: { error: "thread_not_found" } };
   if (current.companion) return { status: 409, body: { error: "not_renamable" } };
-  if (current.titleCustom === true || current.titleGenerated === true) {
+  if (current.titleCustom === true || current.titleGenerated === true || current.titleClaim?.nonce !== claim) {
     return { status: 200, body: { thread: threadView(current), generated: false } };
   }
+  const { titleClaim: _dropClaim, ...base } = current;
   const next = title === "" ? "" : cleanAutoTitle(title, AUTO_TITLE_MAX_CHARS);
   if (!next) {
-    const settled: ThreadRecord = { ...current, titleGenerated: true };
+    const settled: ThreadRecord = { ...base, titleGenerated: true };
     kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? settled : one)));
     return { status: 200, body: { thread: threadView(settled), generated: false } };
   }
-  const updated: ThreadRecord = { ...current, title: next, titleGenerated: true };
+  const updated: ThreadRecord = { ...base, title: next, titleGenerated: true };
   kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
   return { status: 200, body: { thread: threadView(updated), generated: true } };
+}
+
+/// Releases an in-flight auto-title claim if its nonce still matches, without marking the thread settled, when the gateway
+/// refuses or fails before returning an answer.
+function releaseAutoTitle(kv: SyncKvStorage, tenant: string, id: string, claim: string): Answer {
+  const threads = readThreads(kv, tenant);
+  const current = threads.find((one) => one.id === id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (current.titleClaim?.nonce !== claim) return { status: 200, body: { released: false } };
+  const { titleClaim: _dropClaim, ...base } = current;
+  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? base : one)));
+  return { status: 200, body: { released: true } };
 }
 
 /// The owner's deletion of one thread: its record and every message, with the audit entry, in one transaction. A thread

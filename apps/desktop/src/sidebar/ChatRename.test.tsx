@@ -5,6 +5,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import { HistoryView, type HistoryRowView } from "../pages/HistoryPage";
 import { MAX_CHAT_TITLE } from "../threads/title";
 import { ChatList, isRenameKey, type RecentItem } from "./ChatList";
 
@@ -197,9 +198,13 @@ describe("ChatList in-place rename", () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
     expect(rename).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('[data-testid="row-rename-error"]')?.textContent).toBe("The API did not rename this chat.");
+    const errEl = host.querySelector('[data-testid="row-rename-error"]')!;
+    expect(errEl.textContent).toBe("The API did not rename this chat.");
+    expect(errEl.getAttribute("role")).toBeNull();
     expect(host.querySelector<HTMLInputElement>('[data-testid="row-rename-input"]')!.value).toBe("Retry title");
+    expect(host.querySelector<HTMLInputElement>('[data-testid="row-rename-input"]')!.readOnly).toBe(false);
     expect(host.querySelector<HTMLInputElement>('[data-testid="row-rename-input"]')!.disabled).toBe(false);
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="row-rename-input"]'));
 
     shouldFail = false;
     await act(async () => {
@@ -232,6 +237,11 @@ describe("ChatList in-place rename", () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     });
     expect(rename).toHaveBeenCalledTimes(1);
+    // While saving: input stays readOnly + aria-busy (never disabled) so focus is preserved.
+    expect(input.readOnly).toBe(true);
+    expect(input.disabled).toBe(false);
+    expect(input.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(input);
     renderList([{ key: "buddy:t2", rowKey: "thread:buddy:t2", title: "Workspace B chat", ts: TODAY, open: () => undefined, rename }], { workspace: "ws-b" });
     expect(host.querySelector('[data-testid="row-rename-input"]')).toBeNull();
     await act(async () => {
@@ -257,5 +267,95 @@ describe("ChatList in-place rename", () => {
     });
     expect(host.querySelector('[data-testid="row-rename"]')?.getAttribute("aria-disabled")).toBe("true");
     expect(host.querySelector('[data-testid="row-rename"]')?.getAttribute("title")).toBe("Team work chats keep their task name.");
+  });
+});
+
+describe("History Archive inline rename", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    setLang("en");
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("enables Rename on archived chat rows in History and saves with Enter using readOnly + aria-busy", async () => {
+    let resolveSave!: (v: string) => void;
+    const rename = vi.fn(() => new Promise<string>((r) => (resolveSave = r)));
+    let renamingKey: string | null = null;
+    const archivedRow: HistoryRowView = {
+      key: "buddy:t-arch",
+      rowKey: "thread:buddy:t-arch",
+      place: "archived",
+      bot: "buddy",
+      title: "Archived chat",
+      who: "Manut",
+      status: "idle",
+      time: "10:00",
+      open: () => undefined,
+      rename,
+    };
+    const draw = () =>
+      act(() => {
+        root.render(
+          createElement(HistoryView, {
+            days: [],
+            archive: [archivedRow],
+            query: "",
+            hasThreads: true,
+            onQuery: () => undefined,
+            renamingKey,
+            onRenameStart: (k) => {
+              renamingKey = k;
+              draw();
+            },
+            onRenameClose: () => {
+              renamingKey = null;
+              draw();
+            },
+          }),
+        );
+      });
+    draw();
+
+    // Open Archive section, open row menu, verify Rename is enabled (not disabled).
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="history-archive-toggle"]')!.click();
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="row-more"]')!.click();
+    });
+    const menuRename = host.querySelector<HTMLButtonElement>('[data-testid="row-rename"]')!;
+    expect(menuRename).toBeTruthy();
+    expect(menuRename.getAttribute("aria-disabled")).toBeNull();
+
+    // Click Rename -> opens inline input, Enter sets readOnly + aria-busy while saving, resolves cleanly.
+    act(() => {
+      menuRename.click();
+    });
+    const input = host.querySelector<HTMLInputElement>('[data-testid="row-rename-input"]')!;
+    expect(input).toBeTruthy();
+    expect(document.activeElement).toBe(input);
+    act(() => {
+      setInputValue(input, "Renamed archived chat");
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(rename).toHaveBeenCalledWith("Renamed archived chat");
+    expect(input.readOnly).toBe(true);
+    expect(input.disabled).toBe(false);
+    expect(input.getAttribute("aria-busy")).toBe("true");
+    expect(document.activeElement).toBe(input);
+
+    await act(async () => {
+      resolveSave("Renamed archived chat");
+    });
+    expect(host.querySelector('[data-testid="row-rename-input"]')).toBeNull();
   });
 });

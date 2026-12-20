@@ -674,6 +674,10 @@ export class BuddyChat {
     if (!conv || conv.api === null || conv.titleCustom || conv.titleGenerated) {
       return { thread: id, title: conv?.title ?? "", generated: false };
     }
+    if (conv.count > 2) {
+      conv.titleGenerated = true;
+      return { thread: conv.id, title: conv.title, generated: false };
+    }
     if (typeof expectedShop === "string" && expectedShop !== conv.shop) return { thread: id, title: conv.title, generated: false };
     try {
       this.link.live();
@@ -772,12 +776,29 @@ export class BuddyChat {
     if (!exchange) throw new OpError("unavailable", t("rt.chat.unreadable"));
     const customTitleBefore = target.conv?.api === null && target.conv.titleCustom ? target.conv.title : null;
     const conv = this.remember(shop.id, exchange.thread, target.conv?.id);
+    let renameSyncError: string | null = null;
+    let emitRenamed = false;
     if (customTitleBefore) {
-      // The person renamed a prepared chat before sending its first message: preserve it and sync it to the API thread.
-      conv.title = customTitleBefore;
-      conv.titleCustom = true;
-      conv.titleVer = ++this.titleGen;
-      void this.link.write(shop.id, CHAT_RENAME_PATH, { id: exchange.thread.id, title: customTitleBefore, expectedShop: shop.id }).catch(() => undefined);
+      // The person renamed a prepared chat before sending its first message: await syncing it to the API thread so
+      // `titleCustom` is persisted before any list read or auto-title runs, and revert honestly if the write fails.
+      const forgot = this.forgottenGen;
+      const synced = await this.link.write(shop.id, CHAT_RENAME_PATH, { id: exchange.thread.id, title: customTitleBefore, expectedShop: shop.id });
+      if (this.forgottenGen === forgot && this.convs.get(conv.id) === conv) {
+        const updated = synced.kind === "ok" && isObj(synced.json) ? decodeChatThread(synced.json.thread) : null;
+        if (updated) {
+          conv.title = updated.title;
+          conv.titleCustom = true;
+          conv.titleVer = ++this.titleGen;
+          if (conv.title !== customTitleBefore) emitRenamed = true;
+        } else {
+          conv.title = exchange.thread.title;
+          conv.titleCustom = exchange.thread.titleCustom === true;
+          conv.titleGenerated = true;
+          conv.titleVer = ++this.titleGen;
+          renameSyncError = synced.kind === "ok" ? t("rt.chat.unreadable") : this.refusal(synced, shop, "rename").message;
+          emitRenamed = true;
+        }
+      }
     }
     if (target.main) target.main.api = exchange.thread.id;
     const at = { bot: TEAM, ...(target.conv ? { session: target.conv.id } : {}) };
@@ -790,6 +811,15 @@ export class BuddyChat {
     // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement carries the
     // conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one.
     if (api === null) this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title });
+    if (emitRenamed) {
+      this.link.emit({
+        event: "thread.renamed",
+        bot: TEAM,
+        thread: conv.id,
+        title: conv.title,
+        ...(renameSyncError ? { error: renameSyncError } : {}),
+      });
+    }
     return { input_id: `${exchange.thread.id}/${exchange.message.id}` };
   }
 

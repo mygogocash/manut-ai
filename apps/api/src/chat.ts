@@ -93,8 +93,8 @@ export type ChatOptions = { provider?: ModelProvider; now?: () => number };
 export const CHAT_MODEL = "claude-haiku-5-5";
 /// A chat answer is a few short sentences; this is room for a long one, and what the gateway holds for it.
 const CHAT_MAX_OUTPUT_TOKENS = 1_024;
-/// A short generated chat title is at most 8 words; 32 output tokens holds it with room for Thai or CJK scripts.
-const TITLE_MAX_OUTPUT_TOKENS = 32;
+/// A short generated chat title is at most 8 words; 64 output tokens leaves room for Thai and CJK tokenization without truncation.
+const TITLE_MAX_OUTPUT_TOKENS = 64;
 /// Each side of the first exchange given to the title generator is masked and bounded to this many code points.
 const TITLE_MATERIAL_PART_CHARS = 1_500;
 
@@ -689,7 +689,8 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
   if (!consented) return json({ error: "consent_required" }, 403);
   if (!THREAD_ID.test(body.id)) return json({ error: "thread_not_found" }, 404);
 
-  const admitted = await chatWrite(env, caller.shop, "/chat/title/admit", { thread: body.id }).catch(() => null);
+  const nowMs = (options.now ?? Date.now)();
+  const admitted = await chatWrite(env, caller.shop, "/chat/title/admit", { thread: body.id, nowMs }).catch(() => null);
   if (!admitted || ![200, 404, 409].includes(admitted.status)) {
     await admitted?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);
@@ -697,7 +698,7 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
   if (admitted.status !== 200) return json(await admitted.json(), admitted.status);
   const state = (await admitted.json()) as
     | { ready: false; thread: ThreadView }
-    | { ready: true; thread: ThreadView; owner: string; buddy: string };
+    | { ready: true; claim: string; thread: ThreadView; owner: string; buddy: string };
   if (!state.ready) return json({ thread: state.thread, generated: false });
 
   const clipPart = (text: string) => [...maskSecrets(text.trim())].slice(0, TITLE_MATERIAL_PART_CHARS).join("");
@@ -713,10 +714,20 @@ async function generateThreadTitle(request: Request, url: URL, env: ChatEnv, fla
     system,
     messages: [{ role: "user", content: `${fence}\n${material}\n${fence}` }],
   }, options);
-  if (!answered.ok) return gatewayRefusal(answered);
+  if (!answered.ok) {
+    // Release the in-flight claim on gateway refusal/error so a later retry is not blocked, while still returning the refusal.
+    const released = await chatWrite(env, caller.shop, "/chat/title/release", { thread: body.id, claim: state.claim }).catch(() => null);
+    await released?.body?.cancel();
+    return gatewayRefusal(answered);
+  }
 
-  const cleaned = cleanAutoTitle(answered.text);
-  const applied = await chatWrite(env, caller.shop, "/chat/title/apply", { thread: body.id, title: cleaned }).catch(() => null);
+  // A title cut off at max_tokens is incomplete: settle with "" so the initial first-words title stays intact.
+  const cleaned = answered.stopReason === "max_tokens" ? "" : cleanAutoTitle(answered.text);
+  const applied = await chatWrite(env, caller.shop, "/chat/title/apply", {
+    thread: body.id,
+    claim: state.claim,
+    title: cleaned,
+  }).catch(() => null);
   if (!applied || ![200, 404, 409].includes(applied.status)) {
     await applied?.body?.cancel();
     return json({ error: "chat_unavailable", callId: answered.callId }, 503);

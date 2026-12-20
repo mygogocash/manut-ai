@@ -85,7 +85,7 @@ export interface ThreadOps {
 export type ThreadEvent =
   | { event: "thread.added"; bot: string; thread: string; title: string; /** Set on a prepared conversation's announcement, so the main chat does not take it for its own. */ session?: string }
   | { event: "thread.removed"; bot: string; thread: string }
-  | { event: "thread.renamed"; bot: string; thread: string; title: string }
+  | { event: "thread.renamed"; bot: string; thread: string; title: string; /** Set when a deferred rename sync failed and the title reverted to the server's kept title. */ error?: string }
   /** The bot's main-chat answer (`message`) held an ```manut-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */
   | { event: "thread.split"; bot: string; thread: string; title: string; message: string }

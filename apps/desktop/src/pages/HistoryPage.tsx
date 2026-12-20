@@ -145,7 +145,9 @@ function HistoryRenameInput({ row, onClose }: { row: HistoryRowView; onClose: (r
         onClose(false);
         return;
       }
-      setError(chatTitleProblemWords(checked.code));
+      const msg = chatTitleProblemWords(checked.code);
+      setError(msg);
+      announce(msg);
       inputRef.current?.focus();
       return;
     }
@@ -170,6 +172,7 @@ function HistoryRenameInput({ row, onClose }: { row: HistoryRowView; onClose: (r
             ? (err as { message: string }).message
             : t("row.renameInvalid");
       setError(msg);
+      announce(msg);
       inputRef.current?.focus();
     } finally {
       if (mountedRef.current && genRef.current === myGen) setSaving(false);
@@ -183,13 +186,15 @@ function HistoryRenameInput({ row, onClose }: { row: HistoryRowView; onClose: (r
         type="text"
         className="rec-rename"
         value={draft}
-        disabled={saving}
+        readOnly={saving}
+        aria-busy={saving || undefined}
         aria-label={t("row.renameLabel")}
         aria-invalid={error ? "true" : undefined}
         aria-describedby={error ? errId : undefined}
         spellCheck={false}
         data-testid="row-rename-input"
         onChange={(e) => {
+          if (saving) return;
           setDraft(e.target.value);
           if (error) setError(null);
         }}
@@ -220,7 +225,7 @@ function HistoryRenameInput({ row, onClose }: { row: HistoryRowView; onClose: (r
         }}
       />
       {error && (
-        <span id={errId} className="rec-rename-err" role="alert" data-testid="row-rename-error">
+        <span id={errId} className="rec-rename-err" data-testid="row-rename-error">
           {error}
         </span>
       )}
@@ -228,8 +233,20 @@ function HistoryRenameInput({ row, onClose }: { row: HistoryRowView; onClose: (r
   );
 }
 
-/** The Archive: the chats put away, under the days, opened by its heading. Each has its menu, whose one choice brings it back. */
-function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
+/** The Archive: the chats put away, under the days, opened by its heading. Each has its menu, including Rename and Bring back. */
+function HistoryArchive({
+  rows,
+  offline = false,
+  renamingKey = null,
+  onRenameStart,
+  onRenameClose,
+}: {
+  rows: HistoryRowView[];
+  offline?: boolean;
+  renamingKey?: string | null;
+  onRenameStart?: (key: string) => void;
+  onRenameClose?: (rowKey: string | undefined, restoreFocus: boolean) => void;
+}) {
   const [open, setOpen] = useState(false);
   if (rows.length === 0) return null;
   return (
@@ -241,17 +258,42 @@ function HistoryArchive({ rows }: { rows: HistoryRowView[] }) {
       </div>
       {open && (
         <ul className="rows">
-          {rows.map((r) => (
-            <li key={r.key} className="hist-li" data-row-key={r.rowKey}>
-              <button type="button" className="rowl" onClick={r.open} data-testid="history-archive-row">
-                <Avatar bot={r.bot} size={24} />
-                <span className="grow">{r.title}</span>
-                <span className="when">{r.who}</span>
-                <span className="when">{r.time}</span>
-              </button>
-              <HistoryMore row={r} />
-            </li>
-          ))}
+          {rows.map((r) => {
+            const isRenaming = renamingKey === r.key && !!r.rename;
+            return (
+              <li key={r.key} className="hist-li" data-row-key={r.rowKey}>
+                {isRenaming ? (
+                  <HistoryRenameInput
+                    row={r}
+                    onClose={(restoreFocus) => {
+                      onRenameClose?.(r.rowKey, restoreFocus);
+                    }}
+                  />
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="rowl"
+                      onClick={r.open}
+                      onKeyDown={(e) => {
+                        if (r.rename && onRenameStart && !offline && isRenameKey(e)) {
+                          e.preventDefault();
+                          onRenameStart(r.key);
+                        }
+                      }}
+                      data-testid="history-archive-row"
+                    >
+                      <Avatar bot={r.bot} size={24} />
+                      <span className="grow">{r.title}</span>
+                      <span className="when">{r.who}</span>
+                      <span className="when">{r.time}</span>
+                    </button>
+                    <HistoryMore row={r} onRename={r.rename && onRenameStart ? () => onRenameStart(r.key) : undefined} />
+                  </>
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
@@ -545,7 +587,15 @@ export function HistoryView({
             </p>
           )}
         </div>
-        {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
+        {archive && archive.length > 0 && (
+          <HistoryArchive
+            rows={archive}
+            offline={offline}
+            renamingKey={renamingKey}
+            onRenameStart={onRenameStart}
+            onRenameClose={onRenameClose}
+          />
+        )}
         {older && <ShowOlder view={older} />}
       </div>
     </MenuPageFrame>
@@ -696,7 +746,11 @@ export function HistoryPage() {
         setRenamingKey(null);
         if (restoreFocus && rowKey) {
           requestAnimationFrame(() =>
-            document.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"] [data-testid="history-row"]`)?.focus(),
+            document
+              .querySelector<HTMLElement>(
+                `[data-row-key="${CSS.escape(rowKey)}"] [data-testid="history-row"], [data-row-key="${CSS.escape(rowKey)}"] [data-testid="history-archive-row"]`,
+              )
+              ?.focus(),
           );
         }
       }}

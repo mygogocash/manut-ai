@@ -1907,6 +1907,10 @@ export class MockHost {
       const runner = this.customTitleRun ?? (titlesFor("claude", settings) ? getHost().titleRun?.bind(getHost()) : undefined);
       if (!runner) return { thread, title: f.title, generated: false };
       const rows = (this.threadHistory.get(thread) ?? []).filter((m): m is Msg & { role: "user" | "assistant" } => m.role === "user" || m.role === "assistant");
+      if (rows.length > 2) {
+        f.titleGenerated = true;
+        return { thread, title: f.title, generated: false };
+      }
       const material = chatMaterial(rows);
       if (!material) return { thread, title: f.title, generated: false };
       f.titleGenerated = true;

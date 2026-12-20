@@ -1343,7 +1343,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
           } else if (tev.event === "thread.renamed") {
+            if (tev.error) customTitleThreads.delete(titleScopeKey(shopOf(), tev.bot, tev.thread));
             dispatch({ type: "thread.renamed", bot: tev.bot, thread: tev.thread, title: tev.title });
+            if (tev.error) dispatch({ type: "error", message: tev.error });
           }
           else if (tev.event === "thread.split") {
             // the bot opened a thread from its answer: the row at once (the list re-read confirms it), a link line
@@ -1375,7 +1377,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             const title = ev.event === "session.title" ? ev.title.trim() : row.title;
             const last = ev.event === "session.title" ? row.last : now() / 1000;
             dispatch({ type: "thread.upsert", bot: ev.bot, row: { ...row, title, last, running: ev.event === "turn.start" || (ev.event !== "turn.end" && row.running) } });
-            if (ev.event === "turn.end" && ev.outcome === "done" && ev.session) void maybeAutoTitle(ev.bot, ev.session);
+            if (ev.event === "turn.end" && ev.outcome === "done" && ev.session && row.message_count <= 2) {
+              const items = state.chats[threadKey(ev.bot, ev.session)]?.items ?? [];
+              const exchanges = items.filter((i) => i.kind === "user" || i.kind === "assistant").length;
+              if (exchanges <= 2) void maybeAutoTitle(ev.bot, ev.session);
+            }
           }
         }
         // a restarted bot is attached again: its chat re-reads itself, as after a reconnect; a bot outside the list

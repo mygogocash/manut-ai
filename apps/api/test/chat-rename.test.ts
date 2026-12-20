@@ -1,7 +1,7 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatRoute } from "../src/chat";
-import { AUTO_TITLE_MAX_CHARS, cleanAutoTitle, MAX_TITLE_CHARS } from "../src/chat-store";
+import { AUTO_TITLE_MAX_CHARS, cleanAutoTitle, MAX_TITLE_CHARS, TITLE_CLAIM_TTL_MS } from "../src/chat-store";
 import worker, { type Env } from "../src/index";
 import { ProviderError, type ModelProvider } from "../src/model-provider";
 import { auditEntries, bindings, joinHelper, linkedOwner, setFlags, setupShop, shopConsents, stubLine } from "./people-fixtures";
@@ -44,14 +44,14 @@ const readThread = (headers: Record<string, string>, id: string) =>
   send<{ thread: Thread }>(headers, "GET", `/v1/chat/threads/${id}`);
 
 async function directTitle(headers: Record<string, string>, body: unknown,
-  options: { provider: ModelProvider; env?: Env; buddyChat?: boolean }) {
+  options: { provider: ModelProvider; env?: Env; buddyChat?: boolean; now?: () => number }) {
   const request = new Request("https://api.manut.test/v1/chat/threads/title", {
     method: "POST",
     headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   const response = await chatRoute(request, new URL(request.url), options.env ?? standIn,
-    async () => ({ buddyChat: options.buddyChat ?? true }), { provider: options.provider });
+    async () => ({ buddyChat: options.buddyChat ?? true }), { provider: options.provider, ...(options.now ? { now: options.now } : {}) });
   return { status: response!.status, body: (await response!.json()) as { thread?: Thread; generated?: boolean; error?: string; costSatang?: number } };
 }
 
@@ -331,5 +331,111 @@ describe("one-time auto-generated short title", () => {
     expect((await directTitle(owner.headers, { id }, { provider: okProvider, buddyChat: false })).status).toBe(403);
     expect((await directTitle(owner.headers, { id: comp.body.thread.id }, { provider: okProvider })).status).toBe(409);
     expect((await runInDurableObject(objectOf(shop.tenant), async (_i, s) => s.storage.get(`chat-threads:${encodeURIComponent(shop.tenant)}`)))).toBeTruthy();
+  });
+
+  it("claims a thread in-flight before calling the model so two concurrent auto-title calls pay for exactly one provider call", async () => {
+    const { shop, owner } = await chattingShop();
+    const id = (await message(owner.headers, { text: "Prepare Songkran shipping schedule" })).body.thread.id;
+
+    let providerCalls = 0;
+    let release!: () => void;
+    let entered!: () => void;
+    const inFlight = new Promise<void>((r) => (entered = r));
+    const slow: ModelProvider = {
+      id: "concurrent-once",
+      missing: null,
+      async complete() {
+        providerCalls += 1;
+        entered();
+        await new Promise<void>((r) => (release = r));
+        return { text: "Songkran Shipping", stopReason: "end_turn", usage: { inputTokens: 60, outputTokens: 5 } };
+      },
+    };
+
+    const t0 = 1_760_000_000_000;
+    const first = directTitle(owner.headers, { id, expectedShop: shop.tenant }, { provider: slow, now: () => t0 });
+    await inFlight;
+    // Concurrent second call arrives while first is in flight: admitted as ready: false with zero second provider call.
+    const second = await directTitle(owner.headers, { id, expectedShop: shop.tenant }, { provider: slow, now: () => t0 + 5_000 });
+    expect(second).toEqual({
+      status: 200,
+      body: { generated: false, thread: expect.objectContaining({ id, title: "Prepare Songkran shipping schedule" }) },
+    });
+    expect(providerCalls).toBe(1);
+
+    release();
+    const settled = await first;
+    expect(settled.status).toBe(200);
+    expect(settled.body).toMatchObject({ generated: true, thread: expect.objectContaining({ id, title: "Songkran Shipping" }) });
+    expect(providerCalls).toBe(1);
+
+    // Expired claim can be taken over by a newer caller, and a stale nonce apply is dropped without touching the new title.
+    const id2 = (await message(owner.headers, { text: "Check packaging inventory" })).body.thread.id;
+    const oldAdmit = await objectWrite(shop.tenant, "/chat/title/admit", { thread: id2, nowMs: t0 });
+    expect(oldAdmit.status).toBe(200);
+    expect(oldAdmit.body.ready).toBe(true);
+    const oldClaim = String(oldAdmit.body.claim);
+    // Still live before TTL: second admit answers ready: false.
+    expect((await objectWrite(shop.tenant, "/chat/title/admit", { thread: id2, nowMs: t0 + TITLE_CLAIM_TTL_MS - 1 })).body.ready).toBe(false);
+    // Past TTL: new admit replaces the claim nonce.
+    const newAdmit = await objectWrite(shop.tenant, "/chat/title/admit", { thread: id2, nowMs: t0 + TITLE_CLAIM_TTL_MS });
+    expect(newAdmit.body.ready).toBe(true);
+    const newClaim = String(newAdmit.body.claim);
+    expect(newClaim).not.toBe(oldClaim);
+    // Late apply from oldClaim is ignored.
+    const staleApply = await objectWrite(shop.tenant, "/chat/title/apply", { thread: id2, claim: oldClaim, title: "Stale Title" });
+    expect(staleApply.body).toMatchObject({ generated: false, thread: expect.objectContaining({ title: "Check packaging inventory" }) });
+    // Matching newClaim succeeds.
+    const goodApply = await objectWrite(shop.tenant, "/chat/title/apply", { thread: id2, claim: newClaim, title: "Packaging Inventory" });
+    expect(goodApply.body).toMatchObject({ generated: true, thread: expect.objectContaining({ title: "Packaging Inventory" }) });
+  });
+
+  it("never renames or bills an existing chat with count > 2 and drops titles cut off by max_tokens", async () => {
+    const { shop, owner } = await chattingShop();
+    // Existing chat with 2 exchanges (messageCount = 4 > 2) settles without calling the provider.
+    const first = await message(owner.headers, { text: "Old conversation first message" });
+    const oldId = first.body.thread.id;
+    expect((await message(owner.headers, { thread: oldId, text: "Second turn on existing chat" })).status).toBe(200);
+
+    let calls = 0;
+    const counting: ModelProvider = {
+      id: "count-check",
+      missing: null,
+      async complete() {
+        calls += 1;
+        return { text: "Should Not Run", stopReason: "end_turn", usage: { inputTokens: 40, outputTokens: 4 } };
+      },
+    };
+    const skipped = await directTitle(owner.headers, { id: oldId, expectedShop: shop.tenant }, { provider: counting });
+    expect(skipped.status).toBe(200);
+    expect(skipped.body).toMatchObject({
+      generated: false,
+      thread: expect.objectContaining({ id: oldId, title: "Old conversation first message", messageCount: 4 }),
+    });
+    expect(calls).toBe(0);
+
+    // A title truncated by stopReason === "max_tokens" keeps the initial first-words title and settles once.
+    const freshId = (await message(owner.headers, { text: "วางแผนโปรโมชันเดือนตุลาคมสำหรับลูกค้าเก่า" })).body.thread.id;
+    let maxTokenCalls = 0;
+    const truncated: ModelProvider = {
+      id: "max-tokens",
+      missing: null,
+      async complete(req) {
+        maxTokenCalls += 1;
+        expect(req.maxOutputTokens).toBeGreaterThanOrEqual(64);
+        return { text: "โปรโมชันเดือนตุลา", stopReason: "max_tokens", usage: { inputTokens: 60, outputTokens: 64 } };
+      },
+    };
+    const cut = await directTitle(owner.headers, { id: freshId, expectedShop: shop.tenant }, { provider: truncated });
+    expect(cut.status).toBe(200);
+    expect(cut.body).toMatchObject({
+      generated: false,
+      thread: expect.objectContaining({ id: freshId, title: "วางแผนโปรโมชันเดือนตุลาคมสำหรับลูกค้าเก่า" }),
+    });
+    expect(maxTokenCalls).toBe(1);
+    // Settled after max_tokens so a retry does not pay again.
+    const retry = await directTitle(owner.headers, { id: freshId, expectedShop: shop.tenant }, { provider: truncated });
+    expect(retry.body).toMatchObject({ generated: false });
+    expect(maxTokenCalls).toBe(1);
   });
 });
