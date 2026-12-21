@@ -1888,6 +1888,12 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         const nowMs = now();
         if (!Object.keys(input).every((key) => key === "tenant" || NEW_ROUTINE_FIELDS.includes(key))) throw new ApiError(400, "invalid_request");
         if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") throw new ApiError(400, "invalid_request");
+        const raw = input as Record<string, unknown>;
+        if (Object.hasOwn(raw, "draft") && raw.draft !== true) throw new ApiError(400, "invalid_request");
+        if (Object.hasOwn(raw, "createId") && (typeof raw.createId !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(raw.createId))) {
+          throw new ApiError(400, "invalid_request");
+        }
+        const isDraft = raw.draft === true;
         const built = makeRule({
           id: sortableId("rt", nowMs, 0),
           name: input.name,
@@ -1904,7 +1910,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (state.routines.length >= MAX_ROUTINES) throw new ApiError(409, "full");
         // The trigger is copied, so what the caller still holds is never what the saved world holds.
         const routine: FakeRoutine = { ...built.routine, trigger: JSON.parse(JSON.stringify(built.routine.trigger)) as RoutineTrigger, member,
-          paused: false, createdAt: iso(nowMs) };
+          paused: isDraft, createdAt: iso(nowMs) };
         state.routines.push(routine);
         audit(tenant, PRACTICE_OPERATOR, "routine.created", { routineId: routine.id });
         return routineView(routine, state.team, null, nowMs);
@@ -2331,7 +2337,7 @@ const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;
 
 /// The fields a new routine's body may hold besides its tenant (`NEW_ROUTINE_FIELDS` in apps/api/src/routines.ts): a body with any other
 /// is refused as `invalid_request`. A test holds this to the API's own list.
-const NEW_ROUTINE_FIELDS: readonly string[] = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
+const NEW_ROUTINE_FIELDS: readonly string[] = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
 
 function auditId(ms: number, seq: number): string {
   return sortableId("aud", ms, seq);

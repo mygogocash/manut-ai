@@ -2827,7 +2827,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
   it("holds its limits to the API's own text: the fields a body may hold, the work of each member, the most a workspace may have, whose job by default", () => {
     const fieldList = /const NEW_ROUTINE_FIELDS = \[([^\]]*)\]/.exec(routinesSource)?.[1];
     expect(fieldList, "NEW_ROUTINE_FIELDS in apps/api/src/routines.ts").toBeDefined();
-    expect([...fieldList!.matchAll(/"([^"]+)"/g)].map((match) => match[1])).toEqual(["name", "action", "trigger", "timeZone", "asksFirst", "member"]);
+    expect([...fieldList!.matchAll(/"([^"]+)"/g)].map((match) => match[1])).toEqual(["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"]);
     expect(routinesSource).toContain('Object.keys(body).every((key) => NEW_ROUTINE_FIELDS.includes(key))');
 
     const work = /const WORK[^=]*=\s*\{([^}]*)\}/.exec(routineSetupSource)?.[1];
