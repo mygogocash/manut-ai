@@ -366,7 +366,7 @@ export function scriptRun(line: string): string | null {
   const words = cmds[0].words;
   const pm = (words[0] ?? "").split(/[\\/]/).pop() ?? "";
   if (!["pnpm", "npm", "yarn", "bun"].includes(pm)) return null;
-  if (has(words, "--filter", "-F", "-C", "--dir", "--prefix", "-r", "--recursive", "--workspace", "-w", "--cwd", "--workspaces")) return null;
+  if (has(words, "--filter", "-F", "-C", "--dir", "--prefix", "-r", "--recursive", "--workspace", "-w", "--workspace-root", "--cwd", "--workspaces")) return null;
   const ops = operands(words, 1, pmNext(pm));
   const sub = ops.length ? words[ops[0]] : undefined;
   if (sub === undefined) return null;

@@ -20,8 +20,9 @@ export function script(name: string, head: number): Verdict {
 }
 
 /** The options a package manager takes a value for. One its manager reads the next word as the value of (`pmNext`) steps
- *  over that word; any other is read only joined to its value (`--tag=next`) before the subcommand and between `run` and
- *  the script's name, where the word after it may be the subcommand. */
+ *  over that word, and goes joined to its value; any other asks before the subcommand and between `run` and the script's
+ *  name, where the word after it may be the subcommand, and after an own subcommand goes only written apart, its value
+ *  counted among the subcommand's words. */
 const PM_VALUE = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd", "--reporter", "--loglevel", "--workspace-dir", "--depth", "--audit-level", "--workspace-concurrency", "--resume-from", "--test-pattern", "--omit", "--include", "--tag"]);
 
 /** The options each package manager reads the next word as the value of when it is written apart (item 287b, the third
@@ -94,7 +95,10 @@ export function strangePmOption(words: string[], from: number, to: number, pm: s
       if (words[i + 1] === "true" || words[i + 1] === "false") return w;
       continue;
     }
-    if (PM_VALUE.has(name) && (w.includes("=") || !ahead)) continue;
+    // Joined to its value, only an option its manager takes a value for goes (item 287b, the fourth review of #1221): to
+    // pnpm `--include` is a start of the flag `--include-workspace-root`, and nopt hands a flag's joined value on as a word
+    // of its own, so `pnpm --include=release test` runs `release` (pnpm 12.23.0 on this Mac, and 9 and 10).
+    if (PM_VALUE.has(name) && !w.includes("=") && !ahead) continue;
     return w;
   }
   return null;
