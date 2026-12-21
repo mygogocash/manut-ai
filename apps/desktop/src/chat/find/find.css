@@ -10,12 +10,48 @@
   top: 8px;
   right: 20px;
   max-width: calc(100% - 40px);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
   --rise-by: calc(var(--arrive-by) * -1);
   animation: var(--anim-arrive);
+}
+.cfind-main {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
 }
 .cfind .tfind-q {
   flex: 1 1 150px;
   width: auto;
+}
+.cfind .k-btn.cfind-act {
+  min-height: 22px;
+  height: 22px;
+  padding: 0 8px;
+  font-size: var(--fs-12);
+  border-radius: var(--r-sm);
+  white-space: nowrap;
+  flex: none;
+}
+.cfind-older {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 2px 1px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.cfind-older-text {
+  min-width: 0;
+  line-height: 1.35;
+}
+.cfind-older.is-error .cfind-older-text {
+  color: var(--danger);
 }
 
 /* A web view with the highlight API: the browser paints each match behind its text. Only these properties apply. */

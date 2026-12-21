@@ -10,6 +10,7 @@
 // holds, while the account's list of workspaces can be empty or old at the moment of a sign-out (offline, or not read yet).
 import { forgetCarried } from "../chat/box/carry";
 import { forgetWaiting } from "../chat/box/later";
+import { forgetReplyDestinations } from "../chat/box/replyDestination";
 import { snapshotCleared } from "../computer/snapshot";
 import { onSignOutOnPurpose } from "../runtime/http";
 import { getStore } from "../state/store";
@@ -43,6 +44,7 @@ export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): 
   forgetDrafts();
   forgetStash();
   forgetCarried();
+  forgetReplyDestinations();
   resetHeld();
   forgetWaiting();
   forgetResumeDrafts();

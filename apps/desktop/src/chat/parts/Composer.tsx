@@ -4,6 +4,8 @@ import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
+import { Icon } from "../../ui/icons";
+import { NewThreadIcon } from "../../threads/NewThreadIcon";
 import { AttachButton, Chips, chipsFor, dropSmallerIfAnimated, pluginName, useDropZone, withoutSmaller, type Chip } from "./Attach";
 import { MAX_FILES, holdsPictureOrPdf, leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
@@ -14,7 +16,7 @@ import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
 import { draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
-import { draftEpoch, draftGen, draftShop, isCodingKey, useDraftEpoch, useDraftGen } from "../../app/draftScope";
+import { draftEpoch, draftGen, draftShop, isCodingKey, shopOf, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
@@ -23,6 +25,7 @@ import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, ty
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
 import { isPaused } from "../box/mentionState";
 import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
+import { clearReplyDestination, consumeReplyDestination, useReplyDestination, withReplyDestination } from "../box/replyDestination";
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
@@ -347,9 +350,11 @@ function ComposerBox({
   // notes and other chats' context this chat's box carries (item 97); only the ones that may go here count as something to send
   const carried = useCarried(bot.name, home);
   const going = goes(carried, scope);
+  // visible, removable reply destination carried from Find (UX U03, #1131), scoped by workspace and chat
+  const replyDest = useReplyDestination(bot.name, home);
   const has = text.trim().length > 0 || good.length > 0 || folders.length > 0 || going.length > 0;
-  /** What goes: the carried chips that may, then the text with its folders on their own lines. */
-  const full = () => withCarried(folders.length ? withFolders(text, folders) : text, carried, scope);
+  /** What goes: the reply destination quote (if any), the carried chips that may, then the text with its folders on their own lines. */
+  const full = () => withReplyDestination(withCarried(folders.length ? withFolders(text, folders) : text, carried, scope), replyDest);
   /** A send or Cmd+S took the chips that may go here; refused ones stay, as red files do. The chat keeps every shop they
    *  passed through, so its own chips carry them on (item 121). Only the ones it took leave, read off the chat's list as it is
    *  now: a send that takes a while leaves the box open (item 248), and a chip brought in meanwhile is the next message's. */
@@ -773,7 +778,7 @@ function ComposerBox({
 
   useLayoutEffect(() => {
     if (autoFocus) ref.current?.focus();
-  }, [autoFocus, bot.name, reply?.session_id]);
+  }, [autoFocus, bot.name, reply?.session_id, replyDest?.id]);
 
   // "Ask in chat" from the Runs drawer: the text lands here for the person to edit and send.
   const draft = store.ui.draft;
@@ -960,6 +965,7 @@ function ComposerBox({
       wentFrom(taken);
       setFolders([]);
       sentCarried();
+      consumeReplyDestination(bot.name, home);
       // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
       for (const c of saved) if (c.url) URL.revokeObjectURL(c.url);
       const took = new Set(saved.map((c) => c.id));
@@ -1100,6 +1106,7 @@ function ComposerBox({
       wentFrom(taken);
       setFolders([]);
       sentCarried();
+      consumeReplyDestination(bot.name, home);
       // Home can fail to open the chat after reporting the send. Its files belong to the bubble
       // from this point, including their preview URLs. Files added since belong to the next message.
       if (good.length && onSendFiles) {
@@ -1252,7 +1259,25 @@ function ComposerBox({
           : lead === "/" ? "sigil" : null;
   const showStop = running && !has;
   // the suggestion shows only in an empty box that is not waiting on anything else: no text, file, folder, reply or running turn
-  const ghost = suggestion && !text && !has && !offline && !reply && !running && !sending ? suggestion : null;
+  const ghost = suggestion && !text && !has && !offline && !reply && !replyDest && !running && !sending ? suggestion : null;
+
+  /** Clear the active reply destination chip, restoring the previous destination and keeping focus in the composer. */
+  const clearReplyDest = () => {
+    // Move focus to the textarea before removing the focused chip button so focus never drops to document.body.
+    ref.current?.focus();
+    const res = clearReplyDestination(bot.name, home);
+    if (res?.cleared.previousReply && !res.restored && !cleared() && shopOf(home) === shopOf()) {
+      store.setReplyTo(res.cleared.previousReply, bot.name);
+    }
+  };
+  /** Clear a `./chat` / `./thread` destination chip: strip the leading command prefix while keeping any typed message text. */
+  const clearNewThreadDest = () => {
+    if (!threadCmd) return;
+    ref.current?.focus();
+    const rest = threadCmd.first;
+    placeCaret.current = rest.length;
+    edit(rest);
+  };
 
   // the parts of the row: the +, the text field and Send (or Stop); `rows` puts the field above the others
   const attachEl = (onSendFiles || onFolder || !!mentions || actions) && (
@@ -1285,11 +1310,13 @@ function ComposerBox({
             ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
             : ghost
               ? ghost
-              : reply
-              ? t("cmp.replyThere", { bot: bot.display_name })
-              : asking
-                ? t("cmp.asking")
-                : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
+              : replyDest
+                ? t("cmp.replyDestPlaceholder", { place: replyDest.destination })
+                : reply
+                  ? t("cmp.replyThere", { bot: bot.display_name })
+                  : asking
+                    ? t("cmp.asking")
+                    : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
         }
         aria-label={labelText ?? t("cmp.message", { bot: bot.display_name })}
         // near the limit the field is described by the count in words (the counter beside Send is drawn for the eye only)
@@ -1459,9 +1486,10 @@ function ComposerBox({
             e.preventDefault();
             // Cmd+Enter does the other of wait and add now while an answer runs; any other Enter is a plain send
             void send(sendKey(e) ?? "enter");
-          } else if (e.key === "Backspace" && !text && reply) {
+          } else if (e.key === "Backspace" && !text && (replyDest || reply)) {
             e.preventDefault();
-            onClearReply?.();
+            if (replyDest) clearReplyDest();
+            else onClearReply?.();
           }
         }}
       />
@@ -1627,10 +1655,62 @@ function ComposerBox({
               aria-label={t("cmp.removeReply")}
               title={t("cmp.remove")}
               onClick={() => {
-                onClearReply?.();
+                // Move focus to the textarea before removing the chip so focus never drops to document.body.
                 ref.current?.focus();
+                onClearReply?.();
               }}
               data-testid="reply-chip-remove"
+            >
+              <CloseIcon />
+            </button>
+          </span>
+        )}
+        {replyDest && (
+          <span
+            className="reply-dest-chip"
+            data-testid="reply-dest-chip"
+            data-kind={replyDest.kind}
+            data-target={replyDest.targetChat}
+          >
+            <Icon name="message" />
+            <span className="rc-t">
+              <span className="rc-place">{t("cmp.replyDest", { place: replyDest.destination })}</span>
+              {replyDest.excerpt && (
+                <span className="rc-excerpt" title={replyDest.excerpt} data-testid="reply-dest-excerpt">
+                  · “{replyDest.excerpt}”
+                </span>
+              )}
+            </span>
+            <button
+              type="button"
+              className="rc-x"
+              aria-label={t("cmp.removeDest", { place: replyDest.destination })}
+              title={t("cmp.remove")}
+              onClick={clearReplyDest}
+              data-testid="reply-dest-remove"
+            >
+              <CloseIcon />
+            </button>
+          </span>
+        )}
+        {!replyDest && threadCmd && (
+          <span
+            className="reply-dest-chip"
+            data-testid="reply-dest-chip"
+            data-kind="new-thread"
+            data-target={bot.name}
+          >
+            <NewThreadIcon />
+            <span className="rc-t">
+              <span className="rc-place">{t("cmp.newThreadDest", { bot: bot.display_name })}</span>
+            </span>
+            <button
+              type="button"
+              className="rc-x"
+              aria-label={t("cmp.removeDest", { place: t("cmp.newThreadDest", { bot: bot.display_name }) })}
+              title={t("cmp.remove")}
+              onClick={clearNewThreadDest}
+              data-testid="reply-dest-remove"
             >
               <CloseIcon />
             </button>
