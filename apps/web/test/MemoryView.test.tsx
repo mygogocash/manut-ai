@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Fact, type Memory, type PilotApi, type Shop } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
@@ -415,6 +415,28 @@ describe("where the focus goes on Forget (item 378's review)", () => {
     answer.reject(new ApiError(500, "internal"));
     await waitFor(() => expect(focused()?.textContent).toBe("Keep it"));
     expect(within(rowWith(WAITING, "Waiting words")).getByRole("alert")).toBeTruthy();
+  });
+
+  // A Forget still on its way when the operator picks another shop answers after its row went with that shop's board, so it
+  // must move no focus in the page drawn for the other shop (whose Remember box has the same id).
+  it("moves no focus in another shop's page when a Forget answers after the shop was changed", async () => {
+    const answer = deferred<{ id: string }>();
+    const shops = [...owner, { tenant: "t2", name: "Willow Bakery", ownerName: "Dao", consent: false }];
+    const getMemory = vi.fn(async (tenant: string) => ({ tenant, facts: [WAITING_OWN(`${tenant}-f1`)], forgottenCount: 0 }));
+    memoryView(stubApi({ getMemory, forgetFact: vi.fn(() => answer.promise) }), shops, "t1");
+    await screen.findByRole("list", { name: WAITING });
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Forget" }));
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Yes, forget it" }));
+    const picker = document.getElementById("memory-shop") as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: "t2" } });
+    await waitFor(() => expect(getMemory).toHaveBeenLastCalledWith("t2"));
+    const forgetHere = await within(await screen.findByRole("list", { name: WAITING })).findByRole("button", { name: "Forget" });
+    forgetHere.focus();
+    // The late answer runs through promises alone, so emptying the microtask queue runs it to its end.
+    await act(async () => answer.resolve({ id: "t1-f1" }));
+    for (let i = 0; i < 12; i++) await act(async () => { await Promise.resolve(); });
+    expect(focused()).toBe(forgetHere);
+    expect(focused()?.id).not.toBe("memory-new");
   });
 });
 

@@ -375,8 +375,12 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
       setFocusNext("keep");
       return;
     }
+    // A row no longer on the page went with its shop's board (another shop was picked while the Forget was on its way): the
+    // page now drawn is another shop's, whose Remember box has the same id, so a late answer moves no focus there.
+    const row = rowRef.current;
+    if (!row?.isConnected) return;
     // Forgotten: the focus goes to the row beside it first, since this row's buttons go once it says so.
-    const near = (rowRef.current?.nextElementSibling ?? rowRef.current?.previousElementSibling) as HTMLElement | null;
+    const near = (row.nextElementSibling ?? row.previousElementSibling) as HTMLElement | null;
     (near ?? document.getElementById("memory-new"))?.focus();
     setGone(true);
   }
