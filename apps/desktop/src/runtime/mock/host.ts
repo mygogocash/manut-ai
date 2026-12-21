@@ -335,8 +335,8 @@ export class MockHost {
   private consumedRemovals = new Set<string>();
   /** The team's routines, in the order they were made. */
   private routines: StoredRoutine[] = [];
-  /** Bounded list of client create ids for idempotent `routine.create` retries, matching the API's 32-id cap. */
-  private routineCreateIds: { id: string; routineId: string; fingerprint: string }[] = [];
+  /** Bounded per-workspace lists of client create ids for idempotent `routine.create` retries, matching the API's 32-id cap. */
+  private routineCreateIds = new Map<string, { id: string; routineId: string; fingerprint: string }[]>();
   /** Each remembered press's run, with the time the press was made, which a retry must send unchanged as the API's must. */
   private runPresses = new Map<string, { run: RoutineLastRun; at: number }>();
   /** Practice's sample shops (shops.ts): the one every page shows, and their requests still waiting, by request id. */
@@ -492,6 +492,7 @@ export class MockHost {
     this.workspace = new MockWorkspace(OWN_SHOP);
     this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
     this.runPresses = new Map();
+    this.routineCreateIds.clear();
     this.powers.reset();
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
@@ -2281,14 +2282,21 @@ export class MockHost {
         }
         const isDraft = p.draft === true;
         const createId = typeof p.createId === "string" ? p.createId : undefined;
-        const normTrigger =
+        const shopKey = typeof p.shop === "string" ? p.shop : "";
+        const canonicalTrigger =
           made.routine.trigger.kind === "weekly"
-            ? { ...made.routine.trigger, weekdays: [...new Set(made.routine.trigger.weekdays)].sort((a, b) => a - b) }
-            : made.routine.trigger;
+            ? { kind: "weekly", weekdays: [...new Set(made.routine.trigger.weekdays)].sort((a, b) => a - b), at: made.routine.trigger.at }
+            : made.routine.trigger.kind === "daily"
+              ? { kind: "daily", at: made.routine.trigger.at }
+              : made.routine.trigger.kind === "monthly"
+                ? { kind: "monthly", day: made.routine.trigger.day, at: made.routine.trigger.at }
+                : made.routine.trigger.kind === "window"
+                  ? { kind: "window", from: made.routine.trigger.from, to: made.routine.trigger.to }
+                  : { kind: "stockBelow", threshold: made.routine.trigger.threshold };
         const fingerprint = JSON.stringify({
           name: made.routine.name,
           action: made.routine.action,
-          trigger: normTrigger,
+          trigger: canonicalTrigger,
           timeZone: made.routine.timeZone,
           asksFirst: made.routine.asksFirst,
           member,
@@ -2296,7 +2304,8 @@ export class MockHost {
           pausedReason: isDraft ? "draft" : null,
         });
         if (createId !== undefined) {
-          const prior = this.routineCreateIds.find((r) => r.id === createId);
+          const shopRecords = this.routineCreateIds.get(shopKey) ?? [];
+          const prior = shopRecords.find((r) => r.id === createId);
           if (prior) {
             if (prior.fingerprint === fingerprint) {
               const existing = this.routines.find((r) => r.routine.id === prior.routineId);
@@ -2310,7 +2319,11 @@ export class MockHost {
         const stored: StoredRoutine = { routine: finalRoutine, enabled: !isDraft, ...(isDraft ? { pausedReason: "draft" } : {}), member };
         this.routines.push(stored);
         if (createId !== undefined) {
-          this.routineCreateIds = [...this.routineCreateIds, { id: createId, routineId: finalRoutine.id, fingerprint }].slice(-CREATE_IDS_KEPT);
+          const shopRecords = this.routineCreateIds.get(shopKey) ?? [];
+          this.routineCreateIds.set(
+            shopKey,
+            [...shopRecords, { id: createId, routineId: finalRoutine.id, fingerprint }].slice(-CREATE_IDS_KEPT),
+          );
         }
         return { routine: this.routineView(stored) };
       }),

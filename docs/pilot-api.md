@@ -3062,9 +3062,9 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `GET /v1/admin/routines` | `?tenant=` | `RoutinesView` |
-| `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member?, draft?, createId? }` | `{ routine: Routine }`, switched on by default; with `draft: true`, stored paused with `pausedReason: "draft"`, `next: null`, and no clock written until resumed (`draft` must be strictly `true` if present, else 400 `invalid_request`). Optional `createId` (`ADD_ID`, 1-64 chars `[a-zA-Z0-9._-]`) is checked before writing a clock so replays return 200 with the existing routine (and conflicts return 409 `create_id_reused` for a different body or after deletion) even during a clock outage without writing orphan clocks; the ledger stores SHA-256 hex digests (never plain routine names), keeps the newest 32 ids per shop (`CREATE_IDS_KEPT`), evicting the oldest, and is wiped on tenant deletion |
+| `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member?, draft?, createId? }` | `{ routine: Routine }`, switched on by default; with `draft: true`, stored paused with `pausedReason: "draft"`, `next: null`, and no clock written until resumed (`draft` must be strictly `true` if present, else 400 `invalid_request`). Optional `createId` (`ADD_ID`, 1-64 chars `[a-zA-Z0-9._-]`) is checked before writing a clock so replays return 200 with the existing routine (and conflicts return 409 `create_id_reused` for a different body or after deletion) even during a clock outage without writing orphan clocks; if a concurrent create wins a `createId` race and a second call becomes a replay (or hits a confirmed 4xx refusal), the unused candidate clock is removed while the winning routine's clock stays; the ledger stores SHA-256 hex digests (never plain routine names), keeps the newest 32 ids per shop (`CREATE_IDS_KEPT`), evicting the oldest, and is wiped on tenant deletion |
 | `POST /v1/admin/routines/pause` | `{ tenant, routineId }` | `{ routine }`. Pausing a paused routine changes nothing and logs nothing |
-| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; writes the clock before flipping the routine and answers 503 `clock_unavailable` with nothing changed if the schedule object is unreachable; clears `pausedReason`, and removes any freshly written clock best-effort if the store refuses a former draft) |
+| `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; writes the clock before flipping the routine and answers 503 `clock_unavailable` with the routine still paused if the schedule object is unreachable, attempting best-effort clock cleanup only while confirmed still a paused draft, though an unconfirmed clock write may persist until cleaned up or skipped; clears `pausedReason`; on a confirmed store refusal/error for a former draft, cleans up the clock only after a fresh store read confirms it is still a paused draft, and never deletes the clock when the store reply is lost) |
 | `POST /v1/admin/routines/remove` | `{ tenant, routineId }` | `{ removed: routineId }`: the routine, its runs and its clock go |
 | `POST /v1/admin/team/pause` | `{ tenant }` | `{ team: Team }`: Pause everyone |
 | `POST /v1/admin/team/resume` | `{ tenant }` | `{ team }` |
@@ -3075,16 +3075,20 @@ the newest 10 runs, `RECENT_RUNS_LIMIT`, newest first, while storage keeps up to
 shop does not have, `no-store`), `POST /v1/routines`,
 `POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`; resume is 409 `member_off` while the
 routine's member is not on the team, writes the clock before flipping the routine, and answers 503 `clock_unavailable`
-with nothing changed if the schedule object is unreachable, removing any freshly written clock best-effort if the store
-refuses a former draft), the three removal steps below, and
+with the routine still paused if the schedule object is unreachable, though an unconfirmed clock write may persist until
+best-effort cleanup while still a paused draft or skipped when it fires; on a confirmed store refusal/error for a former
+draft, removes the clock only after a fresh read confirms the routine is still a paused draft, and never deletes the
+clock when the store reply is lost), the three removal steps below, and
 `POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). Each routine in `RoutinesView` includes `recentRuns` (up to the
 newest 10 runs, newest first, each with optional partial delivery `progress: { sent, total }`), `pausedWithEveryone`
 (true when enabled while `team.paused` is true), and `pausedReason` (`"member_removed"` when turned off automatically on
 member removal, item 365; or `"draft"` when created with `draft: true`, #1126). A draft has no clock written until
 `POST /v1/routines/resume` turns it on (writing the clock first via `ensureClocks`, then clearing `pausedReason` and
-turning it on; 503 `clock_unavailable` leaves the draft paused with no clock). Replaying `POST /v1/routines`
+turning it on; 503 `clock_unavailable` leaves the draft paused, though an unconfirmed clock write may persist until
+cleaned up or skipped when it fires). Replaying `POST /v1/routines`
 with the same `createId` and the same body checks the `createId` ledger before writing a clock, returning 200 with the
-existing routine without duplicating it or writing an orphan clock even during a clock outage; reusing one of the newest
+existing routine without duplicating it or writing an orphan clock even during a clock outage (and removing any unused
+candidate clock if a concurrent create became a replay or hit a confirmed 4xx refusal); reusing one of the newest
 32 `createId`s kept per shop with a different body or after deletion returns 409 `create_id_reused` (after 32 newer
 distinct ids, the oldest is evicted). The ledger stores SHA-256 hex digests instead of plain routine names and is wiped
 when the tenant is deleted. The session's read also lists the first-week questions the owner has

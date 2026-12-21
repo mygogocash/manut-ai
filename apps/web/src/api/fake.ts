@@ -1910,14 +1910,20 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (!isWorkerMember(member)) throw new ApiError(400, "unknown_member");
         if (!ROUTINE_WORK[member].includes(built.routine.action)) throw new ApiError(400, "wrong_member");
         const state = (db.routines[tenant] ??= routinesOf(tenant));
-        const normTrigger =
+        const canonicalTrigger =
           built.routine.trigger.kind === "weekly"
-            ? { ...built.routine.trigger, weekdays: [...new Set(built.routine.trigger.weekdays)].sort((a, b) => a - b) }
-            : built.routine.trigger;
+            ? { kind: "weekly", weekdays: [...new Set(built.routine.trigger.weekdays)].sort((a, b) => a - b), at: built.routine.trigger.at }
+            : built.routine.trigger.kind === "daily"
+              ? { kind: "daily", at: built.routine.trigger.at }
+              : built.routine.trigger.kind === "monthly"
+                ? { kind: "monthly", day: built.routine.trigger.day, at: built.routine.trigger.at }
+                : built.routine.trigger.kind === "window"
+                  ? { kind: "window", from: built.routine.trigger.from, to: built.routine.trigger.to }
+                  : { kind: "stockBelow", threshold: built.routine.trigger.threshold };
         const fingerprint = JSON.stringify({
           name: built.routine.name,
           action: built.routine.action,
-          trigger: normTrigger,
+          trigger: canonicalTrigger,
           timeZone: built.routine.timeZone,
           asksFirst: built.routine.asksFirst,
           member,

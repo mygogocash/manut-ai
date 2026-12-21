@@ -133,14 +133,6 @@ function setSelect(el: HTMLSelectElement, value: string) {
   });
 }
 
-function setInput(el: HTMLInputElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-  act(() => {
-    setter.call(el, value);
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-}
-
 function clickCheck(id: string) {
   const box = q<HTMLInputElement>(id)!;
   act(() => {
@@ -252,7 +244,7 @@ describe("RoutineDraftPanel (#1126)", () => {
     expect(props.onOpenAutomations).toHaveBeenCalledWith("pim:rt-draft-1");
   });
 
-  it("distinguishes offline (never sent, keeps form editable) from unavailable (unknown outcome, locks fields and resends exact same createId + body even after close and reopen)", async () => {
+  it("treats both offline and unavailable as unknown transport outcomes, locking fields and resending the exact same createId + body across close and reopen", async () => {
     let cidSeq = 0;
     const seen: NewRoutine[] = [];
     let mode: "offline" | "unavailable" | "ok" = "offline";
@@ -266,20 +258,8 @@ describe("RoutineDraftPanel (#1126)", () => {
     const actions = { ...stateful.actions, routineCreate };
     const nextId = () => `cid-${++cidSeq}`;
 
-    // 1. Offline: refused before sending -> fields remain editable, no fresh routineList, no unknown-outcome message.
+    // 1. Offline (may occur after send on dropped connections per api_link.rs): locks fields, retains { createId, body }, refreshes list.
     const { props } = render({ actions, newCreateId: nextId });
-    await act(async () => {
-      q("routine-draft-save")!.click();
-      await Promise.resolve();
-    });
-    expect(q("routine-draft-status")?.textContent).toBe(t("rt.offline"));
-    expect(actions.routineList).not.toHaveBeenCalled();
-    expect(q<HTMLInputElement>("routine-draft-name")!.disabled).toBe(false);
-    // Edit name while still editable after offline.
-    setInput(q<HTMLInputElement>("routine-draft-name")!, "Edited after offline");
-
-    // 2. Unavailable (lost/unknown outcome): shows "Couldn't confirm it was saved", refreshes routine.list fresh, locks fields.
-    mode = "unavailable";
     await act(async () => {
       q("routine-draft-save")!.click();
       await Promise.resolve();
@@ -289,11 +269,20 @@ describe("RoutineDraftPanel (#1126)", () => {
     expect(q<HTMLInputElement>("routine-draft-name")!.disabled).toBe(true);
     expect(q<HTMLSelectElement>("routine-draft-member")!.disabled).toBe(true);
 
+    // 2. Retrying after offline hits unavailable: still resends exact same cid-1 and body, stays locked.
+    mode = "unavailable";
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen[0]!.createId).toBe("cid-1");
+    expect(seen[1]).toEqual(seen[0]);
+
     // 3. Close and reopen the panel for the same workspace + job: fields stay locked and Save resends the EXACT SAME createId and body.
     act(() => root.render(null));
     act(() => root.render(<RoutineDraftPanel {...props} actions={actions} newCreateId={nextId} />));
     expect(q<HTMLInputElement>("routine-draft-name")!.disabled).toBe(true);
-    expect(q<HTMLInputElement>("routine-draft-name")!.value).toBe("Edited after offline");
     expect(q("routine-draft-status")?.textContent).toContain("Couldn't confirm it was saved");
 
     mode = "ok";
@@ -302,10 +291,231 @@ describe("RoutineDraftPanel (#1126)", () => {
       await Promise.resolve();
     });
     expect(seen).toHaveLength(3);
-    expect(seen[1]!.createId).toBe("cid-2");
-    expect(seen[2]).toEqual(seen[1]);
+    expect(seen[2]).toEqual(seen[0]);
     expect(stateful.created).toHaveLength(1);
     expect(q("routine-draft-confirm")).not.toBeNull();
+  });
+
+  it("records the pending save before sending so unmounting mid-save with a lost reply still reuses the exact createId on reopen", async () => {
+    let cidSeq = 0;
+    const seen: NewRoutine[] = [];
+    let rejectInFlight: (err: Error) => void = () => {};
+    const stateful = makeStatefulActions();
+    let attempt = 0;
+    const routineCreate = vi.fn((shop: string | null, params: NewRoutine) => {
+      seen.push(params);
+      attempt += 1;
+      if (attempt === 1) {
+        return new Promise<{ routine: RoutineRow }>((_yes, no) => {
+          rejectInFlight = no;
+        });
+      }
+      return stateful.actions.routineCreate(shop, params);
+    });
+    const actions = { ...stateful.actions, routineCreate };
+    const nextId = () => `cid-unmount-${++cidSeq}`;
+
+    const { props } = render({ actions, newCreateId: nextId });
+    act(() => {
+      q("routine-draft-save")!.click();
+    });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.createId).toBe("cid-unmount-1");
+
+    // Unmount mid-request, then lose the response while unmounted.
+    act(() => root.render(null));
+    await act(async () => {
+      rejectInFlight(new OpError("unavailable", t("rt.change.noReply")));
+      await Promise.resolve();
+    });
+
+    // Reopen the same workspace + job: pending save is restored, fields locked, retry reuses cid-unmount-1.
+    act(() => root.render(<RoutineDraftPanel {...props} actions={actions} newCreateId={nextId} />));
+    expect(q<HTMLInputElement>("routine-draft-name")!.disabled).toBe(true);
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toEqual(seen[0]);
+    expect(stateful.created).toHaveLength(1);
+  });
+
+  it("derives active state directly from res.routine.enabled when a create replay returns an already-enabled routine", async () => {
+    const onSaved = vi.fn();
+    const onTurnedOn = vi.fn();
+    const { actions } = makeStatefulActions({
+      routineCreate: vi.fn(async () => ({
+        routine: ROW({ enabled: true, pausedReason: null, next: Math.floor((NOW + 3600_000) / 1000) }),
+      })),
+    });
+    render({ actions, onSaved, onTurnedOn });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    expect(q("routine-draft-active")).not.toBeNull();
+    expect(q("routine-draft-confirm")).toBeNull();
+    expect(q("routine-draft-turn-on")).toBeNull();
+    expect(q("routine-draft-promise")).toBeNull();
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.turnedOn"));
+    expect(document.activeElement).toBe(q("routine-draft-open-automations"));
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(onTurnedOn).toHaveBeenCalledTimes(1);
+  });
+
+  it("reconciles unknown activation outcomes via fresh routineList (enabled, confirmed paused, and failed read) while keeping confirmed refusals retryable", async () => {
+    const draftRow = ROW({ id: "rt-rec-1", enabled: false, pausedReason: "draft" });
+    const activeRow = ROW({ id: "rt-rec-1", enabled: true, pausedReason: null, next: Math.floor((NOW + 3600_000) / 1000) });
+
+    // Outcome 1: resume reply lost (`unavailable`), fresh list shows routine is enabled -> turns on cleanly.
+    const onTurnedOn = vi.fn();
+    const actions1 = makeStatefulActions({
+      routineCreate: vi.fn(async () => ({ routine: draftRow })),
+      routineResume: vi.fn(async () => {
+        throw new OpError("unavailable", t("rt.change.noReply"));
+      }),
+      routineList: vi.fn(async () => ({ shop: "shop-a", routines: [activeRow] })),
+    }).actions;
+    render({ actions: actions1, onTurnedOn });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    clickCheck("routine-draft-check-who");
+    clickCheck("routine-draft-check-when");
+    clickCheck("routine-draft-check-asks");
+    await act(async () => {
+      q("routine-draft-turn-on")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(actions1.routineList).toHaveBeenCalledWith({ fresh: true });
+    expect(q("routine-draft-active")).not.toBeNull();
+    expect(q("routine-draft-promise")).toBeNull();
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.turnedOn"));
+    expect(onTurnedOn).toHaveBeenCalledWith(activeRow);
+
+    // Outcome 2: resume reply lost (`offline`), fresh list confirms still paused -> retryable error, Turn it on stays usable.
+    act(() => root.render(null));
+    const actions2 = makeStatefulActions({
+      routineCreate: vi.fn(async () => ({ routine: draftRow })),
+      routineResume: vi.fn(async () => {
+        throw new OpError("offline", t("rt.offline"));
+      }),
+      routineList: vi.fn(async () => ({ shop: "shop-a", routines: [draftRow] })),
+    }).actions;
+    render({ actions: actions2 });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    clickCheck("routine-draft-check-who");
+    clickCheck("routine-draft-check-when");
+    clickCheck("routine-draft-check-asks");
+    await act(async () => {
+      q("routine-draft-turn-on")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(q("routine-draft-confirm")).not.toBeNull();
+    expect(q<HTMLButtonElement>("routine-draft-turn-on")!.disabled).toBe(false);
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.turnOnStillOff"));
+
+    // Outcome 3: resume reply lost AND fresh read also fails -> drops inactive promise, shows explicit unknown state,
+    // does NOT blindly re-enable Turn it on, and Check status reconciles once the read recovers.
+    act(() => root.render(null));
+    let listShouldFail = true;
+    const actions3 = makeStatefulActions({
+      routineCreate: vi.fn(async () => ({ routine: draftRow })),
+      routineResume: vi.fn(async () => {
+        throw new OpError("unavailable", t("rt.change.noReply"));
+      }),
+      routineList: vi.fn(async () => {
+        if (listShouldFail) throw new OpError("unavailable", "down");
+        return { shop: "shop-a", routines: [activeRow] };
+      }),
+    }).actions;
+    render({ actions: actions3 });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    clickCheck("routine-draft-check-who");
+    clickCheck("routine-draft-check-when");
+    clickCheck("routine-draft-check-asks");
+    await act(async () => {
+      q("routine-draft-turn-on")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(q("routine-draft-unknown")).not.toBeNull();
+    expect(q("routine-draft-promise")).toBeNull();
+    expect(q("routine-draft-turn-on")).toBeNull();
+    expect(q("routine-draft-stage-tag")?.textContent).toBe(t("routines.draft.tagUnknown"));
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.turnOnUnknown"));
+
+    listShouldFail = false;
+    await act(async () => {
+      q("routine-draft-check-status")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(q("routine-draft-active")).not.toBeNull();
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.turnedOn"));
+
+    // Confirmed refusal (`clock_unavailable`): preserves normal retryable Draft + Turn it on without fresh list.
+    act(() => root.render(null));
+    const actions4 = makeStatefulActions({
+      routineCreate: vi.fn(async () => ({ routine: draftRow })),
+      routineResume: vi.fn(async () => {
+        throw new OpError("clock_unavailable", "Clock unavailable");
+      }),
+    }).actions;
+    render({ actions: actions4 });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    clickCheck("routine-draft-check-who");
+    clickCheck("routine-draft-check-when");
+    clickCheck("routine-draft-check-asks");
+    await act(async () => {
+      q("routine-draft-turn-on")!.click();
+      await Promise.resolve();
+    });
+    expect(actions4.routineList).not.toHaveBeenCalled();
+    expect(q("routine-draft-confirm")).not.toBeNull();
+    expect(q<HTMLButtonElement>("routine-draft-turn-on")!.disabled).toBe(false);
+    expect(q("routine-draft-status")?.textContent).toBe("Clock unavailable");
+  });
+
+  it("reflects effective night-reply authority on the confirmation checkbox if a saved draft carries a standing nightReplies allowance", async () => {
+    const { actions } = makeStatefulActions({
+      routineCreate: vi.fn(async () => ({
+        routine: ROW({
+          action: "reply",
+          asksFirst: true,
+          member: "nam",
+          nightReplies: { from: "22:00", to: "08:00", timeZone: "Asia/Bangkok", since: 1700000000 },
+          nightRepliesAllowable: true,
+        }),
+      })),
+    });
+    render({
+      actions,
+      job: { ...BASE_JOB, bot: "nam", goal: "Reply to late customer messages", again: "Every day from 22:00 to 08:00" },
+    });
+    setSelect(q<HTMLSelectElement>("routine-kind")!, "reply");
+    setSelect(q<HTMLSelectElement>("routine-draft-member")!, "nam");
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    const expectedNightLine = t("routines.night.isOn", { from: "22:00", to: "08:00" });
+    expect(q("routine-draft-preview-asks")?.textContent).toBe(expectedNightLine);
+    expect(q("routine-draft-confirm")?.textContent).toContain(expectedNightLine);
+    expect(q("routine-draft-confirm")?.textContent).not.toContain(t("routines.draft.previewAsksYes"));
   });
 
   it("shows honest paused team and removed member states with zero run times", () => {

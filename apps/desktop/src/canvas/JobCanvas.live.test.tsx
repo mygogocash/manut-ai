@@ -399,6 +399,45 @@ describe("the job canvas, mounted", () => {
     act(() => getStore().dispatch({ type: "bots", bots: [] }));
   });
 
+  it("restores focus to the canvas container when role/eligibility loss unmounts the focused draft panel", async () => {
+    const prevShops = getStore().getState().shops;
+    const baseBot = { is_default: false, model: "", provider: "", description: "", status: "online" as const, running: false };
+    try {
+      act(() => {
+        getStore().dispatch({ type: "bots", bots: [{ ...baseBot, name: "nam", display_name: "Nam" }] });
+        getStore().dispatch({
+          type: "shops",
+          current: "shop-owner",
+          list: [{ id: "shop-owner", name: "Baan Mali", role: "owner", owner: "Fon" }],
+          left: [],
+        });
+      });
+      await mount(await demoJob("late-parcels"));
+      act(() => q("job-again")!.click());
+      const nameInput = q("routine-draft-name") as HTMLInputElement;
+      act(() => nameInput.focus());
+      expect(document.activeElement).toBe(nameInput);
+
+      // Role changes to helper: both the draft panel and job-again trigger unmount, and focus moves to the stable canvas container.
+      act(() => {
+        getStore().dispatch({
+          type: "shops",
+          current: "shop-owner",
+          list: [{ id: "shop-owner", name: "Baan Mali", role: "helper", owner: "Fon" }],
+          left: [],
+        });
+      });
+      expect(q("job-again-panel")).toBeNull();
+      expect(q("job-again")).toBeNull();
+      expect(document.activeElement).toBe(host);
+    } finally {
+      act(() => {
+        getStore().dispatch({ type: "shops", list: prevShops.list, current: prevShops.current, left: prevShops.left });
+        getStore().dispatch({ type: "bots", bots: [] });
+      });
+    }
+  });
+
   it("keeps a Stop that failed settling when Something was wrong is reopened meanwhile", async () => {
     const working = await demoJob("weekend-replies");
     let fail: (e: Error) => void = () => {};

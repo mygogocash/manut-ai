@@ -13,7 +13,7 @@
 // to answer "not yet" (Something was wrong, Do this whenever, Replay as a test) are jobActions.ts's, each a short exchange
 // here that ends in a step the owner takes on purpose. A job the runtime says can be done again offers Do it again with a
 // note, sent once and read again when it ends.
-import { Fragment, useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type KeyboardEvent } from "react";
 import "../pages/mission.css";
 import { Button, Tag } from "@manut/ui-kit";
 import { t } from "../i18n";
@@ -1330,10 +1330,19 @@ export function JobCanvas({
   const mayStopRef = useRef(mayStop);
   mayStopRef.current = mayStop;
   const eligibleForRoutine = canMakeRoutine(job, owner);
+  const draftPanelFocused = useRef(false);
 
   // Close the draft routine panel if the caller is no longer the workspace owner or the job is no longer eligible.
-  useEffect(() => {
-    if (panel === "again" && !eligibleForRoutine) setPanel(null);
+  // Restore focus to the stable canvas container when eligibility loss unmounts both the panel and its entry button
+  // while focus was inside the panel.
+  useLayoutEffect(() => {
+    if (panel === "again" && !eligibleForRoutine) {
+      if (draftPanelFocused.current) {
+        draftPanelFocused.current = false;
+        document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus({ preventScroll: true });
+      }
+      setPanel(null);
+    }
   }, [panel, eligibleForRoutine]);
 
   // Sends Stop once, automatically retrying once after STOP_RETRY_MS ("Trying again…") before surfacing the error and
@@ -1670,8 +1679,12 @@ export function JobCanvas({
               routineList: s.routineList,
             }}
             onClose={() => {
+              draftPanelFocused.current = false;
               setPanel(null);
               focusInCanvas("job-again");
+            }}
+            onFocusWithinChange={(inside) => {
+              draftPanelFocused.current = inside;
             }}
             onOpenAutomations={(key) => {
               s.openAutomations(key ?? null);

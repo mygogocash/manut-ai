@@ -533,14 +533,45 @@ async function createRoutine(env: RoutineEnv, tenant: string, body: Record<strin
     }
   }
   if (!isDraft && !(await ensureClocks(env, tenant, [built.routine]))) return json({ error: "clock_unavailable" }, 503);
-  return routineAnswer(
-    await routineWrite(env, tenant, "/routines/create", {
-      routine: built.routine,
-      actor,
-      ...(createId !== undefined ? { createId } : {}),
-    }),
-    nowMs,
-  );
+  const response = await routineWrite(env, tenant, "/routines/create", {
+    routine: built.routine,
+    actor,
+    ...(createId !== undefined ? { createId } : {}),
+  });
+  if (!response) return json({ error: "routines_unavailable" }, 503);
+  const parsed = (await response.json().catch(() => null)) as
+    | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[]; error?: undefined }
+    | { error: string }
+    | null;
+  if (!parsed) return json({ error: "routines_unavailable" }, 503);
+  if ("error" in parsed && parsed.error !== undefined) {
+    if ([400, 404, 409].includes(response.status)) {
+      // Confirmed refusal: this freshly generated candidate id was never persisted, so drop its unused clock.
+      if (!isDraft) await removeClock(env, tenant, built.routine.id);
+      return json({ error: parsed.error }, response.status);
+    }
+    return json({ error: "routines_unavailable" }, 503);
+  }
+  const { routine, team, lastRun, recentRuns } = parsed as {
+    routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[];
+  };
+  // Concurrent create won the createId race and this call became a replay: drop the unused candidate clock while keeping
+  // the winning routine's clock intact.
+  if (!isDraft && routine.id !== built.routine.id) {
+    await removeClock(env, tenant, built.routine.id);
+  }
+  return json({ routine: routineView(routine, team, lastRun, nowMs, recentRuns) });
+}
+
+/// Removes a routine's clock best-effort ONLY when a fresh store read confirms the routine is still paused as a draft.
+/// If the read fails, the routine is missing, or a concurrent resume enabled it, leaves the clock untouched so an active
+/// routine never loses its clock.
+async function cleanupDraftClockIfStillDraft(env: RoutineEnv, tenant: string, routineId: string): Promise<void> {
+  const latest = await readRoutines(env, tenant);
+  const current = latest?.routines.find((routine) => routine.id === routineId);
+  if (current && current.paused && current.pausedReason === "draft") {
+    await removeClock(env, tenant, routineId);
+  }
 }
 
 async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor,
@@ -549,8 +580,8 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
   if (path === "/routines/pause") {
     return routineAnswer(await routineWrite(env, tenant, path, { routineId: body.routineId, actor }), Date.now());
   }
-  // Write the clock before flipping the routine to active (matching create): a failing schedule object must return 503
-  // `clock_unavailable` with the routine still paused, never 200 `{ paused: false }` with no clock written.
+  // Write the clock before flipping the routine to active (matching create): a failing schedule object returns 503
+  // `clock_unavailable` with the routine still paused, never 200 `{ paused: false }` without a confirmed clock write.
   const state = await readRoutines(env, tenant);
   if (!state) return json({ error: "routines_unavailable" }, 503);
   const target = state.routines.find((routine) => routine.id === body.routineId);
@@ -558,11 +589,18 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
   if (state.team.members !== null && !state.team.members.includes(target.member)) {
     return json({ error: "member_off" }, 409);
   }
-  if (!(await ensureClocks(env, tenant, [target]))) return json({ error: "clock_unavailable" }, 503);
+  const wasDraft = target.paused && target.pausedReason === "draft";
+  if (!(await ensureClocks(env, tenant, [target]))) {
+    // `ensureClocks` returning false does not prove ScheduleObject persisted nothing before failing to rearm/ack.
+    // Reconcile best-effort only while the routine is still confirmed a paused draft.
+    if (wasDraft) await cleanupDraftClockIfStillDraft(env, tenant, target.id);
+    return json({ error: "clock_unavailable" }, 503);
+  }
   const answer = await routineWrite(env, tenant, path, { routineId: body.routineId, actor });
-  // If the store refused or failed after we wrote a fresh clock for a former draft, clean up the clock best-effort.
-  if (!answer?.ok && target.paused && target.pausedReason === "draft") {
-    await removeClock(env, tenant, target.id);
+  // Never delete a clock when `answer` is null (reply lost after the store may have committed). On a confirmed store
+  // error/refusal, delete only after a fresh read confirms no concurrent resume enabled the draft.
+  if (answer !== null && !answer.ok && wasDraft) {
+    await cleanupDraftClockIfStillDraft(env, tenant, target.id);
   }
   return routineAnswer(answer, Date.now());
 }

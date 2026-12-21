@@ -2854,6 +2854,20 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const resumed = await api.resumeRoutine({ tenant: BAAN_MALI, routineId: first.id });
     expect(resumed.paused).toBe(false);
     expect(resumed.pausedReason).toBeUndefined();
+    // Canonicalizes unsorted/duplicate weekdays and reordered trigger keys for createId replay.
+    const weeklyFirst = await api.createRoutine({
+      ...NEW,
+      draft: true,
+      createId: "web-canon-1",
+      trigger: { at: "09:00", weekdays: [3, 1, 3], kind: "weekly" },
+    } as unknown as Parameters<typeof api.createRoutine>[0]);
+    const weeklyReplay = await api.createRoutine({
+      ...NEW,
+      draft: true,
+      createId: "web-canon-1",
+      trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
+    } as unknown as Parameters<typeof api.createRoutine>[0]);
+    expect(weeklyReplay.id).toBe(weeklyFirst.id);
   });
 });
 

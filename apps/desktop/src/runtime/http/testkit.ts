@@ -1421,10 +1421,20 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       if (typeof member !== "string" || !(member in WORK)) return { status: 400, json: { error: "unknown_member" } };
       if (!WORK[member].includes(routine.action)) return { status: 400, json: { error: "wrong_member" } };
       const createId = typeof input.createId === "string" ? input.createId : undefined;
+      const canonicalTrigger =
+        routine.trigger.kind === "weekly"
+          ? { kind: "weekly", weekdays: [...new Set(routine.trigger.weekdays)].sort((a, b) => a - b), at: routine.trigger.at }
+          : routine.trigger.kind === "daily"
+            ? { kind: "daily", at: routine.trigger.at }
+            : routine.trigger.kind === "monthly"
+              ? { kind: "monthly", day: routine.trigger.day, at: routine.trigger.at }
+              : routine.trigger.kind === "window"
+                ? { kind: "window", from: routine.trigger.from, to: routine.trigger.to }
+                : { kind: "stockBelow", threshold: routine.trigger.threshold };
       const fingerprint = JSON.stringify({
         name: routine.name,
         action: routine.action,
-        trigger: routine.trigger,
+        trigger: canonicalTrigger,
         timeZone: routine.timeZone,
         asksFirst: routine.asksFirst,
         member,

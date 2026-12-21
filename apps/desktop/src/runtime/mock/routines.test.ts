@@ -561,4 +561,82 @@ describe("draft routines and createId in Practice (#1126)", () => {
     expect(resumed).toMatchObject({ id: first.id, enabled: true, pausedReason: null });
     expect(resumed.next).not.toBeNull();
   });
+
+  it("canonicalizes trigger key order and unsorted/duplicate weekdays, clears createIds on reset() but not deletion, and scopes createIds per workspace", async () => {
+    const { rt, host } = await open();
+    // 1. Canonical trigger replay (unsorted/duplicate weekdays + reordered trigger keys).
+    const first = (
+      await rt.request("routine.create", {
+        shop: OWN_SHOP,
+        name: "Weekly canon",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { at: "09:00", weekdays: [3, 1, 3], kind: "weekly" } as unknown as { kind: "weekly"; weekdays: number[]; at: string },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    const replay = (
+      await rt.request("routine.create", {
+        shop: OWN_SHOP,
+        name: "Weekly canon",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    expect(replay.id).toBe(first.id);
+
+    // 2. Scoped by workspace: the same createId in another owned shop succeeds independently.
+    const secondShop = (await rt.request("shops.make", { name: "Second Practice Shop", ownerName: "Fon", template: null })).shop;
+    const otherFirst = (
+      await rt.request("routine.create", {
+        shop: secondShop.id,
+        name: "Other shop draft",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { kind: "daily", at: "10:00" },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    expect(otherFirst.id).not.toBe(first.id);
+
+    // 3. Deleting a routine keeps its createId retained (refuses reuse 409), while host.reset() clears createIds.
+    await removeWith(rt, OWN_SHOP, first.id);
+    expect(
+      await refusal(
+        rt.request("routine.create", {
+          shop: OWN_SHOP,
+          name: "Weekly canon",
+          action: "draft",
+          member: "ton",
+          timeZone: "Asia/Bangkok",
+          trigger: { kind: "weekly", weekdays: [1, 3], at: "09:00" },
+          draft: true,
+          createId: "mock-canon-1",
+        }),
+      ),
+    ).toMatchObject({ code: "create_id_reused" });
+
+    host.reset();
+    const afterReset = (
+      await rt.request("routine.create", {
+        shop: OWN_SHOP,
+        name: "Fresh after reset",
+        action: "draft",
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        trigger: { kind: "daily", at: "08:00" },
+        draft: true,
+        createId: "mock-canon-1",
+      })
+    ).routine;
+    expect(afterReset.name).toBe("Fresh after reset");
+  });
 });

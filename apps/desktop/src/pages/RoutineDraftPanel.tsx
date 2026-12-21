@@ -34,10 +34,10 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
 const dayName = (d: number) => weekdayName(new Date(2023, 0, 1 + d));
 const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
-/** Codes meaning the save request may have reached the API and its answer was lost. `offline` is intentionally excluded:
- *  `HttpHost` throws `offline` when rejecting a write before sending it (host.ts:468), so offline never locks into an
- *  unknown-outcome retry unless an earlier unknown save is already pending. */
-const UNKNOWN_SAVE: ReadonlySet<string> = new Set(["unavailable", "disconnected", "unknown", "internal"]);
+/** Codes meaning a write's transport outcome is unknown (the request may have reached the API before the link dropped).
+ *  `offline` is included because `api_link.rs` returns `offline` for post-send dropped connections as well as pre-send
+ *  cache-offline rejections, so retaining `{ createId, body }` and reconciling via fresh read is always safe. */
+const UNKNOWN_TRANSPORT: ReadonlySet<string> = new Set(["offline", "unavailable", "disconnected", "unknown", "internal"]);
 
 /** Pending save whose outcome is unknown, kept above the panel keyed by workspace + job so closing and reopening the
  *  panel still locks the fields and resends the exact same `{ createId, body }`. */
@@ -79,6 +79,7 @@ export interface RoutineDraftPanelProps {
   onOpenAutomations: (key?: string | null) => void;
   onSaved?: (routine: RoutineRow) => void;
   onTurnedOn?: (routine: RoutineRow) => void;
+  onFocusWithinChange?: (inside: boolean) => void;
 }
 
 interface Checks {
@@ -99,9 +100,10 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     initialPending ? initialPending.draft : routineDraftFor(p.job, { teamMembers: p.teamMembers, timeZone: p.timeZone }),
   );
   const [unknownSave, setUnknownSave] = useState<PendingDraftSave | null>(() => initialPending);
-  const [busy, setBusy] = useState<"save" | "resume" | "runs" | null>(null);
+  const [busy, setBusy] = useState<"save" | "resume" | "runs" | "status" | null>(null);
   const [saved, setSaved] = useState<RoutineRow | null>(null);
   const [turnedOn, setTurnedOn] = useState(false);
+  const [activationUnknown, setActivationUnknown] = useState(false);
   const [checks, setChecks] = useState<Checks>(CHECKS_NONE);
   const [memberError, setMemberError] = useState<string | null>(null);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(() =>
@@ -114,6 +116,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
   const memberRef = useRef<HTMLSelectElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const focusCheckWhoRef = useRef(false);
+  const focusOpenAutomationsRef = useRef(false);
   const mountedRef = useRef(true);
   const genRef = useRef(0);
   const shopRef = useRef(p.shop);
@@ -144,11 +147,16 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     }
   }, [p.shop, p.job.id]);
 
-  // Move focus onto the first confirmation checkbox once the checklist mounts after saving, or restore focus to the
-  // prior control after a failed save re-enables the form.
+  // Move focus onto the first confirmation checkbox (or Open in Automations if a replay returned an active routine)
+  // once the next controls mount, or restore focus to the prior control after a failed save re-enables the form.
   useEffect(() => {
     if (busy !== null) return;
-    if (focusCheckWhoRef.current && saved !== null && !turnedOn) {
+    if (focusOpenAutomationsRef.current && saved !== null && turnedOn) {
+      focusOpenAutomationsRef.current = false;
+      panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-open-automations"]')?.focus({ preventScroll: true });
+      return;
+    }
+    if (focusCheckWhoRef.current && saved !== null && !turnedOn && !activationUnknown) {
       focusCheckWhoRef.current = false;
       panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-check-who"]')?.focus({ preventScroll: true });
       return;
@@ -160,7 +168,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
         target.focus({ preventScroll: true });
       }
     }
-  }, [busy, saved, turnedOn]);
+  }, [busy, saved, turnedOn, activationUnknown]);
 
   const captureScope = () => ({
     gen: genRef.current,
@@ -194,7 +202,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
   // Once a draft is saved, or while a save's outcome is unknown, all fields lock so one panel never creates a second routine.
   const fieldsLocked = busy !== null || saved !== null || unknownSave !== null;
   const allChecked = checks.who && checks.when && checks.asks;
-  const canTurnOn = saved !== null && !turnedOn && allChecked && busy === null;
+  const canTurnOn = saved !== null && !turnedOn && !activationUnknown && allChecked && busy === null;
 
   const setName = (name: string) => {
     if (fieldsLocked) return;
@@ -272,6 +280,10 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
 
     const snap = captureScope();
     const saveKey = pendingKey(snap.shop, snap.jobId);
+    const pending: PendingDraftSave = unknownSave ?? { createId, body, draft: draftSnapshot };
+    // Record the pending save BEFORE sending so unmounting mid-request still retains `{ createId, body }` for a safe
+    // idempotent retry if the response is lost.
+    pendingDraftSaves.set(saveKey, pending);
     const priorFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // Move focus onto the panel container before disabling inputs so Enter submit never drops focus to document.body.
     panelRef.current?.focus({ preventScroll: true });
@@ -280,35 +292,37 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     setBusy("save");
     try {
       const res = await p.actions.routineCreate(snap.shop, body);
-      pendingDraftSaves.delete(saveKey);
+      // Operation bookkeeping is independent of the UI unmount guard: clear only our matching createId on confirmed answer.
+      if (pendingDraftSaves.get(saveKey)?.createId === createId) pendingDraftSaves.delete(saveKey);
       if (!stillCurrent(snap)) return;
-      focusCheckWhoRef.current = true;
+      const alreadyOn = res.routine.enabled === true;
+      focusCheckWhoRef.current = !alreadyOn;
+      focusOpenAutomationsRef.current = alreadyOn;
       restoreFocusRef.current = null;
       setUnknownSave(null);
       setSaved(res.routine);
-      setTurnedOn(false);
+      setTurnedOn(alreadyOn);
+      setActivationUnknown(false);
       setChecks(CHECKS_NONE);
       setRunsState(runsStateFromRow(res.routine));
-      setStatus({ text: t("routines.draft.saved"), bad: false });
+      setStatus({ text: t(alreadyOn ? "routines.draft.turnedOn" : "routines.draft.saved"), bad: false });
       p.onSaved?.(res.routine);
+      if (alreadyOn) p.onTurnedOn?.(res.routine);
     } catch (e) {
-      if (!stillCurrent(snap)) return;
       const why = unavailable(e);
       const code = why.kind === "unavailable" ? why.code : "unknown";
       const message = why.kind === "unavailable" ? why.message : "";
-      if (code === "offline") {
-        // Offline rejects before sending: keep any earlier unknown save locked, otherwise keep the form editable and restore focus.
-        setStatus({ text: message || t("rt.offline"), bad: true });
-        restoreFocusRef.current = priorFocus;
-      } else if (UNKNOWN_SAVE.has(code)) {
-        const kept: PendingDraftSave = unknownSave ?? { createId, body, draft: draftSnapshot };
-        pendingDraftSaves.set(saveKey, kept);
-        setUnknownSave(kept);
+      if (!UNKNOWN_TRANSPORT.has(code)) {
+        // Confirmed refusal: clear only our matching createId even if the panel unmounted in flight.
+        if (pendingDraftSaves.get(saveKey)?.createId === createId) pendingDraftSaves.delete(saveKey);
+      }
+      if (!stillCurrent(snap)) return;
+      if (UNKNOWN_TRANSPORT.has(code)) {
+        setUnknownSave(pending);
         setStatus({ text: t("routines.draft.saveUnknown"), bad: true });
         restoreFocusRef.current = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-save"]') ?? null;
         void p.actions.routineList({ fresh: true }).catch(() => undefined);
       } else {
-        pendingDraftSaves.delete(saveKey);
         setUnknownSave(null);
         if (code === "wrong_member" || code === "unknown_member") {
           const msg = problemText(code);
@@ -331,6 +345,43 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     }
   };
 
+  const reconcileActivation = async (
+    snap: { gen: number; shop: string | null; jobId: string; owner: boolean },
+    routineId: string,
+  ) => {
+    try {
+      const listed = await p.actions.routineList({ fresh: true });
+      if (!stillCurrent(snap)) return;
+      if (listed.shop === snap.shop) {
+        const fresh = listed.routines.find((r) => r.id === routineId);
+        if (fresh?.enabled === true) {
+          const autoBtn = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-open-automations"]');
+          (autoBtn ?? panelRef.current)?.focus({ preventScroll: true });
+          setActivationUnknown(false);
+          setSaved(fresh);
+          setTurnedOn(true);
+          setRunsState(runsStateFromRow(fresh));
+          setStatus({ text: t("routines.draft.turnedOn"), bad: false });
+          p.onTurnedOn?.(fresh);
+          return;
+        }
+        if (fresh !== undefined && fresh.enabled === false) {
+          setActivationUnknown(false);
+          setSaved(fresh);
+          setTurnedOn(false);
+          setRunsState(runsStateFromRow(fresh));
+          setStatus({ text: t("routines.draft.turnOnStillOff"), bad: true });
+          return;
+        }
+      }
+    } catch {
+      if (!stillCurrent(snap)) return;
+    }
+    setActivationUnknown(true);
+    setTurnedOn(false);
+    setStatus({ text: t("routines.draft.turnOnUnknown"), bad: true });
+  };
+
   const turnOn = async () => {
     if (!canTurnOn || !saved) return;
     if (!ownerRef.current) {
@@ -338,14 +389,16 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       return;
     }
     const snap = captureScope();
+    const routineId = saved.id;
     setStatus(null);
     setBusy("resume");
     try {
-      const res = await p.actions.routineResume(snap.shop, saved.id);
+      const res = await p.actions.routineResume(snap.shop, routineId);
       if (!stillCurrent(snap)) return;
       // Move focus to the stable Open in Automations button before unmounting Turn it on so focus never drops to document.body.
       const autoBtn = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-open-automations"]');
       (autoBtn ?? panelRef.current)?.focus({ preventScroll: true });
+      setActivationUnknown(false);
       setSaved(res.routine);
       setTurnedOn(true);
       setRunsState(runsStateFromRow(res.routine));
@@ -356,13 +409,31 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       const why = unavailable(e);
       const code = why.kind === "unavailable" ? why.code : "unknown";
       const message = why.kind === "unavailable" ? why.message : "";
-      const text =
-        code === "member_off"
-          ? t("routines.err.memberOff")
-          : code === "owner_only"
-            ? message || t("routines.err.ownerOnly")
-            : refusalText(code, message) || t("rt.change.refused");
-      setStatus({ text, bad: true });
+      if (UNKNOWN_TRANSPORT.has(code)) {
+        // Immediately drop the inactive guarantee so the panel never claims "Nothing runs until you turn it on." while
+        // reconciling an activation whose response was lost.
+        setActivationUnknown(true);
+        await reconcileActivation(snap, routineId);
+      } else {
+        const text =
+          code === "member_off"
+            ? t("routines.err.memberOff")
+            : code === "owner_only"
+              ? message || t("routines.err.ownerOnly")
+              : refusalText(code, message) || t("rt.change.refused");
+        setStatus({ text, bad: true });
+      }
+    } finally {
+      if (mountedRef.current && genRef.current === snap.gen) setBusy(null);
+    }
+  };
+
+  const checkActivationStatus = async () => {
+    if (!saved || busy !== null) return;
+    const snap = captureScope();
+    setBusy("status");
+    try {
+      await reconcileActivation(snap, saved.id);
     } finally {
       if (mountedRef.current && genRef.current === snap.gen) setBusy(null);
     }
@@ -390,7 +461,14 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     p.onClose();
   };
 
-  const asksSummary = preview.asksFirst ? t("routines.draft.previewAsksYes") : t("routines.draft.previewAsksNo");
+  // Reflect the routine's actual effective authority: if a saved draft carries a separately granted night-reply allowance,
+  // say so honestly instead of promising it asks on every reply.
+  const effectiveAsksFirst = saved?.asksFirst ?? preview.asksFirst;
+  const asksSummary = saved?.nightReplies
+    ? t("routines.night.isOn", { from: saved.nightReplies.from, to: saved.nightReplies.to })
+    : effectiveAsksFirst
+      ? t("routines.draft.previewAsksYes")
+      : t("routines.draft.previewAsksNo");
   const automationKey = saved ? (saved.member ? `${saved.member}:${saved.id}` : null) : null;
 
   return (
@@ -401,12 +479,16 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       role="region"
       aria-label={t("routines.draft.title")}
       data-testid="job-again-panel"
+      onFocusCapture={() => p.onFocusWithinChange?.(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) p.onFocusWithinChange?.(false);
+      }}
       onKeyDown={formKeys(busy === null ? close : undefined)}
     >
       <div className="rdraft-head">
         <span className="strong">{t("routines.draft.title")}</span>
-        <Tag tone={turnedOn ? "ok" : undefined} testId="routine-draft-stage-tag">
-          {turnedOn ? t("routines.draft.turnedOn") : t("routines.draft.tag")}
+        <Tag tone={turnedOn ? "ok" : activationUnknown ? "wait" : undefined} testId="routine-draft-stage-tag">
+          {turnedOn ? t("routines.draft.turnedOn") : activationUnknown ? t("routines.draft.tagUnknown") : t("routines.draft.tag")}
         </Tag>
       </div>
 
@@ -649,7 +731,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
             <dt>{t("routines.draft.previewAsks")}</dt>
             <dd data-testid="routine-draft-preview-asks">{asksSummary}</dd>
           </dl>
-          {!turnedOn && (
+          {!turnedOn && !activationUnknown && (
             <p className="hint" data-testid="routine-draft-promise">
               {preview.note}
             </p>
@@ -679,9 +761,9 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
         <section
           className="box rdraft-confirm"
           aria-label={t("routines.draft.confirmTitle")}
-          data-testid={turnedOn ? "routine-draft-active" : "routine-draft-confirm"}
+          data-testid={turnedOn ? "routine-draft-active" : activationUnknown ? "routine-draft-unknown" : "routine-draft-confirm"}
         >
-          {!turnedOn && (
+          {!turnedOn && !activationUnknown && (
             <>
               <p className="strong small">{t("routines.draft.confirmTitle")}</p>
               <div className="rdraft-checks">
@@ -710,7 +792,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
             </>
           )}
           <div className="chips">
-            {!turnedOn && (
+            {!turnedOn && !activationUnknown && (
               <Button
                 kind="primary"
                 busy={busy === "resume"}
@@ -720,6 +802,17 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
                 testId="routine-draft-turn-on"
               >
                 {t("routines.draft.turnOn")}
+              </Button>
+            )}
+            {activationUnknown && (
+              <Button
+                kind="primary"
+                busy={busy === "status"}
+                disabled={busy !== null && busy !== "status"}
+                onClick={() => void checkActivationStatus()}
+                testId="routine-draft-check-status"
+              >
+                {t("routines.draft.checkStatus")}
               </Button>
             )}
             <Button
