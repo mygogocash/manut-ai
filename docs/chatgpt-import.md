@@ -7,15 +7,19 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
 
 - **Once inline after the first result, or on explicit request in chat (UX G01, #1110)**: finishing or skipping first-run
   setup arms `manut.chatgptOffer = "pending"` (`offer.ts`) without opening a blocking modal over Home. After the first
-  completed live chat result (ignoring pre-seeded history, running or partial turns, and helped workspaces, and waiting for
-  Bring over's own coding offer when this launch has one), `ChatgptInlineOffer` renders one non-blocking inline card
-  (*Coming from ChatGPT?*, with *Bring over from ChatGPT* and *Not now*) and immediately marks `manut.chatgptOffer = "1"`
-  so reloading or switching workspaces does not show it again (unreadable storage counts as done so it does not nag; a
-  write-only storage failure holds done in memory for the current run). Anytime the person explicitly asks in chat to import
-  from ChatGPT (`matchChatgptImportRequest`, capped at 500 characters across EN, TH, JA, KO, and ZH with negation checks),
-  the same inline card appears for that message and remembers dismissals per `shop:chat:messageId` (up to 200 entries in
-  `manut.chatgptOffer.dismissed`, dropping the oldest past the cap). Nothing is read or uploaded until the person clicks
-  *Bring over from ChatGPT*, chooses their export file, and confirms Import.
+  completed live chat result (recorded when a live non-replay turn finishes, ignoring restored history, pre-seeded demo
+  history, running or partial turns, and helped workspaces, and waiting for Bring over's own coding offer when this launch
+  has one), `ChatgptInlineOffer` renders one non-blocking inline card (*Coming from ChatGPT?*, with *Bring over from
+  ChatGPT* and *Not now*) and immediately marks `manut.chatgptOffer = "1"` so reloading or switching workspaces does not
+  show it again (unreadable storage counts as done so it does not nag; a write-only storage failure holds done in memory
+  for the current run). Anytime the person explicitly asks in chat to import from ChatGPT (`matchChatgptImportRequest`,
+  capped at 500 characters across EN, TH, JA, KO, and ZH with negation checks and history-context qualification for generic
+  verbs), the same inline card appears for that message and remembers dismissals per `shop:chat:messageId` (durable runtime
+  ids persisted up to 200 entries in `manut.chatgptOffer.dismissed`, dropping the oldest past the cap; unhydrated `local-N`
+  ids stay in memory until reconciled on history hydration so restarts cannot collide). Before a file is chosen, nothing is
+  read from disk or `chatStore`; choosing an export `.zip` starts a local scan of that file (`scanExport`) and a local read
+  of the History index (`reloadHeads`) to preview what was found, clicking *Import* confirms writing to the local store, and
+  nothing is uploaded at either step.
 - **Settings › General › Bring over from ChatGPT** has two rows: *Your ChatGPT chats* (Choose file…) and *What ChatGPT
   remembers about you* (Paste…).
 - **The import.** One line says how to get the file (ChatGPT › Settings › Data controls › Export data, which emails a

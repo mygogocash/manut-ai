@@ -10,7 +10,7 @@ import { App } from "../app/App";
 import { resetNewChat } from "../app/newChat";
 import { Chat } from "../chat/Chat";
 import { Chatgpt } from "../chatgpt/Chatgpt";
-import { armChatgptOffer, isActiveChatgptAutoOffer, resetChatgptOfferForTests } from "../chatgpt/offer";
+import { armChatgptOffer, isActiveChatgptAutoOffer, recordLiveChatResult, resetChatgptOfferForTests } from "../chatgpt/offer";
 import { closeChatgpt } from "../chatgpt/open";
 import { setChatStoreForTests } from "../chatgpt/store";
 import { DICT, LANGS, setLang } from "../i18n";
@@ -389,6 +389,211 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
 
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
     expect(document.activeElement).toBe(host.querySelector('[data-testid="composer"]'));
+  });
+
+  it("scrolls a pinned timeline to the bottom when ChatgptInlineOffer becomes visible and leaves scrollTop untouched when scrolled up", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    const items = [
+      { kind: "user" as const, id: "u-scroll-1", ts: 100, text: "Plan my week" },
+      { kind: "assistant" as const, id: "a-scroll-1", ts: 101, text: "Here is your plan." },
+    ];
+
+    // Mount ChatgptInlineOffer inside a timeline container with items held constant so only the offer's own visibility changes.
+    act(() => {
+      root.render(
+        <div data-testid="timeline">
+          <ChatgptInlineOffer chatKey={BUDDY} items={items} running={false} />
+        </div>,
+      );
+    });
+    const timeline = host.querySelector<HTMLElement>('[data-testid="timeline"]')!;
+    let scrollHeight = 960;
+    Object.defineProperty(timeline, "clientHeight", { configurable: true, get: () => 500 });
+    Object.defineProperty(timeline, "scrollHeight", { configurable: true, get: () => scrollHeight });
+
+    // Case 1: timeline pinned near bottom (distance = 960 - 440 - 500 = 20 < 40) -> scrolls to scrollHeight when offer appears.
+    timeline.scrollTop = 440;
+    act(() => {
+      armChatgptOffer();
+      recordLiveChatResult(OWN_SHOP, BUDDY);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).not.toBeNull();
+    expect(timeline.scrollTop).toBe(960);
+
+    // Case 2: user scrolled up (distance = 960 - 100 - 500 = 360 >= 40) -> leaves scrollTop untouched when explicit offer appears.
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    timeline.scrollTop = 100;
+    const explicitItems = [...items, { kind: "user" as const, id: "srv-scroll-up", ts: 102, text: "Import my ChatGPT chats" }];
+    act(() => {
+      root.render(
+        <div data-testid="timeline">
+          <ChatgptInlineOffer chatKey={BUDDY} items={explicitItems} running={false} />
+        </div>,
+      );
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).not.toBeNull();
+    expect(timeline.scrollTop).toBe(100);
+  });
+
+  it("moves focus out of ChatgptInlineOffer when the whole component unmounts while holding focus", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+    });
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "u-unmount-focus", text: "Import my ChatGPT chats", now: Date.now() });
+    });
+
+    const composer = document.createElement("textarea");
+    composer.setAttribute("data-testid", "composer");
+    document.body.appendChild(composer);
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    try {
+      act(() => {
+        root.render(<ChatgptInlineOffer chatKey={BUDDY} items={store.getState().chats[BUDDY]?.items} running={false} />);
+      });
+      const noBtn = host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!;
+      expect(noBtn).not.toBeNull();
+      act(() => {
+        noBtn.focus();
+      });
+      expect(document.activeElement).toBe(noBtn);
+
+      // Unmount the entire ChatgptInlineOffer while its button holds focus.
+      act(() => {
+        root.render(null);
+      });
+      expect(document.activeElement).toBe(composer);
+    } finally {
+      composer.remove();
+    }
+  });
+
+  it("reconciles dismissed local-N explicit offers across history hydration and never collides across restarts", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+      root.render(<Chat />);
+    });
+    const nowMs = Date.now();
+    // Simulate a live send that assigns a local-1 ID, then user dismisses the explicit offer.
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: nowMs });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    // Ephemeral local-1 must NOT be persisted directly into localStorage.
+    expect(localStorage.getItem("manut.chatgptOffer.dismissed") ?? "").not.toContain("local-1");
+
+    // (a) History hydration replaces local-1 with durable runtime ID "srv-42": dismissal reconciles and stays suppressed.
+    act(() => {
+      store.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: nowMs + 1000,
+        res: {
+          session_id: "s1",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "srv-42", role: "user", text: "Import my ChatGPT chats", ts: nowMs / 1000 }],
+        },
+      });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    expect(localStorage.getItem("manut.chatgptOffer.dismissed") ?? "").toContain("srv-42");
+
+    // (b) Simulate an app restart (clearing in-memory offer state and resetting localSeq to 1) with a fresh local-1 request:
+    // it must NOT collide with the earlier session's local-1 and MUST show the explicit offer.
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    root = createRoot(host);
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: nowMs + 2000 });
+      root.render(<Chat />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+  });
+
+  it("does not claim pending auto offer from restored hydrated history, then claims once after a new live turn completes", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    armChatgptOffer();
+    expect(localStorage.getItem("manut.chatgptOffer")).toBe("pending");
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+      root.render(<Chat />);
+    });
+    const nowSec = Math.floor(Date.now() / 1000) + 60;
+    // Hydrate an existing chat with non-seed user + assistant messages from prior history (replacing any prior test items).
+    act(() => {
+      store.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: Date.now(),
+        res: {
+          session_id: "s-old",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [
+            { id: "hist-u-1", role: "user", text: "Old question", ts: nowSec - 10 },
+            { id: "hist-a-1", role: "assistant", text: "Old answer", ts: nowSec },
+          ],
+        },
+      });
+    });
+    await flush();
+
+    // Restored history must NOT claim or burn the pending offer.
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    expect(localStorage.getItem("manut.chatgptOffer")).toBe("pending");
+
+    // Completing a new live turn now claims and renders the inline offer once.
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "local-live-1", text: "New task", now: Date.now() });
+      store.dispatch({
+        type: "event",
+        ev: { event: "message", bot: BUDDY, id: "live-a-1", text: "Here is your live result." },
+        now: Date.now(),
+      });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("first-result");
+    expect(localStorage.getItem("manut.chatgptOffer")).toBe("1");
   });
 
   it("keeps optional setup reachable from Settings in all four locales and both themes", () => {

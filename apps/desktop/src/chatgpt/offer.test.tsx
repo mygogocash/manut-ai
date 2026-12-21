@@ -218,6 +218,10 @@ describe("first result and explicit request detection", () => {
       "Import my ChatGPT chats",
       "Can I bring over from ChatGPT?",
       "Help me export from chat gpt",
+      "Move my chats from ChatGPT",
+      "Transfer ChatGPT history here",
+      "Upload my ChatGPT export",
+      "Load ChatGPT conversations",
       "นำเข้าแชตจาก ChatGPT ให้หน่อย",
       "ChatGPT の履歴を取り込みたい",
       "ChatGPT 채팅 가져오기",
@@ -239,6 +243,8 @@ describe("first result and explicit request detection", () => {
       "",
       "Help me plan my week",
       "I used ChatGPT yesterday for ideas",
+      "Move the ChatGPT draft into my notes",
+      "Upload a ChatGPT screenshot to Slack",
       "Don't import my ChatGPT chats",
       "Don't export my ChatGPT chats",
       "I don't want to import my ChatGPT chats",
@@ -253,9 +259,12 @@ describe("first result and explicit request detection", () => {
       "ChatGPT에서 내보내지 마세요",
       "ChatGPT 이전하지 마세요",
       "不要导入 ChatGPT 聊天记录",
+      "不要 导入 ChatGPT 聊天记录",
       "不要导出 ChatGPT 记录",
+      "不要 导出 ChatGPT 记录",
       "别导入 ChatGPT 记录",
       "别导出 ChatGPT",
+      "别 导出 ChatGPT",
     ]) {
       expect(matchChatgptImportRequest(nope), nope).toBe(false);
     }

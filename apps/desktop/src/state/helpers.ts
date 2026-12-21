@@ -255,6 +255,26 @@ export function replyChipFor(a: Away): ReplyChip | null {
 }
 const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram" };
 
+/** Matches a hydrated runtime user row to an earlier unhydrated local row (`local-N`) using `applyOpened`'s exact rule. */
+function findLocalTwin<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
+  localItem: MessageItem,
+  server: readonly T[],
+): T | undefined {
+  const sent = localItem.sent ?? localItem.text;
+  return server.find((s) => (s.role === "user" || s.kind === "user") && s.text === sent && s.ts >= localItem.ts - 120);
+}
+
+/** Returns `[localId, durableId]` pairs for every unhydrated `local-N` user row in `prevItems` that `res.messages` replaces. */
+export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
+  const pairs: [string, string][] = [];
+  for (const item of prevItems) {
+    if (item.kind !== "user" || item.held || !item.id.startsWith("local-")) continue;
+    const twin = findLocalTwin(item, messages);
+    if (twin && twin.id !== item.id) pairs.push([item.id, twin.id]);
+  }
+  return pairs;
+}
+
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
 export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
@@ -295,9 +315,9 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
       const said = i.text.trim();
       return !server.some((s) => s.kind === "assistant" && s.text.trim() === said);
     }
-    if (i.id.startsWith("local-")) {
+    if (i.kind === "user" && i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;
-      const twin = server.find((s) => s.kind === "user" && s.text === sent && s.ts >= i.ts - 120);
+      const twin = findLocalTwin(i, server);
       // what this app already saw (the send went through) stays read until the history says when
       if (twin && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)

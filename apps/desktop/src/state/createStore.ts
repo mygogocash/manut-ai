@@ -18,7 +18,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { setDraftShop, shopOf } from "../app/draftScope";
-import { armChatgptOffer, clearChatgptAutoOfferOnScopeChange } from "../chatgpt/offer";
+import { armChatgptOffer, clearChatgptAutoOfferOnScopeChange, hasCompletedChatResult, reconcileExplicitChatgptOfferId, recordLiveChatResult } from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -55,7 +55,7 @@ import type {
   PluginRow,
   Msg,
 } from "../lib/protocol";
-import { answersSummary } from "./helpers";
+import { answersSummary, hydratedLocalPairs } from "./helpers";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import {
@@ -618,6 +618,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "error" && a.message) recordError("chat", a.message);
     else if (a.type === "send.failed") recordError("chat", a.error);
     else if (a.type === "chat.failed") recordError("chat", a.message);
+    const prev = state;
     const next = reduce(state, a);
     if (next === state) return;
     if (a.type === "shop.switched") navigation.clear();
@@ -625,7 +626,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     state = next;
     // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
     // must already read the new workspace's. A null (signed out, no list) leaves the workspace that was open.
-    if (a.type === "shops") setDraftShop(state.shops.current);
+    if (a.type === "shops") {
+      setDraftShop(state.shops.current);
+      clearChatgptAutoOfferOnScopeChange(state.shops.current);
+    }
+    // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates.
+    if (a.type === "chat.opened") {
+      const prevItems = prev.chats[a.bot]?.items;
+      if (prevItems?.length) {
+        for (const [localId, durableId] of hydratedLocalPairs(prevItems, a.res.messages)) {
+          reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId);
+        }
+      }
+    }
+    // Record completed live (non-hydrated, non-replay) assistant results so restored history never burns the pending ChatGPT offer.
+    if (a.type === "event" && ((a.ev.event === "message" && !a.ev.watch) || (a.ev.event === "turn.end" && a.ev.outcome === "done" && a.ev.replay !== true))) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      const chat = state.chats[key];
+      if (chat && hasCompletedChatResult(chat.items, !!chat.turn)) {
+        recordLiveChatResult(state.shops.current, key);
+      }
+    }
     if (a.type === "event" && a.ev.event === "turn.start") {
       clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
     }

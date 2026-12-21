@@ -42,6 +42,7 @@ import {
   dismissExplicitChatgptOffer,
   explicitOfferScope,
   hasCompletedChatResult,
+  isEphemeralMessageId,
   latestChatUserMessage,
   markChatgptOffered,
   matchChatgptImportRequest,
@@ -50,6 +51,7 @@ import {
   useChatgptOfferMade,
   useChatgptOfferPending,
   useExplicitChatgptOfferDismissed,
+  useHasLiveChatResult,
 } from "./offer";
 import { canImport } from "../importPast/ImportPast";
 import { storedOldProfile, storedWritesCode, useImportRecord } from "../importPast/offer";
@@ -831,7 +833,11 @@ export function InlineOfferView({ trigger, onYes, onNo }: InlineOfferViewProps) 
   );
 }
 
-/** Connected inline ChatGPT import offer rendered inside a chat timeline after the first completed result (once) or
+/** Matches Timeline's pinned-to-bottom threshold (40px) so revealing the inline offer scrolls a pinned timeline down
+ *  without disturbing a user who scrolled up to read earlier messages. */
+const TIMELINE_PINNED_SLOP_PX = 40;
+
+/** Connected inline ChatGPT import offer rendered inside a chat timeline after the first completed live result (once) or
  *  whenever the person explicitly asks to import from ChatGPT. */
 export function ChatgptInlineOffer({
   chatKey,
@@ -849,7 +855,9 @@ export function ChatgptInlineOffer({
   const pending = useChatgptOfferPending();
   const made = useChatgptOfferMade();
   const activeAuto = useActiveChatgptAutoOffer(shopKey, chatKey);
+  const liveResult = useHasLiveChatResult(shopKey, chatKey);
   const bring = useImportRecord();
+  const rowRef = useRef<HTMLDivElement>(null);
   const hadFocusRef = useRef(false);
   const wasVisibleRef = useRef(false);
   const openingDialogRef = useRef(false);
@@ -858,7 +866,7 @@ export function ChatgptInlineOffer({
     clearChatgptAutoOfferOnScopeChange(shopKey, chatKey);
   }, [shopKey, chatKey]);
 
-  const hasResult = hasCompletedChatResult(items, running);
+  const hasResult = liveResult && hasCompletedChatResult(items, running);
   const bringComes = canImport() && (storedWritesCode() || storedOldProfile());
   const canClaimAuto = !helped && shouldShowInlineChatgptOffer({ firstRun, pending, made, bring, bringComes, hasResult });
 
@@ -874,6 +882,16 @@ export function ChatgptInlineOffer({
   const visible = showExplicit || showAuto;
 
   useLayoutEffect(() => {
+    if (!wasVisibleRef.current && visible && rowRef.current) {
+      // Keep a pinned timeline scrolled to the bottom when the inline offer mounts (including when chat.items did not change).
+      const timeline = rowRef.current.closest<HTMLElement>('[data-testid="timeline"]');
+      if (timeline) {
+        const added = rowRef.current.offsetHeight;
+        const gap = parseFloat(getComputedStyle(timeline).rowGap || "0") || 0;
+        const distanceBefore = timeline.scrollHeight - added - gap - timeline.scrollTop - timeline.clientHeight;
+        if (distanceBefore < TIMELINE_PINNED_SLOP_PX) timeline.scrollTop = timeline.scrollHeight;
+      }
+    }
     if (wasVisibleRef.current && !visible) {
       const lostToBody =
         !document.activeElement ||
@@ -889,6 +907,21 @@ export function ChatgptInlineOffer({
     wasVisibleRef.current = visible;
   }, [visible]);
 
+  // Move focus out if the entire ChatgptInlineOffer unmounts while holding focus (and not intentionally opening ImportDialog).
+  useLayoutEffect(() => {
+    return () => {
+      if (!hadFocusRef.current || openingDialogRef.current) return;
+      const active = document.activeElement;
+      const insideOrLost =
+        !active ||
+        active === document.body ||
+        active === document.documentElement ||
+        !active.isConnected ||
+        (active instanceof Element && active.closest('[data-testid="gpt-inline-offer"]') !== null);
+      if (insideOrLost) moveFocusOutOfInlineOffer();
+    };
+  }, []);
+
   if (!visible) return null;
   const trigger: InlineOfferViewProps["trigger"] = showExplicit ? "explicit" : "first-result";
 
@@ -898,7 +931,7 @@ export function ChatgptInlineOffer({
     moveFocusOutOfInlineOffer();
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope) dismissExplicitChatgptOffer(explicitScope);
+    if (showExplicit && explicitScope && latest) dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id));
   };
 
   const onYes = () => {
@@ -906,12 +939,13 @@ export function ChatgptInlineOffer({
     openingDialogRef.current = true;
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope) dismissExplicitChatgptOffer(explicitScope);
+    if (showExplicit && explicitScope && latest) dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id));
     openChatgpt({ kind: "import" });
   };
 
   return (
     <div
+      ref={rowRef}
       className="row row-gpt-inline"
       onFocus={() => {
         hadFocusRef.current = true;
