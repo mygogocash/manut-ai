@@ -59,8 +59,9 @@ const PUSH: Row[] = [
   [`git push --no-recurse-submodules origin ${BRANCH}`, { submodules: true }, "push", "push"],
   [`git push origin ${BRANCH}`, { options: true }, "live", "push"],
   [`git push --no-push-option origin ${BRANCH}`, { options: true }, "push", "push"],
-  // only as written: a start of the name may be another option, and git refuses one that is
-  [`git push --no-f origin ${BRANCH}`, { followTags: true }, "live", "push"],
+  // only as written: a start of the name may be another option, and git refuses one that is. Since item 287b a start of a
+  // name is on no list, so it asks whatever the settings, and stays live where they make the push go live
+  [`git push --no-f origin ${BRANCH}`, { followTags: true }, "live", "unknown:kit.say.unknown"],
   // settings read with another branch say nothing of this one's push
   ["git push", { branch: "other", sends: { origin: "other" } }, "live", "push"],
 ];

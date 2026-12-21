@@ -31,16 +31,26 @@ export interface Known {
   outputs?: string;
   long1?: true;
   /** Only the names written count (item 234): `--no-name` is not read as taking back a listed `--name`. The everyday reads'
-   *  lists (`reads.ts`) are written so, since a `--no-` word can be an option of its own (`git diff --no-index`). */
+   *  lists (`reads.ts`) are written so, since a `--no-` word can be an option of its own (`git diff --no-index`). A long
+   *  name is matched as written, too, with its letter case, `-` and `_` (item 287b): getopt_long and Python's argparse take
+   *  a shortened long name as the one it begins, so `--upgrade-` is venv's `--upgrade-deps`, which would read as a listed
+   *  `--upgrade` with its `-` taken out. A name written in full is the one such a program takes. */
   literal?: true;
 }
 
 const optKey = (w: string) => (w.startsWith("--") ? `--${w.slice(2).toLowerCase().replace(/[-_]/g, "")}` : w);
 
-const setOf = (list = "", long1 = false) => new Set(list.split(/\s+/).filter(Boolean).map((w) => optKey(long1 && !w.startsWith("--") ? `-${w}` : w)));
+const setOf = (list = "", long1 = false, literal = false) =>
+  new Set(
+    list
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((w) => (long1 && !w.startsWith("--") ? `-${w}` : w))
+      .map((w) => (literal ? w : optKey(w))),
+  );
 
-/** Option names as `optionsOf` hands them to `seen` (item 287b): a long one without letter case, `-` and `_`. */
-export const optionNames = (list: string, long1 = false): ReadonlySet<string> => setOf(list, long1);
+/** Option names as `optionsOf` hands them to `seen` for a `literal` list (item 287b): as they are written. */
+export const optionNames = (list: string): ReadonlySet<string> => setOf(list, false, true);
 
 const PIP_COMMON = "-h --help --isolated -v --verbose -q --quiet --no-input --no-cache-dir --disable-pip-version-check --no-color --no-python-version-warning";
 
@@ -171,11 +181,12 @@ export function optionsOf(
   seen?: (name: string, value: string, at: number) => void,
   operand?: (word: string, at: number) => void,
 ): "change" | "unknown" | null {
-  const flags = setOf(k.flags, k.long1);
-  const values = setOf(k.values, k.long1);
-  const changes = setOf(k.changes, k.long1);
-  const optional = setOf(k.optional, k.long1);
-  const outputs = setOf(k.outputs, k.long1);
+  const literal = k.literal === true;
+  const flags = setOf(k.flags, k.long1, literal);
+  const values = setOf(k.values, k.long1, literal);
+  const changes = setOf(k.changes, k.long1, literal);
+  const optional = setOf(k.optional, k.long1, literal);
+  const outputs = setOf(k.outputs, k.long1, literal);
   /** Whether the word after a value option at `i` is its value (item 120): never one that starts with `-`, and never for one
    *  whose value is optional. */
   const takesNext = (i: number, n: string) => !optional.has(n) && takesWord(args[i + 1]);
@@ -192,8 +203,12 @@ export function optionsOf(
       continue;
     }
     if (w.startsWith("--") || k.long1) {
-      const n = optKey(`--${w.replace(/^--?/, "").split("=")[0]}`);
-      if (flags.has(n) || (!k.literal && n.startsWith("--no") && flags.has(`--${n.slice(4)}`))) continue;
+      const long = `--${w.replace(/^--?/, "").split("=")[0]}`;
+      const n = literal ? long : optKey(long);
+      // a flag of a literal list takes no value (item 287b): `--rebase=interactive` is no `--rebase`, and a program that
+      // takes a value there (git's `--rebase[=…]`, gh's `--draft=false`) is read as one whose value was not listed
+      if (flags.has(n) && !(literal && w.includes("="))) continue;
+      if (!literal && n.startsWith("--no") && flags.has(`--${n.slice(4)}`)) continue;
       if (values.has(n) || optional.has(n) || outputs.has(n)) {
         if (outputs.has(n)) change = true;
         const eq = w.indexOf("=");

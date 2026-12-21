@@ -1,8 +1,9 @@
 // What git does: the read-only and changing subcommands, fetch, branch and tag listings, config reads, and the push that goes live.
 // Its own file because it is the largest family and shares nothing with the others beyond the verdict helpers.
 import { resolve, samePath, SCP_LIKE, URL_LIKE, WIN_ABS } from "./paths";
-import { readOptions, verifiesSignature } from "./reads";
-import { has, hasExactly, hasIn, isOpt, live, operands, say, sends, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
+import { readKind, readOptions, verifiesSignature } from "./reads";
+import { has, hasExactly, hasIn, isOpt, live, operands, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
+import { writeOperands, writeOptions } from "./writes";
 import { type GitSettings, type Say, type Where } from "./types";
 
 /** The main branch's usual names: a push to one goes live. */
@@ -322,6 +323,39 @@ function configReads(args: string[], rest: string[]): boolean {
  *  its `~1`, and a path from a root, the home folder or a dot is never one. */
 const GIT_REV = /^[A-Za-z0-9@][\w@{}./-]*?(?:[~^]\d*)+$/;
 
+/** A diff's or a log's `--output` (item 287b): the words with it and its value taken out, for the subcommand's own list to
+ *  read the rest, and whether it was there. Every command that shows a diff or a log takes it (`git stash show`, `git
+ *  reflog show`), and it writes what the command shows into the file it names, so the step is a change, its path checked as
+ *  any other; it was read as one before the list was, which let an option the list does not have (`--ext-diff`, which runs
+ *  the person's diff program) come along unread. A start of its name (`--out=`) is not it, and asks. */
+function outputOf(args: readonly string[]): { args: string[]; output: boolean } {
+  const out: string[] = [];
+  let output = false;
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w === "--") {
+      out.push(...args.slice(i));
+      break;
+    }
+    if (w === "--output") {
+      output = true;
+      if (takesWord(args[i + 1])) i++;
+    } else if (w.startsWith("--output=")) output = true;
+    else out.push(w);
+  }
+  return { args: out, output };
+}
+
+/** Whether no word before `--` is an option (item 287b): for git's subcommands that change, delete or send with no list of
+ *  their options read, which take none. */
+const noOptions = (args: readonly string[]) => {
+  const end = args.indexOf("--");
+  return !(end < 0 ? args : args.slice(0, end)).some((w) => w.startsWith("-") && w !== "-");
+};
+
+/** git worktree's subcommands that change or delete (`list` reads), each with its own list or none (item 287b). */
+const WORKTREE_WRITES = new Set(["add", "remove", "prune", "move", "lock", "unlock", "repair"]);
+
 /** Whether git's own options before the subcommand turn the pager off (`--no-pager`, `-P`). */
 function noPager(words: string[]): boolean {
   for (let i = 1; i < words.length && words[i].startsWith("-"); i++) {
@@ -369,13 +403,13 @@ function gitStep(words: string[], where: Where): Verdict {
   if (["fetch", "clone", "ls-remote", "pull"].includes(sub) && has(args, "-u", "-c")) return unknownProgram("git");
   if (sub === "grep" && hasIn(GIT_GREP_VALUES, args, "-O")) return unknownProgram("git");
   if (sub === "rebase" && has(args, "-x")) return unknownProgram("git");
-  // a step that fetches from, or sends to, an address the agent wrote rather than a remote the project has
-  if ((["pull", "clone"].includes(sub) && gitAddress(rest[0] ?? "")) || (sub === "submodule" && rest.slice(1).some(gitAddress))) return sends();
+  // A step that fetches from, or sends to, an address the agent wrote rather than a remote the project has. A pull's
+  // repository is its first word that is no option and no option's value, read with its own list (item 287b): `git pull
+  // --depth 1 <address>` names the address after the depth.
+  const from = sub === "pull" ? (writeOperands("git pull", args)[0] ?? "") : (rest[0] ?? "");
+  if ((["pull", "clone"].includes(sub) && gitAddress(from)) || (sub === "submodule" && rest.slice(1).some(gitAddress))) return sends();
   // where a remote points is a setting: it decides what a later fetch reads and where a push sends
   if (sub === "remote" && ["add", "set-url"].includes(rest[0] ?? "")) return unknownProgram("git");
-  // a file it writes its output to: a change, and the path is checked as any other. Every command that shows a diff or a
-  // log takes `--output` (`git stash show`, `git reflog show`), so it is looked for in all of them.
-  if (has(args, "--output") || (["format-patch", "archive"].includes(sub) && has(args, "-o"))) return v("change", say("kit.say.change"), head);
   const history = () => v("read", say("kit.say.history"));
   const git = where.git;
   /** Whether the person's settings make this step do what `does` says (item 234b): as they were read, every one on when
@@ -384,16 +418,29 @@ function gitStep(words: string[], where: Where): Verdict {
   const bySettings = (does: (g: GitSettings) => boolean): boolean => git !== undefined && does(git ?? UNREAD);
   const settingsRun = () => v("unknown", say("kit.say.gitRuns"));
   const showsKey = () => v("unknown", say("kit.say.gitKey"));
+  const change = () => v("change", say("kit.say.change"), head);
   // A read whose every option is on its subcommand's list (item 234, `reads.ts`): any other may run a program the person's
   // settings name, start a viewer, or do what nobody has read. Words that are not options (a commit, a path, `show`) are
   // left to the rest of the reading. A read the person's settings make run a program with nothing on its line asks too
-  // (item 234b).
-  const listed = (key: string): Verdict => (!readOptions(key, args) ? unknownProgram("git") : bySettings((g) => readRuns(g, sub, args, rest)) ? settingsRun() : history());
+  // (item 234b). One that writes what it shows into a file (`--output`, an archive's `-o`) is a change (item 287b).
+  const listed = (key: string): Verdict => {
+    const o = outputOf(args);
+    const kind = readKind(key, o.args);
+    if (kind === "unknown") return unknownProgram("git");
+    if (bySettings((g) => readRuns(g, sub, o.args, rest))) return settingsRun();
+    return o.output || kind === "change" ? change() : history();
+  };
   // a log whose format checks a signature runs gpg, or whatever the person's settings name for one (item 234); and one the
   // settings make check a signature or run a driver (item 234b), which a shortlog never does (checked with git 2.54)
-  const logged = (key = "git log"): Verdict =>
-    verifiesSignature(args) || !readOptions(key, args) ? unknownProgram("git") : sub !== "shortlog" && bySettings((g) => logRuns(g, sub, args)) ? settingsRun() : history();
-  const change = () => v("change", say("kit.say.change"), head);
+  const logged = (key = "git log"): Verdict => {
+    const o = outputOf(args);
+    if (verifiesSignature(o.args) || !readOptions(key, o.args)) return unknownProgram("git");
+    if (sub !== "shortlog" && bySettings((g) => logRuns(g, sub, o.args))) return settingsRun();
+    return o.output ? change() : history();
+  };
+  // Every step below that changes, deletes or sends is read from its subcommand's list too (item 287b, `writes.ts`), and
+  // one with no list (`noOptions`) takes no option: any other asks.
+  const unread = () => unknownProgram("git");
   const del = (s: Say = say("kit.say.delete")) => v("delete", s, "exact");
   // what may switch, rename or detach the branch checked out, or set where it is pushed (item 120)
   const moving = (r: Verdict): Verdict => ({ ...r, moves: true });
@@ -442,16 +489,20 @@ function gitStep(words: string[], where: Where): Verdict {
     case "archive":
       return has(args, "--remote") ? unknownProgram("git") : listed("git archive");
     case "bisect":
-      return rest[0] === "run" ? unknownProgram("git") : moving(change());
+      // `run` runs the command it is given, and `visualize` (`view`) starts gitk, or a log the settings may make run a
+      // program (item 287b); its own options were not read
+      if (["run", "visualize", "view"].includes(rest[0] ?? "") || !noOptions(args)) return unread();
+      return moving(change());
     case "reflog": {
-      // git 2.54's reflog also drops a ref's whole log and writes an entry of its own (item 234)
-      if (has(args, "expire", "delete", "drop")) return del();
-      if (has(args, "write")) return v("change", say("kit.say.change"), "exact");
+      // git 2.54's reflog also drops a ref's whole log and writes an entry of its own (item 234), with no option read
+      if (has(args, "expire", "delete", "drop")) return noOptions(args) ? del() : unread();
+      if (has(args, "write")) return noOptions(args) ? v("change", say("kit.say.change"), "exact") : unread();
       // with no subcommand of its own it is `reflog show`, which takes a log's options
       const act = words[head] ?? "";
       return ["list", "exists"].includes(act) ? listed(`git reflog ${act}`) : logged();
     }
     case "commit": {
+      if (!writeOptions("git commit", args)) return unread();
       // the file a message or a template is read from (`-F`, `--file`, `-t`) is a path like any other: a key read into a
       // message would leave with the next push, and no read of the folder sees it (item 120)
       const text = textAfter(words, ["-m", "--message", "--author", "--date", "-C", "-c", "--fixup", "--squash"]);
@@ -459,6 +510,7 @@ function gitStep(words: string[], where: Where): Verdict {
       return v("change", say("kit.say.commit"), head, { saves: true, text, ...(fromFile ? { fromFile: true as const } : {}) });
     }
     case "switch":
+      if (!writeOptions("git switch", args)) return unread();
       // `-C` makes a branch of that name again where it is told, its commits lost as a reset loses them (item 120)
       if (has(args, "--force", "-f", "--discard-changes", "-C", "--force-create")) return moving(del(say("kit.say.discard")));
       return moving({ ...change(), text: textAfter(words, ["-c", "--create", "-C", "--force-create"]) });
@@ -472,6 +524,8 @@ function gitStep(words: string[], where: Where): Verdict {
     case "init":
     case "notes":
     case "clone": {
+      // notes and clone have no list, so they take no option
+      if (!writeOptions(`git ${sub}`, args)) return unread();
       const r = { ...change(), text: textAfter(words, ["-m", "--message", "-b", "--branch", "-c", "--config", "--origin", "-o"]) };
       // a rebase leaves the branch detached while it stops, and a clone or an init makes another repository to work in
       if (["rebase", "init", "clone"].includes(sub)) return moving(r);
@@ -481,33 +535,42 @@ function gitStep(words: string[], where: Where): Verdict {
       return r;
     }
     case "checkout": {
+      if (!writeOptions("git checkout", args)) return unread();
       if (has(args, "--force", "-f", "-B")) return moving(del(say("kit.say.discard")));
       if (hasExactly(args, "-b", "--orphan")) return moving(change());
       const discards = args.includes("--") || rest.some((w) => w === "." || /\.[^./\\]+$/.test(w.split(/[\\/]/).pop() ?? ""));
       return moving(discards ? del(say("kit.say.discard")) : change());
     }
     case "restore":
+      if (!writeOptions("git restore", args)) return unread();
       return hasExactly(args, "--staged", "-S") && !has(args, "--worktree", "-W") ? change() : del(say("kit.say.discard"));
     case "reset":
+      if (!writeOptions("git reset", args)) return unread();
       return has(args, "--hard", "--keep", "--merge") ? del(say("kit.say.discard")) : change();
     case "clean":
-      // `-x` and `-X` take the files git ignores too: the agents' local settings, keys, what the developer keeps out of git
+      // `-x` and `-X` take the files git ignores too: the agents' local settings, keys, what the developer keeps out of git,
+      // so they are on the list of a dry run only, which deletes nothing
       if (hasExactly(args, "-n", "--dry-run")) return listed("git clean");
-      return has(args, "-x", "-X") ? unknownProgram("git") : del();
+      return writeOptions("git clean", args) ? del() : unread();
     case "rm":
+      if (!writeOptions("git rm", args)) return unread();
       return { ...(hasExactly(args, "--cached") ? change() : del()), staged: true };
     case "gc":
     case "prune":
     case "filter-branch":
     case "filter-repo":
-      return del();
+      // their options were not read: filter-branch's and filter-repo's filters run the commands they are given
+      return noOptions(args) ? del() : unread();
     case "update-ref": {
+      if (!writeOptions("git update-ref", args)) return unread();
       // it sets a ref to any commit: the branch checked out, or another, moved back as `reset --hard` would (item 120)
       if (has(args, "-d")) return moving(del());
       const ref = rest[0] ?? "";
       return { ...moving(del(say("kit.say.discard"))), ...(ref.startsWith("refs/tags/") ? { tags: [ref.slice("refs/tags/".length)] } : {}) };
     }
     case "branch":
+      // a listing is read by `onlyLists`; anything else by the list of what makes, moves, copies or deletes one
+      if (!onlyLists(args, "branch") && !writeOptions("git branch", args)) return unread();
       if (has(args, "-d", "-D", "--delete")) return del();
       // a branch moved to another commit, or another renamed or copied over it, loses its commits as a reset does (item 120)
       if (has(args, "-f", "--force", "-M", "-C")) return moving(del(say("kit.say.discard")));
@@ -516,34 +579,49 @@ function gitStep(words: string[], where: Where): Verdict {
       if (onlyLists(args, "branch")) return verifiesSignature(args) ? unknownProgram("git") : history();
       return moving(change());
     case "tag": {
+      if (!onlyLists(args, "tag") && !writeOptions("git tag", args)) return unread();
       if (has(args, "-d", "--delete")) return del();
       if (onlyLists(args, "tag")) return verifiesSignature(args) ? unknownProgram("git") : history();
       // the tag it makes, by its name, for a push of it later (item 120)
       const name = operands(words, head, new Set(["-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup"])).map((i) => words[i])[0];
-      return { ...change(), text: textAfter(words, ["-m", "--message"]), ...(name ? { tags: [name] } : {}) };
+      // with `-f` it moves a tag that is there already, and where that tag pointed is lost, as a reset loses commits (item 287b)
+      const made = has(args, "-f", "--force") ? del(say("kit.say.discard")) : change();
+      return { ...made, text: textAfter(words, ["-m", "--message"]), ...(name ? { tags: [name] } : {}) };
     }
     case "stash": {
       // git takes a stash's subcommand only as the word right after `stash`: with an option first it is a push, and the
       // word after `-m` is its message (`git stash -m list` stashes the changes away)
       const act = words[head] ?? "";
-      if (["drop", "clear"].includes(act)) return del();
       // `stash list` takes a log's options, and `stash show` a diff's (item 234)
       if (act === "list") return logged();
       if (act === "show") return listed("git stash show");
+      // each other is read from its own list (item 287b): a push (`save` is its old name) with an option first, as git reads it
+      const pushed = act === "" || act.startsWith("-");
+      const key = pushed || act === "save" ? "git stash push" : act === "pop" ? "git stash apply" : `git stash ${act}`;
+      if (!writeOptions(key, words.slice(pushed ? head : head + 1))) return unread();
+      if (["drop", "clear"].includes(act)) return del();
       // `stash branch` makes a branch and checks it out
       const r = { ...change(), text: textAfter(words, ["-m", "--message"]) };
       return act === "branch" ? moving(r) : r;
     }
-    case "worktree":
-      if (["remove", "prune"].includes(rest[0] ?? "")) return moving(del());
+    case "worktree": {
+      // its subcommand is the word right after `worktree`
+      const act = words[head] ?? "";
+      if (act === "list") return listed("git worktree list");
+      if (!WORKTREE_WRITES.has(act) || !writeOptions(`git worktree ${act}`, words.slice(head + 1))) return unread();
+      if (["remove", "prune"].includes(act)) return moving(del());
       // `add -B` makes the branch again where it is told, and `--force` checks out one already checked out elsewhere (item 120)
-      if (rest[0] === "add" && has(args, "-B", "-f", "--force")) return moving(del(say("kit.say.discard")));
-      return rest[0] === "list" ? listed("git worktree list") : moving(change());
+      if (act === "add" && has(args, "-B", "-f", "--force")) return moving(del(say("kit.say.discard")));
+      return moving(change());
+    }
     case "submodule":
       if (rest[0] === "foreach") return unknownProgram("git");
-      return rest[0] === "status" || !rest.length ? listed("git submodule") : moving(change());
+      if (rest[0] === "status" || !rest.length) return listed("git submodule");
+      // the options of its changes (`update --init`, `add`, `sync`) were not read (item 287b)
+      return noOptions(args) ? moving(change()) : unread();
     case "remote": {
-      if (["remove", "rm"].includes(rest[0] ?? "")) return del();
+      // its changes (`rename`, `prune`, `update`, `set-head`) and its removal take no option (item 287b)
+      if (["remove", "rm"].includes(rest[0] ?? "")) return noOptions(args) ? del() : unread();
       // a remote's address that holds a key, which these print as it is written (item 234b)
       if (!rest.length) return has(args, "-v", "--verbose") && bySettings((g) => keyed(g)) ? showsKey() : listed("git remote");
       const names = rest.slice(1);
@@ -551,7 +629,7 @@ function gitStep(words: string[], where: Where): Verdict {
       // run (item 234b, the lead's review)
       const talks = (rest[0] === "show" && !has(args, "-n")) || ["update", "prune"].includes(rest[0] ?? "");
       if (talks && bySettings((g) => g.fetchRuns)) return settingsRun();
-      if (!["show", "get-url"].includes(rest[0] ?? "")) return change();
+      if (!["show", "get-url"].includes(rest[0] ?? "")) return noOptions(args) ? change() : unread();
       return names.length && bySettings((g) => names.some((n) => keyed(g, n))) ? showsKey() : listed(`git remote ${rest[0]}`);
     }
     case "config": {
@@ -572,8 +650,12 @@ function gitStep(words: string[], where: Where): Verdict {
       // a setting can name a program git runs later (an alias, a pager, a hook folder), so changing one is never a safe step
       return configReads(args, rest) ? history() : unknownProgram("git");
     }
-    case "push":
-      return { ...push(words, head, where), sends: true };
+    case "push": {
+      // Its list has every option that makes a push go live or delete, which `push` reads, and none that runs a program. An
+      // option not on it asks, and a push `push` reads as going live (a start of `--branches`) stays live, the stricter.
+      const r: Verdict = { ...push(words, head, where), sends: true };
+      return writeOptions("git push", args) ? r : { ...strictest([r, unread()]), saves: true, sends: true };
+    }
     default:
       return unknownProgram("git");
   }

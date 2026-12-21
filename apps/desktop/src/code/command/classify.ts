@@ -15,6 +15,7 @@ import { LISTED_READS, readKind, readOperands } from "./reads";
 import { changeFolder } from "./cd";
 import { guardedPath } from "./protected";
 import { lang, pip, python } from "./languages";
+import { fileOptions } from "./writes";
 import { deployer, docker, web } from "./deploy";
 import { phoneTool } from "./phone";
 
@@ -288,7 +289,8 @@ export function classify(words: string[], where: Where): Verdict {
     if (kind === "unknown") return unknownProgram(name);
     return kind === "change" ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read"));
   }
-  if (name === "tee") return (v("change", say("kit.say.change"), 1));
+  // what writes, deletes or packs files is read from its own list too (item 287b, `writes.ts`): any other option asks
+  if (name === "tee") return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
   if (name === "cd" || name === "chdir") return changeFolder(words, where);
   // the folder stack, a script read into this shell and text run as a command can each move the shell anywhere
   if (["pushd", "popd", "source", ".", "eval"].includes(name)) return { ...unknownProgram(name), lost: true };
@@ -316,16 +318,21 @@ export function classify(words: string[], where: Where): Verdict {
     if ((name === "uniq" || name === "xxd") && readOperands(key, words.slice(1)).length > 1) return v("change", say("kit.say.change"), 1);
     return v("read", say("kit.say.read"));
   }
-  if (DELETES.has(name)) return v("delete", say("kit.say.delete"), "exact");
+  if (DELETES.has(name)) return fileOptions(name, words.slice(1), where.gnu === true) ? v("delete", say("kit.say.delete"), "exact") : unknownProgram(name);
   if (WRITES_UNNAMED.has(name)) return unknownProgram(name);
-  if (name === "cp" && hasIn("tS", words.slice(1), "-s", "-l", "--symbolic-link", "--link")) return unknownProgram(name);
+  // cp's links (`-s`, `-l`) write a file the command does not name as `ln` does: they are on no list, so they ask below
   // an archive names its own files, links and folders, `..` among them
   if (name === "tar" && (hasIn("fCbTXKNLHV", words.slice(1), "-x", "--extract", "--get") || /^[a-wyzA-Z]*x/.test(words[1] ?? ""))) return unknownProgram(name);
-  if (name === "unzip" && !["-l", "-t", "-v", "-Z", "-p"].includes(words[1] ?? "")) return unknownProgram(name);
+  // it lists, tests or describes the archive: `-p` prints what it holds, a key file's text among it, which the key-file
+  // refusal does not read through a change (item 287b), so it asks
+  if (name === "unzip" && !["-l", "-t", "-v", "-Z"].includes(words[1] ?? "")) return unknownProgram(name);
   // gunzip writes the file named after the archive, its ending taken off
   if ((name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress"))) && words.slice(1).some((w) => !w.startsWith("-") && guardedPath(w.replace(/(\.gz|\.z|-gz|-z|_z)$/i, ""), where))) return unknownProgram(name);
-  if (CHANGES.has(name)) return (v("change", say("kit.say.change"), 1));
-  if (name === "rsync") return words.slice(1).some((w) => SCP_LIKE.test(w) || /^[^/\s]+:/.test(w)) ? sends() : (v("change", say("kit.say.change"), 1));
+  if (CHANGES.has(name)) return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
+  if (name === "rsync") {
+    if (words.slice(1).some((w) => SCP_LIKE.test(w) || /^[^/\s]+:/.test(w))) return sends();
+    return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
+  }
   if (THIS_MAC.has(name)) return thisMac();
   if (SENDS.has(name)) return sends();
   if (OPAQUE_PROGRAMS.has(name)) return unknownProgram(name);

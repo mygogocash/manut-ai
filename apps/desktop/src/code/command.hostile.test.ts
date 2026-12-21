@@ -265,7 +265,9 @@ describe("A3: git, which takes any start of a long option's name", () => {
     expect(read("git clone a.git vendor/x").action).toBe("change");
     expect(read("git rebase main").action).toBe("change");
     // a restore or rm whose safe option is taken back again throws work away
-    for (const line of ["git restore --staged --no-staged src/a.ts", "git rm --cached --no-cached src/a.ts", "git restore -S --work src/a.ts"]) expect([line, read(line).action]).toEqual([line, "delete"]);
+    for (const line of ["git restore --staged --no-staged src/a.ts", "git rm --cached --no-cached src/a.ts", "git restore -S --worktree src/a.ts"]) expect([line, read(line).action]).toEqual([line, "delete"]);
+    // a start of `--worktree` is on no list since item 287b, so it asks rather than throwing work away alone
+    expect(read("git restore -S --work src/a.ts").action).toBe("unknown");
     expect(read("git restore --staged src/a.ts").action).toBe("change");
     expect(read("git rm --cached src/a.ts").action).toBe("change");
   });
@@ -1203,22 +1205,26 @@ describe("D4: a read that prints secrets, a tag pushed, a branch moved back (ite
   });
 
   it("does not read a commit named from another (`HEAD~5`, `main^`) as a Windows short file name", () => {
+    // A rebase's `-i` opens an editor and a commit's `--fixup` can (`--fixup=amend:`), and since item 287b neither is on its
+    // subcommand's list, so those lines ask: the commits here are named from another in lines that change alone.
     const EVERYDAY_GIT: [line: string, as: KitAction][] = [
-      ["git rebase -i HEAD~3", "change"],
+      ["git rebase HEAD~3", "change"],
+      ["git rebase -i HEAD~3", "unknown"],
       ["git rebase --onto main HEAD~3", "change"],
       ["git reset HEAD~1", "change"],
       ["git reset --soft HEAD~1", "change"],
       ["git revert HEAD~1", "change"],
       ["git revert --no-edit HEAD^", "change"],
       ["git cherry-pick main~2", "change"],
-      ["git commit --fixup HEAD~2", "change"],
+      ["git commit -C HEAD~2", "change"],
+      ["git commit --fixup HEAD~2", "unknown"],
       ["git branch kit/y HEAD~2", "change"],
       ["git switch -c kit/y HEAD~1", "change"],
       ["git tag v1 HEAD^", "change"],
       ["git checkout HEAD~1", "change"],
       // with a stash before it in the same line, the rebase runs after files changed under settings read before (item 234b)
-      ["git rebase -i @~2", "change"],
-      ["git stash push -m wip && git rebase -i @~2", "unknown"],
+      ["git rebase @~2", "change"],
+      ["git stash push -m wip && git rebase @~2", "unknown"],
       ["git merge kit/x~1", "change"],
     ];
     const wrong = EVERYDAY_GIT.filter(([line, as]) => read(line).action !== as).map(([line, as]) => `${line}: ${read(line).action}, not ${as}`);

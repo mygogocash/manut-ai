@@ -28,7 +28,7 @@ const GIT_DIGITS = "-0 -1 -2 -3 -4 -5 -6 -7 -8 -9";
 
 /** The diff options git's diff, log, show and stash show share (git-diff(1)). Left out: `--ext-diff` and `--textconv`, which
  *  run the program the person's settings name for a file (`diff.external`, a driver's `textconv`), and `--output`, which
- *  the git reading already takes as a change. */
+ *  the git reading takes out before it reads the rest with these, and reads as a change (`outputOf` in `git.ts`). */
 const GIT_DIFF_FLAGS = [
   "-p -u --patch -s --no-patch --raw --patch-with-raw --indent-heuristic --no-indent-heuristic --minimal --patience --histogram",
   "--compact-summary --numstat --shortstat --cumulative --summary --patch-with-stat -z --name-only --name-status --no-color",
@@ -210,8 +210,9 @@ const READ_OPTIONS: Record<string, Known> = {
     values: "--max-depth -C --context -B --before-context -A --after-context --threads -f -e -m --max-count",
     optional: "--color",
   },
-  // `--add-file` reads a file into the archive it prints, which is checked as any path is
-  "git archive": { flags: `-v --verbose --worktree-attributes -l --list ${GIT_DIGITS}`, values: "--format --prefix --add-file --add-virtual-file --mtime" },
+  // `--add-file` reads a file into the archive it prints, which is checked as any path is; `-o` and `--output` write the
+  // archive into the file they name, a change (item 287b)
+  "git archive": { flags: `-v --verbose --worktree-attributes -l --list ${GIT_DIGITS}`, values: "--format --prefix --add-file --add-virtual-file --mtime", outputs: "-o --output" },
   "git reflog list": {},
   "git reflog exists": {},
   "git stash show": {
