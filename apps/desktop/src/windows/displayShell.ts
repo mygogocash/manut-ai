@@ -61,7 +61,7 @@ export const LANE_CLEAR_WAIT_MS = 5_000;
 
 /** Runs `ask` once the shell has answered every deliberate sign-out's word about lane windows said so far (`laneClearing`), one said while
  *  this waited included, with nothing awaited between the last look and `ask`. When they are not all answered within `LANE_CLEAR_WAIT_MS`,
- *  it fails and `ask` never runs (CodeRabbit on #1180). */
+ *  or the newest was not confirmed, it fails and `ask` never runs (CodeRabbit on #1180). */
 async function afterLaneClearing<T>(ask: () => Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<"late">((resolve) => {
@@ -69,8 +69,14 @@ async function afterLaneClearing<T>(ask: () => Promise<T>): Promise<T> {
   });
   try {
     for (let word = laneClearing(); ; word = laneClearing()) {
-      if ((await Promise.race([word, late])) === "late") throw new Error("lane_clear_late");
-      if (laneClearing() === word) return ask();
+      const answered = await Promise.race([word, late]);
+      if (answered === "late") throw new Error("lane_clear_late");
+      // a word said while this waited decides instead
+      if (laneClearing() !== word) continue;
+      // The newest word was not confirmed: the lane window open then may not be fenced, so no window is asked for until a later sign-out's
+      // word is, or main's page loads again. Nothing retries the word (`laneCleared`).
+      if (!answered) throw new Error("lane_clear_failed");
+      return ask();
     }
   } finally {
     clearTimeout(timer);

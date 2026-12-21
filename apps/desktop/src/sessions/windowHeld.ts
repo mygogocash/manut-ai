@@ -87,25 +87,37 @@ export function createWindowHeld(d: WindowHeldDeps): WindowHeld {
  *  back (windows.rs `Windows::fence_lane`), and every message a lane's own window held for main goes, with its words (`core_lane_cleared`,
  *  `session_core/lane_held.rs` `forget_all`), so no page takes one for a later sign-in. A window opened after it is not touched. Main's
  *  alone, as the take is. A refusal or a lost answer is not retried: only a failing shell gives one, and a message this page took before
- *  the sign-out is settled not sent whatever the shell heard (`createWindowHeld`). */
+ *  the sign-out is settled not sent whatever the shell heard (`createWindowHeld`). Such a word is recorded as not confirmed instead
+ *  (`laneClearing`), and no lane window is opened while it is the newest. */
 export function laneCleared(): void {
   if (typeof window === "undefined" || !inTauri()) return;
+  const prev = clearing;
+  // Confirmed only by the shell's answer: a module that did not load, or a call that was refused or failed, may have left the lane window
+  // open then unfenced and the held messages kept, which only the shell knows (CodeRabbit on #1180).
   const word = import("@tauri-apps/api/core")
     .then(({ invoke }) => invoke("core_lane_cleared"))
     .then(
-      () => undefined,
-      () => undefined,
+      () => true,
+      () => false,
     );
-  clearing = Promise.all([clearing, word]).then(() => undefined);
+  clearing = Promise.all([prev, word]).then(([, confirmed]) => confirmed);
 }
 
-/** The deliberate sign-outs' words to the shell about lane windows (`laneCleared`) not answered yet. */
-let clearing: Promise<void> = Promise.resolve();
+/** The deliberate sign-outs' words to the shell about lane windows (`laneCleared`): settles once every one said so far is answered, with
+ *  whether the newest was confirmed. A later confirmed word fences the window open then and forgets every held message, so it covers an
+ *  earlier one that was not. */
+let clearing: Promise<boolean> = Promise.resolve(true);
 
-/** Resolves once the shell has answered every `laneCleared` said so far, or failed to. Main opens a lane's window only after it
- *  (windows/displayShell.ts `open`): the shell fences the lane window registered when the word arrives (`Windows::fence_lane`), so a
- *  window the next person opens must be registered after it, or that window would be the one fenced, its core commands refused
- *  (CodeRabbit on #1180). */
-export function laneClearing(): Promise<void> {
+/** Resolves once the shell has answered every `laneCleared` said so far, or failed to, with whether the newest word was confirmed. Main
+ *  opens a lane's window only after it, and only when it was (windows/displayShell.ts `open`): the shell fences the lane window registered
+ *  when the word arrives (`Windows::fence_lane`), so a window the next person opens must be registered after it, or that window would be
+ *  the one fenced, its core commands refused, and after a word not confirmed the window open then may not be fenced at all (CodeRabbit on
+ *  #1180). */
+export function laneClearing(): Promise<boolean> {
   return clearing;
+}
+
+/** Forgets every word said so far, as a load of main's page does: for tests, so one that leaves a word unconfirmed holds up no other. */
+export function resetLaneClearingForTests(): void {
+  clearing = Promise.resolve(true);
 }

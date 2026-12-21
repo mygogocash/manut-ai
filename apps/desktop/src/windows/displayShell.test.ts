@@ -6,7 +6,7 @@ const shell = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
 
 import { displayView, LANE_CLEAR_WAIT_MS, shellDisplay } from "./displayShell";
-import { laneCleared } from "../sessions/windowHeld";
+import { laneCleared, resetLaneClearingForTests } from "../sessions/windowHeld";
 
 const lane = { kind: "lane", laneId: "lane-1" } as const;
 const made = { label: "secondary", role: "secondary", target: lane, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
@@ -15,6 +15,8 @@ const view = { target: lane, lifecycle: "ready", displayGeneration: 2, viewed: f
 // a block body: a mock's reset returns the mock, which a hook would call afterwards as its cleanup
 beforeEach(() => {
   shell.invoke.mockReset();
+  // a word a test left unconfirmed or unanswered holds up no other test's open
+  resetLaneClearingForTests();
 });
 
 describe("opening the window", () => {
@@ -108,6 +110,29 @@ describe("a lane's window opened after a deliberate sign-out", () => {
     } finally {
       for (const a of w.answers) a();
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // CodeRabbit on #1180, its seventh round: a word refused or lost may have left the window open then unfenced, so it is not taken as answered
+  it("fails with no window asked for while the sign-out's word was not confirmed, and opens again once a later sign-out's word is", async () => {
+    let refuse = true;
+    shell.invoke.mockImplementation((command: string) => {
+      if (command !== "core_lane_cleared") return Promise.resolve(made);
+      return refuse ? Promise.reject(new Error("refused")) : Promise.resolve(null);
+    });
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      laneCleared();
+      await expect(shellDisplay.open(lane)).rejects.toThrow("lane_clear_failed");
+      // and again: nothing tries the word again by itself
+      await expect(shellDisplay.open(lane)).rejects.toThrow("lane_clear_failed");
+      expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual(["core_lane_cleared"]);
+      refuse = false;
+      laneCleared();
+      expect(await shellDisplay.open(lane)).toEqual(made);
+      expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual(["core_lane_cleared", "core_lane_cleared", "windows_open_secondary"]);
+    } finally {
       vi.unstubAllGlobals();
     }
   });
