@@ -12,7 +12,7 @@ import { Button } from "@manut/ui-kit";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent, type Ref } from "react";
 import { t, type Key } from "../i18n";
 import { useLanePorts } from "../running/ports";
-import { useStore } from "../state/store";
+import { getStore, useStore } from "../state/store";
 import { Icon } from "../ui/icons";
 import { needsOfChat, usePreviewVersion } from "./preview";
 import { FRAME_SANDBOX, frameHere, framePlan, type FrameHere, type NoFrame } from "./previewFrame";
@@ -285,14 +285,25 @@ export function OwnerPreviewToggle({
 }
 
 /** Header status line for a live preview in the Simple view when the owner preview pane is hidden or unavailable,
- *  so nothing ever runs unseen without a Stop button. */
-export function OwnerHeaderPreview({ chatKey, dir, away }: { chatKey: string; dir: string | null; away: boolean }) {
+ *  so nothing ever runs unseen without a Stop button. `onStopFocus` moves focus to a surviving header control before
+ *  Stop flips the phase to `stopping` and unmounts itself. */
+export function OwnerHeaderPreview({
+  chatKey,
+  dir,
+  away,
+  onStopFocus,
+}: {
+  chatKey: string;
+  dir: string | null;
+  away: boolean;
+  onStopFocus?: () => void;
+}) {
   useOwnerPreviewState();
   const record = usePreviewRecord(chatKey);
   const display = previewDisplayRun(record);
   const open = !!dir && !away && isOwnerPreviewOpen(chatKey, display.phase !== "idle");
   if (open) return null;
-  return <OwnerPreview chatKey={chatKey} />;
+  return <OwnerPreview chatKey={chatKey} onStopFocus={onStopFocus} />;
 }
 
 /** Live owner preview pane wired to `previewStore`, `previewVault`, and `useLanePorts`. */
@@ -311,36 +322,23 @@ export function OwnerPreviewPane({
   useLanePorts(true);
   const workspace = useStore().shops.current ?? "";
   const [reloads, setReloads] = useState(0);
-  const [starting, setStarting] = useState(false);
-  const startStateRef = useRef({ alive: true, gen: 0, starting: false });
-  const scope = `${workspace}:${chatKey}:${laneDir ?? ""}`;
   const paneRef = useRef<HTMLElement | null>(null);
   const focusInPaneRef = useRef(false);
   const here = useMemo(() => frameHere(), []);
   const record = usePreviewRecord(chatKey);
   const display = previewDisplayRun(record);
   const live = isLive(record.run);
+  const starting = Boolean(record.starting);
   const hasPlan = Boolean(record.plan && !("none" in record.plan));
 
-  // Invalidate any pending Start state when switching workspace, lane, or unmounting so a late answer changes nothing.
-  useEffect(() => {
-    const next = { alive: true, gen: 0, starting: false };
-    startStateRef.current = next;
-    setStarting(false);
-    return () => {
-      next.alive = false;
-      next.starting = false;
-    };
-  }, [scope]);
-
   // Read the lane's folder when the pane mounts or becomes idle so Start is only offered when a safe preview command exists.
-  // Aborted on close or lane switch so a stale read cannot overwrite a newer state. Never starts any script.
+  // Aborted on close, lane switch, or workspace switch so a stale read cannot overwrite a newer state. Never starts any script.
   useEffect(() => {
     if (!laneDir || live) return;
     const control = new AbortController();
     void readPreview(chatKey, laneDir, control.signal);
     return () => control.abort();
-  }, [laneDir, chatKey, live]);
+  }, [laneDir, chatKey, live, workspace]);
 
   // When a phase transition removes the button that held keyboard focus (e.g. Start -> Stop or Stopping -> Start),
   // move focus to the next primary action in the pane so focus never drops to document.body.
@@ -363,17 +361,15 @@ export function OwnerPreviewPane({
   const vault = usePreviewVault(laneDir, secretNames);
 
   const handleStart = () => {
-    const st = startStateRef.current;
-    if (!laneDir || !st.alive || st.starting || isLive(record.run)) return;
-    const gen = ++st.gen;
-    st.starting = true;
-    setStarting(true);
-    void startPreview(chatKey, laneDir, chatNeeds, vaultCheck(vault)).finally(() => {
-      if (st.alive && st.gen === gen) {
-        st.starting = false;
-        setStarting(false);
-      }
-    });
+    if (!laneDir || record.starting || isLive(record.run)) return;
+    const startWorkspace = workspace;
+    void startPreview(
+      chatKey,
+      laneDir,
+      chatNeeds,
+      vaultCheck(vault),
+      () => (getStore().getState().shops.current ?? "") === startWorkspace,
+    );
   };
 
   return (

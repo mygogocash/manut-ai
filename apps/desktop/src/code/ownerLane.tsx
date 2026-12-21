@@ -73,10 +73,19 @@ export function OwnerPreviewView({ state, onStop }: { state: OwnerPreviewState; 
   );
 }
 
-/** The live line for one lane: it reads the same record the pane reads and stops through the same `stopPreview`. */
-export function OwnerPreview({ chatKey }: { chatKey: string }) {
+/** The live line for one lane: it reads the same record the pane reads and stops through the same `stopPreview`.
+ *  `onStopFocus`, when given, moves focus to a surviving header control before `stopPreview` unmounts the Stop button. */
+export function OwnerPreview({ chatKey, onStopFocus }: { chatKey: string; onStopFocus?: () => void }) {
   const record = usePreviewRecord(chatKey);
-  return <OwnerPreviewView state={ownerPreviewState(previewDisplayRun(record).phase)} onStop={() => void stopPreview(chatKey)} />;
+  return (
+    <OwnerPreviewView
+      state={ownerPreviewState(previewDisplayRun(record).phase)}
+      onStop={() => {
+        onStopFocus?.();
+        void stopPreview(chatKey);
+      }}
+    />
+  );
 }
 
 /** What a lane's chat box draws beside the text (item 251c). The box always keeps Add files, the microphone, Send and Rewind, which
