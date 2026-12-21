@@ -28,12 +28,13 @@
     "@manut/books": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/mask-secrets": "workspace:*",
-    "@manut/notify-rules": "workspace:*",
     "@manut/member-grants": "workspace:*",
+    "@manut/notify-rules": "workspace:*",
     "@manut/people-rules": "workspace:*",
     "@manut/routine-rules": "workspace:*",
-    "@manut/shop-memory": "workspace:*",
     "@manut/sheets-rows": "workspace:*",
-    "@manut/shop-templates": "workspace:*"
+    "@manut/shop-memory": "workspace:*",
+    "@manut/shop-templates": "workspace:*",
+    "posthog-node": "^6.13.1"
   }
 }

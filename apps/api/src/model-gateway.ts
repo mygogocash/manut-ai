@@ -22,6 +22,7 @@
 /// override, and list the shops near or at their caps this month, under the
 /// admin gate's exact ADMIN_METHODS entries (index.ts).
 
+import { reportGeneration, type AiObservabilityEnv } from "./ai-observability";
 import { readJsonBody } from "./body";
 import { CHAT_FILE_MEDIA_TYPES, chatFileBytes, MAX_CHAT_FILE_BASE64_CHARS, measureChatFile } from "./chat-files";
 import { isValidTenant } from "./companies";
@@ -68,7 +69,7 @@ export type ModelGatewayEnv = Pick<TenantDataEnv, "TENANT"> & {
   MODEL_DEFAULT_CAP_SATANG?: string | number;
   /// `stand-in` for local runs; Anthropic when unset.
   MODEL_PROVIDER?: string;
-} & SelfServeCapEnv;
+} & SelfServeCapEnv & AiObservabilityEnv;
 
 /// Output tokens one call may ask for. The provider waits for the whole answer
 /// rather than streaming it, and Anthropic's guidance keeps such requests near
@@ -283,6 +284,15 @@ export async function callModelNamed(
   if (!held.ok) return held;
   const { callId } = held;
 
+  // Each call that reached the provider is reported to PostHog (ai-observability.ts), with what the gateway settled.
+  const startedMs = Date.now();
+  const report = (outcome: string, usage: ChatUsage | null, extra: { httpStatus?: number; costMillisatang?: number } = {}) =>
+    reportGeneration(env, {
+      tenant, feature, callId, model: request.model, provider: provider.id,
+      inputTokens: usage?.inputTokens ?? null, outputTokens: usage?.outputTokens ?? null,
+      latencyMs: Date.now() - startedMs, stream: false, maxTokens: request.maxOutputTokens, outcome, ...extra,
+    });
+
   let result: ChatResult;
   try {
     result = await provider.complete(request);
@@ -290,15 +300,18 @@ export async function callModelNamed(
     const failure = caught instanceof ProviderError ? caught : new ProviderError({ status: 502, retryable: false });
     if (failure.billed) await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
     else await closeCall(env, tenant, "/model/release", { callId, nowMs: now() });
+    report("error", null, { httpStatus: failure.status });
     return { ok: false, status: failure.status, error: "provider_error", retryable: failure.retryable, callId };
   }
   if (!priceable(result)) {
     await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
+    report("error", null, { httpStatus: 502 });
     return { ok: false, status: 502, error: "provider_error", retryable: false, callId };
   }
   const usage: ChatUsage = { inputTokens: result.usage.inputTokens, outputTokens: result.usage.outputTokens };
   const cost = costMillisatang(price, usage, satangPerUsd);
   await closeCall(env, tenant, "/model/settle", { callId, ...usage, millisatang: cost, nowMs: now() });
+  report("done", usage, { costMillisatang: cost });
   return { ok: true, callId, text: result.text, stopReason: result.stopReason, usage, costMillisatang: cost, costSatang: ceilSatang(cost) };
 }
 
@@ -379,6 +392,15 @@ export async function streamModel(
   const onCallerGone = () => (stopNow ? stopNow() : abort.abort());
   options.signal?.addEventListener("abort", onCallerGone, { once: true });
   if (options.signal?.aborted) abort.abort();
+  // Each streamed call that reached the provider is reported to PostHog once it is settled (ai-observability.ts).
+  const startedMs = Date.now();
+  let firstTextMs: number | null = null;
+  const report = (outcome: string, usage: { inputTokens: number | null; outputTokens: number | null }, extra: { httpStatus?: number; costMillisatang?: number | null } = {}) =>
+    reportGeneration(env, {
+      tenant, feature, callId, model: request.model, provider: provider.id, ...usage,
+      latencyMs: Date.now() - startedMs, stream: true, timeToFirstTokenMs: firstTextMs === null ? null : firstTextMs - startedMs,
+      maxTokens: request.maxOutputTokens, outcome, ...extra,
+    });
   let pieces: AsyncIterable<StreamPiece>;
   try {
     if (abort.signal.aborted) throw new ProviderError({ status: 502, retryable: false });
@@ -388,6 +410,7 @@ export async function streamModel(
     const failure = caught instanceof ProviderError ? caught : new ProviderError({ status: 502, retryable: false });
     if (failure.billed) await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
     else await closeCall(env, tenant, "/model/release", { callId, nowMs: now() });
+    report("error", { inputTokens: null, outputTokens: null }, { httpStatus: failure.status });
     return { ok: false, status: failure.status, error: "provider_error", retryable: failure.retryable, callId };
   }
 
@@ -404,10 +427,13 @@ export async function streamModel(
         const counted = { inputTokens, outputTokens };
         const cost = costMillisatang(price, counted, satangPerUsd);
         await closeCall(env, tenant, "/model/settle", { callId, ...counted, millisatang: cost, nowMs: now() });
+        report(outcome, counted, { costMillisatang: cost });
         return { outcome, stopReason, charged: "counted", costMillisatang: cost };
       }
       await closeCall(env, tenant, "/model/settle", { callId, unreadable: true, nowMs: now() });
-      return { outcome: outcome === "done" ? "broken" : outcome, stopReason, charged: "worst_case", costMillisatang: null };
+      const endedAs = outcome === "done" ? "broken" : outcome;
+      report(endedAs, { ...usage });
+      return { outcome: endedAs, stopReason, charged: "worst_case", costMillisatang: null };
     })();
     return settling;
   };
@@ -449,6 +475,7 @@ export async function streamModel(
             outcome = "cut";
             break;
           }
+          firstTextMs ??= Date.now();
           yield piece.text;
         }
       }
