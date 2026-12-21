@@ -278,6 +278,86 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-21"))).toBe(true);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-20"))).toBe(false);
   });
+
+  it("keeps occurrenceAfter and candidate filtering consistent when two unhydrated identical requests are >120s apart", () => {
+    fakeStorage();
+    const twoFarApart: ChatItem[] = [
+      { kind: "user", id: "local-1", ts: 100, text: "Import my ChatGPT chats" },
+      { kind: "user", id: "local-2", ts: 300, text: "Import my ChatGPT chats" },
+    ];
+
+    // 1. chatLoaded = true: anchored at start of chat (""), occurrenceAfter = 1 (all preceding ephemeral same-hash).
+    const loadedLatest = latestChatUserMessage(twoFarApart);
+    expect(loadedLatest?.afterDurableId).toBe("");
+    expect(loadedLatest?.occurrenceAfter).toBe(1);
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-2"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: loadedLatest!.sent,
+      at: loadedLatest!.ts,
+      afterDurableId: loadedLatest!.afterDurableId,
+      occurrenceAfter: loadedLatest!.occurrenceAfter,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+
+    // 2. chatLoaded = false: unanchored (null), occurrenceAfter counts only within ±120s (0).
+    const kept2 = fakeStorage();
+    resetChatgptOfferForTests();
+    const unloadedLatest = latestChatUserMessage(twoFarApart, false);
+    expect(unloadedLatest?.afterDurableId).toBeNull();
+    expect(unloadedLatest?.occurrenceAfter).toBe(0);
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-2"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: unloadedLatest!.sent,
+      at: unloadedLatest!.ts,
+      afterDurableId: unloadedLatest!.afterDurableId,
+      occurrenceAfter: unloadedLatest!.occurrenceAfter,
+    });
+    expect(JSON.parse(kept2.get("manut.chatgptOffer.pendingExplicit")!)).toHaveLength(1);
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 },
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
+
+    // 3. After durable anchor msg-0: anchored to "msg-0", occurrenceAfter = 1 even when >120s apart.
+    fakeStorage();
+    resetChatgptOfferForTests();
+    const anchoredLatest = latestChatUserMessage([
+      { kind: "user", id: "msg-0", ts: 10, text: "Import my ChatGPT chats" },
+      ...twoFarApart,
+    ]);
+    expect(anchoredLatest?.afterDurableId).toBe("msg-0");
+    expect(anchoredLatest?.occurrenceAfter).toBe(1);
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-2"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: anchoredLatest!.sent,
+      at: anchoredLatest!.ts,
+      afterDurableId: anchoredLatest!.afterDurableId,
+      occurrenceAfter: anchoredLatest!.occurrenceAfter,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 },
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
+  });
 });
 
 describe("first result and explicit request detection", () => {
@@ -314,7 +394,7 @@ describe("first result and explicit request detection", () => {
       text: "Help me plan my week",
       sent: "Help me plan my week",
       ts: 200,
-      afterDurableId: null,
+      afterDurableId: "",
       occurrenceAfter: 0,
     });
   });

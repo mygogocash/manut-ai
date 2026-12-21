@@ -140,8 +140,7 @@ function readPendingExplicit(): PendingExplicitEntry[] {
           if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
           const r = entry as Record<string, unknown>;
           const validAnchor =
-            r.afterDurableId === null ||
-            (typeof r.afterDurableId === "string" && r.afterDurableId.length > 0 && !isEphemeralMessageId(r.afterDurableId));
+            r.afterDurableId === null || (typeof r.afterDurableId === "string" && !isEphemeralMessageId(r.afterDurableId));
           if (
             typeof r.shop === "string" &&
             typeof r.chat === "string" &&
@@ -231,9 +230,7 @@ export function dismissExplicitChatgptOffer(
     }
     if (pending && pending.chat && typeof pending.text === "string" && pending.text.trim() && Number.isFinite(pending.at)) {
       const afterDurableId =
-        typeof pending.afterDurableId === "string" &&
-        pending.afterDurableId.length > 0 &&
-        !isEphemeralMessageId(pending.afterDurableId)
+        typeof pending.afterDurableId === "string" && !isEphemeralMessageId(pending.afterDurableId)
           ? pending.afterDurableId
           : null;
       const occurrenceAfter =
@@ -314,13 +311,20 @@ export function reconcilePendingExplicitChatgptOffers(
       continue;
     }
     let target: { id: string; hash: string; ts: number } | undefined;
-    if (p.afterDurableId !== null) {
+    if (p.afterDurableId === "") {
+      // Start-of-chat anchor (chatLoaded was true with no preceding durable message): index across all matching-hash
+      // durable messages before validating the timestamp window on the selected candidate.
+      const matches = durableUsers.filter((m) => m.hash === p.hash);
+      const candidate = matches[p.occurrenceAfter];
+      if (candidate !== undefined && Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S) target = candidate;
+    } else if (p.afterDurableId !== null) {
       const anchorIdx = durableUsers.findIndex((m) => m.id === p.afterDurableId);
       if (anchorIdx !== -1) {
-        const candidates = durableUsers
-          .slice(anchorIdx + 1)
-          .filter((m) => m.hash === p.hash && Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S);
-        target = candidates[p.occurrenceAfter];
+        // Anchored strictly after a durable message: index across all matching-hash durable messages after the anchor
+        // before validating the timestamp window on the selected candidate.
+        const matches = durableUsers.slice(anchorIdx + 1).filter((m) => m.hash === p.hash);
+        const candidate = matches[p.occurrenceAfter];
+        if (candidate !== undefined && Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S) target = candidate;
       } else {
         // Paginated tail where the anchor scrolled off: pick the non-dismissed match within window closest in timestamp (ties -> newest).
         let bestDist = Infinity;
@@ -336,8 +340,10 @@ export function reconcilePendingExplicitChatgptOffers(
         }
       }
     } else {
-      const candidates = durableUsers.filter((m) => m.hash === p.hash && Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S);
-      target = candidates[p.occurrenceAfter];
+      // Unanchored (chatLoaded was false with no durable message in items): filter by the exact same ±120s window used when
+      // computing occurrenceAfter so counts and candidate selection always agree.
+      const matches = durableUsers.filter((m) => m.hash === p.hash && Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S);
+      target = matches[p.occurrenceAfter];
     }
     if (!target) {
       nextRemaining.push(p);
@@ -561,8 +567,14 @@ function isEligibleUserMessage(item: ChatItem | undefined): item is MessageItem 
 }
 
 /** Returns the newest non-seeded user message in a chat timeline along with its positional anchor (`afterDurableId` and
- *  `occurrenceAfter`), used to detect and unambiguously reconcile explicit ChatGPT import requests across reloads. */
-export function latestChatUserMessage(items: readonly ChatItem[] | undefined): {
+ *  `occurrenceAfter`), used to detect and unambiguously reconcile explicit ChatGPT import requests across reloads.
+ *  `afterDurableId` is a non-empty durable id when preceded by a durable message, `""` when `chatLoaded` is true and no
+ *  durable message precedes it (anchored at start of chat), or `null` when `chatLoaded` is false (unanchored; counts only
+ *  preceding ephemeral matches within `PENDING_EXPLICIT_WINDOW_S` to match unanchored reconciliation). */
+export function latestChatUserMessage(
+  items: readonly ChatItem[] | undefined,
+  chatLoaded = true,
+): {
   id: string;
   text: string;
   sent: string;
@@ -576,18 +588,26 @@ export function latestChatUserMessage(items: readonly ChatItem[] | undefined): {
     if (!isEligibleUserMessage(item)) continue;
     const sent = typeof item.sent === "string" ? item.sent : item.text;
     const targetHash = hashPromptText(sent);
-    let afterDurableId: string | null = null;
-    let occurrenceAfter = 0;
+    let foundDurableId: string | null = null;
+    let allEphemeralSameHash = 0;
+    let windowEphemeralSameHash = 0;
     for (let j = i - 1; j >= 0; j -= 1) {
       const prev = items[j];
       if (!isEligibleUserMessage(prev)) continue;
       if (!isEphemeralMessageId(prev.id)) {
-        afterDurableId = prev.id;
+        foundDurableId = prev.id;
         break;
       }
       const prevSent = typeof prev.sent === "string" ? prev.sent : prev.text;
-      if (hashPromptText(prevSent) === targetHash) occurrenceAfter += 1;
+      if (hashPromptText(prevSent) === targetHash) {
+        allEphemeralSameHash += 1;
+        if (Number.isFinite(item.ts) && Number.isFinite(prev.ts) && Math.abs(prev.ts - item.ts) <= PENDING_EXPLICIT_WINDOW_S) {
+          windowEphemeralSameHash += 1;
+        }
+      }
     }
+    const afterDurableId = foundDurableId !== null ? foundDurableId : chatLoaded ? "" : null;
+    const occurrenceAfter = afterDurableId !== null ? allEphemeralSameHash : windowEphemeralSameHash;
     return { id: item.id, text: item.text, sent, ts: item.ts, afterDurableId, occurrenceAfter };
   }
   return null;

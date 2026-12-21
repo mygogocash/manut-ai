@@ -839,6 +839,203 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
   });
 
+  it("reconciles two real identical sends >120s apart across reload (chatLoaded=true, chatLoaded=false, and after a durable anchor)", async () => {
+    const sharedStore = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    sharedStore.dispatch({ type: "ui.firstRun", flow: null });
+    await sharedStore.actions.selectBot(BUDDY);
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    // 1. Two real sends 200s apart (>120s) on a loaded chat (chatLoaded = true), dismissing the second send before hydration.
+    let clockMs = 1_700_000_100_000;
+    const mockHost = new MockHost({ now: () => clockMs / 1000 });
+    const firstStore = createStore(new MockRuntime(mockHost), {
+      firstRoster: "all",
+      hiddenBots: () => [],
+      resume: () => null,
+      now: () => clockMs,
+    });
+    await firstStore.actions.init();
+    await firstStore.actions.selectBot(BUDDY);
+    await firstStore.actions.send("Import my ChatGPT chats");
+    clockMs += 200_000;
+    await firstStore.actions.send("Import my ChatGPT chats");
+
+    const sentItems = firstStore.getState().chats[BUDDY]?.items ?? [];
+    const sentUsers = sentItems.filter((i) => i.kind === "user" && !i.id.startsWith("seed-"));
+    expect(sentUsers.map((u) => u.id)).toEqual(["local-1", "local-2"]);
+
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={BUDDY} items={sentItems} running={false} />);
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // Reload before chat.opened hydration and hydrate both persisted messages (200s apart).
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    const reloadedStore = createStore(new MockRuntime(mockHost), {
+      firstRoster: "all",
+      hiddenBots: () => [],
+      resume: () => null,
+      now: () => clockMs + 10_000,
+    });
+    await reloadedStore.actions.init();
+    await reloadedStore.actions.selectBot(BUDDY);
+    const hydratedItems = reloadedStore.getState().chats[BUDDY]?.items ?? [];
+    const hydratedUsers = hydratedItems.filter((i) => i.kind === "user" && !i.id.startsWith("seed-"));
+    expect(hydratedUsers).toHaveLength(2);
+    const shopKey = reloadedStore.getState().shops.current;
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, BUDDY, hydratedUsers[1]!.id))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, BUDDY, hydratedUsers[0]!.id))).toBe(false);
+
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={BUDDY} items={hydratedItems} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // 2. Unloaded chat (chatLoaded = false) with an older unloaded durable message plus two unhydrated sends >120s apart.
+    act(() => {
+      root.unmount();
+    });
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const unloadedKey = "unloaded-chat";
+    expect(Boolean(sharedStore.getState().chats[unloadedKey]?.loaded)).toBe(false);
+
+    root = createRoot(host);
+    act(() => {
+      root.render(
+        <ChatgptInlineOffer
+          chatKey={unloadedKey}
+          items={[
+            { kind: "user", id: "local-1", ts: 100, text: "Import my ChatGPT chats" },
+            { kind: "user", id: "local-2", ts: 300, text: "Import my ChatGPT chats" },
+          ]}
+          running={false}
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: unloadedKey,
+      now: 310_000,
+      res: {
+        session_id: "s-unloaded-gap",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+        ],
+      },
+    });
+    const sharedShop = sharedStore.getState().shops.current;
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, unloadedKey, "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, unloadedKey, "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, unloadedKey, "msg-0"))).toBe(false);
+
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={unloadedKey} items={sharedStore.getState().chats[unloadedKey]?.items} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // 3. After a durable anchor msg-0, two unhydrated identical sends >120s apart: dismissing the second dismisses msg-2 only.
+    act(() => {
+      root.unmount();
+    });
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const anchoredKey = "anchored-chat";
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: anchoredKey,
+      now: 20_000,
+      res: {
+        session_id: "s-anchored-gap",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 }],
+      },
+    });
+
+    root = createRoot(host);
+    act(() => {
+      root.render(
+        <ChatgptInlineOffer
+          chatKey={anchoredKey}
+          items={[
+            { kind: "user", id: "msg-0", ts: 10, text: "Import my ChatGPT chats" },
+            { kind: "user", id: "local-1", ts: 100, text: "Import my ChatGPT chats" },
+            { kind: "user", id: "local-2", ts: 300, text: "Import my ChatGPT chats" },
+          ]}
+          running={false}
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: anchoredKey,
+      now: 310_000,
+      res: {
+        session_id: "s-anchored-gap",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, anchoredKey, "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, anchoredKey, "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, anchoredKey, "msg-0"))).toBe(false);
+
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={anchoredKey} items={sharedStore.getState().chats[anchoredKey]?.items} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+  });
+
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
     const store = getStore();
     localStorage.setItem(ONBOARDED_KEY, "1");
