@@ -989,7 +989,8 @@ read, which the page says as two different lines; a shop schedule has none and n
   exact words displayed, then its press sends `{ approval, seenRevision, approve }` to `/removal/decision`. Only a settled
   yes permits `{ id, approval }` to `/forget`. Cancel settles no and deletes nothing. A `/removal` answered 404 `not_found` (the
   fact went after the list was read) sends nothing more: the press of Forget takes the row away with its question, as a `/forget`
-  that finds the fact gone does, and the list is read again (item 364b). Never a `shop`, `tenant` or `role`, which
+  that finds the fact gone does, and the list is read again (item 364b); one that failed in any other way is opened again at
+  once, so the next press asks again. Never a `shop`, `tenant` or `role`, which
   the API refuses. What the API would refuse is refused here first, by rules said once beside the protocol (`src/runtime/memory.ts`):
   words that cannot be a fact (empty, only spaces, over 280 characters, Thai counted as letters) are `invalid_text`, and words that
   look like they hold a password, a card number or a full Thai ID number (no passport number and no other country's ID number is

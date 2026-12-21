@@ -862,6 +862,11 @@ export function CustomizePage() {
     void forgetIntent.current?.cancel().catch(() => undefined);
     forgetIntent.current = null;
   }, [viewing]);
+  /** Opens the exact request a Forget question asks about: the fact's words as shown, for the shop its list was read for. */
+  const openForget = (shop: string | null, fact: MemoryFact) => new RemovalIntent({
+    open: () => s.memoryRemoval(shop, fact.id, fact.text),
+    decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
+  });
 
   const memoryQuestion = (action: MemoryAction) => {
     if (memoryUi.busy) return;
@@ -870,10 +875,7 @@ export function CustomizePage() {
       const fact = items.find(one => one.id === action.fact);
       if (!fact) return;
       void forgetIntent.current?.cancel().catch(() => undefined);
-      forgetIntent.current = new RemovalIntent({
-        open: () => s.memoryRemoval(shop, fact.id, fact.text),
-        decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
-      });
+      forgetIntent.current = openForget(shop, fact);
     } else if (action.type === "cancel" && forgetIntent.current) {
       const intent = forgetIntent.current;
       // Keep and Escape give the focus back to the Forget that opened the question, and a refused no to the question's Keep,
@@ -925,6 +927,13 @@ export function CustomizePage() {
         focusAfterForget(near);
         void rereadFacts(at);
         return;
+      }
+      // Any other opening that failed (no connection, no answer) is kept by its intent too, so the question stays open on a new
+      // request and the next press asks again, as Remove on a routine does. A failure after the yes was sent keeps its intent, so
+      // that press consumes the same approval.
+      if (intent.failedToOpen && facts.kind === "ready") {
+        const shown = facts.value.items.find((one) => one.id === fact);
+        if (shown) forgetIntent.current = openForget(facts.value.shop, shown);
       }
       memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
       focusInFact(fact, "forget-keep");

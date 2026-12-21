@@ -704,6 +704,31 @@ test.describe("connected to an API", () => {
     expect(await changes(page)).toEqual([["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }]]);
   });
 
+  // Item 364b: a question's request that never reached the API is kept as failed by its intent, so the question stays open on a
+  // new request and the next press asks again, as Remove on a routine does, rather than saying the same failure each time.
+  test("opens a new request for a Forget question whose own request never arrived, and forgets the fact on the next press", async ({ page }) => {
+    const RUSH = { id: "f1", text: "Rush work costs 25% more" };
+    await stubShell(page);
+    await openCustomize(page);
+    await page.evaluate(() => (window as unknown as Stage).__lose("POST /v1/memory/removal", "offline", false));
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.getByTestId("forget-yes").click();
+    await expect(page.getByTestId("memory-error")).toHaveText("Offline: the Manut AI API cannot be reached.");
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    await expect(page.getByTestId("forget-keep")).toBeFocused();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(2);
+    await page.getByTestId("forget-yes").click();
+    await expect(fact(page, "Rush work")).toHaveCount(0);
+    expect(await changes(page)).toEqual([
+      ["/v1/memory/removal", OWNER_MALI, RUSH],
+      ["/v1/memory/removal", OWNER_MALI, RUSH],
+      ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: true }],
+      ["/v1/memory/forget", OWNER_MALI, { id: "f1", approval: "memory-removal-1" }],
+    ]);
+  });
+
   // Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password, a card number or an ID number
   // stays on the owner's list, apart from what the team uses, marked not used with its reason beside it and Forget alone. Nothing deletes it
   // but the owner's Forget, which goes through the same approval as any other fact's.
