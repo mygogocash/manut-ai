@@ -18,6 +18,7 @@ import {
   explicitOfferScope,
   hasCompletedChatResult,
   isActiveChatgptAutoOffer,
+  isEphemeralMessageId,
   isExplicitChatgptOfferDismissed,
   latestChatUserMessage,
   markChatgptOffered,
@@ -214,6 +215,69 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "srv-0"))).toBe(false);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "srv-last"))).toBe(true);
   });
+
+  it("handles repeated identical requests, paginated tail fallback, and malformed/duplicate pending entries safely", () => {
+    const kept = fakeStorage();
+    // Pre-seed malformed entries plus a valid duplicate pair to verify validation and deduplication on read.
+    kept.set(
+      "manut.chatgptOffer.pendingExplicit",
+      JSON.stringify([
+        { shop: "shop-a", chat: "buddy", hash: "bad-no-anchor", at: 1000 },
+        { shop: "shop-a", chat: "buddy", hash: "bad-occ", at: 1000, afterDurableId: null, occurrenceAfter: -1 },
+        { shop: "shop-a", chat: "buddy", hash: "bad-ephemeral-anchor", at: 1000, afterDurableId: "local-1", occurrenceAfter: 0 },
+      ]),
+    );
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-ignore", role: "user", text: "Import my ChatGPT chats", ts: 1000 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-ignore"))).toBe(false);
+
+    // 1. Repeated identical request after an earlier durable identical request (msg-1 + local-1 within 120s).
+    const afterDurableItems: ChatItem[] = [
+      { kind: "user", id: "msg-1", ts: 1000, text: "Import my ChatGPT chats" },
+      { kind: "user", id: "local-1", ts: 1010, text: "Import my ChatGPT chats" },
+    ];
+    const latestAfterDurable = latestChatUserMessage(afterDurableItems);
+    expect(latestAfterDurable?.afterDurableId).toBe("msg-1");
+    expect(latestAfterDurable?.occurrenceAfter).toBe(0);
+    // Dismissing twice deduplicates identical pending entries.
+    for (let k = 0; k < 2; k += 1) {
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: latestAfterDurable!.sent,
+        at: latestAfterDurable!.ts,
+        afterDurableId: latestAfterDurable!.afterDurableId,
+        occurrenceAfter: latestAfterDurable!.occurrenceAfter,
+      });
+    }
+    expect(JSON.parse(kept.get("manut.chatgptOffer.pendingExplicit")!)).toHaveLength(1);
+
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 1000 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 1010 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+
+    // 2. Paginated tail fallback when afterDurableId scrolled off: picks closest non-dismissed match (ties -> newest).
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-9"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 2010,
+      afterDurableId: "msg-scrolled-off",
+      occurrenceAfter: 0,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-20", role: "user", text: "Import my ChatGPT chats", ts: 2005 },
+      { id: "msg-21", role: "user", text: "Import my ChatGPT chats", ts: 2015 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-21"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-20"))).toBe(false);
+  });
 });
 
 describe("first result and explicit request detection", () => {
@@ -234,6 +298,15 @@ describe("first result and explicit request detection", () => {
     expect(hasCompletedChatResult([seedReply, liveUser, liveReply], false)).toBe(true);
   });
 
+  it("guards against malformed messages missing string id or text without throwing", () => {
+    const missingIdUser = { kind: "user", id: undefined, ts: 100, text: "Import my ChatGPT chats" } as unknown as ChatItem;
+    const missingTextAssistant = { kind: "assistant", id: "a-missing", ts: 101, text: undefined } as unknown as ChatItem;
+    expect(isEphemeralMessageId(undefined as unknown as string)).toBe(false);
+    expect(hasCompletedChatResult([missingIdUser, liveReply], false)).toBe(false);
+    expect(hasCompletedChatResult([liveUser, missingTextAssistant], false)).toBe(false);
+    expect(latestChatUserMessage([missingIdUser])).toBeNull();
+  });
+
   it("finds the newest non-seeded user message", () => {
     expect(latestChatUserMessage([seedUser, seedReply])).toBeNull();
     expect(latestChatUserMessage([seedUser, liveUser, liveReply])).toEqual({
@@ -241,6 +314,8 @@ describe("first result and explicit request detection", () => {
       text: "Help me plan my week",
       sent: "Help me plan my week",
       ts: 200,
+      afterDurableId: null,
+      occurrenceAfter: 0,
     });
   });
 

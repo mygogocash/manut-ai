@@ -6,7 +6,7 @@
 // dismissed durable explicit-request scopes).
 import { useSyncExternalStore } from "react";
 import type { ImportRecord } from "../importPast/offer";
-import type { ChatItem } from "../state/types";
+import type { ChatItem, MessageItem } from "../state/types";
 
 const OFFER_KEY = "manut.chatgptOffer";
 const OFFER_PENDING = "pending";
@@ -41,6 +41,8 @@ interface PendingExplicitEntry {
   chat: string;
   hash: string;
   at: number;
+  afterDurableId: string | null;
+  occurrenceAfter: number;
 }
 
 let status: OfferStatus | null = null;
@@ -107,6 +109,26 @@ function hashPromptText(text: string): string {
   return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+function samePendingExplicitEntry(a: PendingExplicitEntry, b: PendingExplicitEntry): boolean {
+  return (
+    a.shop === b.shop &&
+    a.chat === b.chat &&
+    a.hash === b.hash &&
+    a.afterDurableId === b.afterDurableId &&
+    a.occurrenceAfter === b.occurrenceAfter
+  );
+}
+
+function dedupePendingExplicit(entries: readonly PendingExplicitEntry[]): PendingExplicitEntry[] {
+  const out: PendingExplicitEntry[] = [];
+  for (const entry of entries) {
+    const idx = out.findIndex((existing) => samePendingExplicitEntry(existing, entry));
+    if (idx !== -1) out.splice(idx, 1);
+    out.push(entry);
+  }
+  return out.slice(-MAX_PENDING_EXPLICIT_SCOPES);
+}
+
 function readPendingExplicit(): PendingExplicitEntry[] {
   if (pendingExplicit === null) {
     try {
@@ -115,21 +137,35 @@ function readPendingExplicit(): PendingExplicitEntry[] {
       if (Array.isArray(parsed)) {
         const clean: PendingExplicitEntry[] = [];
         for (const entry of parsed) {
+          if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+          const r = entry as Record<string, unknown>;
+          const validAnchor =
+            r.afterDurableId === null ||
+            (typeof r.afterDurableId === "string" && r.afterDurableId.length > 0 && !isEphemeralMessageId(r.afterDurableId));
           if (
-            entry &&
-            typeof entry === "object" &&
-            !Array.isArray(entry) &&
-            typeof (entry as Record<string, unknown>).shop === "string" &&
-            typeof (entry as Record<string, unknown>).chat === "string" &&
-            typeof (entry as Record<string, unknown>).hash === "string" &&
-            typeof (entry as Record<string, unknown>).at === "number" &&
-            Number.isFinite((entry as Record<string, unknown>).at)
+            typeof r.shop === "string" &&
+            typeof r.chat === "string" &&
+            r.chat.length > 0 &&
+            typeof r.hash === "string" &&
+            r.hash.length > 0 &&
+            typeof r.at === "number" &&
+            Number.isFinite(r.at) &&
+            validAnchor &&
+            typeof r.occurrenceAfter === "number" &&
+            Number.isInteger(r.occurrenceAfter) &&
+            r.occurrenceAfter >= 0
           ) {
-            const e = entry as PendingExplicitEntry;
-            if (e.chat.length > 0 && e.hash.length > 0) clean.push({ shop: e.shop, chat: e.chat, hash: e.hash, at: e.at });
+            clean.push({
+              shop: r.shop,
+              chat: r.chat,
+              hash: r.hash,
+              at: r.at,
+              afterDurableId: r.afterDurableId as string | null,
+              occurrenceAfter: r.occurrenceAfter,
+            });
           }
         }
-        pendingExplicit = clean.slice(-MAX_PENDING_EXPLICIT_SCOPES);
+        pendingExplicit = dedupePendingExplicit(clean);
       } else {
         pendingExplicit = [];
       }
@@ -152,7 +188,7 @@ function writePendingExplicit(next: PendingExplicitEntry[]): void {
 
 /** Whether a message id is an unhydrated client-local id (`local-N`) whose counter restarts at 0 on app restart. */
 export function isEphemeralMessageId(messageId: string): boolean {
-  return messageId.startsWith("local-");
+  return typeof messageId === "string" && messageId.startsWith("local-");
 }
 
 /** Stable workspace- and message-scoped key for an explicit inline ChatGPT import offer. */
@@ -177,7 +213,14 @@ export function isExplicitChatgptOfferDismissed(scope: string): boolean {
 export function dismissExplicitChatgptOffer(
   scope: string,
   ephemeral = false,
-  pending?: { shop: string | null; chat: string; text: string; at: number },
+  pending?: {
+    shop: string | null;
+    chat: string;
+    text: string;
+    at: number;
+    afterDurableId?: string | null;
+    occurrenceAfter?: number;
+  },
 ): void {
   if (!scope) return;
   if (ephemeral) {
@@ -186,14 +229,26 @@ export function dismissExplicitChatgptOffer(
       dismissedEphemeralExplicit = [...dismissedEphemeralExplicit, scope].slice(-MAX_DISMISSED_EXPLICIT_SCOPES);
       changed = true;
     }
-    if (pending && pending.chat && pending.text.trim() && Number.isFinite(pending.at)) {
+    if (pending && pending.chat && typeof pending.text === "string" && pending.text.trim() && Number.isFinite(pending.at)) {
+      const afterDurableId =
+        typeof pending.afterDurableId === "string" &&
+        pending.afterDurableId.length > 0 &&
+        !isEphemeralMessageId(pending.afterDurableId)
+          ? pending.afterDurableId
+          : null;
+      const occurrenceAfter =
+        typeof pending.occurrenceAfter === "number" && Number.isInteger(pending.occurrenceAfter) && pending.occurrenceAfter >= 0
+          ? pending.occurrenceAfter
+          : 0;
       const entry: PendingExplicitEntry = {
         shop: pending.shop ?? "",
         chat: pending.chat,
         hash: hashPromptText(pending.text),
         at: pending.at,
+        afterDurableId,
+        occurrenceAfter,
       };
-      writePendingExplicit([...readPendingExplicit(), entry].slice(-MAX_PENDING_EXPLICIT_SCOPES));
+      writePendingExplicit(dedupePendingExplicit([...readPendingExplicit(), entry]));
       changed = true;
     }
     if (changed) emit();
@@ -221,8 +276,9 @@ export function reconcileExplicitChatgptOfferId(shop: string | null, chat: strin
 }
 
 /** Matches hydrated durable runtime user messages on `chat.opened` against pending pre-hydration dismissals persisted before
- *  a reload, promoting each matched durable runtime id into `manut.chatgptOffer.dismissed` and consuming the pending entry.
- *  Never matches ephemeral `local-N` sends so a fresh send after restart never collides. */
+ *  a reload using positional `(afterDurableId, occurrenceAfter)` anchoring, promoting each matched durable runtime id into
+ *  `manut.chatgptOffer.dismissed` and consuming the pending entry. Never matches ephemeral `local-N` sends so a fresh send
+ *  after restart never collides. */
 export function reconcilePendingExplicitChatgptOffers(
   shop: string | null,
   chat: string,
@@ -230,27 +286,68 @@ export function reconcilePendingExplicitChatgptOffers(
 ): void {
   const cur = readPendingExplicit();
   if (cur.length === 0 || messages.length === 0) return;
-  const shopKey = shop ?? "";
-  const remaining = [...cur];
-  let consumed = false;
+  const durableUsers: { id: string; hash: string; ts: number }[] = [];
   for (const m of messages) {
-    if (m.role !== "user" || isEphemeralMessageId(m.id) || !m.text.trim()) continue;
-    const hash = hashPromptText(m.text);
-    const idx = remaining.findIndex(
-      (p) =>
-        p.shop === shopKey &&
-        p.chat === chat &&
-        p.hash === hash &&
-        m.ts >= p.at - PENDING_EXPLICIT_WINDOW_S &&
-        m.ts <= p.at + PENDING_EXPLICIT_WINDOW_S,
-    );
-    if (idx === -1) continue;
-    remaining.splice(idx, 1);
+    if (
+      m &&
+      m.role === "user" &&
+      typeof m.id === "string" &&
+      m.id.length > 0 &&
+      !isEphemeralMessageId(m.id) &&
+      !m.id.startsWith("seed-") &&
+      typeof m.text === "string" &&
+      m.text.trim().length > 0 &&
+      typeof m.ts === "number" &&
+      Number.isFinite(m.ts)
+    ) {
+      durableUsers.push({ id: m.id, hash: hashPromptText(m.text), ts: m.ts });
+    }
+  }
+  if (durableUsers.length === 0) return;
+
+  const shopKey = shop ?? "";
+  const nextRemaining: PendingExplicitEntry[] = [];
+  let consumed = false;
+  for (const p of cur) {
+    if (p.shop !== shopKey || p.chat !== chat) {
+      nextRemaining.push(p);
+      continue;
+    }
+    let target: { id: string; hash: string; ts: number } | undefined;
+    if (p.afterDurableId !== null) {
+      const anchorIdx = durableUsers.findIndex((m) => m.id === p.afterDurableId);
+      if (anchorIdx !== -1) {
+        const candidates = durableUsers
+          .slice(anchorIdx + 1)
+          .filter((m) => m.hash === p.hash && Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S);
+        target = candidates[p.occurrenceAfter];
+      } else {
+        // Paginated tail where the anchor scrolled off: pick the non-dismissed match within window closest in timestamp (ties -> newest).
+        let bestDist = Infinity;
+        for (const m of durableUsers) {
+          if (m.hash !== p.hash) continue;
+          const dist = Math.abs(m.ts - p.at);
+          if (dist > PENDING_EXPLICIT_WINDOW_S) continue;
+          if (isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, m.id))) continue;
+          if (dist <= bestDist) {
+            bestDist = dist;
+            target = m;
+          }
+        }
+      }
+    } else {
+      const candidates = durableUsers.filter((m) => m.hash === p.hash && Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S);
+      target = candidates[p.occurrenceAfter];
+    }
+    if (!target) {
+      nextRemaining.push(p);
+      continue;
+    }
     consumed = true;
-    dismissExplicitChatgptOffer(explicitOfferScope(shop, chat, m.id), false);
+    dismissExplicitChatgptOffer(explicitOfferScope(shop, chat, target.id), false);
   }
   if (consumed) {
-    writePendingExplicit(remaining);
+    writePendingExplicit(nextRemaining);
     emit();
   }
 }
@@ -430,25 +527,68 @@ export function hasCompletedChatResult(items: readonly ChatItem[] | undefined, r
   if (running || !items || items.length === 0) return false;
   let sawUser = false;
   for (const item of items) {
+    if (!item || typeof item.id !== "string") continue;
     if (item.kind === "user" && !item.error && !item.held && !item.id.startsWith("seed-")) {
       sawUser = true;
       continue;
     }
-    if (sawUser && item.kind === "assistant" && !item.partial && !item.watch && !item.id.startsWith("seed-") && item.text.trim().length > 0) {
+    if (
+      sawUser &&
+      item.kind === "assistant" &&
+      !item.partial &&
+      !item.watch &&
+      !item.id.startsWith("seed-") &&
+      typeof item.text === "string" &&
+      item.text.trim().length > 0
+    ) {
       return true;
     }
   }
   return false;
 }
 
-/** Returns the newest non-seeded user message in a chat timeline, used to detect explicit ChatGPT import requests. */
-export function latestChatUserMessage(items: readonly ChatItem[] | undefined): { id: string; text: string; sent: string; ts: number } | null {
+function isEligibleUserMessage(item: ChatItem | undefined): item is MessageItem {
+  return Boolean(
+    item &&
+      item.kind === "user" &&
+      !item.error &&
+      typeof item.id === "string" &&
+      item.id.length > 0 &&
+      !item.id.startsWith("seed-") &&
+      typeof item.text === "string" &&
+      item.text.trim().length > 0,
+  );
+}
+
+/** Returns the newest non-seeded user message in a chat timeline along with its positional anchor (`afterDurableId` and
+ *  `occurrenceAfter`), used to detect and unambiguously reconcile explicit ChatGPT import requests across reloads. */
+export function latestChatUserMessage(items: readonly ChatItem[] | undefined): {
+  id: string;
+  text: string;
+  sent: string;
+  ts: number;
+  afterDurableId: string | null;
+  occurrenceAfter: number;
+} | null {
   if (!items || items.length === 0) return null;
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
-    if (item && item.kind === "user" && !item.error && !item.id.startsWith("seed-") && item.text.trim()) {
-      return { id: item.id, text: item.text, sent: item.sent ?? item.text, ts: item.ts };
+    if (!isEligibleUserMessage(item)) continue;
+    const sent = typeof item.sent === "string" ? item.sent : item.text;
+    const targetHash = hashPromptText(sent);
+    let afterDurableId: string | null = null;
+    let occurrenceAfter = 0;
+    for (let j = i - 1; j >= 0; j -= 1) {
+      const prev = items[j];
+      if (!isEligibleUserMessage(prev)) continue;
+      if (!isEphemeralMessageId(prev.id)) {
+        afterDurableId = prev.id;
+        break;
+      }
+      const prevSent = typeof prev.sent === "string" ? prev.sent : prev.text;
+      if (hashPromptText(prevSent) === targetHash) occurrenceAfter += 1;
     }
+    return { id: item.id, text: item.text, sent, ts: item.ts, afterDurableId, occurrenceAfter };
   }
   return null;
 }

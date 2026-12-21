@@ -937,6 +937,8 @@ export function ChatgptInlineOffer({
         chat: chatKey,
         text: latest.sent,
         at: latest.ts,
+        afterDurableId: latest.afterDurableId,
+        occurrenceAfter: latest.occurrenceAfter,
       });
     }
   };
@@ -952,6 +954,8 @@ export function ChatgptInlineOffer({
         chat: chatKey,
         text: latest.sent,
         at: latest.ts,
+        afterDurableId: latest.afterDurableId,
+        occurrenceAfter: latest.occurrenceAfter,
       });
     }
     openChatgpt({ kind: "import" });
