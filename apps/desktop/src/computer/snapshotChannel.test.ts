@@ -373,6 +373,131 @@ describe("the page's side of the snapshot's key", () => {
     expect(await snap.openHanded({ cleared: 2, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "none" });
   });
 
+  /** Resolves once the page has asked the shell `n` things about its snapshots in all, counted by `answer`'s wrapper (`count`). */
+  function counted() {
+    let seen = 0;
+    let waiting: { n: number; go: () => void }[] = [];
+    return {
+      count: () => {
+        seen += 1;
+        const due = waiting.filter((w) => seen >= w.n);
+        waiting = waiting.filter((w) => seen < w.n);
+        for (const w of due) w.go();
+      },
+      asked: (n: number) => new Promise<void>((go) => (seen >= n ? go() : waiting.push({ n, go }))),
+    };
+  }
+  /** The turns a chain of answered promises takes to settle, with no timer: the shell's answer, the module's own steps after it. */
+  const turns = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  // CodeRabbit on #1180, its tenth round: an earlier sign-out's word that never settles holds up no press once a later one is confirmed
+  it("opens a press under a later sign-out's confirmed number while an earlier sign-out's word never settles", async () => {
+    storage(() => false);
+    const shell = fakeShell();
+    const c = counted();
+    let words = 0;
+    tauri.answer = (command, args) => {
+      c.count();
+      if (command === "snapshot_cleared" && args?.again !== true && ++words === 1) return new Promise(() => {});
+      return shell.answer(command, args);
+    };
+    const snap = await import("./snapshot");
+    snap.snapshotCleared();
+    snap.snapshotCleared();
+    // not `snapshotAnsweredForTests`, which waits on the first word too: the second is asked, and its answer's steps are run
+    await c.asked(2);
+    await turns();
+    expect(shell.number()).toBe(2);
+    expect(await snap.openHanded({ cleared: 2, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "notice" });
+  });
+
+  // CodeRabbit on #1180, its tenth round, a finding on the architecture: with the page's storage working, the shell hears the page's listen
+  // and then its sign-out, whose answer is held, and a press is read under the shell's number. A second sign-out raises the page to that
+  // number, and its word never reaches the shell. The page loaded again carries the unconfirmed sign-out over and tells the shell of it
+  // before it listens.
+  it("carries a sign-out the shell did not confirm over a reload, and tells the shell of it before the page listens", async () => {
+    const kept = storage(() => false);
+    const shell = fakeShell();
+    const c = counted();
+    let clears = 0;
+    tauri.answer = (command, args) => {
+      c.count();
+      if (command === "snapshot_cleared" && args?.again !== true && ++clears === 2) return Promise.reject(new Error("lost"));
+      return shell.answer(command, args);
+    };
+    const first = await import("./snapshot");
+    shell.hold();
+    first.startSnapshots();
+    first.snapshotCleared();
+    await c.asked(2);
+    expect(shell.number()).toBe(2);
+    const read = { cleared: 2, kind: "needs", what: "accessibility" };
+    first.snapshotCleared();
+    await c.asked(3);
+    expect(kept.get("manut.snapshotFence")).toBe("2");
+    expect(kept.get("manut.snapshotUnconfirmed")).toBe("1");
+    // main's page loads again, and the sign-out it carries over is lost on its way to the shell too
+    vi.resetModules();
+    shell.release();
+    tauri.answer = (command, args) => (command === "snapshot_cleared" && args?.again !== true ? Promise.reject(new Error("lost")) : shell.answer(command, args));
+    const second = await import("./snapshot");
+    expect(await second.openHanded(read, true)).toEqual({ to: "none" });
+    second.startSnapshots();
+    await second.snapshotAnsweredForTests();
+    expect(await second.openHanded(read, true)).toEqual({ to: "none" });
+    expect(kept.get("manut.snapshotUnconfirmed")).toBe("1");
+    // and again, the shell answering: it is told of the sign-out before the page listens, and moves past the press
+    vi.resetModules();
+    tauri.answer = shell.answer;
+    tauri.invoked.length = 0;
+    const third = await import("./snapshot");
+    third.startSnapshots();
+    await third.snapshotAnsweredForTests();
+    expect(tauri.invoked.map(([command, args]) => [command, args?.cleared])).toEqual([
+      ["snapshot_cleared", 2],
+      ["snapshot_listen", 3],
+    ]);
+    expect(shell.number()).toBe(3);
+    expect(kept.has("manut.snapshotUnconfirmed")).toBe(false);
+    expect(await third.openHanded(read, true)).toEqual({ to: "none" });
+    expect(await third.openHanded({ cleared: 3, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "notice" });
+  });
+
+  // CodeRabbit on #1180, its tenth round: the page's storage refused an earlier sign-out's numbers, and works at the next one, whose word is
+  // lost. The page loaded again starts on the shell's number, under which a press was read before that sign-out.
+  it("carries an unconfirmed sign-out over a reload when an earlier sign-out's numbers were not kept", async () => {
+    let refuse = true;
+    const kept = storage(() => refuse);
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
+    const first = await import("./snapshot");
+    first.snapshotCleared();
+    await first.snapshotAnsweredForTests();
+    expect(shell.number()).toBe(1);
+    // main's page loads again with nothing kept; a press is read under the shell's number, and the next sign-out's word is lost
+    vi.resetModules();
+    refuse = false;
+    const read = { cleared: 1, kind: "needs", what: "accessibility" };
+    tauri.answer = (command, args) => (command === "snapshot_cleared" && args?.again !== true ? Promise.reject(new Error("lost")) : shell.answer(command, args));
+    const second = await import("./snapshot");
+    second.snapshotCleared();
+    await second.snapshotAnsweredForTests();
+    expect(kept.get("manut.snapshotFence")).toBe("1");
+    expect(kept.get("manut.snapshotUnconfirmed")).toBe("1");
+    // loaded again: the press still opens nowhere, until the shell confirms the carried sign-out as the page starts
+    vi.resetModules();
+    tauri.answer = shell.answer;
+    const third = await import("./snapshot");
+    expect(await third.openHanded(read, true)).toEqual({ to: "none" });
+    third.startSnapshots();
+    await third.snapshotAnsweredForTests();
+    expect(shell.number()).toBe(2);
+    expect(await third.openHanded(read, true)).toEqual({ to: "none" });
+    expect(await third.openHanded({ cleared: 2, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "notice" });
+  });
+
   // CodeRabbit on #1180, its fourth round: on a page loaded again after a sign-out its storage refused, the shell answers the next sign-out
   // with a number above the page's own count. A message the next person sends while an answer runs waits under the page's count, and the
   // shell's number, coming after it, is the snapshots' alone: the message still goes when the turn ends.

@@ -331,8 +331,9 @@ export function openHanded(payload: unknown, shell: boolean, opening: (gen: numb
   // A sign-out whose number the shell has not answered yet, or did not confirm: the page's own raise may be the number the shell gave an
   // earlier sign-out that a reload of this page did not keep, under which a press of the person signing out now was read (CodeRabbit on
   // #1180). Opened nowhere, and the shell is not told the page's number again, which would only bring the two level without moving the
-  // shell past that press. Only a later sign-out the shell confirms ends the refusal, or this page loading again.
-  if (signingOut > 0 || confirmedSignOut < signOutSeq) return Promise.resolve({ to: "none" });
+  // shell past that press. Only a later sign-out the shell confirms ends the refusal, even while an earlier word has no answer, and a page
+  // loaded again carries an unconfirmed one over in its storage (`manut.snapshotUnconfirmed`) and tells the shell of it before it listens.
+  if (confirmedSignOut < signOutSeq) return Promise.resolve({ to: "none" });
   if (at !== fence) {
     // Under a number this page has left behind (handed over before the shell heard of the sign-out): the shell is told the page's again,
     // so the next press is taken under it. Under one it has not reached (the shell's, which the page's answer to its listen has not given
@@ -344,15 +345,48 @@ export function openHanded(payload: unknown, shell: boolean, opening: (gen: numb
   return openSnapshot(taken, opening(draftGen()));
 }
 
-/** Deliberate sign-outs the page has told the shell of whose number it has not taken up yet (`snapshotCleared`). */
-let signingOut = 0;
+/** Where the page keeps, for a load of itself again, that its latest deliberate sign-out is not confirmed by the shell (`signOutSeq`): a
+ *  page loaded again would otherwise start with nothing to confirm and open a press read before it, whose number the page's own may have
+ *  reached (CodeRabbit on #1180). Where storage refuses the write, nothing is carried (`computer-use.md` names that case). */
+const SNAPSHOT_UNCONFIRMED_KEY = "manut.snapshotUnconfirmed";
+
+function readSavedUnconfirmed(): boolean {
+  try {
+    return globalThis.sessionStorage?.getItem(SNAPSHOT_UNCONFIRMED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function saveUnconfirmed(on: boolean): void {
+  try {
+    if (on) globalThis.sessionStorage?.setItem(SNAPSHOT_UNCONFIRMED_KEY, "1");
+    else globalThis.sessionStorage?.removeItem(SNAPSHOT_UNCONFIRMED_KEY);
+  } catch {
+    // kept in memory for this page only
+  }
+}
+
+/** A sign-out a page before this one ran and the shell had not confirmed (`SNAPSHOT_UNCONFIRMED_KEY`): this page starts with it unconfirmed,
+ *  and tells the shell of it before it listens (`startSnapshots`). */
+const carriedUnconfirmed = readSavedUnconfirmed();
 /** The deliberate sign-outs this page has told the shell of, in order, and the latest of them the shell confirmed: answered with a number
  *  at least the one it was told, which only `Snap::signed_out` gives, moving the shell past every press read before it. A listen and a word
  *  said again never confirm one, since they only keep the higher of two numbers. While the latest is not confirmed, no press is opened
  *  (`openHanded`). A later sign-out the shell confirms covers an earlier one it did not, and an earlier one confirmed late covers no later
  *  one (CodeRabbit on #1180). */
-let signOutSeq = 0;
+let signOutSeq = carriedUnconfirmed ? 1 : 0;
 let confirmedSignOut = 0;
+
+/** Confirms sign-out `seq`, told the shell as `sent`, by the shell's answer `n`: only a number at least `sent` does, which only
+ *  `Snap::signed_out` gives. A refusal, a lost answer or anything else confirms nothing. Once the latest is confirmed, nothing is carried
+ *  over a reload. */
+function confirmSignOut(seq: number, sent: number, n: unknown): void {
+  if (typeof n !== "number" || !Number.isSafeInteger(n) || n < sent) return;
+  takeUp(n);
+  if (seq > confirmedSignOut) confirmedSignOut = seq;
+  if (confirmedSignOut >= signOutSeq) saveUnconfirmed(false);
+}
 
 /** Tells the shell of a deliberate sign-out (item 377, snap.rs `Snap::signed_out`), the cleanup's first step (app/signOutClear.ts): the page
  *  moves its number past itself at once, so a press handed over under the number before is opened nowhere, whatever the shell answers, and
@@ -369,20 +403,12 @@ export function snapshotCleared(): void {
   const sent = fence;
   if (typeof window === "undefined" || !inTauri()) return;
   const seq = (signOutSeq += 1);
-  signingOut += 1;
+  saveUnconfirmed(true);
   said(
     import("@tauri-apps/api/core")
       .then(({ invoke }) => invoke("snapshot_cleared", { cleared: sent }))
-      .then((n) => {
-        // confirmed only by a number at least the one the shell was told; a refusal, a lost answer or anything else confirms nothing
-        if (typeof n !== "number" || !Number.isSafeInteger(n) || n < sent) return;
-        takeUp(n);
-        if (seq > confirmedSignOut) confirmedSignOut = seq;
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        signingOut -= 1;
-      }),
+      .then((n) => confirmSignOut(seq, sent, n))
+      .catch(() => undefined),
   );
 }
 
@@ -412,6 +438,16 @@ export function startSnapshots(): void {
   said(
     import("@tauri-apps/api/core")
       .then(async ({ Channel, invoke }) => {
+        // A sign-out a page before this one ran and the shell had not confirmed is told to the shell first, before it may hand a press
+        // over: the shell gives it a number past every press read before it. Not when this page has signed out since, or confirmed it.
+        if (carriedUnconfirmed && signOutSeq === 1 && confirmedSignOut === 0) {
+          const sent = fence;
+          try {
+            confirmSignOut(1, sent, await invoke("snapshot_cleared", { cleared: sent }));
+          } catch {
+            // stays unconfirmed: no press opens until a later sign-out is confirmed
+          }
+        }
         // ready to hear before the shell may send: a press that comes the moment it holds the channel is not lost
         const channel = new Channel<unknown>();
         channel.onmessage = (payload) => void openHanded(payload, true);

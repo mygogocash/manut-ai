@@ -324,10 +324,15 @@ person", so this is the design, written before the code, and what was built from
   the shell gave an earlier sign-out, and the person presses again. A word the shell did not confirm (refused, lost, or
   never sent because the page could not load the shell's API) keeps that refusal, with nothing said to the shell again,
   until a later sign-out's word is confirmed with a number at least the one it was told, which moves the shell past every
-  press read before it, or main's page loads again (`snapshotCleared`, `openHanded`); a listen's answer confirms none. So a
-  press read before a sign-out is not the next person's, a page loaded again included, unless three failures come
-  together: the page's storage refused that sign-out's numbers, its word to the shell was not confirmed, and main's page
-  loaded again while the shell still held a press read before it.
+  press read before it, even while an earlier word has no answer (`snapshotCleared`, `openHanded`); a listen's answer
+  confirms none. The page keeps the unconfirmed sign-out in its session storage (`manut.snapshotUnconfirmed`), so a page
+  loaded again still refuses every press, tells the shell of that sign-out before it listens (`startSnapshots`), and opens
+  presses again once the shell confirms it. So a press read before a sign-out is not the next person's, a page loaded
+  again included, unless three failures come together: the page's storage refused `manut.snapshotUnconfirmed` at that
+  sign-out while the page loaded again starts on the shell's old number (because storage refused the press number at that
+  sign-out or an earlier one, or because the shell heard a listen and a sign-out in the order that left it ahead of the
+  number kept), that sign-out's word was not confirmed, and main's page loaded again while the shell still held or handed
+  over a press read before it.
 - **No permission, no surprise.** Without Accessibility the key reads nothing and Manut AI opens on one line ("To read a
   window, Manut AI needs Accessibility...") with the same Open button Settings › Computer has, which opens the pane and
   grants nothing. macOS is never asked: no prompting call is named in `computer/` (`mod.rs`
