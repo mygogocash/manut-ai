@@ -56,6 +56,11 @@ describe("why Share cannot be used yet", () => {
     expect(draw({ state: { kind: "switched_off" } })).toContain('data-testid="art-open-settings"');
     expect(blockedReason({ kind: "ready", shop: "s", publishing: "on" })).toBeNull();
     expect(shareDisabled(draw({}))).toBe(false);
+    // Holding the page while an inline link Stop sharing ask is open disables Share, Share skills and Remove.
+    const heldHtml = draw({ links: [LINK], held: true, onShareSkills: () => {} });
+    expect(shareDisabled(heldHtml)).toBe(true);
+    expect(/<button[^>]*disabled=""[^>]*data-testid="art-share-skills"/.test(heldHtml)).toBe(true);
+    expect(/<button[^>]*disabled=""[^>]*data-testid="art-remove"/.test(heldHtml)).toBe(true);
   });
 
   it("waits for the switch, then the runtime, then the sign-in, before anything is read", () => {

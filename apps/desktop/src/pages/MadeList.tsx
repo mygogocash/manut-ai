@@ -95,10 +95,23 @@ export function menuLines(item: MadeItem): MenuLine[] {
 const LINE_ICON = { rename: "pencil", download: "arrow-down-to-line", delete: "trash" } as const;
 
 /** The open item's menu button and its menu. Esc, a choice and Tab close it; Esc gives focus back to the button. */
-function ItemMenu({ item, c, button }: { item: MadeItem; c: ChangeProps; button: React.RefObject<HTMLButtonElement | null> }) {
+function ItemMenu({
+  item,
+  c,
+  button,
+  held = false,
+}: {
+  item: MadeItem;
+  c: ChangeProps;
+  button: React.RefObject<HTMLButtonElement | null>;
+  held?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const lines = menuLines(item);
+  useEffect(() => {
+    if (held) setOpen(false);
+  }, [held]);
   useEffect(() => {
     if (!open) return;
     menu.current?.querySelector<HTMLElement>("button")?.focus();
@@ -109,8 +122,9 @@ function ItemMenu({ item, c, button }: { item: MadeItem; c: ChangeProps; button:
     return () => document.removeEventListener("mousedown", onDown);
   }, [open, button]);
   if (lines.length === 0) return null;
-  const busy = c.state.kind !== "idle";
+  const busy = c.state.kind !== "idle" || held;
   const pick = (line: MenuLine) => {
+    if (busy) return;
     setOpen(false);
     if (line === "rename") c.onRename(item);
     else if (line === "download") {
@@ -460,7 +474,7 @@ function SharedSection({
           </Tag>
         )}
       </div>
-      {(links.offline || lastKnown) && (
+      {links.offline && (
         <p className="l2 made-shared-offline" data-testid="made-shared-offline">
           {t("made.links.offlineNote")}
         </p>
@@ -573,7 +587,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
         <h2 className="made-canvas-title">{item.title}</h2>
         <span className="made-canvas-end">
           <span className={`made-tag ${item.status}`} data-testid="made-canvas-tag">{t(`made.status.${item.status}` as Key)}</span>
-          {c && <ItemMenu item={item} c={c} button={menuBtn} />}
+          {c && <ItemMenu item={item} c={c} button={menuBtn} held={p.links?.stop !== null && p.links?.stop !== undefined} />}
         </span>
       </div>
       {change?.kind === "renaming" && c && <RenameForm s={change} c={c} />}

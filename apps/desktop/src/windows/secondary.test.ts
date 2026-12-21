@@ -412,8 +412,6 @@ describe("what a window's entry can reach", () => {
       "jobs/helperBlocks.ts",
       "jobs/reachBlocks.ts",
       "jobs/shareBlocks.ts",
-      // `runtime/artifacts.ts` uses `isObj` to validate a link's source (item 1132a); it is a pure check with no imports.
-      "lib/guards.ts",
       "lib/ime.ts",
       "lib/linearText.ts",
       "lib/pad.ts",

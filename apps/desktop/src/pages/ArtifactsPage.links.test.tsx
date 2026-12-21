@@ -46,6 +46,9 @@ const harness = {
   publish: true,
   bots: [{ name: "pim", display_name: "Pim" }],
   madeList: vi.fn<() => Promise<MadeListResult>>(),
+  madeRemoval: vi.fn<() => Promise<RemovalApproval>>(),
+  madeRemovalDecision: vi.fn<() => Promise<Record<string, never>>>(),
+  madeRemove: vi.fn<() => Promise<{ id: string }>>(),
   artifactsList: vi.fn<() => Promise<ListResult>>(),
   artifactsRemoval: vi.fn<(plan: RemovePlan) => Promise<RemovalApproval>>(),
   artifactsRemovalDecision: vi.fn<(approval: RemovalApproval, approve: boolean) => Promise<Record<string, never>>>(),
@@ -63,9 +66,9 @@ vi.mock("../state/store", () => ({
     actions: {
       madeList: () => harness.madeList(),
       madeRename: vi.fn(),
-      madeRemoval: vi.fn(),
-      madeRemovalDecision: vi.fn(),
-      madeRemove: vi.fn(),
+      madeRemoval: () => harness.madeRemoval(),
+      madeRemovalDecision: () => harness.madeRemovalDecision(),
+      madeRemove: () => harness.madeRemove(),
       artifactsList: () => harness.artifactsList(),
       artifactsPublish: vi.fn(),
       artifactsPublishSkills: vi.fn(),
@@ -191,12 +194,18 @@ beforeEach(() => {
   harness.practice = false;
   harness.publish = true;
   harness.madeList.mockReset();
+  harness.madeRemoval.mockReset();
+  harness.madeRemovalDecision.mockReset();
+  harness.madeRemove.mockReset();
   harness.artifactsList.mockReset();
   harness.artifactsRemoval.mockReset();
   harness.artifactsRemovalDecision.mockReset();
   harness.artifactsRemove.mockReset();
   harness.openSettings.mockReset();
   harness.madeList.mockResolvedValue(madeOk([ITEM]));
+  harness.madeRemoval.mockResolvedValue({ id: "made-appr-1", revision: 1 });
+  harness.madeRemovalDecision.mockResolvedValue({});
+  harness.madeRemove.mockResolvedValue({ id: "made-1" });
   harness.artifactsList.mockResolvedValue(listOk([LINK_A, LINK_B]));
   harness.artifactsRemoval.mockImplementation(async (plan) => ({ id: `appr-${plan.id}`, revision: 1 }));
   harness.artifactsRemovalDecision.mockResolvedValue({});
@@ -257,15 +266,26 @@ describe("UX #1132b regression suite", () => {
     expect(harness.artifactsRemovalDecision).toHaveBeenCalledWith({ id: "appr-art-a", revision: 1 }, true);
     expect(harness.artifactsRemove).toHaveBeenCalledTimes(1);
     expect(harness.artifactsRemove).toHaveBeenCalledWith("appr-art-a");
+    // Re-read artifacts.list after the confirmed stop (initial load + post-stop reload = 2 calls).
+    expect(harness.artifactsList).toHaveBeenCalledTimes(2);
 
-    expect(byId("made-links-note")!.textContent).toBe("Stopped sharing Spring teaser");
-    expect(byId("made-live")!.textContent).toBe("Stopped sharing Spring teaser");
+    // Since link B still remains for this item, the notice names the specific stopped version (title + time).
+    expect(byId("made-links-note")!.textContent).toContain("Stopped sharing “Spring teaser” from");
+    expect(byId("made-live")!.textContent).toContain("Stopped sharing “Spring teaser” from");
     expect(host.querySelectorAll('[data-testid="made"] [role="status"]')).toHaveLength(1);
     expect(allById("made-link-row")).toHaveLength(1);
     expect(allById("made-link-row")[0]!.getAttribute("data-link-id")).toBe("art-b");
     expect(byId("made-link-mark")!.textContent).toBe("Shared · Anyone with the link");
     expect(byId("made-link-mark")!.getAttribute("data-count")).toBe("1");
     expect(allById("made-item")).toHaveLength(1);
+
+    // Stopping the last remaining link B uses the whole-item "Stopped sharing {title}" message.
+    await click(host.querySelector('[data-link-id="art-b"] [data-testid="made-link-stop"]'));
+    await click(byId("made-link-stop-yes"));
+    await flush();
+    expect(harness.artifactsList).toHaveBeenCalledTimes(3);
+    expect(byId("made-links-note")!.textContent).toBe("Stopped sharing Spring teaser");
+    expect(byId("made-shared")).toBeNull();
   });
 
   it("2. shows no 'Stopped sharing' text while the remove is still pending, and shows it only after perform returns true", async () => {
@@ -291,7 +311,7 @@ describe("UX #1132b regression suite", () => {
     });
     await flush();
 
-    expect(byId("made-links-note")!.textContent).toBe("Stopped sharing Spring teaser");
+    expect(byId("made-links-note")!.textContent).toContain("Stopped sharing “Spring teaser” from");
   });
 
   it("3a. refusal keeps the row, shows Try again, and moves focus cleanly to Try again", async () => {
@@ -427,7 +447,7 @@ describe("UX #1132b regression suite", () => {
     expect(byId("made-link-mark")).toBeNull();
     const note = byId("made-unsourced")!;
     expect(note).not.toBeNull();
-    expect(note.textContent).toContain("2 older links");
+    expect(note.textContent).toContain("2 shared links aren't tied to an item here.");
     const linkBtn = byId("made-unsourced-sharing")!;
     expect(linkBtn.textContent).toBe("Settings › Sharing");
     await click(linkBtn);
@@ -554,5 +574,222 @@ describe("UX #1132b regression suite", () => {
     expect(byId("made-unsourced")).toBeNull();
     await openFirstItem();
     expect(byId("made-shared")).toBeNull();
+  });
+
+  it("prevents opening a second ask (item menu, Share a file, Share skills, Remove) while a link Stop sharing ask is open", async () => {
+    harness.madeList.mockResolvedValue(madeOk([{ ...ITEM, changeable: true }]));
+    await render();
+    await flush();
+    await openFirstItem();
+
+    // Before opening a link ask, menu button, header Share buttons and bottom Remove buttons are enabled.
+    expect((byId("made-menu-btn") as HTMLButtonElement).disabled).toBe(false);
+    expect((byId("art-share") as HTMLButtonElement).disabled).toBe(false);
+    expect((byId("art-share-skills") as HTMLButtonElement).disabled).toBe(false);
+    expect((byId("art-remove") as HTMLButtonElement).disabled).toBe(false);
+
+    // Open link Stop sharing ask -> every competing ask trigger disables.
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    expect(byId("made-link-ask")).not.toBeNull();
+    expect((byId("made-menu-btn") as HTMLButtonElement).disabled).toBe(true);
+    expect((byId("art-share") as HTMLButtonElement).disabled).toBe(true);
+    expect((byId("art-share-skills") as HTMLButtonElement).disabled).toBe(true);
+    for (const btn of allById("art-remove")) expect((btn as HTMLButtonElement).disabled).toBe(true);
+
+    // Close link ask -> controls re-enable; opening Delete… from the item menu disables Stop sharing on links.
+    await click(byId("made-link-stop-no"));
+    await flush();
+    expect((byId("made-menu-btn") as HTMLButtonElement).disabled).toBe(false);
+    await click(byId("made-menu-btn"));
+    await click(byId("made-menu-delete"));
+    expect(byId("made-ask")).not.toBeNull();
+    expect((host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("repeated identical refusal clears live region during retry so the second refusal is announced again", async () => {
+    const secondTry = deferred<{ id: string }>();
+    harness.artifactsRemove
+      .mockRejectedValueOnce({ code: "refused", message: "Removal refused." })
+      .mockImplementationOnce(() => secondTry.promise);
+    await render();
+    await flush();
+    await openFirstItem();
+
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    await click(byId("made-link-stop-yes"));
+    await flush();
+    expect(byId("made-live")!.textContent).toBe("Removal refused.");
+    expect(document.activeElement).toBe(byId("made-link-stop-retry"));
+
+    // Press Try again: live region clears while pending, then announces the identical refusal again.
+    await click(byId("made-link-stop-retry"));
+    expect(byId("made-live")!.textContent).toBe("");
+    await act(async () => {
+      secondTry.reject({ code: "refused", message: "Removal refused." });
+    });
+    await flush();
+    expect(byId("made-live")!.textContent).toBe("Removal refused.");
+    expect(document.activeElement).toBe(byId("made-link-stop-retry"));
+  });
+
+  it("not_found when re-read fails (e.g. workspace lost) keeps the row and does not claim already stopped elsewhere", async () => {
+    harness.artifactsList
+      .mockResolvedValueOnce(listOk([LINK_A, LINK_B]))
+      .mockRejectedValueOnce({ code: "no_shop", message: "Open a workspace first." });
+    harness.artifactsRemove.mockRejectedValueOnce({ code: "not_found", message: "That link is not there any more." });
+
+    await render();
+    await flush();
+    await openFirstItem();
+
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    await click(byId("made-link-stop-yes"));
+    await flush();
+
+    // Row A stays in the list, no "already stopped elsewhere" claim, and Try again is focused.
+    expect(allById("made-link-row")).toHaveLength(2);
+    expect(host.textContent).not.toContain("already stopped elsewhere");
+    expect(byId("made-link-stop-err")!.textContent).toBe("That link is not there any more.");
+    expect(document.activeElement).toBe(byId("made-link-stop-retry"));
+  });
+
+  it("keeps last-known links on online failed refresh without 'Needs a connection', and Retry keeps Last known until load succeeds", async () => {
+    const retryDeferred = deferred<ListResult>();
+    harness.artifactsList
+      .mockResolvedValueOnce(listOk([LINK_A, LINK_B]))
+      .mockRejectedValueOnce({ code: "unavailable", message: "Temporary outage." })
+      .mockImplementationOnce(() => retryDeferred.promise);
+
+    await render();
+    await flush();
+    await openFirstItem();
+
+    // Trigger an online refresh that fails by bouncing offline -> online.
+    harness.offline = true;
+    await render();
+    harness.offline = false;
+    await render();
+    await flush();
+
+    // Links are kept from last read with Last known and Couldn't check sharing, but NOT "Needs a connection" and Stop sharing works.
+    expect(allById("made-link-row")).toHaveLength(2);
+    expect(byId("made-shared-last-known")).not.toBeNull();
+    expect(byId("made-links-failed")!.textContent).toContain("Couldn't check sharing");
+    expect(byId("made-shared-offline")).toBeNull();
+    expect(host.textContent).not.toContain("Needs a connection");
+    const stopA = host.querySelector<HTMLButtonElement>('[data-link-id="art-a"] [data-testid="made-link-stop"]')!;
+    expect(stopA.getAttribute("aria-disabled")).toBeNull();
+
+    // Click Retry: Last known stays visible while retry is pending, and clears only after load succeeds.
+    await click(byId("made-links-retry"));
+    expect(byId("made-shared-last-known")).not.toBeNull();
+    await act(async () => {
+      retryDeferred.resolve(listOk([LINK_A, LINK_B]));
+    });
+    await flush();
+    expect(byId("made-shared-last-known")).toBeNull();
+    expect(byId("made-links-failed")).toBeNull();
+  });
+
+  it("starts a fresh approval on Try again after an approval_expired error", async () => {
+    let apprCount = 0;
+    harness.artifactsRemoval.mockImplementation(async (plan) => ({ id: `appr-${plan.id}-${++apprCount}`, revision: 1 }));
+    harness.artifactsRemove
+      .mockRejectedValueOnce({ code: "approval_expired", message: "That approval expired." })
+      .mockResolvedValueOnce({ id: "art-a" });
+
+    await render();
+    await flush();
+    await openFirstItem();
+
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    await click(byId("made-link-stop-yes"));
+    await flush();
+    expect(harness.artifactsRemoval).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).toBe(byId("made-link-stop-retry"));
+
+    // Retry opens a brand new approval (appr-art-a-2) and consumes it.
+    await click(byId("made-link-stop-retry"));
+    await flush();
+    expect(harness.artifactsRemoval).toHaveBeenCalledTimes(2);
+    expect(harness.artifactsRemove).toHaveBeenLastCalledWith("appr-art-a-2");
+  });
+
+  it("reports 'That link is no longer active.' when unknown-outcome re-read confirms the link is gone", async () => {
+    harness.artifactsList
+      .mockResolvedValueOnce(listOk([LINK_A, LINK_B]))
+      .mockResolvedValueOnce(listOk([LINK_B]));
+    harness.artifactsRemove.mockRejectedValueOnce({ code: "unavailable", message: "Reply lost." });
+
+    await render();
+    await flush();
+    await openFirstItem();
+
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    await click(byId("made-link-stop-yes"));
+    await flush();
+
+    expect(byId("made-link-ask")).toBeNull();
+    expect(allById("made-link-row")).toHaveLength(1);
+    expect(byId("made-links-note")!.textContent).toBe("That link is no longer active.");
+    expect(harness.artifactsRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it("unmounting the page answers an open link removal ask with no", async () => {
+    await render();
+    await flush();
+    await openFirstItem();
+
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    expect(byId("made-link-ask")).not.toBeNull();
+
+    await act(async () => root.unmount());
+    await flush();
+    expect(harness.artifactsRemovalDecision).toHaveBeenCalledWith({ id: "appr-art-a", revision: 1 }, false);
+    // Re-create root so afterEach unmount stays clean.
+    root = createRoot(host);
+  });
+
+  it("withdraws an open ask whose link disappeared on reconnect refresh, and re-reads when connection returns", async () => {
+    harness.artifactsList
+      .mockResolvedValueOnce(listOk([LINK_A, LINK_B]))
+      .mockResolvedValueOnce(listOk([LINK_B]));
+
+    await render();
+    await flush();
+    expect(harness.artifactsList).toHaveBeenCalledTimes(1);
+    await openFirstItem();
+
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    expect(byId("made-link-ask")).not.toBeNull();
+
+    // Go offline (no extra read), then come back online -> triggers re-read without art-a -> ask is withdrawn.
+    harness.offline = true;
+    await render();
+    expect(harness.artifactsList).toHaveBeenCalledTimes(1);
+    harness.offline = false;
+    await render();
+    await flush();
+
+    expect(harness.artifactsList).toHaveBeenCalledTimes(2);
+    expect(byId("made-link-ask")).toBeNull();
+    expect(harness.artifactsRemovalDecision).toHaveBeenCalledWith({ id: "appr-art-a", revision: 1 }, false);
+  });
+
+  it("opening another made item cancels an open non-busy link removal ask", async () => {
+    harness.madeList.mockResolvedValue(madeOk([ITEM, ITEM_TWO]));
+    await render();
+    await flush();
+
+    // Open ITEM and start stopping art-a.
+    await click(allById("made-item")[0]!);
+    await click(host.querySelector('[data-link-id="art-a"] [data-testid="made-link-stop"]'));
+    expect(byId("made-link-ask")).not.toBeNull();
+
+    // Open ITEM_TWO -> cancels art-a's removal ask with approve=false.
+    await click(allById("made-item")[1]!);
+    await flush();
+    expect(byId("made-link-ask")).toBeNull();
+    expect(harness.artifactsRemovalDecision).toHaveBeenCalledWith({ id: "appr-art-a", revision: 1 }, false);
   });
 });

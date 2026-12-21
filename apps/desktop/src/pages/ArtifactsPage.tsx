@@ -44,7 +44,19 @@ import { getStore, useStore } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { intentAfterFailure, reloadThenReport } from "../settings/SharingPage";
 import { blockedReason, kindText, madeText, ownSkillKey, ownSkills, planFromFile, planFromReads, sizeText, type ArtifactsState, type OwnSkill } from "./artifacts";
-import { isNotFoundError, isTerminalApprovalError, isUnknownStopOutcome, linkPage, stopErrorText, withoutLinkId, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
+import {
+  isNotFoundError,
+  isTerminalApprovalError,
+  isUnknownStopOutcome,
+  linkPage,
+  linksOf,
+  linkWhenText,
+  stopErrorText,
+  withoutLinkId,
+  type LinkNotice,
+  type LinkStopState,
+  type MadeLinksState,
+} from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import "./artifacts.css";
 
@@ -80,6 +92,8 @@ export interface ArtifactsViewProps {
   notice: string | null;
   /** the id of the link whose Copy just worked */
   copied: string | null;
+  /** true when another ask (such as an inline link Stop sharing ask) is open, preventing a second ask */
+  held?: boolean;
   nowMs: number;
   onShare: () => void;
   onAnswer: (yes: boolean) => void;
@@ -253,7 +267,7 @@ function AskPanel({ ask, busy, nowMs, onAnswer, skills }: { ask: ArtifactAsk; bu
 export function ArtifactsView(p: ArtifactsViewProps) {
   const why = blockedReason(p.state);
   const ready = p.state.kind === "ready";
-  const canShare = why === null && !p.busy && p.ask === null && !p.picking;
+  const canShare = why === null && !p.busy && p.ask === null && !p.picking && !p.held;
   return (
     <MenuPageFrame
       page="artifacts"
@@ -342,7 +356,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
                       </button>
                     </>
                   )}
-                  <button type="button" className="btn ghost" disabled={p.busy || p.ask !== null} onClick={() => p.onRemove(link)} aria-label={`${t("art.remove")}: ${link.title}`} data-testid="art-remove">
+                  <button type="button" className="btn ghost" disabled={p.busy || p.ask !== null || p.held === true} onClick={() => p.onRemove(link)} aria-label={`${t("art.remove")}: ${link.title}`} data-testid="art-remove">
                     {t("art.remove")}
                   </button>
                 </li>
@@ -403,7 +417,6 @@ export function ArtifactsPage() {
   const stopNeedsFresh = useRef(false);
   const loadGen = useRef(0);
   const scopeGen = useRef(0);
-  const noticeSeq = useRef(0);
   // Last-known links per workspace so offline mode keeps marks honest and workspace switches never cross-contaminate.
   const linksByShop = useRef(
     new Map<string, { shop: string; publishing: Publishing; skillPublishing?: Publishing; links: ArtifactLink[] }>(),
@@ -441,6 +454,14 @@ export function ArtifactsPage() {
     renamed: (shop, id, name) => loader.current?.renamed(shop, id, name),
     removed: (shop, id) => {
       loader.current?.removed(shop, id);
+      // If an inline link Stop sharing ask was open for the deleted item, withdraw it so it cannot linger without a Keep button.
+      if (linkStopRef.current && linkStopRef.current.madeId === id) {
+        const held = stopIntent.current;
+        stopIntent.current = null;
+        stopNeedsFresh.current = false;
+        setLinkStop(null);
+        if (held) void held.cancel().catch(() => undefined);
+      }
       // The canvas goes with the deleted item, so focus goes to the list's row that takes focus, never lost to the page.
       setOpenItem((open) => (open === id ? null : open));
       requestAnimationFrame(() => madeFocusAfterDelete()?.focus());
@@ -642,7 +663,7 @@ export function ArtifactsPage() {
   };
 
   const startLinkStop = (item: MadeItem, link: ArtifactLink) => {
-    if (offline || ask || busy || picking || linkStopRef.current || madeLinksState.kind !== "ready") return;
+    if (offline || ask || busy || picking || linkStopRef.current || changes.current?.state.kind !== "idle" || madeLinksState.kind !== "ready") return;
     setLinkNotice(null);
     setError(null);
     setNotice(null);
@@ -672,6 +693,8 @@ export function ArtifactsPage() {
   const confirmLinkStop = async () => {
     const cur = linkStopRef.current;
     if (!cur || !stopIntent.current || cur.phase === "busy" || offline) return;
+    // Clear any prior notice before sending so a repeated identical failure announces again in the polite live region.
+    setLinkNotice(null);
     const held = stopNeedsFresh.current
       ? openLinkRemoval(cur.shop, cur.link)
       : intentAfterFailure(stopIntent.current, () => openLinkRemoval(cur.shop, cur.link));
@@ -680,7 +703,9 @@ export function ArtifactsPage() {
     const scope = scopeGen.current;
     const at = viewingRef.current;
     const linkId = cur.link.id;
+    const madeId = cur.madeId;
     const madeTitle = cur.madeTitle;
+    const linkCreatedAt = cur.link.createdAt;
     setLinkStop((s) => (s && s.link.id === linkId ? { ...s, phase: "busy", error: null } : s));
     try {
       const done = await held.perform(
@@ -695,19 +720,45 @@ export function ArtifactsPage() {
       stopIntent.current = null;
       stopNeedsFresh.current = false;
       setLinkStop(null);
+      const before = at !== null ? (linksByShop.current.get(at)?.links ?? links) : links;
+      const othersRemain = linksOf(withoutLinkId(before, linkId), madeId).length > 0;
       forgetLink(at, linkId);
-      setLinkNotice({ kind: "ok", text: t("shr.stopped", { title: madeTitle }), seq: ++noticeSeq.current });
+      setLinkNotice({
+        kind: "ok",
+        text: othersRemain
+          ? t("made.links.stoppedOne", { title: madeTitle, when: linkWhenText(linkCreatedAt, Date.now()) })
+          : t("shr.stopped", { title: madeTitle }),
+      });
       await load();
     } catch (e) {
       if (stopIntent.current !== held || scopeGen.current !== scope || viewingRef.current !== at) return;
       if (isNotFoundError(e)) {
-        stopIntent.current = null;
-        stopNeedsFresh.current = false;
-        setLinkStop(null);
-        forgetLink(at, linkId);
-        await load();
-        if (scopeGen.current !== scope || viewingRef.current !== at) return;
-        setLinkNotice({ kind: "ok", text: t("made.links.alreadyStopped"), seq: ++noticeSeq.current });
+        // `not_found` can also mean the workspace is no longer one of the person's (`target()` in http/artifacts.ts),
+        // so re-read first and drop the link / say "already stopped elsewhere" only if the fresh list confirms it is gone.
+        let reread: Awaited<ReturnType<typeof load>> = { ok: false, code: "unavailable" };
+        await reloadThenReport(
+          async () => {
+            reread = await load();
+          },
+          () => {
+            if (stopIntent.current !== held || scopeGen.current !== scope || viewingRef.current !== at) return;
+            if (reread.ok && !reread.links.some((l) => l.id === linkId)) {
+              stopIntent.current = null;
+              stopNeedsFresh.current = false;
+              setLinkStop(null);
+              forgetLink(at, linkId);
+              setLinkNotice({ kind: "ok", text: t("made.links.alreadyStopped") });
+              return;
+            }
+            stopNeedsFresh.current = true;
+            const msg = stopErrorText(e);
+            setLinkStop((s) =>
+              s && s.link.id === linkId ? { ...s, phase: "error", error: msg, errorCount: s.errorCount + 1 } : s,
+            );
+            setLinkNotice({ kind: "err", text: msg });
+          },
+          e,
+        );
         return;
       }
       if (isUnknownStopOutcome(e) || held.consumed) {
@@ -722,14 +773,14 @@ export function ArtifactsPage() {
               stopIntent.current = null;
               stopNeedsFresh.current = false;
               setLinkStop(null);
-              setLinkNotice({ kind: "ok", text: t("made.links.confirmedStopped"), seq: ++noticeSeq.current });
+              setLinkNotice({ kind: "ok", text: t("made.links.confirmedStopped") });
               return;
             }
             const msg = t("made.links.errUnknown");
             setLinkStop((s) =>
               s && s.link.id === linkId ? { ...s, phase: "error", error: msg, errorCount: s.errorCount + 1 } : s,
             );
-            setLinkNotice({ kind: "err", text: msg, seq: ++noticeSeq.current });
+            setLinkNotice({ kind: "err", text: msg });
           },
           e,
         );
@@ -740,12 +791,12 @@ export function ArtifactsPage() {
       setLinkStop((s) =>
         s && s.link.id === linkId ? { ...s, phase: "error", error: msg, errorCount: s.errorCount + 1 } : s,
       );
-      setLinkNotice({ kind: "err", text: msg, seq: ++noticeSeq.current });
+      setLinkNotice({ kind: "err", text: msg });
     }
   };
 
   const picked = async (chosen: File | undefined) => {
-    if (!chosen || shop === null || blockedReason(shown) !== null || ask) return;
+    if (!chosen || shop === null || blockedReason(shown) !== null || ask || linkStopRef.current) return;
     setError(null);
     setNotice(null);
     const made = await planFromFile(chosen, shop);
@@ -758,7 +809,7 @@ export function ArtifactsPage() {
 
   /** Share skills as a link: why nothing can be chosen yet, or the person's own skills to choose from. Reads only this Mac. */
   const shareSkills = async () => {
-    if (shop === null || ask || busy || picking) return;
+    if (shop === null || ask || busy || picking || linkStopRef.current) return;
     setError(null);
     setNotice(null);
     const host = getHost();
@@ -936,6 +987,7 @@ export function ArtifactsPage() {
         error={error}
         notice={notice}
         copied={copied}
+        held={linkStop !== null}
         nowMs={Date.now()}
         onShare={() => file.current?.click()}
         onAnswer={(yes) => void answer(yes)}
@@ -1040,12 +1092,18 @@ export function ArtifactsPage() {
             changes={{
               state: change.state,
               note: change.note,
-              onRename: (item) => changes.current?.startRename(made.kind === "ready" ? made.shop : null, item),
+              onRename: (item) => {
+                if (linkStopRef.current) return;
+                changes.current?.startRename(made.kind === "ready" ? made.shop : null, item);
+              },
               onType: (text) => changes.current?.type(text),
               onSave: () => void changes.current?.saveRename(),
               onCancel: () => void changes.current?.cancel(),
               onDownload: (item) => void changes.current?.download(item),
-              onDelete: (item) => changes.current?.startDelete(made.kind === "ready" ? made.shop : null, item),
+              onDelete: (item) => {
+                if (linkStopRef.current) return;
+                changes.current?.startDelete(made.kind === "ready" ? made.shop : null, item);
+              },
               onConfirm: () => void changes.current?.confirm(),
             }}
             links={{
@@ -1057,7 +1115,6 @@ export function ArtifactsPage() {
               notice: linkNotice,
               onRetryLinks: () => {
                 if (blocked !== null) return;
-                setRefreshFailed(false);
                 if (state.kind === "failed") setState({ kind: "reading" });
                 void load();
               },

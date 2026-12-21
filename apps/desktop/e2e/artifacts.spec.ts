@@ -475,7 +475,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(row).toContainText("Shared · Anyone with the link · 2 links");
     // Unsourced legacy link attaches to neither item and is counted with a Settings › Sharing link.
     await expect(page.locator('[data-testid="made-item"][data-id="made-sheet-1"]')).not.toContainText("Shared");
-    await expect(page.getByTestId("made-unsourced")).toContainText("1 older link is not tied to an item here.");
+    await expect(page.getByTestId("made-unsourced")).toContainText("1 shared link isn't tied to an item here.");
     await expect(page.getByTestId("made-unsourced-sharing")).toHaveText("Settings › Sharing");
 
     // Open the shared page to inspect its Shared section.
@@ -504,10 +504,10 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByTestId("made-canvas")).toBeVisible();
     await expect(stopA).toBeFocused();
 
-    // Stop link A for real: link B stays, count goes 2 -> 1, item stays.
+    // Stop link A for real: link B stays, count goes 2 -> 1, item stays, and the notice names the stopped link's time.
     await stopA.click();
     await page.getByTestId("made-link-stop-yes").click();
-    await expect(page.getByTestId("made-links-note")).toContainText("Stopped sharing Spring launch page");
+    await expect(page.getByTestId("made-links-note")).toContainText("Stopped sharing “Spring launch page” from");
     await expect(page.getByTestId("made-link-row")).toHaveCount(1);
     await expect(page.locator('[data-link-id="art-b"]')).toBeVisible();
     await expect(row).toContainText("Shared · Anyone with the link");

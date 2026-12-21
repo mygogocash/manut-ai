@@ -1,5 +1,5 @@
 // Pure helpers and state types for artifact links shown on the Artifacts page's list of what the team made
-// (UX #1132b; docs/decisions/ux-1132-artifact-link-mark.md). Kept apart from the page so every rule can be tested
+// (UX #1132b; docs/decisions/ux-1132b-artifact-link-mark.md). Kept apart from the page so every rule can be tested
 // without rendering a page: matching links by `source.made`, comparing timestamps strictly for "changed after it was
 // shared", honoring the single-page limit (`MAX_ARTIFACTS`, 50), counting pre-1132a links without a `source`, and
 // classifying stop-sharing errors.
@@ -34,7 +34,7 @@ export interface LinkStopState {
 }
 
 /** Outcome announcement for link actions in the Made section, fed into its single polite live region. */
-export type LinkNotice = { kind: "ok" | "err"; text: string; seq: number } | null;
+export type LinkNotice = { kind: "ok" | "err"; text: string } | null;
 
 /** Honors `MAX_ARTIFACTS` (50) as one page of links; any extra items past the limit are ignored. */
 export function linkPage(links: readonly ArtifactLink[]): ArtifactLink[] {
