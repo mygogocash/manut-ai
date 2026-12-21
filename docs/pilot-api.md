@@ -3062,7 +3062,7 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
 | `GET /v1/admin/routines` | `?tenant=` | `RoutinesView` |
-| `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member? }` | `{ routine: Routine }`, switched on |
+| `POST /v1/admin/routines` | `{ tenant, name, action, trigger, timeZone?, asksFirst?, member?, draft?, createId? }` | `{ routine: Routine }`, switched on by default; with `draft: true`, stored paused with `pausedReason: "draft"`, `next: null`, and no clock written until resumed (`draft` must be strictly `true` if present, else 400 `invalid_request`). Optional `createId` (`ADD_ID`, 1-64 chars `[a-zA-Z0-9._-]`) replays 200 with the existing routine for the same body, returns 409 `create_id_reused` for a different body or after deletion, and keeps the newest 32 ids per shop (`CREATE_IDS_KEPT`), evicting the oldest |
 | `POST /v1/admin/routines/pause` | `{ tenant, routineId }` | `{ routine }`. Pausing a paused routine changes nothing and logs nothing |
 | `POST /v1/admin/routines/resume` | `{ tenant, routineId }` | `{ routine }`, its next run worked out from now (409 `member_off` while its member is not on the team; clears `pausedReason`) |
 | `POST /v1/admin/routines/remove` | `{ tenant, routineId }` | `{ removed: routineId }`: the routine, its runs and its clock go |
@@ -3077,8 +3077,12 @@ shop does not have, `no-store`), `POST /v1/routines`,
 routine's member is not on the team), the three removal steps below, and
 `POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). Each routine in `RoutinesView` includes `recentRuns` (up to the
 newest 10 runs, newest first, each with optional partial delivery `progress: { sent, total }`), `pausedWithEveryone`
-(true when enabled while `team.paused` is true), and `pausedReason: "member_removed"` when turned off automatically on
-member removal (item 365). The session's read also lists the first-week questions the owner has
+(true when enabled while `team.paused` is true), and `pausedReason` (`"member_removed"` when turned off automatically on
+member removal, item 365; or `"draft"` when created with `draft: true`, #1126). A draft has no clock written until
+`POST /v1/routines/resume` turns it on (calling `ensureClocks` and clearing `pausedReason`). Replaying `POST /v1/routines`
+with the same `createId` and the same body returns 200 with the existing routine without duplicating it; reusing one of
+the newest 32 `createId`s kept per shop with a different body or after deletion returns 409 `create_id_reused` (after
+32 newer distinct ids, the oldest is evicted). The session's read also lists the first-week questions the owner has
 not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
 `unauthorized`, and so does the operator
 key; a helper's session answers 403 `owner_only`, because the team's routines are the owner's; and a person's own
@@ -4154,7 +4158,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
 | `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
-| `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
+| `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member?, draft?, createId? }` | `POST /v1/routines` (owner only; `draft: true` stores paused with no clock; `createId` idempotent replay over the newest 32 ids) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
 | `POST /v1/web/routines/pause` | `{ shop, routineId }` | `POST /v1/routines/pause` (owner only) |
 | `POST /v1/web/routines/resume` | `{ shop, routineId }` | `POST /v1/routines/resume` (owner only) |

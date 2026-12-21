@@ -482,7 +482,8 @@ export function decodeTeamRoutines(json: unknown, unreadable: unknown[]): TeamRo
       continue;
     }
     const paused = v.paused === true;
-    const pausedReason = paused && v.pausedReason === "member_removed" ? ("member_removed" as const) : undefined;
+    const pausedReason =
+      paused && (v.pausedReason === "member_removed" || v.pausedReason === "draft") ? v.pausedReason : undefined;
     const pausedWithEveryone = !paused && v.pausedWithEveryone === true ? true : undefined;
     const recentRuns = decodeRecentRuns(v.recentRuns);
     routines.push({

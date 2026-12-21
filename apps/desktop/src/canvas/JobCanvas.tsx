@@ -20,7 +20,7 @@ import { t } from "../i18n";
 import { composing, holdImeEnter } from "../lib/ime";
 import type { Job, JobNextAct } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
-import { canStopJobs } from "../lib/shops";
+import { canStopJobs, isWorkspaceOwner } from "../lib/shops";
 import { runtimeKind } from "../runtime";
 import { getStore, useStore } from "../state/store";
 import type { CanvasRef } from "../state/types";
@@ -31,9 +31,10 @@ import { chatScope } from "../chat/box/scope";
 import type { Scope } from "../chat/box/carry";
 import { sendAsk } from "../pages/home";
 import { RoutineFormView } from "../pages/CustomizePage";
+import { RoutineDraftPanel } from "../pages/RoutineDraftPanel";
 import { formKeys } from "../pages/formKeys";
-import { answerGuard, pickWords, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_PICKS, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
-import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutinesAction, type RoutinesUi } from "../pages/routines";
+import { answerGuard, canMakeRoutine, pickWords, rememberStep, replayStep, REPLAY_START, routineFormFor, tellStep, WRONG_PICKS, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
+import { ROUTINES_START, routineCallsFor, routineDo, routinesReduce, validZoneOrDefault, type RoutinesAction, type RoutinesUi } from "../pages/routines";
 import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "../pages/job";
 import { LOADING, load, type Load } from "../pages/load";
 import { Loading } from "../pages/Loading";
@@ -99,6 +100,10 @@ export interface JobViewProps {
   onRoutine: (a: RoutinesAction) => void;
   onAddRoutine: () => void;
   routineAdded: boolean;
+  /** Whether the Turn into routine / Do this whenever entry is offered for this job and caller (#1126). */
+  canMakeRoutine?: boolean;
+  /** Safe draft routine preview & confirmation panel rendered when `panel === "again"` (#1126). */
+  routineDraftPanel?: React.ReactNode;
   /** Replay as a test, and opening the test job it made */
   replay: ReplayUi;
   onReplay: () => void;
@@ -951,9 +956,9 @@ export function JobView(p: JobViewProps) {
             </span>
           )}
           {/* a draft is read, not worked on: its view leaves out the routine to keep and the developers' depth, a press away under See the steps */}
-          {p.kind === "job" && j.again && (
+          {p.kind === "job" && (p.canMakeRoutine ?? canMakeRoutine(j, true)) && (
             <button type="button" className="chip first" aria-expanded={p.panel === "again"} onClick={() => toggle("again")} data-testid="job-again">
-              {t("job.again", { when: j.again })}
+              {j.again ? t("job.again", { when: j.again }) : t("job.againMake")}
             </button>
           )}
           {p.kind === "job" && (
@@ -962,14 +967,17 @@ export function JobView(p: JobViewProps) {
             </button>
           )}
         </div>
-        {p.panel === "again" && p.routine.form && (
-          <div className="jobfix brain" data-testid="job-again-panel">
-            <p className="hint" data-testid="job-again-hint">
-              {t("job.againHint")}
-            </p>
-            <RoutineFormView p={{ ui: p.routine, dispatch: p.onRoutine, onAdd: p.onAddRoutine }} f={p.routine.form} />
-          </div>
-        )}
+        {p.panel === "again" &&
+          (p.routineDraftPanel ? (
+            p.routineDraftPanel
+          ) : p.routine.form ? (
+            <div className="jobfix brain" data-testid="job-again-panel">
+              <p className="hint" data-testid="job-again-hint">
+                {t("job.againHint")}
+              </p>
+              <RoutineFormView p={{ ui: p.routine, dispatch: p.onRoutine, onAdd: p.onAddRoutine }} f={p.routine.form} />
+            </div>
+          ) : null)}
         {p.routine.error && (
           <p className="msg err" role="alert" data-testid="job-again-error">
             {p.routine.error}
@@ -1348,9 +1356,16 @@ export function JobCanvas({
   };
 
   // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
+  const owner = isWorkspaceOwner(s.shops, runtimeKind() === "http");
   const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const mayStopRef = useRef(mayStop);
   mayStopRef.current = mayStop;
+  const eligibleForRoutine = canMakeRoutine(job, owner);
+
+  // Close the draft routine panel if the caller is no longer the workspace owner or the job is no longer eligible.
+  useEffect(() => {
+    if (panel === "again" && !eligibleForRoutine) setPanel(null);
+  }, [panel, eligibleForRoutine]);
 
   // Sends Stop once, automatically retrying once after STOP_RETRY_MS ("Trying again…") before surfacing the error and
   // Pause everyone. If the connection drops offline while waiting to retry, the stop moves into the offline queue.
@@ -1666,6 +1681,13 @@ export function JobCanvas({
     setCopyDraft((await write(job.draft)) ? "done" : "failed");
   };
 
+  const workers = s.bots.filter((b) => !b.is_default);
+  const teamMembers = workers.map((b) => b.name);
+  const pausedMembers = workers.filter((b) => b.paused).map((b) => b.name);
+  const allTeamPaused = workers.length > 0 && pausedMembers.length === workers.length;
+  const memberNames = Object.fromEntries(s.bots.map((b) => [b.name, b.display_name]));
+  const workspaceTimeZone = validZoneOrDefault(s.automations?.find((a) => a.time_zone)?.time_zone);
+
   return (
     <JobView
       load={state}
@@ -1696,6 +1718,35 @@ export function JobCanvas({
       onRoutine={onRoutine}
       onAddRoutine={() => void addRoutine()}
       routineAdded={routineAdded}
+      canMakeRoutine={eligibleForRoutine}
+      routineDraftPanel={
+        panel === "again" && job && eligibleForRoutine ? (
+          <RoutineDraftPanel
+            key={`${shop ?? ""}:${job.id}`}
+            job={job}
+            shop={shop}
+            owner={owner}
+            timeZone={workspaceTimeZone}
+            teamMembers={teamMembers}
+            teamPaused={allTeamPaused}
+            pausedMembers={pausedMembers}
+            memberNames={memberNames}
+            actions={{
+              routineCreate: s.routineCreate,
+              routineResume: s.routineResume,
+              routineList: s.routineList,
+            }}
+            onClose={() => {
+              setPanel(null);
+              focusInCanvas("job-again");
+            }}
+            onOpenAutomations={(key) => {
+              s.openAutomations(key ?? null);
+              if (coversNow.current) s.closeCanvas();
+            }}
+          />
+        ) : null
+      }
       replay={replay}
       onReplay={() => void replayJob()}
       onOpenReplay={(to) => s.openJob(to)}

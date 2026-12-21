@@ -336,7 +336,7 @@ function readRoutine(v: unknown): TeamRoutine | null {
   // A file kept before night replies or item 365 existed has none of these optional fields: read safely without rejecting the file.
   const { allowance, allowable, allowanceOffer, pausedReason, pausedWithEveryone } = v;
   const kept = isObj(allowance) && isStr(allowance.from) && isStr(allowance.to) && isStr(allowance.timeZone) && typeof allowance.grantedAt === "number" ? { from: allowance.from, to: allowance.to, timeZone: allowance.timeZone, grantedAt: allowance.grantedAt } : null;
-  const reason = paused && pausedReason === "member_removed" ? ("member_removed" as const) : undefined;
+  const reason = paused && (pausedReason === "member_removed" || pausedReason === "draft") ? pausedReason : undefined;
   const withEveryone = !paused && pausedWithEveryone === true ? true : undefined;
   return { id, name, action, member, when, timeZone, asksFirst, paused, ...(reason ? { pausedReason: reason } : {}), ...(withEveryone ? { pausedWithEveryone: true } : {}), next, trigger, allowance: kept, allowable: allowable === true,
     allowanceOffer: allowanceOffer === true };

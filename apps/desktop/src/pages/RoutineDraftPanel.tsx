@@ -1,0 +1,718 @@
+// Turn a finished task into a draft routine with a safe offline preview (#1126): prefills only reusable fields (masked
+// name, kind, eligible member, explicit workspace time zone), previews the next 3 runs with zero bridge calls, saves as a
+// paused draft (`draft: true`, stable `createId`), and requires 3 explicit confirmations before turning it on. Never offers
+// night replies (#1091) and drops any async outcome if the workspace, job, role or mount changed in flight.
+import { useEffect, useRef, useState } from "react";
+import { Button, Checkbox, Tag } from "@manut/ui-kit";
+import "./customize.css";
+import { weekdayName } from "../app/time";
+import { t } from "../i18n";
+import type { Job } from "../runtime/mission";
+import { MAX_ROUTINES, RECENT_RUNS_LIMIT, type NewRoutine, type RoutineRow } from "../runtime/routines";
+import { formKeys } from "./formKeys";
+import { partialOutcomeLine, routineDraftFor, type RoutineDraft } from "./jobActions";
+import { unavailable } from "./load";
+import {
+  eligibleMembers,
+  FORM_ACTIONS,
+  FORM_WHENS,
+  formProblem,
+  formTrigger,
+  memberCanDo,
+  previewOf,
+  problemText,
+  refusalText,
+  routineMemberName,
+  runsStateFromRow,
+  type RunsViewState,
+} from "./routines";
+import { lastRunLine } from "./routineWords";
+
+const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
+const dayName = (d: number) => weekdayName(new Date(2023, 0, 1 + d));
+const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
+
+/** Codes meaning the save request may have reached the server and its answer was lost: never say it failed, keep the exact
+ *  same `createId` for retry, and re-read routines fresh to check. */
+const LOST_SAVE: ReadonlySet<string> = new Set(["unavailable", "offline", "disconnected", "timeout", "unknown", "internal"]);
+
+export interface RoutineDraftActions {
+  routineCreate: (shop: string | null, params: NewRoutine) => Promise<{ routine: RoutineRow }>;
+  routineResume: (shop: string | null, routine: string) => Promise<{ routine: RoutineRow }>;
+  routineList: (opts?: { fresh?: boolean }) => Promise<{ shop: string | null; routines: RoutineRow[] }>;
+}
+
+export interface RoutineDraftPanelProps {
+  job: Pick<Job, "id" | "goal" | "again" | "recipients" | "bot" | "stage">;
+  shop: string | null;
+  owner: boolean;
+  timeZone: string;
+  teamMembers: readonly string[];
+  teamPaused: boolean;
+  pausedMembers?: readonly string[];
+  memberNames?: Readonly<Record<string, string>>;
+  nowMs?: number;
+  actions: RoutineDraftActions;
+  newCreateId?: () => string;
+  onClose: () => void;
+  onOpenAutomations: (key?: string | null) => void;
+  onSaved?: (routine: RoutineRow) => void;
+  onTurnedOn?: (routine: RoutineRow) => void;
+}
+
+interface Checks {
+  who: boolean;
+  when: boolean;
+  asks: boolean;
+}
+
+const CHECKS_NONE: Checks = { who: false, when: false, asks: false };
+
+const makeCreateId = (): string => `draft-${crypto.randomUUID()}`;
+
+export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
+  const [draft, setDraft] = useState<RoutineDraft>(() =>
+    routineDraftFor(p.job, { teamMembers: p.teamMembers, timeZone: p.timeZone }),
+  );
+  const [busy, setBusy] = useState<"save" | "resume" | "runs" | null>(null);
+  const [saved, setSaved] = useState<RoutineRow | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [turnedOn, setTurnedOn] = useState(false);
+  const [checks, setChecks] = useState<Checks>(CHECKS_NONE);
+  const [memberError, setMemberError] = useState<string | null>(null);
+  const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
+  const [runsState, setRunsState] = useState<RunsViewState | null>(null);
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const mountedRef = useRef(true);
+  const genRef = useRef(0);
+  const shopRef = useRef(p.shop);
+  const jobIdRef = useRef(p.job.id);
+  const ownerRef = useRef(p.owner);
+  const initialShopRef = useRef(p.shop);
+  const initialJobRef = useRef(p.job.id);
+  const pendingCreateIdRef = useRef<string | null>(null);
+  const onCloseRef = useRef(p.onClose);
+
+  shopRef.current = p.shop;
+  jobIdRef.current = p.job.id;
+  ownerRef.current = p.owner;
+  onCloseRef.current = p.onClose;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      genRef.current += 1;
+    };
+  }, []);
+
+  // Workspace switch or job change invalidates all in-flight operations and closes the panel (rules 1 & 5).
+  useEffect(() => {
+    if (p.shop !== initialShopRef.current || p.job.id !== initialJobRef.current) {
+      genRef.current += 1;
+      onCloseRef.current();
+    }
+  }, [p.shop, p.job.id]);
+
+  const captureScope = () => ({
+    gen: genRef.current,
+    shop: shopRef.current,
+    jobId: jobIdRef.current,
+    owner: ownerRef.current,
+  });
+
+  const stillCurrent = (snap: { gen: number; shop: string | null; jobId: string; owner: boolean }) =>
+    mountedRef.current &&
+    genRef.current === snap.gen &&
+    shopRef.current === snap.shop &&
+    jobIdRef.current === snap.jobId &&
+    ownerRef.current === snap.owner;
+
+  const nowMs = p.nowMs ?? Date.now();
+  const preview = previewOf({
+    form: draft,
+    member: draft.member,
+    timeZone: draft.timeZone,
+    nowMs,
+    teamPaused: p.teamPaused,
+    teamMembers: p.teamMembers,
+    pausedMembers: p.pausedMembers,
+    memberNames: p.memberNames,
+  });
+
+  const partialLine = partialOutcomeLine(p.job);
+  const choices = eligibleMembers(p.teamMembers, draft.action);
+  const timeOfDay = draft.when === "daily" || draft.when === "weekly" || draft.when === "monthly";
+  const allChecked = checks.who && checks.when && checks.asks;
+  const canTurnOn = saved !== null && !turnedOn && !dirty && allChecked && busy === null;
+
+  const focusPanel = () => {
+    panelRef.current?.focus({ preventScroll: true });
+  };
+
+  const markEdited = (clear: Partial<Checks>) => {
+    pendingCreateIdRef.current = null;
+    if (saved !== null) setDirty(true);
+    if (clear.who || clear.when || clear.asks) {
+      setChecks((c) => ({
+        who: clear.who ? false : c.who,
+        when: clear.when ? false : c.when,
+        asks: clear.asks ? false : c.asks,
+      }));
+    }
+  };
+
+  const setName = (name: string) => {
+    setDraft((d) => ({ ...d, name }));
+    markEdited({});
+  };
+
+  const setAction = (action: RoutineDraft["action"]) => {
+    const keepsMember = draft.member !== "" && p.teamMembers.includes(draft.member) && memberCanDo(draft.member, action);
+    setDraft((d) => ({ ...d, action, member: keepsMember ? d.member : "" }));
+    setMemberError(null);
+    markEdited({ asks: true, ...(keepsMember ? {} : { who: true }) });
+  };
+
+  const setMember = (member: string) => {
+    setDraft((d) => ({ ...d, member }));
+    setMemberError(null);
+    markEdited({ who: true });
+  };
+
+  const setTiming = (patch: Partial<RoutineDraft>) => {
+    setDraft((d) => ({ ...d, ...patch }));
+    markEdited({ when: true });
+  };
+
+  const toggleWeekday = (day: number) => {
+    setDraft((d) => {
+      const weekdays = d.weekdays.includes(day)
+        ? d.weekdays.filter((x) => x !== day)
+        : [...d.weekdays, day].sort((a, b) => a - b);
+      return { ...d, weekdays };
+    });
+    markEdited({ when: true });
+  };
+
+  const saveDraft = async () => {
+    if (busy !== null) return;
+    if (!ownerRef.current) {
+      setStatus({ text: t("routines.err.ownerOnly"), bad: true });
+      return;
+    }
+    const problem = formProblem(draft);
+    if (problem) {
+      setStatus({ text: problemText(problem), bad: true });
+      return;
+    }
+    if (!draft.member || !p.teamMembers.includes(draft.member) || !memberCanDo(draft.member, draft.action)) {
+      const msg = t("routines.draft.memberRequired");
+      setMemberError(msg);
+      setStatus({ text: msg, bad: true });
+      return;
+    }
+
+    const snap = captureScope();
+    const createId = pendingCreateIdRef.current ?? (p.newCreateId ?? makeCreateId)();
+    pendingCreateIdRef.current = createId;
+    setMemberError(null);
+    setStatus(null);
+    setBusy("save");
+    try {
+      const res = await p.actions.routineCreate(snap.shop, {
+        name: draft.name,
+        action: draft.action,
+        trigger: formTrigger(draft),
+        timeZone: draft.timeZone,
+        member: draft.member,
+        draft: true,
+        createId,
+      });
+      if (!stillCurrent(snap)) return;
+      pendingCreateIdRef.current = null;
+      // Move focus inside the panel before swapping state so focus never falls to document.body.
+      focusPanel();
+      setSaved(res.routine);
+      setDirty(false);
+      setTurnedOn(false);
+      setChecks(CHECKS_NONE);
+      setRunsState(runsStateFromRow(res.routine));
+      setStatus({ text: t("routines.draft.saved"), bad: false });
+      p.onSaved?.(res.routine);
+    } catch (e) {
+      if (!stillCurrent(snap)) return;
+      const why = unavailable(e);
+      const code = why.kind === "unavailable" ? why.code : "unknown";
+      const message = why.kind === "unavailable" ? why.message : "";
+      if (LOST_SAVE.has(code)) {
+        setStatus({ text: t("routines.draft.saveUnknown"), bad: true });
+        void p.actions.routineList({ fresh: true }).catch(() => undefined);
+      } else {
+        pendingCreateIdRef.current = null;
+        if (code === "wrong_member" || code === "unknown_member") {
+          const msg = problemText(code);
+          setMemberError(msg);
+          setStatus({ text: msg, bad: true });
+        } else if (code === "owner_only") {
+          setStatus({ text: message || t("routines.err.ownerOnly"), bad: true });
+        } else if (code === "full") {
+          setStatus({ text: t("routines.err.full", { max: MAX_ROUTINES }), bad: true });
+        } else {
+          setStatus({ text: refusalText(code, message) || t("rt.change.refused"), bad: true });
+        }
+      }
+    } finally {
+      if (mountedRef.current && genRef.current === snap.gen) setBusy(null);
+    }
+  };
+
+  const turnOn = async () => {
+    if (!canTurnOn || !saved) return;
+    if (!ownerRef.current) {
+      setStatus({ text: t("routines.err.ownerOnly"), bad: true });
+      return;
+    }
+    const snap = captureScope();
+    setStatus(null);
+    setBusy("resume");
+    try {
+      const res = await p.actions.routineResume(snap.shop, saved.id);
+      if (!stillCurrent(snap)) return;
+      // Move focus to the stable Open in Automations button before unmounting Turn it on so focus never drops to document.body.
+      const autoBtn = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-open-automations"]');
+      (autoBtn ?? panelRef.current)?.focus({ preventScroll: true });
+      setSaved(res.routine);
+      setTurnedOn(true);
+      setRunsState(runsStateFromRow(res.routine));
+      setStatus({ text: t("routines.draft.turnedOn"), bad: false });
+      p.onTurnedOn?.(res.routine);
+    } catch (e) {
+      if (!stillCurrent(snap)) return;
+      const why = unavailable(e);
+      const code = why.kind === "unavailable" ? why.code : "unknown";
+      const message = why.kind === "unavailable" ? why.message : "";
+      const text =
+        code === "member_off"
+          ? t("routines.err.memberOff")
+          : code === "owner_only"
+            ? message || t("routines.err.ownerOnly")
+            : refusalText(code, message) || t("rt.change.refused");
+      setStatus({ text, bad: true });
+    } finally {
+      if (mountedRef.current && genRef.current === snap.gen) setBusy(null);
+    }
+  };
+
+  const checkRuns = async () => {
+    if (!saved || busy !== null) return;
+    const snap = captureScope();
+    setBusy("runs");
+    try {
+      const listed = await p.actions.routineList({ fresh: true });
+      if (!stillCurrent(snap)) return;
+      const found = listed.routines.find((r) => r.id === saved.id);
+      setRunsState(runsStateFromRow(found));
+    } catch {
+      if (!stillCurrent(snap)) return;
+      setRunsState({ kind: "failed" });
+    } finally {
+      if (mountedRef.current && genRef.current === snap.gen) setBusy(null);
+    }
+  };
+
+  const close = () => {
+    if (busy !== null) return;
+    p.onClose();
+  };
+
+  const asksSummary = preview.asksFirst ? t("routines.draft.previewAsksYes") : t("routines.draft.previewAsksNo");
+  const automationKey = saved ? (saved.member ? `${saved.member}:${saved.id}` : null) : null;
+
+  return (
+    <div
+      ref={panelRef}
+      tabIndex={-1}
+      className="jobfix brain rdraft"
+      role="region"
+      aria-label={t("routines.draft.title")}
+      data-testid="job-again-panel"
+      onKeyDown={formKeys(busy === null ? close : undefined)}
+    >
+      <div className="rdraft-head">
+        <span className="strong">{t("routines.draft.title")}</span>
+        <Tag tone={turnedOn ? "ok" : undefined} testId="routine-draft-stage-tag">
+          {turnedOn ? t("routines.draft.turnedOn") : t("routines.draft.tag")}
+        </Tag>
+      </div>
+
+      {partialLine && (
+        <p className="hint rdraft-partly" data-testid="routine-draft-partly">
+          {partialLine}
+        </p>
+      )}
+
+      <form
+        className="box rform"
+        aria-label={t("routines.draft.title")}
+        data-testid="routine-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void saveDraft();
+        }}
+      >
+        <div className="field">
+          <label htmlFor="routine-draft-name">{t("routines.form.does")}</label>
+          <input
+            id="routine-draft-name"
+            className="input"
+            type="text"
+            value={draft.name}
+            placeholder={t("routines.form.doesHint")}
+            autoFocus
+            disabled={busy !== null}
+            onChange={(e) => setName(e.target.value)}
+            data-testid="routine-draft-name"
+          />
+        </div>
+
+        <div className="field">
+          <label htmlFor="routine-draft-kind">{t("routines.form.kind")}</label>
+          <select
+            id="routine-draft-kind"
+            className="input"
+            value={draft.action}
+            disabled={busy !== null}
+            onChange={(e) => setAction(e.target.value as RoutineDraft["action"])}
+            data-testid="routine-kind"
+          >
+            {FORM_ACTIONS.map((a) => (
+              <option key={a} value={a}>
+                {t(`routines.kind.${a}`)}
+              </option>
+            ))}
+          </select>
+          {preview.asksFirst && (
+            <p className="help" data-testid="routine-asks">
+              <span className="tag">{t("routines.asksFirst")}</span> {t("routines.form.asks")}
+            </p>
+          )}
+        </div>
+
+        <div className="field">
+          <label htmlFor="routine-draft-member">{t("routines.draft.member")}</label>
+          <select
+            id="routine-draft-member"
+            className="input"
+            value={draft.member}
+            disabled={busy !== null}
+            aria-invalid={memberError ? true : undefined}
+            aria-describedby={memberError ? "routine-draft-member-error" : undefined}
+            onChange={(e) => setMember(e.target.value)}
+            data-testid="routine-draft-member"
+          >
+            <option value="">{t("routines.draft.memberPick")}</option>
+            {choices.map((m) => (
+              <option key={m} value={m}>
+                {routineMemberName(m, p.memberNames) ?? m}
+              </option>
+            ))}
+          </select>
+          {memberError && (
+            <p id="routine-draft-member-error" className="msg err" data-testid="routine-draft-member-error">
+              {memberError}
+            </p>
+          )}
+        </div>
+
+        <div className="field">
+          <label htmlFor="routine-draft-when">{t("routines.form.when")}</label>
+          <select
+            id="routine-draft-when"
+            className="input"
+            value={draft.when}
+            disabled={busy !== null}
+            onChange={(e) => setTiming({ when: e.target.value as RoutineDraft["when"] })}
+            data-testid="routine-when"
+          >
+            {FORM_WHENS.map((w) => (
+              <option key={w} value={w}>
+                {t(`routines.when.${w}`)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {draft.when === "weekly" && (
+          <fieldset className="field days" data-testid="routine-days">
+            <legend>{t("routines.form.days")}</legend>
+            <div className="chips">
+              {WEEK.map((d) => (
+                <label key={d} className={draft.weekdays.includes(d) ? "daychip on" : "daychip"}>
+                  <input
+                    type="checkbox"
+                    value={d}
+                    checked={draft.weekdays.includes(d)}
+                    disabled={busy !== null}
+                    onChange={() => toggleWeekday(d)}
+                  />
+                  {dayName(d)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        {draft.when === "monthly" && (
+          <div className="field">
+            <label htmlFor="routine-draft-day">{t("routines.form.day")}</label>
+            <select
+              id="routine-draft-day"
+              className="input"
+              value={draft.day}
+              disabled={busy !== null}
+              onChange={(e) => setTiming({ day: e.target.value })}
+              data-testid="routine-day"
+            >
+              {MONTH_DAYS.map((n) => (
+                <option key={n} value={String(n)}>
+                  {n}
+                </option>
+              ))}
+              <option value="last">{t("routines.form.dayLast")}</option>
+            </select>
+          </div>
+        )}
+
+        {draft.when === "window" && (
+          <div className="pair">
+            <div className="field">
+              <label htmlFor="routine-draft-from">{t("routines.form.from")}</label>
+              <input
+                id="routine-draft-from"
+                className="input"
+                type="time"
+                value={draft.from}
+                disabled={busy !== null}
+                onChange={(e) => setTiming({ from: e.target.value })}
+                data-testid="routine-from"
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="routine-draft-to">{t("routines.form.to")}</label>
+              <input
+                id="routine-draft-to"
+                className="input"
+                type="time"
+                value={draft.to}
+                disabled={busy !== null}
+                onChange={(e) => setTiming({ to: e.target.value })}
+                data-testid="routine-to"
+              />
+            </div>
+          </div>
+        )}
+
+        {draft.when === "stock" && (
+          <div className="field">
+            <label htmlFor="routine-draft-threshold">{t("routines.form.threshold")}</label>
+            <input
+              id="routine-draft-threshold"
+              className="input"
+              type="number"
+              min="1"
+              step="1"
+              value={draft.threshold}
+              disabled={busy !== null}
+              onChange={(e) => setTiming({ threshold: e.target.value })}
+              data-testid="routine-threshold"
+            />
+          </div>
+        )}
+
+        {timeOfDay && (
+          <div className="field">
+            <label htmlFor="routine-draft-at">{t("routines.form.at")}</label>
+            <input
+              id="routine-draft-at"
+              className="input"
+              type="time"
+              value={draft.at}
+              disabled={busy !== null}
+              onChange={(e) => setTiming({ at: e.target.value })}
+              data-testid="routine-at"
+            />
+          </div>
+        )}
+
+        <p className="help" data-testid="routine-draft-zone">
+          {t("routines.draft.zone")}: {draft.timeZone}
+        </p>
+
+        <section className="rdraft-preview" aria-label={t("routines.draft.previewTitle")} data-testid="routine-draft-preview">
+          <div className="strong small">{t("routines.draft.previewTitle")}</div>
+          <dl className="rdraft-dl small">
+            <dt>{t("routines.draft.previewWho")}</dt>
+            <dd data-testid="routine-draft-preview-who">{preview.who ?? t("routines.draft.previewUnset")}</dd>
+            <dt>{t("routines.draft.previewWhen")}</dt>
+            <dd data-testid="routine-draft-preview-when">{preview.when || t("routines.problem.trigger")}</dd>
+            <dt>{t("routines.draft.previewNext")}</dt>
+            <dd data-testid="routine-draft-next-runs">
+              {preview.state.kind === "ready" ? (
+                <ol className="rdraft-runs">
+                  {preview.state.runs.map((r) => (
+                    <li key={r.atMs} data-testid="routine-draft-next-run">
+                      {r.text}
+                    </li>
+                  ))}
+                </ol>
+              ) : preview.state.kind === "paused_team" ? (
+                <span data-testid="routine-draft-state-paused">{t("routines.pausedWithEveryone")}</span>
+              ) : preview.state.kind === "stock_wait" ? (
+                <span data-testid="routine-draft-state-stock">{t("routines.draft.stockWait")}</span>
+              ) : preview.state.kind === "member_paused" ? (
+                <span data-testid="routine-draft-state-member-paused">
+                  {t("routines.draft.memberPaused", { member: preview.state.who ?? "" })}
+                </span>
+              ) : preview.state.kind === "invalid" ? (
+                <span data-testid="routine-draft-state-invalid">{problemText(preview.state.reason)}</span>
+              ) : (
+                <span data-testid="routine-draft-state-member-off">{t("routines.draft.memberOff")}</span>
+              )}
+            </dd>
+            <dt>{t("routines.draft.previewAsks")}</dt>
+            <dd data-testid="routine-draft-preview-asks">{asksSummary}</dd>
+          </dl>
+          <p className="hint" data-testid="routine-draft-promise">
+            {preview.note}
+          </p>
+        </section>
+
+        <div className="chips">
+          <Button
+            kind="primary"
+            type="submit"
+            busy={busy === "save"}
+            busyLabel={t("routines.draft.saving")}
+            disabled={busy !== null && busy !== "save"}
+            testId="routine-draft-save"
+          >
+            {t("routines.draft.save")}
+          </Button>
+          <Button kind="quiet" disabled={busy !== null} onClick={close} testId="routine-cancel">
+            {t("routines.form.cancel")}
+          </Button>
+        </div>
+      </form>
+
+      {saved !== null && (
+        <section
+          className="box rdraft-confirm"
+          aria-label={t("routines.draft.confirmTitle")}
+          data-testid={turnedOn ? "routine-draft-active" : "routine-draft-confirm"}
+        >
+          {!turnedOn && (
+            <>
+              <p className="strong small">{t("routines.draft.confirmTitle")}</p>
+              <div className="rdraft-checks">
+                <Checkbox
+                  checked={checks.who}
+                  onChange={(checked) => setChecks((c) => ({ ...c, who: checked }))}
+                  label={t("routines.draft.confirmWho", { who: preview.who ?? t("routines.draft.previewUnset") })}
+                  disabled={busy !== null}
+                  testId="routine-draft-check-who"
+                />
+                <Checkbox
+                  checked={checks.when}
+                  onChange={(checked) => setChecks((c) => ({ ...c, when: checked }))}
+                  label={t("routines.draft.confirmWhen", { when: preview.when || draft.timeZone })}
+                  disabled={busy !== null}
+                  testId="routine-draft-check-when"
+                />
+                <Checkbox
+                  checked={checks.asks}
+                  onChange={(checked) => setChecks((c) => ({ ...c, asks: checked }))}
+                  label={t("routines.draft.confirmAsks", { asks: asksSummary })}
+                  disabled={busy !== null}
+                  testId="routine-draft-check-asks"
+                />
+              </div>
+              {dirty && (
+                <p className="hint" data-testid="routine-draft-dirty">
+                  {t("routines.draft.dirtyHint")}
+                </p>
+              )}
+            </>
+          )}
+          <div className="chips">
+            {!turnedOn && (
+              <Button
+                kind="primary"
+                busy={busy === "resume"}
+                busyLabel={t("routines.draft.turningOn")}
+                disabled={!canTurnOn}
+                onClick={() => void turnOn()}
+                testId="routine-draft-turn-on"
+              >
+                {t("routines.draft.turnOn")}
+              </Button>
+            )}
+            <Button
+              kind={turnedOn ? "secondary" : "quiet"}
+              onClick={() => p.onOpenAutomations(automationKey)}
+              testId="routine-draft-open-automations"
+            >
+              {t("routines.draft.openAutomations")}
+            </Button>
+            {turnedOn && (
+              <Button
+                kind="quiet"
+                disabled={busy !== null}
+                onClick={() => void checkRuns()}
+                testId="routine-draft-check-runs"
+              >
+                {t("routines.draft.checkRuns")}
+              </Button>
+            )}
+          </div>
+        </section>
+      )}
+
+      {saved !== null && runsState !== null && (
+        <div className="rdraft-history small" data-testid="routine-draft-runs">
+          {runsState.kind === "failed" ? (
+            <p className="msg err" data-testid="routine-draft-runs-failed">
+              {t("routines.draft.runsFailed")}
+            </p>
+          ) : runsState.runs.length === 0 ? (
+            <p className="mut" data-testid="routine-draft-runs-empty">
+              {t("routines.runs.empty")}
+            </p>
+          ) : (
+            <ol className="runs-list" data-testid="routine-draft-runs-list">
+              {runsState.runs.slice(0, RECENT_RUNS_LIMIT).map((run, index) => {
+                const line = lastRunLine(run, draft.timeZone);
+                return line ? (
+                  <li key={`${run.at}:${run.job ?? index}`} className={line.bad ? "last bad" : "mut last"}>
+                    {line.text}
+                  </li>
+                ) : null;
+              })}
+            </ol>
+          )}
+        </div>
+      )}
+
+      {/* Single polite live region kept mounted so status and error announcements are never duplicated or dropped. */}
+      <p
+        className={status?.bad ? "msg err" : "hint"}
+        role="status"
+        aria-live="polite"
+        data-testid="routine-draft-status"
+      >
+        {status?.text ?? ""}
+      </p>
+    </div>
+  );
+}

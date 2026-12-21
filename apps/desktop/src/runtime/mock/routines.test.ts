@@ -535,3 +535,30 @@ describe("item 365: Practice last 10 runs, Waiting for you, and Paused with ever
     expect((await rows()).find((r) => r.id === first.id)?.next).not.toBeNull();
   });
 });
+
+describe("draft routines and createId in Practice (#1126)", () => {
+  it("saves a draft paused with pausedReason 'draft', replays createId idempotently, refuses conflicts, and clears reason on resume", async () => {
+    const { rt, rows } = await open();
+    const before = (await rows()).length;
+    const req = {
+      shop: OWN_SHOP,
+      name: "Draft from task",
+      action: "draft" as const,
+      member: "ton",
+      timeZone: "Asia/Bangkok",
+      trigger: { kind: "daily" as const, at: "09:00" },
+      draft: true as const,
+      createId: "practice-cid-1",
+    };
+    const first = (await rt.request("routine.create", req)).routine;
+    expect(first).toMatchObject({ enabled: false, pausedReason: "draft", next: null, member: "ton", timeZone: "Asia/Bangkok" });
+    const replay = (await rt.request("routine.create", req)).routine;
+    expect(replay.id).toBe(first.id);
+    expect((await rows()).length).toBe(before + 1);
+    expect(await refusal(rt.request("routine.create", { ...req, name: "Different draft" }))).toMatchObject({ code: "create_id_reused" });
+    expect(await refusal(rt.request("routine.create", { ...req, draft: false as unknown as true }))).toMatchObject({ code: "invalid_request" });
+    const resumed = (await rt.request("routine.resume", { shop: OWN_SHOP, routine: first.id })).routine;
+    expect(resumed).toMatchObject({ id: first.id, enabled: true, pausedReason: null });
+    expect(resumed.next).not.toBeNull();
+  });
+});

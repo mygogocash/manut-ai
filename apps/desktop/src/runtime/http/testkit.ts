@@ -933,8 +933,26 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
       owned(req, (_shop, w) => {
         const routine = w.routines.find((r) => r.id === (req.body as { routineId?: unknown })?.routineId);
         if (!routine) return { status: 404, json: { error: "not_found" } };
+        if (!paused && typeof routine.member === "string" && !w.team.members.includes(routine.member)) {
+          return { status: 409, json: { error: "member_off" } };
+        }
         routine.paused = paused;
+        delete routine.pausedReason;
         if (paused) routine.next = null;
+        else if (routine.next === null && routine.trigger && (routine.trigger as { kind?: string }).kind !== "stockBelow") {
+          const built = createRoutine({
+            id: String(routine.id),
+            name: String(routine.name),
+            action: routine.action as ActionKind,
+            trigger: routine.trigger as Trigger,
+            timeZone: String(routine.timeZone),
+            asksFirst: Boolean(routine.asksFirst),
+          });
+          if (built.ok) {
+            const next = nextRun(built.routine, now());
+            routine.next = next === null ? null : iso(next);
+          }
+        }
         return { status: 200, json: { routine } };
       }),
     );
@@ -1374,16 +1392,21 @@ const WORK: Record<string, readonly ActionKind[]> = { nam: ["reply"], pim: ["dra
  *  and a routine that is not there is 404. */
 function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void {
   let made = 0;
+  const createIdsByShop = new Map<string, { id: string; routineId: string; fingerprint: string }[]>();
   api.on("POST", "/v1/routines", (req) =>
-    owned(req, (_shop, w) => {
+    owned(req, (shop, w) => {
       const body = req.body;
-      const FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
+      const FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
       if (!body || typeof body !== "object" || Array.isArray(body) || !Object.keys(body).every((k) => FIELDS.includes(k))) return { status: 400, json: { error: "invalid_request" } };
       const input = body as Record<string, unknown>;
       if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") return { status: 400, json: { error: "invalid_request" } };
-      made += 1;
+      if (Object.hasOwn(input, "draft") && input.draft !== true) return { status: 400, json: { error: "invalid_request" } };
+      if (Object.hasOwn(input, "createId") && (typeof input.createId !== "string" || !/^[a-zA-Z0-9._-]{1,64}$/.test(input.createId))) {
+        return { status: 400, json: { error: "invalid_request" } };
+      }
+      const isDraft = input.draft === true;
       const built = createRoutine({
-        id: `rt-made-${String(made).padStart(4, "0")}`,
+        id: `rt-made-${String(made + 1).padStart(4, "0")}`,
         name: input.name as string,
         action: input.action as ActionKind,
         trigger: input.trigger as Trigger,
@@ -1395,13 +1418,37 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       const member = input.member === undefined ? (routine.action === "reply" ? "nam" : "ton") : input.member;
       if (typeof member !== "string" || !(member in WORK)) return { status: 400, json: { error: "unknown_member" } };
       if (!WORK[member].includes(routine.action)) return { status: 400, json: { error: "wrong_member" } };
+      const createId = typeof input.createId === "string" ? input.createId : undefined;
+      const fingerprint = JSON.stringify({
+        name: routine.name,
+        action: routine.action,
+        trigger: routine.trigger,
+        timeZone: routine.timeZone,
+        asksFirst: routine.asksFirst,
+        member,
+        paused: isDraft,
+        pausedReason: isDraft ? "draft" : null,
+      });
+      if (createId !== undefined) {
+        const records = createIdsByShop.get(shop) ?? [];
+        const prior = records.find((r) => r.id === createId);
+        if (prior) {
+          if (prior.fingerprint === fingerprint) {
+            const existing = w.routines.find((r) => r.id === prior.routineId);
+            if (existing) return { status: 200, json: { routine: existing } };
+          }
+          return { status: 409, json: { error: "create_id_reused" } };
+        }
+      }
       if (w.routines.length >= 50) return { status: 409, json: { error: "full" } };
-      const next = nextRun(routine, now());
+      made += 1;
+      const next = isDraft ? null : nextRun(routine, now());
       const view: Record<string, unknown> = {
         ...routine,
         member,
         when: describeTrigger(routine),
-        paused: false,
+        paused: isDraft,
+        ...(isDraft ? { pausedReason: "draft" } : {}),
         next: next === null ? null : iso(next),
         ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" } : {}),
         createdAt: iso(now()),
@@ -1410,6 +1457,10 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
         allowable: routine.action === "reply" && routine.trigger.kind === "window" && routine.trigger.from > routine.trigger.to,
       };
       w.routines.push(view);
+      if (createId !== undefined) {
+        const records = [...(createIdsByShop.get(shop) ?? []), { id: createId, routineId: routine.id, fingerprint }].slice(-32);
+        createIdsByShop.set(shop, records);
+      }
       return { status: 200, json: { routine: view } };
     }),
   );

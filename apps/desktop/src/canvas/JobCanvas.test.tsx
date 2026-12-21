@@ -297,19 +297,20 @@ describe("a job that is still going, and ones that sent nothing", () => {
     expect(text).toMatch(/Cost ฿0\.45/);
   });
 
-  it("leaves out Sent to when it wrote to nobody, and Do this whenever when there is no rule to keep", async () => {
+  it("leaves out Sent to when it wrote to nobody, and still offers Turn into routine on an eligible finished job without a repeat rule", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("daily-summary") }, who: "Ton" });
     const text = words(html);
     expect(text).not.toContain("Sent to");
     expect(text).not.toContain("Going to");
-    expect(html).not.toContain('data-testid="job-again"');
+    expect(html).toMatch(/<button[^>]*data-testid="job-again"[^>]*>Turn into routine<\/button>/);
     expect(html).toContain('data-testid="job-wrong"');
     expect(text).toContain("It went only to you.");
   });
 
-  it("says a proposal waits for the owner, and names the day when the job began on another day", async () => {
+  it("says a proposal waits for the owner, leaves out Turn into routine, and names the day when the job began on another day", async () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("teaser-post") }, who: "Pim" });
     expect(html).toMatch(/<span class="tag warn">Proposed \d\d:\d\d<\/span>/);
+    expect(html).not.toContain('data-testid="job-again"');
     expect(words(html)).toContain("Yesterday");
   });
 });

@@ -20,6 +20,7 @@ import {
   nightWindow,
   nextLine,
   offReasonLine,
+  previewOf,
   whenLine,
   problemText,
   refusalText,
@@ -772,5 +773,76 @@ describe("item 365: opening a routine, paused with everyone, and off reason", ()
 
   it("maps member_off refusal to the localized member-off explanation", () => {
     expect(refusalText("member_off", "raw")).toBe(t("routines.err.memberOff"));
+  });
+});
+
+describe("safe draft preview across timezones and honest states (#1126)", () => {
+  it("computes the next 3 runs in Asia/Bangkok when the host is America/Los_Angeles at 23:59:30 Bangkok, plus a 22:00-08:00 window", () => {
+    try {
+      pinComputerZone("America/Los_Angeles");
+      // 2026-11-22 23:59:30 Asia/Bangkok == 2026-11-22T16:59:30Z (still 08:59:30 in Los Angeles on 22 Nov).
+      const bkk235930 = Date.UTC(2026, 10, 22, 16, 59, 30);
+      const daily = previewOf({
+        form: { ...FORM_START, name: "Midnight check", action: "brief", when: "daily", at: "00:00" },
+        member: "ton",
+        timeZone: "Asia/Bangkok",
+        nowMs: bkk235930,
+        teamPaused: false,
+        teamMembers: ["nam", "pim", "ton"],
+      });
+      expect(daily.state.kind).toBe("ready");
+      expect(daily.nextRunMs).toHaveLength(3);
+      // First run is 30 seconds away on Bangkok's date (2026-11-23 00:00 Bangkok == 2026-11-22T17:00:00Z).
+      expect(daily.nextRunMs[0]! - bkk235930).toBe(30_000);
+      expect(daily.nextRuns[0]).toContain("23 Nov");
+      expect(daily.nextRuns[0]).toContain("00:00");
+      expect(daily.nextRuns[0]).toContain("Bangkok time");
+      expect(daily.nextRuns[1]).toContain("24 Nov");
+      expect(daily.nextRuns[2]).toContain("25 Nov");
+
+      // Night window 22:00-08:00 in Asia/Bangkok at 23:59:30 Bangkok: next 3 window starts are 23, 24, 25 Nov at 22:00 Bangkok.
+      const windowPreview = previewOf({
+        form: { ...FORM_START, name: "Night replies", action: "reply", when: "window", from: "22:00", to: "08:00" },
+        member: "nam",
+        timeZone: "Asia/Bangkok",
+        nowMs: bkk235930,
+        teamPaused: false,
+        teamMembers: ["nam", "pim", "ton"],
+      });
+      expect(windowPreview.state.kind).toBe("ready");
+      expect(windowPreview.when).toContain("22:00");
+      expect(windowPreview.when).toContain("08:00");
+      expect(windowPreview.when).toContain("Bangkok time");
+      expect(windowPreview.asksFirst).toBe(true);
+      expect(windowPreview.nextRunMs).toHaveLength(3);
+      expect(windowPreview.nextRuns[0]).toContain("23 Nov");
+      expect(windowPreview.nextRuns[0]).toContain("22:00");
+      expect(windowPreview.nextRuns[1]).toContain("24 Nov");
+      expect(windowPreview.nextRuns[2]).toContain("25 Nov");
+    } finally {
+      pinComputerZone("Asia/Bangkok");
+    }
+  });
+
+  it("returns no run times for paused team, removed member, and stock triggers", () => {
+    const base = {
+      form: { ...FORM_START, name: "Check", action: "draft" as const, when: "daily" as const, at: "09:00" },
+      member: "pim",
+      timeZone: "Asia/Bangkok",
+      nowMs: NOW,
+      teamPaused: false,
+      teamMembers: ["nam", "pim", "ton"],
+    };
+    const paused = previewOf({ ...base, teamPaused: true });
+    expect(paused.state).toEqual({ kind: "paused_team" });
+    expect(paused.nextRuns).toEqual([]);
+
+    const removed = previewOf({ ...base, teamMembers: ["nam", "ton"] });
+    expect(removed.state.kind).toBe("member_off");
+    expect(removed.nextRuns).toEqual([]);
+
+    const stock = previewOf({ ...base, form: { ...base.form, when: "stock", threshold: "5" } });
+    expect(stock.state).toEqual({ kind: "stock_wait" });
+    expect(stock.nextRuns).toEqual([]);
   });
 });

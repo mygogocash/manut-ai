@@ -334,10 +334,11 @@ describe("the job canvas, mounted", () => {
   it("keeps the correction form and its focus when a routine save settles after Something was wrong was reopened", async () => {
     let finish: (v: unknown) => void = () => {};
     vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);
+    getStore().dispatch({ type: "bots", bots: [{ name: "nam", display_name: "Nam", is_default: false, model: "", provider: "", description: "", status: "online", running: false }] });
     await sentWrong(await demoJob("late-parcels"));
     act(() => q("job-remember-no")!.click());
     act(() => q("job-again")!.click());
-    act(() => q("routine-add")!.click());
+    act(() => q("routine-draft-save")!.click());
     // the routine is still being saved when the owner opens Something was wrong again
     act(() => q("job-wrong")!.click());
     q("job-wrong-text")!.focus();
@@ -347,15 +348,17 @@ describe("the job canvas, mounted", () => {
     });
     expect(q("job-wrong-text")).not.toBeNull();
     expect(document.activeElement).toBe(q("job-wrong-text"));
+    getStore().dispatch({ type: "bots", bots: [] });
   });
 
   it("moves no focus when the canvas that saved a routine is gone before the save settles", async () => {
     let finish: (v: unknown) => void = () => {};
     const create = vi.spyOn(getStore().actions, "routineCreate").mockImplementation(() => new Promise((yes) => (finish = yes)) as never);
     refresh();
+    getStore().dispatch({ type: "bots", bots: [{ name: "nam", display_name: "Nam", is_default: false, model: "", provider: "", description: "", status: "online", running: false }] });
     await mount(await demoJob("late-parcels"));
     act(() => q("job-again")!.click());
-    act(() => q("routine-add")!.click());
+    act(() => q("routine-draft-save")!.click());
     // the save is really on its way, so the later steps can fail
     expect(create).toHaveBeenCalledTimes(1);
     act(() => root.render(null));
@@ -368,6 +371,7 @@ describe("the job canvas, mounted", () => {
     });
     expect(document.activeElement).toBe(elsewhere);
     elsewhere.remove();
+    getStore().dispatch({ type: "bots", bots: [] });
   });
 
   it("keeps a Stop that failed settling when Something was wrong is reopened meanwhile", async () => {

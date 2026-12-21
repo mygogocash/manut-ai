@@ -3,7 +3,7 @@ import { createRoutine, nextRun, type Routine, type Trigger } from "@manut/routi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
 import { runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
-import { PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT, RECENT_RUNS_LIMIT, routineTenantRoute, RUNS_KEPT } from "../src/routine-store";
+import { CREATE_IDS_KEPT, PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT, RECENT_RUNS_LIMIT, routineTenantRoute, RUNS_KEPT } from "../src/routine-store";
 import { latestRoutineInstant, type ScheduleJSON, type ScheduleObject } from "../src/schedule-object";
 import type { ActionProposalJSON, DraftJSON } from "../src/task-object";
 import { scheduleStub, tenantCall, tenantStub } from "../src/tenant-data";
@@ -1216,6 +1216,155 @@ describe("item 365: last 10 runs, pause everyone state, progress and disabling o
     expect(afterFail.body.team.members).toContain("ton");
     expect(afterFail.body.routines.find((r) => r.id === tonOn.id)).toMatchObject({ paused: false });
     expect(afterFail.body.routines.find((r) => r.id === tonOn.id)!.pausedReason).toBeUndefined();
+  });
+});
+
+describe("draft routines and idempotent createId (#1126)", () => {
+  it("stores a draft paused with pausedReason 'draft', next null, and writes zero clocks", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Reply to late invoices",
+      action: "reply",
+      member: "nam",
+      timeZone: "Asia/Bangkok",
+      trigger: { kind: "daily", at: "09:00" },
+      draft: true,
+      createId: "draft-cid-1",
+    });
+    expect(created.status).toBe(200);
+    expect(created.body.routine).toMatchObject({
+      name: "Reply to late invoices",
+      action: "reply",
+      member: "nam",
+      timeZone: "Asia/Bangkok",
+      asksFirst: true,
+      paused: true,
+      pausedReason: "draft",
+      next: null,
+    });
+    expect(await clockOf(s.tenant, created.body.routine.id)).toEqual({});
+    await runInDurableObject(scheduleStub(bindings, s.tenant), async (_instance, state) => {
+      expect([...(await state.storage.list()).keys()]).toEqual([]);
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+  });
+
+  it("resuming a draft writes its clock, clears pausedReason, and sets next", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Morning brief draft",
+      action: "brief",
+      member: "ton",
+      timeZone: "Asia/Bangkok",
+      trigger: { kind: "daily", at: "08:00" },
+      draft: true,
+    });
+    expect(created.status).toBe(200);
+    const id = created.body.routine.id;
+    expect(await clockOf(s.tenant, id)).toEqual({});
+
+    const resumed = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines/resume", { routineId: id });
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.routine).toMatchObject({ id, paused: false });
+    expect(resumed.body.routine.pausedReason).toBeUndefined();
+    expect(resumed.body.routine.next).not.toBeNull();
+    expect((await clockOf(s.tenant, id)).schedule).toMatchObject({ routineId: id, hour: 8, minute: 0 });
+  });
+
+  it("replays the same createId with the same body once, refuses a different body 409, and evicts the oldest after 32", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const payload = {
+      name: "Daily draft 1",
+      action: "brief",
+      member: "ton",
+      timeZone: "Asia/Bangkok",
+      trigger: { kind: "daily", at: "08:00" },
+      draft: true,
+      createId: "cid-1",
+    };
+    const first = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", payload);
+    expect(first.status).toBe(200);
+    const replay = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", payload);
+    expect(replay.status).toBe(200);
+    expect(replay.body.routine.id).toBe(first.body.routine.id);
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines).toHaveLength(1);
+    const createdAudits = (await auditEntries(s.tenant)).filter((e) => e.action === "routine.created");
+    expect(createdAudits).toHaveLength(1);
+
+    // Reusing the same createId with a different body is refused 409 create_id_reused.
+    const conflict = await asSession(owner, "POST", "/v1/routines", { ...payload, name: "Changed name" });
+    expect(conflict).toEqual({ status: 409, body: { error: "create_id_reused" } });
+
+    // Create ids 2..33 (32 more): the 33rd unique id evicts cid-1 while keeping cid-2..cid-33.
+    expect(CREATE_IDS_KEPT).toBe(32);
+    for (let i = 2; i <= CREATE_IDS_KEPT + 1; i++) {
+      const next = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+        ...payload,
+        name: `Daily draft ${i}`,
+        createId: `cid-${i}`,
+      });
+      expect(next.status, `cid-${i}`).toBe(200);
+    }
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines).toHaveLength(33);
+
+    // cid-2 is still inside the 32-id window, so reusing it with a different body is still 409 create_id_reused.
+    expect(await asSession(owner, "POST", "/v1/routines", { ...payload, name: "Conflict on cid-2", createId: "cid-2" }))
+      .toEqual({ status: 409, body: { error: "create_id_reused" } });
+    // cid-1 was evicted when cid-33 was recorded, so reusing cid-1 creates a new routine instead of 409.
+    const afterEvict = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      ...payload,
+      name: "Reused after eviction",
+      createId: "cid-1",
+    });
+    expect(afterEvict.status).toBe(200);
+    expect(afterEvict.body.routine.id).not.toBe(first.body.routine.id);
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines).toHaveLength(34);
+  });
+
+  it("refuses draft: false, draft: 'yes', invalid createId, or extra approval key with 400 and writes nothing", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const base = { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } };
+    for (const bad of [
+      { ...base, draft: false },
+      { ...base, draft: "yes" },
+      { ...base, draft: null },
+      { ...base, draft: true, approval: "ap-1" },
+      { ...base, draft: true, createId: "bad id with spaces" },
+    ]) {
+      expect(await asSession(owner, "POST", "/v1/routines", bad), JSON.stringify(bad))
+        .toEqual({ status: 400, body: { error: "invalid_request" } });
+    }
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines).toEqual([]);
+    await runInDurableObject(scheduleStub(bindings, s.tenant), async (_instance, state) => {
+      expect([...(await state.storage.list()).keys()]).toEqual([]);
+    });
+  });
+
+  it("refuses resuming a draft whose member was removed with 409 member_off and writes no clock", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const draft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Ton draft",
+      action: "brief",
+      member: "ton",
+      trigger: { kind: "daily", at: "08:00" },
+      draft: true,
+    })).body.routine;
+
+    // Remove Ton through the shared removal approval.
+    const ask = (await asSession<{ request: { id: string; revision: number } }>(owner, "POST", "/v1/team/removal", { member: "ton" })).body.request;
+    expect((await asSession(owner, "POST", "/v1/team/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve: true })).status).toBe(200);
+    expect((await asSession(owner, "POST", "/v1/team/remove", { member: "ton", approval: ask.id })).status).toBe(200);
+
+    expect(await asSession(owner, "POST", "/v1/routines/resume", { routineId: draft.id }))
+      .toEqual({ status: 409, body: { error: "member_off" } });
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines.find((r) => r.id === draft.id))
+      .toMatchObject({ paused: true, pausedReason: "draft", next: null });
+    expect(await clockOf(s.tenant, draft.id)).toEqual({});
   });
 });
 

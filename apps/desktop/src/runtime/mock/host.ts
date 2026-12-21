@@ -46,7 +46,7 @@ import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/type
 import type { MemoryFact, MemorySource } from "../memory";
 import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
-import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, RECENT_RUNS_LIMIT, type NewRoutineRefusal, type RoutineLastRun, type RoutinePausedReason, type RoutineRow, type RunProgress } from "../routines";
+import { CREATE_IDS_KEPT, isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, RECENT_RUNS_LIMIT, type NewRoutineRefusal, type RoutineLastRun, type RoutinePausedReason, type RoutineRow, type RunProgress } from "../routines";
 import { proposeFromWords, type WordsRefusal } from "./routineWords";
 import {
   ACTIVITY_KEPT_MONTHS,
@@ -237,8 +237,10 @@ const PRACTICE_RUNS_KEPT = 30;
 interface StoredRoutine {
   routine: Routine;
   enabled: boolean;
-  /** why the routine was turned off automatically (item 365) */
+  /** why the routine was turned off automatically (item 365) or saved as a draft (#1126) */
   pausedReason?: RoutinePausedReason;
+  /** team member assigned to carry out the routine, defaulting to `RUN_MEMBER[action]` */
+  member?: string;
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
    *  this never settles a reply, it only lets the page show how the real switch behaves. */
   allowance?: StandingAllowance;
@@ -263,6 +265,12 @@ const WORDS_REFUSAL: Readonly<Record<WordsRefusal, Key>> = {
 
 /** Whose job a routine's run is in Practice, by its kind of work, as the API gives each kind to a member (routine-setup.ts). */
 const RUN_MEMBER: Readonly<Record<ActionKind, string>> = { reply: "nam", send: "pim", draft: "pim", brief: "ton", pay: "ton", delete: "ton" };
+/** Which kinds of work each team member can carry out, matching apps/api/src/routine-setup.ts. */
+const MEMBER_WORK: Readonly<Record<string, readonly ActionKind[]>> = {
+  nam: ["reply"],
+  pim: ["draft", "send"],
+  ton: ["brief", "draft", "send", "pay", "delete"],
+};
 
 /** Practice has no asks of its own to count, so its night-replies routine starts with five approved unchanged, which is what the
  *  offer waits for: the card shows on the Manut page and goes through the grant's real confirm (docs/decisions/237p). */
@@ -327,6 +335,8 @@ export class MockHost {
   private consumedRemovals = new Set<string>();
   /** The team's routines, in the order they were made. */
   private routines: StoredRoutine[] = [];
+  /** Bounded list of client create ids for idempotent `routine.create` retries, matching the API's 32-id cap. */
+  private routineCreateIds: { id: string; routineId: string; fingerprint: string }[] = [];
   /** Each remembered press's run, with the time the press was made, which a retry must send unchanged as the API's must. */
   private runPresses = new Map<string, { run: RoutineLastRun; at: number }>();
   /** Practice's sample shops (shops.ts): the one every page shows, and their requests still waiting, by request id. */
@@ -1095,7 +1105,7 @@ export class MockHost {
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
       lastRun,
       recentRuns,
-      member: RUN_MEMBER[routine.action],
+      member: stored.member ?? RUN_MEMBER[routine.action],
       pausedReason: !enabled && stored.pausedReason ? stored.pausedReason : null,
       pausedWithEveryone,
       waitingForYou,
@@ -1124,7 +1134,7 @@ export class MockHost {
     if (done) return { run: { ...done.run } };
     if (!stored.enabled) throw new OpError("routine_paused", t("routines.run.refused", { why: t("routines.run.why.routine_paused") }));
     const { routine } = stored;
-    const bot = RUN_MEMBER[routine.action];
+    const bot = stored.member ?? RUN_MEMBER[routine.action];
     this.refusePaused(bot);
     const at = this.now();
     const job: Job = {
@@ -1227,6 +1237,10 @@ export class MockHost {
     const key = this.needText(id, "routine");
     const stored = this.routines.find((r) => r.routine.id === key);
     if (!stored) throw new OpError("not_found", "No such routine.");
+    if (enabled) {
+      const member = stored.member ?? RUN_MEMBER[stored.routine.action];
+      if (!Object.hasOwn(this.bots, member)) throw new OpError("member_off", t("routines.err.memberOff"));
+    }
     stored.enabled = enabled;
     if (enabled) delete stored.pausedReason;
     return this.routineView(stored);
@@ -2246,13 +2260,57 @@ export class MockHost {
         // What the API would refuse for the routine's shape is refused first, by the same rule the connected runtime sends nothing for.
         const refused = newRoutineRefusal(p);
         if (refused) throw new OpError(refused, ROUTINE_REFUSAL[refused]);
-        if (this.routines.length >= MAX_ROUTINES) throw new OpError("full", `The team already has ${MAX_ROUTINES} routines. Remove one first.`);
         // The caller's own timing object is not kept: a routine made from it must not change when the caller later edits it.
         const trigger = typeof p.trigger === "object" && p.trigger !== null ? copy(p.trigger) : p.trigger;
-        const made = createRoutine({ id: this.nextId("routine"), name: p.name, action: p.action, trigger, ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }) });
+        const made = createRoutine({
+          id: "candidate",
+          name: p.name,
+          action: p.action,
+          trigger,
+          ...(p.timeZone === undefined ? {} : { timeZone: p.timeZone }),
+          ...(p.asksFirst === undefined ? {} : { asksFirst: p.asksFirst }),
+        });
         if (!made.ok) throw new OpError(made.reason, ROUTINE_REFUSAL[made.reason]);
-        const stored: StoredRoutine = { routine: made.routine, enabled: true };
+        const member = p.member === undefined ? RUN_MEMBER[made.routine.action] : p.member;
+        if (typeof member !== "string" || !Object.hasOwn(MEMBER_WORK, member)) {
+          throw new OpError("unknown_member", t("routines.problem.member"));
+        }
+        if (!MEMBER_WORK[member].includes(made.routine.action)) {
+          throw new OpError("wrong_member", t("routines.problem.member"));
+        }
+        const isDraft = p.draft === true;
+        const createId = typeof p.createId === "string" ? p.createId : undefined;
+        const normTrigger =
+          made.routine.trigger.kind === "weekly"
+            ? { ...made.routine.trigger, weekdays: [...new Set(made.routine.trigger.weekdays)].sort((a, b) => a - b) }
+            : made.routine.trigger;
+        const fingerprint = JSON.stringify({
+          name: made.routine.name,
+          action: made.routine.action,
+          trigger: normTrigger,
+          timeZone: made.routine.timeZone,
+          asksFirst: made.routine.asksFirst,
+          member,
+          paused: isDraft,
+          pausedReason: isDraft ? "draft" : null,
+        });
+        if (createId !== undefined) {
+          const prior = this.routineCreateIds.find((r) => r.id === createId);
+          if (prior) {
+            if (prior.fingerprint === fingerprint) {
+              const existing = this.routines.find((r) => r.routine.id === prior.routineId);
+              if (existing) return { routine: this.routineView(existing) };
+            }
+            throw new OpError("create_id_reused", t("routines.err.createIdReused"));
+          }
+        }
+        if (this.routines.length >= MAX_ROUTINES) throw new OpError("full", `The team already has ${MAX_ROUTINES} routines. Remove one first.`);
+        const finalRoutine: Routine = { ...made.routine, id: this.nextId("routine") };
+        const stored: StoredRoutine = { routine: finalRoutine, enabled: !isDraft, ...(isDraft ? { pausedReason: "draft" } : {}), member };
         this.routines.push(stored);
+        if (createId !== undefined) {
+          this.routineCreateIds = [...this.routineCreateIds, { id: createId, routineId: finalRoutine.id, fingerprint }].slice(-CREATE_IDS_KEPT);
+        }
         return { routine: this.routineView(stored) };
       }),
     // Practice has no model either: its own reader stands in for one (routineWords.ts), and what it cannot read it says.

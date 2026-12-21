@@ -486,17 +486,30 @@ async function readFace(env: RoutineEnv, tenant: string, member: string | null):
   }
 }
 
-const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member"];
+const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
 
-/// A routine, switched on. Its clock is written first (routine-setup.ts, the module note).
+/// A routine, switched on by default, or paused as a draft (`draft: true`) with no clock written until the owner turns
+/// it on. An active routine's clock is written first (routine-setup.ts, the module note).
 async function createRoutine(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
   Promise<Response> {
   if (!Object.keys(body).every((key) => NEW_ROUTINE_FIELDS.includes(key))) return json({ error: "invalid_request" }, 400);
+  if (Object.hasOwn(body, "draft") && body.draft !== true) return json({ error: "invalid_request" }, 400);
+  if (Object.hasOwn(body, "createId") && (typeof body.createId !== "string" || !ADD_ID.test(body.createId))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const isDraft = body.draft === true;
   const nowMs = Date.now();
-  const built = buildRoutine(body, { nowMs, paused: false });
+  const built = buildRoutine(body, { nowMs, paused: isDraft, ...(isDraft ? { pausedReason: "draft" as const } : {}) });
   if (!built.ok) return json({ error: built.error }, 400);
-  if (!(await ensureClocks(env, tenant, [built.routine]))) return json({ error: "clock_unavailable" }, 503);
-  return routineAnswer(await routineWrite(env, tenant, "/routines/create", { routine: built.routine, actor }), nowMs);
+  if (!isDraft && !(await ensureClocks(env, tenant, [built.routine]))) return json({ error: "clock_unavailable" }, 503);
+  return routineAnswer(
+    await routineWrite(env, tenant, "/routines/create", {
+      routine: built.routine,
+      actor,
+      ...(typeof body.createId === "string" ? { createId: body.createId } : {}),
+    }),
+    nowMs,
+  );
 }
 
 async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor,

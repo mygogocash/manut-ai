@@ -295,6 +295,7 @@ function statusText(a: Automation, st: Status = statusOf(a)): string {
   const at = toSec(a.last_run_at);
   if (a.waiting_for_you) return t("routines.waitingForYou");
   if (a.paused && a.paused_reason === "member_removed") return t("routines.offMemberRemovedGeneric");
+  if (a.paused && a.paused_reason === "draft") return t("routines.draft.tag");
   if (st === "paused") return t("auto.st.paused");
   if (a.paused_with_everyone) return t("routines.pausedWithEveryone");
   const partial = partialProgressText(a.last_progress);
@@ -329,6 +330,9 @@ function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; bu
       <button type="button" className="au-main" onClick={onOpen} aria-current={on ? "true" : undefined}>
         <span className="au-name">
           {w && <span className="au-tag" data-testid="watch-tag">{t(isBrief(a) ? "brief.line" : "watch.line")}</span>}
+          {a.paused && a.paused_reason === "draft" && (
+            <span className="au-tag" data-testid="auto-draft-tag">{t("routines.draft.tag")}</span>
+          )}
           {a.name}
         </span>
         {w ? (
@@ -425,6 +429,9 @@ function Detail({
         )}
         {a.paused && a.paused_reason === "member_removed" && (
           <div data-testid="auto-off-reason">{t("routines.offMemberRemoved", { member: botName })}</div>
+        )}
+        {a.paused && a.paused_reason === "draft" && (
+          <div data-testid="auto-draft-note">{t("routines.draft.nothingRuns")}</div>
         )}
         {!a.paused && a.paused_with_everyone && (
           <div data-testid="auto-paused-everyone">{t("routines.pausedWithEveryone")}</div>

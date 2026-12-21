@@ -140,8 +140,10 @@ function defaultMember(action: ActionKind): WorkerMember {
 
 /// A new routine, with a new id (`rt-` and an id that sorts by when it was made, so a list reads in that order). See
 /// the module note.
-export function buildRoutine(input: RoutineInput, options: { nowMs: number; paused: boolean; template?: string }):
-  BuildResult {
+export function buildRoutine(
+  input: RoutineInput,
+  options: { nowMs: number; paused: boolean; pausedReason?: RoutinePausedReason; template?: string },
+): BuildResult {
   if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") return { ok: false, error: "invalid_request" };
   // routine-rules checks every field itself, whatever its type, so each goes over as it came.
   const built = createRoutine({
@@ -157,8 +159,17 @@ export function buildRoutine(input: RoutineInput, options: { nowMs: number; paus
   const member = input.member === undefined ? defaultMember(routine.action) : input.member;
   if (!isWorkerMember(member)) return { ok: false, error: "unknown_member" };
   if (!WORK[member].includes(routine.action)) return { ok: false, error: "wrong_member" };
-  return { ok: true, routine: { ...routine, member, paused: options.paused, createdAt: iso(options.nowMs),
-    ...(options.template !== undefined ? { template: options.template } : {}) } };
+  return {
+    ok: true,
+    routine: {
+      ...routine,
+      member,
+      paused: options.paused,
+      ...(options.paused && options.pausedReason ? { pausedReason: options.pausedReason } : {}),
+      createdAt: iso(options.nowMs),
+      ...(options.template !== undefined ? { template: options.template } : {}),
+    },
+  };
 }
 
 /// The routine-rules routine a stored one is, for the package's functions.
