@@ -670,8 +670,10 @@
   flex-direction: column;
   gap: 10px;
 }
-.brain.rdraft:focus {
-  outline: none;
+.brain.rdraft:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--rad);
 }
 .brain .rdraft-head {
   display: flex;

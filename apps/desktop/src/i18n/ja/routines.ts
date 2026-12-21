@@ -140,7 +140,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.detail.who": "担当：{who}",
   // Draft routine from a finished task (#1126)
   "routines.err.ownerOnly": "ルーティンを作成・変更できるのはワークスペースのオーナーだけです。",
-  "routines.err.createIdReused": "この下書き保存リクエストは別の内容で使われています。もう一度保存してください。",
+  "routines.err.createIdReused": "この下書き保存リクエストはすでに使われています。ルーティン一覧を確認するか、このパネルを閉じて開き直してから保存してください。",
   "routines.draft.tag": "下書き",
   "routines.draft.title": "下書きルーティン",
   "routines.draft.member": "担当者",
@@ -171,8 +171,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.draft.turnOn": "オンにする",
   "routines.draft.turningOn": "オンにしています…",
   "routines.draft.turnedOn": "ルーティンをオンにしました。",
-  "routines.draft.openAutomations": "Automationsで開く",
-  "routines.draft.dirtyHint": "内容を変更しました。オンにする前にもう一度下書きとして保存してください。",
+  "routines.draft.openAutomations": "自動化で開く",
   "routines.draft.runsFailed": "実行履歴を読み込めませんでした",
   "routines.draft.checkRuns": "実行履歴を確認",
 };

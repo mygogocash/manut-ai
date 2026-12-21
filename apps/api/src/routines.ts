@@ -51,7 +51,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { activeAllowance, ADD_ID, PRESS_ID, RECENT_RUNS_LIMIT, ROUTINE_ID } from "./routine-store";
+import { activeAllowance, ADD_ID, createFingerprintDigest, PRESS_ID, RECENT_RUNS_LIMIT, ROUTINE_ID } from "./routine-store";
 import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
@@ -489,7 +489,8 @@ async function readFace(env: RoutineEnv, tenant: string, member: string | null):
 const NEW_ROUTINE_FIELDS = ["name", "action", "trigger", "timeZone", "asksFirst", "member", "draft", "createId"];
 
 /// A routine, switched on by default, or paused as a draft (`draft: true`) with no clock written until the owner turns
-/// it on. An active routine's clock is written first (routine-setup.ts, the module note).
+/// it on. An active routine checks any supplied `createId` in the ledger first (so replays succeed during a clock outage
+/// and write no orphan clock), then writes its clock before the store write (routine-setup.ts, the module note).
 async function createRoutine(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
   Promise<Response> {
   if (!Object.keys(body).every((key) => NEW_ROUTINE_FIELDS.includes(key))) return json({ error: "invalid_request" }, 400);
@@ -501,12 +502,42 @@ async function createRoutine(env: RoutineEnv, tenant: string, body: Record<strin
   const nowMs = Date.now();
   const built = buildRoutine(body, { nowMs, paused: isDraft, ...(isDraft ? { pausedReason: "draft" as const } : {}) });
   if (!built.ok) return json({ error: built.error }, 400);
+  const createId = typeof body.createId === "string" ? body.createId : undefined;
+  if (!isDraft && createId !== undefined) {
+    const fingerprint = await createFingerprintDigest(built.routine);
+    let lookup: Response;
+    try {
+      lookup = await tenantCall(
+        env,
+        tenant,
+        `/routines/create-id?tenant=${enc(tenant)}&createId=${enc(createId)}&fingerprint=${enc(fingerprint)}`,
+      );
+    } catch {
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    if (lookup.status === 409) {
+      await lookup.body?.cancel();
+      return json({ error: "create_id_reused" }, 409);
+    }
+    if (!lookup.ok) {
+      await lookup.body?.cancel();
+      return json({ error: "routines_unavailable" }, 503);
+    }
+    const existing = (await lookup.json().catch(() => null)) as
+      | { found: false }
+      | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[] }
+      | null;
+    if (!existing) return json({ error: "routines_unavailable" }, 503);
+    if ("routine" in existing) {
+      return json({ routine: routineView(existing.routine, existing.team, existing.lastRun, nowMs, existing.recentRuns) });
+    }
+  }
   if (!isDraft && !(await ensureClocks(env, tenant, [built.routine]))) return json({ error: "clock_unavailable" }, 503);
   return routineAnswer(
     await routineWrite(env, tenant, "/routines/create", {
       routine: built.routine,
       actor,
-      ...(typeof body.createId === "string" ? { createId: body.createId } : {}),
+      ...(createId !== undefined ? { createId } : {}),
     }),
     nowMs,
   );
@@ -515,11 +546,23 @@ async function createRoutine(env: RoutineEnv, tenant: string, body: Record<strin
 async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor,
   path: "/routines/pause" | "/routines/resume"): Promise<Response> {
   if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return json({ error: "invalid_request" }, 400);
+  if (path === "/routines/pause") {
+    return routineAnswer(await routineWrite(env, tenant, path, { routineId: body.routineId, actor }), Date.now());
+  }
+  // Write the clock before flipping the routine to active (matching create): a failing schedule object must return 503
+  // `clock_unavailable` with the routine still paused, never 200 `{ paused: false }` with no clock written.
+  const state = await readRoutines(env, tenant);
+  if (!state) return json({ error: "routines_unavailable" }, 503);
+  const target = state.routines.find((routine) => routine.id === body.routineId);
+  if (!target) return json({ error: "not_found" }, 404);
+  if (state.team.members !== null && !state.team.members.includes(target.member)) {
+    return json({ error: "member_off" }, 409);
+  }
+  if (!(await ensureClocks(env, tenant, [target]))) return json({ error: "clock_unavailable" }, 503);
   const answer = await routineWrite(env, tenant, path, { routineId: body.routineId, actor });
-  // Turning a routine on makes sure its clock is there, so a routine whose clock was lost runs again once resumed.
-  if (path === "/routines/resume" && answer?.ok) {
-    const { routine } = (await answer.clone().json()) as { routine: StoredRoutine };
-    await ensureClocks(env, tenant, [routine]);
+  // If the store refused or failed after we wrote a fresh clock for a former draft, clean up the clock best-effort.
+  if (!answer?.ok && target.paused && target.pausedReason === "draft") {
+    await removeClock(env, tenant, target.id);
   }
   return routineAnswer(answer, Date.now());
 }

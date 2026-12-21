@@ -936,8 +936,10 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
         if (!paused && typeof routine.member === "string" && !w.team.members.includes(routine.member)) {
           return { status: 409, json: { error: "member_off" } };
         }
-        routine.paused = paused;
-        delete routine.pausedReason;
+        if (routine.paused !== paused) {
+          routine.paused = paused;
+          delete routine.pausedReason;
+        }
         if (paused) routine.next = null;
         else if (routine.next === null && routine.trigger && (routine.trigger as { kind?: string }).kind !== "stockBelow") {
           const built = createRoutine({

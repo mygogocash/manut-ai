@@ -374,6 +374,31 @@ describe("the job canvas, mounted", () => {
     getStore().dispatch({ type: "bots", bots: [] });
   });
 
+  it("shows Paused with everyone only when team-wide pause is active, not when each member is paused individually", async () => {
+    const baseBot = { is_default: false, model: "", provider: "", description: "", status: "online" as const, running: false };
+    getStore().dispatch({
+      type: "bots",
+      bots: [
+        { ...baseBot, name: "nam", display_name: "Nam", paused: true },
+        { ...baseBot, name: "pim", display_name: "Pim", paused: true },
+        { ...baseBot, name: "ton", display_name: "Ton", paused: true },
+      ],
+    });
+    await mount(await demoJob("late-parcels"));
+    act(() => q("job-again")!.click());
+    expect(q("routine-draft-state-paused")).toBeNull();
+    expect(q("routine-draft-state-member-paused")).not.toBeNull();
+
+    act(() => {
+      getStore().dispatch({
+        type: "bots",
+        bots: [{ ...baseBot, name: "nam", display_name: "Nam", paused: true, paused_with_everyone: true }],
+      });
+    });
+    expect(q("routine-draft-state-paused")).not.toBeNull();
+    act(() => getStore().dispatch({ type: "bots", bots: [] }));
+  });
+
   it("keeps a Stop that failed settling when Something was wrong is reopened meanwhile", async () => {
     const working = await demoJob("weekend-replies");
     let fail: (e: Error) => void = () => {};

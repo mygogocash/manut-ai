@@ -686,6 +686,7 @@ export class MockHost {
       provider: m.provider,
       avatar_rev: this.avatars[b.name]?.rev ?? null,
       ...(this.stoppedByPause(b.name) ? { paused: true } : {}),
+      ...(this.paused !== null && !b.is_default ? { paused_with_everyone: true } : {}),
     };
   }
 

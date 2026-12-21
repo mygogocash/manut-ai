@@ -802,6 +802,7 @@ export type Routine = {
   member: WorkerMember;
   when: string;
   paused: boolean;
+  pausedReason?: "member_removed" | "draft";
   next: string | null;
   waitsFor?: "stock_feed";
   /// The shop template it came from.

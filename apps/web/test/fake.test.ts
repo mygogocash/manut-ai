@@ -2840,6 +2840,21 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(/export const MAX_ROUTINES = (\d+);/.exec(routineStoreSource)?.[1]).toBe(String(MAX_ROUTINES));
     expect(routineStoreSource).toContain('if (state.routines.length >= MAX_ROUTINES) return refuse(409, "full");');
   });
+
+  it("mirrors draft pausedReason and idempotent createId replay/conflict in the web fake", async () => {
+    const api = fresh();
+    const draftReq = { ...NEW, draft: true, createId: "web-cid-1" } as unknown as Parameters<typeof api.createRoutine>[0];
+    const first = await api.createRoutine(draftReq);
+    expect(first).toMatchObject({ paused: true, pausedReason: "draft", next: null });
+    const replay = await api.createRoutine(draftReq);
+    expect(replay.id).toBe(first.id);
+    await expect(api.createRoutine({ ...draftReq, name: "Changed" } as never)).rejects.toMatchObject({ status: 409, code: "create_id_reused" });
+    // Pausing an already-paused draft preserves pausedReason; resuming clears it.
+    expect(await api.pauseRoutine({ tenant: BAAN_MALI, routineId: first.id })).toMatchObject({ paused: true, pausedReason: "draft" });
+    const resumed = await api.resumeRoutine({ tenant: BAAN_MALI, routineId: first.id });
+    expect(resumed.paused).toBe(false);
+    expect(resumed.pausedReason).toBeUndefined();
+  });
 });
 
 describe("owner messages on LINE in practice mode", () => {

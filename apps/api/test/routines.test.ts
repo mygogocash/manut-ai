@@ -2,7 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { createRoutine, nextRun, type Routine, type Trigger } from "@manut/routine-rules";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
-import { runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
+import { routinesRoute, runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
 import { CREATE_IDS_KEPT, PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT, RECENT_RUNS_LIMIT, routineTenantRoute, RUNS_KEPT } from "../src/routine-store";
 import { latestRoutineInstant, type ScheduleJSON, type ScheduleObject } from "../src/schedule-object";
 import type { ActionProposalJSON, DraftJSON } from "../src/task-object";
@@ -1365,6 +1365,140 @@ describe("draft routines and idempotent createId (#1126)", () => {
     expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines.find((r) => r.id === draft.id))
       .toMatchObject({ paused: true, pausedReason: "draft", next: null });
     expect(await clockOf(s.tenant, draft.id)).toEqual({});
+  });
+
+  it("refuses resuming a draft with 503 clock_unavailable when SCHEDULES fails, leaving the draft paused with no clock", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const draft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Clock outage draft",
+      action: "brief",
+      member: "ton",
+      trigger: { kind: "daily", at: "08:00" },
+      draft: true,
+    })).body.routine;
+    expect(await clockOf(s.tenant, draft.id)).toEqual({});
+
+    const failingSchedules = {
+      ...bindings,
+      SCHEDULES: {
+        idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+        get: () => ({
+          fetch: async () => new Response("down", { status: 500 }),
+        }),
+      } as unknown as DurableObjectNamespace,
+    };
+    const response = await routinesRoute(
+      new Request("https://api.test/v1/routines/resume", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ routineId: draft.id }),
+      }),
+      new URL("https://api.test/v1/routines/resume"),
+      failingSchedules,
+      {} as ExecutionContext,
+    );
+    expect(response?.status).toBe(503);
+    expect(await response?.json()).toEqual({ error: "clock_unavailable" });
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines.find((r) => r.id === draft.id))
+      .toMatchObject({ id: draft.id, paused: true, pausedReason: "draft", next: null });
+    expect(await clockOf(s.tenant, draft.id)).toEqual({});
+  });
+
+  it("replays a non-draft createId during a clock outage without writing an orphan clock, and refuses conflicts 409", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const payload = {
+      name: "Active daily brief",
+      action: "brief",
+      member: "ton",
+      trigger: { kind: "daily", at: "08:00" },
+      createId: "active-cid-1",
+    };
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", payload);
+    expect(created.status).toBe(200);
+
+    const scheduleCalls: string[] = [];
+    const failingSchedules = {
+      ...bindings,
+      SCHEDULES: {
+        idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+        get: () => ({
+          fetch: async (input: RequestInfo | URL) => {
+            scheduleCalls.push(String(input));
+            return new Response("down", { status: 500 });
+          },
+        }),
+      } as unknown as DurableObjectNamespace,
+    };
+    const replay = await routinesRoute(
+      new Request("https://api.test/v1/routines", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      }),
+      new URL("https://api.test/v1/routines"),
+      failingSchedules,
+      {} as ExecutionContext,
+    );
+    expect(replay?.status).toBe(200);
+    expect(((await replay?.json()) as { routine: RoutineView }).routine.id).toBe(created.body.routine.id);
+    expect(scheduleCalls).toEqual([]);
+
+    const conflict = await routinesRoute(
+      new Request("https://api.test/v1/routines", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ ...payload, name: "Different active name" }),
+      }),
+      new URL("https://api.test/v1/routines"),
+      failingSchedules,
+      {} as ExecutionContext,
+    );
+    expect(conflict?.status).toBe(409);
+    expect(await conflict?.json()).toEqual({ error: "create_id_reused" });
+    expect(scheduleCalls).toEqual([]);
+  });
+
+  it("stores SHA-256 digests rather than plain names in the createId ledger, refuses 409 after deletion, and wipes on tenant deletion", async () => {
+    const createdShop = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops", {
+      name: "Wipe Ledger Shop",
+      ownerName: "Fon",
+    });
+    const tenant = createdShop.body.tenant;
+    const secretName = "UniquePrivateRoutineTitle-9876";
+    const payload = {
+      tenant,
+      name: secretName,
+      action: "brief",
+      member: "ton",
+      trigger: { kind: "daily", at: "08:00" },
+      draft: true,
+      createId: "cid-digest-1",
+    };
+    const madeDraft = await admin<{ routine: RoutineView }>("POST", "/v1/admin/routines", payload);
+    expect(madeDraft.status).toBe(200);
+
+    // Ledger stores SHA-256 hex digest, never the plain routine name.
+    await runInDurableObject(tenantStub(bindings, tenant), async (_instance, state) => {
+      const entries = [...(await state.storage.list<{ id: string; routineId: string; fingerprint: string }[]>({ prefix: "routine-create-ids:" }))];
+      expect(entries).toHaveLength(1);
+      const records = entries[0]![1];
+      expect(records).toHaveLength(1);
+      expect(records[0]!.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+      expect(JSON.stringify(records)).not.toContain(secretName);
+    });
+
+    // Deleting the routine and replaying the same createId + body returns 409 create_id_reused.
+    expect((await change(tenant, "remove", madeDraft.body.routine.id)).status).toBe(200);
+    expect(await admin("POST", "/v1/admin/routines", payload))
+      .toEqual({ status: 409, body: { error: "create_id_reused" } });
+
+    // Deleting the shop wipes the createId ledger completely.
+    expect((await admin("POST", "/v1/admin/pilot/deletions", { tenant, confirmName: "Wipe Ledger Shop" })).status).toBe(200);
+    await runInDurableObject(tenantStub(bindings, tenant), async (_instance, state) => {
+      expect([...(await state.storage.list({ prefix: "routine-create-ids:" })).keys()]).toEqual([]);
+    });
   });
 });
 

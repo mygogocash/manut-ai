@@ -140,7 +140,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.detail.who": "成员：{who}",
   // Draft routine from a finished task (#1126)
   "routines.err.ownerOnly": "只有工作区所有者可以创建或更改定时任务。",
-  "routines.err.createIdReused": "此草稿保存请求已被用于不同内容，请重新保存。",
+  "routines.err.createIdReused": "此草稿保存请求已被使用。请查看你的定时任务列表，或关闭并重新打开此面板后再保存。",
   "routines.draft.tag": "草稿",
   "routines.draft.title": "定时任务草稿",
   "routines.draft.member": "负责人",
@@ -171,8 +171,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.draft.turnOn": "开启",
   "routines.draft.turningOn": "正在开启…",
   "routines.draft.turnedOn": "定时任务已开启。",
-  "routines.draft.openAutomations": "在 Automations 中打开",
-  "routines.draft.dirtyHint": "你修改了草稿。请先再次保存为草稿，再开启。",
+  "routines.draft.openAutomations": "在自动化中打开",
   "routines.draft.runsFailed": "无法加载运行记录",
   "routines.draft.checkRuns": "检查运行记录",
 };

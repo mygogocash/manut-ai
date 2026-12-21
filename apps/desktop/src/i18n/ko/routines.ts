@@ -140,7 +140,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.detail.who": "담당: {who}",
   // Draft routine from a finished task (#1126)
   "routines.err.ownerOnly": "워크스페이스 소유자만 루틴을 만들거나 변경할 수 있어요.",
-  "routines.err.createIdReused": "이 초안 저장 요청이 다른 내용으로 이미 사용됐어요. 다시 저장해 주세요.",
+  "routines.err.createIdReused": "이 초안 저장 요청은 이미 사용됐어요. 루틴 목록을 확인하거나 이 패널을 닫았다가 다시 열어 저장해 주세요.",
   "routines.draft.tag": "초안",
   "routines.draft.title": "루틴 초안",
   "routines.draft.member": "담당자",
@@ -171,8 +171,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.draft.turnOn": "켜기",
   "routines.draft.turningOn": "켜는 중…",
   "routines.draft.turnedOn": "루틴을 켰어요.",
-  "routines.draft.openAutomations": "Automations에서 열기",
-  "routines.draft.dirtyHint": "초안을 변경했어요. 켜기 전에 다시 초안으로 저장해 주세요.",
+  "routines.draft.openAutomations": "자동화에서 열기",
   "routines.draft.runsFailed": "실행 기록을 불러오지 못했어요",
   "routines.draft.checkRuns": "실행 기록 확인",
 };

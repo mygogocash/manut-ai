@@ -129,6 +129,7 @@ export function team(snapshot: ShopSnapshot | null, faces = true): Bot[] {
     // drops the picture it already loaded.
     avatar_rev: (faces && name !== TEAM && snapshot?.team?.faceRevs[name]) || null,
     ...(name !== TEAM && (snapshot?.team?.paused || snapshot?.team?.pausedMembers?.[name] !== undefined) ? { paused: true } : {}),
+    ...(name !== TEAM && snapshot?.team?.paused ? { paused_with_everyone: true } : {}),
   });
   return [bot(TEAM), ...(snapshot?.team?.members.filter((m) => m !== TEAM) ?? []).map(bot)];
 }

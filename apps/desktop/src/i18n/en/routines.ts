@@ -139,7 +139,7 @@ export const routines = {
   "routines.detail.who": "Member: {who}",
   // Draft routine from a finished task (#1126)
   "routines.err.ownerOnly": "Only the workspace owner can create or change routines.",
-  "routines.err.createIdReused": "This draft save request was already used with different details. Try saving again.",
+  "routines.err.createIdReused": "This draft save request was already used. Check your routines, or close and reopen this panel to save a new one.",
   "routines.draft.tag": "Draft",
   "routines.draft.title": "Draft routine",
   "routines.draft.member": "Who does it",
@@ -171,7 +171,6 @@ export const routines = {
   "routines.draft.turningOn": "Turning it on…",
   "routines.draft.turnedOn": "Routine turned on.",
   "routines.draft.openAutomations": "Open in Automations",
-  "routines.draft.dirtyHint": "You changed the draft. Save as draft again before turning it on.",
   "routines.draft.runsFailed": "Couldn't load runs",
   "routines.draft.checkRuns": "Check runs",
 };

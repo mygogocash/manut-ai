@@ -1,12 +1,14 @@
 // Turn a finished task into a draft routine with a safe offline preview (#1126): prefills only reusable fields (masked
 // name, kind, eligible member, explicit workspace time zone), previews the next 3 runs with zero bridge calls, saves as a
-// paused draft (`draft: true`, stable `createId`), and requires 3 explicit confirmations before turning it on. Never offers
-// night replies (#1091) and drops any async outcome if the workspace, job, role or mount changed in flight.
+// paused draft (`draft: true`, stable `createId`), locks fields once saved or while a save's outcome is unknown so one
+// panel never creates duplicate routines, and requires 3 explicit confirmations before turning it on. Never offers night
+// replies (#1091) and drops any async outcome if the workspace, job, role or mount changed in flight.
 import { useEffect, useRef, useState } from "react";
 import { Button, Checkbox, Tag } from "@manut/ui-kit";
 import "./customize.css";
 import { weekdayName } from "../app/time";
 import { t } from "../i18n";
+import { onForgetShop } from "../runtime/http";
 import type { Job } from "../runtime/mission";
 import { MAX_ROUTINES, RECENT_RUNS_LIMIT, type NewRoutine, type RoutineRow } from "../runtime/routines";
 import { formKeys } from "./formKeys";
@@ -32,9 +34,28 @@ const WEEK = [1, 2, 3, 4, 5, 6, 0] as const;
 const dayName = (d: number) => weekdayName(new Date(2023, 0, 1 + d));
 const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
 
-/** Codes meaning the save request may have reached the server and its answer was lost: never say it failed, keep the exact
- *  same `createId` for retry, and re-read routines fresh to check. */
-const LOST_SAVE: ReadonlySet<string> = new Set(["unavailable", "offline", "disconnected", "timeout", "unknown", "internal"]);
+/** Codes meaning the save request may have reached the API and its answer was lost. `offline` is intentionally excluded:
+ *  `HttpHost` throws `offline` when rejecting a write before sending it (host.ts:468), so offline never locks into an
+ *  unknown-outcome retry unless an earlier unknown save is already pending. */
+const UNKNOWN_SAVE: ReadonlySet<string> = new Set(["unavailable", "disconnected", "unknown", "internal"]);
+
+/** Pending save whose outcome is unknown, kept above the panel keyed by workspace + job so closing and reopening the
+ *  panel still locks the fields and resends the exact same `{ createId, body }`. */
+export interface PendingDraftSave {
+  createId: string;
+  body: NewRoutine;
+  draft: RoutineDraft;
+}
+
+const pendingDraftSaves = new Map<string, PendingDraftSave>();
+const pendingKey = (shop: string | null, jobId: string) => JSON.stringify([shop, jobId]);
+
+/** Clears all remembered unknown-outcome draft saves (on sign-out and between unit tests). */
+export function clearPendingDraftSaves(): void {
+  pendingDraftSaves.clear();
+}
+
+onForgetShop(clearPendingDraftSaves);
 
 export interface RoutineDraftActions {
   routineCreate: (shop: string | null, params: NewRoutine) => Promise<{ routine: RoutineRow }>;
@@ -71,19 +92,28 @@ const CHECKS_NONE: Checks = { who: false, when: false, asks: false };
 const makeCreateId = (): string => `draft-${crypto.randomUUID()}`;
 
 export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
+  const key = pendingKey(p.shop, p.job.id);
+  const initialPending = pendingDraftSaves.get(key) ?? null;
+
   const [draft, setDraft] = useState<RoutineDraft>(() =>
-    routineDraftFor(p.job, { teamMembers: p.teamMembers, timeZone: p.timeZone }),
+    initialPending ? initialPending.draft : routineDraftFor(p.job, { teamMembers: p.teamMembers, timeZone: p.timeZone }),
   );
+  const [unknownSave, setUnknownSave] = useState<PendingDraftSave | null>(() => initialPending);
   const [busy, setBusy] = useState<"save" | "resume" | "runs" | null>(null);
   const [saved, setSaved] = useState<RoutineRow | null>(null);
-  const [dirty, setDirty] = useState(false);
   const [turnedOn, setTurnedOn] = useState(false);
   const [checks, setChecks] = useState<Checks>(CHECKS_NONE);
   const [memberError, setMemberError] = useState<string | null>(null);
-  const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
+  const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(() =>
+    initialPending ? { text: t("routines.draft.saveUnknown"), bad: true } : null,
+  );
   const [runsState, setRunsState] = useState<RunsViewState | null>(null);
 
   const panelRef = useRef<HTMLDivElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
+  const memberRef = useRef<HTMLSelectElement>(null);
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const focusCheckWhoRef = useRef(false);
   const mountedRef = useRef(true);
   const genRef = useRef(0);
   const shopRef = useRef(p.shop);
@@ -91,7 +121,6 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
   const ownerRef = useRef(p.owner);
   const initialShopRef = useRef(p.shop);
   const initialJobRef = useRef(p.job.id);
-  const pendingCreateIdRef = useRef<string | null>(null);
   const onCloseRef = useRef(p.onClose);
 
   shopRef.current = p.shop;
@@ -114,6 +143,24 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       onCloseRef.current();
     }
   }, [p.shop, p.job.id]);
+
+  // Move focus onto the first confirmation checkbox once the checklist mounts after saving, or restore focus to the
+  // prior control after a failed save re-enables the form.
+  useEffect(() => {
+    if (busy !== null) return;
+    if (focusCheckWhoRef.current && saved !== null && !turnedOn) {
+      focusCheckWhoRef.current = false;
+      panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-check-who"]')?.focus({ preventScroll: true });
+      return;
+    }
+    const target = restoreFocusRef.current;
+    if (target) {
+      restoreFocusRef.current = null;
+      if (panelRef.current?.contains(target) && !(target as HTMLButtonElement | HTMLInputElement | HTMLSelectElement).disabled) {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }, [busy, saved, turnedOn]);
 
   const captureScope = () => ({
     gen: genRef.current,
@@ -144,84 +191,75 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
   const partialLine = partialOutcomeLine(p.job);
   const choices = eligibleMembers(p.teamMembers, draft.action);
   const timeOfDay = draft.when === "daily" || draft.when === "weekly" || draft.when === "monthly";
+  // Once a draft is saved, or while a save's outcome is unknown, all fields lock so one panel never creates a second routine.
+  const fieldsLocked = busy !== null || saved !== null || unknownSave !== null;
   const allChecked = checks.who && checks.when && checks.asks;
-  const canTurnOn = saved !== null && !turnedOn && !dirty && allChecked && busy === null;
-
-  const focusPanel = () => {
-    panelRef.current?.focus({ preventScroll: true });
-  };
-
-  const markEdited = (clear: Partial<Checks>) => {
-    pendingCreateIdRef.current = null;
-    if (saved !== null) setDirty(true);
-    if (clear.who || clear.when || clear.asks) {
-      setChecks((c) => ({
-        who: clear.who ? false : c.who,
-        when: clear.when ? false : c.when,
-        asks: clear.asks ? false : c.asks,
-      }));
-    }
-  };
+  const canTurnOn = saved !== null && !turnedOn && allChecked && busy === null;
 
   const setName = (name: string) => {
+    if (fieldsLocked) return;
     setDraft((d) => ({ ...d, name }));
-    markEdited({});
   };
 
   const setAction = (action: RoutineDraft["action"]) => {
+    if (fieldsLocked) return;
     const keepsMember = draft.member !== "" && p.teamMembers.includes(draft.member) && memberCanDo(draft.member, action);
     setDraft((d) => ({ ...d, action, member: keepsMember ? d.member : "" }));
     setMemberError(null);
-    markEdited({ asks: true, ...(keepsMember ? {} : { who: true }) });
   };
 
   const setMember = (member: string) => {
+    if (fieldsLocked) return;
     setDraft((d) => ({ ...d, member }));
     setMemberError(null);
-    markEdited({ who: true });
   };
 
   const setTiming = (patch: Partial<RoutineDraft>) => {
+    if (fieldsLocked) return;
     setDraft((d) => ({ ...d, ...patch }));
-    markEdited({ when: true });
   };
 
   const toggleWeekday = (day: number) => {
+    if (fieldsLocked) return;
     setDraft((d) => {
       const weekdays = d.weekdays.includes(day)
         ? d.weekdays.filter((x) => x !== day)
         : [...d.weekdays, day].sort((a, b) => a - b);
       return { ...d, weekdays };
     });
-    markEdited({ when: true });
   };
 
   const saveDraft = async () => {
-    if (busy !== null) return;
+    if (busy !== null || saved !== null) return;
     if (!ownerRef.current) {
       setStatus({ text: t("routines.err.ownerOnly"), bad: true });
       return;
     }
-    const problem = formProblem(draft);
-    if (problem) {
-      setStatus({ text: problemText(problem), bad: true });
-      return;
-    }
-    if (!draft.member || !p.teamMembers.includes(draft.member) || !memberCanDo(draft.member, draft.action)) {
-      const msg = t("routines.draft.memberRequired");
-      setMemberError(msg);
-      setStatus({ text: msg, bad: true });
-      return;
-    }
 
-    const snap = captureScope();
-    const createId = pendingCreateIdRef.current ?? (p.newCreateId ?? makeCreateId)();
-    pendingCreateIdRef.current = createId;
-    setMemberError(null);
-    setStatus(null);
-    setBusy("save");
-    try {
-      const res = await p.actions.routineCreate(snap.shop, {
+    let body: NewRoutine;
+    let draftSnapshot: RoutineDraft;
+    let createId: string;
+    if (unknownSave !== null) {
+      body = unknownSave.body;
+      draftSnapshot = unknownSave.draft;
+      createId = unknownSave.createId;
+    } else {
+      const problem = formProblem(draft);
+      if (problem) {
+        setStatus({ text: problemText(problem), bad: true });
+        if (problem === "invalid_name") nameRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      if (!draft.member || !p.teamMembers.includes(draft.member) || !memberCanDo(draft.member, draft.action)) {
+        const msg = t("routines.draft.memberRequired");
+        setMemberError(msg);
+        setStatus({ text: msg, bad: true });
+        memberRef.current?.focus({ preventScroll: true });
+        return;
+      }
+      createId = (p.newCreateId ?? makeCreateId)();
+      draftSnapshot = { ...draft, weekdays: [...draft.weekdays] };
+      body = {
         name: draft.name,
         action: draft.action,
         trigger: formTrigger(draft),
@@ -229,13 +267,25 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
         member: draft.member,
         draft: true,
         createId,
-      });
+      };
+    }
+
+    const snap = captureScope();
+    const saveKey = pendingKey(snap.shop, snap.jobId);
+    const priorFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Move focus onto the panel container before disabling inputs so Enter submit never drops focus to document.body.
+    panelRef.current?.focus({ preventScroll: true });
+    setMemberError(null);
+    setStatus(null);
+    setBusy("save");
+    try {
+      const res = await p.actions.routineCreate(snap.shop, body);
+      pendingDraftSaves.delete(saveKey);
       if (!stillCurrent(snap)) return;
-      pendingCreateIdRef.current = null;
-      // Move focus inside the panel before swapping state so focus never falls to document.body.
-      focusPanel();
+      focusCheckWhoRef.current = true;
+      restoreFocusRef.current = null;
+      setUnknownSave(null);
       setSaved(res.routine);
-      setDirty(false);
       setTurnedOn(false);
       setChecks(CHECKS_NONE);
       setRunsState(runsStateFromRow(res.routine));
@@ -246,21 +296,34 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       const why = unavailable(e);
       const code = why.kind === "unavailable" ? why.code : "unknown";
       const message = why.kind === "unavailable" ? why.message : "";
-      if (LOST_SAVE.has(code)) {
+      if (code === "offline") {
+        // Offline rejects before sending: keep any earlier unknown save locked, otherwise keep the form editable and restore focus.
+        setStatus({ text: message || t("rt.offline"), bad: true });
+        restoreFocusRef.current = priorFocus;
+      } else if (UNKNOWN_SAVE.has(code)) {
+        const kept: PendingDraftSave = unknownSave ?? { createId, body, draft: draftSnapshot };
+        pendingDraftSaves.set(saveKey, kept);
+        setUnknownSave(kept);
         setStatus({ text: t("routines.draft.saveUnknown"), bad: true });
+        restoreFocusRef.current = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-save"]') ?? null;
         void p.actions.routineList({ fresh: true }).catch(() => undefined);
       } else {
-        pendingCreateIdRef.current = null;
+        pendingDraftSaves.delete(saveKey);
+        setUnknownSave(null);
         if (code === "wrong_member" || code === "unknown_member") {
           const msg = problemText(code);
           setMemberError(msg);
           setStatus({ text: msg, bad: true });
+          restoreFocusRef.current = memberRef.current;
         } else if (code === "owner_only") {
           setStatus({ text: message || t("routines.err.ownerOnly"), bad: true });
+          restoreFocusRef.current = priorFocus;
         } else if (code === "full") {
           setStatus({ text: t("routines.err.full", { max: MAX_ROUTINES }), bad: true });
+          restoreFocusRef.current = priorFocus;
         } else {
           setStatus({ text: refusalText(code, message) || t("rt.change.refused"), bad: true });
+          restoreFocusRef.current = priorFocus;
         }
       }
     } finally {
@@ -365,13 +428,14 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
         <div className="field">
           <label htmlFor="routine-draft-name">{t("routines.form.does")}</label>
           <input
+            ref={nameRef}
             id="routine-draft-name"
             className="input"
             type="text"
             value={draft.name}
             placeholder={t("routines.form.doesHint")}
-            autoFocus
-            disabled={busy !== null}
+            autoFocus={!fieldsLocked}
+            disabled={fieldsLocked}
             onChange={(e) => setName(e.target.value)}
             data-testid="routine-draft-name"
           />
@@ -383,7 +447,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
             id="routine-draft-kind"
             className="input"
             value={draft.action}
-            disabled={busy !== null}
+            disabled={fieldsLocked}
             onChange={(e) => setAction(e.target.value as RoutineDraft["action"])}
             data-testid="routine-kind"
           >
@@ -403,10 +467,11 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
         <div className="field">
           <label htmlFor="routine-draft-member">{t("routines.draft.member")}</label>
           <select
+            ref={memberRef}
             id="routine-draft-member"
             className="input"
             value={draft.member}
-            disabled={busy !== null}
+            disabled={fieldsLocked}
             aria-invalid={memberError ? true : undefined}
             aria-describedby={memberError ? "routine-draft-member-error" : undefined}
             onChange={(e) => setMember(e.target.value)}
@@ -432,7 +497,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
             id="routine-draft-when"
             className="input"
             value={draft.when}
-            disabled={busy !== null}
+            disabled={fieldsLocked}
             onChange={(e) => setTiming({ when: e.target.value as RoutineDraft["when"] })}
             data-testid="routine-when"
           >
@@ -454,7 +519,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
                     type="checkbox"
                     value={d}
                     checked={draft.weekdays.includes(d)}
-                    disabled={busy !== null}
+                    disabled={fieldsLocked}
                     onChange={() => toggleWeekday(d)}
                   />
                   {dayName(d)}
@@ -471,7 +536,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
               id="routine-draft-day"
               className="input"
               value={draft.day}
-              disabled={busy !== null}
+              disabled={fieldsLocked}
               onChange={(e) => setTiming({ day: e.target.value })}
               data-testid="routine-day"
             >
@@ -494,7 +559,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
                 className="input"
                 type="time"
                 value={draft.from}
-                disabled={busy !== null}
+                disabled={fieldsLocked}
                 onChange={(e) => setTiming({ from: e.target.value })}
                 data-testid="routine-from"
               />
@@ -506,7 +571,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
                 className="input"
                 type="time"
                 value={draft.to}
-                disabled={busy !== null}
+                disabled={fieldsLocked}
                 onChange={(e) => setTiming({ to: e.target.value })}
                 data-testid="routine-to"
               />
@@ -524,7 +589,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
               min="1"
               step="1"
               value={draft.threshold}
-              disabled={busy !== null}
+              disabled={fieldsLocked}
               onChange={(e) => setTiming({ threshold: e.target.value })}
               data-testid="routine-threshold"
             />
@@ -539,7 +604,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
               className="input"
               type="time"
               value={draft.at}
-              disabled={busy !== null}
+              disabled={fieldsLocked}
               onChange={(e) => setTiming({ at: e.target.value })}
               data-testid="routine-at"
             />
@@ -584,22 +649,26 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
             <dt>{t("routines.draft.previewAsks")}</dt>
             <dd data-testid="routine-draft-preview-asks">{asksSummary}</dd>
           </dl>
-          <p className="hint" data-testid="routine-draft-promise">
-            {preview.note}
-          </p>
+          {!turnedOn && (
+            <p className="hint" data-testid="routine-draft-promise">
+              {preview.note}
+            </p>
+          )}
         </section>
 
         <div className="chips">
-          <Button
-            kind="primary"
-            type="submit"
-            busy={busy === "save"}
-            busyLabel={t("routines.draft.saving")}
-            disabled={busy !== null && busy !== "save"}
-            testId="routine-draft-save"
-          >
-            {t("routines.draft.save")}
-          </Button>
+          {saved === null && (
+            <Button
+              kind="primary"
+              type="submit"
+              busy={busy === "save"}
+              busyLabel={t("routines.draft.saving")}
+              disabled={busy !== null && busy !== "save"}
+              testId="routine-draft-save"
+            >
+              {t("routines.draft.save")}
+            </Button>
+          )}
           <Button kind="quiet" disabled={busy !== null} onClick={close} testId="routine-cancel">
             {t("routines.form.cancel")}
           </Button>
@@ -638,11 +707,6 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
                   testId="routine-draft-check-asks"
                 />
               </div>
-              {dirty && (
-                <p className="hint" data-testid="routine-draft-dirty">
-                  {t("routines.draft.dirtyHint")}
-                </p>
-              )}
             </>
           )}
           <div className="chips">

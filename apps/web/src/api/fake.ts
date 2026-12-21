@@ -308,8 +308,10 @@ type FakeVault = { signIns: SignIn[]; outposts: FakeOutpost[] };
 type FakeRoutine = Omit<Routine, "when" | "next" | "waitsFor" | "lastRun">;
 /// The team as the shop's object keeps it: `members` is null for a shop with no template, where every worker is on.
 type FakeTeam = { paused: boolean; since: string | null; members: WorkerMember[] | null };
-/// One shop's routines: the team, the routines in the order they were made, and the runs kept, oldest first.
-type FakeRoutines = { team: FakeTeam; routines: FakeRoutine[]; runs: RoutineRun[] };
+type FakeCreateId = { id: string; routineId: string; fingerprint: string };
+/// One shop's routines: the team, the routines in the order they were made, the runs kept, oldest first, and the newest
+/// 32 client `createId` records for idempotent create replay.
+type FakeRoutines = { team: FakeTeam; routines: FakeRoutine[]; runs: RoutineRun[]; createIds?: FakeCreateId[] };
 /// An outpost as the vault keeps it, without the credential's digest, which nothing here checks. `status` is read from the clock
 /// as the API reads it, so it is not kept. `beats` is a machine that is awake and beats every 30 seconds, as the desktop app does
 /// while it runs: its last heartbeat is read as the latest of those beats, so the sample Mac stays online while the page is
@@ -1894,6 +1896,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
           throw new ApiError(400, "invalid_request");
         }
         const isDraft = raw.draft === true;
+        const createId = typeof raw.createId === "string" ? raw.createId : undefined;
         const built = makeRule({
           id: sortableId("rt", nowMs, 0),
           name: input.name,
@@ -1907,18 +1910,65 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (!isWorkerMember(member)) throw new ApiError(400, "unknown_member");
         if (!ROUTINE_WORK[member].includes(built.routine.action)) throw new ApiError(400, "wrong_member");
         const state = (db.routines[tenant] ??= routinesOf(tenant));
+        const normTrigger =
+          built.routine.trigger.kind === "weekly"
+            ? { ...built.routine.trigger, weekdays: [...new Set(built.routine.trigger.weekdays)].sort((a, b) => a - b) }
+            : built.routine.trigger;
+        const fingerprint = JSON.stringify({
+          name: built.routine.name,
+          action: built.routine.action,
+          trigger: normTrigger,
+          timeZone: built.routine.timeZone,
+          asksFirst: built.routine.asksFirst,
+          member,
+          paused: isDraft,
+          pausedReason: isDraft ? "draft" : null,
+        });
+        if (createId !== undefined) {
+          const prior = (state.createIds ?? []).find((entry) => entry.id === createId);
+          if (prior) {
+            if (prior.fingerprint === fingerprint) {
+              const existing = state.routines.find((candidate) => candidate.id === prior.routineId);
+              if (existing) return routineView(existing, state.team, lastRunOf(state.runs, existing.id), nowMs);
+            }
+            throw new ApiError(409, "create_id_reused");
+          }
+        }
         if (state.routines.length >= MAX_ROUTINES) throw new ApiError(409, "full");
         // The trigger is copied, so what the caller still holds is never what the saved world holds.
-        const routine: FakeRoutine = { ...built.routine, trigger: JSON.parse(JSON.stringify(built.routine.trigger)) as RoutineTrigger, member,
-          paused: isDraft, createdAt: iso(nowMs) };
+        const routine: FakeRoutine = {
+          ...built.routine,
+          trigger: JSON.parse(JSON.stringify(built.routine.trigger)) as RoutineTrigger,
+          member,
+          paused: isDraft,
+          ...(isDraft ? { pausedReason: "draft" as const } : {}),
+          createdAt: iso(nowMs),
+        };
         state.routines.push(routine);
+        if (createId !== undefined) {
+          state.createIds = [...(state.createIds ?? []), { id: createId, routineId: routine.id, fingerprint }].slice(-32);
+        }
         audit(tenant, PRACTICE_OPERATOR, "routine.created", { routineId: routine.id });
         return routineView(routine, state.team, null, nowMs);
       }),
 
-    pauseRoutine: (input) => run(() => changeRoutine(input, "routine.paused", (routine) => (routine.paused ? routine : { ...routine, paused: true }))),
+    pauseRoutine: (input) =>
+      run(() =>
+        changeRoutine(input, "routine.paused", (routine) => {
+          if (routine.paused) return routine;
+          const { pausedReason: _cleared, ...rest } = routine;
+          return { ...rest, paused: true };
+        }),
+      ),
 
-    resumeRoutine: (input) => run(() => changeRoutine(input, "routine.resumed", (routine) => (routine.paused ? { ...routine, paused: false } : routine))),
+    resumeRoutine: (input) =>
+      run(() =>
+        changeRoutine(input, "routine.resumed", (routine) => {
+          if (!routine.paused) return routine;
+          const { pausedReason: _cleared, ...rest } = routine;
+          return { ...rest, paused: false };
+        }),
+      ),
 
     // The routine and its runs go, as the API's routine and its clock do; the log keeps how each run ended, and here that is nothing.
     removeRoutine: (input) =>
