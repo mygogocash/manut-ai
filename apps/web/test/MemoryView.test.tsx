@@ -429,10 +429,15 @@ describe("a fact kept before item 364 whose words look private (item 378)", () =
   const CARD = "Pay to card 4111 1111 1111 1111";
   const PIN_WHY = "It looks like it holds a password or a PIN. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.";
   const CARD_WHY = "It looks like it holds a card number. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.";
+  /// What stands where the words are: an operator never sees words the team keeps back for looking private (item 378).
+  const HIDDEN = "A fact the team keeps. Its words are not shown in this console.";
+  /// Any part of the staged words, which must be nowhere in the page, drawn or held.
+  const WORDS = /4821|4111|door PIN|Pay to card/;
 
   /// The practice fake, with facts an older API kept for Northlight Studio before memory refused such words, put in its saved world
   /// as they were left: nothing today can write them, since every way in refuses them. Every call reads the saved world first.
-  async function keptFromBefore(staged: Partial<Fact>[]): Promise<PilotApi> {
+  /// Answers the fake and the staged facts' ids, in order.
+  async function keptFromBefore(staged: Partial<Fact>[]): Promise<{ api: PilotApi; ids: string[] }> {
     const kept = new Map<string, string>();
     const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test", storage });
@@ -440,32 +445,36 @@ describe("a fact kept before item 364 whose words look private (item 378)", () =
     const [key, raw] = [...kept.entries()][0]!;
     const world = JSON.parse(raw) as { memory: Record<string, { facts: Fact[]; nextId: number }> };
     const memory = world.memory.shop_baanmali!;
-    staged.forEach((one, i) => memory.facts.push(fact(`f${memory.nextId + i}`, `Fact ${i}`, { createdAt: NOW - 30_000, updatedAt: NOW - 30_000, ...one })));
+    const ids = staged.map((_, i) => `f${memory.nextId + i}`);
+    staged.forEach((one, i) => memory.facts.push(fact(ids[i]!, `Fact ${i}`, { createdAt: NOW - 30_000, updatedAt: NOW - 30_000, ...one })));
     memory.nextId += staged.length;
     storage.setItem(key, JSON.stringify(world));
-    return api;
+    return { api, ids };
   }
 
-  it("lists each apart, whatever its state, with its words, the reason, Not used and only Forget, never with what the team knows", async () => {
-    const api = await keptFromBefore([{ text: PIN }, { text: CARD, status: "stale", source: { kind: "document", name: "your notes", date: NOW } }]);
+  it("lists each apart, whatever its state, with no words, where it came from, the reason, Not used and only Forget, never with what the team knows", async () => {
+    const { api } = await keptFromBefore([{ text: PIN }, { text: CARD, status: "stale", source: { kind: "document", name: "your notes", date: NOW } }]);
     memoryView(api);
     await screen.findByRole("list", { name: NOT_USED });
-    expect(texts(KNOWN).join(" ")).not.toContain("4821");
     expect(screen.getByRole("heading", { name: "Kept, not used" })).toBeTruthy();
     expect(screen.getByText("Each one says why")).toBeTruthy();
-    const pin = rowWith(NOT_USED, PIN);
+    const pin = rowWith(NOT_USED, PIN_WHY);
+    expect(within(pin).getByText(HIDDEN)).toBeTruthy();
     expect(pin.textContent).toContain(WRAPPING_SOURCE);
-    expect(within(pin).getByText(PIN_WHY)).toBeTruthy();
     expect(within(pin).getByText("Not used")).toBeTruthy();
     expect(within(pin).getAllByRole("button").map((b) => b.textContent)).toEqual(["Forget"]);
-    expect(within(rowWith(NOT_USED, CARD)).getByText(CARD_WHY)).toBeTruthy();
-    // Forget names the words and the reason to a screen reader.
+    const card = rowWith(NOT_USED, CARD_WHY);
+    expect(within(card).getByText(HIDDEN)).toBeTruthy();
+    expect(card.textContent).toContain("From your notes");
+    // Forget names what stands for the fact and the reason to a screen reader, never the words.
     const described = within(pin).getByRole("button", { name: "Forget" }).getAttribute("aria-describedby")!.split(" ");
-    expect(described.map((id) => document.getElementById(id)?.textContent)).toEqual([PIN, PIN_WHY]);
+    expect(described.map((id) => document.getElementById(id)?.textContent)).toEqual([HIDDEN, PIN_WHY]);
+    // The words are nowhere on the page: not drawn, not in an attribute, not in a field.
+    expect(document.body.innerHTML).not.toMatch(WORDS);
   });
 
   it("draws what a customer said with the reason and no words, no chat and nothing to do with it", async () => {
-    const api = await keptFromBefore([{ text: CARD, status: "waiting", source: { kind: "customer", chat: "line:Ucustomer378" } }]);
+    const { api } = await keptFromBefore([{ text: CARD, status: "waiting", source: { kind: "customer", chat: "line:Ucustomer378" } }]);
     memoryView(api);
     await screen.findByRole("list", { name: NOT_USED });
     const row = rowWith(NOT_USED, "Something a customer said. Its words are not shown in this console.");
@@ -476,28 +485,32 @@ describe("a fact kept before item 364 whose words look private (item 378)", () =
     expect(document.body.textContent).not.toContain("Ucustomer378");
   });
 
-  it("asks Forget in words that say it is not used now, and forgets it on yes, nothing else changing", async () => {
-    const api = await keptFromBefore([{ text: PIN }]);
+  it("asks Forget in words that say it is not used now, and forgets it on yes by its id alone, nothing else changing", async () => {
+    const { api, ids } = await keptFromBefore([{ text: PIN }]);
     const forget = vi.spyOn(api, "forgetFact");
     memoryView(api);
     await screen.findByRole("list", { name: NOT_USED });
     const known = texts(KNOWN);
-    fireEvent.click(within(rowWith(NOT_USED, PIN)).getByRole("button", { name: "Forget" }));
-    const ask = "Forget this fact? The team already doesn't use it. Forgetting removes it for good, and the team will not learn it again unless Fon says it again.";
-    expect(within(rowWith(NOT_USED, PIN)).getByText(ask)).toBeTruthy();
-    fireEvent.click(within(rowWith(NOT_USED, PIN)).getByRole("button", { name: "Yes, forget it" }));
+    fireEvent.click(within(rowWith(NOT_USED, PIN_WHY)).getByRole("button", { name: "Forget" }));
+    const ask = "Forget this fact? The team already doesn't use it, and forgetting removes it for good. If the team still needs the rest, Fon can tell it again without the password or number.";
+    expect(within(rowWith(NOT_USED, PIN_WHY)).getByText(ask)).toBeTruthy();
+    expect(document.body.innerHTML).not.toMatch(WORDS);
+    fireEvent.click(within(rowWith(NOT_USED, PIN_WHY)).getByRole("button", { name: "Yes, forget it" }));
     expect((await screen.findByRole("status")).textContent).toBe("Forgotten.");
-    expect(forget).toHaveBeenCalledTimes(1);
+    // The relay names the shop and the fact, and nothing of the words the console never held.
+    expect(forget.mock.calls).toEqual([[{ tenant: "shop_baanmali", id: ids[0] }]]);
     await waitFor(() => expect(screen.queryByRole("list", { name: NOT_USED })).toBeNull());
-    expect(document.body.textContent).not.toContain("4821");
+    expect(document.body.innerHTML).not.toMatch(WORDS);
     expect(texts(KNOWN)).toEqual(known);
   });
 
-  it("reads a reason it does not know, or none it can read, as not used, never as used", async () => {
+  it("reads a reason it does not know, or none it can read, as not used, never as used, and holds neither one's words", async () => {
     const facts = [fact("f1", "Odd one", { notUsed: "looks_like_bank_account" }), fact("f2", "Odder one", { notUsed: 7 as unknown as string }), fact("f3", "Plain one")];
     memoryView(stubApi({ getMemory: async () => ({ tenant: "t1", facts, forgottenCount: 0 }) }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
     await screen.findByRole("list", { name: NOT_USED });
     expect(texts(KNOWN)).toEqual([expect.stringContaining("Plain one")]);
-    for (const words of ["Odd one", "Odder one"]) expect(rowWith(NOT_USED, words).textContent).toContain("The team still keeps it but doesn't use it, for a reason this console can't show.");
+    expect(texts(NOT_USED)).toEqual([0, 1].map(() => expect.stringContaining("The team still keeps it but doesn't use it, for a reason this console can't show.")));
+    for (const row of texts(NOT_USED)) expect(row).toContain(HIDDEN);
+    expect(document.body.innerHTML).not.toMatch(/Odd(er)? one/);
   });
 });

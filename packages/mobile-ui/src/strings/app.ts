@@ -421,7 +421,7 @@ export const en: AppStrings = {
     looksLikeIdNumberKept: "That fact looks like it holds a full ID number. Manut still keeps it but can't use it, because what it uses can end up in its answers to anyone. Forget it, then tell Manut again without the ID number if you need to.",
     notUsed: "Not used",
     notUsedOther: "Manut still keeps this fact but doesn't use it, for a reason this version of the app can't show. Forget it if you don't need it.",
-    forgetAskNotUsed: "Forget “{text}”? Manut already doesn't use it. Forgetting removes it for good, and Manut doesn't learn it again unless you say it yourself.",
+    forgetAskNotUsed: "Forget “{text}”? Manut already doesn't use it, and forgetting removes it for good. If Manut still needs the rest, tell it again without the password or number.",
     full: "Manut already holds {max} facts. Forget one first.",
     factGone: "That fact is gone already.",
     factChanged: "That fact changed while you were looking. Look again.",

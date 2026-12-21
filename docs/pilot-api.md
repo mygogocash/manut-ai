@@ -914,10 +914,13 @@ by itself. Every fact the owner's and the operator's routes answer, on the read 
 of a pick), carries `notUsed` with the kind its words look like when it is such a fact, and has no `notUsed` otherwise.
 The Worker adds it on the way out (`apps/api/src/memory.ts`): the shop's record, the tenant export and the audit log are
 exactly as before, and no fact is stored with it. Each screen shows such a fact as not used, with the reason and Forget
-beside it (the desktop's Customize, the web's `/app/` and the phone's Customize, and the console's Memory page, below). It
-stays until the owner forgets it (Forget, as any fact) or corrects it to words that do not look so, which makes it a fact
-the team uses again (Correct is refused on one side of a disagreement, as on any, and the screens offer only Forget);
-"It's true", Still true and a pick of it are refused as before. A read whose answer from the shop's
+beside it (the desktop's Customize, the web's `/app/` and the phone's Customize, and the console's Memory page, below,
+which never shows its words). On the desktop a side of a disagreement that is such a fact has Forget in place of "Keep
+this one", which would be refused. A first-week answer made of such a fact carries the same `notUsed` on the console's
+read of the questions ("Shop templates", below), and the console's First week tab says it is answered and kept, not used,
+without its words. It stays until the owner forgets it (Forget, as any fact) or corrects it to words that do not look so,
+which makes it a fact the team uses again (Correct is refused on one side of a disagreement, as on any, and the screens
+offer only Forget); "It's true", Still true and a pick of it are refused as before. A read whose answer from the shop's
 object holds no list of facts answers 503 `memory_unavailable`.
 
 **What each route does**
@@ -1062,10 +1065,14 @@ and routines" board, newest fact first in each group:
   What a customer said waits here too, as a row with no words and no buttons, so an operator cannot relay the owner's
   yes or Forget for it from the console.
 - "Kept, not used", with "Each one says why" on its band, shown only while the API names a fact `notUsed` (item 378),
-  whatever the fact's state: its words, where it came from, the reason under them in the kind's words, a "Not used" tag
-  and Forget, whose question says the team already does not use it. A `notUsed` the console does not know is said as a
-  reason it cannot show, never as used. What a customer said shows here as a row with no words, the reason and no
-  buttons.
+  whatever the fact's state. The console never shows such a fact's words: its loader drops them as the read arrives
+  (`withoutNotUsedWords` in `apps/web/src/ops/console/redact.ts`), as it drops what a customer said, since they are the
+  owner's to see on the owner's own screens. The row says a fact is kept there with its words not shown, where it came
+  from, the reason in the kind's words, a "Not used" tag and Forget, which the operator relays by the fact's id and whose
+  question says the team already does not use it. A `notUsed` the console does not know is said as a reason it cannot
+  show, never as used, and its words are dropped too. What a customer said shows here as a row with no words, the reason
+  and no buttons. The words still travel in the read's answer, as a customer's do, until the API offers a read without
+  them.
 - "Tell Buddy something to remember", a box with a "Remember" button that sends `remember`, and a count of the 280
   characters it takes.
 
@@ -3376,9 +3383,17 @@ made from (null for none), and each question with its answer as the team now kno
 type Question = {
   id: string;                    // "q1", "q2", ...
   text: string;
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  answer: { factId: string; text: string | null; answeredAt: string;
+    notUsed?: "looks_like_password" | "looks_like_card_number" | "looks_like_id_number" } | null;
 };
 ```
+
+An answer is read back from what the team knows: `text` is the fact's words, null once the owner had the team forget it.
+`notUsed` is there only when the team keeps that fact but does not use it, because its words, kept before item 364, look
+like they hold one of these (item 378, "Facts kept before item 364" above): the kind, worked out from the words on the
+way out as on the memory routes, never stored. The console's First week tab then says the question is answered and the
+answer kept, not used, with the reason, and never shows the words: its loader drops them
+(`withoutNotUsedAnswerWords`). A new answer never has `notUsed`, since memory refuses such words.
 
 **`POST /v1/admin/questions/answer`** with `{ tenant, questionId, text }`: the owner's answer, relayed by the
 operator. It becomes the owner's own fact through memory's `remember` (confirmed at once, the owner its source), and the

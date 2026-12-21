@@ -717,7 +717,7 @@ test.describe("connected to an API", () => {
     expect(before).not.toBeNull();
     await forget.click();
     await expect(page.getByTestId("forget-question")).toHaveText(
-      "Forget this? Your team already doesn't use it. Forgetting removes it for good, and your team doesn't learn it again unless you tell it yourself.");
+      "Forget this? Your team already doesn't use it, and forgetting removes it for good. If your team still needs the rest, tell it again without the password or number.");
     await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
     await page.getByTestId("forget-yes").click();
     await expect(page.getByTestId("memory-not-used")).toHaveCount(0);

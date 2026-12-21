@@ -3274,12 +3274,13 @@ function sampleMemory(at: number): MemoryState {
 }
 
 /// One first-week question as the API answers it: its answer's words read from what the team knows, null once the owner
-/// had the team forget them.
+/// had the team forget them, and `notUsed` when the team keeps that fact but does not use it (item 378), as the API adds it.
 function questionView(question: FakeQuestion, facts: readonly Fact[]): ShopQuestion {
   if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
   const fact = facts.find((candidate) => candidate.id === question.factId);
+  const reason = fact ? shopMemory.notUsedReason(fact) : null;
   return { id: question.id, text: question.text,
-    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" } };
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "", ...(reason ? { notUsed: reason } : {}) } };
 }
 
 /// The three shop templates as the API serves them from `@manut/shop-templates` (`GET /v1/admin/templates`), copied for

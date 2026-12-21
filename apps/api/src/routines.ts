@@ -35,7 +35,7 @@
 
 import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
-import type { Fact } from "@manut/shop-memory";
+import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
@@ -545,17 +545,24 @@ type QuestionView = {
   id: string;
   text: string;
   /// The answer as the team now knows it: the owner's fact, its words read from what the team knows. `text` is null
-  /// once the owner had the team forget it.
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  /// once the owner had the team forget it. `notUsed` is there only when the team keeps that fact but does not use it,
+  /// because its words, kept before item 364, look like they hold a password or a PIN, a card number or a full ID number
+  /// (item 378, as on the memory routes' facts): the kind, never the words, so the console can say the answer is kept and
+  /// not used rather than show it as what the team knows.
+  answer: { factId: string; text: string | null; answeredAt: string; notUsed?: NotUsedReason } | null;
 };
 
 function questionView(question: Question, facts: readonly Fact[]): QuestionView {
-  const fact = question.factId === undefined ? undefined : facts.find((candidate) => candidate.id === question.factId);
+  if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
+  const fact = facts.find((candidate) => candidate.id === question.factId);
+  // Worked out from the words each time, as memory.ts's `shown` does, so it never disagrees with what workers are handed
+  // (`usable`). Words that are not text are left as they came and say nothing.
+  const reason = typeof fact?.text === "string" ? notUsedReason({ text: fact.text }) : null;
   return {
     id: question.id,
     text: question.text,
-    answer: question.factId === undefined ? null
-      : { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" },
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "",
+      ...(reason ? { notUsed: reason } : {}) },
   };
 }
 

@@ -267,11 +267,13 @@ export type ShopTemplate = {
 };
 
 /// One first-week question and its answer as the team now knows it: the owner's fact, whose words are null once the
-/// owner had the team forget it.
+/// owner had the team forget it. `notUsed` is there only when the team keeps that fact but does not use it, because its
+/// words, kept before item 364, look like they hold a password or a PIN, a card number or a full ID number (item 378): the
+/// kind, as on `Fact`, never the words.
 export type ShopQuestion = {
   id: string;
   text: string;
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  answer: { factId: string; text: string | null; answeredAt: string; notUsed?: string } | null;
 };
 export type ShopQuestions = { tenant: string; template: string | null; questions: ShopQuestion[] };
 export type NewAnswer = { tenant: string; questionId: string; text: string };

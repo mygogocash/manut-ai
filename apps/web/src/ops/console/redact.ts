@@ -1,9 +1,10 @@
-import type { Fact, Memory, OwnerCard, People, ReplyAction, WorkerJobsPage } from "../../api";
+import type { Fact, Memory, OwnerCard, People, ReplyAction, ShopQuestions, WorkerJobsPage } from "../../api";
 
 /// What the console never holds. The spec for the operator console (docs/design/redesign/flows/weblinks.md) says it "never shows
-/// message text, customer names or files; only counts, states and reasons". The API sends the words along with the figures on four
+/// message text, customer names or files; only counts, states and reasons". The API sends the words along with the figures on five
 /// reads and has no way to ask for less (each takes only a shop: docs/pilot-api.md), so the console drops the words the moment an
-/// answer arrives, inside the loader. A page, a test or a later change can then never draw what was never kept, which is stronger
+/// answer arrives, inside the loader. The same goes for words the team keeps but does not use because they look like they hold a
+/// password or a PIN, a card number or a full ID number (item 378): they are the owner's to see, on the owner's own screens. A page, a test or a later change can then never draw what was never kept, which is stronger
 /// than a page that merely chooses not to draw it. Each function but one keeps the shape of what it was given, with the words
 /// emptied, so the pages that read the figures need no second type. The one is a shop's replies, which One shop lists a row at a time
 /// and so keeps as only the fields it names (`heldReplies`).
@@ -56,6 +57,33 @@ export function withoutCustomerWords(memory: Memory): Memory {
 /// Whether a fact is what a customer said, whose words the console does not hold (`withoutCustomerWords`).
 export function isCustomerFact(fact: Fact): boolean {
   return fact.source.kind === "customer";
+}
+
+/// Why the API says the team keeps a fact but does not use it (item 378: `notUsed` on a fact or on a first-week answer), or null
+/// when it says nothing. Any value it sends counts, one this console cannot read included (as "other"), so a fact is never shown
+/// as used, and its words are never kept, because its reason could not be read.
+export function notUsedReasonOf(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  return typeof value === "string" ? value : "other";
+}
+
+/// A shop's memory without the words of each fact the team keeps but does not use (item 378, `notUsedReasonOf`): its id, state,
+/// source and reason stay, which are all the Memory page draws of it and all a relayed Forget names. Whoever said it, a customer
+/// or the owner, the words go.
+export function withoutNotUsedWords(memory: Memory): Memory {
+  return { ...memory, facts: memory.facts.map((fact) => (notUsedReasonOf(fact.notUsed) === null ? fact : { ...fact, text: "" })) };
+}
+
+/// A shop's first-week questions without the words of an answer whose fact the team keeps but does not use (item 378, the
+/// answer's `notUsed`). The question's own words stay: they are the template's. An answer the owner had forgotten holds no
+/// words already (`text: null`) and keeps saying so.
+export function withoutNotUsedAnswerWords(questions: ShopQuestions): ShopQuestions {
+  return {
+    ...questions,
+    questions: questions.questions.map((question) =>
+      question.answer && question.answer.text !== null && notUsedReasonOf(question.answer.notUsed) !== null
+        ? { ...question, answer: { ...question.answer, text: "" } } : question),
+  };
 }
 
 /// A shop's people without the notes helpers passed on to the owner. A note goes with a request the helper may not decide, and is

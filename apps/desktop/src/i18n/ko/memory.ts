@@ -61,5 +61,5 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.notUsed.note": "이유는 항목마다 적혀 있어요",
   "memory.notUsed.tag": "쓰지 않음",
   "memory.notUsed.other": "팀이 이 내용을 아직 기억하고 있지만 쓰지 않아요. 이유는 이 버전의 앱에서 보여 줄 수 없어요. 필요 없으면 ‘잊기’를 눌러 주세요.",
-  "memory.notUsed.forgetAsk": "잊을까요? 팀은 이미 이 내용을 쓰지 않아요. 잊으면 완전히 지워지고, 내가 직접 다시 알려 주기 전에는 다시 배우지 않아요.",
+  "memory.notUsed.forgetAsk": "잊을까요? 팀은 이미 이 내용을 쓰지 않고, 잊으면 완전히 지워져요. 나머지 내용이 아직 필요하면 비밀번호나 번호를 빼고 팀에 다시 알려 주세요.",
 };
