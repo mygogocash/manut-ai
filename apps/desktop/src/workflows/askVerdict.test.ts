@@ -1,12 +1,21 @@
 // Item 272c: an ask a workflow's step made counts as harmless only when Kit's dial lets it go alone and Kit's reader, read again with
-// nothing beside the lane counted as inside and no git setting known, says it only reads inside the lane. Every other ask counts, as
+// nothing beside the lane counted as inside and no git setting known, reads it as a read inside the lane. Every other ask counts, as
 // every ask did in item 272. These read each ask through Kit's real reader and dial, never a stand-in.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { dialVerdict, resetKitAsks } from "../code/kitAsks";
 import { allowFolder, resetKitProjects, updateKitProjects } from "../code/project";
 import type { EventOf } from "../lib/protocol";
 import type { ChatEvent } from "../sessions/host";
 import { harmlessAsk, type AskLane } from "./askVerdict";
+
+// `kitAsks.ts` reads whether the machine's tools are GNU's from `navigator.platform` (`gnuHere`), and CI's Linux runner says Linux,
+// where Kit has option lists only for `cat` and `ls`, so `head -n 20` asks there (code/command/reads.ts). These read as on a Mac, the
+// app's only shipped platform, before anything is loaded, as `src/code/dialCases.test.ts` does; the test of Linux says Linux itself.
+vi.hoisted(() => {
+  const nav = (globalThis as { navigator?: object }).navigator;
+  if (nav) Object.defineProperty(nav, "platform", { value: "MacIntel", configurable: true });
+  else Object.defineProperty(globalThis, "navigator", { value: { platform: "MacIntel" }, configurable: true });
+});
 
 const DEV = "/w/shop-site";
 const LANE = "/w/.manut/lanes/shop-site/nightly-tests";
@@ -42,6 +51,26 @@ describe("an ask that only reads inside the lane (item 272c)", () => {
 
   it("is harmless as a shell command Kit reads as one that only reads, inside the lane", () => {
     for (const line of ["cat src/app.ts", "rg -n TODO src", "ls", "head -n 20 README.md", "cd src && cat app.ts"]) expect(harmless(run(line)), line).toBe(true);
+  });
+
+  it("reads the tools as GNU's on Linux, where an option Kit has no list for asks, so such a line is not harmless there", () => {
+    const nav = navigator as { platform: string };
+    const was = nav.platform;
+    try {
+      Object.defineProperty(navigator, "platform", { value: "Linux x86_64", configurable: true });
+      expect(harmless(run("head -n 20 README.md"))).toBe(false);
+      expect(harmless(run("cat src/app.ts"))).toBe(true);
+    } finally {
+      Object.defineProperty(navigator, "platform", { value: was, configurable: true });
+    }
+    expect(harmless(run("head -n 20 README.md"))).toBe(true);
+  });
+
+  it("is harmless as any read by Kit's rules, a lookup on the project's host or registry, the machine's state or one of git's settings included, and never a request Kit cannot read as one", () => {
+    // by Kit's rules these only read, and none of them sends, posts or pays, which is all a restart must not repeat
+    for (const line of ["gh pr view 12", "npm view react", "ps aux", "docker logs web", "git --no-pager config user.name"]) expect(harmless(run(line)), line).toBe(true);
+    // a request to another computer, an API call that may write, and a fetch the person's git settings decide
+    for (const line of ["curl https://example.com", "gh api repos/o/r", "git --no-pager fetch"]) expect(harmless(run(line)), line).toBe(false);
   });
 
   it("is never a check, though Kit's dial lets one go alone: tests, type checks and linters run the project's own code", () => {
@@ -94,7 +123,7 @@ describe("an ask that only reads inside the lane (item 272c)", () => {
     expect(harmless(readFile("src/app.ts"))).toBe(true);
   });
 
-  it("is never a file that looks like it holds keys, nor git's own settings", () => {
+  it("is never a file that looks like it holds keys, nor git's own settings file", () => {
     expect(harmless(readFile(".env"))).toBe(false);
     expect(harmless(run("cat .env"))).toBe(false);
     expect(harmless(readFile("deploy/id_ed25519"))).toBe(false);
@@ -139,9 +168,25 @@ describe("an ask that only reads inside the lane (item 272c)", () => {
     const over: Record<string, unknown>[] = [
       { replay: true },
       { outdated: true },
+      // an outdated or a plan the dial itself would read past: only this item's own check counts these
+      { outdated: null },
+      { outdated: 0 },
       { plan: "1. Read the file" },
+      { plan: "" },
+      { plan: null },
       { kind: "money" },
       { kind: "public_post" },
+      // what only another runtime's asks carry, whatever its value
+      { whole: true },
+      { whole: false },
+      { brief: "Send the price list to the group" },
+      { shop: { id: "s1", name: "Ban Rak Coffee" } },
+      { asked_at: 1_766_300_000 },
+      { pass_on: true },
+      { passed_on: { from: "Mint", note: "Please check" } },
+      { words: "Hello, the shop opens at 9" },
+      { revision: 2 },
+      { ask_again: true },
       { request_id: undefined },
       { request_id: "" },
       { request_id: 7 },
@@ -159,6 +204,10 @@ describe("an ask that only reads inside the lane (item 272c)", () => {
     // the same ask with none of these is harmless, so each one above is what counted it
     expect(harmless(readFile("src/app.ts"))).toBe(true);
     expect(harmless({ ...readFile("src/app.ts"), outdated: false })).toBe(true);
+    // a coding lane's own fields: the subagent that asked, the gateway's timeout and the core's stamp
+    expect(harmless({ ...readFile("src/app.ts"), subagent: { id: "a1", name: "explorer" }, timeout_s: 600, ask_gen: 3 })).toBe(true);
+    // an ask that names no folder is read from the lane's own
+    expect(harmless(run("cat src/app.ts", { cwd: undefined }))).toBe(true);
   });
 
   it("counts an ask whose reading throws", () => {

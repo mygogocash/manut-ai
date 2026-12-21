@@ -37,11 +37,11 @@
 // since there is no turn to finish.
 //
 // Item 272: a run survives a restart. Its record keeps the digest of the file it started from, how many steps ended done, and the
-// step in which the agent first asked before doing something (written as the ask arrives; item 272c leaves out an ask that only reads
-// inside the lane, by Kit's own reading, askVerdict.ts). When the app opens again, a run left going is held as live, checked again as
-// a new run would be (Workflows on, the exact text allowed, the project the folder allowed), and waits for its lane, which the
-// sessions' restore continues by itself. Once the lane runs, it goes on from its last finished step (history.ts `resumePlan`): a step
-// that had asked is never sent again, since it may have sent, posted or paid.
+// step in which the agent first asked before doing something (written as the ask arrives; item 272c leaves out an ask Kit reads as a
+// read inside the lane, which sends, posts and pays nothing, askVerdict.ts). When the app opens again, a run left going is held as
+// live, checked again as a new run would be (Workflows on, the exact text allowed, the project the folder allowed), and waits for its
+// lane, which the sessions' restore continues by itself. Once the lane runs, it goes on from its last finished step (history.ts
+// `resumePlan`): a step that had asked is never sent again, since it may have sent, posted or paid.
 // Item 235: the allowances are the shell's (allow.ts): `begin` asks the shell for them each time, after the run holds its place,
 // and Allow and Stop allowing ask the shell to change them. Those the page kept in its web storage before are dropped unread, and
 // the page says once that the workflows allowed before must be allowed again. A workflow's lane is made only from the folder
@@ -485,19 +485,27 @@ export function createWorkflows(deps: WorkflowDeps) {
     const [file] = hit;
     let l = hit[1];
     // item 272: the step asked before doing something, so after a restart it is not sent again. Written now, in the task the ask
-    // arrives in and with nothing awaited, so it is stored before the person, or Kit's dial after a read, can answer it. An answer
-    // the dial gives at once goes to the shell a moment earlier in this same task, since sessions.ts runs the dial before its
-    // watchers hear the ask (item 272c's decisions). A run still being picked up after a restart counts its in-flight step's ask too.
+    // arrives in and with nothing awaited, so it is stored before the person, or Kit's dial after it reads the saved changes or the
+    // git settings, can answer it. An answer the dial gives at once goes to the shell a moment earlier in this same task, since
+    // sessions.ts runs the dial before its watchers hear the ask (item 272c's decisions). A run still being picked up after a restart
+    // counts its in-flight step's ask too.
     if (ev.event === "approval.request") {
       // An ask drained after a reconnect behind the drain's first turn end happened before the step that end installed, so it is not
       // that step's: recording it would make a restart stop the run as `resume_asked` for a step that never asked (CodeRabbit on #600).
       // One drained before that end still belongs to the step it ended.
       if (typeof ev.held_drain === "number" && l.heldDrain === ev.held_drain) return;
-      // Item 272c: an ask that only reads inside the lane, by Kit's own reading (askVerdict.ts), changes nothing, so it is not
-      // counted and a restart in this step may send the step again, as for a step that never asked. It is decided here, with nothing
-      // awaited, so every other ask is still marked in the task it arrives in, as above; an ask whose lane is not known counts.
-      const lane = askLane(sid);
-      if (lane && harmlessAsk(ev, lane)) return;
+      // Item 272c: an ask Kit reads as a read inside the lane (askVerdict.ts) sends, posts and pays nothing, so it is not counted and a
+      // restart in this step may send the step again, as for a step that never asked. It is decided here, with nothing awaited, so
+      // every other ask is still marked in the task it arrives in, as above. An ask whose lane is not known counts, and so does one
+      // whose lane cannot be read: a sessions store that throws has said nothing about the lane.
+      let harmless = false;
+      try {
+        const lane = askLane(sid);
+        harmless = lane !== null && harmlessAsk(ev, lane);
+      } catch {
+        harmless = false;
+      }
+      if (harmless) return;
       const reached = l.step + 1;
       const r = state.runs.find((x) => x.id === l.run);
       if (reached > 0 && r && r.asked !== reached) {

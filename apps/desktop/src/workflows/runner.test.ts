@@ -1323,6 +1323,20 @@ describe("a run that survives a restart (item 272)", () => {
       expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, asked: 2 });
     });
 
+    it("counts a read when looking up the lane throws, and still stores the marker", async () => {
+      const { t, sid } = await inStep2([]);
+      // a sessions store that throws as the run looks up the lane has said nothing about it: the read counts, as an unknown lane's does
+      const key = vi.spyOn(t.ss, "chatKey").mockImplementation(() => {
+        throw new Error("a store being taken down");
+      });
+      t.emitNow(sid, readAsk("h1", "src/app.ts"));
+      key.mockRestore();
+      expect(stored(t).asked).toBe(2);
+      await t.settle();
+      expect(approved(t)).toEqual(["h1"]);
+      expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2, done: 1, asked: 2 });
+    });
+
     it("counts a step whose read was followed by an ask that counts, and a later read does not take the marker away", async () => {
       const { t, sid } = await inStep2([readAsk("h1", "src/app.ts"), cmdAsk("x1", "pnpm add qrcode"), cmdAsk("h2", "cat README.md")]);
       expect(t.runs()[0].asked).toBe(2);

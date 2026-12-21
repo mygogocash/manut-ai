@@ -1,25 +1,32 @@
-// Item 272c: whether an ask a workflow's step made only reads, so that a restart in the middle of the step may send the step again as
-// if it had never asked (history.ts `resumePlan`). Item 272 counted every ask: a step that asked anything was never sent again, since it
-// may have sent, posted or paid. An ask that only reads inside the lane changes nothing, so sending its step again repeats nothing anyone
-// can see. Every other ask still counts, marked in the task it arrives in (runner.ts `onEvent`).
+// Item 272c: whether an ask a workflow's step made is one Kit reads as a read, so that a restart in the middle of the step may send the
+// step again as if it had never asked (history.ts `resumePlan`). Item 272 counted every ask: a step that asked anything was never sent
+// again, since it may have sent, posted or paid. This decides only whether sending the step again could repeat a send, a post or a
+// payment; it never changes whether the person is asked. Every other ask still counts, marked in the task it arrives in (runner.ts
+// `onEvent`).
 //
-// Harmless is decided only from what Kit itself reads, never from a reader of this page's own, and only when every part is known:
+// Harmless means an ask Kit's dial lets go alone and Kit's reader, with no folder beside the lane counted as inside and no git setting
+// known, reads as a read, which by Kit's rules may look something up on the project's host or registry (`gh pr view`, `npm view`), read
+// the machine's state (`ps`, `docker logs`) or one of git's settings (`git --no-pager config user.name`), and judges a shell command's
+// paths by their text, so a link inside the lane may lead outside it; none of these sends, posts or pays. It is decided only from what
+// Kit itself reads, never from a reader of this page's own, and only when every part is known:
 //
 // - The ask is live (not history replayed after a reconnect, which Kit's dial never weighed), whole and current: a request id, its
-//   choices, its title and command as text, no plan, not outdated, and no kind of the connected runtime's (a message, a public post,
-//   money). Its `tool`, which the shell reads from the agent's own message, names a file read or a shell command.
+//   choices, its title and command as text, no plan, not outdated, no kind of the connected runtime's (a message, a public post, money)
+//   and none of the fields only another runtime's asks carry (`OTHER_RUNTIMES`). Its `tool`, which the shell reads from the agent's own
+//   message, names a file read or a shell command.
 // - Kit's dial, as its rules read the ask now (`dialVerdict` in code/kitAsks.ts), lets it go alone. The dial reads a command from every
 //   folder the lane's shell may be in, which the ask itself does not say.
 // - Kit's reader (`readAsk` in code/ask.ts), read again from the ask's own folder with no folder beside the lane counted as inside and
-//   no git setting known, says it only reads (`read`): nothing outside the lane's own folder, no file that looks like it holds keys,
+//   no git setting known, says `read`: no path outside the lane's own folder by its text, no file that looks like it holds keys,
 //   nothing it saves or sends, and nothing it defines for a later command.
-// - A shell command counts only while the project allows Kit no folder beside it: Kit's dial lets the shell move into such a folder
-//   and read there alone, and the ask's own folder does not say where the shell is.
+// - A shell command is harmless only while the project allows Kit no folder beside it: Kit's dial lets the shell move into such a
+//   folder and read there alone, and the ask's own folder does not say where the shell is.
 //
-// A check (the tests, a type check, a linter) is never harmless, though Kit's dial lets one go alone at most levels: it runs the
-// project's own code, which the step itself may have written, and that code can send, post, pay or write while it runs. A git step
-// whose meaning the person's git settings decide (status, diff, log) is not harmless either, since those settings can make it run a
-// program. Anything Kit cannot read whole, and anything that makes the reading throw, counts as an ask, as before.
+// A check (the tests, a type check, a linter, `npm audit`) is never harmless, though Kit's dial lets one go alone at most levels: Kit
+// reads it as a check, not a read, since it runs the project's own code, which the step itself may have written and which can send,
+// post, pay or write while it runs. A git step whose meaning the person's git settings decide (status, diff, log, a fetch) is not
+// harmless either, since those settings can make it run a program. Anything Kit cannot read whole, and anything that makes the reading
+// throw, counts as an ask, as before.
 import type { KitLevel } from "@manut/member-grants";
 import { readAsk } from "../code/ask";
 import { dialVerdict, gnuHere, type AskContext } from "../code/kitAsks";
@@ -42,7 +49,13 @@ export interface AskLane {
 
 const isText = (v: unknown): v is string => typeof v === "string";
 
-/** Whether `ev` is an ask that only reads inside `lane`, by the rules above. An ask it cannot tell about is not. */
+/** What only another runtime's asks carry (lib/protocol.ts): a browser write's text to read whole and a notification's brief of it, a
+ *  shop's ask and when it was asked, a helper's pass-on and its note, a member's words and their revision, and Ask again. A coding
+ *  lane's ask carries none of them, so one that does is not the ask this reads. A subagent's name, the gateway's timeout and the core's
+ *  stamp (`ask_gen`) are a coding lane's own, and are let through. */
+const OTHER_RUNTIMES = ["whole", "brief", "shop", "asked_at", "pass_on", "passed_on", "words", "revision", "ask_again"] as const;
+
+/** Whether `ev` is an ask Kit reads as a read inside `lane`, by the rules above. An ask it cannot tell about is not. */
 export function harmlessAsk(ev: ChatEvent, lane: AskLane): boolean {
   try {
     return readsOnly(ev, lane);
@@ -58,6 +71,11 @@ function readsOnly(ev: ChatEvent, lane: AskLane): boolean {
   if (!Array.isArray(ev.choices) || !ev.choices.every(isText)) return false;
   if (ev.cwd !== undefined && !isText(ev.cwd)) return false;
   if (ev.plan !== undefined || (ev.outdated !== undefined && ev.outdated !== false) || ev.kind !== undefined) return false;
+  if (OTHER_RUNTIMES.some((k) => ev[k] !== undefined)) return false;
+  // Of the nine checks on `tool` and on the reading from here on, six (`keyFile`, `saves`, `sends`, `unseen`, `defines`, `tags`) repeat
+  // what Kit's dial and reader enforce today, and the three on `tool` (an object, its `kind`, the reader's `what`) repeat one another:
+  // any one of those three keeps an ask with no `tool` counted, which the dial and the reader would read by its words and let go. All
+  // nine stay, so that a later change to the dial or the reader cannot widen what counts as harmless here.
   const tool = ev.tool;
   if (typeof tool !== "object" || tool === null || Array.isArray(tool)) return false;
   const kind = (tool as { kind?: unknown }).kind;
