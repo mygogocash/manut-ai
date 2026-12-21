@@ -168,6 +168,8 @@ const phrases: Case[] = [
   { name: "several words, then a picture made of two characters", text: "Wifi password: correct horse battery staple ❤️", kind: "password" },
   { name: "several words after 'is', then a thumb with a skin tone", text: "The wifi password is correct horse battery staple 👍🏽", kind: "password" },
   { name: "one plain word, then a picture", text: "Wifi password: coffeelover 😊", kind: "password" },
+  // The comma after the picture is no part of it: the picture is read without the marks that close it (`withoutClosing`).
+  { name: "several words, then a picture with a comma, then more words", text: "Wifi password: correct horse battery staple 😊, ask Mali if it fails", kind: "password" },
   { name: "Japanese: several words after は, then です", text: "パスワードは correct horse battery staple です", kind: "password" },
   { name: "Japanese: one plain word after は, then です", text: "パスワードは cafe です", kind: "password" },
   { name: "Korean: several words after a colon", text: "비밀번호: correct horse battery staple", kind: "password" },
@@ -209,6 +211,10 @@ const sentences: Case[] = [
   // A flag and a skin tone are four characters of symbols each, which read as a password before item 364b.
   { name: "a flag after who to ask", text: "Wifi password: ask the staff 🇹🇭", kind: null },
   { name: "a thumb with a skin tone after who to ask", text: "Wifi password: ask the staff 👍🏽", kind: null },
+  // A family is pictures joined by joiners (U+200D), and England's flag a black flag with tag characters after it that spell
+  // the region and end it (U+E0067 to U+E007F). Each is written here by its code points, as the joiners and the tags are not seen.
+  { name: "a family of pictures joined by joiners after who to ask", text: "Wifi password: ask the staff \u{1F468}\u200D\u{1F469}\u200D\u{1F467}", kind: null },
+  { name: "a region's flag after who to ask", text: "Wifi password: ask the staff \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", kind: null },
   { name: "two words after 'is' saying what it is like", text: "The password is case sensitive", kind: null },
   { name: "how hard it is to guess", text: "The password is hard to guess", kind: null },
   { name: "a PIN word, then words", text: "PIN: ask the manager", kind: null },
@@ -373,6 +379,11 @@ describe("privateKind's limits for a password of several words (item 364b)", () 
     expect(privateKind("The password's expiry date passed")).toBe("password");
     expect(privateKind("The guest network has its own password")).toBeNull();
   });
+  it("refuses pictures in quotes, as it refuses anything in quotes", () => {
+    // In quotes a value is a password whatever it holds (item 364); only pictures without quotes are no value (`PICTURES`).
+    expect(privateKind('Wifi password: "🐱🐶🐭🐹"')).toBe("password");
+    expect(privateKind("Password: “🔥🔥🔥🔥”")).toBe("password");
+  });
   it("refuses a word with a picture written onto it, as a word with any symbol in it", () => {
     // Item 364's rule for one word: four characters or more with a symbol among them. A picture with a space before it ends the
     // words instead (`PICTURES`).
@@ -404,6 +415,8 @@ describe("privateKind keeps what several words cannot tell apart", () => {
     // Only the closing words `CLOSING_WORD` lists end the words.
     ["Japanese: a passphrase, then a closing word not listed", "パスワードは correct horse battery staple だよ"],
     ["Korean: a passphrase, then a closing word not listed", "비밀번호는 correct horse battery staple 야"],
+    // Pictures alone without quotes say how the words feel, so a password made only of them is kept; in quotes it is refused.
+    ["pictures alone after a colon, with no quotes", "Wifi password: 🐱🐶🐭🐹"],
   ])("%s", (_name, text) => expect(privateKind(text)).toBeNull());
 });
 

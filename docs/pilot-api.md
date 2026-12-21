@@ -911,8 +911,9 @@ never hands one to a worker, Buddy's chat never puts one in a request, and no pr
 are is decided by their words, by the same rule that refuses new ones (`notUsedReason`, from `src/private.ts`), not by a
 date: a fact's words over 280 characters are not read, and every fact a route can make is 280 or fewer. A change to that
 rule changes which facts these are, at once: since item 364b it reads a password of several plain words too ("Wifi password:
-correct horse battery staple"), so a fact kept with such words before then is not used either, and so is one whose plain
-words after a colon hold no word of a sentence though they hold no password ("Wifi password: guest network", the limits in
+correct horse battery staple"), so a fact kept with such words before then is not used either, and so is one whose two
+or more plain words after a colon or an equals sign, or three or more after a link such as "is", hold no word of a
+sentence though they hold no password ("Wifi password: guest network", the limits in
 `docs/decisions/364b-multiword-password.md`). Nothing is deleted
 by itself. Every fact the owner's and the operator's routes answer, on the read and on a change (the fact, and both sides
 of a pick), carries `notUsed` with the kind its words look like when it is such a fact, and has no `notUsed` otherwise.

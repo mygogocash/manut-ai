@@ -210,8 +210,10 @@ const QUOTES_AFTER: ReadonlySet<string> = new Set(['"', "'", "”", "’", "»",
 /** A piece made only of pictures (emoji, a skin tone, a flag, and what joins them): it says how the words feel, not more of
  *  them, so a value straight before one ends its phrase ("correct horse battery staple" and a smiling face), as one before a
  *  comma does. The joiner and the selector that asks for a picture are named by their properties, as the others are: written
- *  as characters, one straight after the other reads as a combining sequence in a class of single characters. */
-const PICTURES = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Join_Control}\p{Variation_Selector}]+$/u;
+ *  as characters, one straight after the other reads as a combining sequence in a class of single characters. The tag
+ *  characters that spell a region after a black flag (England's, Scotland's, Wales's) have no property of their own, so they
+ *  are their block's range. `\p{Emoji_Component}` would take them too, but it takes the digits, '#' and '*' as well. */
+const PICTURES = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Join_Control}\p{Variation_Selector}\u{E0020}-\u{E007F}]+$/u;
 /** The words that close a sentence in Thai (its polite words), Japanese and Korean (their "is"), with nothing more said in it:
  *  a value straight before one ends its phrase, as one before a comma does ("รหัสไวไฟคือ coffeelover ค่ะ", "パスワードは cafe
  *  です"). Any other word in those scripts may carry the sentence on ("パスワードは Settings で変えます"), so it ends nothing. */
@@ -390,11 +392,12 @@ function isValue(token: string, value: "any" | "digits", plainWord: boolean): bo
     return DIGITS.test(digits) && digits.length >= MIN_CODE && digits.length <= MAX_CODE;
   }
   const core = withoutClosing(token.replace(OPENS, ""));
-  // Pictures alone say how the words feel and are typed as no password is ('Wifi password: ask the staff' and a flag), though
-  // a flag or a thumb with a skin tone is four characters of symbols.
-  if (!core || PICTURES.test(core)) return false;
-  if (ADDRESS.test(core)) return false;
+  if (!core || ADDRESS.test(core)) return false;
+  // Anything in quotes is a password, pictures too (four animal faces in quotes after 'Wifi password:'), so this is read first.
   if (QUOTED.test(token)) return true;
+  // Pictures alone without quotes say how the words feel and are typed as no password is ('Wifi password: ask the staff' and a
+  // flag), though a flag or a thumb with a skin tone is four characters of symbols.
+  if (PICTURES.test(core)) return false;
   if (core.length >= MIN_PASSWORD && NOT_WORDLIKE.test(core)) return true;
   return plainWord && core.length >= MIN_PASSWORD && LETTERS.test(core);
 }
