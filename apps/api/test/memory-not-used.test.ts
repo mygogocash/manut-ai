@@ -244,3 +244,43 @@ describe("the read of a shop's memory", () => {
     }
   });
 });
+
+// The console's first-week questions (`GET /v1/admin/questions`) read each answer back from what the team knows, so an answer
+// kept before item 364 in words that look private is one of these facts too.
+describe("a first-week answer kept before item 364 whose words look private", () => {
+  type Answer = { factId: string; text: string | null; answeredAt: string; notUsed?: string };
+  type Asked = { id: string; text: string; answer: Answer | null };
+
+  /// Writes a fact's words into the shop's memory record as storage held them before item 364, since no route keeps them now.
+  async function rewordFromBefore(tenant: string, factId: string, text: string): Promise<void> {
+    await runInDurableObject(objectOf(tenant), async (_instance, state) => {
+      const kv = state.storage.kv;
+      const memory = kv.get<MemoryState>(memoryKey(tenant))!;
+      kv.put(memoryKey(tenant), { ...memory, facts: memory.facts.map((f) => (f.id === factId ? { ...f, text } : f)) });
+    });
+  }
+
+  it("is named not used on the console's read, by its kind only, while an answer the team uses reads as before, and no worker gets it", async () => {
+    const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops", { name: "Baan Qz", ownerName: "Fon", template: "handmade" });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const tenant = created.body.tenant;
+    const answer = (questionId: string, text: string) =>
+      admin<{ question: Asked }>("POST", "/v1/admin/questions/answer", { tenant, questionId, text });
+    const first = await answer("q1", "Candles are 290 baht.");
+    const second = await answer("q2", "We ship in two days.");
+    expect([first.status, second.status]).toEqual([200, 200]);
+    // A new answer is never one of these: memory refuses such words, so it reads as it always did.
+    expect(first.body.question.answer).not.toHaveProperty("notUsed");
+    const oldId = first.body.question.answer!.factId;
+    await rewordFromBefore(tenant, oldId, PASSWORD);
+
+    const read = await admin<{ questions: Asked[] }>("GET", `/v1/admin/questions?tenant=${enc(tenant)}`);
+    expect(read.status).toBe(200);
+    expect(read.body.questions[0]!.answer).toEqual({ factId: oldId, text: PASSWORD, answeredAt: expect.any(String), notUsed: "looks_like_password" });
+    expect(read.body.questions[1]!.answer).toEqual({ factId: second.body.question.answer!.factId, text: "We ship in two days.", answeredAt: expect.any(String) });
+    expect(read.body.questions.slice(2).map((question) => question.answer)).toEqual([null, null]);
+    // The team does not use it: a worker is handed only the other answer.
+    const facts = await usableFacts(bindings, tenant);
+    expect(facts.ok && facts.facts.map((f) => f.text)).toEqual(["We ship in two days."]);
+  });
+});

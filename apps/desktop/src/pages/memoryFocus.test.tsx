@@ -152,7 +152,7 @@ describe("the focus on a fact the team keeps but does not use (item 378)", () =>
   it("goes back to its Forget after Keep or Escape, a button that names why the fact is not used", async () => {
     await draw(LIST, { ask: { kind: "forget", fact: "n1" } });
     expect(focusedTestId()).toBe("forget-keep");
-    expect(document.querySelector('[data-testid="forget-question"]')?.textContent).toBe("Forget this? Your team already doesn't use it. Forgetting removes it for good, and your team doesn't learn it again unless you tell it yourself.");
+    expect(document.querySelector('[data-testid="forget-question"]')?.textContent).toBe("Forget this? Your team already doesn't use it, and forgetting removes it for good. If your team still needs the rest, tell it again without the password or number.");
     await draw(LIST);
     focusInFact("n1", "fact-forget");
     await nextFrame();

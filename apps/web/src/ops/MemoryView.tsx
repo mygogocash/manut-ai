@@ -1,7 +1,7 @@
 import { MAX_TEXT } from "@manut/shop-memory";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, useApi, type Fact, type Memory, type Shop } from "../api";
-import { isCustomerFact, withoutCustomerWords } from "./console/redact";
+import { isCustomerFact, notUsedReasonOf, withoutCustomerWords, withoutNotUsedWords } from "./console/redact";
 import { useLoad } from "./useLoad";
 import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorText, memoryWords as W, notUsedText } from "./words";
 
@@ -12,8 +12,10 @@ import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorTe
 ///
 /// A fact the team keeps but does not use for its words (item 378: kept before memory refused words that look like a password or a
 /// PIN, a card number or a full ID number) is in "Kept, not used", whatever its state, never with what the team knows or what
-/// waits: its words, where it came from, the reason under them, a "Not used" tag and only Forget, which the operator relays as
-/// any Forget. The API names the reason (`notUsed`); the console never works it out.
+/// waits. Its words are never shown here: the loader drops them (`withoutNotUsedWords`), as it drops what a customer said, since
+/// they are the owner's to see on the owner's own screens. Its row says a fact is kept there, where it came from, the reason, a
+/// "Not used" tag and only Forget, which the operator relays by the fact's id as any Forget. The API names the reason
+/// (`notUsed`); the console never works it out.
 ///
 /// What a customer said is not shown: the console holds no message text and no customer's name. A fact from a customer's chat comes
 /// out of the loader with its words and its chat emptied (`withoutCustomerWords`), and its row says only that a customer said
@@ -32,13 +34,9 @@ type Notice = { place: "known" | "tell"; text: string };
 
 type Group = "known" | "waiting" | "notUsed";
 
-/// Why the API says the team keeps a fact but does not use it (item 378), or null when it says nothing. Any value it sends
-/// counts, one this console cannot read included, so a fact is never shown as used because its reason could not be read.
-function notUsedOf(fact: Fact): string | null {
-  const reason: unknown = fact.notUsed;
-  if (reason === undefined || reason === null) return null;
-  return typeof reason === "string" ? reason : "other";
-}
+/// Why the API says the team keeps a fact but does not use it (item 378), or null when it says nothing (`notUsedReasonOf`, the
+/// rule the loader drops the words by, so a fact listed as not used never has its words held).
+const notUsedOf = (fact: Fact): string | null => notUsedReasonOf(fact.notUsed);
 
 /// Newest first, the order the console lists things in. Facts made at one moment keep the later id first.
 function newestFirst(facts: Fact[]): Fact[] {
@@ -63,7 +61,8 @@ export function MemoryView({ shops, tenant: chosen, onForget }: {
   const api = useApi();
   const [tenant, setTenant] = useState(() => chosen ?? shops?.[0]?.tenant ?? "");
   const shop = shops?.find((s) => s.tenant === tenant) ?? null;
-  const memory = useLoad(shop ? () => api.getMemory(shop.tenant).then(withoutCustomerWords) : null, `memory:${shop?.tenant ?? ""}`);
+  const memory = useLoad(shop ? () => api.getMemory(shop.tenant).then(withoutCustomerWords).then(withoutNotUsedWords) : null,
+    `memory:${shop?.tenant ?? ""}`);
 
   // Keeps the chosen shop while the list still has it; one deleted meanwhile gives way to the first.
   useEffect(() => {
@@ -267,7 +266,8 @@ function Said({ text }: { text: string }) {
 /// One fact, as the board draws it: its words in medium weight with where it came from under them, and what the operator
 /// can do with it for the owner on the right. A known fact has Correct and Forget as quiet links, and Correct opens its
 /// words in place; a waiting fact is tinted and tagged "Not confirmed", with "It's true" and Forget; a fact the team does not
-/// use (item 378) says why under where it came from, is tagged "Not used" and has only Forget. Forget asks once more.
+/// use (item 378) shows no words, says why under where it came from, is tagged "Not used" and has only Forget. Forget asks once
+/// more.
 function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, onForget }: {
   fact: Fact;
   group: Group;
@@ -364,6 +364,11 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
               {W.tellHelp(length)}
             </div>
           </>
+        ) : group === "notUsed" ? (
+          // The words were dropped in the loader (`withoutNotUsedWords`): what stands in their place says so.
+          <div id={textId} className="mut" style={{ overflowWrap: "anywhere" }}>
+            {W.notUsedHidden}
+          </div>
         ) : (
           <div id={textId} style={{ fontWeight: 500, overflowWrap: "anywhere" }}>
             {fact.text}

@@ -133,4 +133,35 @@ describe("a workspace's first week", () => {
     fireEvent.click(within(second).getByRole("button", { name: "Save answer" }));
     expect((await within(second).findByRole("alert")).textContent).toMatch(/already knows exactly this/);
   });
+
+  // Item 378: an answer whose fact the team keeps but does not use, because its words, kept before item 364, look like they
+  // hold a password (a made-up door code), as the API answers it. The console says it is answered and kept, not used, with the
+  // reason, never shows it as what the team knows, and never holds its words.
+  it("says an answer the team keeps but does not use is answered and kept, not used, with the reason, and shows none of its words", async () => {
+    sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
+    const api = fakeApi();
+    await api.createShop({ name: "Northlight Studio Two", ownerName: "Fon", template: "handmade" });
+    const read = api.getQuestions.bind(api);
+    vi.spyOn(api, "getQuestions").mockImplementation(async (tenant) => {
+      const questions = await read(tenant);
+      return { ...questions, questions: questions.questions.map((question, index) => (index > 0 ? question : { ...question,
+        answer: { factId: "f9", text: "The back door code is 4821", answeredAt: "2026-11-01T03:00:00.000Z", notUsed: "looks_like_password" } })) };
+    });
+    renderWithApi(<OpsConsole />, api);
+
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    fireEvent.click(await within(nav).findByRole("button", { name: "Northlight Studio Two" }));
+    fireEvent.click(await screen.findByRole("tab", { name: "First week" }));
+    const list = await screen.findByRole("list", { name: "First-week questions" });
+    const [first, second] = within(list).getAllByRole("listitem");
+    expect(within(first!).getByText("What is your price list?")).toBeTruthy();
+    expect(within(first!).getByText("Answered")).toBeTruthy();
+    expect(within(first!).getByText("Kept, not used. Its words are not shown in this console.")).toBeTruthy();
+    expect(within(first!).getByText("It looks like it holds a password or a PIN. The team still keeps it but doesn't use it, because what it uses can end up in its answers to anyone.")).toBeTruthy();
+    // It is answered, so there is no box to answer it again; the next question is still open.
+    expect(within(first!).queryByRole("textbox")).toBeNull();
+    expect(within(second!).getByLabelText("Fon's answer")).toBeTruthy();
+    // The words are nowhere on the page: not drawn, not in an attribute.
+    expect(document.body.innerHTML).not.toMatch(/4821|door code/);
+  });
 });

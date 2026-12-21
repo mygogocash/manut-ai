@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { Fact, FactSource, Memory, People, ReplyAction, WorkerJobEntry, WorkerJobsPage } from "../src/api";
+import type { Fact, FactSource, Memory, People, ReplyAction, ShopQuestions, WorkerJobEntry, WorkerJobsPage } from "../src/api";
 import {
   heldReplies,
   isCustomerFact,
+  notUsedReasonOf,
   withoutCustomerWords,
   withoutDraftWords,
+  withoutNotUsedAnswerWords,
+  withoutNotUsedWords,
   withoutNoteWords,
 } from "../src/ops/console/redact";
 
@@ -165,6 +168,60 @@ describe("a shop's memory without what a customer said", () => {
     expect(isCustomerFact(fact("f8", "Khun Ploy likes jasmine", { kind: "owner" }))).toBe(false);
     // A fact already emptied is still a customer's, so it is drawn as one.
     expect(isCustomerFact(withoutCustomerWords({ tenant: "t1", forgottenCount: 0, facts: [given().facts[0]!] }).facts[0]!)).toBe(true);
+  });
+});
+
+// Item 378: words kept before item 364 that look like they hold a password or a PIN, a card number or a full ID number (made-up
+// numbers here) are the owner's to see. The API marks such a fact, and an answer made of one, `notUsed`; the console drops the words.
+describe("a shop's memory and its first-week answers without the words the team keeps but does not use", () => {
+  const PRIVATE = /4821|4111|1-2345/;
+  const memory = (): Memory => ({ tenant: "t1", forgottenCount: 1, facts: [
+    fact("f1", "Ships in 2 days, door PIN 4821", { kind: "owner" }, { notUsed: "looks_like_password" }),
+    fact("f2", "Pay to card 4111 1111 1111 1111", { kind: "document", name: "your notes", date: NOW }, { status: "stale", notUsed: "looks_like_card_number" }),
+    fact("f3", "Owner's ID 1-2345-67890-12-1", { kind: "customer", chat: "line:Ujoy" }, { status: "waiting", notUsed: "a reason added later" }),
+    fact("f4", "Gift wrapping is free in December.", { kind: "owner" }),
+  ] });
+
+  it("empties the words of every fact the API marks not used, whatever its state or source, and keeps its id, state, source and reason", () => {
+    const kept = withoutNotUsedWords(memory());
+    expect(kept.facts.slice(0, 3)).toEqual([
+      fact("f1", "", { kind: "owner" }, { notUsed: "looks_like_password" }),
+      fact("f2", "", { kind: "document", name: "your notes", date: NOW }, { status: "stale", notUsed: "looks_like_card_number" }),
+      fact("f3", "", { kind: "customer", chat: "line:Ujoy" }, { status: "waiting", notUsed: "a reason added later" }),
+    ]);
+    expect(JSON.stringify(kept)).not.toMatch(PRIVATE);
+  });
+
+  it("keeps every fact the team uses, the very same fact, and the memory's figures, changing nothing in what it was given", () => {
+    const before = memory();
+    const kept = withoutNotUsedWords(before);
+    expect(kept.facts[3]).toBe(before.facts[3]);
+    expect(kept.forgottenCount).toBe(1);
+    expect(before.facts[0]!.text).toBe("Ships in 2 days, door PIN 4821");
+    expect(withoutNotUsedWords({ tenant: "t1", forgottenCount: 0, facts: [] }).facts).toEqual([]);
+  });
+
+  it("counts a reason it cannot read, but not a missing one or null, as not used, so such words are never kept for want of a reason", () => {
+    expect([undefined, null].map(notUsedReasonOf)).toEqual([null, null]);
+    expect(["looks_like_id_number", "", 7, {}].map(notUsedReasonOf)).toEqual(["looks_like_id_number", "", "other", "other"]);
+    const odd = fact("f9", "Door PIN 4821", { kind: "owner" }, { notUsed: 7 as unknown as string });
+    expect(withoutNotUsedWords({ tenant: "t1", forgottenCount: 0, facts: [odd] }).facts[0]!.text).toBe("");
+  });
+
+  it("empties the words of an answer the API marks not used, and keeps the question, an answer used, and one forgotten", () => {
+    const given = (): ShopQuestions => ({ tenant: "t1", template: "handmade", questions: [
+      { id: "q1", text: "What is your price list?", answer: { factId: "f1", text: "Door PIN 4821, prices on the wall", answeredAt: AT, notUsed: "looks_like_password" } },
+      { id: "q2", text: "When do you open?", answer: { factId: "f4", text: "From ten every day", answeredAt: AT } },
+      { id: "q3", text: "Do you deliver?", answer: { factId: "f5", text: null, answeredAt: AT } },
+      { id: "q4", text: "Who are your customers?", answer: null },
+    ] });
+    const before = given();
+    const kept = withoutNotUsedAnswerWords(before);
+    expect(kept.questions[0]).toEqual({ id: "q1", text: "What is your price list?", answer: { factId: "f1", text: "", answeredAt: AT, notUsed: "looks_like_password" } });
+    expect(kept.questions.slice(1)).toEqual(before.questions.slice(1));
+    kept.questions.slice(1).forEach((question, index) => expect(question).toBe(before.questions[index + 1]));
+    expect(JSON.stringify(kept)).not.toMatch(PRIVATE);
+    expect(before.questions[0]!.answer!.text).toBe("Door PIN 4821, prices on the wall");
   });
 });
 

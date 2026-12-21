@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { notUsedOf, orderedFacts, type CustomizeApi, type Done, type FactItem } from "../src/controls/model";
 import { CustomizePage } from "../src/controls/CustomizePage";
+import { en } from "../src/strings/app";
 import { fill } from "../src/strings/frame";
 import { controlsWords as w } from "./words";
 
@@ -307,5 +308,13 @@ describe("a fact Manut keeps but does not use (item 378)", () => {
     expect(api.decideForget).toHaveBeenCalledWith(ASK, true);
     expect(document.body.textContent).not.toContain("4821");
     expect(screen.getByTestId("customize-said").textContent).toBe(w.forgotten);
+  });
+
+  // The words the phone and the web's /app/ show. Saying the same words again would be refused (item 364), so the question says
+  // to tell the rest again without the private part, never that saying it again teaches Manut.
+  it("asks it in the app's own words, which say Manut already does not use it and promise nothing memory refuses", () => {
+    expect(fill(en.controls.forgetAskNotUsed, { text: pin.text })).toBe(
+      "Forget “Ships in 2 days, door PIN 4821”? Manut already doesn't use it, and forgetting removes it for good. If Manut still needs the rest, tell it again without the password or number.");
+    expect(en.controls.forgetAskNotUsed).not.toBe(en.controls.forgetAsk);
   });
 });

@@ -1141,12 +1141,15 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
     expect(count(check, 'data-testid="fact-correct"')).toBe(1);
   });
 
-  it("offers Forget beside a side kept before memory refused private words, which is never picked, and beside no other", () => {
+  it("offers Forget in place of Keep this one on a side kept before memory refused private words, which is never picked, and on no other", () => {
     const f = (id: string, text: string, disputes: string): MemoryFact => ({ id, text, status: "disputed", disputes, source: { kind: "owner" }, at: 1, correctedAt: null, notUsed: null });
     const html = draw(memoryPane(ready([f("f1", "Ships in 2 days", "f2"), f("f2", "Ships in 2 days, PIN 4821", "f1")])), routinesPane(ready([])));
     const doubts = between(html, "memory-doubts", "remember-form");
     expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
-    expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
+    // The package refuses a pick of the private side (item 364), so only the other side has the button (item 378).
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(1);
+    expect(doubts).toContain('aria-label="Keep this one: Ships in 2 days"');
+    expect(doubts).not.toContain('aria-label="Keep this one: Ships in 2 days, PIN 4821"');
     expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
     expect(doubts).toContain('aria-label="Forget: Ships in 2 days, PIN 4821"');
   });
@@ -1195,12 +1198,15 @@ describe("a fact the team keeps but does not use for its words (item 378), as th
     expect(kept).toMatch(/<p[^>]*id="not-used-f2"[^>]*data-testid="fact-not-used-why"/);
   });
 
-  it("says the reason beside one side of a disagreement, in its pair, with Forget beside it and the other side to pick", () => {
+  it("says the reason beside one side of a disagreement, in its pair, with Forget in place of Keep this one and the other side to pick", () => {
     const pair = [f("f6", "Open until 6", "disputed", null, "f7"), f("f7", "Open until 8, gate code 2468", "disputed", "other", "f6")];
     const html = draw(memoryPane(ready(pair)), routinesPane(ready([])));
     expect(html).not.toContain('data-testid="memory-not-used"');
     const doubts = between(html, "memory-doubts", "remember-form");
-    expect(count(doubts, 'data-testid="fact-pick"')).toBe(2);
+    // A pick of the side the team does not use would be refused, so only the other side has Keep this one.
+    expect(count(doubts, 'data-testid="fact-pick"')).toBe(1);
+    expect(doubts).toContain('aria-label="Keep this one: Open until 6"');
+    expect(doubts).not.toContain('aria-label="Keep this one: Open until 8, gate code 2468"');
     // The API's word is enough for Forget, although this build reads nothing private in the words.
     expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
     expect(doubts).toMatch(/aria-label="Forget: Open until 8, gate code 2468"[^>]*aria-describedby="not-used-f7"/);

@@ -20,6 +20,10 @@ export const memoryWords = {
       : `Something a customer said, waiting for ${owner}. Its words are not shown in this console.`,
   /// The same, for what a customer said that the team keeps but does not use (item 378): its reason says why under it.
   customerNotUsed: "Something a customer said. Its words are not shown in this console.",
+  /// Stands where the words are of any other fact the team keeps but does not use (item 378). The console does not hold them
+  /// (`withoutNotUsedWords`): they look like they hold a password or a PIN, a card number or a full ID number, and are the owner's
+  /// to see. Where it came from and the reason are under it, and its Forget is relayed by the fact's id.
+  notUsedHidden: "A fact the team keeps. Its words are not shown in this console.",
   shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -55,9 +59,10 @@ export const memoryWords = {
   cancel: "Cancel",
   forgetAsk: (owner: string) =>
     `Forget this fact? The team stops using it and will not learn it again unless ${owner} says it again.`,
-  /// The same question of a fact the team already does not use (item 378), which it cannot stop using.
+  /// The same question of a fact the team already does not use (item 378), which it cannot stop using. It says to tell the rest
+  /// again without the private part: "unless the owner says it again" would promise what item 364 refuses.
   forgetAskNotUsed: (owner: string) =>
-    `Forget this fact? The team already doesn't use it. Forgetting removes it for good, and the team will not learn it again unless ${owner} says it again.`,
+    `Forget this fact? The team already doesn't use it, and forgetting removes it for good. If the team still needs the rest, ${owner} can tell it again without the password or number.`,
   forgetYes: "Yes, forget it",
   forgetNo: "Keep it",
   forgottenNote: (n: number) =>

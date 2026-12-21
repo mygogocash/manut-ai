@@ -61,5 +61,5 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.notUsed.note": "每条都写了原因",
   "memory.notUsed.tag": "不使用",
   "memory.notUsed.other": "团队仍记着这条内容，但没有使用，原因在这个版本的应用里无法显示。如果不需要，请点“忘掉”。",
-  "memory.notUsed.forgetAsk": "要忘掉这条吗？团队已经不使用它了。忘掉后会彻底删除，除非你自己再告诉它，否则也不会再学。",
+  "memory.notUsed.forgetAsk": "要忘掉这条吗？团队已经不使用它了，忘掉后会彻底删除。如果团队还需要其余内容，请去掉密码或号码后再告诉团队。",
 };

@@ -105,8 +105,9 @@ export interface MemoryPaneProps {
 }
 
 /** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
- *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), the side the
- *  owner did not pick (Forget), and a fact the team keeps but does not use for its words (item 378: the reason, and Forget). */
+ *  (It's true, Forget), one side of a disagreement (This one, or Forget on a side whose words look private), a fact to check
+ *  (Still true, Correct, Forget), the side the owner did not pick (Forget), and a fact the team keeps but does not use for its
+ *  words (item 378: the reason, and Forget). */
 type RowKind = "known" | "waiting" | "pair" | "check" | "overruled" | "notUsed";
 
 const ROW_TEST_ID: Record<RowKind, string> = {
@@ -200,16 +201,17 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
         )}
       </div>
       {kind === "pair" ? (
-        <>
+        // Words kept before item 364 that look private are never picked (the package refuses the pick), and one side of a
+        // disagreement cannot be corrected, so such a side offers Forget in place of This one, here, where both sides may look
+        // private. The API's word that the team does not use the fact counts as much as this build's reading of its words, so a
+        // newer reading than this build's still offers Forget and no pick that would be refused.
+        fact.notUsed === null && !keptLooksPrivate(fact.text) ? (
           <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
             {t("memory.doubt.pick")}
           </button>
-          {/* Words kept before item 364 that look private are never picked, and one side of a disagreement cannot be corrected,
-              so Forget is the way to remove them, here, where both sides may look private. The API's word that the team does not
-              use the fact counts as much as this build's reading of its words, so a newer reading than this build's still offers
-              Forget. */}
-          {(keptLooksPrivate(fact.text) || fact.notUsed !== null) && forgetButton}
-        </>
+        ) : (
+          forgetButton
+        )
       ) : kind === "notUsed" ? (
         <>
           <span className="tag">{t("memory.notUsed.tag")}</span>
