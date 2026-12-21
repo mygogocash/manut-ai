@@ -218,7 +218,16 @@ function world(opts: { first?: ChatItem; card?: CardReading } = {}) {
       respondClarify: async (...args: unknown[]) => {
         questions.push(args);
         log.push("question");
-        const answerIt = () => (state.chats.buddy.items = items().map((i) => (i.kind === "clarify" && i.request_id === args[0] ? { ...i, answer: args[1] as string } : i)));
+        const val = args[1];
+        const summary =
+          typeof val === "string"
+            ? val
+            : (() => {
+                const entries = Object.values(val as Record<string, string | null>);
+                const given = entries.filter((v) => v !== null).length;
+                return `${given} of ${entries.length}`;
+              })();
+        const answerIt = () => (state.chats.buddy.items = items().map((i) => (i.kind === "clarify" && i.request_id === args[0] ? { ...i, answer: summary } : i)));
         if (mode === "hold") return new Promise<void>((resolve) => held.push(() => resolve(void answerIt())));
         if (mode === "take") answerIt();
         else state.lastError = "The agent did not take it";
@@ -665,8 +674,116 @@ describe("the window answers everything main's card does (item 265)", () => {
     expect(w.questions).toEqual([]);
   });
 
-  it("keeps an interview and a question that takes several picks as words, since one choice and one text cannot carry them", async () => {
-    for (const first of [question({ multi: true }), question({ questions: [{ qid: "a", question: "One?" }, { qid: "b", question: "Two?" }] })]) {
+  it("answers a multi-pick question with exact agent choice strings and optional other text, and settles once (item 265b)", async () => {
+    const mq = question({ multi: true, choices: ["Blue", "Green — calm", "Amber"] });
+    const w = world({ first: mq });
+    w.setMode("hold");
+    const binding = await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    expect(row).toMatchObject({
+      askKind: "clarification",
+      multi: true,
+      state: "open",
+      options: [
+        { id: "c0", label: "Blue" },
+        { id: "c1", label: "Green — calm" },
+        { id: "c2", label: "Amber" },
+        { id: "other", label: t("card.otherMulti") },
+      ],
+    });
+    // single-pick wire shape is refused for a multi-pick ask
+    const wrongShape = await send(client, reply(row, "c0"));
+    expect(finalOf(wrongShape)).toEqual({ state: "refused", reason: "not_available" });
+    expect(w.questions).toEqual([]);
+    // valid multi-pick with two choices + custom "other"
+    const id = await send(client, {
+      kind: "clarification-response",
+      itemId: row.itemId,
+      requestId: row.requestId,
+      renderReceipt: row.renderReceipt,
+      presentationVersion: row.presentationVersion,
+      choiceIds: ["c0", "c1", "other"],
+      text: "  Teal  ",
+    });
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:pending"]);
+    // main's card racing while window's answer is in flight waits and does not send a second answer
+    const race = settleQuestionOutcome(w.store, "buddy", mq, '["Amber"]', { from: "card" });
+    w.release();
+    expect(await race).toMatchObject({ kind: "elsewhere", how: "decided" });
+    await flush(PUBLISH_MS);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.questions).toEqual([["q1", JSON.stringify(["Blue", "Green — calm", "Teal"]), "buddy"]]);
+    expect(askOf(client)).toMatchObject({ state: "settled" });
+    binding.stop();
+  });
+
+  it("answers a multi-question interview through main's single settlement, mapping q0..qN back to agent qids (item 265b)", async () => {
+    const iv = question({
+      questions: [
+        { qid: "theme_color", question: "Which colour?", choices: ["Blue", "Green"] },
+        { qid: "features", question: "Which features?", choices: ["Search", "Filter"], multi_select: true },
+        { qid: "extra", question: "Anything else?" },
+      ],
+    });
+    const w = world({ first: iv });
+    const binding = await bind(w);
+    const client = await view();
+    const row = askOf(client);
+    expect(row).toMatchObject({
+      askKind: "clarification",
+      state: "open",
+      questions: [
+        { id: "q0", question: "Which colour?", multi: false },
+        { id: "q1", question: "Which features?", multi: true },
+        { id: "q2", question: "Anything else?", multi: false },
+      ],
+    });
+    // multi-choice on single-select sub-question is refused with nothing sent
+    const badSingle = await send(client, {
+      kind: "clarification-response",
+      itemId: row.itemId,
+      requestId: row.requestId,
+      renderReceipt: row.renderReceipt,
+      presentationVersion: row.presentationVersion,
+      answers: [{ questionId: "q0", choiceIds: ["c0", "c1"], text: "" }],
+    });
+    expect(finalOf(badSingle)).toEqual({ state: "refused", reason: "not_available" });
+    // unknown questionId is refused
+    const badQ = await send(client, {
+      kind: "clarification-response",
+      itemId: row.itemId,
+      requestId: row.requestId,
+      renderReceipt: row.renderReceipt,
+      presentationVersion: row.presentationVersion,
+      answers: [{ questionId: "q9", choiceIds: [], text: "" }],
+    });
+    expect(finalOf(badQ)).toEqual({ state: "refused", reason: "not_available" });
+    expect(w.questions).toEqual([]);
+    // valid interview submission with single choice, multi-pick + other, and skipped question
+    const id = await send(client, {
+      kind: "clarification-response",
+      itemId: row.itemId,
+      requestId: row.requestId,
+      renderReceipt: row.renderReceipt,
+      presentationVersion: row.presentationVersion,
+      answers: [
+        { questionId: "q0", choiceIds: ["c1"], text: "" },
+        { questionId: "q1", choiceIds: ["c0", "other"], text: "  Export  " },
+        { questionId: "q2", choiceIds: [], text: "" },
+      ],
+    });
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.questions).toEqual([["q1", { theme_color: "Green", features: JSON.stringify(["Search", "Export"]), extra: null }, "buddy"]]);
+    await flush(PUBLISH_MS);
+    expect(askOf(client)).toMatchObject({ state: "settled", options: [{ id: "answered", label: "2 of 3" }] });
+    binding.stop();
+  });
+
+  it("keeps over-limit multi-pick and interview questions as words, so nothing is cut", async () => {
+    const tooManyChoices = question({ multi: true, choices: Array.from({ length: LIMITS.options }, (_, i) => `Opt ${i}`) });
+    const tooManyQuestions = question({ questions: Array.from({ length: LIMITS.questions + 1 }, (_, i) => ({ qid: `q${i}`, question: `Q${i}?` })) });
+    for (const first of [tooManyChoices, tooManyQuestions]) {
       shell = new FakeShell(assignedTo(lane("lane-1")));
       const w = world({ first });
       const binding = await bind(w);
@@ -739,17 +856,29 @@ describe("the window's buttons follow Kit's card (CodeRabbit on #551)", () => {
   });
 });
 
-describe("a question the window cannot answer, while the lane is held (CodeRabbit on #551)", () => {
-  it("stays answerable by main's card, and the card of one the window can answer is still refused", async () => {
-    const w = world({ first: question({ multi: true }) });
+describe("a question held by the window vs an over-limit question (CodeRabbit on #551, item 265b)", () => {
+  it("refuses main's card for multi-pick and bounded interview questions while held, restores on release, and keeps over-limit questions answerable in main", async () => {
+    const mq = question({ multi: true });
+    const iv = question({ questions: [{ qid: "a", question: "One?", choices: ["Yes"] }, { qid: "b", question: "Two?" }] });
+    const overLimit = question({ questions: Array.from({ length: LIMITS.questions + 1 }, (_, i) => ({ qid: `q${i}`, question: `Q${i}?` })) });
+
+    // Multi-pick and bounded interviews are now drawn interactively in the second window, so main's card is refused while held.
+    for (const item of [question(), mq, iv]) {
+      const w = world({ first: item });
+      const release = holdAsks("buddy");
+      expect(await settleQuestionOutcome(w.store, "buddy", item, "Blue", { from: "card" })).toMatchObject({ kind: "refused", why: "held_elsewhere" });
+      expect(w.questions).toEqual([]);
+      // Releasing the lane restores main's card cleanly.
+      release();
+      expect(await settleQuestionOutcome(w.store, "buddy", item, "Blue", { from: "card" })).toEqual({ kind: "accepted" });
+      expect(w.questions).toHaveLength(1);
+    }
+
+    // An over-limit interview stays words-only in the second window, so main's card stays answerable even while held.
+    const big = world({ first: overLimit });
     const release = holdAsks("buddy");
-    // a multi-pick question shows no buttons in the window, so refusing the card would leave it with no way to be answered
-    expect(await settleQuestionOutcome(w.store, "buddy", question({ multi: true }), "Blue", { from: "card" })).toEqual({ kind: "accepted" });
-    expect(w.questions).toHaveLength(1);
+    expect(await settleQuestionOutcome(big.store, "buddy", overLimit, { q0: "Yes" }, { from: "card" })).toEqual({ kind: "accepted" });
+    expect(big.questions).toHaveLength(1);
     release();
-    const plain = world({ first: question() });
-    holdAsks("buddy");
-    expect(await settleQuestionOutcome(plain.store, "buddy", question(), "Blue", { from: "card" })).toMatchObject({ kind: "refused", why: "held_elsewhere" });
-    expect(plain.questions).toEqual([]);
   });
 });

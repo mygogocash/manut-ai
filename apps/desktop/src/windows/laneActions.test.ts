@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAX_DRAFT } from "../app/drafts";
 import { setLang } from "../i18n";
+import type { ClarifyAnswers } from "../lib/protocol";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { WindowBridge } from "./bridge";
 import { createLaneActions, DEADLINE_MS, DRAFT_MAX_MS, DRAFT_MS, FLUSH_MS, MAX_DRAFT_CHARS, SETTLE_MS, type LaneActions } from "./laneActions";
@@ -15,7 +16,7 @@ import { createViewClient } from "./viewClient";
 import { createWindowDraft } from "./windowDraft";
 import { MASK } from "../lib/secrets";
 
-type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; choice?: string; turn?: number };
+type Effect = { op: "draft" | "send" | "interrupt" | "return" | "settle" | "answer"; text?: string; answers?: ClarifyAnswers; choice?: string; turn?: number };
 
 const ask: ApprovalItem = { kind: "approval", id: "approval-r1", ts: 1, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"] };
 const question: ClarifyItem = { kind: "clarify", id: "clarify-q1", ts: 2, request_id: "q1", question: "Which colour?", choices: ["Blue", "Green"] };
@@ -106,9 +107,12 @@ async function rig(options: Options = {}, wrap: (bridge: WindowBridge) => Window
       const result = options.settle ? await options.settle() : "accepted";
       return { kind: result } as never;
     },
-    question: (_t, id) => (id === question.id ? { item: question, shop: null, open: true } : null),
-    answer: async (_t, _item, text) => {
-      effects.push({ op: "answer", text });
+    question: (_t, id) => {
+      const found = items.find((i): i is ClarifyItem => i.kind === "clarify" && i.id === id) ?? (id === question.id ? question : undefined);
+      return found ? { item: found, shop: null, open: true } : null;
+    },
+    answer: async (_t, _item, reply) => {
+      effects.push(typeof reply === "string" ? { op: "answer", text: reply } : { op: "answer", answers: reply });
       return { kind: "accepted" };
     },
     requestReturn: () => void (requested += 1),
@@ -576,6 +580,40 @@ describe("answering a question (item 265)", () => {
     const { actions } = await rig(withQuestion);
     expect(await drive(actions.answer("clarify-q1", "other", "Red, please"))).toEqual({ kind: "done" });
     expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", text: "Red, please" }]);
+  });
+
+  it("answers multi-pick questions and multi-question interviews with issued ids and optional Other text (item 265b)", async () => {
+    const multi: ClarifyItem = { kind: "clarify", id: "clarify-m1", ts: 3, request_id: "m1", question: "Which checks?", choices: ["Lint", "Tests"], multi: true };
+    const { actions: multiActions } = await rig({ items: [said("a1", "hello"), multi] });
+    expect(await drive(multiActions.answer("clarify-m1", { choiceIds: ["c0", "other"], text: "Typecheck" }))).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", text: JSON.stringify(["Lint", "Typecheck"]) }]);
+
+    effects = [];
+    const interview: ClarifyItem = {
+      kind: "clarify",
+      id: "clarify-iv1",
+      ts: 4,
+      request_id: "iv1",
+      question: "",
+      questions: [
+        { qid: "env", question: "Target?", choices: ["Staging", "Prod"] },
+        { qid: "checks", question: "Checks?", choices: ["Lint", "Tests"], multi_select: true },
+        { qid: "note", question: "Notes?" },
+      ],
+    };
+    const { actions: ivActions } = await rig({ items: [said("a1", "hello"), interview] });
+    expect(
+      await drive(
+        ivActions.answer("clarify-iv1", {
+          answers: [
+            { questionId: "q0", choiceIds: ["c1"], text: "" },
+            { questionId: "q1", choiceIds: ["c0", "c1"], text: "" },
+            { questionId: "q2", choiceIds: [], text: "" },
+          ],
+        }),
+      ),
+    ).toEqual({ kind: "done" });
+    expect(effects.filter((e) => e.op === "answer")).toEqual([{ op: "answer", answers: { env: "Prod", checks: JSON.stringify(["Lint", "Tests"]), note: null } }]);
   });
 });
 

@@ -88,6 +88,9 @@ describe("bounded JSON and closed contracts", () => {
     [{ kind: "preview-reload", resourceId: "preview-1" }, lane],
     [{ kind: "approval-response", ...reference, choiceId: "yes" }, lane],
     [{ kind: "clarification-response", ...reference, choiceId: "answer", text: "a reply" }, lane],
+    [{ kind: "clarification-response", ...reference, choiceIds: ["c0", "c1"], text: "" }, lane],
+    [{ kind: "clarification-response", ...reference, choiceIds: ["c0", "other"], text: "custom" }, lane],
+    [{ kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }, { questionId: "q1", choiceIds: [], text: "" }] }, lane],
     [{ kind: "terminal-input", generation: 1, data: "\u0000\r" }, session], [{ kind: "terminal-resize", generation: 2, columns: 80, rows: 24 }, panel],
     [{ kind: "terminal-delivered" }, session], [{ kind: "terminal-delivered" }, panel],
     [{ kind: "return" }, lane], [{ kind: "focus" }, session],
@@ -103,6 +106,18 @@ describe("bounded JSON and closed contracts", () => {
     { kind: "approval-response", ...reference, choiceId: "yes", command: "replacement" },
     { kind: "approval-response", ...reference, choiceId: "yes", renderReceipt: "" },
     { kind: "approval-response", ...reference, choiceId: "yes", presentationVersion: 0 },
+    // multi-pick & interview clarification-response fail closed on empty, duplicate, smuggled text, blank other, or mixed variants (item 265b)
+    { kind: "clarification-response", ...reference, choiceIds: [], text: "" },
+    { kind: "clarification-response", ...reference, choiceIds: ["c0", "c0"], text: "" },
+    { kind: "clarification-response", ...reference, choiceIds: ["c0"], text: "smuggled" },
+    { kind: "clarification-response", ...reference, choiceIds: ["other"], text: "   " },
+    { kind: "clarification-response", ...reference, choiceId: "c0", choiceIds: ["c0"], text: "" },
+    { kind: "clarification-response", ...reference, answers: [] },
+    { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }, { questionId: "q0", choiceIds: ["c1"], text: "" }] },
+    { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: [], text: "smuggled" }] },
+    { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "smuggled" }] },
+    { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["other"], text: "" }] },
+    { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }], text: "" },
     { kind: "terminal-resize", generation: 1, columns: 0, rows: 24 }, { kind: "terminal-resize", generation: 1, columns: 80, rows: LIMITS.dimension + 1 },
     // a Stop names a turn by a whole number from one, or none (item 221f)
     { kind: "interrupt", turn: 0 }, { kind: "interrupt", turn: null }, { kind: "interrupt", turn: "7" }, { kind: "interrupt", turn: 1.5 },
@@ -170,6 +185,29 @@ describe("bounded JSON and closed contracts", () => {
     expect(decodeSnapshot(snapshot(1, [{ ...ask(), options }])).ok).toBe(true);
     expect(decodeSnapshot(snapshot(1, [{ ...ask(), options: [...options, { id: "last", label: "More" }] }]))).toEqual({ ok: false, reason: "too_large" });
     for (const bad of [{ ...ask(), options: [] }, { ...ask(), options: [options[0], options[0]] }]) expect(decodeSnapshot(snapshot(1, [bad])).ok).toBe(false);
+    // multi-pick & interview ask snapshot bounds at limit and limit + 1 (item 265b)
+    const subQ = (i: number) => ({ id: `q${i}`, question: `Q${i}?`, multi: i % 2 === 1, options: [{ id: "c0", label: "Yes" }, { id: "other", label: "Other" }] });
+    const clarifyAsk = { ...ask(), askKind: "clarification", exactAction: "" };
+    expect(decodeSnapshot(snapshot(1, [{ ...clarifyAsk, multi: true }])).ok).toBe(true);
+    const maxQs = Array.from({ length: LIMITS.questions }, (_, i) => subQ(i));
+    expect(decodeSnapshot(snapshot(1, [{ ...clarifyAsk, questions: maxQs }])).ok).toBe(true);
+    expect(decodeSnapshot(snapshot(1, [{ ...clarifyAsk, questions: [...maxQs, subQ(LIMITS.questions)] }]))).toEqual({ ok: false, reason: "too_large" });
+    for (const bad of [
+      { ...clarifyAsk, multi: false },
+      { ...ask(), multi: true },
+      { ...clarifyAsk, state: "settled", multi: true },
+      { ...clarifyAsk, multi: true, questions: [subQ(0), subQ(1)] },
+      { ...clarifyAsk, questions: [subQ(0)] },
+      { ...clarifyAsk, questions: [subQ(0), subQ(0)] },
+      { ...clarifyAsk, state: "settled", questions: [subQ(0), subQ(1)] },
+    ]) expect(decodeSnapshot(snapshot(1, [bad])).ok, JSON.stringify(bad)).toBe(false);
+    // multi-pick choiceIds and interview answers limits at limit and limit + 1
+    const maxChoiceIds = Array.from({ length: LIMITS.options }, (_, i) => `c${i}`);
+    expect(decodeIntent(intent(1, { kind: "clarification-response", ...reference, choiceIds: maxChoiceIds, text: "" })).ok).toBe(true);
+    expect(decodeIntent(intent(1, { kind: "clarification-response", ...reference, choiceIds: [...maxChoiceIds, "extra"], text: "" }))).toEqual({ ok: false, reason: "too_large" });
+    const maxAnswers = Array.from({ length: LIMITS.questions }, (_, i) => ({ questionId: `q${i}`, choiceIds: ["c0"], text: "" }));
+    expect(decodeIntent(intent(1, { kind: "clarification-response", ...reference, answers: maxAnswers })).ok).toBe(true);
+    expect(decodeIntent(intent(1, { kind: "clarification-response", ...reference, answers: [...maxAnswers, { questionId: "q_extra", choiceIds: ["c0"], text: "" }] }))).toEqual({ ok: false, reason: "too_large" });
     expect(decodeSnapshot(snapshot(1, [ask(), ask()])).ok).toBe(false);
     expect(decodeSnapshot({ ...snapshot(), ...Object.fromEntries(Array.from({ length: LIMITS.fields + 1 }, (_, i) => [`extra-${i}`, i])) })).toEqual({ ok: false, reason: "too_large" });
     expect(decodeSnapshot(snapshot(1, Array(LIMITS.arrayItems + 1).fill(null)))).toEqual({ ok: false, reason: "too_large" });

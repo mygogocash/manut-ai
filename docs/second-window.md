@@ -179,7 +179,7 @@ with `windows_forget`; full count or byte budgets refuse new reservations. Relea
 resets the generation's operation high-water mark, and an old or capacity-refused id cannot execute
 on retry. No emitted page event enters this registry or supplies authoritative data.
 
-All 23 limits and protocol version are compared directly with `src/windows/types.ts` in Rust tests.
+All 24 limits (23 from 163b plus `questions` from 265b) and protocol version are compared directly with `src/windows/types.ts` in Rust tests.
 The later client must normalize masked Tauri command errors into protocol results and arrange receipt
 release. Rust is the transport ledger; the TypeScript `IntentLedger` remains a reference/test stand-in,
 not a second live queue. Existing owner domain checks and the sole approval settlement path remain
@@ -315,8 +315,10 @@ it ends as `refused` (`not_available`) once the store shows the ask settled, end
 It never ends as `accepted`; only the runtime's own word is that.
 
 Differences from this design, and what is left: the receipt is a token and a counted version, not a signature. Reloading main with a
-receipt out, and a changed epoch, are 163m's (below, done). A question that takes several picks, and an interview of several questions,
-stay words in the window, since the protocol's one `choiceId` and one `text` cannot carry them (item 265, below).
+receipt out, and a changed epoch, are 163m's (below, done). Multi-pick questions and multi-question interviews within protocol bounds are
+now interactive in the window too (item 265b, below); only over-limit questions (past `LIMITS.questions` questions, `LIMITS.options - 1`
+choices per question, `LIMITS.labelBytes` per choice label, or `LIMITS.textBytes` per sub-question prompt) stay words in the window and
+remain answerable in main.
 
 **Everything the card answers, implemented in 265.** The window offers every button main's card shows for an ask, by the card's own reading
 (`code/KitCardParts.tsx` `cardButtons`, which the card draws too): Deny, Allow once, Allow for the session, and for a coding session's ask
@@ -331,6 +333,19 @@ string for a choice (never the window's copy), the trimmed words only for `other
 goes through `settleQuestionOutcome` (`chat/cards/respond.ts`), which keeps a question's answer in the same book as an approval's, by its own
 key: main's question card, the paired phone and the window all answer through it, so two of them pressing at once send one answer and the
 second hears who won. A question has no approval-core rule: the runtime takes its answer once, and the store marks it answered only then.
+
+**Multi-pick questions and multi-question interviews, implemented in 265b.** The `clarification-response` wire schema and Rust validator
+(`src-tauri/src/windows.rs`, `src/windows/protocol.ts`) keep the single-pick `{ choiceId, text }` shape unchanged and add two mutually
+exclusive bounded shapes: `{ choiceIds, text }` for a multi-pick question (`1..LIMITS.options` unique choice ids) and `{ answers }` for a
+multi-question interview (`1..LIMITS.questions` entries, each `{ questionId, choiceIds, text }` with `0..LIMITS.options` unique ids so
+skipped sub-questions send `choiceIds: []`). Both Rust and TypeScript refuse non-empty `text` whenever `other` (`OWN_WORDS`) is not in
+`choiceIds`, refuse blank `text` when `other` is selected, and refuse mixed or extra fields fail-closed. In snapshots, an open or pending
+clarification ask carries optional `multi: true` or optional `questions` (`2..LIMITS.questions`, mutually exclusive, never on approvals or
+settled asks) with main-issued positional ids (`q0`, `q1`, ... and `c0`, `c1`, ...). Main translates validated ids back to the agent's exact
+option strings and original `qid` keys (`windows/questionParts.ts`, `windows/laneOwner.ts`) and settles through `settleQuestionOutcome`,
+while `judgeQuestion` (`chat/cards/respond.ts`) and `Clarify`/`Interview` (`chat/cards/Cards.slot.tsx`) hide main's interactive controls
+while the second window holds the lane for every question within those bounds and restore them on release. Over-limit questions stay
+words-only in the second window and remain answerable in main.
 
 ### The fixed window, implemented in 163f
 

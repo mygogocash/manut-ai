@@ -25,6 +25,8 @@ export const second = {
   "second.noteReturnFailed": "The lane could not be returned from here. Use Return in the main window.",
   "second.noteLocked": "Your message so far holds a key, which this window does not show. It stays in the main window: use Return, then change or send it there.",
   "second.askChoices": "Your answer",
+  "second.askMultiChoices": "Choose one or more answers",
+  "second.askInterview": "Questions from this lane",
   "second.askPending": "Sending your answer",
   "second.askSettled": "Answered: {choice}",
   "second.askNotTaken": "That answer was not taken. If the ask is still here, you can answer again.",

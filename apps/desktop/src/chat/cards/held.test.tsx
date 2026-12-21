@@ -3,11 +3,32 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../../i18n";
-import type { ApprovalItem } from "../../state/store";
+import type { ApprovalItem, ClarifyItem } from "../../state/store";
 import { holdAsks, resetAskDisplay } from "../../windows/askDisplay";
+import { LIMITS } from "../../windows/types";
 import Cards from "./Cards.slot";
 
 const ask: ApprovalItem = { kind: "approval", id: "approval-r1", ts: 1_795_396_200, request_id: "r1", title: "Run the tests", command: "pnpm test", choices: ["once", "session", "deny"], passOn: true };
+const multiQuestion: ClarifyItem = { kind: "clarify", id: "clarify-m1", ts: 1_795_396_201, request_id: "m1", question: "Which checks?", choices: ["Lint", "Tests"], multi: true };
+const interview: ClarifyItem = {
+  kind: "clarify",
+  id: "clarify-iv1",
+  ts: 1_795_396_202,
+  request_id: "iv1",
+  question: "",
+  questions: [
+    { qid: "a", question: "Target?", choices: ["Staging", "Prod"] },
+    { qid: "b", question: "Checks?", choices: ["Lint", "Tests"], multi_select: true },
+  ],
+};
+const overLimitInterview: ClarifyItem = {
+  kind: "clarify",
+  id: "clarify-iv-big",
+  ts: 1_795_396_203,
+  request_id: "iv-big",
+  question: "",
+  questions: Array.from({ length: LIMITS.questions + 1 }, (_, i) => ({ qid: `q${i}`, question: `Question ${i}?` })),
+};
 
 afterEach(() => {
   resetAskDisplay();
@@ -49,5 +70,33 @@ describe("a card whose lane is shown in a window of its own", () => {
     expect(renderToString(<Cards bot="agent:lane-1" item={ask} />)).toContain("もう一方のウィンドウで答えてください");
     setLang("zh");
     expect(renderToString(<Cards bot="agent:lane-1" item={ask} />)).toContain("请在另一个界面中回答");
+  });
+
+  it("hides controls for multi-pick and interview questions while held, restores them on release, and keeps over-limit questions answerable in main (item 265b)", () => {
+    setLang("en");
+    const release = holdAsks("agent:lane-1");
+    const multiHeld = renderToString(<Cards bot="agent:lane-1" item={multiQuestion} />);
+    expect(multiHeld).toContain("Which checks?");
+    expect(multiHeld).toMatch(/data-testid="card-elsewhere"[^>]*>Answer this in the other window</);
+    expect(multiHeld).not.toContain('role="checkbox"');
+
+    const ivHeld = renderToString(<Cards bot="agent:lane-1" item={interview} />);
+    expect(ivHeld).toContain("Target?");
+    expect(ivHeld).toMatch(/data-testid="card-elsewhere"[^>]*>Answer this in the other window</);
+    expect(ivHeld).not.toContain('type="submit"');
+
+    // Over-limit interviews stay words-only in the second window, so main's card keeps its Submit control even while held.
+    const bigHeld = renderToString(<Cards bot="agent:lane-1" item={overLimitInterview} />);
+    expect(bigHeld).not.toContain("card-elsewhere");
+    expect(bigHeld).toContain('type="submit"');
+
+    // Releasing the lane brings interactive controls back cleanly in main.
+    release();
+    const multiBack = renderToString(<Cards bot="agent:lane-1" item={multiQuestion} />);
+    expect(multiBack).toContain('role="checkbox"');
+    expect(multiBack).not.toContain("card-elsewhere");
+    const ivBack = renderToString(<Cards bot="agent:lane-1" item={interview} />);
+    expect(ivBack).toContain('type="submit"');
+    expect(ivBack).not.toContain("card-elsewhere");
   });
 });

@@ -16,15 +16,15 @@
 // no dial, watcher, title or notification, so an entry heard twice, or a turn's end replayed in a catch-up, changes no more than what is
 // drawn (rule 3).
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { ApprovalChoice } from "../lib/protocol";
+import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
 import { answersSummary, asClarifyAnswers, coreRowId, isCoreRow } from "../state/helpers";
 import { foldJournalItems } from "../sessions/journalFold";
 import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/journalProtocol.gen";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { approvalWords, askRow, clarifyWords, plainCard, questionRow, type AskStamper } from "./askRows";
 import { clip, MARK, wellFormed, wordRow } from "./laneWords";
-import { byteLength, LIMITS, type ViewItem } from "./protocol";
-import { OWN_WORDS, questionAnswer } from "./questionParts";
+import { byteLength, LIMITS, type ClarificationPayload, type ViewItem } from "./protocol";
+import { clarificationAnswer, OWN_WORDS } from "./questionParts";
 import { t } from "../i18n";
 import { MASK } from "../lib/secrets";
 
@@ -89,7 +89,7 @@ export interface CoreAnswer {
   readonly command_id: string;
   readonly request_id: string;
   readonly option: string;
-  readonly answer?: string;
+  readonly answer?: string | ClarifyAnswers;
   readonly seen_revision: 1;
   readonly ask_gen: number;
   readonly by: "local:owner";
@@ -167,9 +167,9 @@ export interface FeedState {
 export interface CoreFeed {
   getSnapshot(): FeedState;
   subscribe(listener: () => void): () => void;
-  /** Answers ask `itemId` as this feed drew it with choice `choiceId` (and, for a question's own-words option, `text`), through the core.
-   *  One at a time for each ask; nothing is sent again by itself. */
-  answer(itemId: string, choiceId: string, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
+  /** Answers ask `itemId` as this feed drew it with choice `choice` (a choice id string or a structured clarification payload, item 265b),
+   *  through the core. One at a time for each ask; nothing is sent again by itself. */
+  answer(itemId: string, choice: string | ClarificationPayload, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
   /** Sends `text` to the lane through the core (item 221d), under a command id of its own for this one press, which the core records
    *  before it holds the message for main's page (item 221e), so the call is acted on once. Nothing is sent again by itself; a press again
    *  is a new send with a new id. */
@@ -425,6 +425,30 @@ const newCommandId = (): string => {
 };
 
 const words = (e: unknown): string => (typeof e === "string" ? e : e instanceof Error ? e.message : "");
+
+/** Whether any agent choice selected in `payload` was masked in the journal, so a press on it would answer with the mask instead of the
+ *  agent's real choice string (items 221c and 265b). The person's own `"other"` text is not checked here. */
+function picksMaskedChoice(ask: ClarifyItem, payload: ClarificationPayload): boolean {
+  const maskedAt = (choices: readonly string[] | undefined, ids: readonly string[]): boolean => {
+    const clean = choices?.filter((c) => c.trim()) ?? [];
+    for (const id of ids) {
+      if (id === OWN_WORDS) continue;
+      const m = /^c(0|[1-9]\d*)$/.exec(id);
+      if (m && clean[Number(m[1])]?.includes(MASK)) return true;
+    }
+    return false;
+  };
+  if ("answers" in payload) {
+    const qs = ask.questions ?? [];
+    for (const entry of payload.answers) {
+      const m = /^q(0|[1-9]\d*)$/.exec(entry.questionId);
+      if (m && maskedAt(qs[Number(m[1])]?.choices, entry.choiceIds)) return true;
+    }
+    return false;
+  }
+  if ("choiceIds" in payload) return maskedAt(ask.choices, payload.choiceIds);
+  return maskedAt(ask.choices, [payload.choiceId]);
+}
 
 /** What the window says of a receipt that was not `accepted`. */
 export function noteOf(r: Exclude<CoreReceipt, { status: "accepted" }>): CoreAskNote {
@@ -702,7 +726,7 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         if (!listeners.size) unwatchStream();
       };
     },
-    async answer(itemId, choiceId, text = "") {
+    async answer(itemId, choice, text = "") {
       // the ask as this feed last drew it: the one the person was shown, with the generation the core gave it
       if (dirty) this.getSnapshot();
       const ask = asks.get(itemId);
@@ -712,14 +736,16 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       // one answer at a time for each ask: a second press while one is going is no second answer (rule 3)
       if (answers.answering.includes(key)) return "unavailable";
       let option: string;
-      let answer: string | undefined;
+      let answer: string | ClarifyAnswers | undefined;
       if (ask.kind === "approval") {
-        if (!ask.choices.includes(choiceId as ApprovalChoice)) return "unavailable";
-        option = choiceId;
+        if (typeof choice !== "string" || !ask.choices.includes(choice as ApprovalChoice)) return "unavailable";
+        option = choice;
       } else {
-        const said = questionAnswer(ask, choiceId, text);
+        const payload: ClarificationPayload = typeof choice === "string" ? { choiceId: choice, text } : choice;
         // a choice the journal masked is not the agent's own choice: the card leaves it out, and a press on it is refused here too
-        if (said === null || (choiceId !== OWN_WORDS && said.includes(MASK))) return "unavailable";
+        if (picksMaskedChoice(ask, payload)) return "unavailable";
+        const said = clarificationAnswer(ask, payload);
+        if (said === null) return "unavailable";
         option = "answer";
         answer = said;
       }
@@ -740,7 +766,8 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       if (stopped) return result;
       const answering = answers.answering.filter((k) => k !== key);
       if (result === "accepted") {
-        decided.set(key, ask.kind === "approval" ? { choice: option as ApprovalChoice } : { answer: answer ?? "" });
+        const summary = answer === undefined ? "" : typeof answer === "string" ? answer : answersSummary(answer);
+        decided.set(key, ask.kind === "approval" ? { choice: option as ApprovalChoice } : { answer: summary });
         setAnswers({ answering, notes: answers.notes });
       } else {
         setAnswers({ answering, notes: { ...answers.notes, [key]: result } });

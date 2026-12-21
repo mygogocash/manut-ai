@@ -3,10 +3,10 @@ import { approvalWords, askParts, askRow, clarifyWords, plainCard, questionRow, 
 import { byteLength, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
 import { maskSecrets } from "../lib/secrets";
 import { clip, wellFormed, wordRow } from "./laneWords";
-import { OWN_WORDS, questionAnswer, questionParts, type AskParts } from "./questionParts";
+import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, type AskParts } from "./questionParts";
 
 // The words and rows of an ask are built in `askRows.ts`, which the second window's own fold of the core draws with too (item 221c).
-export { OWN_WORDS, questionAnswer, questionParts, askParts, plainCard, type AskParts, type AskStamper, type CardReading };
+export { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, askParts, plainCard, type AskParts, type AskStamper, type CardReading };
 
 /** What main reads of one lane to publish it: words and nothing that does anything. */
 export interface LanePresentation {
@@ -31,7 +31,7 @@ export const draftHidden = (draft: string): boolean => maskSecrets(draft) !== dr
 /** Everything that makes up what the person sees of an ask and may answer: its identity, its words, its choices, the rule it would keep
  *  and the shop. A change of any of it is a new presentation, and a receipt for the old one opens nothing (askReceipts.ts). */
 export function askPrint(item: Pick<ApprovalItem, "id" | "request_id">, parts: AskParts, shop: string | null): string {
-  return JSON.stringify([item.id, item.request_id, parts.title, parts.exactAction, parts.options, parts.rule ?? null, shop]);
+  return JSON.stringify([item.id, item.request_id, parts.title, parts.exactAction, parts.options, parts.rule ?? null, parts.multi ?? false, parts.questions ?? null, shop]);
 }
 
 type Row = { readonly view: ViewItem; readonly size: number };

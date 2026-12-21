@@ -415,8 +415,8 @@ function judgeQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id">
   const { item: now, items } = questionOf(store, bot, item.id);
   if (!now) return elsewhere("gone", t("card.notAnswered"));
   if (now.answer !== undefined || now.expired || !askOpen(items, now)) return closedQuestion(now);
-  // Only a question the window draws as buttons is its to answer: one it shows as words (a multi-pick, an interview) has no way to be
-  // answered there, so main's card stays the way to answer it.
+  // Only a question the window draws as interactive controls (single-pick, multi-pick, and bounded interviews: item 265b) is its to answer;
+  // an over-limit question stays words-only there, so main's card stays the way to answer it.
   if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere" && questionParts(now) !== null) return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };

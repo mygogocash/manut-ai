@@ -10,6 +10,7 @@ pub mod focus;
 
 pub const SECONDARY: &str = "secondary";
 const VERSION: u64 = 1;
+const OWN_WORDS: &str = "other";
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 /// How many carries a finished operation's receipt record outlives (`Registry::carry_secondary`). The records are small and the
 /// shell's `retainedReceipts` cap still bounds them, so this covers the window's pending receipt poll across several reloads.
@@ -30,6 +31,7 @@ const LIMITS: &[(&str, usize)] = &[
     ("viewBytes", 16 * 1024 * 1024),
     ("items", 100),
     ("options", 16),
+    ("questions", 16),
     ("dimension", 1000),
     ("depth", 12),
     ("fields", 16),
@@ -293,6 +295,41 @@ fn chunk(o: &Map<String, Value>, field: &str, max: &str) -> Result<()> {
     }
     Ok(())
 }
+fn validate_options(v: &Value) -> Result<()> {
+    let options = array(v, "options")?;
+    if options.is_empty() {
+        return Err(Refusal::Malformed);
+    }
+    let mut choices = std::collections::HashSet::new();
+    for option in options {
+        let q = object(option, &["id", "label"])?;
+        text(&q["id"], "idBytes", true)?;
+        text(&q["label"], "labelBytes", true)?;
+        if !choices.insert(q["id"].as_str().unwrap()) {
+            return Err(Refusal::Malformed);
+        }
+    }
+    Ok(())
+}
+fn validate_choice_ids<'a>(v: &'a Value, min: usize) -> Result<bool> {
+    let list = array(v, "options")?;
+    if list.len() < min {
+        return Err(Refusal::Malformed);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut has_other = false;
+    for entry in list {
+        text(entry, "idBytes", true)?;
+        let s = entry.as_str().unwrap();
+        if !seen.insert(s) {
+            return Err(Refusal::Malformed);
+        }
+        if s == OWN_WORDS {
+            has_other = true;
+        }
+    }
+    Ok(has_other)
+}
 fn ask_reference(o: &Map<String, Value>) -> Result<()> {
     for k in ["itemId", "requestId", "renderReceipt"] {
         text(&o[k], "idBytes", true)?;
@@ -384,8 +421,9 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
             "idBytes",
             true,
         ),
-        "approval-response" | "clarification-response" => {
-            let fields = if kind == "approval-response" {
+        "approval-response" => {
+            let o = object(
+                v,
                 &[
                     "kind",
                     "itemId",
@@ -393,25 +431,95 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
                     "renderReceipt",
                     "presentationVersion",
                     "choiceId",
-                ][..]
-            } else {
-                &[
-                    "kind",
-                    "itemId",
-                    "requestId",
-                    "renderReceipt",
-                    "presentationVersion",
-                    "choiceId",
-                    "text",
-                ][..]
-            };
-            let o = object(v, fields)?;
+                ],
+            )?;
             ask_reference(o)?;
-            text(&o["choiceId"], "idBytes", true)?;
-            if kind == "clarification-response" {
-                text(&o["text"], "draftBytes", false)?;
+            text(&o["choiceId"], "idBytes", true)
+        }
+        "clarification-response" => {
+            let map = v.as_object().ok_or(Refusal::Malformed)?;
+            let has_choice = map.contains_key("choiceId");
+            let has_choices = map.contains_key("choiceIds");
+            let has_answers = map.contains_key("answers");
+            if usize::from(has_choice) + usize::from(has_choices) + usize::from(has_answers) != 1 {
+                return Err(Refusal::Malformed);
             }
-            Ok(())
+            if has_choice {
+                let o = object(
+                    v,
+                    &[
+                        "kind",
+                        "itemId",
+                        "requestId",
+                        "renderReceipt",
+                        "presentationVersion",
+                        "choiceId",
+                        "text",
+                    ],
+                )?;
+                ask_reference(o)?;
+                text(&o["choiceId"], "idBytes", true)?;
+                text(&o["text"], "draftBytes", false)
+            } else if has_choices {
+                let o = object(
+                    v,
+                    &[
+                        "kind",
+                        "itemId",
+                        "requestId",
+                        "renderReceipt",
+                        "presentationVersion",
+                        "choiceIds",
+                        "text",
+                    ],
+                )?;
+                ask_reference(o)?;
+                let has_other = validate_choice_ids(&o["choiceIds"], 1)?;
+                text(&o["text"], "draftBytes", false)?;
+                let words = o["text"].as_str().unwrap();
+                if !has_other && !words.is_empty() {
+                    return Err(Refusal::Malformed);
+                }
+                if has_other && words.trim().is_empty() {
+                    return Err(Refusal::Malformed);
+                }
+                Ok(())
+            } else {
+                let o = object(
+                    v,
+                    &[
+                        "kind",
+                        "itemId",
+                        "requestId",
+                        "renderReceipt",
+                        "presentationVersion",
+                        "answers",
+                    ],
+                )?;
+                ask_reference(o)?;
+                let answers = array(&o["answers"], "questions")?;
+                if answers.is_empty() {
+                    return Err(Refusal::Malformed);
+                }
+                let mut qids = std::collections::HashSet::new();
+                for entry in answers {
+                    let e = object(entry, &["questionId", "choiceIds", "text"])?;
+                    text(&e["questionId"], "idBytes", true)?;
+                    if !qids.insert(e["questionId"].as_str().unwrap()) {
+                        return Err(Refusal::Malformed);
+                    }
+                    let has_other = validate_choice_ids(&e["choiceIds"], 0)?;
+                    text(&e["text"], "draftBytes", false)?;
+                    let words = e["text"].as_str().unwrap();
+                    if !has_other && !words.is_empty() {
+                        return Err(Refusal::Malformed);
+                    }
+                    if has_other && words.trim().is_empty() {
+                        return Err(Refusal::Malformed);
+                    }
+                }
+                Ok(())
+            }
         }
         _ => Err(Refusal::Malformed),
     }
@@ -537,38 +645,66 @@ fn validate_view(v: &Value, target: &Target) -> Result<()> {
                     text(&p["text"], "textBytes", false)?;
                     p
                 } else {
-                    let p = object(
-                        item,
-                        &[
-                            "kind",
-                            "askKind",
-                            "itemId",
-                            "requestId",
-                            "renderReceipt",
-                            "presentationVersion",
-                            "title",
-                            "exactAction",
-                            "options",
-                            "state",
-                        ],
-                    )?;
+                    let has_multi = item.as_object().is_some_and(|m| m.contains_key("multi"));
+                    let has_questions = item.as_object().is_some_and(|m| m.contains_key("questions"));
+                    if has_multi && has_questions {
+                        return Err(Refusal::Malformed);
+                    }
+                    let mut ask_keys = vec![
+                        "kind",
+                        "askKind",
+                        "itemId",
+                        "requestId",
+                        "renderReceipt",
+                        "presentationVersion",
+                        "title",
+                        "exactAction",
+                        "options",
+                        "state",
+                    ];
+                    if has_multi {
+                        ask_keys.push("multi");
+                    }
+                    if has_questions {
+                        ask_keys.push("questions");
+                    }
+                    let p = object(item, &ask_keys)?;
                     choice(&p["kind"], &["ask"])?;
                     choice(&p["askKind"], &["approval", "clarification"])?;
                     ask_reference(p)?;
                     text(&p["title"], "labelBytes", false)?;
                     text(&p["exactAction"], "askBytes", false)?;
                     choice(&p["state"], &["open", "pending", "settled"])?;
-                    let options = array(&p["options"], "options")?;
-                    if options.is_empty() {
+                    validate_options(&p["options"])?;
+                    if has_multi
+                        && (p["askKind"].as_str() != Some("clarification")
+                            || p["state"].as_str() == Some("settled")
+                            || p["multi"].as_bool() != Some(true))
+                    {
                         return Err(Refusal::Malformed);
                     }
-                    let mut choices = std::collections::HashSet::new();
-                    for option in options {
-                        let q = object(option, &["id", "label"])?;
-                        text(&q["id"], "idBytes", true)?;
-                        text(&q["label"], "labelBytes", true)?;
-                        if !choices.insert(q["id"].as_str().unwrap()) {
+                    if has_questions {
+                        if p["askKind"].as_str() != Some("clarification")
+                            || p["state"].as_str() == Some("settled")
+                        {
                             return Err(Refusal::Malformed);
+                        }
+                        let questions = array(&p["questions"], "questions")?;
+                        if questions.len() < 2 {
+                            return Err(Refusal::Malformed);
+                        }
+                        let mut qids = std::collections::HashSet::new();
+                        for q in questions {
+                            let pq = object(q, &["id", "question", "multi", "options"])?;
+                            text(&pq["id"], "idBytes", true)?;
+                            if !qids.insert(pq["id"].as_str().unwrap()) {
+                                return Err(Refusal::Malformed);
+                            }
+                            text(&pq["question"], "textBytes", false)?;
+                            if !pq["multi"].is_boolean() {
+                                return Err(Refusal::Malformed);
+                            }
+                            validate_options(&pq["options"])?;
                         }
                     }
                     p
@@ -1777,6 +1913,7 @@ mod tests {
     fn protocol_limits_and_version_match_typescript() {
         let source = include_str!("../../src/windows/types.ts");
         assert!(source.contains(&format!("export const PROTOCOL_VERSION = {VERSION};")));
+        assert!(source.contains(&format!("export const OWN_WORDS = \"{OWN_WORDS}\";")));
         let section = source
             .split("export const LIMITS = Object.freeze({")
             .nth(1)
@@ -2223,6 +2360,179 @@ mod tests {
             deep = json!([deep]);
         }
         assert_eq!(wire(&deep, "snapshotBytes"), Err(Refusal::TooLarge));
+    }
+
+    #[test]
+    fn multipick_and_interview_clarifications_enforce_limits_and_fail_closed() {
+        let (_, i) = registry();
+        let make_intent = |action: Value| {
+            let mut input = intent(&i, 1);
+            input["action"] = action;
+            input
+        };
+        let make_snap = |ask_item: Value| {
+            let mut p = snapshot(&i);
+            p["view"]["items"] = json!([ask_item]);
+            p
+        };
+
+        // Multi-pick clarification-response: exact options limit passes, limit + 1 is TooLarge.
+        let max_ids: Vec<String> = (0..limit("options")).map(|n| format!("c{n}")).collect();
+        assert!(decode_intent(make_intent(json!({
+            "kind": "clarification-response", "itemId": "i", "requestId": "r",
+            "renderReceipt": "t", "presentationVersion": 1, "choiceIds": max_ids, "text": ""
+        })))
+        .is_ok());
+        let mut over_ids = max_ids.clone();
+        over_ids.push("extra".into());
+        assert_eq!(
+            decode_intent(make_intent(json!({
+                "kind": "clarification-response", "itemId": "i", "requestId": "r",
+                "renderReceipt": "t", "presentationVersion": 1, "choiceIds": over_ids, "text": ""
+            }))),
+            Err(Refusal::TooLarge)
+        );
+        // Multi-pick with "other" carries bounded draftBytes text; limit + 1 is TooLarge.
+        assert!(decode_intent(make_intent(json!({
+            "kind": "clarification-response", "itemId": "i", "requestId": "r",
+            "renderReceipt": "t", "presentationVersion": 1,
+            "choiceIds": ["c0", OWN_WORDS], "text": "a".repeat(limit("draftBytes"))
+        })))
+        .is_ok());
+        assert_eq!(
+            decode_intent(make_intent(json!({
+                "kind": "clarification-response", "itemId": "i", "requestId": "r",
+                "renderReceipt": "t", "presentationVersion": 1,
+                "choiceIds": ["c0", OWN_WORDS], "text": "a".repeat(limit("draftBytes") + 1)
+            }))),
+            Err(Refusal::TooLarge)
+        );
+        // Fail-closed malformed cases: empty choiceIds, duplicates, smuggled text without "other", blank "other", mixed variants, extra fields.
+        for bad in [
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[],"text":""}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":["c0","c0"],"text":""}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":["c0"],"text":"smuggled"}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[OWN_WORDS],"text":""}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[OWN_WORDS],"text":"   "}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"c0","choiceIds":["c0"],"text":""}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":["c0"],"text":"","extra":1}),
+        ] {
+            assert_eq!(decode_intent(make_intent(bad.clone())), Err(Refusal::Malformed), "{bad}");
+        }
+        // Oversized choiceId in multi-pick fails TooLarge at idBytes + 1.
+        assert!(decode_intent(make_intent(json!({
+            "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,
+            "choiceIds":["x".repeat(limit("idBytes"))],"text":""
+        }))).is_ok());
+        assert_eq!(
+            decode_intent(make_intent(json!({
+                "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,
+                "choiceIds":["x".repeat(limit("idBytes") + 1)],"text":""
+            }))),
+            Err(Refusal::TooLarge)
+        );
+
+        // Multi-question interview clarification-response: exact questions limit passes, limit + 1 is TooLarge.
+        let max_answers: Vec<Value> = (0..limit("questions"))
+            .map(|n| json!({"questionId": format!("q{n}"), "choiceIds": if n == 0 { json!([]) } else { json!(["c0"]) }, "text": ""}))
+            .collect();
+        assert!(decode_intent(make_intent(json!({
+            "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":max_answers
+        })))
+        .is_ok());
+        let mut over_answers = max_answers.clone();
+        over_answers.push(json!({"questionId": "q_over", "choiceIds": ["c0"], "text": ""}));
+        assert_eq!(
+            decode_intent(make_intent(json!({
+                "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":over_answers
+            }))),
+            Err(Refusal::TooLarge)
+        );
+        // Sub-question choiceIds at options limit vs limit + 1, and text at draftBytes vs draftBytes + 1.
+        assert!(decode_intent(make_intent(json!({
+            "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,
+            "answers":[{"questionId":"q0","choiceIds":max_ids,"text":""}]
+        }))).is_ok());
+        assert_eq!(
+            decode_intent(make_intent(json!({
+                "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,
+                "answers":[{"questionId":"q0","choiceIds":over_ids,"text":""}]
+            }))),
+            Err(Refusal::TooLarge)
+        );
+        assert!(decode_intent(make_intent(json!({
+            "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,
+            "answers":[{"questionId":"q0","choiceIds":[OWN_WORDS],"text":"z".repeat(limit("draftBytes"))}]
+        }))).is_ok());
+        assert_eq!(
+            decode_intent(make_intent(json!({
+                "kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,
+                "answers":[{"questionId":"q0","choiceIds":[OWN_WORDS],"text":"z".repeat(limit("draftBytes") + 1)}]
+            }))),
+            Err(Refusal::TooLarge)
+        );
+        // Fail-closed malformed interview responses.
+        for bad in [
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":""},{"questionId":"q0","choiceIds":["c1"],"text":""}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":[],"text":"smuggled"}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":"smuggled"}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":[OWN_WORDS],"text":"  "}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0","c0"],"text":""}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":"","extra":true}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":""}],"text":""}),
+        ] {
+            assert_eq!(decode_intent(make_intent(bad.clone())), Err(Refusal::Malformed), "{bad}");
+        }
+
+        // Snapshot ask validation for multi and questions at exact limits and limit + 1.
+        let sub_q = |n: usize| json!({"id": format!("q{n}"), "question": format!("Question {n}?"), "multi": n % 2 == 1, "options": [{"id": "c0", "label": "Yes"}, {"id": OWN_WORDS, "label": "Other"}]});
+        let multi_ask = json!({
+            "kind": "ask", "askKind": "clarification", "itemId": "q1", "requestId": "r1",
+            "renderReceipt": "t1", "presentationVersion": 1, "title": "Pick any", "exactAction": "",
+            "options": [{"id": "c0", "label": "A"}, {"id": OWN_WORDS, "label": "Other"}],
+            "state": "open", "multi": true
+        });
+        assert!(decode_snapshot(make_snap(multi_ask.clone())).is_ok());
+
+        let max_qs: Vec<Value> = (0..limit("questions")).map(sub_q).collect();
+        let iv_ask = json!({
+            "kind": "ask", "askKind": "clarification", "itemId": "q2", "requestId": "r2",
+            "renderReceipt": "t2", "presentationVersion": 1, "title": "16 questions", "exactAction": "",
+            "options": [{"id": "submit", "label": "Submit"}],
+            "state": "open", "questions": max_qs
+        });
+        assert!(decode_snapshot(make_snap(iv_ask.clone())).is_ok());
+
+        let mut over_qs = max_qs.clone();
+        over_qs.push(sub_q(limit("questions")));
+        let mut over_iv = iv_ask.clone();
+        over_iv["questions"] = json!(over_qs);
+        assert_eq!(decode_snapshot(make_snap(over_iv)), Err(Refusal::TooLarge));
+
+        // Sub-question prompt textBytes exact limit vs limit + 1.
+        let mut long_q = iv_ask.clone();
+        long_q["questions"] = json!([
+            {"id": "q0", "question": "a".repeat(limit("textBytes")), "multi": false, "options": [{"id": OWN_WORDS, "label": "Answer"}]},
+            sub_q(1)
+        ]);
+        assert!(decode_snapshot(make_snap(long_q.clone())).is_ok());
+        long_q["questions"][0]["question"] = json!("a".repeat(limit("textBytes") + 1));
+        assert_eq!(decode_snapshot(make_snap(long_q)), Err(Refusal::TooLarge));
+
+        // Fail-closed malformed snapshot asks: multi:false, multi on approval/settled, questions on approval/settled, <2 questions, multi+questions, duplicate qid.
+        for bad in [
+            { let mut a = multi_ask.clone(); a["multi"] = json!(false); a },
+            { let mut a = multi_ask.clone(); a["askKind"] = json!("approval"); a },
+            { let mut a = multi_ask.clone(); a["state"] = json!("settled"); a },
+            { let mut a = multi_ask.clone(); a["questions"] = json!([sub_q(0), sub_q(1)]); a },
+            { let mut a = iv_ask.clone(); a["askKind"] = json!("approval"); a },
+            { let mut a = iv_ask.clone(); a["state"] = json!("settled"); a },
+            { let mut a = iv_ask.clone(); a["questions"] = json!([sub_q(0)]); a },
+            { let mut a = iv_ask.clone(); a["questions"] = json!([sub_q(0), sub_q(0)]); a },
+        ] {
+            assert_eq!(decode_snapshot(make_snap(bad.clone())), Err(Refusal::Malformed), "{bad}");
+        }
     }
 
     #[test]

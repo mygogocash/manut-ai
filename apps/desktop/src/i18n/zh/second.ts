@@ -25,6 +25,8 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteReturnFailed": "无法从这里返回泳道。请在主界面中使用“返回”。",
   "second.noteLocked": "你已输入的消息中包含密钥，这里不会显示它。它仍保存在主界面：请先使用“返回”，再到那里修改或发送。",
   "second.askChoices": "你的回答",
+  "second.askMultiChoices": "选择一个或多个答案",
+  "second.askInterview": "此泳道的问题",
   "second.askPending": "正在发送你的回答",
   "second.askSettled": "已回答：{choice}",
   "second.askNotTaken": "该回答未被接收。如果这条批准请求仍在这里，你可以再次回答。",

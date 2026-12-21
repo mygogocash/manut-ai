@@ -34,6 +34,7 @@ import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
+import { questionParts } from "../../windows/questionParts";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
 
 export const slot = "cards";
@@ -637,8 +638,9 @@ function QuestionInput({
 }
 
 /** Several questions at once (Hermes' clarify with 2-5 questions): numbered, all answered with one Submit.
- *  Questions left blank go back as skipped. */
-function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null> }) {
+ *  Questions left blank go back as skipped. When another window holds this lane's interactive asks (item 265b),
+ *  the controls are hidden here until the window gives the lane back. */
+function Interview({ bot, item, cardRef, elsewhere }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null>; elsewhere: boolean }) {
   const qs = item.questions ?? [];
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [busy, setBusy] = useState(false);
@@ -648,7 +650,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
   const given = Object.values(answers()).filter((v) => v !== null).length;
 
   const submit = async () => {
-    if (busy) return;
+    if (busy || elsewhere) return;
     setBusy(true);
     setErr(null);
     const a = answers();
@@ -681,24 +683,34 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
               {revealHidden(q.question)}
               {q.choices?.length ? <span className="iv-hint"> · {q.multi_select ? t("card.pickAny") : t("card.pickOne")}</span> : null}
             </div>
-            <QuestionInput
-              q={q}
-              index={i}
-              pick={picks[q.qid] ?? EMPTY}
-              disabled={busy}
-              onChange={(p) => setPicks((cur) => ({ ...cur, [q.qid]: p }))}
-            />
+            {!elsewhere && (
+              <QuestionInput
+                q={q}
+                index={i}
+                pick={picks[q.qid] ?? EMPTY}
+                disabled={busy}
+                onChange={(p) => setPicks((cur) => ({ ...cur, [q.qid]: p }))}
+              />
+            )}
           </li>
         ))}
       </ol>
       <div className="card-acts">
-        <button type="submit" className="card-btn primary" disabled={busy}>
-          {t("card.submit")}
-        </button>
-        <span className="iv-count" data-testid="iv-count">
-          {t("card.answered", { given, n: qs.length })}
-          {given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
-        </span>
+        {elsewhere ? (
+          <span className="card-note" data-testid="card-elsewhere">
+            {t("card.heldElsewhere")}
+          </span>
+        ) : (
+          <>
+            <button type="submit" className="card-btn primary" disabled={busy}>
+              {t("card.submit")}
+            </button>
+            <span className="iv-count" data-testid="iv-count">
+              {t("card.answered", { given, n: qs.length })}
+              {given < qs.length ? t("card.skipped", { n: qs.length - given }) : ""}
+            </span>
+          </>
+        )}
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>
     </form>
@@ -717,6 +729,9 @@ function AskedBy({ who }: { who?: AskSubagent }) {
 
 function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const open = useOpen(bot, item);
+  // While another window holds this lane's interactive asks, main hides its controls for every question the window draws interactively
+  // (single-pick, multi-pick, and bounded interviews, item 265b) and keeps controls only for over-limit questions that stay words there.
+  const elsewhere = useAskDisplay(bot) === "elsewhere" && questionParts(item) !== null;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -732,10 +747,10 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" landed={landed} ok />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
-  if (interview) return <Interview bot={bot} item={item} cardRef={formRef} />;
+  if (interview) return <Interview bot={bot} item={item} cardRef={formRef} elsewhere={elsewhere} />;
 
   const answer = async (a: string) => {
-    if (!a.trim() || busy) return;
+    if (!a.trim() || busy || elsewhere) return;
     setBusy(true);
     setErr(null);
     const e = await settleQuestion(getStore(), bot, item, a.trim(), { from: "card" });
@@ -755,11 +770,11 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
       data-testid="card-clarify"
       role="group"
       aria-label={t("card.question")}
-      onKeyDown={choices.length ? (e) => keys.current?.key(e) : undefined}
+      onKeyDown={!elsewhere && choices.length ? (e) => keys.current?.key(e) : undefined}
     >
       <AskedBy who={item.subagent} />
       <div className="card-title">{revealHidden(item.question)}</div>
-      {choices.length > 0 && (
+      {!elsewhere && choices.length > 0 && (
         <QuestionInput
           q={q}
           index={0}
@@ -773,7 +788,11 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
         />
       )}
       <div className="card-acts">
-        {choices.length > 0 ? (
+        {elsewhere ? (
+          <span className="card-note" data-testid="card-elsewhere">
+            {t("card.heldElsewhere")}
+          </span>
+        ) : choices.length > 0 ? (
           (multi || pick.other.trim()) && (
             <button type="button" className="card-btn primary" disabled={busy || given === null} onClick={() => void answer(given ?? "")}>
               {t("card.answer")}

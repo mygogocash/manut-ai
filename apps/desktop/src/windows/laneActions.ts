@@ -1,7 +1,7 @@
 import { MASK } from "../lib/secrets";
 import type { WindowBridge } from "./bridge";
 import { createIntentRunner, type IntentRunner, type Outcome } from "./intentRunner";
-import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
+import type { ClarificationPayload, Receipt, Result, Snapshot, ViewItem } from "./protocol";
 import type { ViewState } from "./viewClient";
 import type { CoreSendOutcome, CoreStopOutcome } from "./coreFeed";
 import type { WindowDraft } from "./windowDraft";
@@ -71,10 +71,10 @@ export interface LaneActions {
   /** Sends the box's words. One at a time: a press while a send is going does nothing. */
   send(): Promise<Outcome>;
   stop(): Promise<Outcome>;
-  /** Answers an ask with one of the choices it offers. One at a time for each ask. */
-  /** Answers an ask with one of the choices it offers. One at a time for each ask. `text` is the person's own words, for a question's text
-   *  option only (item 265); main refuses words with any other choice. */
-  answer(itemId: string, choiceId: string, text?: string): Promise<Outcome>;
+  /** Answers an ask with one of the choices it offers, or a structured clarification payload (multi-pick `choiceIds` or interview `answers`,
+   *  item 265b). One at a time for each ask. `text` is the person's own words, for a question's text option only (item 265); main refuses
+   *  words with any other choice. */
+  answer(itemId: string, choice: string | ClarificationPayload, text?: string): Promise<Outcome>;
   /** Puts a message the window held for main back in the box (item 221e): `words` are checked for room first, and only then is the core
    *  asked (`take`) to give it back, so words taken back are never lost. False when there was no room or the core did not give it back. */
   putBack(words: string, take: () => Promise<string | null>): Promise<boolean>;
@@ -355,7 +355,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       set({ stopping: false, note: !refused ? null : turn !== undefined ? "turn_ended" : "nothing_to_stop" });
       return outcome;
     },
-    async answer(itemId, choiceId, text = "") {
+    async answer(itemId, choice, text = "") {
       if (state.answering.includes(itemId)) return { kind: "unavailable" };
       const { [itemId]: _gone, ...rest } = state.askNotes;
       set({ answering: [...state.answering, itemId], askNotes: rest });
@@ -363,10 +363,29 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       // open or no longer offers the choice is no answer at all
       const outcome = await run((view) => {
         const row = askOf(view, itemId);
-        if (!row || row.state !== "open" || !row.options.some((o) => o.id === choiceId)) return null;
-        const ref = { itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion, choiceId };
-        // a question carries the words typed for its text option, and nothing for a choice (item 265)
-        return row.askKind === "clarification" ? { kind: "clarification-response", ...ref, text } : { kind: "approval-response", ...ref };
+        if (!row || row.state !== "open") return null;
+        const base = { itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion };
+        if (typeof choice === "string") {
+          if (row.multi || row.questions || !row.options.some((o) => o.id === choice)) return null;
+          // a question carries the words typed for its text option, and nothing for a choice (item 265)
+          return row.askKind === "clarification" ? { kind: "clarification-response", ...base, choiceId: choice, text } : { kind: "approval-response", ...base, choiceId: choice };
+        }
+        if (row.askKind !== "clarification") return null;
+        if ("answers" in choice) {
+          if (!row.questions || choice.answers.length === 0) return null;
+          const byQ = new Map(row.questions.map((q) => [q.id, q]));
+          if (!choice.answers.every((entry) => {
+            const q = byQ.get(entry.questionId);
+            return !!q && entry.choiceIds.every((id) => q.options.some((o) => o.id === id));
+          })) return null;
+          return { kind: "clarification-response", ...base, answers: choice.answers };
+        }
+        if ("choiceIds" in choice) {
+          if (!row.multi || choice.choiceIds.length === 0 || !choice.choiceIds.every((id) => row.options.some((o) => o.id === id))) return null;
+          return { kind: "clarification-response", ...base, choiceIds: choice.choiceIds, text: choice.text };
+        }
+        if (row.multi || row.questions || !row.options.some((o) => o.id === choice.choiceId)) return null;
+        return { kind: "clarification-response", ...base, choiceId: choice.choiceId, text: choice.text };
       });
       const answering = state.answering.filter((id) => id !== itemId);
       // an answer that was carried out needs no note: the ask's own row says what became of it

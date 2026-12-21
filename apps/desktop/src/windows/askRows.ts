@@ -114,14 +114,29 @@ export function askRow(item: ApprovalItem, shop: string | null, items: readonly 
   return null;
 }
 
-/** A question as a card with its choices while it is open, and as its answer once it has one (item 265); null otherwise, and it is words. */
+/** A question as a card with its choices while it is open, and as its answer once it has one (items 265 and 265b); null otherwise, and it is words. */
 export function questionRow(item: ClarifyItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
   const found = asks?.questions ? questionParts(item) : null;
   if (!asks || !found || byteLength(item.request_id) > LIMITS.idBytes) return null;
-  // a choice the journal masked is not offered: pressing it would answer with the mask. The ones it left whole stay answerable.
-  const parts = asks.journalMasked ? { ...found, options: found.options.filter((o) => !o.label.includes(MASK)) } : found;
+  // A choice the journal masked is not offered: pressing it would answer with the mask. The ones it left whole stay answerable.
+  const parts = asks.journalMasked
+    ? {
+        ...found,
+        options: found.options.filter((o) => !o.label.includes(MASK)),
+        ...(found.questions ? { questions: found.questions.map((q) => ({ ...q, options: q.options.filter((o) => !o.label.includes(MASK)) })) } : {}),
+      }
+    : found;
   const ref = { kind: "ask", askKind: "clarification", itemId: item.id, requestId: item.request_id, title: parts.title, exactAction: parts.exactAction } as const;
-  if (item.answer === undefined && askOpen(items as ChatItem[], item)) return { ...ref, ...asks.live(item, parts, shop), options: parts.options, state: asks.pending(item) ? "pending" : "open" };
+  if (item.answer === undefined && askOpen(items as ChatItem[], item)) {
+    return {
+      ...ref,
+      ...asks.live(item, parts, shop),
+      options: parts.options,
+      state: asks.pending(item) ? "pending" : "open",
+      ...(parts.multi ? { multi: true as const } : {}),
+      ...(parts.questions ? { questions: parts.questions } : {}),
+    };
+  }
   if (item.answer !== undefined) {
     // the answer is the person's own words, so it is masked as their messages are, and cut to a label as the settled line shows it
     const label = clip(maskSecrets(wellFormed(item.answer)), LIMITS.labelBytes) || MARK;

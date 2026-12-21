@@ -524,3 +524,151 @@
 .lane-ask-own .lane-input {
   flex: 1;
 }
+
+/* Multi-pick questions and multi-question interviews (item 265b): shared @manut/ui-kit Checkbox and Button controls and tokens, with no
+   motion so the second window stays completely still under Reduce Motion. */
+.lane-ask-multi,
+.lane-ask-iv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.lane-ask-hint,
+.lane-iv-hint,
+.lane-ask-count {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}
+.lane-ask-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lane-ask-checks .k-check-row {
+  align-items: flex-start;
+  padding: 6px 8px;
+  border-radius: var(--rad-sm);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.lane-ask-checks .k-check-row:hover:not([data-disabled]) {
+  background: var(--hover);
+}
+.lane-ask-checks .k-check {
+  margin-top: 1px;
+}
+.lane-ask-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.lane-iv-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.lane-iv-q {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.lane-iv-q:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.lane-iv-set {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.lane-iv-legend {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  margin-bottom: 4px;
+  font-size: var(--fs-13);
+  font-weight: 500;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.lane-iv-n {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--rad-sm);
+  background: var(--aui-subtle);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+.lane-iv-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lane-iv-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.lane-radio-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  text-align: start;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--ink);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--rad-sm);
+  cursor: pointer;
+}
+.lane-radio-row:hover:not(:disabled) {
+  background: var(--hover);
+}
+.lane-radio-row.on {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+.lane-radio-row:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.lane-radio-row:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.lane-radio-dot {
+  flex: none;
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--aui-border-strong);
+  background: var(--aui-surface);
+  display: inline-grid;
+  place-items: center;
+}
+.lane-radio-row.on .lane-radio-dot {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  box-shadow: inset 0 0 0 3px var(--aui-surface);
+}
+.lane-radio-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
