@@ -6,6 +6,7 @@ const shell = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
 
 import { displayView, shellDisplay } from "./displayShell";
+import { laneCleared } from "../sessions/windowHeld";
 
 const lane = { kind: "lane", laneId: "lane-1" } as const;
 const made = { label: "secondary", role: "secondary", target: lane, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
@@ -33,6 +34,35 @@ describe("opening the window", () => {
   it("lets a refusal of the shell through as a rejection, which is all a page learns of why", async () => {
     shell.invoke.mockRejectedValue("not_available");
     await expect(shellDisplay.open(lane)).rejects.toBe("not_available");
+  });
+});
+
+// CodeRabbit on #1180, its fifth round: the shell fences the lane window registered when a deliberate sign-out's word about lane windows
+// arrives (`core_lane_cleared`, `Windows::fence_lane`). A window the next person opens is asked for only once that word is answered, so
+// it is registered after it and is never the one fenced.
+describe("a lane's window opened after a deliberate sign-out", () => {
+  it("is asked of the shell only once the sign-out's word about lane windows is answered", async () => {
+    let answer: () => void = () => {};
+    let asked: () => void = () => {};
+    const clearAsked = new Promise<void>((r) => (asked = r));
+    shell.invoke.mockImplementation((command: string) => {
+      if (command !== "core_lane_cleared") return Promise.resolve(made);
+      asked();
+      return new Promise<void>((r) => (answer = r));
+    });
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      laneCleared();
+      await clearAsked;
+      const opening = shellDisplay.open(lane);
+      await Promise.resolve();
+      expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual(["core_lane_cleared"]);
+      answer();
+      expect(await opening).toEqual(made);
+      expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual(["core_lane_cleared", "windows_open_secondary"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

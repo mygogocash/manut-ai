@@ -11,6 +11,8 @@ import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 import { raiseDraftGen } from "../app/draftScope";
 import { editBack } from "./queue";
+import { applyOpened, emptyChat, withItems } from "./helpers";
+import type { ChatOpenResult } from "../lib/protocol";
 
 const T0 = 1_800_000_000_000;
 
@@ -944,6 +946,43 @@ describe("a deliberate sign-out", () => {
     expect(chat().items.find((i) => i.kind === "user" && i.id === next)).toMatchObject({ steered: true });
     expect(userTexts(chat())).toEqual(["the next words"]);
     expect(steers()).toEqual(["my private words", "the next words"]);
+  });
+
+  // CodeRabbit on #1180, its fifth round: the drain of the signed-out person's message holds its chat while a file of it is read. The
+  // sign-out retires that hold with the row, so the next person's held message goes when their answer ends, while the read still waits.
+  it("lets the next person's held message go when their answer ends, while a read the sign-out stopped still waits", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    // the next person's answer runs, and their message waits behind it, Hermes having refused it as a steer
+    f.emit({ event: "turn.start", bot: "kami" });
+    await a.send("the next words");
+    await until(store, () => !chat().steering);
+    expect(heldIds(chat())).toHaveLength(1);
+    // their answer ends: the message goes at once, though the signed-out person's read has not ended
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    expect(f.sends()).toEqual(["the next words"]);
+    expect(f.count("chat.attach")).toBe(0);
+  });
+
+  // CodeRabbit on #1180, its fifth round: a chat read again matches each row the app sent with the history's row of the same words. A row
+  // on its way out and not handed over yet has no such row, though the history may hold the same words sent earlier: it stays as it is,
+  // so the sign-out still takes it. One handed over is matched as before.
+  it("a chat read again leaves the row of a message on its way out as it is, though the history holds the same words", () => {
+    const words = "check the stock again";
+    const res = { session_id: "s-kami", messages: [{ role: "user", id: "m1", ts: T0 / 1000 - 5, text: words }], running: false, model: "m", provider: "p", reasoning: "high" } as ChatOpenResult;
+    const row = { kind: "user" as const, id: "local-7", ts: T0 / 1000, text: words };
+    const leaving = applyOpened(withItems(emptyChat(), [{ ...row, leaving: true }]), res, T0, "kami");
+    expect(leaving.items.map((i) => i.id)).toEqual(["m1", "local-7"]);
+    const cleared = reduce({ ...initialState(), chats: { kami: leaving } }, { type: "drafts.cleared" });
+    expect(cleared.chats.kami?.items.map((i) => i.id)).toEqual(["m1"]);
+    // handed over: the history's row is its twin, as for any message sent
+    const handed = applyOpened(withItems(emptyChat(), [row]), res, T0, "kami");
+    expect(handed.items.map((i) => i.id)).toEqual(["m1"]);
   });
 
   it("a read that fails after the sign-out leaves no row marked not sent, which would offer the words again", async () => {

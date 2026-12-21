@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { laneClearing } from "../sessions/windowHeld";
 import { registration, type Registration } from "./bridge";
 import { decodeTarget, type Target } from "./protocol";
 
@@ -56,6 +57,8 @@ export function displayView(input: unknown): DisplayView | null {
 export const shellDisplay: DisplayShell = {
   // the target is the whole of what a page says: no address, label, size or script of its own choosing makes a window
   open: async (target) => {
+    // after a deliberate sign-out's word about lane windows is answered, so the shell fences the window open then, never this one
+    await laneClearing();
     const made = registration(await invoke<unknown>("windows_open_secondary", { target }));
     if (made.role !== "secondary") throw new Error("window_registration_invalid");
     return made;

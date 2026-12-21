@@ -6,8 +6,11 @@ import { createSessions } from "./sessions";
 import { createStore, type Action, type BridgeLike, type OutFile } from "../state/store";
 import { learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
-import { raiseDraftGen } from "../app/draftScope";
+import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import { promptTitle } from "./titles";
+import { createSteerQueue } from "./steerQueue";
+import { initialState, reduce } from "../state/store";
+import { emptyChat } from "../state/helpers";
 
 test("Steer is offered only to the agents with their own mid-turn input; the others say why", () => {
   expect([...STEERS]).toEqual(["claude", "codex", "pi", "omp", "omo"]);
@@ -258,6 +261,36 @@ test("a held message with files whose chat closes while the session's files are 
   await Promise.all([ended, filesGone]);
   expect(sends(t.inputs)).toEqual(["first"]);
   expect(kept()).toEqual([]);
+});
+
+// CodeRabbit on #1180, its fifth round: the cleanup drops every waiting row of a coding chat (`drafts.cleared`), and the words the steer
+// queue kept for them, the signed-out person's, go with them once it is done (`announceDraftGen`); a message held after it is kept.
+test("a deliberate sign-out lets go of the words the coding queue kept for its waiting messages, and keeps the next person's", () => {
+  let state = { ...initialState(), chats: { "agent:s1": emptyChat() } } as ReturnType<typeof initialState>;
+  const store = { getState: () => state, dispatch: (a: Action) => void (state = reduce(state, a)) };
+  const queue = createSteerQueue({
+    store: () => store,
+    keyOf: () => "agent:s1",
+    isAgent: () => true,
+    input: async () => {},
+    dispatchChat: () => {},
+    note: () => {},
+    steers: () => false,
+    draftOf: () => "",
+  });
+  const hold = (lid: string, text: string) =>
+    queue.hold("s1", "agent:s1", lid, { kind: "send", text, id: lid }, () => store.dispatch({ type: "local.user", bot: "agent:s1", id: lid, text, now: 1, held: true }));
+  hold("l1", "my private words");
+  hold("l2", "and more of them");
+  expect(queue.heldTextsForTests()).toEqual(["my private words", "and more of them"]);
+  raiseDraftGen();
+  store.dispatch({ type: "drafts.cleared" });
+  announceDraftGen();
+  expect(state.chats["agent:s1"]?.queue ?? []).toEqual([]);
+  expect(queue.heldTextsForTests()).toEqual([]);
+  hold("l3", "the next words");
+  announceDraftGen();
+  expect(queue.heldTextsForTests()).toEqual(["the next words"]);
 });
 
 /** A lane's own window that holds `words` for main (sessions/windowHeld.ts), as the shell keeps them: `shell` is what the session host is

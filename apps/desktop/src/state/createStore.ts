@@ -611,7 +611,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state, with the number of
   // deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), which its send compares after every wait (`sendHeld`)
   const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; gen: number }>();
-  const flushing = new Set<string>();
+  // The drain under way in each chat (`sendHeld`), by its own token, so an older drain's end never releases a newer one's reservation, and
+  // whether it has handed its message over yet.
+  const flushing = new Map<string, { handed: boolean }>();
   const interrupting = new Set<string>();
   const dispatch = (a: Action, remember = true) => {
     // what Settings › Report a problem lists (kept in memory only, one masked line each)
@@ -621,7 +623,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // A deliberate sign-out: what each held row would send goes with the rows, whether or not any is left (reducer.ts `drafts.cleared`, item 377).
     // Every reader of `held` goes through a row in the queue or an unknown steer, which that action drops, and ids are never used twice, so
     // nothing could send these after it. They are let go here so the words and the readers of their files do not stay in memory after it.
-    if (a.type === "drafts.cleared") held.clear();
+    // A drain that has not handed its message over sends nothing after it either (`sendHeld` compares `draftGen` after every wait), so its
+    // reservation goes too: the next person's held message does not wait on a read of the signed-out person's files, which may take long or
+    // never end. One that handed its message over keeps its chat's reservation until its send answers (CodeRabbit on #1180).
+    if (a.type === "drafts.cleared") {
+      held.clear();
+      for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
+    }
     const next = reduce(state, a);
     if (next === state) return;
     if (a.type === "shop.switched") navigation.clear();
@@ -676,7 +684,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
-    flushing.add(bot);
+    const mine = { handed: false };
+    flushing.set(bot, mine);
     try {
       // `leaving` until the hand-over below: a deliberate sign-out while its files are read and attached takes the row at once
       dispatch({ type: "queue.take", bot, id, now: now(), ...(p ? { leaving: true } : {}) });
@@ -689,8 +698,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // attachments, with no message that names it.
       const ended = () => draftGen() !== p.gen;
       const to = chatTarget(bot);
-      // whether the hand-over began: from then on the message may have reached Hermes
-      let handed = false;
       try {
         let wire = p.wire;
         let files: { files?: string[] } = {};
@@ -711,8 +718,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "queue.unsent", bot, id });
           return;
         }
-        // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row.
-        handed = true;
+        // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row and this
+        // drain's reservation (`mine.handed`, whether the hand-over began: from then on the message may have reached Hermes).
+        mine.handed = true;
         dispatch({ type: "local.handoff", bot, id });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
@@ -723,11 +731,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // A read or an attachment that failed after the sign-out, before the hand-over, leaves no row to send the signed-out person's words
         // again. A send handed over before the sign-out may have reached Hermes: its row stays, marked as any send that failed is, and nothing
         // sends it again by itself (CodeRabbit on #1180).
-        if (ended() && !handed) dispatch({ type: "queue.unsent", bot, id });
+        if (ended() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
         else dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
     } finally {
-      flushing.delete(bot);
+      // only its own: a sign-out may have retired this drain's reservation, and the next person's drain may hold the chat now
+      if (flushing.get(bot) === mine) flushing.delete(bot);
       flushQueues();
     }
   };

@@ -8,7 +8,7 @@
 //
 // `createSteerQueue` takes everything it reads as `SteerQueueDeps`, so its rules can be read apart from the sessions store; the
 // store's own tests (steerQueueSessions.test.ts) drive it through `createSessions`.
-import { draftGen } from "../app/draftScope";
+import { draftGen, onDraftGen } from "../app/draftScope";
 import { editBack } from "../state/queue";
 import type { Store } from "../state/store";
 import type { ChatEvent, ChatInput } from "./host";
@@ -35,6 +35,8 @@ export interface SteerQueueDeps {
   later?(fn: () => void): void;
   /** How many deliberate sign-outs main's page has run (app/draftScope.ts `draftGen`, or a test's own count). */
   gen?(): number;
+  /** Tells `fn` once a deliberate sign-out's cleanup is done (app/draftScope.ts `onDraftGen`, or a test's own). */
+  onCleared?(fn: () => void): () => void;
   /** Whether `e`, from `input`, refused the message before the hand-over (sessions.ts `RefusedSend`): it never reached the agent. */
   refused?(e: unknown): boolean;
 }
@@ -55,6 +57,12 @@ export function createSteerQueue(d: SteerQueueDeps) {
   const sendingNow = new Set<string>();
   const later = d.later ?? ((fn: () => void) => void setTimeout(fn, 0));
   const chatOf = (key: string) => d.store().getState().chats[key];
+  // A deliberate sign-out (item 377): its cleanup drops every waiting row (`drafts.cleared`), and the words kept here for them, the
+  // signed-out person's, go with them rather than stay in memory. Only what was held under an earlier count goes; a message already taken
+  // out to be sent is not here any more and is the drain's (`sendHead`), and one held since is the next person's (CodeRabbit on #1180).
+  (d.onCleared ?? onDraftGen)(() => {
+    for (const [lid, h] of heldInputs) if (h.gen !== genOf()) heldInputs.delete(lid);
+  });
 
   /** The head held message goes out now: the row leaves the queue (moved to the end) before the request, once. */
   const sendHead = async (id: string): Promise<void> => {
@@ -111,6 +119,9 @@ export function createSteerQueue(d: SteerQueueDeps) {
   };
 
   return {
+    /** The words kept for the rows that wait now, in the order they were held: for tests. */
+    heldTextsForTests: (): string[] => [...heldInputs.values()].map((h) => h.input.text),
+
     /** Held for agent chats only, while a turn runs or messages already wait. */
     mustHold: (id: string, key: string): boolean => d.isAgent(id) && (!!chatOf(key)?.turn || !!chatOf(key)?.queue?.length),
 

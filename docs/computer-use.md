@@ -305,8 +305,9 @@ person", so this is the design, written before the code, and what was built from
   Drafts on Home and a line says so.
   What the shell took reaches main's page on a channel the page gave `snapshot_listen` (item 163p), never as an app event: a
   listener in the second window would hear an event, and a snapshot holds the words of whatever window was in front. With no
-  page listening, a press is kept for the next page that listens, the newest only and for at most 30 seconds
-  (`KEEP_UNHEARD`, item 163n). A press belongs to the person who pressed the key (item 377): main's page tells the shell how
+  page listening, the newest press is kept in the shell's memory for the next page that listens, which is handed it only
+  when it is at most 30 seconds old (`KEEP_UNHEARD`, item 163n); the shell sets no timer, so an older one stays in memory,
+  never handed over, until that listen, a newer press or a sign-out lets it go. A press belongs to the person who pressed the key (item 377): main's page tells the shell how
   many deliberate sign-outs it holds as it listens, and tells it of each sign-out (`snapshot_cleared`), the shell hands a press
   over with the number it held as the key went down and drops it when a sign-out has come since, kept or not, and the page
   opens it only under the number it holds as it arrives, so a sign-out while a window is read never puts that window's words
@@ -317,7 +318,9 @@ person", so this is the design, written before the code, and what was built from
   (`fence`, `computer/snapshot.ts`), apart from its own count of sign-outs (`draftGen`), which keys its boxes and which a
   message held after a sign-out compares as it goes out, so a higher number from the shell makes no box again and stops no
   message. Until that answer comes the page opens no press, since its own number may then be one
-  the shell gave an earlier sign-out; the person presses again. So a press read before a sign-out is not the next person's,
+  the shell gave an earlier sign-out, and the person presses again, except when the word fails or is refused on its way
+  back, which ends that wait as an answer does (`snapshotCleared`), so a later press under the page's own number opens
+  without the shell's number for the sign-out. So a press read before a sign-out is not the next person's,
   a page loaded again included, unless two failures come together: the page's storage refused a sign-out's number and the
   page loaded again, and the word of that sign-out or of the next one, or the shell's answer to the next one, was lost on
   its way.

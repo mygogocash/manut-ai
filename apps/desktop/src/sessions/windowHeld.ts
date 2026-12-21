@@ -90,7 +90,22 @@ export function createWindowHeld(d: WindowHeldDeps): WindowHeld {
  *  the sign-out is settled not sent whatever the shell heard (`createWindowHeld`). */
 export function laneCleared(): void {
   if (typeof window === "undefined" || !inTauri()) return;
-  void import("@tauri-apps/api/core")
+  const word = import("@tauri-apps/api/core")
     .then(({ invoke }) => invoke("core_lane_cleared"))
-    .catch(() => undefined);
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+  clearing = Promise.all([clearing, word]).then(() => undefined);
+}
+
+/** The deliberate sign-outs' words to the shell about lane windows (`laneCleared`) not answered yet. */
+let clearing: Promise<void> = Promise.resolve();
+
+/** Resolves once the shell has answered every `laneCleared` said so far, or failed to. Main opens a lane's window only after it
+ *  (windows/displayShell.ts `open`): the shell fences the lane window registered when the word arrives (`Windows::fence_lane`), so a
+ *  window the next person opens must be registered after it, or that window would be the one fenced, its core commands refused
+ *  (CodeRabbit on #1180). */
+export function laneClearing(): Promise<void> {
+  return clearing;
 }
