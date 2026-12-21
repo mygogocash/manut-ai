@@ -8,6 +8,8 @@ import {
   type CreatedLineConnection,
   type CreatedShop,
   type DeletedShop,
+  type DeletionLifetimeHours,
+  type DeletionRequester,
   type DeletionView,
   type SharedChatView,
   type EmailCodeSent,
@@ -386,12 +388,12 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         admin: true,
       }),
 
-    getDeletion: (token) => request<DeletionView>({ method: "GET", path: deletion(token) }),
+    getDeletion: (token) => request<DeletionView>({ method: "GET", path: deletion(token) }).then(normalizeDeletionView),
     // Never kept by the browser: a link that was stopped must not go on showing from a cache.
     getSharedChat: (key) =>
       request<SharedChatView>({ method: "GET", path: `/v1/public/chats/${encodeURIComponent(key)}`, noStore: true }),
     decideDeletion: (token, approve) =>
-      request<DeletionView>({ method: "POST", path: `${deletion(token)}/decision`, body: { approve } }),
+      request<DeletionView>({ method: "POST", path: `${deletion(token)}/decision`, body: { approve } }).then(normalizeDeletionView),
 
     recordSubscriptionPayment: (input: NewSubscriptionPayment) =>
       request<SubscriptionPayment>({
@@ -911,8 +913,12 @@ function errorFrom(response: Response, parsed: unknown): ApiError {
   const failed = Array.isArray(record.failed) && record.failed.every((part) => typeof part === "string")
     ? (record.failed as string[])
     : undefined;
+  const deletionRequestedBy = deletionRequesterOf(record.requestedBy);
+  const deletionLifetimeHours = deletionLifetimeOf(record.lifetimeHours);
   return new ApiError(response.status, code, view, {
-    ...(isDeletionView(record.view) ? { deletionView: record.view } : {}),
+    ...(isDeletionView(record.view) ? { deletionView: normalizeDeletionView(record.view) } : {}),
+    ...(deletionRequestedBy ? { deletionRequestedBy } : {}),
+    ...(deletionLifetimeHours !== undefined ? { deletionLifetimeHours } : {}),
     ...(failed ? { failed } : {}),
     ...(typeof record.deletedAt === "string" ? { deletedAt: record.deletedAt } : {}),
     ...(typeof record.deletedBy === "string" || record.deletedBy === null ? { deletedBy: record.deletedBy } : {}),
@@ -928,6 +934,25 @@ function isApprovalView(value: unknown): value is ApprovalView {
   if (typeof value !== "object" || value === null) return false;
   const v = value as Record<string, unknown>;
   return typeof v.state === "string" && typeof v.replyText === "string" && typeof v.shopName === "string";
+}
+
+function deletionRequesterOf(value: unknown): DeletionRequester | undefined {
+  return value === "owner" || value === "operator" ? value : undefined;
+}
+
+function deletionLifetimeOf(value: unknown): DeletionLifetimeHours | undefined {
+  return value === 1 || value === 24 ? value : undefined;
+}
+
+function normalizeDeletionView(view: DeletionView): DeletionView {
+  const requestedBy = deletionRequesterOf(view.requestedBy);
+  const lifetimeHours = deletionLifetimeOf(view.lifetimeHours);
+  const { requestedBy: _requestedBy, lifetimeHours: _lifetimeHours, ...rest } = view;
+  return {
+    ...rest,
+    ...(requestedBy ? { requestedBy } : {}),
+    ...(lifetimeHours !== undefined ? { lifetimeHours } : {}),
+  };
 }
 
 function isDeletionView(value: unknown): value is DeletionView {
