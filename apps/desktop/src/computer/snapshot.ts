@@ -259,16 +259,17 @@ function clearedOf(v: unknown): number | null {
 
 /** Where the page keeps `fence` for a load of itself again: its session storage, under a key of its own and not the count of sign-outs
  *  (`draftGen`), so a higher number taken up from the shell outlives a reload while that count, which the boxes are keyed by, stays as it is
- *  (CodeRabbit on #1180). Where storage refuses, the number is kept for this page only, and a page loaded again starts from the count and
- *  takes up the shell's answer to its listen. */
+ *  (CodeRabbit on #1180). Where storage refuses the write, or the read fails as the page loads again, the number is kept for this page only,
+ *  and a page loaded again starts from the count and takes up the shell's answer to its listen. */
 const SNAPSHOT_FENCE_KEY = "manut.snapshotFence";
 
 /**
  * The number of deliberate sign-outs the shell reads a press under, as this page knows it (item 377, snap.rs `Snap::cleared`): a press handed
  * over under another is opened nowhere (`openHanded`). It starts at the page's own count (`draftGen`), moves past itself at each sign-out
  * this page runs (`snapshotCleared`), and takes up a higher number the shell answers with (`takeUp`). It never goes down. The shell lasts as
- * long as the app and the page's session storage can refuse a write, so a page loaded again after a sign-out its storage did not keep starts
- * at the number before it while the shell holds the one after (CodeRabbit on #1180). Only this number takes the shell's up, and not
+ * long as the app and the page's session storage can refuse a write or fail a read, so a page loaded again after a sign-out its storage did
+ * not keep or give back starts at the number before it while the shell holds the one after (CodeRabbit on #1180). Only this number takes
+ * the shell's up, and not
  * `draftGen`: the boxes are keyed by that, and a message held after a sign-out compares it as it goes out, so a higher number from the shell
  * would make every box again, with the files a person attached since, and refuse a message the next person queued (CodeRabbit on #1180).
  */
@@ -279,7 +280,7 @@ function readSavedFence(): number {
     const n = Number(globalThis.sessionStorage?.getItem(SNAPSHOT_FENCE_KEY));
     return Number.isSafeInteger(n) && n > 0 ? n : 0;
   } catch {
-    // no session storage here, or storage refused: nothing kept
+    // no session storage here, or the read failed: nothing kept, as said above
     return 0;
   }
 }
@@ -347,13 +348,15 @@ export function openHanded(payload: unknown, shell: boolean, opening: (gen: numb
 
 /** Where the page keeps, for a load of itself again, that its latest deliberate sign-out is not confirmed by the shell (`signOutSeq`): a
  *  page loaded again would otherwise start with nothing to confirm and open a press read before it, whose number the page's own may have
- *  reached (CodeRabbit on #1180). Where storage refuses the write, nothing is carried (`computer-use.md` names that case). */
+ *  reached (CodeRabbit on #1180). Where storage refuses the write, or the read fails as the page loads again, nothing is carried
+ *  (`computer-use.md` names that case). */
 const SNAPSHOT_UNCONFIRMED_KEY = "manut.snapshotUnconfirmed";
 
 function readSavedUnconfirmed(): boolean {
   try {
     return globalThis.sessionStorage?.getItem(SNAPSHOT_UNCONFIRMED_KEY) === "1";
   } catch {
+    // the read failed: nothing carried, as said above
     return false;
   }
 }
@@ -379,6 +382,30 @@ const carriedUnconfirmed = typeof window !== "undefined" && inTauri() && readSav
 let signOutSeq = carriedUnconfirmed ? 1 : 0;
 let confirmedSignOut = 0;
 
+/** Who waits for the carried sign-out to be confirmed (`startSnapshots`): woken once the shell confirms it or a later sign-out, which moves
+ *  the shell past every press read before the carried one as well (CodeRabbit on #1180). */
+const confirmedWaiters = new Set<() => void>();
+
+/** Resolves once the carried sign-out (`seq` 1) or a later one is confirmed (`confirmSignOut`); `cancel` lets go of it unresolved, so no
+ *  waiter outlives the start it was made for. */
+function waitForCarriedConfirmation(): { promise: Promise<void>; cancel: () => void } {
+  if (confirmedSignOut >= 1) return { promise: Promise.resolve(), cancel: () => {} };
+  let wake = () => {};
+  const promise = new Promise<void>((resolve) => {
+    wake = () => {
+      confirmedWaiters.delete(wake);
+      resolve();
+    };
+  });
+  confirmedWaiters.add(wake);
+  return {
+    promise,
+    cancel: () => {
+      confirmedWaiters.delete(wake);
+    },
+  };
+}
+
 /** Confirms sign-out `seq`, told the shell as `sent`, by the shell's answer `n`: only a number at least `sent` does, which only
  *  `Snap::signed_out` gives. A refusal, a lost answer or anything else confirms nothing. Once the latest is confirmed, nothing is carried
  *  over a reload. */
@@ -387,6 +414,7 @@ function confirmSignOut(seq: number, sent: number, n: unknown): void {
   takeUp(n);
   if (seq > confirmedSignOut) confirmedSignOut = seq;
   if (confirmedSignOut >= signOutSeq) saveUnconfirmed(false);
+  for (const wake of [...confirmedWaiters]) wake();
 }
 
 /** Tells the shell of a deliberate sign-out (item 377, snap.rs `Snap::signed_out`), the cleanup's first step (app/signOutClear.ts): the page
@@ -444,12 +472,20 @@ export function startSnapshots(): void {
       .then(async ({ Channel, invoke }) => {
         // A sign-out a page before this one ran and the shell had not confirmed is told to the shell first, before it may hand a press
         // over: the shell gives it a number past every press read before it. Not when this page has signed out since, or confirmed it.
+        // The page listens once that word is answered, or once a later sign-out the shell confirms has moved the shell past those presses
+        // as well, so a word with no answer does not keep the page from listening (CodeRabbit on #1180). A refused or lost word leaves it
+        // unconfirmed: no press opens until a later sign-out is confirmed, or a later load of the page confirms it. The word is not one of
+        // the words the page waits on (`said`), as nothing waits for it once the page listens.
         if (carriedUnconfirmed && signOutSeq === 1 && confirmedSignOut === 0) {
           const sent = fence;
+          const waiter = waitForCarriedConfirmation();
           try {
-            confirmSignOut(1, sent, await invoke("snapshot_cleared", { cleared: sent }));
-          } catch {
-            // stays unconfirmed: no press opens until a later sign-out is confirmed, or a later load of the page confirms it
+            const answered = invoke("snapshot_cleared", { cleared: sent })
+              .then((n) => confirmSignOut(1, sent, n))
+              .catch(() => undefined);
+            await Promise.race([answered, waiter.promise]);
+          } finally {
+            waiter.cancel();
           }
         }
         // ready to hear before the shell may send: a press that comes the moment it holds the channel is not lost

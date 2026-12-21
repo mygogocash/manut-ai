@@ -312,13 +312,13 @@ person", so this is the design, written before the code, and what was built from
   over with the number it held as the key went down and drops it when a sign-out has come since, kept or not, and the page
   opens it only under the number it holds as it arrives, so a sign-out while a window is read never puts that window's words
   in the next person's box, but for three failures together, given below. The shell's number never goes down: a listen keeps the higher of the shell's and the page's and
-  is answered with it, so a page loaded again after a sign-out whose number its storage refused to keep takes that number up,
+  is answered with it, so a page loaded again after a sign-out whose number its storage did not keep or give back takes that number up,
   and each sign-out is given a number of its own, past every one the shell gave before and at least the page's, which the
   page takes up (`Snap::signed_out`). The page takes the shell's number up into the number it reads presses under alone
   (`fence`, `computer/snapshot.ts`), apart from its own count of sign-outs (`draftGen`), which keys its boxes and which a
   message held after a sign-out compares as it goes out, so a higher number from the shell makes no box again and stops no
   message. The page keeps that number for a load of itself again in its session storage under a key of its own
-  (`manut.snapshotFence`), where storage takes the write, so a page loaded again starts from the higher of it and its count,
+  (`manut.snapshotFence`), where storage takes the write and gives it back, so a page loaded again starts from the higher of it and its count,
   and tells the shell, at each sign-out, the number that sign-out moved it to, taken as the sign-out is said, so two
   sign-outs close together tell the shell two numbers and leave it level with the page. Until that answer comes the page opens no press, since its own number may then be one
   the shell gave an earlier sign-out, and the person presses again. A word the shell did not confirm (refused, lost, or
@@ -327,12 +327,16 @@ person", so this is the design, written before the code, and what was built from
   press read before it, even while an earlier word has no answer (`snapshotCleared`, `openHanded`); a listen's answer
   confirms none. The page keeps the unconfirmed sign-out in its session storage (`manut.snapshotUnconfirmed`), so a page
   loaded again still refuses every press, tells the shell of that sign-out before it listens (`startSnapshots`), and opens
-  presses again once the shell confirms it. So a press read before a sign-out is not the next person's, a page loaded
-  again included, unless three failures come together: the page's storage refused `manut.snapshotUnconfirmed` at that
-  sign-out while the page loaded again starts on the shell's old number (because storage refused the press number at that
-  sign-out or an earlier one, or because the shell heard a listen and a sign-out in the order that left it ahead of the
-  number kept), that sign-out's word was not confirmed, and main's page loaded again while the shell still held or handed
-  over a press read before it.
+  presses again once the shell confirms it. It listens once that word is answered, or once a later sign-out the shell
+  confirms has moved the shell past those presses too, so a word with no answer does not stop it listening. Should the
+  shell have heard that sign-out's word before the reload, with the page gone before its answer came, the word at the
+  start moves the shell once more and drops a press read during the reload, which the person presses again. So a press
+  read before a sign-out is not the next person's, a page loaded again included, unless three failures come together: the
+  page loaded again does not have `manut.snapshotUnconfirmed` (storage refused the write at that sign-out, or the read
+  fails as the page loads again) while it starts on the shell's old number (because the press number was not kept at that
+  sign-out or an earlier one, its write refused or its read failed, or because the shell heard a listen and a sign-out in
+  the order that left it ahead of the number kept), that sign-out's word was not confirmed, and main's page loaded again
+  while the shell still held or handed over a press read before it.
 - **No permission, no surprise.** Without Accessibility the key reads nothing and Manut AI opens on one line ("To read a
   window, Manut AI needs Accessibility...") with the same Open button Settings › Computer has, which opens the pane and
   grants nothing. macOS is never asked: no prompting call is named in `computer/` (`mod.rs`

@@ -510,6 +510,49 @@ describe("the page's side of the snapshot's key", () => {
     expect(tauri.invoked).toEqual([]);
   });
 
+  // CodeRabbit on #1180, its eleventh round: a page loaded again tells the shell of the sign-out it carries before it listens, and that
+  // word has no answer. A later sign-out the shell confirms moves the shell past every press read before the carried one too, so the page
+  // listens then, and what the shell hands over on the channel after it opens as usual.
+  it("listens once a later sign-out is confirmed while the carried sign-out's word has no answer, and opens what the channel brings after it", async () => {
+    const kept = storage(() => false);
+    kept.set("manut.snapshotFence", "2");
+    kept.set("manut.snapshotUnconfirmed", "1");
+    const shell = fakeShell();
+    await shell.answer("snapshot_listen", { cleared: 2 });
+    const c = counted();
+    let clears = 0;
+    tauri.answer = (command, args) => {
+      if (command !== "snapshot_cleared" || args?.again === true) return shell.answer(command, args);
+      clears += 1;
+      c.count();
+      // the carried sign-out's word never reaches the shell, and is never answered
+      return clears === 1 ? new Promise(() => {}) : shell.answer(command, args);
+    };
+    const snap = await import("./snapshot");
+    const { clearHalfDone } = await import("../app/signOutClear");
+    snap.startSnapshots();
+    await c.asked(1);
+    await turns();
+    // the word goes first, and the page does not listen while it has no answer
+    expect(told()).toEqual([{ cleared: 2 }]);
+    expect(asked()).toEqual([]);
+    expect(tauri.channels).toHaveLength(0);
+    // not `snapshotAnsweredForTests`, which would wait on the page's start: the later sign-out's word is asked, and then the page's steps
+    // run a turn at a time, a bounded number of them, until it listens
+    clearHalfDone({ dispatch: () => {} });
+    await c.asked(2);
+    for (let i = 0; i < 50 && asked().length === 0; i++) await Promise.resolve();
+    expect(shell.number()).toBe(3);
+    expect(told()).toEqual([{ cleared: 2 }, { cleared: 3 }]);
+    expect(asked().map(([, args]) => args?.cleared)).toEqual([3]);
+    expect(tauri.channels).toHaveLength(1);
+    // a press read before that sign-out opens nowhere, and one after it opens
+    tauri.channels[0].onmessage({ cleared: 2, kind: "needs", what: "accessibility" });
+    expect(await noticeKind()).toBe("none");
+    tauri.channels[0].onmessage({ cleared: 3, kind: "needs", what: "accessibility" });
+    expect(await noticeKind()).toBe("needs");
+  });
+
   // CodeRabbit on #1180, its fourth round: on a page loaded again after a sign-out its storage refused, the shell answers the next sign-out
   // with a number above the page's own count. A message the next person sends while an answer runs waits under the page's count, and the
   // shell's number, coming after it, is the snapshots' alone: the message still goes when the turn ends.
