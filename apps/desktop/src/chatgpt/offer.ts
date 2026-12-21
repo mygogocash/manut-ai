@@ -12,12 +12,19 @@ const OFFER_KEY = "manut.chatgptOffer";
 const OFFER_PENDING = "pending";
 const OFFER_DONE = "1";
 const EXPLICIT_DISMISSED_KEY = "manut.chatgptOffer.dismissed";
+const PENDING_EXPLICIT_KEY = "manut.chatgptOffer.pendingExplicit";
 
 /** Maximum characters inspected when matching an explicit chat request to import from ChatGPT. */
 export const MAX_CHATGPT_MATCH_CHARS = 500;
 
 /** Maximum dismissed explicit-request scopes (`shop:chat:msgId`) kept in memory and storage; oldest entries drop past this cap. */
 export const MAX_DISMISSED_EXPLICIT_SCOPES = 200;
+
+/** Maximum pending ephemeral dismissal fingerprints kept across reloads before `chat.opened` hydration; oldest entries drop past this cap. */
+export const MAX_PENDING_EXPLICIT_SCOPES = 50;
+
+/** Timestamp tolerance (seconds) when matching a pending pre-hydration dismissal against a hydrated runtime user message. */
+export const PENDING_EXPLICIT_WINDOW_S = 120;
 
 /** Maximum chat scopes tracked in memory as having completed a live assistant result in this app run. */
 export const MAX_LIVE_RESULT_SCOPES = 200;
@@ -29,10 +36,18 @@ interface ActiveAutoOffer {
   chat: string;
 }
 
+interface PendingExplicitEntry {
+  shop: string;
+  chat: string;
+  hash: string;
+  at: number;
+}
+
 let status: OfferStatus | null = null;
 let activeAutoOffer: ActiveAutoOffer | null = null;
 let dismissedExplicit: string[] | null = null;
 let dismissedEphemeralExplicit: string[] = [];
+let pendingExplicit: PendingExplicitEntry[] | null = null;
 let liveCompletedChats: string[] = [];
 const listeners = new Set<() => void>();
 
@@ -76,6 +91,65 @@ function readDismissedExplicit(): string[] {
   return dismissedExplicit;
 }
 
+/** Non-reversible 64-bit FNV-1a hex digest of normalized prompt text so pre-hydration reconciliation never writes raw
+ *  user message text into localStorage. */
+function hashPromptText(text: string): string {
+  const norm = text.trim();
+  let h1 = 0x811c9dc5;
+  let h2 = 0x050c5d1f;
+  for (let i = 0; i < norm.length; i += 1) {
+    const code = norm.charCodeAt(i);
+    h1 ^= code;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= code ^ ((i + 1) & 0xff);
+    h2 = Math.imul(h2, 0x01000193);
+  }
+  return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
+}
+
+function readPendingExplicit(): PendingExplicitEntry[] {
+  if (pendingExplicit === null) {
+    try {
+      const raw = localStorage.getItem(PENDING_EXPLICIT_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        const clean: PendingExplicitEntry[] = [];
+        for (const entry of parsed) {
+          if (
+            entry &&
+            typeof entry === "object" &&
+            !Array.isArray(entry) &&
+            typeof (entry as Record<string, unknown>).shop === "string" &&
+            typeof (entry as Record<string, unknown>).chat === "string" &&
+            typeof (entry as Record<string, unknown>).hash === "string" &&
+            typeof (entry as Record<string, unknown>).at === "number" &&
+            Number.isFinite((entry as Record<string, unknown>).at)
+          ) {
+            const e = entry as PendingExplicitEntry;
+            if (e.chat.length > 0 && e.hash.length > 0) clean.push({ shop: e.shop, chat: e.chat, hash: e.hash, at: e.at });
+          }
+        }
+        pendingExplicit = clean.slice(-MAX_PENDING_EXPLICIT_SCOPES);
+      } else {
+        pendingExplicit = [];
+      }
+    } catch {
+      pendingExplicit = [];
+    }
+  }
+  return pendingExplicit;
+}
+
+function writePendingExplicit(next: PendingExplicitEntry[]): void {
+  pendingExplicit = next;
+  try {
+    if (next.length === 0) localStorage.removeItem(PENDING_EXPLICIT_KEY);
+    else localStorage.setItem(PENDING_EXPLICIT_KEY, JSON.stringify(next));
+  } catch {
+    /* no storage: stays in memory for this run */
+  }
+}
+
 /** Whether a message id is an unhydrated client-local id (`local-N`) whose counter restarts at 0 on app restart. */
 export function isEphemeralMessageId(messageId: string): boolean {
   return messageId.startsWith("local-");
@@ -98,13 +172,31 @@ export function isExplicitChatgptOfferDismissed(scope: string): boolean {
 
 /** Records an explicit inline offer scope as dismissed. Durable runtime ids persist in `manut.chatgptOffer.dismissed`
  *  (capped at `MAX_DISMISSED_EXPLICIT_SCOPES`); ephemeral `local-N` ids stay in memory only so restarting `localSeq` at 0
- *  never collides with a fresh request, and reconcile to durable storage when history hydration replaces the local row. */
-export function dismissExplicitChatgptOffer(scope: string, ephemeral = false): void {
+ *  never collides with a fresh request, and optionally record a hashed pre-hydration fingerprint (`pending`) so reloading
+ *  before `chat.opened` still promotes the hydrated runtime message id without matching fresh `local-N` sends. */
+export function dismissExplicitChatgptOffer(
+  scope: string,
+  ephemeral = false,
+  pending?: { shop: string | null; chat: string; text: string; at: number },
+): void {
   if (!scope) return;
   if (ephemeral) {
-    if (dismissedEphemeralExplicit.includes(scope)) return;
-    dismissedEphemeralExplicit = [...dismissedEphemeralExplicit, scope].slice(-MAX_DISMISSED_EXPLICIT_SCOPES);
-    emit();
+    let changed = false;
+    if (!dismissedEphemeralExplicit.includes(scope)) {
+      dismissedEphemeralExplicit = [...dismissedEphemeralExplicit, scope].slice(-MAX_DISMISSED_EXPLICIT_SCOPES);
+      changed = true;
+    }
+    if (pending && pending.chat && pending.text.trim() && Number.isFinite(pending.at)) {
+      const entry: PendingExplicitEntry = {
+        shop: pending.shop ?? "",
+        chat: pending.chat,
+        hash: hashPromptText(pending.text),
+        at: pending.at,
+      };
+      writePendingExplicit([...readPendingExplicit(), entry].slice(-MAX_PENDING_EXPLICIT_SCOPES));
+      changed = true;
+    }
+    if (changed) emit();
     return;
   }
   const current = readDismissedExplicit();
@@ -126,6 +218,41 @@ export function reconcileExplicitChatgptOfferId(shop: string | null, chat: strin
   if (!dismissedEphemeralExplicit.includes(oldScope)) return;
   dismissedEphemeralExplicit = dismissedEphemeralExplicit.filter((s) => s !== oldScope);
   dismissExplicitChatgptOffer(explicitOfferScope(shop, chat, durableId), isEphemeralMessageId(durableId));
+}
+
+/** Matches hydrated durable runtime user messages on `chat.opened` against pending pre-hydration dismissals persisted before
+ *  a reload, promoting each matched durable runtime id into `manut.chatgptOffer.dismissed` and consuming the pending entry.
+ *  Never matches ephemeral `local-N` sends so a fresh send after restart never collides. */
+export function reconcilePendingExplicitChatgptOffers(
+  shop: string | null,
+  chat: string,
+  messages: readonly { id: string; role: string; text: string; ts: number }[],
+): void {
+  const cur = readPendingExplicit();
+  if (cur.length === 0 || messages.length === 0) return;
+  const shopKey = shop ?? "";
+  const remaining = [...cur];
+  let consumed = false;
+  for (const m of messages) {
+    if (m.role !== "user" || isEphemeralMessageId(m.id) || !m.text.trim()) continue;
+    const hash = hashPromptText(m.text);
+    const idx = remaining.findIndex(
+      (p) =>
+        p.shop === shopKey &&
+        p.chat === chat &&
+        p.hash === hash &&
+        m.ts >= p.at - PENDING_EXPLICIT_WINDOW_S &&
+        m.ts <= p.at + PENDING_EXPLICIT_WINDOW_S,
+    );
+    if (idx === -1) continue;
+    remaining.splice(idx, 1);
+    consumed = true;
+    dismissExplicitChatgptOffer(explicitOfferScope(shop, chat, m.id), false);
+  }
+  if (consumed) {
+    writePendingExplicit(remaining);
+    emit();
+  }
 }
 
 /** Marks that a live (non-hydrated, non-replay) assistant result completed in `{ shop, chat }` during this run, so
@@ -253,12 +380,13 @@ export function useHasLiveChatResult(shop: string | null, chat: string): boolean
   );
 }
 
-/** For tests: forget what was read, active inline claim, ephemeral dismissals, and live completion markers. */
+/** For tests: forget what was read, active inline claim, ephemeral/pending dismissals, and live completion markers. */
 export function resetChatgptOfferForTests(): void {
   status = null;
   activeAutoOffer = null;
   dismissedExplicit = null;
   dismissedEphemeralExplicit = [];
+  pendingExplicit = null;
   liveCompletedChats = [];
 }
 
@@ -314,12 +442,12 @@ export function hasCompletedChatResult(items: readonly ChatItem[] | undefined, r
 }
 
 /** Returns the newest non-seeded user message in a chat timeline, used to detect explicit ChatGPT import requests. */
-export function latestChatUserMessage(items: readonly ChatItem[] | undefined): { id: string; text: string } | null {
+export function latestChatUserMessage(items: readonly ChatItem[] | undefined): { id: string; text: string; sent: string; ts: number } | null {
   if (!items || items.length === 0) return null;
   for (let i = items.length - 1; i >= 0; i -= 1) {
     const item = items[i];
     if (item && item.kind === "user" && !item.error && !item.id.startsWith("seed-") && item.text.trim()) {
-      return { id: item.id, text: item.text };
+      return { id: item.id, text: item.text, sent: item.sent ?? item.text, ts: item.ts };
     }
   }
   return null;

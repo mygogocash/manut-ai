@@ -18,7 +18,15 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { setDraftShop, shopOf } from "../app/draftScope";
-import { armChatgptOffer, clearChatgptAutoOfferOnScopeChange, hasCompletedChatResult, reconcileExplicitChatgptOfferId, recordLiveChatResult } from "../chatgpt/offer";
+import {
+  armChatgptOffer,
+  clearChatgptAutoOfferOnScopeChange,
+  hasCompletedChatResult,
+  isEphemeralMessageId,
+  reconcileExplicitChatgptOfferId,
+  reconcilePendingExplicitChatgptOffers,
+  recordLiveChatResult,
+} from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -629,8 +637,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shops") {
       setDraftShop(state.shops.current);
       clearChatgptAutoOfferOnScopeChange(state.shops.current);
+      if (state.shops.current !== null) {
+        // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup.
+        for (const [chatKey, chat] of Object.entries(state.chats)) {
+          if (!chat.loaded) continue;
+          const msgs = chat.items
+            .filter((i): i is MessageItem => i.kind === "user" && !isEphemeralMessageId(i.id))
+            .map((i) => ({ id: i.id, role: "user" as const, text: i.sent ?? i.text, ts: i.ts }));
+          if (msgs.length) reconcilePendingExplicitChatgptOffers(state.shops.current, chatKey, msgs);
+        }
+      }
     }
-    // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates.
+    // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened).
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       if (prevItems?.length) {
@@ -638,9 +657,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId);
         }
       }
+      reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages);
     }
-    // Record completed live (non-hydrated, non-replay) assistant results so restored history never burns the pending ChatGPT offer.
-    if (a.type === "event" && ((a.ev.event === "message" && !a.ev.watch) || (a.ev.event === "turn.end" && a.ev.outcome === "done" && a.ev.replay !== true))) {
+    // Record completed live (non-hydrated, non-replay) assistant results so restored history or replayed events never burn the pending ChatGPT offer.
+    if (a.type === "event" && a.ev.replay !== true && ((a.ev.event === "message" && !a.ev.watch) || (a.ev.event === "turn.end" && a.ev.outcome === "done"))) {
       const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
       const chat = state.chats[key];
       if (chat && hasCompletedChatResult(chat.items, !!chat.turn)) {

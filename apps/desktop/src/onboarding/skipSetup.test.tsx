@@ -15,8 +15,9 @@ import { closeChatgpt } from "../chatgpt/open";
 import { setChatStoreForTests } from "../chatgpt/store";
 import { DICT, LANGS, setLang } from "../i18n";
 import { BUDDY } from "../lib/lead";
+import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
-import { getStore } from "../state/store";
+import { createStore, getStore } from "../state/store";
 import { FIRST_RUN_ASK_KEY, ONBOARDED_KEY, startFlow } from "./flow";
 import { EMPTY_SHOP, SHOP_KEY } from "./shop";
 import { ShopSettings } from "./ShopSettings";
@@ -588,6 +589,124 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       store.dispatch({
         type: "event",
         ev: { event: "message", bot: BUDDY, id: "live-a-1", text: "Here is your live result." },
+        now: Date.now(),
+      });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("first-result");
+    expect(localStorage.getItem("manut.chatgptOffer")).toBe("1");
+  });
+
+  it("preserves an ephemeral local-N explicit dismissal across a reload BEFORE chat.opened hydration and still shows a fresh send after restart", async () => {
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    const sharedStore = getStore();
+    sharedStore.dispatch({ type: "ui.firstRun", flow: null });
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    // 1. Perform a REAL send through store.actions.send against a persistent MockHost.
+    const mockHost = new MockHost();
+    const firstStore = createStore(new MockRuntime(mockHost), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await firstStore.actions.init();
+    await firstStore.actions.selectBot(BUDDY);
+    await firstStore.actions.send("Import my ChatGPT chats");
+
+    const sentItems = firstStore.getState().chats[BUDDY]?.items ?? [];
+    const localMsg = [...sentItems].reverse().find((i) => i.kind === "user");
+    expect(localMsg?.id).toBe("local-1");
+
+    // 2. Render the inline offer and dismiss it while the message still has its ephemeral local-1 id.
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={BUDDY} items={sentItems} running={false} />);
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    expect(localStorage.getItem("manut.chatgptOffer.dismissed") ?? "").not.toContain("local-1");
+
+    // 3. Simulate a full reload BEFORE chat.opened hydration runs: unmount, clear all in-memory offer state, and recreate the store.
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    const reloadedStore = createStore(new MockRuntime(mockHost), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await reloadedStore.actions.init();
+    await reloadedStore.actions.selectBot(BUDDY);
+
+    // 4. After chat.opened hydrates the persisted runtime row, the dismissed explicit offer remains suppressed.
+    const hydratedItems = reloadedStore.getState().chats[BUDDY]?.items ?? [];
+    const hydratedUser = [...hydratedItems].reverse().find((i) => i.kind === "user" && !i.id.startsWith("seed-"));
+    expect(hydratedUser).toBeDefined();
+    expect(hydratedUser?.id.startsWith("local-")).toBe(false);
+
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={BUDDY} items={hydratedItems} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // 5. A brand-new real send after restart (reusing localSeq = 0 -> local-1) must NOT collide and MUST show the offer.
+    await reloadedStore.actions.send("Import my ChatGPT chats");
+    const afterRestartItems = reloadedStore.getState().chats[BUDDY]?.items ?? [];
+    const freshLocal = [...afterRestartItems].reverse().find((i) => i.kind === "user");
+    expect(freshLocal?.id).toBe("local-1");
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={BUDDY} items={afterRestartItems} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+  });
+
+  it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    armChatgptOffer();
+    expect(localStorage.getItem("manut.chatgptOffer")).toBe("pending");
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+      root.render(<Chat />);
+    });
+    const nowSec = Math.floor(Date.now() / 1000) + 120;
+    // Hydrate a prior user message, then emit a replayed assistant message event while no turn is active.
+    act(() => {
+      store.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: Date.now(),
+        res: {
+          session_id: "s-replay",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "hist-u-replay", role: "user", text: "Earlier task", ts: nowSec }],
+        },
+      });
+      store.dispatch({
+        type: "event",
+        ev: { event: "message", bot: BUDDY, id: "hist-a-replay", text: "Replayed answer", replay: true },
+        now: Date.now(),
+      });
+    });
+    await flush();
+
+    // Replayed message event must NOT mark history as live or burn the pending offer.
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    expect(localStorage.getItem("manut.chatgptOffer")).toBe("pending");
+
+    // A genuine non-replayed live completion now claims and renders the inline offer once.
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "local-after-replay", text: "Live task", now: Date.now() });
+      store.dispatch({
+        type: "event",
+        ev: { event: "message", bot: BUDDY, id: "live-after-replay", text: "Fresh live result." },
         now: Date.now(),
       });
     });

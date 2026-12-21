@@ -931,7 +931,14 @@ export function ChatgptInlineOffer({
     moveFocusOutOfInlineOffer();
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope && latest) dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id));
+    if (showExplicit && explicitScope && latest) {
+      dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id), {
+        shop: shopKey,
+        chat: chatKey,
+        text: latest.sent,
+        at: latest.ts,
+      });
+    }
   };
 
   const onYes = () => {
@@ -939,7 +946,14 @@ export function ChatgptInlineOffer({
     openingDialogRef.current = true;
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope && latest) dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id));
+    if (showExplicit && explicitScope && latest) {
+      dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id), {
+        shop: shopKey,
+        chat: chatKey,
+        text: latest.sent,
+        at: latest.ts,
+      });
+    }
     openChatgpt({ kind: "import" });
   };
 

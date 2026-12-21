@@ -24,6 +24,8 @@ import {
   matchChatgptImportRequest,
   MAX_CHATGPT_MATCH_CHARS,
   MAX_DISMISSED_EXPLICIT_SCOPES,
+  MAX_PENDING_EXPLICIT_SCOPES,
+  reconcilePendingExplicitChatgptOffers,
   resetChatgptOfferForTests,
   setupSeen,
   shouldOfferChatgpt,
@@ -188,6 +190,30 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(firstScope)).toBe(false);
     expect(isExplicitChatgptOfferDismissed(lastScope)).toBe(true);
   });
+  it("caps persisted pre-hydration pending explicit dismissals at MAX_PENDING_EXPLICIT_SCOPES, drops oldest, and stores no raw text or local-N ids", () => {
+    const kept = fakeStorage();
+    for (let i = 0; i <= MAX_PENDING_EXPLICIT_SCOPES; i += 1) {
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", `local-${i + 1}`), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: `Import ChatGPT batch ${i}`,
+        at: 1000 + i,
+      });
+    }
+    const raw = kept.get("manut.chatgptOffer.pendingExplicit")!;
+    expect(JSON.parse(raw)).toHaveLength(MAX_PENDING_EXPLICIT_SCOPES);
+    expect(raw).not.toContain("local-");
+    expect(raw).not.toContain("Import ChatGPT batch");
+
+    // Simulate reload before chat.opened: oldest (batch 0) dropped, newest (batch MAX) reconciles to durable id.
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "srv-0", role: "user", text: "Import ChatGPT batch 0", ts: 1000 },
+      { id: "srv-last", role: "user", text: `Import ChatGPT batch ${MAX_PENDING_EXPLICIT_SCOPES}`, ts: 1000 + MAX_PENDING_EXPLICIT_SCOPES },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "srv-0"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "srv-last"))).toBe(true);
+  });
 });
 
 describe("first result and explicit request detection", () => {
@@ -210,7 +236,12 @@ describe("first result and explicit request detection", () => {
 
   it("finds the newest non-seeded user message", () => {
     expect(latestChatUserMessage([seedUser, seedReply])).toBeNull();
-    expect(latestChatUserMessage([seedUser, liveUser, liveReply])).toEqual({ id: "u-1", text: "Help me plan my week" });
+    expect(latestChatUserMessage([seedUser, liveUser, liveReply])).toEqual({
+      id: "u-1",
+      text: "Help me plan my week",
+      sent: "Help me plan my week",
+      ts: 200,
+    });
   });
 
   it("matches explicit ChatGPT import requests across EN, TH, JA, KO, and ZH while rejecting negations and oversize input", () => {
