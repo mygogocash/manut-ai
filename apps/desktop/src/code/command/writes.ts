@@ -250,7 +250,7 @@ const GIT: Record<string, Known> = {
 GIT["git stash save"] = GIT["git stash push"];
 GIT["git stash pop"] = GIT["git stash apply"];
 
-// ---- gh's, docker's, cargo's and Python's (item 287b) ------------------------------------------------------------------
+// ---- gh's, docker's, cargo's, Python's and Terraform's (item 287b) -----------------------------------------------------
 //
 // gh 2.106.1 (`gh help <command>`): left out of `pr create` are `--attach` (it uploads the file it names), `--recover` (it
 // reads a file), `-e` and `--editor` (an editor), and `-w`, `--web` and `-R`, `--repo`, which `gh` reads before; its `-F`,
@@ -258,18 +258,24 @@ GIT["git stash pop"] = GIT["git stash apply"];
 // and such a request always asks. Left out of `pr checkout` are `-f` and `--force` (the local branch reset to the
 // request's, its own commits lost), `--recurse-submodules`, `--worktree` (a checkout written elsewhere) and `-R` (a request
 // fetched from another repository); of `repo clone`, every word after `--` (git's own options for the clone,
-// `--upload-pack` among them). Every gh flag also takes `=true` or `=false`, which the list reads as no flag, so it asks. docker's `build` leaves out what pushes or exports the
-// image (`--push`, `-o`, `--output`), the secrets, keys and contexts it hands the build (`--secret`, `--ssh`,
-// `--build-context`), what writes a file (`--iidfile`, `--metadata-file`), what pulls (`--pull`), the host's network and
-// entitlements (`--network`, `--allow`, `--add-host`), and the caches, attestations, policies and builders it names;
-// compose's `down` leaves out `-v` and `--volumes`, `--rmi` and `--remove-orphans`, which delete what the command does not
-// name, `up` those and `--pull`, `-V`, `--watch` and `--menu`, and `build` `--push`, `--pull`, `--ssh`, `--builder` and its
-// attestations. Of compose's other commands, of `image prune`, `container prune`, `volume prune`, `image rm` and
-// `container rm` (whose help this docker printed as its general usage), and of everything podman does (not installed), no
-// option was read. cargo leaves out `--config` (any setting, a wrapper that runs a program among them), `-Z`, `--open` (a
-// browser), `--git`, `--registry` and `--base` of `add`, and the unstable `--artifact-dir`, `--unit-graph` and
-// `--output-format`. venv leaves out `--clear` (it deletes what the folder holds) and `--upgrade-deps` (it fetches pip
-// and setuptools from PyPI).
+// `--upload-pack` among them). Every gh flag also takes `=true` or `=false`, which the list reads as no flag, so it asks.
+//
+// docker 29.10.2 with Compose 5.8.1 (`docker <command> --help`): `build` leaves out what pushes or exports the image
+// (`--push`, `-o`, `--output`), the secrets, keys and contexts it hands the build (`--secret`, `--ssh`, `--build-context`),
+// `--build-arg` (a name with no value hands the build the person's environment variable of that name, which a step of the
+// Dockerfile can send anywhere), what writes a file (`--iidfile`, `--metadata-file`), what pulls (`--pull`), the host's
+// network and entitlements (`--network`, `--allow`, `--add-host`), and the caches, attestations, policies and builders it
+// names. compose's `down` leaves out `-v` and `--volumes`, `--rmi` and `--remove-orphans`, which delete what the command
+// does not name; `up` those and `--pull`, `-V`, `--watch`, `--menu` and `-y`, `--yes` (a yes to every prompt, among them
+// the one that recreates a volume and loses its data); `build` `--build-arg`, `--print` (the bake file, with the variables
+// filled in from the person's environment), `--push`, `--pull`, `--ssh`, `--builder` and its attestations. Of compose's
+// other commands and of everything podman does (not installed), no option was read, so they take none.
+//
+// cargo 1.100.1 and rustfmt 1.11.0 (`--help`): cargo leaves out `--config` (any setting, a wrapper that runs a program
+// among them), `-Z`, `--open` (a browser), `--git`, `--registry` and `--base` of `add`, and the unstable `--artifact-dir`,
+// `--unit-graph` and `--output-format`. venv (Python 3.9.6) leaves out `--clear` (it deletes what the folder holds) and
+// `--upgrade-deps` (it fetches pip and setuptools from PyPI). Terraform 1.15.5's `fmt -help` lists `-list=false` and
+// `-write=false`, which a flag written with `=` never matches, so they ask; OpenTofu's was not read.
 const CARGO_SHARED = "-v --verbose -q --quiet -h --help --locked --offline --frozen";
 
 const CARGO_BUILD =
@@ -284,25 +290,30 @@ const OTHERS: Record<string, Known> = {
   "gh repo clone": { flags: "--no-upstream --help", values: "-u --upstream-remote-name" },
   "docker build": {
     flags: "--check -D --debug --load --no-cache -q --quiet",
-    values: "--build-arg -f --file --label --platform --progress -t --tag --target --call --no-cache-filter",
+    values: "-f --file --label --platform --progress -t --tag --target --call --no-cache-filter",
   },
   "docker compose up": {
     flags: [
       "--abort-on-container-exit --abort-on-container-failure --always-recreate-deps --attach-dependencies --build -d --detach",
       "--dry-run --force-recreate --no-build --no-color --no-deps --no-log-prefix --no-recreate --no-start --quiet-build",
-      "--quiet-pull --timestamps --wait -y --yes",
+      "--quiet-pull --timestamps --wait",
     ].join(" "),
     values: "--attach --no-attach --exit-code-from -t --timeout --wait-timeout --scale",
   },
   "docker compose down": { flags: "--dry-run", values: "-t --timeout" },
-  "docker compose build": { flags: "--check --dry-run --no-cache --print -q --quiet --with-dependencies", values: "--build-arg -m --memory" },
+  "docker compose build": { flags: "--check --dry-run --no-cache -q --quiet --with-dependencies", values: "-m --memory" },
   "docker compose start": { flags: "--dry-run --wait", values: "--wait-timeout" },
   "docker compose stop": { flags: "--dry-run", values: "-t --timeout" },
   "docker compose restart": { flags: "--dry-run --no-deps", values: "-t --timeout" },
   "docker rm": { flags: "-f --force -l --link -v --volumes" },
   "docker rmi": { flags: "-f --force --no-prune", values: "--platform" },
   "docker system prune": { flags: "-a --all -f --force --volumes", values: "--filter" },
+  "docker image prune": { flags: "-a --all -f --force", values: "--filter" },
+  "docker container prune": { flags: "-f --force", values: "--filter" },
+  "docker volume prune": { flags: "-a --all -f --force", values: "--filter" },
   "docker volume rm": { flags: "-f --force" },
+  // Go's flags, each one word after one dash or two, as `terraform validate`'s in `reads.ts`
+  "terraform fmt": { long1: true, flags: "-diff -check -no-color -recursive" },
   "cargo build": {
     flags: `${CARGO_SHARED} ${CARGO_BUILD}`,
     values: "--message-format --color --exclude -F --features --profile -j --jobs --target-dir -m --manifest-path",
@@ -331,6 +342,10 @@ const OTHERS: Record<string, Known> = {
   },
   "python -m venv": { flags: "-h --help --system-site-packages --symlinks --copies --upgrade --without-pip", values: "--prompt" },
 };
+
+// the same commands under their longer names (their help names each the other's alias)
+OTHERS["docker image rm"] = OTHERS["docker rmi"];
+OTHERS["docker container rm"] = OTHERS["docker rm"];
 
 const WRITE_OPTIONS: Record<string, Known> = { ...GIT, ...OTHERS };
 

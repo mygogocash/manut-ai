@@ -115,6 +115,13 @@ export function textAfter(words: string[], opts: string[]): Set<number> {
  *  asks more. */
 export const takesWord = (next: string | undefined) => next !== undefined && (next === "-" || !next.startsWith("-"));
 
+/** Whether no word before `--` is an option (item 287b): what a program with no list of its options read takes, which is
+ *  none. `-` alone names the input and is no option. */
+export const noOptions = (args: readonly string[]) => {
+  const end = args.indexOf("--");
+  return !(end < 0 ? args : args.slice(0, end)).some((w) => w.startsWith("-") && w !== "-");
+};
+
 /** An option's name as written, in lower case, without its dashes or its value: `--Cache-Dir=x` is `cache-dir`. */
 export const optName = (w: string) => (w.startsWith("-") ? w.replace(/^-+/, "").split("=")[0].toLowerCase() : "");
 

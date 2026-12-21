@@ -700,3 +700,329 @@ describe("export and unset take no option", () => {
     ).toEqual([]);
   });
 });
+
+describe("the languages' own tools (cargo 1.100.1 and rustfmt 1.11.0, Python 3.9.6's venv; go is not installed here)", () => {
+  it("reads the listed options as the step each was, and counts the packages once their options' values are stepped over", () => {
+    expect(
+      misread([
+        ["cargo build --release", "change"],
+        ["cargo build -rq --features serde -p web", "change"],
+        ["cargo doc --no-deps", "change"],
+        ["cargo fmt --all -- --edition 2021", "change"],
+        ["cargo fmt --check", "check"],
+        ["cargo fmt -- --check", "check"],
+        ["cargo add serde --dev", "install"],
+        ["cargo update --precise 1.0.1 serde", "install"],
+        ["cargo remove serde --dev", "install"],
+        ["cargo clean --doc", "delete"],
+        ["python -m venv --prompt x .venv", "change"],
+        ["python3 -V", "read"],
+        ["go build ./...", "change"],
+        ["go list ./...", "read"],
+        ["go list -m", "read"],
+        ["go env GOPATH", "read"],
+        ["go mod tidy", "install"],
+      ]),
+    ).toEqual([]);
+    // `-F derive` names a feature of the one package
+    expect(readCommand("cargo add serde -F derive", at).say).toEqual({ key: "kit.say.add1" });
+  });
+
+  it("asks for a setting, an unstable flag, a browser, another registry, a file rustfmt reads or writes, or an option not listed", () => {
+    expect(
+      misread([
+        ["cargo build --config 'target.x.runner=\"sh\"'", "unknown"],
+        ["cargo build -Zunstable-options", "unknown"],
+        ["cargo build --artifact-dir out", "unknown"],
+        ["cargo build --definitely-unknown", "unknown"],
+        ["cargo build -iZ", "unknown"],
+        ["cargo doc --open", "unknown"],
+        ["cargo fmt -- --config-path ./x.toml", "unknown"],
+        ["cargo fmt -- --emit files", "unknown"],
+        ["cargo fmt -- --config max_width=1", "unknown"],
+        ["cargo add serde --registry other", "unknown"],
+        ["cargo add serde --base x", "unknown"],
+        ["cargo clean --config x", "unknown"],
+        ["cargo update --breaking", "unknown"],
+        ["python3 -m venv --clear .venv", "unknown"],
+        ["python -m venv --upgrade-deps .venv", "unknown"],
+        ["python -m venv --sys .venv", "unknown"],
+        ["python3 --version -X importtime", "unknown"],
+        // go takes only `-m` on `go list`, which item 293 keeps a read
+        ["go build -toolexec ./x ./...", "unknown"],
+        ["go build -o bin/app .", "unknown"],
+        ["go generate -run x ./...", "unknown"],
+        ["go list -export ./...", "unknown"],
+        ["go list -m -json", "unknown"],
+        ["go mod tidy -v", "unknown"],
+        ["go get -u ./...", "unknown"],
+        ["go env -json", "unknown"],
+        ["go doc -all fmt", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("checks every value a listed option takes as the path it may be", () => {
+    expect(
+      wrong(
+        [
+          ["cargo build --manifest-path /Users/fon/other/Cargo.toml", "blocked"],
+          ["cargo build -m /Users/fon/other/Cargo.toml", "blocked"],
+          ["cargo build --target-dir=/Users/fon/t", "blocked"],
+          ["python -m venv /Users/fon/elsewhere", "blocked"],
+          ["cargo build --release", "alone"],
+        ],
+        "edits_and_safe_commands",
+      ),
+    ).toEqual([]);
+    expect(wrong([["cargo add serde --path ../../other", "blocked"], ["cargo add serde --dev", "alone"]], "everything_in_project")).toEqual([]);
+  });
+});
+
+describe("the deployers and docker (docker 29.10.2 with Compose 5.8.1, kubectl 1.36.1, Terraform 1.15.5)", () => {
+  it("reads what changes a cluster as live whatever else the line holds, and a cache or a profile only beside a listed read", () => {
+    expect(
+      misread([
+        ["kubectl apply -f web.yaml --profile=cpu", "live"],
+        ["kubectl delete ns prod --cache-dir=.kc", "live"],
+        ["helm upgrade web ./chart --output-dir out", "live"],
+        ["kubectl exec web --profile=cpu -- sh", "unknown"],
+        ["kubectl get secrets --profile=cpu", "unknown"],
+        ["kubectl get pods --profile=cpu --definitely-unknown", "unknown"],
+        ["helm template web ./chart --output-dir out", "unknown"],
+        ["kubectl get pods --cache-dir=kc", "change"],
+        ["kubectl get pods --profile-output=x.pprof --profile cpu", "change"],
+        ["kubectl logs web --cache-dir kc", "change"],
+        ["kubectl get pods --profile=none", "read"],
+        ["helm template web ./chart", "read"],
+      ]),
+    ).toEqual([]);
+    expect(wrong([["kubectl get pods --cache-dir=/Users/fon/.kube/cache", "blocked"]], "edits_and_safe_commands")).toEqual([]);
+  });
+
+  it("takes no option on the deployers' forms that go alone, none of whose options was read", () => {
+    expect(
+      misread([
+        ["wrangler dev", "change"],
+        ["wrangler whoami", "read"],
+        ["wrangler --version", "read"],
+        ["vercel dev", "change"],
+        ["vercel whoami", "read"],
+        ["netlify dev", "change"],
+        ["netlify status", "read"],
+        ["firebase serve", "change"],
+        ["railway status", "read"],
+        ["cdk synth", "change"],
+        ["cdk diff", "change"],
+        ["wrangler deploy --dry-run", "live"],
+        ["wrangler dev --remote", "unknown"],
+        ["wrangler dev --env-file .env.prod", "unknown"],
+        ["wrangler whoami --account x", "unknown"],
+        ["vercel dev --listen 3001", "unknown"],
+        ["vercel logs --follow x", "unknown"],
+        ["netlify dev --live", "unknown"],
+        ["netlify status --verbose", "unknown"],
+        ["firebase emulators:start --export-on-exit ./data", "unknown"],
+        ["firebase serve --only hosting", "unknown"],
+        ["railway logs --deployment", "unknown"],
+        ["fly status --app x", "unknown"],
+        ["cdk synth --app 'node evil.js'", "unknown"],
+        ["cdk diff --profile prod", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("reads Terraform's fmt from its list, and takes no option on its init or on anything of OpenTofu's", () => {
+    expect(
+      misread([
+        ["terraform fmt", "change"],
+        ["terraform fmt -check -recursive", "change"],
+        ["terraform fmt --diff -no-color", "change"],
+        ["terraform init", "install"],
+        ["tofu fmt", "change"],
+        ["terraform fmt -write=false", "unknown"],
+        ["terraform fmt -check=true", "unknown"],
+        ["terraform init -upgrade", "unknown"],
+        ["terraform init -plugin-dir=./p", "unknown"],
+        ["tofu fmt -check", "unknown"],
+      ]),
+    ).toEqual([]);
+    expect(wrong([["terraform fmt -recursive /Users/fon/other", "blocked"], ["terraform fmt -check -recursive", "alone"]], "edits_and_safe_commands")).toEqual([]);
+  });
+
+  it("reads docker's build, compose and deletes from their lists, and podman's with none", () => {
+    expect(
+      misread([
+        ["docker build -t web .", "change"],
+        ["docker build -f Dockerfile.dev --target web -q .", "change"],
+        ["podman build .", "change"],
+        ["docker compose up -d", "change"],
+        ["docker compose down", "change"],
+        ["docker compose build --no-cache web", "change"],
+        ["docker compose restart web -t 5", "change"],
+        ["docker rm -f web", "delete"],
+        ["docker rmi -f web", "delete"],
+        ["docker image rm --no-prune web", "delete"],
+        ["docker container rm -v web", "delete"],
+        ["docker image prune -a -f", "delete"],
+        ["docker container prune -f", "delete"],
+        ["docker volume prune -a", "delete"],
+        ["docker system prune -af", "delete"],
+        ["docker volume rm -f data", "delete"],
+        ["podman rm web", "delete"],
+        ["docker build --build-arg NPM_TOKEN .", "unknown"],
+        ["docker build --secret id=x,src=.env .", "unknown"],
+        ["docker build -o out .", "unknown"],
+        ["docker build --definitely-unknown .", "unknown"],
+        ["docker compose up -y", "unknown"],
+        ["docker compose up --remove-orphans", "unknown"],
+        ["docker compose down -v", "unknown"],
+        ["docker compose build --build-arg TOKEN", "unknown"],
+        ["docker compose build --print", "unknown"],
+        ["docker compose config -o out.yml", "unknown"],
+        ["docker rm --definitely-unknown web", "unknown"],
+        ["docker container prune --all", "unknown"],
+        ["podman build -t web .", "unknown"],
+        ["podman rm -f web", "unknown"],
+      ]),
+    ).toEqual([]);
+    // a build's context fetched from an address reaches the network, as curl's GET does
+    for (const line of ["docker build git@github.com:x/y.git", "docker build github.com/x/y", "docker build https://github.com/x/y.git"])
+      expect([line, readCommand(line, at).say.key]).toEqual([line, "kit.say.send"]);
+    expect(wrong([["docker build -f /Users/fon/other/Dockerfile .", "blocked"], ["docker build -t web .", "alone"]], "edits_and_safe_commands")).toEqual([]);
+  });
+});
+
+describe("the package managers' own subcommands, and what a script is handed", () => {
+  it("reads every option after an own subcommand, and between `run` and the script, from the list npm's options are read with", () => {
+    expect(
+      misread([
+        ["pnpm install --frozen-lockfile", "install"],
+        ["pnpm add -D vitest", "install"],
+        ["pnpm update -L", "install"],
+        ["yarn --frozen-lockfile", "install"],
+        ["bun audit --json", "check"],
+        ["pnpm ls --depth 1", "read"],
+        ["pnpm run --json", "read"],
+        ["pnpm run build", "change"],
+        ["pnpm test --run", "check"],
+        ["pnpm run test -- --run", "check"],
+        ["pnpm install --config.script-shell=./x.sh", "unknown"],
+        ["pnpm add vitest --definitely-unknown", "unknown"],
+        ["yarn add left-pad -iZ", "unknown"],
+        ["pnpm remove left-pad --definitely-unknown", "unknown"],
+        ["pnpm audit --definitely-unknown", "unknown"],
+        ["pnpm ls --format json", "unknown"],
+        ["pnpm outdated --definitely-unknown", "unknown"],
+        ["pnpm pack --pack-destination out", "unknown"],
+        ["pnpm run --config.script-shell=./x.sh build", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("hands a build, a format or a dev server no option, since what the script runs is not known", () => {
+    expect(
+      misread([
+        ["pnpm build", "change"],
+        ["pnpm format", "change"],
+        ["pnpm dev", "change"],
+        ["pnpm lint:fix", "change"],
+        ["pnpm build --watch", "unknown"],
+        ["pnpm run build -- --watch", "unknown"],
+        ["npm run build -- --watch", "unknown"],
+        ["yarn build --mode prod", "unknown"],
+        ["pnpm dev --port 3000", "unknown"],
+        ["pnpm lint:fix --cache", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("checks every value a listed option takes as the path it may be", () => {
+    expect(wrong([["pnpm add /Users/fon/other/pkg", "blocked"], ["pnpm --dir /Users/fon/other install", "blocked"], ["pnpm add -D vitest", "alone"]], "everything_in_project")).toEqual([]);
+  });
+});
+
+describe("uv, poetry, pipenv, bundle and composer take no option where they go alone", () => {
+  it("asks for any option, and leaves their plain forms and the reads of `uv pip` as they were", () => {
+    expect(
+      misread([
+        ["uv sync", "install"],
+        ["uv add requests", "install"],
+        ["uv build", "change"],
+        ["uv tree", "read"],
+        ["uv pip install requests", "install"],
+        ["uv pip compile requirements.in", "change"],
+        ["uv pip list --format json", "read"],
+        ["uv run pytest", "check"],
+        ["poetry install", "install"],
+        ["bundle install", "install"],
+        ["composer install", "install"],
+        ["composer require foo/bar", "install"],
+        ["uv sync --frozen", "unknown"],
+        ["uv add requests --dev", "unknown"],
+        ["uv lock --upgrade", "unknown"],
+        ["uv build --out-dir dist", "unknown"],
+        ["uv tree --depth 1", "unknown"],
+        ["uv pip install -r requirements.txt", "unknown"],
+        ["uv pip compile requirements.in -o requirements.txt", "unknown"],
+        ["poetry install --no-root", "unknown"],
+        ["bundle install --path vendor", "unknown"],
+        ["composer require foo/bar --dev", "unknown"],
+        ["composer install --working-dir=/tmp/x", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("the frameworks and bundlers take no option, and turbo and nx read every task's own", () => {
+  it("asks for any option on a build or a run, and for one turbo's list does not have on any task", () => {
+    expect(
+      misread([
+        ["vite build", "change"],
+        ["vite", "change"],
+        ["next dev", "change"],
+        ["webpack", "change"],
+        ["turbo build", "change"],
+        ["turbo build --filter=web", "change"],
+        ["nx build web", "change"],
+        ["turbo run test --filter=web", "check"],
+        ["turbo test -- --run", "check"],
+        ["vite deploy --x", "live"],
+        ["vite build --config ./evil.config.js", "unknown"],
+        ["vite --port 3000", "unknown"],
+        ["next dev -p 3001", "unknown"],
+        ["esbuild src/index.ts --bundle --outfile=dist/out.js", "unknown"],
+        ["webpack --config x.js", "unknown"],
+        ["turbo build --cache-dir .t", "unknown"],
+        ["turbo run build --definitely-unknown", "unknown"],
+        ["turbo build -- --watch", "unknown"],
+        ["nx build web --prod", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+});
+
+describe("timeout (macOS's `man timeout`) and a runtime's version", () => {
+  it("reads timeout's listed options before the duration, and the program after it as itself", () => {
+    expect(
+      misread([
+        ["timeout 5 ls", "read"],
+        ["timeout -s KILL 5 ls", "read"],
+        ["timeout --signal=KILL 5 ls", "read"],
+        ["timeout -s9 5 ls", "read"],
+        ["timeout -k 2 5 ls", "read"],
+        ["timeout --preserve-status -v -f 5 ls", "read"],
+        ["timeout -- 5 ls", "read"],
+        ["timeout 5 rm -rf dist", "delete"],
+        ["node --version", "read"],
+        ["deno -v", "read"],
+        ["timeout --definitely-unknown 5 ls", "unknown"],
+        ["timeout -fp 5 ls", "unknown"],
+        ["timeout 5", "unknown"],
+        ["node --version -e x", "unknown"],
+        ["node -v --inspect", "unknown"],
+      ]),
+    ).toEqual([]);
+    expect(wrong([["timeout -s KILL 5 cat .env", "refused"], ["timeout -k 2 5 cat /Users/fon/notes.txt", "blocked"], ["timeout -s KILL 5 cat src/a.ts", "alone"]])).toEqual([]);
+  });
+});

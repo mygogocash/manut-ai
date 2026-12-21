@@ -2,7 +2,7 @@
 // Its own file because it is the largest family and shares nothing with the others beyond the verdict helpers.
 import { resolve, samePath, SCP_LIKE, URL_LIKE, WIN_ABS } from "./paths";
 import { readKind, readOptions, verifiesSignature } from "./reads";
-import { has, hasExactly, hasIn, isOpt, live, operands, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
+import { has, hasExactly, hasIn, isOpt, live, noOptions, operands, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
 import { writeOperands, writeOptions } from "./writes";
 import { type GitSettings, type Say, type Where } from "./types";
 
@@ -346,13 +346,6 @@ function outputOf(args: readonly string[]): { args: string[]; output: boolean } 
   return { args: out, output };
 }
 
-/** Whether no word before `--` is an option (item 287b): for git's subcommands that change, delete or send with no list of
- *  their options read, which take none. */
-const noOptions = (args: readonly string[]) => {
-  const end = args.indexOf("--");
-  return !(end < 0 ? args : args.slice(0, end)).some((w) => w.startsWith("-") && w !== "-");
-};
-
 /** git worktree's subcommands that change or delete (`list` reads), each with its own list or none (item 287b). */
 const WORKTREE_WRITES = new Set(["add", "remove", "prune", "move", "lock", "unlock", "repair"]);
 
@@ -439,7 +432,7 @@ function gitStep(words: string[], where: Where): Verdict {
     return o.output ? change() : history();
   };
   // Every step below that changes, deletes or sends is read from its subcommand's list too (item 287b, `writes.ts`), and
-  // one with no list (`noOptions`) takes no option: any other asks.
+  // one with no list takes no option (`noOptions`): any other asks.
   const unread = () => unknownProgram("git");
   const del = (s: Say = say("kit.say.delete")) => v("delete", s, "exact");
   // what may switch, rename or detach the branch checked out, or set where it is pushed (item 120)

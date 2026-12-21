@@ -91,12 +91,13 @@ const GH_REPO = "-R --repo";
 const GH_JSON_REPO = `${GH_JSON} ${GH_REPO}`;
 
 /** kubectl's own options that every read takes (`kubectl options`): which cluster, context, user and namespace of the
- *  person's own settings, how long to wait, and `--profile`, which the kubectl reading has already taken as a change
- *  for any profile but `none` (it writes one). Left out: `--as` and the rest of another identity, a key, a password or a
- *  certificate on the line, `--insecure-skip-tls-verify`, and `-v` and `--vmodule`, which log the requests and responses. */
+ *  person's own settings, how long to wait, and `--profile`, `--profile-output` and `--cache-dir`, which the kubectl
+ *  reading takes as a change once the rest of the line is on its list (any profile but `none` writes one, and the cache
+ *  is a folder it writes). Left out: `--as` and the rest of another identity, a key, a password or a certificate on the
+ *  line, `--insecure-skip-tls-verify`, and `-v` and `--vmodule`, which log the requests and responses. */
 const KUBECTL_FLAGS = "--disable-compression --match-server-version --warnings-as-errors";
 
-const KUBECTL_VALUES = "--cluster --context --user -n --namespace --request-timeout --log-flush-frequency --profile";
+const KUBECTL_VALUES = "--cluster --context --user -n --namespace --request-timeout --log-flush-frequency --profile --profile-output --cache-dir";
 
 /** helm's own options that every read takes (`pkg/cli/environment.go`): which namespace and context of the person's own
  *  settings, how fast to ask, and color. Left out: a token, another identity or a certificate for the cluster, and the

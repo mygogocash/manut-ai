@@ -68,9 +68,14 @@ describe("what a step does", () => {
   });
 
   it("glab mr create opens a merge request, a push as gh pr create is; any other glab is not read (item 100b)", () => {
+    const plain = read("glab mr create");
+    expect(plain).toMatchObject({ action: "push", saves: true, outside: [], say: { key: "kit.say.mr" } });
+    expect(plain.rule).toEqual({ words: ["glab", "mr", "create"], action: "push" });
+    // glab is not installed on the Mac that read the option lists (item 287b), so with any option it asks every time and
+    // is never kept as a rule, in a merge request's words still, which the chat reads to link the request it opens
     const c = read('glab mr create --title "PromptPay QR" --description "Adds a QR." --yes');
-    expect(c).toMatchObject({ action: "push", saves: true, outside: [], say: { key: "kit.say.mr" } });
-    expect(c.rule).toEqual({ words: ["glab", "mr", "create"], action: "push" });
+    expect(c).toMatchObject({ action: "live", saves: true, outside: [], say: { key: "kit.say.mr" } });
+    expect(c.rule).toBeNull();
     // an address among its words may send it to any host, and glab's other commands are not read
     for (const line of ["glab mr create --repo https://gitlab.example.com/g/p --fill", "glab mr merge 12", "glab api projects/1", "glab mr list", "glab repo delete g/p"])
       expect([line, action(line)]).toEqual([line, "unknown"]);
