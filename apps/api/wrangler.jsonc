@@ -208,10 +208,10 @@
         // PostHog AI observability (src/ai-observability.ts), on in dev only: each
         // model call is reported as one $ai_generation event with its model,
         // tokens, latency and cost, never its prompt or answer. The token is the
-        // PostHog project's public, write-only project token (project 214303 on
+        // PostHog project's public, write-only project token ("Manut AI", 834574 on
         // the US cloud), not a secret. Staging and production leave both unset,
         // and then nothing is sent, until the owner turns it on there.
-        "POSTHOG_PROJECT_TOKEN": "phc_UM5i50kvCKW8wTXrInMjQrFWzTplgEpTbAm44WxDuBW",
+        "POSTHOG_PROJECT_TOKEN": "phc_rCvgDtUW2erKbNuXyiKcPxvsk7wsqErgkvrsyPE59qXc",
         "POSTHOG_HOST": "https://us.i.posthog.com",
         // The iPhone app's bundle id (item 241), the topic of its pushes, and
         // with ".push-type.liveactivity" added, of its Live Activity's (item
