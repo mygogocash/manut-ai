@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const shell = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
 
-import { displayView, shellDisplay } from "./displayShell";
+import { displayView, LANE_CLEAR_WAIT_MS, shellDisplay } from "./displayShell";
 import { laneCleared } from "../sessions/windowHeld";
 
 const lane = { kind: "lane", laneId: "lane-1" } as const;
@@ -61,6 +61,78 @@ describe("a lane's window opened after a deliberate sign-out", () => {
       expect(await opening).toEqual(made);
       expect(shell.invoke.mock.calls.map(([command]) => command)).toEqual(["core_lane_cleared", "windows_open_secondary"]);
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  /** The shell's answers to each `core_lane_cleared`, held until the test gives them, and a signal that `n` were asked. */
+  function heldWords() {
+    const answers: (() => void)[] = [];
+    let waiting: { n: number; go: () => void }[] = [];
+    shell.invoke.mockImplementation((command: string) => {
+      if (command !== "core_lane_cleared") return Promise.resolve(made);
+      const p = new Promise<void>((r) => answers.push(r));
+      const due = waiting.filter((x) => answers.length >= x.n);
+      waiting = waiting.filter((x) => answers.length < x.n);
+      for (const x of due) x.go();
+      return p;
+    });
+    return {
+      answers,
+      asked: (n: number) => new Promise<void>((go) => (answers.length >= n ? go() : waiting.push({ n, go }))),
+      commands: () => shell.invoke.mock.calls.map(([command]) => command),
+    };
+  }
+
+  // CodeRabbit on #1180, its sixth round: the first word answered, the second never, so the open waits on and then fails, with the clock
+  // controlled rather than a count of turns guessed
+  it("waits for a second sign-out's word said while it waited, and asks for no window while that one is not answered", async () => {
+    const w = heldWords();
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      laneCleared();
+      await w.asked(1);
+      vi.useFakeTimers();
+      let outcome: unknown = null;
+      const opening = shellDisplay.open(lane).then(
+        (r) => (outcome = r),
+        (e: unknown) => (outcome = e),
+      );
+      laneCleared();
+      await w.asked(2);
+      w.answers[0]!();
+      await vi.advanceTimersByTimeAsync(LANE_CLEAR_WAIT_MS);
+      await opening;
+      expect(String(outcome)).toContain("lane_clear_late");
+      expect(w.commands()).toEqual(["core_lane_cleared", "core_lane_cleared"]);
+    } finally {
+      for (const a of w.answers) a();
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("fails with no window asked for when the shell has not answered within LANE_CLEAR_WAIT_MS, and not a moment before", async () => {
+    const w = heldWords();
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      laneCleared();
+      await w.asked(1);
+      vi.useFakeTimers();
+      let failed: unknown = null;
+      const opening = shellDisplay.open(lane).then(
+        () => "opened",
+        (e: unknown) => (failed = e),
+      );
+      await vi.advanceTimersByTimeAsync(LANE_CLEAR_WAIT_MS - 1);
+      expect(failed).toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      await opening;
+      expect(String(failed)).toContain("lane_clear_late");
+      expect(w.commands()).toEqual(["core_lane_cleared"]);
+    } finally {
+      for (const a of w.answers) a();
+      vi.useRealTimers();
       vi.unstubAllGlobals();
     }
   });

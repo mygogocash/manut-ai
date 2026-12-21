@@ -54,12 +54,34 @@ export function displayView(input: unknown): DisplayView | null {
   return Object.freeze({ target: target.value, lifecycle: r.lifecycle, displayGeneration: generation, viewed: r.viewed, focused: r.focused });
 }
 
+/** How long main waits, at most, for the shell to answer the deliberate sign-outs' words about lane windows before it asks for a lane's
+ *  window (`open`, item 377). The shell answers at once, so a wait this long means it will not: the open fails then, with no window asked
+ *  for, rather than a window made where the shell's fence could still fall on it, or the display left on its way for good. */
+export const LANE_CLEAR_WAIT_MS = 5_000;
+
+/** Runs `ask` once the shell has answered every deliberate sign-out's word about lane windows said so far (`laneClearing`), one said while
+ *  this waited included, with nothing awaited between the last look and `ask`. When they are not all answered within `LANE_CLEAR_WAIT_MS`,
+ *  it fails and `ask` never runs (CodeRabbit on #1180). */
+async function afterLaneClearing<T>(ask: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), LANE_CLEAR_WAIT_MS);
+  });
+  try {
+    for (let word = laneClearing(); ; word = laneClearing()) {
+      if ((await Promise.race([word, late])) === "late") throw new Error("lane_clear_late");
+      if (laneClearing() === word) return ask();
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const shellDisplay: DisplayShell = {
   // the target is the whole of what a page says: no address, label, size or script of its own choosing makes a window
   open: async (target) => {
     // after a deliberate sign-out's word about lane windows is answered, so the shell fences the window open then, never this one
-    await laneClearing();
-    const made = registration(await invoke<unknown>("windows_open_secondary", { target }));
+    const made = registration(await afterLaneClearing(() => invoke<unknown>("windows_open_secondary", { target })));
     if (made.role !== "secondary") throw new Error("window_registration_invalid");
     return made;
   },

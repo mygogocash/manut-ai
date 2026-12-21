@@ -293,6 +293,88 @@ test("a deliberate sign-out lets go of the words the coding queue kept for its w
   expect(queue.heldTextsForTests()).toEqual(["the next words"]);
 });
 
+// CodeRabbit on #1180, its sixth round: Send now stops the running turn, and its end sends the chosen message first. A deliberate sign-out
+// before that end lets go of the signed-out person's Send now as well, so the turn it stopped ends as a Stop does: what the next person
+// queued meanwhile is not sent by the signed-out person's press.
+test("a deliberate sign-out lets go of the signed-out person's Send now, so the turn it stopped does not send the next person's message", async () => {
+  const turn = { id: "t1", startedAt: 1, endedAt: null, steps: [], streaming: "" } as unknown as NonNullable<ReturnType<typeof emptyChat>["turn"]>;
+  let state = { ...initialState(), chats: { "agent:s1": { ...emptyChat(), turn } } } as ReturnType<typeof initialState>;
+  const store = { getState: () => state, dispatch: (a: Action) => void (state = reduce(state, a)) };
+  const inputs: string[] = [];
+  const dropped: string[] = [];
+  const queue = createSteerQueue({
+    store: () => store,
+    keyOf: () => "agent:s1",
+    isAgent: () => true,
+    input: async (_id, i) => void inputs.push(i.kind === "interrupt" ? "interrupt" : `${i.kind}: ${"text" in i ? i.text : ""}`),
+    dispatchChat: (_id, ev) => {
+      if (ev.event === "message.dropped") dropped.push(String(ev.id));
+    },
+    note: () => {},
+    steers: () => false,
+    draftOf: () => "",
+    later: (fn) => fn(),
+  });
+  const hold = (lid: string, text: string) =>
+    queue.hold("s1", "agent:s1", lid, { kind: "send", text, id: lid }, () => store.dispatch({ type: "local.user", bot: "agent:s1", id: lid, text, now: 1, held: true }));
+  hold("l1", "my private words");
+  await queue.pick("s1", "l1", "now");
+  expect(inputs).toEqual(["interrupt"]);
+  raiseDraftGen();
+  store.dispatch({ type: "drafts.cleared" });
+  announceDraftGen();
+  hold("l2", "the next words");
+  // the turn Send now stopped ends now
+  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"]!, turn: null } } };
+  queue.afterTurn("s1", true);
+  expect(inputs).toEqual(["interrupt"]);
+  expect(dropped).toEqual(["l2"]);
+  expect(state.chats["agent:s1"]?.queue ?? []).toEqual([]);
+  expect(queue.heldTextsForTests()).toEqual([]);
+});
+
+test("the signed-out person's Send now failing late leaves the next person's Send now in place", async () => {
+  const turn = { id: "t1", startedAt: 1, endedAt: null, steps: [], streaming: "" } as unknown as NonNullable<ReturnType<typeof emptyChat>["turn"]>;
+  let state = { ...initialState(), chats: { "agent:s1": { ...emptyChat(), turn } } } as ReturnType<typeof initialState>;
+  const store = { getState: () => state, dispatch: (a: Action) => void (state = reduce(state, a)) };
+  const inputs: string[] = [];
+  const dropped: string[] = [];
+  let refuse: (e: Error) => void = () => {};
+  const queue = createSteerQueue({
+    store: () => store,
+    keyOf: () => "agent:s1",
+    isAgent: () => true,
+    input: (_id, i) => {
+      inputs.push(i.kind === "interrupt" ? "interrupt" : `${i.kind}: ${"text" in i ? i.text : ""}`);
+      // the signed-out person's Stop is answered only after the sign-out, with a failure
+      return inputs.length === 1 ? new Promise<void>((_, reject) => (refuse = reject)) : Promise.resolve();
+    },
+    dispatchChat: (_id, ev) => {
+      if (ev.event === "message.dropped") dropped.push(String(ev.id));
+    },
+    note: () => {},
+    steers: () => false,
+    draftOf: () => "",
+    later: (fn) => fn(),
+  });
+  const hold = (lid: string, text: string) =>
+    queue.hold("s1", "agent:s1", lid, { kind: "send", text, id: lid }, () => store.dispatch({ type: "local.user", bot: "agent:s1", id: lid, text, now: 1, held: true }));
+  hold("l1", "my private words");
+  const first = queue.pick("s1", "l1", "now");
+  raiseDraftGen();
+  store.dispatch({ type: "drafts.cleared" });
+  announceDraftGen();
+  hold("l2", "the next words");
+  await queue.pick("s1", "l2", "now");
+  expect(inputs).toEqual(["interrupt", "interrupt"]);
+  refuse(new Error("no answer"));
+  await first;
+  state = { ...state, chats: { "agent:s1": { ...state.chats["agent:s1"]!, turn: null } } };
+  queue.afterTurn("s1", true);
+  expect(inputs).toEqual(["interrupt", "interrupt", "send: the next words"]);
+  expect(dropped).toEqual([]);
+});
+
 /** A lane's own window that holds `words` for main (sessions/windowHeld.ts), as the shell keeps them: `shell` is what the session host is
  *  given, `heard` tells main's page the window holds some, `hold` adds more, `settled` lists how main settled each, and `settledBy(n)`
  *  resolves once main has settled `n` in all. */

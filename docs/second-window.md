@@ -226,11 +226,16 @@ away. The window lists what it holds (`core_lane_held`, `windows/heldSends.ts`):
 (the page that took it went before it said), and one main has not taken can be taken back into the box (`core_lane_unsend`), after which
 it is never sent. A deliberate sign-out in main (item 377) has the core refuse, from that moment and before main gives the lane back, every
 core command of the lane window open then, its sends among them (`Windows::fence_lane`, so `shown_lane` names no lane for it, over a reload
-of main's page too), and then forget every held message of every lane with its words (`core_lane_cleared`, main's alone, in that order). A
-send reads its window under the held messages' lock, so one that read it before the sign-out holds its message before the clear, which
-takes it. A window opened after the sign-out is a new registration and sends as before; main asks the shell for one only once the
-shell has answered the sign-out's `core_lane_cleared`, refused or failed answers included (`laneClearing` in `sessions/windowHeld.ts`,
-awaited by `open` in `windows/displayShell.ts`), so the fence never falls on a window the next person opened. Main's page hands over none it took before the
+of main's page too), and then forget every held message of every lane with its words (`core_lane_cleared`, main's alone, in that order),
+once main's page has loaded the shell's API to send that word (`@tauri-apps/api/core`): should that import fail, `laneCleared` ends the
+wait for the word without sending it, so the lane window open then is not fenced and the core keeps its held messages, which a take
+after the sign-out may send. A send reads its window under the held messages' lock, so one that read it before the sign-out holds its
+message before the clear, which takes it. A window opened after the sign-out is a new registration and sends as before; main asks the
+shell for one only once the shell has answered every sign-out's `core_lane_cleared` said so far, refused or failed answers included and
+one said during the wait too (`laneClearing` in `sessions/windowHeld.ts`, waited for by `open` in `windows/displayShell.ts`), so the
+fence never falls on a window the next person opened, and an open whose answers have not all come within `LANE_CLEAR_WAIT_MS` (5
+seconds) fails with no window asked for. A window the shell made while the scope moved (a sign-out, or a switch of shop or connection)
+is closed before the lane is bound to it (`begin` in `windows/display.ts`). Main's page hands over none it took before the
 sign-out and had not handed over by then: each of those is settled not sent, and the one main was sending is not handed over once the
 sign-out has come, even after the wait for the session's files; its row leaves main's chat at the sign-out, and none of its words name the
 session. One main handed over before the sign-out keeps what became of it: settled sent, or not sent when its send failed, its row then

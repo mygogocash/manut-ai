@@ -53,15 +53,18 @@ export function createSteerQueue(d: SteerQueueDeps) {
    *  over and may give back how to take that back, for a message refused once its hand-over began. */
   const heldInputs = new Map<string, { id: string; input: SendInput; sent?: Sent; gen: number }>();
   const genOf = d.gen ?? draftGen;
-  /** Sessions whose running turn Send now stopped: its end sends the chosen one first and keeps the rest waiting. */
-  const sendingNow = new Set<string>();
+  /** Sessions whose running turn Send now stopped: its end sends the chosen one first and keeps the rest waiting. Each with the number of
+   *  deliberate sign-outs it was pressed under, so a sign-out lets go of the signed-out person's and keeps one pressed since. */
+  const sendingNow = new Map<string, number>();
   const later = d.later ?? ((fn: () => void) => void setTimeout(fn, 0));
   const chatOf = (key: string) => d.store().getState().chats[key];
   // A deliberate sign-out (item 377): its cleanup drops every waiting row (`drafts.cleared`), and the words kept here for them, the
   // signed-out person's, go with them rather than stay in memory. Only what was held under an earlier count goes; a message already taken
   // out to be sent is not here any more and is the drain's (`sendHead`), and one held since is the next person's (CodeRabbit on #1180).
+  // Their Send now goes too: the turn it stopped ends as a Stop does, and the next person's waiting messages are not sent by it.
   (d.onCleared ?? onDraftGen)(() => {
     for (const [lid, h] of heldInputs) if (h.gen !== genOf()) heldInputs.delete(lid);
+    for (const [id, gen] of sendingNow) if (gen !== genOf()) sendingNow.delete(id);
   });
 
   /** The head held message goes out now: the row leaves the queue (moved to the end) before the request, once. */
@@ -169,9 +172,11 @@ export function createSteerQueue(d: SteerQueueDeps) {
         if (!chatOf(key)?.turn) return void sendHead(id);
         // one Stop, however often it is pressed; the stopped turn's end sends this one first
         if (sendingNow.has(id)) return;
-        sendingNow.add(id);
+        const gen = genOf();
+        sendingNow.set(id, gen);
         await d.input(id, { kind: "interrupt" }).catch((e) => {
-          sendingNow.delete(id);
+          // only its own mark: after a sign-out, the next person's Send now may hold the session's
+          if (sendingNow.get(id) === gen) sendingNow.delete(id);
           d.note(id, errText(e));
         });
         return;
