@@ -93,8 +93,10 @@ function packageManager(words: string[], where: Where): Verdict {
     // review of #1221): pnpm hands `view` to npm, which reads `--filter` as a flag, so `pnpm view --filter
     // git@host:x/y.git` asked that host for the address, while pnpm's own list had stepped over it as the filter's value.
     // An option joined to its value counts by the value alone (the sixth review): read whole, `--filter=@manut/desktop`
-    // looked like the name `--filter=` followed by the address `manut/desktop`.
-    const named = words.slice(head).map((w) => (/^-[^=]*=/.test(w) ? w.slice(w.indexOf("=") + 1) : w));
+    // looked like the name `--filter=` followed by the address `manut/desktop`. After `--` npm reads no option, so a word
+    // there counts whole (the seventh review): `-- --x=@github.com:owner/repo` is a package, read as an scp address.
+    const dd = words.indexOf("--", head);
+    const named = words.slice(head).map((w, i) => ((dd < 0 || head + i < dd) && /^-[^=]*=/.test(w) ? w.slice(w.indexOf("=") + 1) : w));
     if (has(words, "--registry") || words.some((w) => /^--@[^=\s]*:registry/.test(w)) || named.some(pkgAddress)) return sends();
     return v("read", say("kit.say.read"));
   }
