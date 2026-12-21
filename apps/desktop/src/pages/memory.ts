@@ -112,8 +112,8 @@ export type MemoryAction =
   | { type: "begin" }
   | { type: "done"; what: "remember" | "confirm" | "pick" | "correct" | "forget" }
   | { type: "failed"; message: string }
-  /** the fact went before its question was answered: the question goes with the row, and the words say why */
-  | { type: "gone"; message: string }
+  /** the question's own request was refused, so nothing is left to answer: the question closes, and the words say why */
+  | { type: "closed"; message: string }
   /** another shop is shown: nothing asked or typed about the last one stays */
   | { type: "reset" };
 
@@ -143,8 +143,9 @@ export function memoryReduce(s: MemoryUi, a: MemoryAction): MemoryUi {
           : { ...s, ask: null, busy: false, error: null };
     case "failed":
       return { ...s, busy: false, error: a.message };
-    // Unlike a refusal, nothing is left to try again: the question closes, and its words stay to say why the row went.
-    case "gone":
+    // Unlike a refusal of the yes, nothing is left to try again (the fact is gone, or its words changed since the question
+    // asked about them): the question closes, and its words stay to say why.
+    case "closed":
       return { ...s, ask: null, busy: false, error: a.message };
     case "reset":
       return MEMORY_START;
@@ -302,6 +303,12 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
 /** The codes that leave it unknown whether a change was made: the request may have reached the API and its answer was lost, or
  *  the answer could not be read. */
 const OUTCOME_UNKNOWN = new Set(["unavailable", "offline", "internal"]);
+
+/** Whether a Forget question whose own request failed with `code` stays open on a new request, so that the next press asks
+ *  again (item 364b): only when that request got no answer the page could read (`OUTCOME_UNKNOWN`), which another try may
+ *  get. A refusal (the fact's words changed since they were shown, the shop is no longer the owner's, words of a shape the
+ *  API takes no request for) would be refused again for the same words, so that question closes instead. */
+export const asksAgain = (code: string | undefined): boolean => code !== undefined && OUTCOME_UNKNOWN.has(code);
 
 /** A pick that did not go (item 237w). Refused, nothing changed: both sides stay in doubt, exactly as they were, with a line
  *  saying so and the two choices still there to try again. Its answer lost: it is not said to be done or undone, the line says

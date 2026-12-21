@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { asksAgain, correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
@@ -915,11 +915,13 @@ export function CustomizePage() {
       await remember({ what: "forget", fact, approval: approval.id });
     } catch (e) {
       if (forgetIntent.current !== intent) return;
+      const code = (e as { code?: string })?.code;
+      const message = (e as Error)?.message || t("rt.change.refused");
       // The question's own request was refused as gone: the fact went before the owner answered (forgotten in another window or
       // on another device), and the intent keeps that refusal, so another press would only repeat it. The row goes with its
       // question, as when the forget itself finds the fact gone, in the same words, the focus goes beside it, and the list is
       // read again (item 364b).
-      if (intent.failedToOpen && (e as { code?: string })?.code === "not_found") {
+      if (intent.failedToOpen && code === "not_found") {
         // Beside the row, read while it is still drawn.
         const near = factNear(fact);
         forgetIntent.current = null;
@@ -928,19 +930,30 @@ export function CustomizePage() {
         setFacts((now) => (now.kind === "ready" && now.value.shop === listed
           ? { kind: "ready", value: { ...now.value, items: withoutFact(now.value.items, fact) } }
           : now));
-        memoryDispatch({ type: "gone", message: t("memory.refuse.not_found") });
+        memoryDispatch({ type: "closed", message: t("memory.refuse.not_found") });
         focusAfterForget(near);
         void rereadFacts(at);
         return;
       }
-      // Any other opening that failed (no connection, no answer) is kept by its intent too, so the question stays open on a new
-      // request and the next press asks again, as Remove on a routine does. A failure after the yes was sent keeps its intent, so
-      // that press consumes the same approval.
+      // Any other refusal of the question's own request is kept by its intent too, and a new request for the same words would be
+      // refused again (they changed since they were shown, or the shop is no longer the owner's). The question closes with the
+      // refusal's words, the focus goes back to the row's Forget, and the list is read again, so a new question asks about the
+      // fact as it is now (item 364b's review).
+      if (intent.failedToOpen && !asksAgain(code)) {
+        forgetIntent.current = null;
+        memoryDispatch({ type: "closed", message });
+        focusInFact(fact, "fact-forget");
+        void rereadFacts(at);
+        return;
+      }
+      // An opening that got no answer the page could read (no connection, none in time) may go through on another try: the
+      // question stays open on a new request and the next press asks again, as Remove on a routine does. A failure after the yes
+      // was sent keeps its intent, so that press consumes the same approval.
       if (intent.failedToOpen && facts.kind === "ready") {
         const shown = facts.value.items.find((one) => one.id === fact);
         if (shown) forgetIntent.current = openForget(facts.value.shop, shown);
       }
-      memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+      memoryDispatch({ type: "failed", message });
       focusInFact(fact, "forget-keep");
     }
   };

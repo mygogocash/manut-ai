@@ -334,6 +334,13 @@ type Stage = {
   __drop: (routineId: string) => void;
   /** another window forgot this fact of Northlight Studio's: the API no longer has it, though the page still lists it */
   __dropFact: (factId: string) => void;
+  /** another window corrected this fact of Northlight Studio's: the API keeps its new words, though the page still shows the old */
+  __correctFact: (factId: string, text: string) => void;
+  /** hold the next request to `METHOD /path` until `__release`, then answer it as the API stands by then */
+  __hold: (key: string) => void;
+  __release: (key: string) => void;
+  /** the held requests answered so far, in order */
+  __answered: string[];
 };
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Northlight Studio
@@ -396,6 +403,24 @@ async function stubShell(page: Page, shops: "one" | "several" = "one", keptBefor
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
     w.__drop = (routineId: string) => { for (const one of Object.values(world)) one.routines = one.routines.filter((r) => r.id !== routineId); };
     w.__dropFact = (factId: string) => { world[mali.id].facts = world[mali.id].facts.filter((f) => f.id !== factId); };
+    w.__correctFact = (factId: string, text: string) => {
+      const one = world[mali.id].facts.find((f) => f.id === factId);
+      if (one) {
+        one.text = text;
+        one.updatedAt = one.correctedAt = Date.now();
+      }
+    };
+    const holds = new Map<string, { gate: Promise<void>; open: () => void; taken: boolean }>();
+    w.__hold = (key: string) => {
+      let open = () => {};
+      const gate = new Promise<void>((resolve) => { open = resolve; });
+      holds.set(key, { gate, open, taken: false });
+    };
+    w.__release = (key: string) => {
+      holds.get(key)?.open();
+      holds.delete(key);
+    };
+    w.__answered = [];
     const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
     let removalSeq = 0;
     const routineRemovals = new Map<string, { shop: string; routineId: string; name: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
@@ -415,6 +440,13 @@ async function stubShell(page: Page, shops: "one" | "several" = "one", keptBefor
         const body = args.body ? JSON.parse(args.body) : null;
         w.__calls.push({ cmd, method: args.method, path: url.pathname, bearer: args.bearer ?? null, body });
         const key = `${args.method} ${url.pathname}`;
+        // a held request has reached the API, which answers it only once it is let go, as it stands by then
+        const hold = holds.get(key);
+        const held = hold !== undefined && !hold.taken;
+        if (hold && held) {
+          hold.taken = true;
+          await hold.gate;
+        }
         const lost = lose.get(key);
         if (lost) lose.delete(key);
         // a request that never arrived changed nothing; one the API answered and the answer was lost may have changed it
@@ -565,6 +597,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one", keptBefor
           return reply(404, { error: "not_found" });
         })();
         if (lost) throw lost.how;
+        if (held) w.__answered.push(key);
         return answer;
       },
     };
@@ -727,6 +760,83 @@ test.describe("connected to an API", () => {
       ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: true }],
       ["/v1/memory/forget", OWNER_MALI, { id: "f1", approval: "memory-removal-1" }],
     ]);
+  });
+
+  // Item 364b's review: a question's own request refused because the fact's words changed since they were shown would be refused
+  // again for the same words, so the question closes rather than open a new request for them. The focus goes back to the row's
+  // Forget, and the list is read again, so the next question asks about the words as they are now.
+  test("closes a Forget question whose own request was refused for words that changed, and reads the list again rather than ask about them again", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    await page.evaluate(() => (window as unknown as Stage).__correctFact("f1", "Rush work costs 30% more"));
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.getByTestId("forget-yes").click();
+    await expect(page.getByTestId("memory-error")).toHaveText("The API did not make this change, so nothing changed.");
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(fact(page, "Rush work costs 30% more")).toBeVisible();
+    await expect(fact(page, "Rush work").getByTestId("fact-forget")).toBeFocused();
+    expect(await changes(page)).toEqual([["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }]]);
+  });
+
+  // Item 364b's review: the switcher leaves Customize for the chat, so the page that asked is gone when a late answer to its
+  // question comes, and the page opened again for the other shop reads that shop's own list. Baan Suk has a fact with the same id
+  // as the one found gone at Northlight Studio: the late refusal takes nothing from it, opens no question and says nothing there,
+  // and the focus stays where the owner put it.
+  test("takes nothing from another shop's list when a Forget question's late refusal comes after the switch, though its fact has the same id", async ({ page }) => {
+    await stubShell(page, "several");
+    await openCustomize(page);
+    await page.evaluate(() => {
+      const w = window as unknown as Stage;
+      w.__dropFact("f1");
+      w.__hold("POST /v1/memory/removal");
+    });
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.getByTestId("forget-yes").click();
+    await page.getByTestId("shop-switch").click();
+    await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Baan Suk" }).click();
+    await openMore(page, "customize");
+    const suk = fact(page, "Baan Suk opens at ten");
+    await expect(suk).toHaveAttribute("data-fact", "f1");
+    await suk.getByTestId("fact-forget").focus();
+    await page.evaluate(() => (window as unknown as Stage).__release("POST /v1/memory/removal"));
+    await expect.poll(() => page.evaluate(() => (window as unknown as Stage).__answered)).toEqual(["POST /v1/memory/removal"]);
+    // The page that asked would move the focus a frame after its answer, so two frames are drawn before looking.
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    await expect(suk.getByTestId("fact-forget")).toBeFocused();
+    await expect(suk).toBeVisible();
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(page.getByTestId("memory-error")).toHaveCount(0);
+    expect(await changes(page)).toEqual([["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }]]);
+  });
+
+  // Item 364b's review: the same switch while the question's own request is still on its way, which then opens. The page that
+  // asked was left, so its yes is never sent: the request is settled no with Northlight Studio's session, nothing is forgotten at
+  // either shop, and Baan Suk's fact with the same id stays.
+  test("settles no and forgets nothing when the owner switches shops after Forget it while the question's own request is on its way", async ({ page }) => {
+    await stubShell(page, "several");
+    await openCustomize(page);
+    await page.evaluate(() => (window as unknown as Stage).__hold("POST /v1/memory/removal"));
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    await page.getByTestId("forget-yes").click();
+    await page.getByTestId("shop-switch").click();
+    await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Baan Suk" }).click();
+    await openMore(page, "customize");
+    const suk = fact(page, "Baan Suk opens at ten");
+    await expect(suk).toHaveAttribute("data-fact", "f1");
+    await page.evaluate(() => (window as unknown as Stage).__release("POST /v1/memory/removal"));
+    await expect.poll(async () => (await changes(page)).length).toBe(2);
+    expect(await changes(page)).toEqual([
+      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }],
+      ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: false }],
+    ]);
+    await expect(suk).toBeVisible();
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(page.getByTestId("memory-error")).toHaveCount(0);
   });
 
   // Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password, a card number or an ID number
