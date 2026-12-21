@@ -5,10 +5,17 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
 
 ## What a person sees
 
-- **On the launch that finishes the first-run setup**, one dialog, once: *Coming from ChatGPT?*, with *Bring over from ChatGPT* and
-  *Not now*. It says nothing is read or uploaded until the person chooses their export file. Yes opens the import below, which
-  asks for the file; any way out (Not now, Esc, the veil) ends the offer for good (`manut.chatgptOffer`, `offer.ts`). It waits
-  for Bring over's own offer when this launch has one, and is not shown to someone who finished the setup before it existed.
+- **Once inline after the first result, or on explicit request in chat (UX G01, #1110)**: finishing or skipping first-run
+  setup arms `manut.chatgptOffer = "pending"` (`offer.ts`) without opening a blocking modal over Home. After the first
+  completed live chat result (ignoring pre-seeded history, running or partial turns, and helped workspaces, and waiting for
+  Bring over's own coding offer when this launch has one), `ChatgptInlineOffer` renders one non-blocking inline card
+  (*Coming from ChatGPT?*, with *Bring over from ChatGPT* and *Not now*) and immediately marks `manut.chatgptOffer = "1"`
+  so reloading or switching workspaces does not show it again (unreadable storage counts as done so it does not nag; a
+  write-only storage failure holds done in memory for the current run). Anytime the person explicitly asks in chat to import
+  from ChatGPT (`matchChatgptImportRequest`, capped at 500 characters across EN, TH, JA, KO, and ZH with negation checks),
+  the same inline card appears for that message and remembers dismissals per `shop:chat:messageId` (up to 200 entries in
+  `manut.chatgptOffer.dismissed`, dropping the oldest past the cap). Nothing is read or uploaded until the person clicks
+  *Bring over from ChatGPT*, chooses their export file, and confirms Import.
 - **Settings › General › Bring over from ChatGPT** has two rows: *Your ChatGPT chats* (Choose file…) and *What ChatGPT
   remembers about you* (Paste…).
 - **The import.** One line says how to get the file (ChatGPT › Settings › Data controls › Export data, which emails a

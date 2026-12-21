@@ -12,7 +12,7 @@
 // Keyboard: as Bring over's dialog (importPast/ImportPast.tsx), the focus starts in the dialog and stays inside it, and Esc closes
 // it. The dialogs use Bring over's look (importPast.css) and the design tokens, in both themes; the progress bar's width is set,
 // never moved by a transition, so Reduce Motion has nothing to stop.
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button } from "@manut/ui-kit";
 import "../importPast/importPast.css";
@@ -39,6 +39,8 @@ import {
   claimChatgptAutoOffer,
   clearChatgptAutoOfferOnScopeChange,
   dismissChatgptAutoOffer,
+  dismissExplicitChatgptOffer,
+  explicitOfferScope,
   hasCompletedChatResult,
   latestChatUserMessage,
   markChatgptOffered,
@@ -47,6 +49,7 @@ import {
   useActiveChatgptAutoOffer,
   useChatgptOfferMade,
   useChatgptOfferPending,
+  useExplicitChatgptOfferDismissed,
 } from "./offer";
 import { canImport } from "../importPast/ImportPast";
 import { storedOldProfile, storedWritesCode, useImportRecord } from "../importPast/offer";
@@ -847,7 +850,9 @@ export function ChatgptInlineOffer({
   const made = useChatgptOfferMade();
   const activeAuto = useActiveChatgptAutoOffer(shopKey, chatKey);
   const bring = useImportRecord();
-  const [dismissedExplicit, setDismissedExplicit] = useState<string | null>(null);
+  const hadFocusRef = useRef(false);
+  const wasVisibleRef = useRef(false);
+  const openingDialogRef = useRef(false);
 
   useEffect(() => {
     clearChatgptAutoOfferOnScopeChange(shopKey, chatKey);
@@ -862,29 +867,59 @@ export function ChatgptInlineOffer({
   }, [canClaimAuto, shopKey, chatKey]);
 
   const latest = latestChatUserMessage(items);
-  const explicitScope = latest ? `${shopKey ?? ""}:${chatKey}:${latest.id}` : null;
-  const showExplicit = !firstRun && latest !== null && explicitScope !== null && dismissedExplicit !== explicitScope && matchChatgptImportRequest(latest.text);
+  const explicitScope = latest ? explicitOfferScope(shopKey, chatKey, latest.id) : null;
+  const explicitDismissed = useExplicitChatgptOfferDismissed(explicitScope);
+  const showExplicit = !firstRun && latest !== null && explicitScope !== null && !explicitDismissed && matchChatgptImportRequest(latest.text);
   const showAuto = !helped && !firstRun && activeAuto && hasResult;
+  const visible = showExplicit || showAuto;
 
-  if (!showExplicit && !showAuto) return null;
+  useLayoutEffect(() => {
+    if (wasVisibleRef.current && !visible) {
+      const lostToBody =
+        !document.activeElement ||
+        document.activeElement === document.body ||
+        document.activeElement === document.documentElement ||
+        !document.activeElement.isConnected;
+      if (hadFocusRef.current && !openingDialogRef.current && lostToBody) {
+        moveFocusOutOfInlineOffer();
+      }
+      hadFocusRef.current = false;
+      openingDialogRef.current = false;
+    }
+    wasVisibleRef.current = visible;
+  }, [visible]);
+
+  if (!visible) return null;
   const trigger: InlineOfferViewProps["trigger"] = showExplicit ? "explicit" : "first-result";
 
   const onNo = () => {
+    hadFocusRef.current = false;
+    openingDialogRef.current = false;
     moveFocusOutOfInlineOffer();
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope) setDismissedExplicit(explicitScope);
+    if (showExplicit && explicitScope) dismissExplicitChatgptOffer(explicitScope);
   };
 
   const onYes = () => {
+    hadFocusRef.current = false;
+    openingDialogRef.current = true;
     markChatgptOffered();
     dismissChatgptAutoOffer();
-    if (showExplicit && explicitScope) setDismissedExplicit(explicitScope);
+    if (showExplicit && explicitScope) dismissExplicitChatgptOffer(explicitScope);
     openChatgpt({ kind: "import" });
   };
 
   return (
-    <div className="row row-gpt-inline">
+    <div
+      className="row row-gpt-inline"
+      onFocus={() => {
+        hadFocusRef.current = true;
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hadFocusRef.current = false;
+      }}
+    >
       <InlineOfferView trigger={trigger} onYes={onYes} onNo={onNo} />
     </div>
   );

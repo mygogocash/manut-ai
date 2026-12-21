@@ -14,12 +14,16 @@ import {
   claimChatgptAutoOffer,
   clearChatgptAutoOfferOnScopeChange,
   dismissChatgptAutoOffer,
+  dismissExplicitChatgptOffer,
+  explicitOfferScope,
   hasCompletedChatResult,
   isActiveChatgptAutoOffer,
+  isExplicitChatgptOfferDismissed,
   latestChatUserMessage,
   markChatgptOffered,
   matchChatgptImportRequest,
   MAX_CHATGPT_MATCH_CHARS,
+  MAX_DISMISSED_EXPLICIT_SCOPES,
   resetChatgptOfferForTests,
   setupSeen,
   shouldOfferChatgpt,
@@ -167,6 +171,23 @@ describe("what is kept and claimed once", () => {
     markChatgptOffered();
     expect(chatgptOfferMade()).toBe(true);
   });
+
+  it("persists dismissed explicit scopes across reloads and drops the oldest entry past MAX_DISMISSED_EXPLICIT_SCOPES", () => {
+    const kept = fakeStorage();
+    const firstScope = explicitOfferScope("shop-a", "buddy", "msg-0");
+    for (let i = 0; i <= MAX_DISMISSED_EXPLICIT_SCOPES; i += 1) {
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", `msg-${i}`));
+    }
+    const lastScope = explicitOfferScope("shop-a", "buddy", `msg-${MAX_DISMISSED_EXPLICIT_SCOPES}`);
+    expect(isExplicitChatgptOfferDismissed(firstScope)).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(lastScope)).toBe(true);
+    expect(JSON.parse(kept.get("manut.chatgptOffer.dismissed")!)).toHaveLength(MAX_DISMISSED_EXPLICIT_SCOPES);
+
+    // Simulated reload reads persisted dismissals back from localStorage.
+    resetChatgptOfferForTests();
+    expect(isExplicitChatgptOfferDismissed(firstScope)).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(lastScope)).toBe(true);
+  });
 });
 
 describe("first result and explicit request detection", () => {
@@ -201,6 +222,7 @@ describe("first result and explicit request detection", () => {
       "ChatGPT の履歴を取り込みたい",
       "ChatGPT 채팅 가져오기",
       "帮我导入 ChatGPT 聊天记录",
+      "导入 ChatGPT 记录，不要删原件",
     ]) {
       expect(matchChatgptImportRequest(q), q).toBe(true);
     }
@@ -218,12 +240,22 @@ describe("first result and explicit request detection", () => {
       "Help me plan my week",
       "I used ChatGPT yesterday for ideas",
       "Don't import my ChatGPT chats",
+      "Don't export my ChatGPT chats",
+      "I don't want to import my ChatGPT chats",
       "Do not bring over from ChatGPT",
       "ไม่ต้องนำเข้าแชตจาก ChatGPT",
+      "ไม่ต้องส่งออก ChatGPT",
       "ChatGPT は取り込まないで",
+      "ChatGPT のエクスポートはしない",
+      "ChatGPT のインポートは不要",
+      "ChatGPT の履歴は持ち込まないで",
       "ChatGPT에서 가져오지 마세요",
+      "ChatGPT에서 내보내지 마세요",
+      "ChatGPT 이전하지 마세요",
       "不要导入 ChatGPT 聊天记录",
+      "不要导出 ChatGPT 记录",
       "别导入 ChatGPT 记录",
+      "别导出 ChatGPT",
     ]) {
       expect(matchChatgptImportRequest(nope), nope).toBe(false);
     }

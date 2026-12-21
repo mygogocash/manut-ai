@@ -18,7 +18,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { setDraftShop, shopOf } from "../app/draftScope";
-import { armChatgptOffer } from "../chatgpt/offer";
+import { armChatgptOffer, clearChatgptAutoOfferOnScopeChange } from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -1597,6 +1597,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
+        // Clear any active inline ChatGPT auto offer from the previous workspace even if Chat is unmounted.
+        clearChatgptAutoOfferOnScopeChange(shop);
       } catch (e) {
         fail(e);
       }
@@ -1604,6 +1606,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // does not lift it alone: a switch whose reply was lost may have moved the runtime all the same.
       mine.answered = true;
       await loadShops();
+      clearChatgptAutoOfferOnScopeChange(state.shops.current);
     },
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });

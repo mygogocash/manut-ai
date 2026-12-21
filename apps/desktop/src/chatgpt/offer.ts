@@ -2,8 +2,8 @@
 // setup. Instead, finishing a first run arms the offer (`"pending"` in `manut.chatgptOffer`), and the offer renders inline
 // once after the user's first completed chat result (or anytime on an explicit request in chat or Settings › General).
 // Nothing is read before the user explicitly chooses an export file and confirms import: no file is asked for, no chat
-// store is opened, and the only persisted value is `manut.chatgptOffer` (`"pending"` while armed, `"1"` once shown,
-// accepted, or dismissed).
+// store is opened, and storage holds only `manut.chatgptOffer` (`"pending"` while armed, `"1"` once shown, accepted, or
+// dismissed) and `manut.chatgptOffer.dismissed` (bounded list of dismissed explicit-request scopes).
 import { useSyncExternalStore } from "react";
 import type { ImportRecord } from "../importPast/offer";
 import type { ChatItem } from "../state/types";
@@ -11,9 +11,13 @@ import type { ChatItem } from "../state/types";
 const OFFER_KEY = "manut.chatgptOffer";
 const OFFER_PENDING = "pending";
 const OFFER_DONE = "1";
+const EXPLICIT_DISMISSED_KEY = "manut.chatgptOffer.dismissed";
 
 /** Maximum characters inspected when matching an explicit chat request to import from ChatGPT. */
 export const MAX_CHATGPT_MATCH_CHARS = 500;
+
+/** Maximum dismissed explicit-request scopes (`shop:chat:msgId`) kept in memory and storage; oldest entries drop past this cap. */
+export const MAX_DISMISSED_EXPLICIT_SCOPES = 200;
 
 type OfferStatus = "unset" | "pending" | "done";
 
@@ -24,6 +28,7 @@ interface ActiveAutoOffer {
 
 let status: OfferStatus | null = null;
 let activeAutoOffer: ActiveAutoOffer | null = null;
+let dismissedExplicit: string[] | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -43,6 +48,52 @@ function readStatus(): OfferStatus {
     }
   }
   return status;
+}
+
+function readDismissedExplicit(): string[] {
+  if (dismissedExplicit === null) {
+    try {
+      const raw = localStorage.getItem(EXPLICIT_DISMISSED_KEY);
+      const parsed: unknown = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) {
+        const unique: string[] = [];
+        for (const item of parsed) {
+          if (typeof item === "string" && item.length > 0 && !unique.includes(item)) unique.push(item);
+        }
+        dismissedExplicit = unique.slice(-MAX_DISMISSED_EXPLICIT_SCOPES);
+      } else {
+        dismissedExplicit = [];
+      }
+    } catch {
+      dismissedExplicit = [];
+    }
+  }
+  return dismissedExplicit;
+}
+
+/** Stable workspace- and message-scoped key for an explicit inline ChatGPT import offer. */
+export function explicitOfferScope(shop: string | null, chat: string, messageId: string): string {
+  return `${shop ?? ""}:${chat}:${messageId}`;
+}
+
+/** Whether the explicit inline offer for `scope` was already dismissed or accepted. */
+export function isExplicitChatgptOfferDismissed(scope: string): boolean {
+  return scope.length > 0 && readDismissedExplicit().includes(scope);
+}
+
+/** Records an explicit inline offer scope as dismissed so remounting, reloading, or switching workspaces does not resurrect it. */
+export function dismissExplicitChatgptOffer(scope: string): void {
+  if (!scope) return;
+  const current = readDismissedExplicit();
+  if (current.includes(scope)) return;
+  const next = [...current, scope].slice(-MAX_DISMISSED_EXPLICIT_SCOPES);
+  dismissedExplicit = next;
+  try {
+    localStorage.setItem(EXPLICIT_DISMISSED_KEY, JSON.stringify(next));
+  } catch {
+    /* no storage: stays dismissed in memory for this run */
+  }
+  emit();
 }
 
 /** Whether the one-time offer was already made or dismissed on this computer. Storage that cannot be read says yes, so
@@ -140,10 +191,19 @@ export function useActiveChatgptAutoOffer(shop: string | null, chat: string): bo
   );
 }
 
-/** For tests: forget what was read and any active inline claim, so the next read is from storage again. */
+export function useExplicitChatgptOfferDismissed(scope: string | null): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => scope !== null && isExplicitChatgptOfferDismissed(scope),
+    () => scope !== null && isExplicitChatgptOfferDismissed(scope),
+  );
+}
+
+/** For tests: forget what was read, any active inline claim, and cached explicit dismissals, so the next read is from storage again. */
 export function resetChatgptOfferForTests(): void {
   status = null;
   activeAutoOffer = null;
+  dismissedExplicit = null;
 }
 
 /** Whether a launch is eligible for the ChatGPT offer: first-run setup is out of the way, the offer was not made yet,
@@ -214,10 +274,10 @@ const IMPORT_INTENT =
   /\b(?:import|bring\s*over|bring\s+in|bring\s+my|migrate|transfer|move|export|load|upload)\b|นำเข้า|ย้ายแชต|ย้ายประวัติ|ดึงแชต|ส่งออก|取り込|インポート|移行|持ち込|エクスポート|가져오|불러오|옮기|이전|내보내|导入|迁移|带入|转移|导出/i;
 
 const NEGATED_IMPORT =
-  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:import|bring|migrate|transfer|move|load|upload)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:นำเข้า|ย้าย|ดึง)|(?:取り込ま|インポートし|移行し)(?:ない|なくて|ません|たくない)|不要|(?:가져오|불러오|옮기)지|필요\s*없|不要(?:导入|迁移|带入|转移)|不用(?:导入|迁移|带入|转移)/i;
+  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|want\s+to|need\s+to|try\s+to)\s+)*(?:import|bring|migrate|transfer|move|export|load|upload)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:นำเข้า|ย้าย|ดึง|ส่งออก)|(?:取り込ま|持ち込ま|インポートし|移行し|エクスポートし)(?:ない|なくて|ません|たくない)|(?:取り込み|持ち込み|インポート|移行|エクスポート)(?:は|も)?(?:しない|しません|不要|いらない|いりません)|(?:가져오|불러오|옮기|내보내|이전하)지|(?:가져올|불러올|옮길|내보낼|이전할)\s*필요\s*없|(?:가져오기|불러오기|옮기기|내보내기|이전)\s*(?:는|은)?\s*필요\s*없|(?:不要|不用|不想|不需要)(?:导入|迁移|带入|转移|导出)/i;
 
 // Lookbehind-free Chinese 别 refusal check (macOS 11 Safari forbids regex lookbehinds in built bundles).
-const ZH_BIE_NEGATED_IMPORT = /别(?:导入|迁移|带入|转移)/g;
+const ZH_BIE_NEGATED_IMPORT = /别(?:导入|迁移|带入|转移|导出)/g;
 const ZH_FEN_WORD_PREFIX = /[部成身充十水养]/;
 
 function hasZhBieNegation(text: string): boolean {

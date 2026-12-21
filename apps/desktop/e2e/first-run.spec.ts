@@ -207,19 +207,16 @@ test.describe("the inline ChatGPT offer after the first result", () => {
       const switcher = page.getByTestId("shop-switch");
       await switcher.click();
       const radios = page.getByTestId("shop-menu").getByRole("menuitemradio");
-      if ((await radios.count()) > 1) {
-        await radios.nth(1).click();
-        await expect(page.getByTestId("first-run")).toHaveCount(0);
-        await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
-        await expect(inline).toHaveCount(0);
-        await switcher.click();
-        await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
-        await expect(page.getByTestId("first-run")).toHaveCount(0);
-        await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
-        await expect(inline).toHaveCount(0);
-      } else {
-        await page.keyboard.press("Escape");
-      }
+      expect(await radios.count()).toBeGreaterThan(1);
+      await radios.nth(1).click();
+      await expect(page.getByTestId("first-run")).toHaveCount(0);
+      await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+      await expect(inline).toHaveCount(0);
+      await switcher.click();
+      await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
+      await expect(page.getByTestId("first-run")).toHaveCount(0);
+      await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+      await expect(inline).toHaveCount(0);
     });
   }
 

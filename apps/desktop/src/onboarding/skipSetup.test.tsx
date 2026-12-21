@@ -10,7 +10,7 @@ import { App } from "../app/App";
 import { resetNewChat } from "../app/newChat";
 import { Chat } from "../chat/Chat";
 import { Chatgpt } from "../chatgpt/Chatgpt";
-import { armChatgptOffer, resetChatgptOfferForTests } from "../chatgpt/offer";
+import { armChatgptOffer, isActiveChatgptAutoOffer, resetChatgptOfferForTests } from "../chatgpt/offer";
 import { closeChatgpt } from "../chatgpt/open";
 import { setChatStoreForTests } from "../chatgpt/store";
 import { DICT, LANGS, setLang } from "../i18n";
@@ -274,6 +274,121 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       await store.actions.switchShop(OWN_SHOP);
     });
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+  });
+
+  it("persists dismissed explicit offers across remount/reload and workspace switches A -> B -> A", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+      root.render(<Chat />);
+    });
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "u-exp-persist", text: "Import my ChatGPT chats", now: Date.now() });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // Unmount and remount Chat (and simulate a reload by clearing in-memory offer cache while keeping localStorage).
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    root = createRoot(host);
+    act(() => {
+      root.render(<Chat />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // Switch workspaces A -> B -> A: dismissed explicit offer must not resurrect.
+    await act(async () => {
+      await store.actions.switchShop(HELPED_SHOP);
+      await store.actions.switchShop(OWN_SHOP);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+  });
+
+  it("clears an active auto inline offer on switchShop even while Chat is unmounted", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    armChatgptOffer();
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+      root.render(<Chat />);
+    });
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "u-unmount", text: "Hello", now: Date.now() });
+      store.dispatch({ type: "event", ev: { event: "message", bot: BUDDY, id: "a-unmount", text: "Hi there." }, now: Date.now() });
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("first-result");
+    expect(isActiveChatgptAutoOffer(OWN_SHOP, BUDDY)).toBe(true);
+
+    // Navigate away so Chat (and ChatgptInlineOffer) unmounts, switch A -> B -> A, then return to Chat with history intact.
+    act(() => {
+      root.unmount();
+    });
+    await act(async () => {
+      await store.actions.switchShop(HELPED_SHOP);
+      await store.actions.switchShop(OWN_SHOP);
+    });
+    expect(isActiveChatgptAutoOffer(OWN_SHOP, BUDDY)).toBe(false);
+
+    root = createRoot(host);
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "u-unmount-2", text: "Hello again", now: Date.now() });
+      store.dispatch({ type: "event", ev: { event: "message", bot: BUDDY, id: "a-unmount-2", text: "Hi again." }, now: Date.now() });
+      root.render(<Chat />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+  });
+
+  it("moves focus out of ChatgptInlineOffer when the card hides on a state change while holding focus", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+
+    await act(async () => {
+      await store.actions.selectBot(BUDDY);
+      root.render(<Chat />);
+    });
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "u-focus-hide", text: "Import my ChatGPT chats", now: Date.now() });
+    });
+    await flush();
+
+    const noBtn = host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!;
+    expect(noBtn).not.toBeNull();
+    act(() => {
+      noBtn.focus();
+    });
+    expect(document.activeElement).toBe(noBtn);
+
+    // A new non-matching message arrives while the inline offer holds focus, hiding the offer without clicking Not now.
+    act(() => {
+      store.dispatch({ type: "local.user", bot: BUDDY, id: "u-next-msg", text: "Actually tell me a joke", now: Date.now() });
+    });
+    await flush();
+
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="composer"]'));
   });
 
   it("keeps optional setup reachable from Settings in all four locales and both themes", () => {
