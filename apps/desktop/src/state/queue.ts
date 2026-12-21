@@ -18,8 +18,9 @@ export function editBack(text: string, typed: string): string {
 }
 
 export type QueueAction =
-  /** The head goes out now: no longer held, moved to the end of the timeline, its turn awaited. */
-  | { type: "queue.take"; bot: string; id: string; now: number }
+  /** The head goes out now: no longer held, moved to the end of the timeline, its turn awaited. `leaving`: the app sends it from here,
+   *  and has not handed it over yet (the row's `leaving`). */
+  | { type: "queue.take"; bot: string; id: string; now: number; leaving?: boolean }
   /** Send now / a refused steer: this one goes out next. */
   | { type: "queue.front"; bot: string; id: string }
   /** Delete, or Edit (the text goes back to the composer). */
@@ -75,11 +76,11 @@ export function consumeSteers(c: Chat, ids: string[]): Chat {
 }
 
 /** The person's last row that went out (not held, not failed, not a steer left waiting for Send / Delete, not one still being
- *  prepared for the agent). */
+ *  prepared for the agent or on its way to it before the hand-over). */
 export function lastSent(c: Chat): MessageItem | undefined {
   for (let k = c.items.length - 1; k >= 0; k--) {
     const i = c.items[k];
-    if (i.kind === "user" && !i.held && !i.error && !i.steerUnknown && !i.preparing) return i;
+    if (i.kind === "user" && !i.held && !i.error && !i.steerUnknown && !i.preparing && !i.leaving) return i;
   }
   return undefined;
 }
@@ -120,7 +121,7 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
   switch (a.type) {
     case "queue.take": {
       if (!queue.includes(a.id)) return c;
-      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, ts: a.now / 1000 }));
+      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, ts: a.now / 1000, ...(a.leaving ? { leaving: true } : {}) }));
       return { ...moved, queue: without, pendingTurn: a.id };
     }
     case "queue.front":

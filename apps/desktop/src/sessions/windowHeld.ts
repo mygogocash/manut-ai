@@ -7,8 +7,9 @@
 // became of it. A page that goes before it said leaves the message unknown, and the core tells the window so; nothing sends it again.
 //
 // A deliberate sign-out (item 377) ends them: they are the words of whoever was signed in when the window sent them. The cleanup tells the
-// shell, which forgets every held message at once (`laneCleared`, `core_lane_cleared`), and any this page took before it and has not sent
-// yet is settled not sent, never given to the agent (CodeRabbit on #1180).
+// shell, which refuses every send of the lane window open then from that moment and forgets every held message at once (`laneCleared`,
+// `core_lane_cleared`), and any this page took before it and has not sent yet is settled not sent, never given to the agent (CodeRabbit on
+// #1180).
 import { draftGen } from "../app/draftScope";
 import { inTauri } from "../lib/tauri";
 import type { HeldTaken, SessionHost } from "./host";
@@ -81,10 +82,12 @@ export function createWindowHeld(d: WindowHeldDeps): WindowHeld {
   };
 }
 
-/** Tells the shell that main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts): every message a lane's own window
- *  held for main goes, with its words (`core_lane_cleared`, `session_core/lane_held.rs` `forget_all`), so no page takes one for a later
- *  sign-in. Main's alone, as the take is. A refusal or a lost answer is not retried: only a failing shell gives one, and a message this
- *  page took before the sign-out is settled not sent whatever the shell heard (`createWindowHeld`). */
+/** Tells the shell that main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts): the lane window open now, opened
+ *  under the person signing out, has its sends and every other core command refused from this moment, before main's page gives the lane
+ *  back (windows.rs `Windows::fence_lane`), and every message a lane's own window held for main goes, with its words (`core_lane_cleared`,
+ *  `session_core/lane_held.rs` `forget_all`), so no page takes one for a later sign-in. A window opened after it is not touched. Main's
+ *  alone, as the take is. A refusal or a lost answer is not retried: only a failing shell gives one, and a message this page took before
+ *  the sign-out is settled not sent whatever the shell heard (`createWindowHeld`). */
 export function laneCleared(): void {
   if (typeof window === "undefined" || !inTauri()) return;
   void import("@tauri-apps/api/core")

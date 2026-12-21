@@ -775,12 +775,17 @@ impl ChatSessions {
         if self.lane_chat(session).is_none() {
             return LaneReceipt::refused("gone");
         }
+        // `shows` is read under the held messages' lock (item 377): a deliberate sign-out fences the window and then clears what is
+        // held under this lock (`core_lane_cleared`), so a message is held before that clear, which takes it, or is refused once the
+        // fence is up, and is never held after the clear for a later sign-in. `shows` takes the windows registry's lock, and no path
+        // holds that lock while it waits for this one.
+        let mut held = self.lane_held.lock().unwrap();
         if !shows() {
             return LaneReceipt::refused("not_shown");
         }
         // Nothing is sent here, so no turn can overtake it: main's page sends it later through its own path, which holds a message
         // that comes while a turn runs for the turn's end.
-        match self.lane_held.lock().unwrap().hold(session, command_id, text) {
+        match held.hold(session, command_id, text) {
             Ok(()) => LaneReceipt::Held,
             Err(code) => LaneReceipt::refused(code),
         }
@@ -823,13 +828,19 @@ impl ChatSessions {
         self.lane_held.lock().unwrap().any_held(session)
     }
 
+    /// Whether the held messages' lock is taken at this moment, for the test that a window's send reads its window under it (item 377).
+    #[cfg(test)]
+    pub fn lane_held_locked(&self) -> bool {
+        matches!(self.lane_held.try_lock(), Err(std::sync::TryLockError::WouldBlock))
+    }
+
     /// Forget the held messages of every row main no longer lists (item 221e), with `journal_prune`.
     pub fn lane_prune(&self, keep: &[String]) {
         self.lane_held.lock().unwrap().prune(keep);
     }
 
-    /// Main's page ran a deliberate sign-out's cleanup (item 377, `core_lane_cleared`): every message a lane's own window held for main
-    /// goes, with its words ([`crate::session_core::lane_held::LaneHeld::forget_all`]).
+    /// Main's page ran a deliberate sign-out's cleanup (item 377, `core_lane_cleared`, which fences the window first): every message a lane's
+    /// own window held for main goes, with its words ([`crate::session_core::lane_held::LaneHeld::forget_all`]).
     pub fn lane_cleared(&self) {
         self.lane_held.lock().unwrap().forget_all();
     }

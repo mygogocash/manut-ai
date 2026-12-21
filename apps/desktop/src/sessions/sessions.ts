@@ -1692,6 +1692,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     note: (id, text) => note(id, text),
     steers: (id) => steersOf(rec(id)?.agent ?? ""),
     draftOf: (key) => getDraft(key),
+    refused: (e) => e instanceof RefusedSend,
   });
   const mustHoldHere = steerQueue.mustHold;
   const hold = steerQueue.hold;
@@ -1836,8 +1837,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         lid,
         { ...p.input, id: lid },
         () => store().dispatch({ type: "local.user", bot: key, id: lid, text: text.trim(), now: Date.now(), files: p.shown, held: true }),
-        // kept for a restart only once it went out (as showWithFiles does for a message sent at once)
-        () => sentFiles.keep(id, text.trim(), p.saved),
+        // kept for a restart only once it went out (as showWithFiles does for a message sent at once), and taken back when it is refused
+        // before the hand-over (a deliberate sign-out meanwhile among the reasons)
+        () => {
+          const mid = sentFiles.keep(id, text.trim(), p.saved);
+          return () => sentFiles.drop(id, mid);
+        },
       );
       return;
     }
@@ -1890,7 +1895,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         lid,
         { ...p.input, id: lid },
         () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), files: p.shown, held: true, posted: true }),
-        () => sentFiles.keep(id, t, p.saved),
+        () => {
+          const mid = sentFiles.keep(id, t, p.saved);
+          return () => sentFiles.drop(id, mid);
+        },
       );
       return null;
     }

@@ -2272,6 +2272,71 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 377 (CodeRabbit on #1180): a deliberate sign-out in main (`core_lane_cleared`) refuses at once every send of the lane window
+    /// registered then, both at the command's own first check and at the core's check right before it holds the message, and takes what
+    /// that window held for main; main's page gives the lane back only at its next look. A send that read the window just before the
+    /// sign-out holds its message before the sign-out's clear, which takes it. A window registered after the sign-out sends as before.
+    /// Each send asks what `core_lane_send` asks: the registry's answer first, then the core's, which reads it again.
+    #[cfg(unix)]
+    #[test]
+    fn a_lane_window_of_the_person_who_signed_out_sends_nothing_more_and_a_window_opened_after_sends() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::session_core::lane_commands::LaneReceipt;
+        use crate::windows::{Target, Windows, SECONDARY};
+        let base = std::env::temp_dir().join(format!("manut-lane-fence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, _j, id) = journalled_standin(&dir, "s23");
+        let w = &Windows::default();
+        let open = || {
+            w.0.lock().unwrap().register_secondary(Target::Lane { lane_id: "s23".into() }).unwrap();
+            w.shown_lane(SECONDARY).expect("a window opened now shows its lane").1
+        };
+        let shows = |display: u64| move || w.shown_lane(SECONDARY) == Some(("s23".to_string(), display));
+        let send = |display: u64, command_id: &str| -> Result<LaneReceipt, &str> {
+            if !shows(display)() {
+                return Err(crate::NOT_SHOWN);
+            }
+            Ok(c.lane_send("s23", command_id, "write note.txt", &shows(display)))
+        };
+        let before = open();
+        assert_eq!(send(before, "w-1"), Ok(LaneReceipt::Held));
+
+        // The race (rule 8): the send reads the window before the sign-out, which then fences it and clears what is held before the
+        // send would hold its message. The send reads the window under the held messages' lock, so the clear waits for the hold and
+        // takes it.
+        let chats = &c;
+        std::thread::scope(|scope| {
+            let signing_out = std::sync::Mutex::new(None);
+            let read_first = || {
+                let answer = shows(before)();
+                assert!(chats.lane_held_locked(), "the window is read under the held messages' lock");
+                *signing_out.lock().unwrap() = Some(scope.spawn(move || crate::lane_cleared(w, chats)));
+                assert!(wait_for(|| w.shown_lane(SECONDARY).is_none(), 10), "the sign-out fenced the window");
+                answer
+            };
+            assert_eq!(chats.lane_send("s23", "w-2", "write note.txt", &read_first), LaneReceipt::Held, "it read the window before the fence");
+            signing_out.lock().unwrap().take().expect("the sign-out ran").join().unwrap();
+        });
+        assert!(!c.lane_any_held("s23"), "the clear came after the hold and took it, with what the window held before");
+        assert!(c.lane_take("s23", "main-2").is_empty(), "and no page of main takes either");
+
+        // From the sign-out on, the window's send is refused at the command's first check, and by the core's own check right before it
+        // holds for one that passed the first check before the sign-out.
+        assert_eq!(send(before, "w-3"), Err(crate::NOT_SHOWN));
+        assert_eq!(c.lane_send("s23", "w-4", "write note.txt", &shows(before)), LaneReceipt::refused("not_shown"));
+        assert!(!c.lane_any_held("s23"));
+        // main's page gives the lane back at its next look; a window opened after the sign-out holds its message for main
+        w.0.lock().unwrap().revoke_secondary();
+        let after = open();
+        assert_ne!(after, before);
+        assert_eq!(send(after, "w-5"), Ok(LaneReceipt::Held));
+        assert_eq!(c.lane_take("s23", "main-2").len(), 1);
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Item 221f: what the agent prints, a turn it begins by itself among it (Claude Code's `begin` with `auto`, Codex's and pi's turn
     /// from their own output), waits on a Stop's gate as a person's message does. While a Stop holds the gate the chat's reader reads
     /// nothing, so no turn the agent printed can be numbered between the Stop's check and its interrupt; once the gate goes, it is read.

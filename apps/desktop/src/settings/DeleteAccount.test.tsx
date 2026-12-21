@@ -139,7 +139,8 @@ describe("the page", () => {
     };
     for (const [error, text] of Object.entries(said) as [DeleteError, string][]) {
       const html = view({ step: { kind: "confirm", busy: false, error } });
-      expect(html).toMatch(/role="alert" data-testid="delete-error"/);
+      // a deletion answered after its sign-in ended is not a failure: it is news, in one polite status (item 377)
+      expect(html).toMatch(error === "ended" ? /role="status" data-testid="delete-ended"/ : /role="alert" data-testid="delete-error"/);
       expect(words(html)).toContain(text);
     }
     expect(view({ step: { kind: "confirm", busy: false, error: "name" } })).toContain('aria-invalid="true"');
@@ -171,9 +172,19 @@ describe("the page", () => {
     expect(shown).toContain("This cannot be undone. The account you asked to delete is deleted. Its sign-in had ended here before the answer " +
       "came, so nothing else on this Mac changed.");
     expect(shown).toContain("open Sign in with Apple in your Apple Account settings and stop using it with Manut AI.");
+    // CodeRabbit on #1180: both lines are said once, in one polite status, with no alert in it or beside it
+    const region = (html: string) => words(/data-testid="delete-ended">(.*?)<\/div>/.exec(html)?.[1] ?? "");
+    for (const status of ["signed_in", "signed_out"] as const) {
+      const html = view({ status, step: { kind: "what", error: "ended", apple: "retrying" } });
+      expect(html.match(/role="status"/g)).toHaveLength(1);
+      expect(html).not.toContain('role="alert"');
+      expect(region(html)).toBe("The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else " +
+        "on this Mac changed. Apple has not confirmed yet. Manut AI keeps asking it to end Sign in with Apple for Manut AI.");
+    }
     for (const html of [view({ step: { kind: "what", error: "ended" } }), view({ status: "signed_out", step: { kind: "what", error: "ended" } })]) {
-      expect(html).toMatch(/role="alert" data-testid="delete-error"/);
-      expect(words(html)).toContain("Its sign-in had ended here before the answer came, so nothing else on this Mac changed.");
+      expect(html).toMatch(/role="status" data-testid="delete-ended"/);
+      expect(region(html)).toBe("The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else " +
+        "on this Mac changed.");
       expect(html).not.toContain("delete-done");
       expect(html).not.toContain("delete-restart");
       expect(words(html)).not.toContain("Practice mode at the next start");

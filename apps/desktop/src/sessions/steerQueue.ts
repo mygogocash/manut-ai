@@ -35,15 +35,21 @@ export interface SteerQueueDeps {
   later?(fn: () => void): void;
   /** How many deliberate sign-outs main's page has run (app/draftScope.ts `draftGen`, or a test's own count). */
   gen?(): number;
+  /** Whether `e`, from `input`, refused the message before the hand-over (sessions.ts `RefusedSend`): it never reached the agent. */
+  refused?(e: unknown): boolean;
 }
+
+/** What runs as a held message goes out (a message with files keeps their record for a restart), and how to take that back. */
+type Sent = () => (() => void) | void;
 
 const HOLD_MARK = "agent-hold";
 /** Why a send that began before a deliberate sign-out is refused after it (item 377). */
 export const SIGNED_OUT = "signed_out";
 
 export function createSteerQueue(d: SteerQueueDeps) {
-  /** What each held row sends, by its bubble id, with the number of deliberate sign-outs it was held under. */
-  const heldInputs = new Map<string, { id: string; input: SendInput; sent?: () => void; gen: number }>();
+  /** What each held row sends, by its bubble id, with the number of deliberate sign-outs it was held under. `sent` runs as it goes out
+   *  and may give back how to take that back, for a message refused before the hand-over. */
+  const heldInputs = new Map<string, { id: string; input: SendInput; sent?: Sent; gen: number }>();
   const genOf = d.gen ?? draftGen;
   /** Sessions whose running turn Send now stopped: its end sends the chosen one first and keeps the rest waiting. */
   const sendingNow = new Set<string>();
@@ -57,18 +63,30 @@ export function createSteerQueue(d: SteerQueueDeps) {
     if (!key || !head || chatOf(key)?.turn) return;
     const h = heldInputs.get(head);
     heldInputs.delete(head);
-    d.store().dispatch({ type: "queue.take", bot: key, id: head, now: Date.now() });
+    // `leaving` until the hand-over: a deliberate sign-out while the session's files are kept first takes the row at once
+    d.store().dispatch({ type: "queue.take", bot: key, id: head, now: Date.now(), ...(h ? { leaving: true } : {}) });
     d.dispatchChat(id, { event: "message.taken", id: head, handover: true });
     // no text kept for it, or the send fails: no turn starts, so no turn.end would ever send the next one
     if (!h) return later(() => void sendHead(id));
-    h.sent?.();
+    const undo = h.sent?.();
     // A deliberate sign-out while it waits to be handed over (the session's files are kept first, sessions.ts `input`; item 377): its words
-    // are the signed-out person's and its row has left the queue, so `drafts.cleared` did not drop it. It is not handed over, and its row
-    // goes as Delete takes one (`queue.unsent`), never offered to send again (CodeRabbit on #1180).
+    // are the signed-out person's and its row has left the queue. `drafts.cleared` takes the row at once (`leaving`), and the message is not
+    // handed over (`queue.unsent` then finds no row left), never offered to send again (CodeRabbit on #1180).
     const ended = () => genOf() !== h.gen;
     try {
-      await d.input(id, h.input, () => (ended() ? SIGNED_OUT : null));
+      await d.input(id, h.input, () => {
+        if (ended()) return SIGNED_OUT;
+        // Nothing is awaited between this look and the hand-over: from here the message is the agent's, and a sign-out leaves its row.
+        d.store().dispatch({ type: "local.handoff", bot: key, id: head });
+        return null;
+      });
+      // and should the send have gone without asking `still`, its row is no longer on its way either
+      d.store().dispatch({ type: "local.handoff", bot: key, id: head });
     } catch (e) {
+      // Refused before the hand-over, a sign-out among the reasons: it never reached the agent, so the record `sent` kept of its files
+      // goes too, and a restart does not show it as sent, as for a message with a file refused at once (sessions.ts `routeFile`). One that
+      // failed in the hand-over itself may have reached the agent, and keeps its record (CodeRabbit on #1180).
+      if (d.refused?.(e)) undo?.();
       if (ended()) d.store().dispatch({ type: "queue.unsent", bot: key, id: head });
       else d.store().dispatch({ type: "send.failed", bot: key, id: head, error: errText(e) });
       later(() => void sendHead(id));
@@ -84,8 +102,9 @@ export function createSteerQueue(d: SteerQueueDeps) {
     /** Held for agent chats only, while a turn runs or messages already wait. */
     mustHold: (id: string, key: string): boolean => d.isAgent(id) && (!!chatOf(key)?.turn || !!chatOf(key)?.queue?.length),
 
-    /** Holds `i` as row `lid` of session `id`'s chat: `show` puts the row down, `sent` runs once it goes out. */
-    hold(id: string, key: string, lid: string, i: SendInput, show: () => void, sent?: () => void): void {
+    /** Holds `i` as row `lid` of session `id`'s chat: `show` puts the row down, `sent` runs once it goes out and may give back how to take
+     *  that back, which runs when the message is refused before the hand-over. */
+    hold(id: string, key: string, lid: string, i: SendInput, show: () => void, sent?: Sent): void {
       if (chatOf(key)?.steering !== HOLD_MARK) d.store().dispatch({ type: "queue.steering", bot: key, id: HOLD_MARK });
       heldInputs.set(lid, { id, input: i, sent, gen: genOf() });
       show();

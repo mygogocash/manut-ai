@@ -824,6 +824,46 @@ describe("a deliberate sign-out", () => {
     expect(f.sends()).toEqual(["hello again"]);
   });
 
+  // CodeRabbit on #1180, its third round: the row of a message on its way out, not handed to Hermes yet, goes the moment the person signs
+  // out, with the chat's wait for its turn, and not only once the read of its files ends, which may take long or never come.
+  it("takes at once the row of a held message whose file is still being read, and the chat's wait for its turn", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    expect(userTexts(chat())).toEqual(["my private notes"]);
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(userTexts(chat())).toEqual([]);
+    expect(chat().pendingTurn).toBeNull();
+    read.release(btoa("notes"));
+    await tick();
+    await tick();
+    expect(f.count("chat.attach")).toBe(0);
+    expect(f.sends()).toEqual([]);
+  });
+
+  it("leaves the row of a held message already handed to Hermes, whose outcome is Hermes' to say", async () => {
+    const { f, store, a, chat } = await busy();
+    await a.send("on its way");
+    const [id] = heldIds(chat());
+    let answer: (v: unknown) => void = () => {};
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, p: Record<string, unknown>) =>
+      op === "chat.send" ? (f.calls.push({ op, params: p }), new Promise<unknown>((r) => (answer = r))) : (plain as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p)) as BridgeLike["request"];
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await tick();
+    expect(f.sends()).toEqual(["on its way"]);
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(userTexts(chat())).toEqual(["on its way"]);
+    expect(chat().pendingTurn).toBe(id);
+    answer({ input_id: "i" });
+    await tick();
+    expect(chat().items.find((i) => i.kind === "user" && i.id === id)).toMatchObject({ readAt: expect.any(Number) });
+  });
+
   it("a read that fails after the sign-out leaves no row marked not sent, which would offer the words again", async () => {
     const { f, store, a, chat } = await busy();
     const read = pending();

@@ -47,6 +47,45 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+/** The shell's number of deliberate sign-outs as snap.rs keeps it: a sign-out is given a number of its own, past the shell's and at least
+ *  the page's (`Snap::signed_out`), while a listen and a word said again keep the higher of the two (`Snap::listen`, `Snap::set_cleared`).
+ *  Each answer is the number the shell keeps once it acted, and waits for `release` while answers are held. */
+function fakeShell() {
+  let n = 0;
+  let held: (() => void)[] | null = null;
+  return {
+    number: () => n,
+    hold: () => {
+      held = [];
+    },
+    release: () => {
+      const waiting = held ?? [];
+      held = null;
+      for (const go of waiting) go();
+    },
+    answer: (command: string, args?: Record<string, unknown>): Promise<unknown> => {
+      if (command !== "snapshot_listen" && command !== "snapshot_cleared") return Promise.resolve(null);
+      const page = typeof args?.cleared === "number" ? args.cleared : 0;
+      n = command === "snapshot_cleared" && args?.again !== true ? Math.max(n + 1, page) : Math.max(n, page);
+      const answer = n;
+      const waiting = held;
+      return waiting === null ? Promise.resolve(answer) : new Promise((resolve) => waiting.push(() => resolve(answer)));
+    },
+  };
+}
+/** Main's page storage, which refuses every write while `refuse` says so. */
+function storage(refuse: () => boolean) {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("sessionStorage", {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (refuse()) throw new Error("QuotaExceededError");
+      kept.set(k, v);
+    },
+    removeItem: (k: string) => void kept.delete(k),
+  });
+  return kept;
+}
 /** What the page asked of the shell about its snapshots. */
 const asked = () => tauri.invoked.filter(([command]) => command === "snapshot_listen");
 /** Each number of deliberate sign-outs the page told the shell it holds since it listened (item 377). */
@@ -105,11 +144,12 @@ describe("the page's side of the snapshot's key", () => {
     clearHalfDone({ dispatch: () => {} });
     await settle();
     expect(told()).toEqual([{ cleared: 1 }]);
-    // handed over under the number before, as the shell had not heard yet: no notice, nothing opened, and the shell is told the page's again
+    // handed over under the number before, as the shell had not heard yet: no notice, nothing opened, and the shell is told the page's again,
+    // as a word said again and not as another sign-out
     tauri.channels[0].onmessage({ cleared: 0, kind: "needs", what: "accessibility" });
     await settle();
     expect(await noticeKind()).toBe("none");
-    expect(told()).toEqual([{ cleared: 1 }, { cleared: 1 }]);
+    expect(told()).toEqual([{ cleared: 1 }, { cleared: 1, again: true }]);
     // a press under the page's number opens as before, and tells the shell nothing
     tauri.channels[0].onmessage({ cleared: 1, kind: "needs", what: "accessibility" });
     await settle();
@@ -139,23 +179,10 @@ describe("the page's side of the snapshot's key", () => {
   // read before the sign-out arrives under that number. The shell keeps the higher number (snap.rs `Snap::listen`) and answers the listen
   // with it; the page takes it up, so the press is opened nowhere, even were the shell to hand it over, and a press after it opens.
   it("a page loaded again after a sign-out its storage refused takes up the shell's number, and opens nothing read before the sign-out", async () => {
-    const kept = new Map<string, string>();
     let refuse = false;
-    vi.stubGlobal("sessionStorage", {
-      getItem: (k: string) => kept.get(k) ?? null,
-      setItem: (k: string, v: string) => {
-        if (refuse) throw new Error("QuotaExceededError");
-        kept.set(k, v);
-      },
-      removeItem: (k: string) => void kept.delete(k),
-    });
-    // the shell: the higher of what it keeps and what the page says, as its answer to a listen
-    let shell = 0;
-    tauri.answer = (command, args) => {
-      const n = typeof args?.cleared === "number" ? args.cleared : 0;
-      if (command === "snapshot_listen" || command === "snapshot_cleared") shell = Math.max(shell, n);
-      return Promise.resolve(command === "snapshot_listen" ? shell : null);
-    };
+    const kept = storage(() => refuse);
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
     const first = await import("./snapshot");
     first.startSnapshots();
     await settle();
@@ -163,7 +190,7 @@ describe("the page's side of the snapshot's key", () => {
     const { clearHalfDone } = await import("../app/signOutClear");
     clearHalfDone({ dispatch: () => {} });
     await settle();
-    expect(shell).toBe(1);
+    expect(shell.number()).toBe(1);
     expect(kept.has("manut.signOutClears")).toBe(false);
     // main's page loads again: its storage still says no sign-out
     vi.resetModules();
@@ -180,6 +207,55 @@ describe("the page's side of the snapshot's key", () => {
     await settle();
     expect(await noticeKind()).toBe("none");
     tauri.channels.at(-1)!.onmessage({ cleared: 1, kind: "needs", what: "accessibility" });
+    await settle();
+    expect(await noticeKind()).toBe("needs");
+  });
+
+  // CodeRabbit on #1180, its third round: main's page, loaded again after a sign-out its storage refused, is signed out again before the
+  // shell's answer to its listen comes. Its own raise is then the number the shell gave the first sign-out, under which the shell read a press
+  // of the person signing out now. The shell gives the second sign-out a number of its own (snap.rs `Snap::signed_out`), the page takes it
+  // up, and until it has, it opens no press.
+  it("a second sign-out before the shell answers a page loaded again opens nothing read under the number the first one was given", async () => {
+    storage(() => true);
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
+    const first = await import("./snapshot");
+    first.startSnapshots();
+    await settle();
+    const firstClear = await import("../app/signOutClear");
+    firstClear.clearHalfDone({ dispatch: () => {} });
+    await settle();
+    expect(shell.number()).toBe(1);
+    // main's page loads again, its storage holding no sign-out, and listens; the shell's answers wait
+    vi.resetModules();
+    const { startSnapshots } = await import("./snapshot");
+    const { draftGen } = await import("../app/draftScope");
+    const { clearHalfDone } = await import("../app/signOutClear");
+    expect(draftGen()).toBe(0);
+    shell.hold();
+    startSnapshots();
+    await settle();
+    // the next person presses the key, which the shell reads under its number, and signs out before the shell's answers come
+    const read = { cleared: shell.number(), kind: "needs", what: "accessibility" };
+    clearHalfDone({ dispatch: () => {} });
+    await settle();
+    expect(draftGen()).toBe(1);
+    expect(told().at(-1)).toEqual({ cleared: 1 });
+    expect(shell.number()).toBe(2);
+    tauri.channels.at(-1)!.onmessage(read);
+    await settle();
+    expect(await noticeKind()).toBe("none");
+    // the answers come: the page takes up the sign-out's own number, and the press read before it is still opened nowhere
+    shell.release();
+    await settle();
+    expect(draftGen()).toBe(2);
+    tauri.channels.at(-1)!.onmessage(read);
+    await settle();
+    expect(await noticeKind()).toBe("none");
+    expect(told().at(-1)).toEqual({ cleared: 2, again: true });
+    expect(shell.number()).toBe(2);
+    // a press after the sign-out is the page's
+    tauri.channels.at(-1)!.onmessage({ cleared: 2, kind: "needs", what: "accessibility" });
     await settle();
     expect(await noticeKind()).toBe("needs");
   });

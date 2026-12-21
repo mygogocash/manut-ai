@@ -26,8 +26,9 @@
 //!   window comes only when the person turned it on and Screen capture is already allowed.
 //! - **Nothing from before a deliberate sign-out (item 377).** A press takes the number of deliberate sign-outs main's page
 //!   holds as the key goes down ([`Snap::cleared`]), and what it read is handed over with that number ([`Handed`]) only while
-//!   it is still the page's: a sign-out while the window is read drops it here ([`Snap::set_cleared`]), and the page drops
-//!   one that reaches it after its own sign-out (`computer/snapshot.ts`).
+//!   it is still the page's: a sign-out while the window is read drops it here ([`Snap::signed_out`], which gives each sign-out
+//!   a number of its own past every one held before), and the page drops one that reaches it after its own sign-out
+//!   (`computer/snapshot.ts`).
 
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", test))]
@@ -368,12 +369,12 @@ pub const KEEP_UNHEARD: std::time::Duration = std::time::Duration::from_secs(30)
 struct Handover {
     channel: Option<Channel<Handed>>,
     unheard: Option<(Taken, u64, std::time::Instant)>,
-    /// How many times a deliberate sign-out has cleared what was half done, the most main's page has said (item 377, app/draftScope.ts
-    /// `draftGen`): `snapshot_listen` says it, and `snapshot_cleared` after each sign-out. A press takes it as the key goes down, and
-    /// what it took is handed over, now or to a page that listens later, only while it is still the number here. It never goes down
-    /// (CodeRabbit on #1180): a page loaded again after a sign-out whose number its storage refused to keep says the number before it,
-    /// and a press read before that sign-out, under that same number, must not become the page's again. That page takes up this number
-    /// instead (`snapshot_listen` answers with it).
+    /// How many times a deliberate sign-out has cleared what was half done (item 377, app/draftScope.ts `draftGen`): main's page says its
+    /// number as it listens (`snapshot_listen`), and each sign-out moves this past every number the shell or the page has held
+    /// (`snapshot_cleared`, `signed_out`). A press takes it as the key goes down, and what it took is handed over, now or to a page that
+    /// listens later, only while it is still the number here. It never goes down (CodeRabbit on #1180): a page loaded again after a
+    /// sign-out whose number its storage refused to keep says the number before it, and a press read before that sign-out, under that same
+    /// number, must not become the page's again. That page takes up this number instead (`snapshot_listen` answers with it).
     cleared: u64,
 }
 
@@ -503,16 +504,33 @@ impl Snap {
         held.cleared
     }
 
-    /// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts) and holds `cleared` from now on. A press being read
-    /// now was taken under the number before, so it is dropped when it is handed over, and one kept for a page is dropped at once. A lower
-    /// number than the one kept (a page that loaded again with the number before a sign-out, and says it) changes nothing: the number
-    /// never goes back to one a sign-out retired.
-    pub fn set_cleared(&self, cleared: u64) {
-        let Ok(mut held) = self.page.lock() else { return };
+    /// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts), having moved its own number to `page`. The sign-out
+    /// is given a number of its own, past every number the shell or the page has held, and the answer is that number, which the page takes
+    /// up. So a press taken under the shell's number before the sign-out never matches after it, even when the page had not taken up the
+    /// shell's number yet: a page loaded again after a sign-out its storage did not keep, whose listen was not answered before a second
+    /// sign-out, moves from the number before the first to the one the shell already holds, and a press read between the two sign-outs
+    /// was taken under that number too (CodeRabbit on #1180). A press being read now is dropped when it is handed over, and one kept for a
+    /// page is dropped at once. A lock a panic left poisoned hands nothing over (`hand_over_at`), and the page keeps its own number.
+    pub fn signed_out(&self, page: u64) -> u64 {
+        let Ok(mut held) = self.page.lock() else { return page };
+        held.cleared = held.cleared.saturating_add(1).max(page);
+        if held.unheard.as_ref().is_some_and(|(_, at_cleared, _)| *at_cleared != held.cleared) {
+            held.unheard = None;
+        }
+        held.cleared
+    }
+
+    /// Main's page says its number again, `cleared`: a press arrived under a lower one (computer/snapshot.ts `openHanded`), so the shell may
+    /// not have heard of a sign-out the page ran. The shell keeps the higher of the two and gives no new number, as this is no sign-out of
+    /// its own; a lower number (a page loaded again with the number before a sign-out) changes nothing, so the number never goes back to
+    /// one a sign-out retired. A press kept for a page under another number than the one kept is dropped. The answer is the number kept.
+    pub fn set_cleared(&self, cleared: u64) -> u64 {
+        let Ok(mut held) = self.page.lock() else { return cleared };
         held.cleared = held.cleared.max(cleared);
         if held.unheard.as_ref().is_some_and(|(_, at_cleared, _)| *at_cleared != held.cleared) {
             held.unheard = None;
         }
+        held.cleared
     }
 
     /// The number of deliberate sign-outs main's page holds now (item 377): a press takes it as the key goes down. A lock that a panic left
@@ -783,11 +801,17 @@ pub fn snapshot_listen(snap: tauri::State<'_, Snap>, on_taken: Channel<Handed>, 
     snap.listen(on_taken, cleared)
 }
 
-/// Main's page ran a deliberate sign-out's cleanup and holds `cleared` sign-outs from now on (item 377, app/signOutClear.ts): a press read
-/// before it is never handed over. Main's alone, as `snapshot_listen` is.
+/// Main's page ran a deliberate sign-out's cleanup, having moved its own number to `cleared` (item 377, app/signOutClear.ts): the sign-out
+/// is given a number of its own past every one the shell or the page has held, which is the answer and which the page takes up, so a press
+/// read before it is never handed over (`Snap::signed_out`). With `again`, the page says its number again after a press under a lower one,
+/// and the shell keeps the higher with no new number (`Snap::set_cleared`). Main's alone, as `snapshot_listen` is.
 #[tauri::command]
-pub fn snapshot_cleared(snap: tauri::State<'_, Snap>, cleared: u64) {
-    snap.set_cleared(cleared);
+pub fn snapshot_cleared(snap: tauri::State<'_, Snap>, cleared: u64, again: Option<bool>) -> u64 {
+    if again.unwrap_or(false) {
+        snap.set_cleared(cleared)
+    } else {
+        snap.signed_out(cleared)
+    }
 }
 
 /// Settings › Computer reads where the snapshot's key stands.
@@ -1292,7 +1316,7 @@ mod tests {
         // the key goes down under the page's number, and the person signs out while the window is read
         let at_press = snap.cleared();
         assert_eq!(at_press, 4);
-        snap.set_cleared(5);
+        assert_eq!(snap.signed_out(5), 5);
         assert!(!snap.hand_over(take(&Stand::new(), false), at_press));
         assert!(heard.lock().unwrap().is_empty(), "nothing read before the sign-out reaches the page");
         // a press after it is the page's
@@ -1307,14 +1331,15 @@ mod tests {
         // kept for a page that loads again, and a sign-out comes before it listens: dropped at once, so the next page hears nothing of it
         snap.page_gone();
         assert!(!snap.hand_over(take(&Stand::new(), false), 5));
-        snap.set_cleared(6);
+        assert_eq!(snap.signed_out(6), 6);
         let (next, next_heard) = heard_on();
         snap.listen(next, 6);
         assert!(next_heard.lock().unwrap().is_empty());
-        // kept under the number a page listens with, which the page may say again meanwhile: handed to it, once
+        // kept under the number a page listens with, which the page may say again meanwhile (no sign-out, so no new number): handed to
+        // it, once
         snap.page_gone();
         assert!(!snap.hand_over(Taken::Nothing { why: "locked" }, 6));
-        snap.set_cleared(6);
+        assert_eq!(snap.set_cleared(6), 6);
         let (same, same_heard) = heard_on();
         snap.listen(same, 6);
         assert_eq!(same_heard.lock().unwrap().clone(), vec![serde_json::json!({"cleared": 6, "kind": "nothing", "why": "locked"})]);
@@ -1351,7 +1376,7 @@ mod tests {
         assert_eq!(snap.listen(page, 4), 4);
         // the key goes down under 4, and the person signs out while the window is read: the page says 5, which its storage refused to keep
         let at_press = snap.cleared();
-        snap.set_cleared(5);
+        assert_eq!(snap.signed_out(5), 5);
         // main's page loads again, reads 4 from its storage, and listens with it before the read is done
         snap.page_gone();
         let (again, again_heard) = heard_on();
@@ -1364,8 +1389,8 @@ mod tests {
         let (third, third_heard) = heard_on();
         assert_eq!(snap.listen(third, 5), 5);
         assert!(third_heard.lock().unwrap().is_empty(), "nor a page that listens after it");
-        // the page's late word of the number before (computer/snapshot.ts `snapshotCleared` from a page that has not taken up 5 yet)
-        snap.set_cleared(4);
+        // the page's late word of the number before, said again (computer/snapshot.ts `openHanded`, from a page that has not taken up 5 yet)
+        assert_eq!(snap.set_cleared(4), 5);
         assert_eq!(snap.cleared(), 5);
         // a press after the page took up 5 is its own
         assert!(snap.hand_over(Taken::Nothing { why: "locked" }, snap.cleared()));
@@ -1373,11 +1398,62 @@ mod tests {
         // the same, with the read done while no page listens: kept for none, since its number is not the shell's
         snap.page_gone();
         let before = snap.cleared();
-        snap.set_cleared(6);
+        assert_eq!(snap.signed_out(6), 6);
         assert!(!snap.hand_over(Taken::Nothing { why: "locked" }, before));
         let (fourth, fourth_heard) = heard_on();
         assert_eq!(snap.listen(fourth, before), 6);
         assert!(fourth_heard.lock().unwrap().is_empty());
+    }
+
+    /// CodeRabbit on #1180, round 3: the first sign-out reached the shell but the page's storage refused its number, main's page loaded
+    /// again with the number before it, and a second sign-out came before that page took up the shell's number. The page moves from the
+    /// number before the first sign-out to the one the shell already holds, and a press read between the two sign-outs was taken under
+    /// that same number. The shell gives the second sign-out a number of its own, past both, so that press is dropped, and the page is
+    /// answered with the new number, under which a press after it is the page's. A number the page says again gives no new one.
+    #[test]
+    fn each_sign_out_is_given_a_number_of_its_own_so_a_press_between_two_never_survives_the_second() {
+        use std::sync::Arc;
+        use tauri::ipc::InvokeResponseBody;
+        let heard_on = || {
+            let heard: Arc<Mutex<Vec<Value>>> = Arc::default();
+            let sink = heard.clone();
+            let channel = Channel::new(move |body| {
+                let InvokeResponseBody::Json(text) = body else { panic!("the page is sent JSON") };
+                sink.lock().unwrap().push(serde_json::from_str(&text).unwrap());
+                Ok(())
+            });
+            (channel, heard)
+        };
+        let snap = Snap::start(None, Box::new(Nowhere), true);
+        let (page, heard) = heard_on();
+        assert_eq!(snap.listen(page, 0), 0);
+        // the first sign-out: the page moves to 1, which its storage refuses to keep, and the shell hears of it
+        assert_eq!(snap.signed_out(1), 1);
+        // main's page loads again with 0 and listens; a press goes down under the shell's 1, between the two sign-outs
+        snap.page_gone();
+        let (again, again_heard) = heard_on();
+        assert_eq!(snap.listen(again, 0), 1);
+        let between = snap.cleared();
+        assert_eq!(between, 1);
+        // the second sign-out, before that page took up 1: it moves from 0 to 1 and says 1
+        assert_eq!(snap.signed_out(1), 2, "a number of its own, past the shell's and the page's");
+        // the read ends: dropped, heard by no page, and kept for none
+        assert!(!snap.hand_over(take(&Stand::new(), false), between));
+        assert!(heard.lock().unwrap().is_empty() && again_heard.lock().unwrap().is_empty(), "nothing read between the sign-outs reaches a page");
+        snap.page_gone();
+        let (third, third_heard) = heard_on();
+        assert_eq!(snap.listen(third, 2), 2);
+        assert!(third_heard.lock().unwrap().is_empty(), "nor a page that listens after it");
+        // a press after the second sign-out is the page's
+        assert!(snap.hand_over(Taken::Nothing { why: "locked" }, snap.cleared()));
+        assert_eq!(third_heard.lock().unwrap().clone(), vec![serde_json::json!({"cleared": 2, "kind": "nothing", "why": "locked"})]);
+        // the page's number said again gives no new number, and a lower one changes nothing
+        assert_eq!(snap.set_cleared(2), 2);
+        assert_eq!(snap.set_cleared(1), 2);
+        // a number above the shell's, said again by a page whose word of a sign-out never came, is kept, and the next sign-out is past it
+        assert_eq!(snap.set_cleared(5), 5);
+        assert_eq!(snap.signed_out(6), 6);
+        assert_eq!(snap.signed_out(6), 7, "a second word of a sign-out is a sign-out of its own");
     }
 
     /// The key's side holds no emitter: nothing that listens for an event name, in any window, can hear a snapshot. The module's own source

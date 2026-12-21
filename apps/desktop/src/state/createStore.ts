@@ -521,7 +521,8 @@ export interface StoreOptions {
   onEvent?: (ev: BridgeEvent, state: AppState) => void;
   /** Called for every action after it is applied, and once the first state (or a reconnect's re-read) has
    *  loaded; the app uses them for sounds. */
-  onAction?: (a: Action, state: AppState) => void;
+  /** After each action that changed the state: the state it made, and `prev`, the one before it. */
+  onAction?: (a: Action, state: AppState, prev: AppState) => void;
   onSettled?: () => void;
   /** The snapshot saved before manut last closed (resume.ts), read once the bot list is known. */
   resume?: () => ResumeSnap | null;
@@ -625,6 +626,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (next === state) return;
     if (a.type === "shop.switched") navigation.clear();
     else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
+    const prev = state;
     state = next;
     // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
     // must already read the new workspace's. A null (signed out, no list) leaves the workspace that was open.
@@ -640,7 +642,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     snapshot = null;
     listeners.emitSnapshot();
-    opts.onAction?.(a, state);
+    opts.onAction?.(a, state, prev);
     // Moving through history is a view change only, including when a message is waiting in the queue.
     if (a.type !== "ui.navigate") flushQueues();
   };
@@ -676,14 +678,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const p = held.get(id);
     flushing.add(bot);
     try {
-      dispatch({ type: "queue.take", bot, id, now: now() });
+      // `leaving` until the hand-over below: a deliberate sign-out while its files are read and attached takes the row at once
+      dispatch({ type: "queue.take", bot, id, now: now(), ...(p ? { leaving: true } : {}) });
       if (!p) return;
       held.delete(id);
-      // A deliberate sign-out while this message's files are read and attached (item 377): its row has left the queue, so the cleanup's
-      // `drafts.cleared` does not drop it, and its words and files are the signed-out person's. After every wait the number it was held
-      // under is compared, and once it moved nothing more goes: no file is attached, the message is not sent, and its row goes as Delete
-      // takes one (`queue.unsent`), never offered to send again (CodeRabbit on #1180). A file attached before the sign-out stays where
-      // Hermes keeps attachments, with no message that names it.
+      // A deliberate sign-out while this message's files are read and attached (item 377): its row has left the queue, and its words and
+      // files are the signed-out person's. The cleanup's `drafts.cleared` takes the row at once (`leaving`), and after every wait the number
+      // it was held under is compared: once it moved nothing more goes, no file is attached and the message is not sent (`queue.unsent`, which
+      // finds no row left), never offered to send again (CodeRabbit on #1180). A file attached before the sign-out stays where Hermes keeps
+      // attachments, with no message that names it.
       const ended = () => draftGen() !== p.gen;
       const to = chatTarget(bot);
       try {
@@ -706,6 +709,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           dispatch({ type: "queue.unsent", bot, id });
           return;
         }
+        // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row.
+        dispatch({ type: "local.handoff", bot, id });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });

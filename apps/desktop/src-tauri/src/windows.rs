@@ -707,6 +707,10 @@ struct Slot {
     /// eligibility to be carried again: a window the new page took up but whose own page has not read the new snapshot yet is still
     /// the one the person sees, so a second reload must keep it, while a second take in one epoch still finds nothing.
     claimed: bool,
+    /// A deliberate sign-out in main came while this window was registered (item 377, `Registry::fence_lane`): it was opened under the
+    /// person who signed out, so the core path takes nothing more from it, and `Windows::shown_lane` names no lane for it. A window
+    /// registered after the sign-out is a new slot, never fenced. Carried over a reload of main's page with the rest of the slot.
+    lane_fenced: bool,
 }
 
 /// What a page of main's start did to the window the page before it made (items 163m and 221).
@@ -979,6 +983,7 @@ impl Registry {
             viewed: false,
             carried: false,
             claimed: false,
+            lane_fenced: false,
         });
         // a new window has neither the keyboard nor a request or a title of its predecessor's
         self.focus.forget_secondary();
@@ -1017,6 +1022,16 @@ impl Registry {
     }
     pub(crate) fn revoke_secondary(&mut self) {
         self.revoke_with(Refusal::StaleDisplay);
+    }
+    /// A deliberate sign-out in main (item 377, `core_lane_cleared`): the window registered now, if any, was opened under the person who
+    /// signed out, so from here the core path takes nothing from it (`Windows::shown_lane` names no lane for it). Main's page gives its
+    /// lane back at its next look (windows/display.ts), and until then the window can still ask main, whose own check refuses what it asks
+    /// as of the ended session (windows/owner.ts, `stale_scope`); only the core path, which a window takes while main is not answering,
+    /// skips that check. A window registered after this is a new slot, and is not fenced.
+    pub(crate) fn fence_lane(&mut self) {
+        if let Some(s) = &mut self.secondary {
+            s.lane_fenced = true;
+        }
     }
     /// Revokes the secondary, refusing what waited with `reason`: the display's end (`stale_display`), or the owner's (`stale_owner`,
     /// item 163m).
@@ -1312,20 +1327,32 @@ impl Windows {
     fn lock(&self) -> Result<MutexGuard<'_, Registry>> {
         self.0.lock().map_err(|_| Refusal::NotAvailable)
     }
+    /// `Registry::fence_lane`, for `core_lane_cleared`. A lock a panic left poisoned fences nothing here, and `shown_lane` then names no
+    /// lane for any window, so the core path is closed either way.
+    pub fn fence_lane(&self) {
+        if let Ok(mut r) = self.lock() {
+            r.fence_lane();
+        }
+    }
     pub fn allows(&self, label: &str, command: &str) -> bool {
         label == crate::MAIN
             || (self.lock().is_ok_and(|r| r.is_secondary(label))
                 && (BRIDGE_COMMANDS.contains(&command) || CORE_WINDOW_COMMANDS.contains(&command)))
     }
     /// The lane the registered secondary `label` shows, as its SESSIONS id, with the display generation it shows it under (item 221b).
-    /// None for any other caller, a window still coming up, and a terminal's or a pane's window. A subscription made under one answer
-    /// ends when the answer changes, so a window given the same lane again after a give-back starts a new one.
+    /// None for any other caller, a window still coming up, a terminal's or a pane's window, and a window registered before a deliberate
+    /// sign-out in main (item 377, `Registry::fence_lane`), so no core command of a lane window acts for it from then on. A subscription
+    /// made under one answer ends when the answer changes, so a window given the same lane again after a give-back starts a new one.
     pub fn shown_lane(&self, label: &str) -> Option<(String, u64)> {
         let r = self.lock().ok()?;
         if !r.is_secondary(label) {
             return None;
         }
-        let reg = &r.secondary.as_ref()?.registration;
+        let slot = r.secondary.as_ref()?;
+        if slot.lane_fenced {
+            return None;
+        }
+        let reg = &slot.registration;
         match &reg.target {
             Some(Target::Lane { lane_id }) => Some((lane_id.clone(), reg.display_generation)),
             _ => None,
@@ -1741,6 +1768,42 @@ mod tests {
         // a terminal's window shows no lane
         w.0.lock().unwrap().register_secondary(Target::SessionTerminal { session_id: "s7".into() }).unwrap();
         assert_eq!(w.shown_lane(SECONDARY), None);
+    }
+
+    /// Item 377 (CodeRabbit on #1180): a deliberate sign-out in main fences the lane window registered then, so the core path names no
+    /// lane for it, from the moment of the sign-out and over a reload of main's page that keeps it, while the window can still ask main
+    /// through its bridge, whose own check refuses what is of the ended session. A window registered after the sign-out is not fenced.
+    #[test]
+    fn a_deliberate_sign_out_fences_the_lane_window_registered_then_and_no_window_registered_after() {
+        let w = Windows::default();
+        let lane = |gen: u64| Some(("lane-a".to_string(), gen));
+        let before = {
+            let mut r = w.0.lock().unwrap();
+            r.owner_start(crate::MAIN).unwrap();
+            let made = r.register_secondary(target()).unwrap();
+            // the window's page was given its view, so a reload of main's page keeps the window (item 221)
+            let i = r.secondary.as_ref().unwrap().assigned();
+            r.publish(crate::MAIN, snapshot(&i)).unwrap();
+            r.snapshot(SECONDARY, &i).unwrap();
+            made.display_generation
+        };
+        assert_eq!(w.shown_lane(SECONDARY), lane(before));
+        w.fence_lane();
+        assert_eq!(w.shown_lane(SECONDARY), None, "fenced at once, before main's page gives the lane back");
+        assert!(w.allows(SECONDARY, "windows_snapshot") && w.allows(SECONDARY, "windows_enqueue"), "its bridge to main stays");
+        // main's page loads again and keeps the window for the page after it: still fenced
+        assert_eq!(w.0.lock().unwrap().owner_start(crate::MAIN).unwrap().1, OwnerStart::Carried);
+        assert_eq!(w.shown_lane(SECONDARY), None, "a reload of main's page does not lift the fence");
+        // the new page gives the lane back, and a window registered after the sign-out shows its lane as before
+        w.0.lock().unwrap().close_secondary(crate::MAIN).unwrap();
+        let after = w.0.lock().unwrap().register_secondary(target()).unwrap().display_generation;
+        assert_ne!(after, before);
+        assert_eq!(w.shown_lane(SECONDARY), lane(after));
+        // a fence with no window registered reaches none registered later
+        let empty = Windows::default();
+        empty.fence_lane();
+        let fresh = empty.0.lock().unwrap().register_secondary(target()).unwrap().display_generation;
+        assert_eq!(empty.shown_lane(SECONDARY), lane(fresh));
     }
 
     fn registry() -> (Registry, Identity) {

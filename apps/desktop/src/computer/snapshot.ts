@@ -9,8 +9,9 @@
 // reaches every window whose page listens for its name, and the second window may listen (item 163p).
 //
 // What a press read is the person's who pressed the key (item 377). The page tells the shell how many deliberate sign-outs it holds
-// (`draftGen`, as it listens and after each sign-out), the shell hands a press over with the number it held as the key went down, and
-// what was taken under another number than the page holds is opened nowhere (`openHanded`).
+// (`draftGen`, as it listens) and of each sign-out, which the shell gives a number of its own that the page takes up; the shell hands a press
+// over with the number it held as the key went down, and what was taken under another number than the page holds, or while a sign-out's
+// number is on its way, is opened nowhere (`openHanded`).
 //
 // In a plain browser (dev, e2e) `window.__manutAppSnapshot(payload)` stands in for the shell's channel, and with
 // `window.__manutSnapshotMock` set, `window.__manutSnapshot` stands in for its two Settings commands.
@@ -258,35 +259,62 @@ function clearedOf(v: unknown): number | null {
 /**
  * Opens what a press took as the shell hands it over (`shell`), or as the browser's stand-in does. What it read is the person's who pressed
  * the key (item 377): one taken under another number of deliberate sign-outs than this page holds now is opened nowhere, with no box, no
- * Drafts list and no notice, as the shell drops one itself when it has heard of the sign-out. The shell's always carries the number, and one
- * without it is refused; the stand-in's may leave it out and is then taken as this page's. A number above the page's is the shell's word of a
- * sign-out this page, loaded again, did not keep (`adoptDraftGen`), which the page takes up. Null when the payload is not one this page can
- * show. `opening`: how a press under that number is opened (a test's, or the app's own).
+ * Drafts list and no notice, as the shell drops one itself when it has heard of the sign-out. So is one that comes while a sign-out's number
+ * is on its way from the shell (`snapshotCleared`): until the page takes that number up, its own may be one the shell gave an earlier
+ * sign-out. The shell's always carries the number, and one without it is refused; the stand-in's may leave it out and is then taken as this
+ * page's. A number above the page's is the shell's word of a sign-out this page, loaded again, did not keep (`adoptDraftGen`), which the
+ * page takes up. Null when the payload is not one this page can show. `opening`: how a press under that number is opened (a test's, or the
+ * app's own).
  */
 export function openHanded(payload: unknown, shell: boolean, opening: (gen: number) => Opening = (gen) => appOpening(getStore(), gen)): Promise<Opened | null> {
   const taken = readTaken(payload);
   const at = clearedOf(payload) ?? (shell ? null : draftGen());
   if (!taken || at === null) return Promise.resolve(null);
+  // A sign-out whose number the shell has not answered yet: the page's own raise may be the number the shell gave an earlier sign-out that
+  // a reload of this page did not keep, under which a press of the person signing out now was read (CodeRabbit on #1180). Opened nowhere,
+  // and the person presses again.
+  if (signingOut > 0) return Promise.resolve({ to: "none" });
   if (at !== draftGen()) {
     // Under a number this page has left behind (handed over before the shell heard of the sign-out): the shell is told the page's again,
     // so the next press is taken under it. Under one it has not reached (the shell's, which the page's answer to its listen has not given
     // it yet): the page takes it up, so the next press is its own. Either way this one is opened nowhere.
     if (at > draftGen()) adoptDraftGen(at);
-    else snapshotCleared();
+    else toldAgain();
     return Promise.resolve({ to: "none" });
   }
   return openSnapshot(taken, opening(at));
 }
 
-/** Tells the shell how many deliberate sign-outs this page holds (item 377, snap.rs `Snap::set_cleared`), so a press it reads under the
- *  number before is never handed over: the cleanup's first step (app/signOutClear.ts), and a press under a lower number than the page's.
- *  The shell keeps the higher of its number and this one. Main's alone, as `snapshot_listen` is. A refusal or a lost answer changes nothing
- *  here: the page drops such a press itself. */
+/** Deliberate sign-outs the page has told the shell of whose number it has not taken up yet (`snapshotCleared`). */
+let signingOut = 0;
+
+/** Tells the shell of a deliberate sign-out (item 377, snap.rs `Snap::signed_out`), the cleanup's first step (app/signOutClear.ts), once
+ *  the page has raised its number: a press the shell reads under the number before is never handed over. The shell gives the sign-out a
+ *  number of its own, past every number it gave before and at least the page's, and the page takes it up (`adoptDraftGen`). The page's own
+ *  raise is not enough: a page whose storage refused an earlier sign-out's number and loaded again raises to the number the shell gave that
+ *  one, under which a press of the person signing out now may have been read (CodeRabbit on #1180). Until the answer is taken up, no press
+ *  is opened (`openHanded`). Main's alone, as `snapshot_listen` is. A refusal or a lost answer leaves the page's own raise. */
 export function snapshotCleared(): void {
   if (typeof window === "undefined" || !inTauri()) return;
+  signingOut += 1;
   void import("@tauri-apps/api/core")
     // the number when the word leaves, so a second sign-out meanwhile is the one the shell is told
     .then(({ invoke }) => invoke("snapshot_cleared", { cleared: draftGen() }))
+    .then(adoptDraftGen)
+    .catch(() => undefined)
+    .finally(() => {
+      signingOut -= 1;
+    });
+}
+
+/** Tells the shell the page's number again, for a press under a lower one (`openHanded`): the shell keeps the higher of its number and
+ *  this one and gives no sign-out a number for it (snap.rs `Snap::set_cleared`), so the next press is taken under the page's. A higher
+ *  answer is taken up. */
+function toldAgain(): void {
+  if (typeof window === "undefined" || !inTauri()) return;
+  void import("@tauri-apps/api/core")
+    .then(({ invoke }) => invoke("snapshot_cleared", { cleared: draftGen(), again: true }))
+    .then(adoptDraftGen)
     .catch(() => undefined);
 }
 

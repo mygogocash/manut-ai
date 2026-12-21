@@ -101,6 +101,8 @@ const list = (shops: readonly ShopName[]) => shops.map((s) => s.name).join(", ")
 
 function Said({ error }: { error?: DeleteError }) {
   if (!error) return null;
+  // not a failure: a deletion answered after its sign-in ended is news, read politely (`Ended`)
+  if (error === "ended") return <Ended />;
   return (
     <p className="st-del-msg" role="alert" data-testid="delete-error">
       {t(ERRORS[error])}
@@ -197,13 +199,14 @@ const APPLE_LINE: Record<AppleEnd, Key> = {
 };
 
 /** A deletion whose answer came after its sign-in had ended here (item 377): said where the page's errors are, with what became of Apple's
- *  link when the API said, and nothing else, since nothing on this computer changed with it. */
+ *  link when the API said, and nothing else, since nothing on this computer changed with it. The deletion did what was asked, so this is
+ *  news and not a failure: both lines are one polite status, read once, with no alert in it (CodeRabbit on #1180). */
 function Ended({ apple }: { apple?: AppleEnd }) {
   return (
-    <>
-      <Said error="ended" />
+    <div className="st-del-ended" role="status" data-testid="delete-ended">
+      <p className="st-del-msg">{t(ERRORS.ended)}</p>
       {apple && <p data-testid="delete-apple">{t(APPLE_LINE[apple])}</p>}
-    </>
+    </div>
   );
 }
 

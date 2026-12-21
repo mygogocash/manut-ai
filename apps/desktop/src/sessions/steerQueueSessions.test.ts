@@ -3,7 +3,7 @@
 import { expect, test } from "vitest";
 import { queueOff, STEERS, steersOf } from "./controls";
 import { createSessions } from "./sessions";
-import { createStore, type BridgeLike } from "../state/store";
+import { createStore, type BridgeLike, type OutFile } from "../state/store";
 import { learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ChatEvent, ChatInput, SessionHost } from "./host";
 import { raiseDraftGen } from "../app/draftScope";
@@ -48,7 +48,7 @@ async function setup(agent = "codex", failSends: string[] = [], interruptEnds = 
     chatClose: async () => {},
     ...more,
   } as unknown as SessionHost;
-  const store = createStore(bridge, learn ? { onAction: (a, s) => learnPrompt(a, s) } : {});
+  const store = createStore(bridge, learn ? { onAction: (a, s, prev) => learnPrompt(a, s, prev) } : {});
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
   const id = ss.draft(agent as never);
@@ -118,6 +118,62 @@ test("a held message waiting for the session's files when the person signs out o
   await t.ss.send(t.id, "next");
   await t.tick();
   expect(sends(t.inputs)).toEqual(["first", "next"]);
+});
+
+// CodeRabbit on #1180, its third round: the row of a message on its way to the agent, not handed over yet, goes the moment the person signs
+// out, with the chat's wait for its turn, and not only once the session's files are kept, which may take long.
+test("a deliberate sign-out takes at once the row of a held message still waiting for the session's files, and the chat's wait for it", async () => {
+  const g = gatedFiles();
+  const t = await setup("codex", [], true, false, { turnFiles: g.files });
+  await t.ss.send(t.id, "my private words");
+  g.shut();
+  t.end();
+  await g.taking();
+  expect(t.row("my private words")?.held).toBeUndefined();
+  expect(t.chat().pendingTurn).toBe(t.row("my private words")?.id);
+  raiseDraftGen();
+  t.store.dispatch({ type: "drafts.cleared" });
+  expect(t.row("my private words")).toBeUndefined();
+  expect(t.chat().pendingTurn ?? null).toBeNull();
+  g.open();
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first"]);
+});
+
+// CodeRabbit on #1180, its third round: a held message with files keeps their record for a restart as it goes out (`sent`). One that a
+// deliberate sign-out refuses before the hand-over never reached the agent, so its record goes too; one that reached it keeps its record.
+test("a held message with files refused at its hand-over by a deliberate sign-out leaves no record of them as sent, and one sent keeps it", async () => {
+  const g = gatedFiles();
+  const t = await setup("codex", [], true, false, {
+    turnFiles: g.files,
+    saveFile: async (session: string, name: string) => `/w/proj/.manut/session-files/${session}/${name}`,
+  });
+  const storage = new Map<string, string>();
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => void storage.set(k, v),
+    removeItem: (k: string) => void storage.delete(k),
+  };
+  const kept = () => Object.values((JSON.parse(storage.get("manut.sessions.files") ?? "{}") as Record<string, Record<string, { text: string }>>)[t.id] ?? {}).map((m) => m.text);
+  const file = (name: string): OutFile => ({ name, size: 5, kind: "file", url: null, attach: "file", read: async () => btoa("notes") });
+  // held behind the running turn, it goes when that turn ends and reaches the agent
+  await t.ss.sendFiles(t.id, "kept notes", [file("kept.txt")]);
+  t.end();
+  await t.tick();
+  expect(sends(t.inputs)).toEqual(["first", expect.stringContaining("kept notes")]);
+  expect(kept()).toEqual(["kept notes"]);
+  // held again; the person signs out while the session's files are kept before its hand-over
+  await t.ss.sendFiles(t.id, "private notes", [file("private.txt")]);
+  g.shut();
+  t.end();
+  await g.taking();
+  expect(kept()).toEqual(["kept notes", "private notes"]);
+  raiseDraftGen();
+  t.store.dispatch({ type: "drafts.cleared" });
+  g.open();
+  await t.tick();
+  expect(sends(t.inputs)).toHaveLength(2);
+  expect(kept()).toEqual(["kept notes"]);
 });
 
 test("a lane window's message main took before a deliberate sign-out is not handed over after it, and none is settled sent", async () => {

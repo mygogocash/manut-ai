@@ -1629,6 +1629,15 @@ select.vc-select:disabled {
 .st-del-done p {
   margin: 0;
 }
+/* A deletion answered after its sign-in ended (item 377): its line and Apple's are one polite status, spaced as the dialog spaces its lines. */
+.st-del-ended {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.st-del-ended p {
+  margin: 0;
+}
 .st-del-dialog .st-del-acts {
   justify-content: flex-end;
 }

@@ -2863,13 +2863,24 @@ fn core_lane_settle(webview: tauri::Webview, shell: State<'_, Shell>, session: S
     Ok(shell.chats.lane_settle(&session, &command_id, &page, how))
 }
 
-/// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts): every message a lane's own window held for main goes,
-/// with its words, so no page hands one to a later sign-in. Main's page alone, as the take and the settle are.
+/// Main's page ran a deliberate sign-out's cleanup (item 377, app/signOutClear.ts): the lane window registered now, if any, was opened
+/// under the person who signed out, so from this moment the core refuses its sends and every other core command of it, and every message
+/// a lane's own window held for main goes, with its words, so no page hands one to a later sign-in ([`lane_cleared`]). A window opened
+/// after the sign-out is not touched. Main's page alone, as the take and the settle are.
 #[tauri::command]
-fn core_lane_cleared(webview: tauri::Webview, shell: State<'_, Shell>) -> Result<(), String> {
+fn core_lane_cleared(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>) -> Result<(), String> {
     main_only(&webview)?;
-    shell.chats.lane_cleared();
+    lane_cleared(&windows, &shell.chats);
     Ok(())
+}
+
+/// What `core_lane_cleared` does, in its order: the window registered now is fenced first ([`windows::Windows::fence_lane`]), then what is
+/// held for main is cleared ([`agent_chat::ChatSessions::lane_cleared`]). A send reads the window again under the held messages' lock, so
+/// one that read it before the fence holds its message before the clear, which takes it, and one after the fence is refused: nothing a
+/// window of the person who signed out sends is held after the clear.
+fn lane_cleared(windows: &windows::Windows, chats: &ChatSessions) {
+    windows.fence_lane();
+    chats.lane_cleared();
 }
 
 /// Forget the journal of every SESSIONS row the page no longer lists (`keep`, by id), as `session_files_prune` does for a row's

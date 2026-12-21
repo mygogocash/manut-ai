@@ -171,6 +171,10 @@ export type MessageItem = {
   /** user rows only: shown, but not yet handed to the agent (a phone's file waiting on the rewind snapshot). A turn that starts
    *  meanwhile did not start with it, so it is never chosen as the row the turn read; `local.handoff` clears it. */
   preparing?: boolean;
+  /** user rows only: a held message the app has taken out of the queue to send and has not handed over yet (its files are read and
+   *  attached, or its session's files kept, first). `local.handoff` clears it right before the hand-over, and `send.failed` when it failed.
+   *  A deliberate sign-out takes such a row at once (`drafts.cleared`, item 377): its words never went. */
+  leaving?: boolean;
   /** user rows only: steered into the running turn (Hermes' `session.steer`) instead of sent as a new turn. */
   steered?: boolean;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this

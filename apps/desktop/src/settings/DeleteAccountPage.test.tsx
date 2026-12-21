@@ -82,10 +82,16 @@ describe("Settings › Delete account, once the API answers", () => {
     expect(run.saved).toEqual([]);
     expect(q("delete-account")?.dataset.step).toBe("what");
     expect(q("delete-done")).toBeNull();
-    expect(q("delete-error")?.textContent).toBe(
+    // one polite status says it and Apple's line, with no alert (CodeRabbit on #1180)
+    const said = q("delete-ended");
+    expect(said?.getAttribute("role")).toBe("status");
+    expect(said?.querySelector("p")?.textContent).toBe(
       "The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else on this Mac changed.",
     );
-    expect(q("delete-apple")?.textContent).toContain("Apple has not confirmed yet.");
+    expect(said?.querySelector('[data-testid="delete-apple"]')?.textContent).toContain("Apple has not confirmed yet.");
+    expect(box.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    expect(q("delete-error")).toBeNull();
     act(() => root.render(h(AccountRows)));
     expect(rowStatus()).toBe("signed_in");
   });
