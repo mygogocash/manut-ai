@@ -61,13 +61,14 @@ afterEach(() => {
 });
 
 /** Opens the page, presses Continue and Delete, and answers the deletion with `answer`; with `ended`, the sign-in it was asked under ends
- *  here, and someone else signs in, while it is on its way. */
-async function deleteWith(answer: AccountDeletion, { ended = false } = {}) {
+ *  here, and someone else signs in, while it is on its way. `asked` sees the page as it waits for the answer. */
+async function deleteWith(answer: AccountDeletion, { ended = false, asked = () => {} }: { ended?: boolean; asked?: () => void } = {}) {
   const { AccountRows, DeleteAccountPage } = await import("./DeleteAccount");
   act(() => root.render(h(DeleteAccountPage)));
   press("delete-continue");
   press("delete-confirm");
   expect(run.answer, "the deletion was asked").not.toBeNull();
+  asked();
   if (ended) run.chain += 2;
   await act(async () => run.answer!(answer));
   return { AccountRows };
@@ -78,14 +79,26 @@ const rowStatus = () => box.querySelector<HTMLElement>("[data-status]")?.dataset
 
 describe("Settings › Delete account, once the API answers", () => {
   it("a deletion answered after its sign-in ended here changes neither the next start's runtime nor General's row, and says so", async () => {
-    const { AccountRows } = await deleteWith({ kind: "deleted_after_end", apple: "retrying" });
+    // the page's one polite status is there and empty while the deletion is on its way (CodeRabbit on #1180, its fourth round)
+    const waiting: { status: HTMLElement | null } = { status: null };
+    const { AccountRows } = await deleteWith(
+      { kind: "deleted_after_end", apple: "retrying" },
+      {
+        asked: () => {
+          waiting.status = q("delete-status");
+          expect(waiting.status?.getAttribute("role")).toBe("status");
+          expect(waiting.status?.textContent).toBe("");
+        },
+      },
+    );
     expect(run.saved).toEqual([]);
     expect(q("delete-account")?.dataset.step).toBe("what");
     expect(q("delete-done")).toBeNull();
-    // one polite status says it and Apple's line, with no alert (CodeRabbit on #1180)
-    const said = q("delete-ended");
-    expect(said?.getAttribute("role")).toBe("status");
-    expect(said?.querySelector("p")?.textContent).toBe(
+    // the same region says it and Apple's line, with no alert (CodeRabbit on #1180)
+    const said = q("delete-status");
+    expect(said).not.toBeNull();
+    expect(said).toBe(waiting.status);
+    expect(said?.querySelector('[data-testid="delete-ended"]')?.textContent).toBe(
       "The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else on this Mac changed.",
     );
     expect(said?.querySelector('[data-testid="delete-apple"]')?.textContent).toContain("Apple has not confirmed yet.");

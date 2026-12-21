@@ -689,6 +689,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // attachments, with no message that names it.
       const ended = () => draftGen() !== p.gen;
       const to = chatTarget(bot);
+      // whether the hand-over began: from then on the message may have reached Hermes
+      let handed = false;
       try {
         let wire = p.wire;
         let files: { files?: string[] } = {};
@@ -710,6 +712,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           return;
         }
         // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row.
+        handed = true;
         dispatch({ type: "local.handoff", bot, id });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
@@ -717,8 +720,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
-        // a read, an attachment or the send that failed after the sign-out leaves no row to send the signed-out person's words again
-        if (ended()) dispatch({ type: "queue.unsent", bot, id });
+        // A read or an attachment that failed after the sign-out, before the hand-over, leaves no row to send the signed-out person's words
+        // again. A send handed over before the sign-out may have reached Hermes: its row stays, marked as any send that failed is, and nothing
+        // sends it again by itself (CodeRabbit on #1180).
+        if (ended() && !handed) dispatch({ type: "queue.unsent", bot, id });
         else dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
     } finally {
@@ -1519,6 +1524,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // offline, a timeout) may mean Hermes took it: never sent again on its own, the person decides
         unknown = !STEER_REFUSED.has((e as { code?: string } | null)?.code ?? "");
       }
+      // A deliberate sign-out while Hermes answered (item 377): the cleanup took this row and ended its steering, and a steer of the next
+      // person's may be on its way now. This answer is about words that are gone, so it changes nothing: it would end that other steer's
+      // mark and steer its message a second time (CodeRabbit on #1180).
+      if (draftGen() !== p.gen) return;
       dispatch({ type: "queue.steered", bot, id, ok, now: now(), ...(unknown ? { unknown } : {}) });
       // a message typed while this one was steering: steered next, in order
       if (ok) steerNext(bot);

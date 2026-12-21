@@ -1722,8 +1722,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  the agent takes a steer and nothing waits ahead of it. `posted`: a card put these words here, they are not the person's own
    *  typing, so the prompt history never learns the row (`local.user`'s `posted`). `gen`: the number of deliberate sign-outs the words
    *  belong to (app/draftScope.ts `draftGen`), for a message manut held and now sends on the person's behalf (a lane window's, windowHeld.ts):
-   *  once a sign-out has moved it, the message is not handed over, even after the wait for the session's files, and its row goes
-   *  (item 377). A message the person sends from main's own box has none: its Send was pressed, and it is on its way. */
+   *  once a sign-out has moved it, the message is not handed over, even after the wait for the session's files, and its row goes at the
+   *  sign-out (item 377). A message the person sends from main's own box has none: its Send was pressed, and it is on its way. */
   const send = async (id: string, text: string, how?: FollowUp, posted?: boolean, gen?: number): Promise<boolean> => {
     if (machineUpdateHeld()) return false;
     const t = text.trim();
@@ -1740,20 +1740,42 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if ((how ?? savedFollowUp("code")) === "steer" && chatOf(key)?.turn && chatOf(key)?.queue?.[0] === lid) await queuePick(id, lid, "steer");
       return true;
     }
-    st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), ...(posted ? { posted } : {}) });
-    // the first message that says something names the session until the agent or the person does
-    const r = rec(id);
-    if (r && !r.promptTitle) {
-      // what was typed names it, never the notes or another chat's context in front (item 97)
-      const pt = promptTitle(bareText(t));
+    // A message main sends for the person (`gen`) can still be stopped by a sign-out until it is handed over: its row is `leaving` until then,
+    // which a sign-out's cleanup takes at once, rather than when the wait for the session's files ends (CodeRabbit on #1180).
+    st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), ...(posted ? { posted } : {}), ...(gen !== undefined ? { leaving: true } : {}) });
+    // The first message that says something names the session until the agent or the person does: what was typed names it, never the notes
+    // or another chat's context in front (item 97). One from main's own box is on its way and names it at once; one main sends for the
+    // person names it only as it is handed over, so a message a sign-out stops leaves none of its words in the session's record (CodeRabbit
+    // on #1180).
+    const name = () => {
+      const r = rec(id);
+      const pt = r && !r.promptTitle ? promptTitle(bareText(t)) : "";
       if (pt) patchRec(id, { promptTitle: pt });
-    }
+    };
+    if (gen === undefined) name();
+    // Whether the hand-over began: from then on the message may have reached the agent.
+    let handed = false;
+    const handOver = () => {
+      handed = true;
+      if (gen === undefined) return;
+      name();
+      st.dispatch({ type: "local.handoff", bot: key, id: lid });
+    };
     try {
-      await input(id, { kind: "send", text: t, id: lid }, LOCAL_OWNER, undefined, () => (ended() ? SIGNED_OUT : null));
+      await input(id, { kind: "send", text: t, id: lid }, LOCAL_OWNER, undefined, () => {
+        if (ended()) return SIGNED_OUT;
+        // Nothing is awaited between this look and the hand-over.
+        handOver();
+        return null;
+      });
+      // and should the send have gone without asking `still`, it went all the same
+      if (!handed) handOver();
       return true;
     } catch (e) {
-      // stopped by a sign-out (CodeRabbit on #1180): no row is left to send the signed-out person's words again
-      if (ended()) st.dispatch({ type: "queue.unsent", bot: key, id: lid });
+      // Stopped by a sign-out before its hand-over (CodeRabbit on #1180): no row is left to send the signed-out person's words again. One
+      // handed over before the sign-out may have reached the agent: its row stays, marked as any send that failed is, and nothing sends it
+      // again by itself.
+      if (ended() && !handed) st.dispatch({ type: "queue.unsent", bot: key, id: lid });
       else st.dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
       return false;
     }

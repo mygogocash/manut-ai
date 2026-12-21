@@ -100,9 +100,8 @@ export function errorOf(result: AccountDeletion): DeleteError | null {
 const list = (shops: readonly ShopName[]) => shops.map((s) => s.name).join(", ");
 
 function Said({ error }: { error?: DeleteError }) {
-  if (!error) return null;
-  // not a failure: a deletion answered after its sign-in ended is news, read politely (`Ended`)
-  if (error === "ended") return <Ended />;
+  // not a failure: a deletion answered after its sign-in ended is news, read politely in the page's status (`Status`)
+  if (!error || error === "ended") return null;
   return (
     <p className="st-del-msg" role="alert" data-testid="delete-error">
       {t(ERRORS[error])}
@@ -198,14 +197,22 @@ const APPLE_LINE: Record<AppleEnd, Key> = {
   gave_up: "acct.apple.manual",
 };
 
-/** A deletion whose answer came after its sign-in had ended here (item 377): said where the page's errors are, with what became of Apple's
- *  link when the API said, and nothing else, since nothing on this computer changed with it. The deletion did what was asked, so this is
- *  news and not a failure: both lines are one polite status, read once, with no alert in it (CodeRabbit on #1180). */
-function Ended({ apple }: { apple?: AppleEnd }) {
+/** The page's one polite status, there and empty before any answer comes, under the page's heading in every step but the last, so a
+ *  screen reader reads what is put in it when the answer comes rather than meeting a region made with its words already in it (CodeRabbit
+ *  on #1180). What it says is a deletion whose answer came after its sign-in had ended here (item 377), with what became of Apple's link
+ *  when the API said, and nothing else, since nothing on this computer changed with it. The deletion did what was asked, so this is news
+ *  and not a failure: both lines are said in it, once, in the page's own text and with no alert in it. The done step says its own news
+ *  (`Done`). */
+function Status({ step }: { step: Exclude<DeleteStep, { kind: "done" }> }) {
+  const apple = step.kind === "what" ? step.apple : undefined;
   return (
-    <div className="st-del-ended" role="status" data-testid="delete-ended">
-      <p className="st-del-msg">{t(ERRORS.ended)}</p>
-      {apple && <p data-testid="delete-apple">{t(APPLE_LINE[apple])}</p>}
+    <div className="st-del-status" role="status" data-testid="delete-status">
+      {step.error === "ended" && (
+        <>
+          <p data-testid="delete-ended">{t(ERRORS.ended)}</p>
+          {apple && <p data-testid="delete-apple">{t(APPLE_LINE[apple])}</p>}
+        </>
+      )}
     </div>
   );
 }
@@ -243,25 +250,29 @@ export function DeleteAccountView(p: DeleteAccountViewProps) {
       </div>
     );
   }
+  // The status comes right after the heading, under its own key, in both views below, so React keeps that one region as the step or the
+  // sign-in changes around it (the answer to a deletion comes while the last step is shown, and its sign-in may have ended by then).
+  const said = <Status key="status" step={step} />;
   if (status !== "signed_in") {
     return (
       <div className="st-page st-del" data-testid="delete-account" data-step="none">
         {head}
+        {said}
         <p className="st-del-none">{status === "practice" ? t("acct.practiceHint") : status === "loading" ? "" : t("acct.signedOutHint")}</p>
-        {step.kind === "what" && step.error === "ended" && <Ended apple={step.apple} />}
       </div>
     );
   }
   return (
     <div className="st-page st-del" data-testid="delete-account" data-step={step.kind}>
       {head}
+      {said}
       <WhatGoes owned={p.owned} helping={p.helping} />
       {step.kind === "what" ? (
         <div className="st-del-dialog" role="group" aria-labelledby="delete-title-1" data-testid="delete-what-step">
           <div className="st-del-spec">{t("acct.step1")}</div>
           <h3 id="delete-title-1">{t("acct.ask")}</h3>
           <p>{t("acct.undo")}</p>
-          {step.error === "ended" ? <Ended apple={step.apple} /> : <Said error={step.error} />}
+          <Said error={step.error} />
           <div className="st-del-acts">
             <button type="button" className="st-btn" onClick={p.onContinue} data-testid="delete-continue">
               {t("acct.continue")}

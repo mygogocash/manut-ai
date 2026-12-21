@@ -21,6 +21,9 @@ const noop = () => {};
 const SHOP = { id: "pilot:a", name: "Northlight Studio" };
 const HELPED = { id: "pilot:b", name: "Khao Hom" };
 
+/** The page's one polite status with nothing in it yet (DeleteAccount.tsx `Status`). */
+const EMPTY_STATUS = '<div class="st-del-status" role="status" data-testid="delete-status"></div>';
+
 function view(over: Partial<DeleteAccountViewProps>): string {
   return renderToString(
     <DeleteAccountView status="signed_in" owned={[SHOP]} helping={[]} step={{ kind: "what" }} typed={{}} onType={noop} onContinue={noop}
@@ -139,8 +142,13 @@ describe("the page", () => {
     };
     for (const [error, text] of Object.entries(said) as [DeleteError, string][]) {
       const html = view({ step: { kind: "confirm", busy: false, error } });
-      // a deletion answered after its sign-in ended is not a failure: it is news, in one polite status (item 377)
-      expect(html).toMatch(error === "ended" ? /role="status" data-testid="delete-ended"/ : /role="alert" data-testid="delete-error"/);
+      // a deletion answered after its sign-in ended is not a failure: it is news, in the page's one polite status (item 377); an error is an
+      // alert where it happened, and the status stays there, empty
+      if (error === "ended") expect(html).toMatch(/role="status" data-testid="delete-status"><p data-testid="delete-ended">/);
+      else {
+        expect(html).toMatch(/role="alert" data-testid="delete-error"/);
+        expect(html).toContain(EMPTY_STATUS);
+      }
       expect(words(html)).toContain(text);
     }
     expect(view({ step: { kind: "confirm", busy: false, error: "name" } })).toContain('aria-invalid="true"');
@@ -169,11 +177,12 @@ describe("the page", () => {
   // that account's, so the page says so, with Apple's line when the API gave one, and draws no done step, no Practice line and no Restart.
   it("a deletion answered after its sign-in ended says so, signed in as someone else or signed out, and offers nothing of a done step", () => {
     const shown = words(view({ step: { kind: "what", error: "ended", apple: "gave_up" } }));
-    expect(shown).toContain("This cannot be undone. The account you asked to delete is deleted. Its sign-in had ended here before the answer " +
+    // said under the page's heading, the first thing the page says
+    expect(shown).toContain("Delete your account The account you asked to delete is deleted. Its sign-in had ended here before the answer " +
       "came, so nothing else on this Mac changed.");
     expect(shown).toContain("open Sign in with Apple in your Apple Account settings and stop using it with Manut AI.");
-    // CodeRabbit on #1180: both lines are said once, in one polite status, with no alert in it or beside it
-    const region = (html: string) => words(/data-testid="delete-ended">(.*?)<\/div>/.exec(html)?.[1] ?? "");
+    // CodeRabbit on #1180: both lines are said once, in the page's one polite status, with no alert in it or beside it
+    const region = (html: string) => words(/data-testid="delete-status">(.*?)<\/div>/.exec(html)?.[1] ?? "");
     for (const status of ["signed_in", "signed_out"] as const) {
       const html = view({ status, step: { kind: "what", error: "ended", apple: "retrying" } });
       expect(html.match(/role="status"/g)).toHaveLength(1);
@@ -182,7 +191,7 @@ describe("the page", () => {
         "on this Mac changed. Apple has not confirmed yet. Manut AI keeps asking it to end Sign in with Apple for Manut AI.");
     }
     for (const html of [view({ step: { kind: "what", error: "ended" } }), view({ status: "signed_out", step: { kind: "what", error: "ended" } })]) {
-      expect(html).toMatch(/role="status" data-testid="delete-ended"/);
+      expect(html).toMatch(/role="status" data-testid="delete-status"><p data-testid="delete-ended">/);
       expect(region(html)).toBe("The account you asked to delete is deleted. Its sign-in had ended here before the answer came, so nothing else " +
         "on this Mac changed.");
       expect(html).not.toContain("delete-done");
@@ -190,6 +199,16 @@ describe("the page", () => {
       expect(words(html)).not.toContain("Practice mode at the next start");
     }
     expect(words(view({ status: "signed_out", step: { kind: "what", error: "ended" } }))).toContain("You are not signed in");
+  });
+
+  // CodeRabbit on #1180, its fourth round: the status is there and empty before any answer, in every step but the done one, signed in or
+  // not, so what the answer puts in it is read as it comes, once.
+  it("has its one polite status there and empty, under the heading, before any answer comes", () => {
+    for (const html of [view({}), view({ step: { kind: "confirm", busy: true } }), view({ status: "signed_out" }), view({ status: "practice" })]) {
+      expect(html).toContain(`<h2>Delete your account</h2></div>${EMPTY_STATUS}`);
+      expect(html.match(/role="status"/g)).toHaveLength(1);
+      expect(html).not.toContain('role="alert"');
+    }
   });
 
   it("reads in every language with nothing left in English but the names", () => {

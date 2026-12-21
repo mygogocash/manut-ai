@@ -177,8 +177,9 @@ describe("the page's side of the snapshot's key", () => {
 
   // CodeRabbit on #1180: the page's storage refuses the sign-out's number, main's page loads again with the number before it, and a press
   // read before the sign-out arrives under that number. The shell keeps the higher number (snap.rs `Snap::listen`) and answers the listen
-  // with it; the page takes it up, so the press is opened nowhere, even were the shell to hand it over, and a press after it opens.
-  it("a page loaded again after a sign-out its storage refused takes up the shell's number, and opens nothing read before the sign-out", async () => {
+  // with it; the page takes it up for its presses, so the press is opened nowhere, even were the shell to hand it over, and a press after it
+  // opens. The page's own count of sign-outs, which keys its boxes, stays where its storage left it (CodeRabbit on #1180, its fourth round).
+  it("a page loaded again after a sign-out its storage refused takes up the shell's number for its presses alone, and opens nothing read before the sign-out", async () => {
     let refuse = false;
     const kept = storage(() => refuse);
     const shell = fakeShell();
@@ -201,8 +202,8 @@ describe("the page's side of the snapshot's key", () => {
     startSnapshots();
     await settle();
     expect(asked().at(-1)?.[1]?.cleared).toBe(0);
-    expect(draftGen()).toBe(1);
-    expect(kept.get("manut.signOutClears")).toBe("1");
+    expect(draftGen()).toBe(0);
+    expect(kept.has("manut.signOutClears")).toBe(false);
     tauri.channels.at(-1)!.onmessage({ cleared: 0, kind: "needs", what: "accessibility" });
     await settle();
     expect(await noticeKind()).toBe("none");
@@ -245,10 +246,11 @@ describe("the page's side of the snapshot's key", () => {
     tauri.channels.at(-1)!.onmessage(read);
     await settle();
     expect(await noticeKind()).toBe("none");
-    // the answers come: the page takes up the sign-out's own number, and the press read before it is still opened nowhere
+    // the answers come: the page takes up the sign-out's own number for its presses, and the press read before it is still opened nowhere;
+    // its own count stays its raise
     shell.release();
     await settle();
-    expect(draftGen()).toBe(2);
+    expect(draftGen()).toBe(1);
     tauri.channels.at(-1)!.onmessage(read);
     await settle();
     expect(await noticeKind()).toBe("none");
@@ -260,6 +262,65 @@ describe("the page's side of the snapshot's key", () => {
     expect(await noticeKind()).toBe("needs");
   });
 
+  // CodeRabbit on #1180, its fourth round: on a page loaded again after a sign-out its storage refused, the shell answers the next sign-out
+  // with a number above the page's own count. A message the next person sends while an answer runs waits under the page's count, and the
+  // shell's number, coming after it, is the snapshots' alone: the message still goes when the turn ends.
+  it("a message held after a sign-out, before the shell's higher number for it comes, goes when its turn ends", async () => {
+    storage(() => true);
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
+    const first = await import("./snapshot");
+    const firstClear = await import("../app/signOutClear");
+    first.startSnapshots();
+    await first.snapshotAnsweredForTests();
+    firstClear.clearHalfDone({ dispatch: () => {} });
+    await first.snapshotAnsweredForTests();
+    expect(shell.number()).toBe(1);
+    // main's page loads again, its storage holding no sign-out, and the shell's answers wait
+    vi.resetModules();
+    const snap = await import("./snapshot");
+    const { clearHalfDone } = await import("../app/signOutClear");
+    const { draftGen } = await import("../app/draftScope");
+    const { createSteerQueue, SIGNED_OUT } = await import("../sessions/steerQueue");
+    const { initialState, reduce } = await import("../state/store");
+    const { emptyChat } = await import("../state/helpers");
+    type Action = Parameters<typeof reduce>[1];
+    let state: ReturnType<typeof initialState> = { ...initialState(), chats: { "agent:s1": emptyChat() } };
+    const store = { getState: () => state, dispatch: (a: Action) => void (state = reduce(state, a)) };
+    const handed: string[] = [];
+    const queue = createSteerQueue({
+      store: () => store,
+      keyOf: () => "agent:s1",
+      isAgent: () => true,
+      // the agent's send asks `still` right before the hand-over, as sessions.ts `input` does
+      input: async (_id, i, still) => {
+        const refused = i.kind === "send" ? still?.() : null;
+        if (refused) throw new Error(refused);
+        if (i.kind === "send") handed.push(i.text);
+      },
+      dispatchChat: () => {},
+      note: () => {},
+      steers: () => false,
+      draftOf: () => "",
+      later: (fn) => fn(),
+      refused: (e) => e instanceof Error && e.message === SIGNED_OUT,
+    });
+    shell.hold();
+    snap.startSnapshots();
+    clearHalfDone(store);
+    expect(draftGen()).toBe(1);
+    // the next person's message waits for the running answer to end, before any answer of the shell's can come
+    const words = "the next person's words";
+    queue.hold("s1", "agent:s1", "l1", { kind: "send", text: words, id: "l1" }, () => store.dispatch({ type: "local.user", bot: "agent:s1", id: "l1", text: words, now: 1, held: true }));
+    shell.release();
+    await snap.snapshotAnsweredForTests();
+    expect(shell.number()).toBe(2);
+    queue.afterTurn("s1", false);
+    expect(handed).toEqual([words]);
+    expect(state.chats["agent:s1"]?.items.find((i) => i.kind === "user" && i.id === "l1")).toMatchObject({ text: words });
+    expect(draftGen()).toBe(1);
+  });
+
   it("takes up a number above its own that a press arrives under before the shell's answer to its listen, and opens that press nowhere", async () => {
     const { startSnapshots } = await import("./snapshot");
     const { draftGen } = await import("../app/draftScope");
@@ -268,7 +329,7 @@ describe("the page's side of the snapshot's key", () => {
     tauri.channels[0].onmessage({ cleared: 2, kind: "needs", what: "accessibility" });
     await settle();
     expect(await noticeKind()).toBe("none");
-    expect(draftGen()).toBe(2);
+    expect(draftGen()).toBe(0);
     expect(told()).toEqual([]);
     tauri.channels[0].onmessage({ cleared: 2, kind: "needs", what: "accessibility" });
     await settle();

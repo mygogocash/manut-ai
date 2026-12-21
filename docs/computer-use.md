@@ -313,7 +313,10 @@ person", so this is the design, written before the code, and what was built from
   in the next person's box. The shell's number never goes down: a listen keeps the higher of the shell's and the page's and
   is answered with it, so a page loaded again after a sign-out whose number its storage refused to keep takes that number up,
   and each sign-out is given a number of its own, past every one the shell gave before and at least the page's, which the
-  page takes up (`Snap::signed_out`). Until that answer comes the page opens no press, since its own number may then be one
+  page takes up (`Snap::signed_out`). The page takes the shell's number up into the number it reads presses under alone
+  (`fence`, `computer/snapshot.ts`), apart from its own count of sign-outs (`draftGen`), which keys its boxes and which a
+  message held after a sign-out compares as it goes out, so a higher number from the shell makes no box again and stops no
+  message. Until that answer comes the page opens no press, since its own number may then be one
   the shell gave an earlier sign-out; the person presses again. So a press read before a sign-out is not the next person's,
   a page loaded again included, unless two failures come together: the page's storage refused a sign-out's number and the
   page loaded again, and the word of that sign-out or of the next one, or the shell's answer to the next one, was lost on

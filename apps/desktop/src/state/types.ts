@@ -171,9 +171,10 @@ export type MessageItem = {
   /** user rows only: shown, but not yet handed to the agent (a phone's file waiting on the rewind snapshot). A turn that starts
    *  meanwhile did not start with it, so it is never chosen as the row the turn read; `local.handoff` clears it. */
   preparing?: boolean;
-  /** user rows only: a held message the app has taken out of the queue to send and has not handed over yet (its files are read and
-   *  attached, or its session's files kept, first). `local.handoff` clears it right before the hand-over, and `send.failed` when it failed.
-   *  A deliberate sign-out takes such a row at once (`drafts.cleared`, item 377): its words never went. */
+  /** user rows only: a message the app sends for the person and has not handed over yet: a held one taken out of the queue to send (its
+   *  files are read and attached, or its session's files kept, first), or one a lane's own window held that main sends (sessions.ts `send`).
+   *  `local.handoff` clears it right before the hand-over, and `send.failed` when it failed. A deliberate sign-out takes such a row at once
+   *  (`drafts.cleared`, item 377): its words never went. */
   leaving?: boolean;
   /** user rows only: steered into the running turn (Hermes' `session.steer`) instead of sent as a new turn. */
   steered?: boolean;

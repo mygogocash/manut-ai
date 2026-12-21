@@ -143,6 +143,9 @@ export type Action =
       posted?: boolean;
       /** Shown before it is handed to the agent: no turn that starts meanwhile has read it (see `local.handoff`). */
       preparing?: boolean;
+      /** On its way out for the person and not handed over yet, so a deliberate sign-out takes it (the row's `leaving`, item 377); the
+       *  hand-over (`local.handoff`) or a failure clears it. */
+      leaving?: boolean;
     }
   /** Row `id` is being handed to the agent now: it can be the row a turn starts with. */
   | { type: "local.handoff"; bot: string; id: string }
@@ -793,6 +796,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
             ...(a.skills?.length ? { skills: a.skills } : {}),
             ...(a.posted ? { posted: true } : {}),
             ...(a.preparing ? { preparing: true } : {}),
+            ...(a.leaving ? { leaving: true } : {}),
             ...(a.held ? { held: true } : {}),
             ...(a.held && a.steer ? { autoSteer: true } : {}),
           },
@@ -1108,7 +1112,9 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
       // reached the bot, are words the person wrote that have not gone. A restart would put them back in the box (`heldDrafts`), and a
       // sign-in would send the held ones once the chat is read again, so they leave the chat as Delete takes one (`queue.drop`). Words the
       // app was putting in a box that no box has taken (`ui.draft`) go too. A steer already on its way to the bot cannot be called back: its row goes
-      // like the others (`queue.drop` ends the steering), and a late answer to it puts nothing back (`queue.steered` on a row no longer queued).
+      // like the others (`queue.drop` ends the steering, so a message typed after it can be steered at once), and its late answer changes
+      // nothing, since its steer compares the sign-out count it was held under and drops the answer (createStore.ts `queueSteer`; CodeRabbit on
+      // #1180).
       // A held message the app took out of the queue to send and has not handed over yet (`leaving`: its files are read and attached, or its
       // session's files kept, first) goes now too, with the chat's wait for its turn (`queue.unsent`), rather than when that work ends: its send
       // stops at its next look at `draftGen` (CodeRabbit on #1180). One handed over stays, as what became of it is the bot's to say.
