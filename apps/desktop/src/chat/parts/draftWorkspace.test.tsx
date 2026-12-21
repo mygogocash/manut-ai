@@ -10,10 +10,12 @@ import type { Bot } from "../../lib/protocol";
 import { DRAFT_CAP } from "../../app/draftCut";
 import { draftShop } from "../../app/draftScope";
 import { clearDrafts, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
+import { clearHalfDone } from "../../app/signOutClear";
 import { handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded, takeLoose } from "../../app/stash";
 import { getStore, type OutFile } from "../../state/store";
 import { MAX_BYTES } from "./attachFiles";
 import { carry, forgetCarried, getCarried, noteChip } from "../box/carry";
+import { refText, THREAD_DRAG } from "../box/threadContext";
 import { handReturned, handSpent, handWords } from "./boxWords";
 import { Composer } from "./Composer";
 
@@ -27,7 +29,7 @@ describe("a draft in the box stays with its workspace", () => {
   let host: HTMLDivElement;
   let root: Root;
   // Chat.tsx keys the box by the member's name, so another member is a new box and the same member stays one box across a switch.
-  const draw = (name = "buddy", more: Partial<Pick<ComponentProps<typeof Composer>, "history" | "maxChars" | "onSend" | "onSendFiles">> = {}) =>
+  const draw = (name = "buddy", more: Partial<Pick<ComponentProps<typeof Composer>, "autoFocus" | "history" | "maxChars" | "onSend" | "onSendFiles">> = {}) =>
     act(async () => {
       root.render(<Composer key={name} bot={bot(name)} running={false} offline={false} onSend={() => undefined} onStop={() => undefined} {...more} />);
     });
@@ -1159,6 +1161,105 @@ describe("a draft in the box stays with its workspace", () => {
         expect(chips()).toEqual(["kept.txt"]);
       } finally {
         read.mockRestore();
+      }
+    });
+
+    it("marks a file red and revokes its object URL when its full read throws while the box stays open", async () => {
+      probing();
+      let urls = 0;
+      const origCreate = URL.createObjectURL;
+      const origRevoke = URL.revokeObjectURL;
+      const revoke = vi.fn();
+      URL.createObjectURL = vi.fn(() => `blob:test-${++urls}`);
+      URL.revokeObjectURL = revoke;
+      const read = vi.spyOn(FileReader.prototype, "readAsDataURL").mockImplementationOnce(() => {
+        throw new Error("gone");
+      });
+      try {
+        let finish!: () => void;
+        const gate = new Promise<void>((resolve) => (finish = resolve));
+        await press(async (_text, files) => {
+          await gate;
+          await files[1].read();
+        }, [new File(["a"], "kept.png", { type: "image/png" }), new File(["b"], "gone.png", { type: "image/png" })]);
+        await act(async () => finish());
+        expect(read).toHaveBeenCalledOnce();
+        const kept = host.querySelector<HTMLElement>('[data-testid="attach-chip"][data-name="kept.png"]')!;
+        const gone = host.querySelector<HTMLElement>('[data-testid="attach-chip"][data-name="gone.png"]')!;
+        expect(gone.dataset.broken).toBe("true");
+        expect(gone.classList.contains("bad")).toBe(true);
+        expect(kept.dataset.broken).toBeUndefined();
+        expect(kept.classList.contains("bad")).toBe(false);
+        expect(revoke).toHaveBeenCalledTimes(1);
+        expect(revoke).toHaveBeenCalledWith("blob:test-2");
+        expect(revoke).not.toHaveBeenCalledWith("blob:test-1");
+      } finally {
+        act(() => root.unmount());
+        read.mockRestore();
+        URL.createObjectURL = origCreate;
+        URL.revokeObjectURL = origRevoke;
+      }
+    });
+
+    it("does not steal focus on mount when returning loose files with autoFocus off", async () => {
+      await inShop("shop-a");
+      handLoose("buddy", [new File(["hello"], "notes.txt")], "shop-a");
+      host.tabIndex = 0;
+      await act(async () => host.focus());
+      await draw("buddy", { autoFocus: false, onSendFiles: async () => undefined });
+      expect(chips()).toEqual(["notes.txt"]);
+      expect(document.activeElement).toBe(host);
+    });
+
+    it("drops a late failed Bring without showing an error or stealing focus after a workspace switch or sign-out", async () => {
+      const store = getStore();
+      await act(async () => {
+        store.dispatch({
+          type: "threads",
+          bot: "kami",
+          threads: [{ thread: "t1", title: "Chat with kami", cwd: "", started_at: 1, running: false, needs: false, message_count: 1 }],
+        });
+      });
+      const dropRef = () =>
+        act(async () => {
+          const event = new Event("drop", { bubbles: true, cancelable: true });
+          const raw = refText({ kind: "thread", bot: "kami", thread: "t1" });
+          Object.defineProperty(event, "dataTransfer", { value: { getData: (type: string) => (type === THREAD_DRAG ? raw : "") } });
+          host.querySelector('[data-testid="composer-box"]')!.dispatchEvent(event);
+        });
+      let fail!: (e: Error) => void;
+      const readThread = vi.spyOn(store.actions, "readThread").mockImplementation(
+        () => new Promise((_resolve, reject) => (fail = reject)),
+      );
+      try {
+        // Coding chat stays mounted across a workspace switch, so an unguarded Bring would both set an error and steal focus.
+        await inShop("shop-a");
+        await draw("agent:s1");
+        await dropRef();
+        await vi.waitFor(() => expect(readThread).toHaveBeenCalledTimes(1));
+        await inShop("shop-b");
+        host.tabIndex = 0;
+        await act(async () => host.focus());
+        await act(async () => fail(new Error("offline")));
+        expect(host.querySelector('[data-testid="attach-error"]')).toBeNull();
+        expect(document.activeElement).toBe(host);
+        expect(getCarried("agent:s1")).toEqual([]);
+
+        // Sign-out while a Bring read is pending also drops any late error and keeps focus where it is.
+        await draw("buddy");
+        await dropRef();
+        await vi.waitFor(() => expect(readThread).toHaveBeenCalledTimes(2));
+        await act(async () => clearHalfDone());
+        await act(async () => host.focus());
+        await act(async () => fail(new Error("offline")));
+        expect(host.querySelector('[data-testid="attach-error"]')).toBeNull();
+        expect(document.activeElement).toBe(host);
+        expect(getCarried("buddy")).toEqual([]);
+      } finally {
+        readThread.mockRestore();
+        await act(async () => {
+          store.dispatch({ type: "threads", bot: "kami", threads: [] });
+        });
       }
     });
 

@@ -927,10 +927,10 @@ function ComposerBox({
     if (draftGen() !== bornGen) return;
     // a snapshot's picture of a window (item 104), handed as it is
     const own = takeLoose(bot.name, home);
-    if (own.length) add(own);
+    if (own.length) add(own, autoFocus);
     const h = takeHanded(bot.name, home);
     if (h) takeDraftFiles.current(h);
-  }, [bot.name, home, draftN, add, bornGen, takeDraftFiles]);
+  }, [bot.name, home, draftN, add, autoFocus, bornGen, takeDraftFiles]);
 
   /** Cmd+S: the draft leaves the box for Drafts on Home, with its folders and files. Nothing is sent. A file that cannot
    *  be saved keeps the whole draft in the box, with the reason. The box stays open while a file is copied, so only what the save took
@@ -1061,7 +1061,9 @@ function ComposerBox({
   const bring = async (r: ThreadRef) => {
     setBringing(false);
     setErr(null);
+    const epoch = draftEpoch();
     const line = await bringInto(bot.name, scope, r);
+    if (cleared() || !mounted.current || draftEpoch() !== epoch) return;
     if (line) setErr(line);
     ref.current?.focus();
   };
