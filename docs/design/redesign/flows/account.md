@@ -1,6 +1,14 @@
 # Account and Settings: flows
 Text of `account.html` (the drawn version; open it for the screens). Getting in, naming the shop, and everything under your name at the bottom of the sidebar. Settings is one window with a short list on the left; each setting says what it does in one line and saves the moment you change it.
 
+> **Current build availability (verified at `67725832b`):** This file is the target redesign flow spec; where the tested build differs, the code wins (`docs/design/redesign/README.md`). Specifically:
+> - **Sign-in (`#sign-up`):** Built sign-in uses a **6-digit email code** (10-minute lifetime, 60-second resend, `apps/desktop/src/settings/EmailSignIn.tsx`, `apps/api/src/email-code.ts`), not a magic link, and LINE Login is not built. `EMAIL_SIGN_IN` is off in every Wrangler environment and `MANUT_API_ORIGIN` is unset in release builds, so a fresh desktop install opens in **Practice** and says signing in is not set up on this computer yet.
+> - **First-run skip (`#name-workspace`):** Clicking **Skip** on the optional work/channel chips lands directly on Home with the composer focused and no immediate repeated setup card (`manut.firstRun.ask = "done"`, `#1110`); optional setup stays reachable in Settings › General.
+> - **Provider readiness & AI routing (`#settings-window`, `#budget`):** Settings › Manut's AI (`BuddyAiPage.tsx`) offers Automatic, Your own AI key (OpenAI/Anthropic in macOS Keychain), Coding agent (Claude Code), and Practice sample. Manut AI's free allowance (`BUDDY_HOSTED`, `BUDDY_FREE_ALLOWANCE_SATANG`) is off everywhere and shows as **Coming soon**. Above the composer, `RouteStatusBar.tsx` (`#1112`) shows workspace mode, responder, readiness and unknown cost before sending.
+> - **Languages (`#settings-window`):** Desktop ships with English (`en`), Korean (`ko`), Japanese (`ja`) and Simplified Chinese (`zh`). Thai UI wording shown in these flows stays a draft proposal owned by `#1009` (plan item `334`).
+> - **Updates & platforms (`#updates`):** Current download is unsigned pre-release `desktop-v0.1.2` (Mac Apple silicon/Intel, plus unverified unsigned Linux/Windows CI artifacts); Settings › Updates offers Stable and (only when built with `NIGHTLY_UPDATER_PUBKEY`, currently unset) opt-in Alpha. iPhone/iPad (`apps/phone`) is Simulator-only pending owner Apple Developer setup (item `243` / `#187`); Android (item `244`) is not built.
+> - **Sharing (`#sharing`):** Shared chat, artifact and skill links stay off by default both on the server (`chatLinks`, `artifactLinks`, `skillLinks`) and per Mac in Settings › Under the hood › Artifacts (`ArtifactLinksPage.tsx`). Live links are listed and revoked in Settings › Sharing (`SharingPage.tsx`). See `docs/turning-on.md` and `docs/decisions/ux-1128-docs-availability.md`.
+
 ## Sign up and sign in (`#sign-up`)
 
 No password to forget. An email or LINE gets you a link; the link signs you in.
@@ -65,7 +73,7 @@ Pull requests that built today's version: #336 #340. Drawn on: P2, C2.
 - Loading: Creating… on Continue, under 2s.
 - Error: “Couldn't create the workspace. Nothing was made.” Your typing stays.
 - Offline: Continue is disabled offline.
-- Partial: Skipped the questions: Manut asks them later, once, in chat.
+- Partial: Skipped the questions: lands directly on Home with the composer focused and no immediate repeated setup card (`#1110`); optional setup stays reachable in Settings › General (legacy installs holding a pending ask still show the one-time in-chat card).
 - Success: First chat.
 
 **More states drawn**

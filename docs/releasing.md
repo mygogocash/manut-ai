@@ -39,50 +39,64 @@ cut, or an Alpha desktop's notes are refused by the dev API until it is.
    apps are told, so Publish is the switch that sends an update to everyone.
 
 Never publish a draft titled UNSIGNED as a full release: macOS warns on it and it is not notarized. An unsigned build
-goes out only as a pre-release, on the owner's word, as 0.1.1 did (below).
+goes out only as a pre-release, on the owner's word, as 0.1.1 and 0.1.2 did (below).
 
-## The first download: 0.1.1, unsigned, a pre-release
+## Unsigned pre-releases so far: 0.1.1 and 0.1.2
 
-The owner chose on 25 Nov 2026 to offer the first build from GitHub before the Apple secrets exist. So the first
-download is built unsigned and published as a pre-release, and a signed build follows as a full release. It is 0.1.1:
-0.1.0 was built from the tag `desktop-v0.1.0` and checked, and then the owner saw that its icon was still the
-placeholder "M", so it stayed an unpublished draft and the next number carries the real mark. The signed build was
-to be 0.1.2; on 3 Dec 2026 the owner chose to release 0.1.2 unsigned too, as a pre-release, and to sign a later
-version (`docs/decisions/296-desktop-0.1.2.md`).
+The owner chose on 25 Nov 2026 to offer early builds from GitHub before the Apple signing secrets exist. Both published
+releases so far are unsigned pre-releases, and a signed build follows as the first full release:
 
-- **Opening it.** macOS does not open an unsigned app that was downloaded until the person allows it: open the
-  `.dmg`, drag Manut AI to Applications, open it once (macOS says it could not verify the app), then System Settings,
-  Privacy & Security, scroll to Security, Open Anyway, and confirm. It opens normally from then on. The release's notes
-  on GitHub say this too.
+- **0.1.0 (unpublished draft):** built from `desktop-v0.1.0` to prove the Mac workflow end to end, kept unpublished because
+  its icon was still the placeholder "M".
+- **0.1.1 (published pre-release, 25 Nov 2026):** Mac-only (`aarch64` and `x64`), unsigned, carrying the real app mark and
+  signed for updates with the retired 25 Nov updater key (`C74B6B3F298928A7`).
+- **0.1.2 (published pre-release, 3 Dec 2026, current download):** built unsigned at the owner's choice
+  (`docs/decisions/296-desktop-0.1.2.md`) after moving the new updater key (`B63CC33A3F959336`) into the protected `release`
+  environment (`docs/decisions/198-updater-key.md`). All four CI platform jobs ran under `tauri-action` 1.0 and published 13
+  assets (`Manut.AI_0.1.2_aarch64.dmg`, `Manut.AI_0.1.2_x64.dmg`, both `.app.tar.gz` bundles with `.sig`, `amd64.AppImage`
+  with `.sig`, `amd64.deb`, `x64-setup.exe` with `.sig`, and `latest.json`).
+
+- **Opening an unsigned Mac build.** macOS does not open an unsigned app that was downloaded until the person allows it:
+  open the `.dmg`, drag Manut AI to Applications, open it once (macOS says it could not verify the app), then System
+  Settings, Privacy & Security, scroll to Security, Open Anyway, and confirm. It opens normally from then on, except that
+  until builds are signed with a Developer ID macOS asks again for microphone, speech, Accessibility and screen-recording
+  permissions after each new version. The release's notes on GitHub say this too.
 - **Which file.** `aarch64` is for Apple silicon (M1 and later), `x64` for Intel Macs.
 - **Updates.** GitHub's latest release is the newest one that is not a pre-release, so while only pre-releases exist
-  the app's update check finds nothing and stays quiet. An app on 0.1.1 also trusts only the 25 Nov updater key, which
-  was replaced on 3 Dec (`docs/decisions/198-updater-key.md`), so it takes the next version by hand once. The first
-  full release, signed, is what offers updates to installed apps.
+  the app's update check finds nothing and stays quiet. An app on 0.1.1 trusts only the retired 25 Nov updater key, so it
+  must replace 0.1.1 with 0.1.2 by hand once. An app on 0.1.2 trusts key `B63CC33A3F959336` and will be offered the first
+  full release (except the Linux `.deb`, which does not update in place).
+- **Built-in API origin.** `MANUT_API_ORIGIN` is unset in GitHub Actions Variables, so 0.1.1 and 0.1.2 open on Practice
+  with no built-in server address (`docs/decisions/305-self-serve-signup.md`).
 - **Publishing a pre-release:** `gh release edit desktop-v<version> --draft=false --prerelease --latest=false`, with a
   title and notes written for the people who download it, after the checks below. Only the owner, or Claude when the
-  owner said so for that release, publishes. 0.1.1 was published so on 25 Nov 2026.
-- **Checking the update files:** each `.sig` is a minisign signature by the key pinned in `tauri.conf.json` over the
-  `.app.tar.gz` beside it, and `latest.json` carries the same signatures for `darwin-aarch64` and `darwin-x86_64`. For
-  0.1.0 and 0.1.1 every one verified (Ed25519 over the file's BLAKE2b-512, and the trusted comment), which also proves
-  that the key in GitHub's secrets is the one the app trusts.
+  owner said so for that release, publishes.
+- **Checking the update files:** each `.sig` is a minisign signature by the key pinned in `tauri.conf.json` over its
+  update bundle (`.app.tar.gz`, `.AppImage`, `-setup.exe`), and `latest.json` carries those signatures. For 0.1.0, 0.1.1
+  and 0.1.2 every signature verified against the pinned key (`verify-release.mjs`).
 
 ## Where Linux and Windows are
 
-Since 27 Nov 2026 (item 111, the owner's decision) every release run builds a Linux AppImage and .deb and a Windows NSIS
-installer into the same draft. Linux needs no signing. The Windows installer is unsigned until the owner buys a
-code-signing certificate, so Windows SmartScreen warns before it opens; the release notes template says so. They are
-the files the old hand-started Windows job built as a workflow artifact (it built on its first try, for
-`desktop-v0.1.0`), now released. The `.deb` is not updated in place: the updater uses the AppImage on Linux. None of
-the three jobs has been run as part of a release yet, so the first run should confirm that the draft holds all of
-them and that `latest.json` names `linux-x86_64` and `windows-x86_64`.
+Since 27 Nov 2026 (item 111, the owner's decision) every release run builds a Linux AppImage and `.deb` and a Windows NSIS
+installer into the same draft, and all four platform jobs ran and uploaded into the unsigned pre-release `desktop-v0.1.2`
+(3 Dec 2026). Important limits stay in place:
+
+- **Not verified on real Linux or Windows hardware.** CI produced the `0.1.2` artifacts and `verify-release.mjs` checked
+  their updater signatures, but neither the Windows installer nor the Linux AppImage or `.deb` has been installed or run
+  on a real Windows or Linux machine.
+- **No Windows or Linux keychain yet.** Own AI keys (Settings › Manut's AI) and Connected API sessions rely on the macOS
+  Keychain today; on Windows and Linux the app reports that no usable keychain is available yet (plan item 190).
+- **Windows is unsigned and not prioritized yet.** The Windows installer triggers SmartScreen until the owner buys a
+  code-signing certificate (`docs/release-notes-template.md`), and on 4 Dec 2026 the owner deferred Windows and Android
+  priority (plan items 190, 244 and 294).
+- **The `.deb` does not self-update:** the updater uses the AppImage on Linux.
 
 ## The nightly channel
 
 `.github/workflows/nightly-desktop.yml` builds `alpha`, the early-access branch, every night it changed since the last
 nightly (its first job compares the branch with the commit named in the feed release's body). Until 2 Dec 2026 it built
-`pilot/week-1`, which alpha replaced (item 195); the file reads `BRANCH: alpha`, but see "When it runs" below for the
-copy a schedule uses. It builds Apple silicon, Intel, Linux and
+`pilot/week-1`, which alpha replaced (item 195); both `alpha` and `main` now read `BRANCH: alpha` (see "When it runs"
+below). It builds Apple silicon, Intel, Linux and
 Windows, one after another, into a published prerelease `nightly-<date>`, with the version `<next patch>-nightly.<date>`
 (so each nightly is newer than the stable version it follows). Only when all four built does a last job copy that release's `latest.json` into
 `nightly.json` (checked by `.github/scripts/nightly.mjs`), upload it to the fixed prerelease tagged `nightly`, and write
@@ -125,11 +139,12 @@ another key. Nothing else is signed: no Apple secret is read, the Mac app is ad 
   and an Alpha build's version is newer than the newest stable release, so the row says the next Stable release newer
   than this build will install, and the Mac stays on its Alpha build until then. A build made before 111f still moves by
   installing the other channel's build once.
-- **When it runs.** A `schedule` trigger runs only from the default branch, so the workflow does nothing nightly until it
-  is on `main`, and it runs the copy that `main` holds. That copy still reads `BRANCH: pilot/week-1` (checked on `main`
-  at `2bee13b6`, the 2 Dec 2026 pilot release), so until the first release pull request carries alpha's file to `main` a
-  scheduled night builds the frozen `pilot/week-1`, not alpha. "Run workflow" works from `main` only, since the
-  `nightly` environment lets no other branch reach the key, and its `force` box builds an unchanged branch.
+- **When it runs.** A `schedule` trigger runs only from the default branch (`main`). `main` now holds `BRANCH: alpha` in
+  `.github/workflows/nightly-desktop.yml`. However, the owner chose "Not now" on 3 Dec 2026 for creating the nightly key
+  pair (`docs/decisions/296-desktop-0.1.2.md`), so `NIGHTLY_UPDATER_PUBKEY` and the `nightly` environment's signing
+  secrets remain unset: any scheduled or manual nightly run stops at "Check the nightly's own updater key" before
+  spending build minutes. "Run workflow" works from `main` only, since the `nightly` environment lets no other branch
+  reach the key, and its `force` box builds an unchanged branch once the key exists.
 - **Cost.** A changed night is four builds, two of them on macOS. Nothing deletes old `nightly-<date>` releases.
 - **Never stable.** A prerelease is never GitHub's `latest`, so `releases/latest/download/latest.json` is untouched.
   Any other release in this repository must still be a prerelease or a draft.
@@ -279,7 +294,7 @@ Item 141 keeps the keys from every branch but `main` and the `desktop-v` tags, b
 in its environment: the app's `beforeBuildCommand` (`pnpm build`), `build.rs`, every npm and cargo package those load,
 and `tauri-action`. A dependency release that steals them needs to be built once. The fix is to build with no secret at
 all and sign afterwards, in a job that runs nothing from the repository or its dependencies. It waits for the owner's
-first signed release (0.1.2), so the signed path as it is has run once to compare with.
+first signed release (later than unsigned pre-release 0.1.2), so the signed path as it is has run once to compare with.
 
 What the pinned tools offer, read in their source and `--help` and not run:
 
@@ -324,31 +339,37 @@ What changes in the outputs:
 - What it does not change: the sign job signs whatever the build made, so a dependency that alters the app is still
   signed. What it removes is the theft of a key, which would let anyone sign anything, for good.
 
-How its first run is checked: on a `desktop-v` tag after 0.1.2, the sign job's own checks pass; the build jobs' logs say
+How its first run is checked: on a `desktop-v` tag after the first signed release, the sign job's own checks pass; the build jobs' logs say
 "Updater signing is skipped due to --no-sign flag" and their steps name no secret; `verify-release.mjs` passes on the
-draft with its asset list; the `.dmg` opens with no warning on a Mac that has not seen it; and an installed 0.1.2 takes
-the update. For the nightly: the first night's feed job passes its key check, and a Nightly Mac takes the update.
+draft with its asset list; the `.dmg` opens with no warning on a Mac that has not seen it; and an installed build on key
+`B63CC33A3F959336` takes the update. For the nightly: the first night's feed job passes its key check, and a Nightly Mac
+takes the update.
 
-## Not verified yet
+## Verified vs not verified yet
 
-Item 141's environments have not run: the first release and nightly after the owner's steps above should confirm that
-each `release` job waits for an approval, that both environments let `main` in (and `release` the tag), and that the
-nightly's key check and its feed's key check pass. Neither workflow was run for item 141 (they spend build minutes);
-the static tests and `actionlint` check them.
+**Verified on `desktop-v0.1.2` (unsigned pre-release, 3 Dec 2026):**
 
+- The `release` GitHub Environment held the new updater key (`B63CC33A3F959336`), waited for owner approval, and built
+  all four platform jobs (Mac Apple silicon, Mac Intel, Linux AppImage and `.deb`, Windows NSIS) under `tauri-action`
+  1.0 (`1deb371`) into one draft with 13 assets and a combined `latest.json`.
+- `verify-release.mjs` verified every update signature against key `B63CC33A3F959336`, both `.dmg` images opened cleanly,
+  and the Apple silicon app launched once locally (downloaded via `gh`, without browser quarantine).
 
-The unsigned path has run twice (25 Nov 2026, for `desktop-v0.1.0` and `desktop-v0.1.1`), about ten minutes a chip:
-each made one draft with both `.dmg` files and a `latest.json` that names both chips, and the Windows installer built
-on its first try. The signed path has never run: it is checked by `actionlint`, by its test, and against the
-documentation of Tauri's GitHub guide, macOS signing guide and `tauri-apps/tauri-action`. Its
-first run, for 0.1.2, should confirm that signing, notarization and the run's own check of the built app all pass. How the action finds the draft and adds to
-`latest.json` was read in its own source at the pinned commit (`src/create-release.ts`, `src/upload-version-json.ts`).
+**Not verified yet (explicit evidence gaps):**
 
-The two runs so far used tauri-action 0.6.2: the workflow named commit `84b9d35` as "action-v1.0.0", but that commit is
-GitHub's tag `action-v0.6.2`. From 26 Nov 2026 (item 127) it is pinned at `1deb371`, the tag `action-v1.0.0`, read
-from the repository's tags and checked by reading only, as the workflow builds release files and was not run. None of
-the inputs it uses was renamed or removed in 1.0 (its release notes, and `action.yml` at both commits). What 1.0 changes
-for this workflow: `latest.json`'s addresses (above), the version in the update bundles' names, a failure when
-`releaseDraft` is true and the tag's release is already published, and pnpm found from the lockfile at the repository's
-root, so the build runs `pnpm tauri build`. The first 1.0 run, for 0.1.2, should therefore also confirm one draft with
-both chips in `latest.json`, and the release skill's `verify-release.mjs` passing with the release's asset list.
+- **Signed and notarized Mac builds:** none of the five `APPLE_*` secrets has been added to `release` (plan item `181` /
+  issue `#109`), so the signed path (`codesign --verify`, Developer ID authority, `xcrun stapler validate`, `spctl
+  --assess`) has never run. It is checked only statically by `actionlint`, `.github/scripts/release-desktop.test.mjs`,
+  and Tauri's documentation.
+- **Browser-quarantined first open on macOS:** opening a browser-downloaded `.dmg` through Gatekeeper has not been
+  recorded on a clean Mac.
+- **Real Intel Mac, Windows and Linux installs:** the `0.1.2` Intel Mac app, Windows NSIS installer, and Linux AppImage
+  and `.deb` were not launched on physical Intel Mac, Windows or Linux hardware.
+- **Nightly channel end to end:** `NIGHTLY_SIGNING_PRIVATE_KEY`, `NIGHTLY_SIGNING_PRIVATE_KEY_PASSWORD` and
+  `NIGHTLY_UPDATER_PUBKEY` are not configured yet (`docs/decisions/296-desktop-0.1.2.md`), so no nightly prerelease or
+  `nightly.json` feed has been published and no in-app switch to Alpha has been exercised against a live feed.
+- **Built-in API origin (`MANUT_API_ORIGIN`, `MANUT_NIGHTLY_API_ORIGIN`):** both repository variables stay unset until
+  production has a public API address and the owner turns them on; `.github/scripts/api-origin.test.mjs` verifies the
+  guard offline.
+- **In-app self-update across two full releases:** no full (non-prerelease) version has been published yet, so
+  `releases/latest/download/latest.json` is not active.
