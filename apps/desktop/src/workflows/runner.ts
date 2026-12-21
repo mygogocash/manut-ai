@@ -37,10 +37,11 @@
 // since there is no turn to finish.
 //
 // Item 272: a run survives a restart. Its record keeps the digest of the file it started from, how many steps ended done, and the
-// step in which the agent first asked before doing something (written as the ask arrives). When the app opens again, a run left
-// going is held as live, checked again as a new run would be (Workflows on, the exact text allowed, the project the folder
-// allowed), and waits for its lane, which the sessions' restore continues by itself. Once the lane runs, it goes on from its last
-// finished step (history.ts `resumePlan`): a step that had asked is never sent again, since it may have sent, posted or paid.
+// step in which the agent first asked before doing something (written as the ask arrives; item 272c leaves out an ask that only reads
+// inside the lane, by Kit's own reading, askVerdict.ts). When the app opens again, a run left going is held as live, checked again as
+// a new run would be (Workflows on, the exact text allowed, the project the folder allowed), and waits for its lane, which the
+// sessions' restore continues by itself. Once the lane runs, it goes on from its last finished step (history.ts `resumePlan`): a step
+// that had asked is never sent again, since it may have sent, posted or paid.
 // Item 235: the allowances are the shell's (allow.ts): `begin` asks the shell for them each time, after the run holds its place,
 // and Allow and Stop allowing ask the shell to change them. Those the page kept in its web storage before are dropped unread, and
 // the page says once that the workflows allowed before must be allowed again. A workflow's lane is made only from the folder
@@ -52,7 +53,9 @@ import { chatAgents, offeredAgents, type AgentId } from "../sessions/agents";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
 import type { ChatEvent } from "../sessions/host";
 import { getStore, type Store } from "../state/store";
+import { workDir } from "../code/laneBranch";
 import { t as tr } from "../i18n";
+import { harmlessAsk, type AskLane } from "./askVerdict";
 import { readFolder, type Step, type Workflow, type WorkflowFile } from "./file";
 import { clockStep, TICK_MS } from "./schedule";
 import { allowancesOf, askAgain, clearAskAgain, dropWebAllowances, standingOf, type Allowances } from "./allow";
@@ -465,20 +468,36 @@ export function createWorkflows(deps: WorkflowDeps) {
     }
   };
 
+  /** Session `sid`'s lane as Kit's dial reads its asks (sessions.ts `askContext`), or null when the session or its chat is not
+   *  known. */
+  const askLane = (sid: string): AskLane | null => {
+    const ss = deps.sessions();
+    const chat = ss.chatKey(sid);
+    const rec = ss.getState().list.find((x) => x.id === sid);
+    if (!chat || !rec?.cwd) return null;
+    return { chat, root: workDir(rec), project: rec.cwd, home: ss.getState().home, ...(rec.workflowLevel ? { level: rec.workflowLevel } : {}) };
+  };
+
   /** A turn of a run's lane ended, or its agent did. */
   const onEvent = (sid: string, ev: ChatEvent) => {
     const hit = Object.entries(state.live).find(([, l]) => l.session === sid);
     if (!hit) return;
     const [file] = hit;
     let l = hit[1];
-    // item 272: the step asked before doing something, so after a restart it is not sent again. Written now, as the ask arrives
-    // and before anyone (the person, or Kit's dial a moment later) can answer it, so the record is on disk before the agent can act.
-    // A run still being picked up after a restart counts its in-flight step's ask too.
+    // item 272: the step asked before doing something, so after a restart it is not sent again. Written now, in the task the ask
+    // arrives in and with nothing awaited, so it is stored before the person, or Kit's dial after a read, can answer it. An answer
+    // the dial gives at once goes to the shell a moment earlier in this same task, since sessions.ts runs the dial before its
+    // watchers hear the ask (item 272c's decisions). A run still being picked up after a restart counts its in-flight step's ask too.
     if (ev.event === "approval.request") {
       // An ask drained after a reconnect behind the drain's first turn end happened before the step that end installed, so it is not
       // that step's: recording it would make a restart stop the run as `resume_asked` for a step that never asked (CodeRabbit on #600).
       // One drained before that end still belongs to the step it ended.
       if (typeof ev.held_drain === "number" && l.heldDrain === ev.held_drain) return;
+      // Item 272c: an ask that only reads inside the lane, by Kit's own reading (askVerdict.ts), changes nothing, so it is not
+      // counted and a restart in this step may send the step again, as for a step that never asked. It is decided here, with nothing
+      // awaited, so every other ask is still marked in the task it arrives in, as above; an ask whose lane is not known counts.
+      const lane = askLane(sid);
+      if (lane && harmlessAsk(ev, lane)) return;
       const reached = l.step + 1;
       const r = state.runs.find((x) => x.id === l.run);
       if (reached > 0 && r && r.asked !== reached) {
