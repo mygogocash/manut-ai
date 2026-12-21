@@ -395,6 +395,65 @@ describe("what the team does not use", () => {
   });
 });
 
+// Item 364b: a password of several plain words without quotes is read by the same rule as any other, so every write refuses it
+// and a fact that already holds one, kept while the rule did not read it, is not used, with nothing else changed.
+describe("a password of several words (item 364b)", () => {
+  const PHRASE = "Wifi password: correct horse battery staple";
+  const ASK = "Wifi password: ask the staff";
+  const refusalOf = (r: { ok: boolean; reason?: string }): string => (r.ok ? "kept" : r.reason ?? "");
+  const at = { createdAt: 1, updatedAt: 1 };
+  const fact = (id: string, text: string, status: Fact["status"] = "confirmed"): Fact => ({ id, text, status, source: { kind: "owner" }, ...at });
+  const state = (...facts: Fact[]): MemoryState => ({ facts, forgotten: [], nextId: facts.length + 1 });
+
+  it("is refused on every way in, as a password, changing nothing, while a sentence about one is kept", () => {
+    const given = emptyState();
+    expect(textRefusal(PHRASE)).toBe("looks_like_password");
+    expect(textRefusal("The wifi password is correct-horse-battery-staple")).toBe("looks_like_password");
+    expect(textRefusal("รหัสไวไฟคือ correct horse battery staple ค่ะ")).toBe("looks_like_password");
+    const remembered = remember(given, PHRASE, 1);
+    expect(refusalOf(remembered)).toBe("looks_like_password");
+    expect(remembered.state).toBe(given);
+    expect(refusalOf(propose(given, PHRASE, cust, 1))).toBe("looks_like_password");
+    expect(refusalOf(propose(given, PHRASE, doc, 1))).toBe("looks_like_password");
+    const a = remember(given, ASK, 1);
+    ok(a);
+    const corrected = correct(a.state, a.fact.id, PHRASE, 2);
+    expect(refusalOf(corrected)).toBe("looks_like_password");
+    expect(corrected.state).toBe(a.state);
+    expect(textRefusal(ASK)).toBeNull();
+    expect(usable(a.state).map((f) => f.text)).toEqual([ASK]);
+  });
+  it("puts none of the words in its answer", () => {
+    expect(JSON.stringify(remember(emptyState(), PHRASE, 1))).not.toMatch(/horse|battery|staple/);
+    expect(JSON.stringify(notUsedReason(fact("f1", PHRASE)))).not.toMatch(/horse|battery|staple/);
+  });
+  it("is not used once kept, whatever its state, and deletes nothing, while a sentence about one is used", () => {
+    const s = state(fact("f1", PHRASE), fact("f2", ASK), fact("f3", "The wifi password is correct-horse-battery-staple"));
+    const before = JSON.stringify(s);
+    expect(notUsedReason(s.facts[0]!)).toBe("looks_like_password");
+    expect(notUsedReason(s.facts[1]!)).toBeNull();
+    expect(notUsedReason(s.facts[2]!)).toBe("looks_like_password");
+    expect(usable(s).map((f) => f.id)).toEqual(["f2"]);
+    for (const status of ["waiting", "stale", "overruled"] as const) expect(usable(state(fact("f1", PHRASE, status)))).toEqual([]);
+    expect(JSON.stringify(s)).toBe(before);
+    expect(exportFacts(s).facts.map((f) => f.id)).toEqual(["f1", "f2", "f3"]);
+    // "It's true" on a waiting one is refused as for any kept words that look private, and Forget still removes it.
+    expect(refusalOf(confirm(state(fact("f1", PHRASE, "waiting")), "f1", 2))).toBe("looks_like_password");
+    expect(forget(s, "f1")).toMatchObject({ ok: true });
+  });
+  it("is read up to the length every write keeps, and not past it", () => {
+    // The words end the text, so the longest text a write keeps still ends in the passphrase; one character more is refused for
+    // its length before anything is read, and a kept text that long is not read, as it never was.
+    const padded = (n: number) => `${"Closed on Mondays. ".repeat(20).slice(0, n - PHRASE.length - 1)} ${PHRASE}`;
+    expect([...padded(MAX_TEXT)]).toHaveLength(MAX_TEXT);
+    expect([...padded(MAX_TEXT + 1)]).toHaveLength(MAX_TEXT + 1);
+    expect(textRefusal(padded(MAX_TEXT))).toBe("looks_like_password");
+    expect(textRefusal(padded(MAX_TEXT + 1))).toBe("invalid_text");
+    expect(notUsedReason(fact("f1", padded(MAX_TEXT)))).toBe("looks_like_password");
+    expect(notUsedReason(fact("f1", padded(MAX_TEXT + 1)))).toBeNull();
+  });
+});
+
 describe("Thai and text comparison", () => {
   it("compares Thai text after NFC and spaces", () => {
     expect(compareForm("  ร้านปิด   วันจันทร์ ")).toBe("ร้านปิด วันจันทร์");

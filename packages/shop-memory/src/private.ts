@@ -11,7 +11,9 @@
 // - A Thai ID number: 13 digits whose last is the check digit of the first twelve, together or split where an ID card's
 //   printed groups split, 1-2345-67890-12-1 (`ID_SPLITS`).
 // - A password given after a word that names one ("password", "รหัสผ่าน", "パスワード", "비밀번호", "密码", a PIN, a
-//   one-time code, a door code). See `PASSWORD_WORDS` for the words and `givesPassword` for what counts as given.
+//   one-time code, a door code). See `PASSWORD_WORDS` for the words and `givesPassword` for what counts as given: one word
+//   or several ("Wifi password: correct horse battery staple", `givesPhrase`), but not a sentence about a password ("Wifi
+//   password: ask the staff"), which only its words tell apart, so a passphrase that holds a word of a sentence is kept.
 //
 // The checks alone would refuse one ordinary number in ten, so how the digits are written decides as much: a list of sizes
 // or years, two phone numbers and a row of prices are not split as a card or an ID is. A number written whole straight
@@ -33,6 +35,15 @@ const THAI_ID = 13;
 const MAX_GAP = 3;
 /** How many words after a password word its value is looked for, so "the password for the admin page is ..." is read. */
 const MAX_WORDS_TO_VALUE = 8;
+/** The fewest plain words read as one password, a passphrase (item 364b), straight after a colon or an equals sign, which say
+ *  that what follows is the value ("Wifi password: correct horse"), and straight after "is" and the like, where two plain
+ *  words are as often what the password is like ("The password is case sensitive"). */
+const MIN_PHRASE_AFTER_MARK = 2;
+const MIN_PHRASE_AFTER_LINK = 3;
+/** The most words a passphrase is read to have. Plain words past this many are read as a sentence even with no word of one
+ *  among them, and no more of them are read, so the scan for a passphrase stops after this many words however long the
+ *  words are. */
+const MAX_PHRASE_WORDS = 8;
 /** The fewest characters a password is taken to have, unless it is in quotes: "8 characters" and "every 3 months" are
  *  not passwords. */
 const MIN_PASSWORD = 4;
@@ -189,6 +200,65 @@ const QUOTED = new RegExp(`^["'“‘„«「『${OPEN_TOO}].*["'${CLOSE_QUOTES}
 const AROUND_DIGITS = /^[\s"'“‘„‚«‹「『”’»›」』([]+|[\s"'“‘„‚«‹「『”’»›」』)\].,!?]+$/gu;
 /** A value that ends its phrase though more follows: "coffeelover, ask the staff for a new one". */
 const ENDS_PHRASE = /[,)\]]["'”’»」』]*$/u;
+/** The words that close a sentence in Thai (its polite words), Japanese and Korean (their "is"), with nothing more said in it:
+ *  a value straight before one ends its phrase, as one before a comma does ("รหัสไวไฟคือ coffeelover ค่ะ", "パスワードは cafe
+ *  です"). Any other word in those scripts may carry the sentence on ("パスワードは Settings で変えます"), so it ends nothing. */
+const CLOSING_WORD = wordsIn("^(?:ครับ|คับ|ค่ะ|คะ|ค่า|นะ(?:คะ|ครับ)?|จ้ะ|จ้า|です|でした|だ|입니다|이에요|예요)$", "u");
+/** A plain word of a passphrase: Latin letters, with a hyphen or an apostrophe inside it, as password generators join words
+ *  ("correct-horse-battery-staple") and as English writes "Mali's" and "don't". Each part between hyphens counts as a word.
+ *  Thai, Chinese, Japanese and Korean are letters too, but a run of them is the sentence around a password, which those
+ *  scripts write without spaces ("パスワード: Settings で変えます"), never a word of one here. Linear: a hyphen or an apostrophe
+ *  must stand between two runs of letters, which match neither. */
+const PLAIN_WORD = /^\p{Script=Latin}+(?:[-'’]\p{Script=Latin}+)*$/u;
+/** The words that make plain words after a password word read as a sentence about it rather than as the password, wherever
+ *  they stand among them ("Wifi password: on the receipt", "changes every Monday"): English articles, pronouns,
+ *  prepositions and conjunctions, "be", "do", "have", the modals and "not", the words for when, how often, how much and
+ *  where, and the numbers to twelve ("Password policy: minimum eight characters"). A passphrase that holds one is kept: the
+ *  limit of item 364b. */
+const SENTENCE_WORDS: ReadonlySet<string> = new Set([
+  // Articles, determiners and pronouns.
+  "a", "an", "the", "this", "that", "these", "those", "my", "your", "our", "their", "his", "her", "its", "each", "every", "all",
+  "any", "some", "no", "none", "same", "other", "others", "another", "both", "either", "neither", "such", "own", "much", "many",
+  "more", "most", "few", "less", "least", "several", "enough", "i", "me", "you", "he", "him", "she", "it", "we", "us", "they",
+  "them", "who", "whom", "whose", "which", "what", "someone", "anyone", "everyone", "nobody", "somebody", "anybody", "everybody",
+  "something", "anything", "nothing", "everything", "mine", "yours", "ours", "theirs", "myself", "yourself", "itself",
+  "ourselves", "themselves",
+  // Prepositions and conjunctions.
+  "on", "in", "at", "by", "for", "from", "to", "of", "with", "without", "under", "over", "above", "below", "beneath",
+  "underneath", "behind", "beside", "besides", "near", "next", "inside", "outside", "into", "onto", "off", "out", "up", "down",
+  "about", "after", "before", "until", "till", "since", "during", "through", "throughout", "via", "per", "between", "among",
+  "around", "across", "against", "along", "beyond", "within", "upon", "like", "unlike", "than", "as", "plus", "except",
+  "toward", "towards", "opposite", "and", "or", "but", "nor", "so", "if", "then", "else", "when", "whenever", "while", "where",
+  "wherever", "because", "unless", "though", "although", "whether", "once",
+  // "Be", "do", "have", the modals and "not".
+  "is", "are", "was", "were", "be", "been", "being", "am", "do", "does", "did", "done", "have", "has", "had", "will", "would",
+  "shall", "should", "can", "could", "may", "might", "must", "cannot", "not", "never",
+  // When, how often, how much and where.
+  "very", "too", "quite", "rather", "really", "just", "only", "also", "even", "still", "already", "always", "usually", "often",
+  "sometimes", "rarely", "seldom", "ever", "again", "now", "soon", "later", "today", "tonight", "tomorrow", "yesterday",
+  "hourly", "daily", "weekly", "monthly", "yearly", "annually", "here", "there", "everywhere", "somewhere", "anywhere",
+  "nowhere", "first", "last", "ago", "yet", "twice", "almost", "maybe", "perhaps", "please", "o'clock",
+  // Numbers.
+  "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+]);
+/** The words a sentence about a password starts with when it says what to do or where the password is, read only as the first
+ *  of the plain words ("Wifi password: ask staff", "printed receipt", "front desk"). Further in, such a word is as likely a
+ *  passphrase's ("correct horse find staple"), so it decides nothing there. */
+const LEADING_WORDS: ReadonlySet<string> = new Set([
+  // What to do.
+  "ask", "asks", "asked", "see", "sees", "seen", "check", "checks", "checked", "call", "calls", "called", "contact", "contacts",
+  "look", "looks", "find", "finds", "use", "uses", "used", "type", "typed", "enter", "entered", "change", "changes", "changed",
+  "reset", "resets", "set", "sets", "get", "gets", "got", "scan", "scanned", "tap", "press", "click", "go", "goes", "visit",
+  "read", "write", "writes", "written", "wrote", "request", "requests", "requested", "follow", "sign", "log", "update",
+  "updates", "updated", "try", "tell", "told", "give", "gives", "given", "send", "sends", "sent", "share", "shares", "shared",
+  "keep", "keeps", "kept", "show", "shows", "shown", "connect", "connects", "need", "needs", "needed", "required",
+  // Where it is, and who has it.
+  "printed", "posted", "displayed", "listed", "stuck", "taped", "pinned", "stored", "saved", "known", "provided", "available",
+  "located", "found", "attached", "included", "managed", "held", "handled", "rotated", "renewed", "staff", "owner", "owners",
+  "manager", "cashier", "counter", "reception", "front", "receipt", "router", "menu", "sticker", "desk",
+]);
+/** The ends of English's shortened words, after an apostrophe: "don't", "you're", "I'm", "we'll", "they've", "it'd". */
+const SHORTENED: ReadonlySet<string> = new Set(["t", "re", "m", "ll", "ve", "d"]);
 /** A character of a password that a word does not have: anything but a letter, a hyphen or an apostrophe. */
 const NOT_WORDLIKE = /[^\p{L}\-'’]/u;
 /** A web or an email address, which says where to go and is no password: what follows a scheme's colon ("//shop.com"),
@@ -339,12 +409,58 @@ function closesLabel(upToWord: string, tail: string): boolean {
   return open;
 }
 
+/** A word as the word lists hold it: in lower case, with a curly apostrophe written straight. */
+const listed = (word: string): string => word.toLowerCase().replace(/’/gu, "'");
+
+/** Whether `part` (one part of a plain word, between its hyphens) is a word of a sentence (`SENTENCE_WORDS`), or one shortened
+ *  with an apostrophe: from such a word ("it's", "that's") or to an English ending ("don't", "you're"). "Mali's" is neither. */
+function sentenceWord(part: string): boolean {
+  const word = listed(part);
+  if (SENTENCE_WORDS.has(word)) return true;
+  const [stem = "", ...ends] = word.split("'");
+  return ends.length > 0 && (SENTENCE_WORDS.has(stem) || ends.some((end) => SHORTENED.has(end)));
+}
+
+/** Whether the value at `tokens[i]` ends its phrase: it is the last of its sentence (`valueSpan`), it ends with a mark that ends
+ *  a phrase ("coffeelover, ask the staff"), or a word closing a sentence in Thai, Japanese or Korean comes next
+ *  (`CLOSING_WORD`). */
+function endsPhrase(tokens: readonly string[], i: number): boolean {
+  const next = tokens[i + 1];
+  return next === undefined || ENDS_PHRASE.test(tokens[i] ?? "") || CLOSING_WORD.test(next);
+}
+
+/** Whether the plain words from `tokens[start]` to the end of their phrase (`endsPhrase`) are a password of several words, a
+ *  passphrase (item 364b: "Wifi password: correct horse battery staple"): at least `fewest` and at most `MAX_PHRASE_WORDS`
+ *  words, each part of a word joined by hyphens counted ("correct-horse-battery-staple" is four), none a word of a sentence
+ *  (`SENTENCE_WORDS`), the first not one that says what to do or where the password is (`LEADING_WORDS`), and
+ *  `MIN_PASSWORD` characters or more in all, the spaces between them left out, as for one word. Words with anything else
+ *  among them (a digit, a mark, Thai) are no passphrase here, though a word holding a digit or a mark is a password by
+ *  itself (`isValue`). At most `MAX_PHRASE_WORDS` words are read, so the scan is bounded however long the words after the
+ *  password word are. */
+function givesPhrase(tokens: readonly string[], start: number, fewest: number): boolean {
+  let words = 0;
+  let length = 0;
+  for (let i = start; i < tokens.length; i++) {
+    const core = (tokens[i] ?? "").replace(OPENS, "").replace(CLOSES, "");
+    if (!PLAIN_WORD.test(core)) return false;
+    const parts = core.split("-");
+    words += parts.length;
+    if (words > MAX_PHRASE_WORDS) return false;
+    if (parts.some(sentenceWord) || (i === start && LEADING_WORDS.has(listed(parts[0] ?? "")))) return false;
+    length += core.length;
+    if (endsPhrase(tokens, i)) return words >= fewest && length >= MIN_PASSWORD;
+  }
+  return false;
+}
+
 /** Whether the words after a password word (`tail`, with the line up to the word in `upToWord`), up to the end of its
  *  sentence, give the password. Its value is looked for straight after the word, straight after "is" and the like, and
  *  anywhere after a colon or an equals sign, which say that what follows is the value ("wifi password: sunny day 2026"), on
  *  the next line too when the colon ends a line (`valueSpan`). A possessive straight after the word is a link, and a quote
- *  closing the label the word stands in is no part of the value (`closesLabel`). A sentence about passwords ("never ask a
- *  customer for their password", "change the password every 3 months", "wifi password: ask the staff") gives none. */
+ *  closing the label the word stands in is no part of the value (`closesLabel`). Several plain words straight after a colon,
+ *  an equals sign or a link that joins a value are one password when no word of a sentence is among them (`givesPhrase`).
+ *  A sentence about passwords ("never ask a customer for their password", "change the password every 3 months", "wifi
+ *  password: ask the staff") gives none. */
 function givesPassword(upToWord: string, tail: string, value: "any" | "digits"): boolean {
   const possessive = POSSESSIVE.exec(tail)?.[0];
   const rest = possessive ? tail.slice(possessive.length) : closesLabel(upToWord, tail) ? tail.slice(1) : tail;
@@ -355,8 +471,11 @@ function givesPassword(upToWord: string, tail: string, value: "any" | "digits"):
   let joined = false;
   for (let i = 0; i < tokens.length && i < MAX_WORDS_TO_VALUE; i++) {
     const token = tokens[i] ?? "";
-    const alone = i === tokens.length - 1 || ENDS_PHRASE.test(token);
+    const alone = endsPhrase(tokens, i);
     if (after !== null && isValue(token, value, joined && alone)) return true;
+    // A PIN or a code is digits, so only a password is ever several words.
+    const fewest = after === "mark" ? MIN_PHRASE_AFTER_MARK : MIN_PHRASE_AFTER_LINK;
+    if (joined && value === "any" && givesPhrase(tokens, i, fewest)) return true;
     // After a mark every word is looked at, so those in quotes are too: a code among other words in quotes is still one
     // ('PIN: "4821 for the door"'), as it is without them. Straight after the word or a link, a value in quotes is read
     // whole, so 'Pin "Christmas 2026 sale" to the top' gives none.
