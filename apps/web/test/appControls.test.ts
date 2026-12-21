@@ -206,6 +206,31 @@ describe("Scheduled's reader and writer", () => {
     }
   });
 
+  it("answers a removal one step at a time: a second answer or removal while the first is on its way is refused with nothing sent", async () => {
+    const routine = { id: "r1", name: "Morning summary", when: "", paused: false, next: null, night: null, window: null };
+    const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+      options: [{ id: "remove", label: "Remove", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+      detail: { action: "routine.remove", tenant: "pilot:a", routineId: "r1", name: "Morning summary" } } };
+    const yes = { decision: { requestId: "ask", optionId: "remove", seenRevision: 1, decidedBy: "owner-fon", role: "owner", decidedAt: 1 } };
+    let answer: (a: WebAnswer) => void = () => {};
+    const { api, calls } = recording((call) => (call.route === "POST /v1/web/routines/removal" ? ok(open) : new Promise<WebAnswer>((resolve) => {
+      answer = resolve;
+    })));
+    const scheduled = scheduledApi(api, "pilot:a");
+    const asked = await scheduled.openRemoval(routine);
+    const ask = asked.ok ? asked.value : (undefined as never);
+    const first = scheduled.decideRemoval(ask, true);
+    expect(await scheduled.decideRemoval(ask, true)).toEqual({ ok: false, code: "approval_consumed" });
+    answer(ok(yes));
+    expect(await first).toEqual({ ok: true, value: null });
+    const removing = scheduled.remove("r1", ask);
+    expect(await scheduled.remove("r1", ask)).toEqual({ ok: false, code: "approval_consumed" });
+    expect(await scheduled.decideRemoval(ask, false)).toEqual({ ok: false, code: "approval_required" });
+    answer(ok({ removed: "r1" }));
+    expect(await removing).toEqual({ ok: true, value: "r1" });
+    expect(calls.map((c) => c.route)).toEqual(["POST /v1/web/routines/removal", "POST /v1/web/routines/removal/decision", "POST /v1/web/routines/remove"]);
+  });
+
   it("refuses a decision that is not the owner's yes for this ask", async () => {
     let step = 0;
     const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
@@ -361,6 +386,34 @@ describe("Customize's reader and writer", () => {
       const { api } = recording(() => ok(body));
       expect(await customizeApi(api, "pilot:a", WORDS).openForget(f), what).toEqual({ ok: false, code: "bad_response" });
     }
+  });
+
+  it("answers an ask one step at a time: a second answer or forget while the first is on its way is refused with nothing sent", async () => {
+    const f = { id: "f1", text: "We close on the first Monday.", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
+    const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+      options: [{ id: "remove", label: "Forget", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+      detail: { action: "memory.forget", tenant: "pilot:a", shopName: "x", factId: "f1", text: f.text } } };
+    const yes = { decision: { requestId: "ask", optionId: "remove", seenRevision: 1, decidedBy: "owner-fon", role: "owner", decidedAt: 1 } };
+    // The yes and the forget wait until the test answers them.
+    let answer: (a: WebAnswer) => void = () => {};
+    const { api, calls } = recording((call) => (call.route === "POST /v1/web/memory/removal" ? ok(open) : new Promise<WebAnswer>((resolve) => {
+      answer = resolve;
+    })));
+    const customize = customizeApi(api, "pilot:a", WORDS);
+    const asked = await customize.openForget(f);
+    const ask = asked.ok ? asked.value : (undefined as never);
+    const first = customize.decideForget(ask, true);
+    expect(await customize.decideForget(ask, true)).toEqual({ ok: false, code: "approval_consumed" });
+    expect(await customize.decideForget(ask, false)).toEqual({ ok: false, code: "approval_consumed" });
+    answer(ok(yes));
+    expect(await first).toEqual({ ok: true, value: null });
+    const forgetting = customize.forget(f, ask);
+    expect(await customize.forget(f, ask)).toEqual({ ok: false, code: "approval_consumed" });
+    // Nor is the ask answered again while its forget is on its way.
+    expect(await customize.decideForget(ask, false)).toEqual({ ok: false, code: "approval_required" });
+    answer(ok({ id: "f1" }));
+    expect(await forgetting).toEqual({ ok: true, value: null });
+    expect(calls.map((c) => c.route)).toEqual(["POST /v1/web/memory/removal", "POST /v1/web/memory/removal/decision", "POST /v1/web/memory/forget"]);
   });
 
   it("does not take a decision that is not the owner's yes for this ask", async () => {

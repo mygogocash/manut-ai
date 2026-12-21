@@ -920,8 +920,12 @@ this one", which would be refused. A first-week answer made of such a fact carri
 read of the questions ("Shop templates", below), and the console's First week tab says it is answered and kept, not used,
 without its words. It stays until the owner forgets it (Forget, as any fact) or corrects it to words that do not look so,
 which makes it a fact the team uses again (Correct is refused on one side of a disagreement, as on any, and the screens
-offer only Forget); "It's true", Still true and a pick of it are refused as before. A read whose answer from the shop's
-object holds no list of facts answers 503 `memory_unavailable`.
+offer only Forget); "It's true" and Still true (`POST /v1/memory/confirm`) on such a fact still `waiting` or `stale`, and a
+pick of it, are refused as before with 400 `looks_like_*`, while "It's true" on one already `confirmed` changes nothing and
+answers 200 with the fact and its `notUsed`, as it answers any confirmed fact. The owner's search (`POST /v1/search`, "Search",
+below) reads the shop's record as it is kept, so it still finds such a fact by its words, and its hit carries no `notUsed`
+(a hit has no such field): the owner can find it and forget it. A read whose answer from the shop's object holds no list of
+facts answers 503 `memory_unavailable`.
 
 **What each route does**
 
@@ -943,7 +947,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
-| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true", Still true, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so; Correct and Forget still work on it, and it is not used in any state until the owner corrects it to words that do not look so (item 378, "Facts kept before item 364", above) |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true" and Still true on a `waiting` or `stale` fact, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so ("It's true" on one already `confirmed` changes nothing and answers 200 with its `notUsed`); Correct and Forget still work on it, and it is not used in any state until the owner corrects it to words that do not look so (item 378, "Facts kept before item 364", above) |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
 | 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
 | 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
@@ -5035,7 +5039,10 @@ over the cap 413. Through the web route `shop` is the only extra key, and `tenan
 
 - The owner: the waiting approvals as `GET /v1/approvals?state=open` lists them (each request's detail, its fields of ids
   and hashes left out, and a note a helper passed on with it), the chat's thread titles and messages (a message's words and
-  its file's name), the routines' names, and every remembered fact, waiting ones included.
+  its file's name), the routines' names, and every remembered fact, waiting ones included, and those the team keeps but does
+  not use (item 378), which are found by their words so the owner can find them and forget them. A fact's snippet is masked
+  as every snippet is (below), which hides a key or a `password:` value but not a card or ID number, words the owner's own
+  memory screens show too, and a hit never says whether the team uses the fact.
 - A helper: the waiting approvals alone, as their own `GET /v1/approvals` lists them, so an append of the books carries only
   what a helper may see. The chat, routines and memory are the owner's (`owner_only` on their routes): `scope=chat`,
   `routines` or `memory` from a helper is 403 `owner_only`, and `all` never reads them.

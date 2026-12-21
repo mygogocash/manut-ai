@@ -3,7 +3,7 @@
 // the owner. The design canvas's board is "Customize: memory and routines" (Brain.dc.html). What makes a fact wait and what
 // Forget keeps are `@manut/shop-memory`'s rules, which the runtime applies (src/runtime/memory.ts); nothing here decides
 // them, and nothing here can use a fact: the page only shows what the runtime says and asks it to act.
-import { MAX_FACTS, MAX_TEXT } from "@manut/shop-memory";
+import { MAX_FACTS, MAX_TEXT, type NotUsedReason } from "@manut/shop-memory";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import { factTextRefusal, type MemoryFact, type MemoryNotUsed } from "../runtime/memory";
@@ -112,6 +112,8 @@ export type MemoryAction =
   | { type: "begin" }
   | { type: "done"; what: "remember" | "confirm" | "pick" | "correct" | "forget" }
   | { type: "failed"; message: string }
+  /** the question's own request was refused, so nothing is left to answer: the question closes, and the words say why */
+  | { type: "closed"; message: string }
   /** another shop is shown: nothing asked or typed about the last one stays */
   | { type: "reset" };
 
@@ -141,6 +143,10 @@ export function memoryReduce(s: MemoryUi, a: MemoryAction): MemoryUi {
           : { ...s, ask: null, busy: false, error: null };
     case "failed":
       return { ...s, busy: false, error: a.message };
+    // Unlike a refusal of the yes, nothing is left to try again (the fact is gone, or its words changed since the question
+    // asked about them): the question closes, and its words stay to say why.
+    case "closed":
+      return { ...s, ask: null, busy: false, error: a.message };
     case "reset":
       return MEMORY_START;
   }
@@ -177,11 +183,19 @@ const KEPT_REFUSALS = new Map<string, Key>([
   ["looks_like_id_number", "memory.refuse.kept_looks_like_id_number"],
 ]);
 
-/** Whether a kept fact's words look like they hold a password, a card number or a full ID number, which memory refuses since
- *  item 364. Such a fact, kept before then, is never picked or confirmed, so the doubt card offers Forget beside it. */
-export function keptLooksPrivate(text: string): boolean {
+/** What a kept fact's words look like they hold, by this build's reading: a password or a PIN, a card number or a full ID number,
+ *  which memory refuses since item 364, or null when they hold none of these (words over 280 characters are not read). Such a
+ *  fact, kept before then, is never picked or confirmed. The doubt card reads a side by it when the API says nothing of the
+ *  side (`notUsed` null, as an API from before item 378 answers), so the side is drawn as one the API names: with the reason,
+ *  Forget in place of Keep this one, and Forget's question for a fact the team does not use. */
+export function keptPrivateReason(text: string): NotUsedReason | null {
   const refused = factTextRefusal(text);
-  return refused !== null && KEPT_REFUSALS.has(refused);
+  return refused === null || refused === "invalid_text" ? null : refused;
+}
+
+/** Whether a kept fact's words look like they hold a password, a card number or a full ID number (`keptPrivateReason`). */
+export function keptLooksPrivate(text: string): boolean {
+  return keptPrivateReason(text) !== null;
 }
 
 /** Why the team does not use a fact it keeps (item 378), as the page says it beside the fact: what its words look like they hold,
@@ -291,7 +305,10 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
   if (kept) return { facts: [...facts], action: { type: "failed", message: t(kept) }, reread: false };
   if (todo.what === "pick") return pickFailed(facts, done.code);
   const gone = done.code === "not_found" && todo.what !== "remember";
-  return { facts: gone ? withoutFact(facts, todo.fact) : [...facts], action: { type: "failed", message: done.message }, reread: MOVED_ON.has(done.code) };
+  // A Forget that finds its fact gone has nothing left to ask about: its row goes, and its question closes with the words that
+  // say so, rather than stay open on a fact the list no longer has. Any other refusal keeps the question open, to try again.
+  const action: MemoryAction = gone && todo.what === "forget" ? { type: "closed", message: done.message } : { type: "failed", message: done.message };
+  return { facts: gone ? withoutFact(facts, todo.fact) : [...facts], action, reread: MOVED_ON.has(done.code) };
 }
 
 /** The codes that leave it unknown whether a change was made: the request may have reached the API and its answer was lost, or

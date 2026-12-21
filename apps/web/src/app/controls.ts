@@ -8,7 +8,9 @@
 // - the night reply allowance is approval-core's: the scope sent is its `ALLOWANCE_SCOPES` and the routine is checked with its
 //   `grantAllowance` first, so a routine it would refuse is refused here with nothing sent, and the API checks again;
 // - forgetting a fact is the API's three steps, and step 3 is refused here unless step 2 came back as the owner's yes for the very
-//   ask step 1 opened, for that fact and its exact words, before it ran out;
+//   ask step 1 opened, for that fact and its exact words, before it ran out; an ask answers one step at a time, so a second
+//   answer or use sent while the first is on its way is refused here with nothing sent (`deciding`, `spending`), as the phone's
+//   cloudControls.ts does;
 // - the budget is whole satang, read as integers and refused if it is anything else, so a float never reaches `formatMoney`.
 //
 // Nothing here keeps a token (the session is in cookies the page cannot read), and nothing is logged.
@@ -97,7 +99,7 @@ export function scheduledApi(api: PilotApi, shop: string, now: () => number = Da
           if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
           if (detail.action !== "routine.remove" || detail.routineId !== routine.id || detail.name !== routine.name || detail.tenant !== shop) return null;
           if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) return null;
-          held.set(request.id, { request, subject: routine.id, approved: false, spent: false });
+          held.set(request.id, { request, subject: routine.id, deciding: false, approved: false, spending: false, spent: false });
           return { id: request.id, revision: request.revision };
         } catch {
           return null;
@@ -107,19 +109,25 @@ export function scheduledApi(api: PilotApi, shop: string, now: () => number = Da
     // Step 2: only an ask step 1 opened, at the revision the person saw, answered by the owner for this ask with the option pressed.
     async decideRemoval(ask, approve) {
       const mine = held.get(ask.id);
-      if (!mine || mine.request.revision !== ask.revision) return { ok: false, code: "approval_required" };
-      const got = await call(api, shop, "POST /v1/web/routines/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve }, (body) => {
-        try {
-          const decision = isRecord(body) ? decodeDecision(body.decision) : null;
-          if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
-          return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
-        } catch {
-          return null;
-        }
-      });
-      if (!got.ok) return got;
-      mine.approved = approve;
-      return { ok: true, value: null };
+      if (!mine || mine.request.revision !== ask.revision || mine.spending || mine.spent) return { ok: false, code: "approval_required" };
+      if (mine.deciding) return { ok: false, code: "approval_consumed" };
+      mine.deciding = true;
+      try {
+        const got = await call(api, shop, "POST /v1/web/routines/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve }, (body) => {
+          try {
+            const decision = isRecord(body) ? decodeDecision(body.decision) : null;
+            if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
+            return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
+          } catch {
+            return null;
+          }
+        });
+        if (!got.ok) return got;
+        mine.approved = approve;
+        return { ok: true, value: null };
+      } finally {
+        mine.deciding = false;
+      }
     },
 
     // Step 3: never without step 2's yes for this very ask and routine, and not after it ran out or was used. The API's body is
@@ -127,13 +135,18 @@ export function scheduledApi(api: PilotApi, shop: string, now: () => number = Da
     async remove(id, ask) {
       const mine = held.get(ask.id);
       if (!mine || mine.subject !== id || !mine.approved) return { ok: false, code: "approval_required" };
-      if (mine.spent) return { ok: false, code: "approval_consumed" };
+      if (mine.spent || mine.spending || mine.deciding) return { ok: false, code: "approval_consumed" };
       if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
-      const got = await call(api, shop, "POST /v1/web/routines/remove", { routineId: id, approval: ask.id }, (body) => (isRecord(body) && body.removed === id ? id : null));
-      if (!got.ok) return got;
-      mine.spent = true;
-      held.delete(ask.id);
-      return got;
+      mine.spending = true;
+      try {
+        const got = await call(api, shop, "POST /v1/web/routines/remove", { routineId: id, approval: ask.id }, (body) => (isRecord(body) && body.removed === id ? id : null));
+        if (!got.ok) return got;
+        mine.spent = true;
+        held.delete(ask.id);
+        return got;
+      } finally {
+        mine.spending = false;
+      }
     },
   };
 }
@@ -158,8 +171,9 @@ function factOf(raw: unknown, words: Pick<ControlsWords, "sourceOwner" | "source
   };
 }
 
-/** What a held ask is: the request the API opened, the fact or routine (`subject`) and words it names, and whether the owner's yes for it was settled. */
-type Held = { request: ApprovalRequest; subject: string; approved: boolean; spent: boolean };
+/** What a held ask is: the request the API opened, the fact or routine (`subject`) and words it names, whether an answer or its use
+ *  is on its way (`deciding`, `spending`), whether the owner's yes for it was settled, and whether it was used. */
+type Held = { request: ApprovalRequest; subject: string; deciding: boolean; approved: boolean; spending: boolean; spent: boolean };
 
 /** Customize for one owned workspace, with its three-step Forget. */
 export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWords, "sourceOwner" | "sourceLearned">, now: () => number = Date.now): CustomizeApi {
@@ -186,7 +200,7 @@ export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWo
           if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
           if (detail.action !== "memory.forget" || detail.factId !== fact.id || detail.text !== fact.text || detail.tenant !== shop) return null;
           if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) return null;
-          held.set(request.id, { request, subject: fact.id, approved: false, spent: false });
+          held.set(request.id, { request, subject: fact.id, deciding: false, approved: false, spending: false, spent: false });
           return { id: request.id, revision: request.revision };
         } catch {
           return null;
@@ -197,32 +211,43 @@ export function customizeApi(api: PilotApi, shop: string, words: Pick<ControlsWo
     // that was pressed, or it is not taken as an answer.
     async decideForget(ask, approve) {
       const mine = held.get(ask.id);
-      if (!mine || mine.request.revision !== ask.revision) return { ok: false, code: "approval_required" };
-      const got = await call(api, shop, "POST /v1/web/memory/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve }, (body) => {
-        try {
-          const decision = isRecord(body) ? decodeDecision(body.decision) : null;
-          if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
-          return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
-        } catch {
-          return null;
-        }
-      });
-      if (!got.ok) return got;
-      mine.approved = approve;
-      return { ok: true, value: null };
+      if (!mine || mine.request.revision !== ask.revision || mine.spending || mine.spent) return { ok: false, code: "approval_required" };
+      if (mine.deciding) return { ok: false, code: "approval_consumed" };
+      mine.deciding = true;
+      try {
+        const got = await call(api, shop, "POST /v1/web/memory/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve }, (body) => {
+          try {
+            const decision = isRecord(body) ? decodeDecision(body.decision) : null;
+            if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
+            return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
+          } catch {
+            return null;
+          }
+        });
+        if (!got.ok) return got;
+        mine.approved = approve;
+        return { ok: true, value: null };
+      } finally {
+        mine.deciding = false;
+      }
     },
 
     // Step 3: never without step 2's yes for this very ask and fact, and not after it ran out or was used.
     async forget(fact, ask) {
       const mine = held.get(ask.id);
       if (!mine || mine.subject !== fact.id || !mine.approved) return { ok: false, code: "approval_required" };
-      if (mine.spent) return { ok: false, code: "approval_consumed" };
+      if (mine.spent || mine.spending || mine.deciding) return { ok: false, code: "approval_consumed" };
       if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
-      const got = await call(api, shop, "POST /v1/web/memory/forget", { id: fact.id, approval: ask.id }, (body) => (isRecord(body) && body.id === fact.id ? fact.id : null));
-      if (!got.ok) return got;
-      mine.spent = true;
-      held.delete(ask.id);
-      return { ok: true, value: null };
+      mine.spending = true;
+      try {
+        const got = await call(api, shop, "POST /v1/web/memory/forget", { id: fact.id, approval: ask.id }, (body) => (isRecord(body) && body.id === fact.id ? fact.id : null));
+        if (!got.ok) return got;
+        mine.spent = true;
+        held.delete(ask.id);
+        return { ok: true, value: null };
+      } finally {
+        mine.spending = false;
+      }
     },
   };
 }

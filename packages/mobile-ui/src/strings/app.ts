@@ -422,6 +422,7 @@ export const en: AppStrings = {
     notUsed: "Not used",
     notUsedOther: "Manut still keeps this fact but doesn't use it, for a reason this version of the app can't show. Forget it if you don't need it.",
     forgetAskNotUsed: "Forget “{text}”? Manut already doesn't use it, and forgetting removes it for good. If Manut still needs the rest, tell it again without the password or number.",
+    forgetAskNotUsedOther: "Forget “{text}”? Manut already doesn't use it, and forgetting removes it for good.",
     full: "Manut already holds {max} facts. Forget one first.",
     factGone: "That fact is gone already.",
     factChanged: "That fact changed while you were looking. Look again.",

@@ -62,4 +62,5 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.notUsed.tag": "使いません",
   "memory.notUsed.other": "チームはこの内容をまだ覚えていますが、使っていません。理由はこのバージョンのアプリでは表示できません。必要なければ「忘れる」で忘れさせてください。",
   "memory.notUsed.forgetAsk": "忘れさせますか？チームはすでにこの内容を使っておらず、忘れさせると完全に消えます。残りの内容がまだ必要なら、パスワードや番号を除いて、もう一度チームに伝えてください。",
+  "memory.notUsed.forgetAskOther": "忘れさせますか？チームはすでにこの内容を使っておらず、忘れさせると完全に消えます。",
 };

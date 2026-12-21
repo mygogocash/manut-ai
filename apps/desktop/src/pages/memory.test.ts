@@ -11,6 +11,7 @@ import {
   correctionReady,
   groupFacts,
   keptLooksPrivate,
+  keptPrivateReason,
   MEMORY_START,
   memoryCallsFor,
   memoryDo,
@@ -380,7 +381,8 @@ describe("an action the owner takes, applied to the list the page shows", () => 
       const step = await memoryDo(calls, ghost, todo);
       expect(step.facts.map((f) => f.id), todo.what).toEqual(facts.map((f) => f.id));
       expect(JSON.stringify(step), todo.what).not.toContain("already gone");
-      expect(step.action, todo.what).toEqual({ type: "failed", message: "That fact is gone already." });
+      // A Forget's question closes with it (nothing is left to answer); the others keep theirs to say why.
+      expect(step.action, todo.what).toEqual({ type: todo.what === "forget" ? "closed" : "failed", message: "That fact is gone already." });
     }
   });
 
@@ -456,6 +458,13 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
   };
   const facts = [{ id: "f1", text: "Free shipping", status: "confirmed", source: { kind: "owner" }, at: 1, correctedAt: null } as MemoryFact];
 
+  it("closes a question that has nothing left to answer, keeping its words to say why, and keeps what was typed", () => {
+    const asked = memoryReduce(memoryReduce(memoryReduce(MEMORY_START, { type: "add", text: "We ship on weekdays" }), { type: "forget", fact: "f1" }), { type: "begin" });
+    expect(memoryReduce(asked, { type: "closed", message: "That fact is gone already." })).toEqual({ ask: null, add: "We ship on weekdays", busy: false, error: "That fact is gone already." });
+    // A refusal of the yes leaves the question open, to try again.
+    expect(memoryReduce(asked, { type: "failed", message: "No" }).ask).toEqual({ kind: "forget", fact: "f1" });
+  });
+
   it("forgets what was asked or typed about the last shop", () => {
     let ui = memoryReduce(MEMORY_START, { type: "add", text: "We ship on weekdays" });
     ui = memoryReduce(ui, { type: "forget", fact: "f1" });
@@ -479,8 +488,10 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
 
   it("says a fact is gone only of a fact: of a new one, `not_found` is the shop, in the runtime's own words", async () => {
     const forgot = await memoryDo(refuses("not_found", "That is not in this shop any more."), facts, { what: "forget", fact: "f1" });
-    expect(forgot.action).toEqual({ type: "failed", message: t("memory.refuse.not_found") });
+    // Its row goes, and so does its question, with the words that say why (item 378's review).
+    expect(forgot.action).toEqual({ type: "closed", message: t("memory.refuse.not_found") });
     expect(forgot.facts).toEqual([]);
+    expect(forgot.reread).toBe(true);
     const told = await memoryDo(refuses("not_found", "That is not in this shop any more."), facts, { what: "remember", text: "x" });
     expect(told.action).toEqual({ type: "failed", message: "That is not in this shop any more." });
     expect(told.facts).toEqual(facts);
@@ -591,6 +602,9 @@ describe("Memory's doubts on the page (item 237w)", () => {
     expect(keptLooksPrivate("Open until 8")).toBe(false);
     // Too long to be a fact's words is not a kind of private words.
     expect(keptLooksPrivate("x".repeat(MAX_TEXT + 1))).toBe(false);
+    // The kind, which the doubt card says beside a side the API says nothing of (made-up numbers).
+    expect(["Ships in 2 days, PIN 4821", "Pay to card 4111 1111 1111 1111", "Owner's ID 1-2345-67890-12-1", "Open until 8", "x".repeat(MAX_TEXT + 1)].map(keptPrivateReason))
+      .toEqual(["looks_like_password", "looks_like_card_number", "looks_like_id_number", null, null]);
   });
 
   it("a pick whose answer was lost says it could not be confirmed, changes nothing shown, and reads the list again", async () => {
@@ -643,7 +657,7 @@ describe("a fact the team keeps but does not use for its words (item 378)", () =
       expect(notUsedText("looks_like_card_number"), lang).toBe(t("memory.refuse.kept_looks_like_card_number"));
       expect(notUsedText("looks_like_id_number"), lang).toBe(t("memory.refuse.kept_looks_like_id_number"));
       expect(notUsedText("other"), lang).toBe(t("memory.notUsed.other"));
-      for (const k of ["memory.notUsed.title", "memory.notUsed.note", "memory.notUsed.tag", "memory.notUsed.other", "memory.notUsed.forgetAsk"] as const) expect(t(k).trim(), `${lang} ${k}`).not.toBe("");
+      for (const k of ["memory.notUsed.title", "memory.notUsed.note", "memory.notUsed.tag", "memory.notUsed.other", "memory.notUsed.forgetAsk", "memory.notUsed.forgetAskOther"] as const) expect(t(k).trim(), `${lang} ${k}`).not.toBe("");
     }
   });
 

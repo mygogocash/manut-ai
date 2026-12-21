@@ -1151,7 +1151,15 @@ describe("Memory's doubts (item 237w), as the StatesSafety board draws them", ()
     expect(doubts).toContain('aria-label="Keep this one: Ships in 2 days"');
     expect(doubts).not.toContain('aria-label="Keep this one: Ships in 2 days, PIN 4821"');
     expect(count(doubts, 'data-testid="fact-forget"')).toBe(1);
-    expect(doubts).toContain('aria-label="Forget: Ships in 2 days, PIN 4821"');
+    // The API (from before item 378) says nothing of the side, and the side is drawn as one it names: the reason under its words,
+    // Forget naming the reason, and Forget's question for a fact the team does not use.
+    expect(count(doubts, 'data-testid="fact-not-used-why"')).toBe(1);
+    expect(doubts).toMatch(/<p[^>]*id="not-used-f2"[^>]*data-testid="fact-not-used-why"/);
+    expect(words(between(doubts, "fact-not-used-why"))).toContain(t("memory.refuse.kept_looks_like_password"));
+    expect(doubts).toMatch(/<button[^>]*aria-label="Forget: Ships in 2 days, PIN 4821"[^>]*aria-describedby="not-used-f2"[^>]*data-testid="fact-forget"/);
+    const asked = draw(memoryPane(ready([f("f1", "Ships in 2 days", "f2"), f("f2", "Ships in 2 days, PIN 4821", "f1")]), {}, { ask: { kind: "forget", fact: "f2" } }), routinesPane(ready([])));
+    expect(words(between(asked, "forget-question"))).toContain(t("memory.notUsed.forgetAsk"));
+    expect(words(between(asked, "forget-question"))).not.toContain(t("memory.forgetAsk"));
   });
 
   it("shows the side the owner did not pick apart, with only Forget", () => {
@@ -1213,12 +1221,37 @@ describe("a fact the team keeps but does not use for its words (item 378), as th
     expect(words(doubts)).toContain(t("memory.notUsed.other"));
   });
 
+  it("offers neither side of a disagreement to pick when the team uses neither, and keeps the other side apart once one is forgotten", async () => {
+    const pair = [f("f8", "Gate code 1357", "disputed", "looks_like_password", "f9"), f("f9", "Gate code 2468", "disputed", "looks_like_password", "f8")];
+    const doubts = between(draw(memoryPane(ready(pair)), routinesPane(ready([]))), "memory-doubts", "remember-form");
+    expect(count(doubts, 'data-testid="memory-pair"')).toBe(1);
+    expect(doubts).not.toContain('data-testid="fact-pick"');
+    expect(count(doubts, 'data-testid="fact-forget"')).toBe(2);
+    expect(count(doubts, 'data-testid="fact-not-used-why"')).toBe(2);
+    // Forgetting one side leaves the other naming a fact that is gone: it is kept, not used, never a fact to check.
+    const forgets = { memoryForget: async (_shop: string | null, fact: string) => ({ fact }) };
+    const forgot = await memoryDo(memoryCallsFor(forgets as never, null), pair, { what: "forget", fact: "f8", approval: "a1" });
+    const after = draw(memoryPane(ready(forgot.facts)), routinesPane(ready([])));
+    expect(after).not.toContain('data-testid="memory-check"');
+    expect(after).not.toContain('data-testid="memory-doubts"');
+    const kept = between(after, "memory-not-used", "remember-form");
+    expect(count(kept, 'data-testid="fact-not-used"')).toBe(1);
+    expect(words(kept)).toContain("Gate code 2468");
+    expect(kept).not.toContain('data-testid="fact-pick"');
+    expect(kept).not.toContain('data-testid="fact-still-true"');
+  });
+
   it("asks Forget in its row in words that say it is not used now, and draws every other question as before", () => {
     const html = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f2" } }), routinesPane(ready([])));
     const kept = between(html, "memory-not-used", "remember-form");
     expect(words(between(kept, "forget-question"))).toContain(t("memory.notUsed.forgetAsk"));
     expect(count(html, 'data-testid="forget-question"')).toBe(1);
     expect(words(kept)).toContain("Ships in 2 days, door PIN 4821");
+    // A reason this build cannot show names no password or number (say only what is known).
+    const odd = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f5" } }), routinesPane(ready([])));
+    expect(words(between(odd, "forget-question"))).toContain(t("memory.notUsed.forgetAskOther"));
+    expect(words(between(odd, "forget-question"))).not.toContain("password or number");
+    expect(t("memory.notUsed.forgetAskOther")).not.toBe(t("memory.notUsed.forgetAsk"));
     const plain = draw(memoryPane(ready(facts), {}, { ask: { kind: "forget", fact: "f1" } }), routinesPane(ready([])));
     expect(words(between(plain, "forget-question"))).toContain(t("memory.forgetAsk"));
     expect(t("memory.notUsed.forgetAsk")).not.toBe(t("memory.forgetAsk"));

@@ -63,6 +63,9 @@ export const memoryWords = {
   /// again without the private part: "unless the owner says it again" would promise what item 364 refuses.
   forgetAskNotUsed: (owner: string) =>
     `Forget this fact? The team already doesn't use it, and forgetting removes it for good. If the team still needs the rest, ${owner} can tell it again without the password or number.`,
+  /// The same question when the reason is one this console does not know, which cannot say what the words hold, so it names no
+  /// password or number (`forgetAskNotUsedText`).
+  forgetAskNotUsedOther: "Forget this fact? The team already doesn't use it, and forgetting removes it for good.",
   forgetYes: "Yes, forget it",
   forgetNo: "Keep it",
   forgottenNote: (n: number) =>
@@ -159,6 +162,13 @@ export function notUsedText(reason: string): string {
     default:
       return memoryWords.notUsedOther;
   }
+}
+
+/// Forget's question of a fact the team keeps but does not use (item 378), from the API's `notUsed`: it says to tell the rest again
+/// without the password or number only of a reason this console knows, and for any other it says only that the fact is not used
+/// and that forgetting removes it.
+export function forgetAskNotUsedText(reason: string, owner: string): string {
+  return notUsedText(reason) === memoryWords.notUsedOther ? memoryWords.forgetAskNotUsedOther : memoryWords.forgetAskNotUsed(owner);
 }
 
 /// What the API said to a change in the team's memory that changed nothing: its own refusals in the board's words, and
