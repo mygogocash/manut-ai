@@ -8,7 +8,7 @@ import { lex, type Lexed, type Simple } from "./shell";
 import { classify } from "./classify";
 import { IN_GIT_DIR, OPAQUE_PROGRAMS, RUNTIMES, SAFE_VAR } from "./programs";
 import { gitConfigFile, guardedPath } from "./protected";
-import { PM_OWN, PM_VALUE } from "./packages";
+import { PM_OWN, pmNext, strangePmOption } from "./packages";
 
 /** The places a word can name: the word itself; after an option's `=`, or after the `=` of a `name=value` the program
  *  reads (`make OUT=…`, `dd of=…`), its value; and a path joined to a short option (`-o/Users/me/.zshenv`, bundled after
@@ -367,10 +367,14 @@ export function scriptRun(line: string): string | null {
   const pm = (words[0] ?? "").split(/[\\/]/).pop() ?? "";
   if (!["pnpm", "npm", "yarn", "bun"].includes(pm)) return null;
   if (has(words, "--filter", "-F", "-C", "--dir", "--prefix", "-r", "--recursive", "--workspace", "-w", "--cwd", "--workspaces")) return null;
-  const ops = operands(words, 1, PM_VALUE);
+  const ops = operands(words, 1, pmNext(pm));
   const sub = ops.length ? words[ops[0]] : undefined;
   if (sub === undefined) return null;
-  if (sub === "run" || sub === "run-script") return ops.length > 1 ? words[ops[1]] : null;
+  // An option before the script's name that the manager may read otherwise than its list does leaves which script runs
+  // unknown, and the card would show another script's text (item 287b, the third review of #1221): `npm -L test publish`
+  // publishes, since npm's `-L` takes `test` as its value.
+  if (strangePmOption(words, 1, ops[0], pm, true) || (pm === "npm" && strangePmOption(words, 1, words.length, pm, true))) return null;
+  if (sub === "run" || sub === "run-script") return ops.length > 1 && !strangePmOption(words, ops[0] + 1, ops[1], pm, true) ? words[ops[1]] : null;
   if (["test", "t", "tst"].includes(sub)) return pm === "bun" ? null : "test";
   if (pm === "npm") return ["start", "stop", "restart"].includes(sub) ? sub : null;
   return PM_OWN.has(sub) ? null : sub;

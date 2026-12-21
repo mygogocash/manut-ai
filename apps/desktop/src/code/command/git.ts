@@ -294,11 +294,14 @@ const CONFIG_GET_VALUES = new Set(["--value", "--url", "--type", "-t", "--defaul
 
 /** Whether a git config only reads: every option is one that reads, and it asks for a setting (`--get`, a name alone, or
  *  git's own `get` and `list`). `--edit`, `--unset`, `--remove-section` and the like change the settings, which can name a
- *  program git runs later. */
+ *  program git runs later. git takes its own subcommand only as the first word after `config` (item 287b, the third review
+ *  of #1221): after an option the word is that option's value or a setting's name, and `git config --file get core.editor
+ *  vim` writes the editor into a file named `get` (git 2.54 on this Mac). So git's own `get` and `list` are read only as
+ *  `args[0]`, and `rest`, which holds the options' values too, counts the words and refuses a change wherever it stands. */
 function configReads(args: string[], rest: string[]): boolean {
   // git's own `get` (2.46 and later) has options of its own, read from `git config get -h` (2.54): `--regexp` takes no value
   // there, the name it reads is a pattern (item 120)
-  if (rest[0] === "get") {
+  if (args[0] === "get") {
     for (let i = 0; i < args.length; i++) {
       const w = args[i];
       if (!w.startsWith("-") || w === "-") continue;
@@ -316,6 +319,8 @@ function configReads(args: string[], rest: string[]): boolean {
     }
     return true;
   }
+  // a `get` or `list` after an option is that option's value or a setting's name to git, never its own subcommand, so it asks
+  if (args[0] !== rest[0] && ["get", "list"].includes(rest[0] ?? "")) return false;
   let asks = false;
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
@@ -336,7 +341,7 @@ function configReads(args: string[], rest: string[]): boolean {
     }
     return false;
   }
-  if (["get", "list"].includes(rest[0] ?? "")) return true;
+  if (args[0] === "list") return true;
   if (["set", "unset", "edit", "rename-section", "remove-section"].includes(rest[0] ?? "")) return false;
   return asks || rest.length === 1;
 }

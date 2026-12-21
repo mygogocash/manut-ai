@@ -31,8 +31,8 @@ export function gh(words: string[], where: Where): Verdict {
   if (has(words, "--web", ...(W_IS_NOT_WEB.has(`${area} ${act}`) ? [] : ["-w"]))) return unknownProgram("gh");
   // `--template` is a Go template for a listing's output and a template's name for `gh issue create`, so its value is
   // text; `gh pr create`'s is a file to start the body from, checked as any path is (item 287b, the second review of
-  // #1221: `gh pr create --template /Users/fon/x.md` asked, as a body no read sees, rather than stopping at the folder
-  // outside the project as its `-T` did)
+  // #1221: `gh pr create --template /Users/fon/x.md` went alone at Everything in the project, its path read as text,
+  // rather than stopping at the folder outside the project as its `-T` did)
   const text = textAfter(words, ["-t", "--title", "-b", "--body", "-m", "--message", "--subject", "-q", "--jq", ...(area === "pr" && act === "create" ? [] : ["--template"])]);
   const reads = ["list", "view", "status", "checks", "diff"];
   /** A read, by its own list of options (item 234, `reads.ts`): any other asks. gh's `--jq` is gojq given gh's environment

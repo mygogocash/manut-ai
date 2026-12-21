@@ -19,7 +19,36 @@ export function script(name: string, head: number): Verdict {
   return v("unknown", say("kit.say.script", { name }));
 }
 
-export const PM_VALUE = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "-w", "--workspace", "--cwd", "--reporter", "--loglevel", "--workspace-dir", "--depth", "--audit-level", "--workspace-concurrency", "--resume-from", "--test-pattern", "--omit", "--include", "--tag"]);
+/** The options a package manager takes a value for. One its manager reads the next word as the value of (`pmNext`) steps
+ *  over that word; any other is read only joined to its value (`--tag=next`) before the subcommand and between `run` and
+ *  the script's name, where the word after it may be the subcommand. */
+const PM_VALUE = new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--workspace", "--cwd", "--reporter", "--loglevel", "--workspace-dir", "--depth", "--audit-level", "--workspace-concurrency", "--resume-from", "--test-pattern", "--omit", "--include", "--tag"]);
+
+/** The options each package manager reads the next word as the value of when it is written apart (item 287b, the third
+ *  review of #1221). Each was tried on this Mac by writing it before two script names and seeing which one ran, before the
+ *  subcommand and after `run`. pnpm 12.23.0 reads `--tag`, `--depth`, `--workspace` and `-w` alone, so `pnpm --tag release
+ *  test` runs `release` and `pnpm -w publish` publishes, where npm 11.21.3 runs `test`; bun 1.4.5 takes the next word only
+ *  for `--filter` and `--cwd`. pnpm here takes it for `--workspace-concurrency` and `--resume-from` and not for
+ *  `--workspace-dir`, the opposite of what the review found, so all three ask written apart, which is right either way.
+ *  yarn is not installed here, so it reads no option of its own (`strangePmOption`). */
+const PM_NEXT: Readonly<Record<string, ReadonlySet<string>>> = {
+  pnpm: new Set(["--filter", "-F", "-C", "--dir", "--prefix", "--reporter", "--loglevel", "--test-pattern"]),
+  npm: new Set(["-C", "--prefix", "-w", "--workspace", "--loglevel", "--depth", "--audit-level", "--omit", "--include", "--tag"]),
+  bun: new Set(["--filter", "-F", "--cwd"]),
+};
+
+const NO_OPTIONS: ReadonlySet<string> = new Set();
+
+/** The options `pm` reads the next word as the value of, for `operands` to step over. */
+export const pmNext = (pm: string): ReadonlySet<string> => PM_NEXT[pm] ?? NO_OPTIONS;
+
+/** Words of PM_FLAGS that are no flag to one manager (tried on this Mac). npm's `-L` is its `--location`, which takes the
+ *  next word; bun's `-r` is its `--preload`, which loads the module it names first, and its `--parallel` and `--sequential`
+ *  run every word after them as a script, so `bun --parallel test release` runs `release` too. */
+const PM_NOT_FLAGS: Readonly<Record<string, ReadonlySet<string>>> = {
+  npm: new Set(["-L"]),
+  bun: new Set(["-r", "--parallel", "--sequential"]),
+};
 
 /** A package manager's own options that choose where and how it works and nothing more. Any other may set what it runs
  *  every script with (`--script-shell`, `--node-options`, `--config.script-shell`, `--userconfig`, a settings file): so a
@@ -36,14 +65,20 @@ const PM_FLAGS = new Set([
   "--fail-if-no-match", "--report-summary", "--interactive", "-i", "--dry-run",
 ]);
 
-/** The first of a package manager's own options that is not one it is read with, or null. */
-export function strangePmOption(words: string[], from: number, to: number): string | null {
+/** The first of the package manager `pm`'s own options that is not one it is read with, or null. `ahead` is true before
+ *  the subcommand and between `run` and the script's name, where the word after an option that does not take it is the
+ *  subcommand or the script; after an own subcommand, a value written apart is counted among the subcommand's words. */
+export function strangePmOption(words: string[], from: number, to: number, pm: string, ahead: boolean): string | null {
+  const next = pmNext(pm);
   for (let i = from; i < to; i++) {
     const w = words[i];
     if (w === "--") break;
     if (!w.startsWith("-") || w === "-") continue;
-    if (PM_FLAGS.has(w)) continue;
-    if (PM_VALUE.has(w.split("=")[0])) {
+    // yarn is not installed here, so none of its options could be tried, and a tool that is not installed takes no option
+    // (item 287b, the third review of #1221)
+    if (pm === "yarn") return w;
+    const name = w.split("=")[0];
+    if (next.has(name)) {
       // a value it needs is the next word, and one that starts with `-`, or none, makes the option strange, as `optionsOf`
       // reads it (item 287b, the second review of #1221): the word after it cannot be told an option from a value
       if (!w.includes("=")) {
@@ -52,6 +87,14 @@ export function strangePmOption(words: string[], from: number, to: number): stri
       }
       continue;
     }
+    if (PM_NOT_FLAGS[pm]?.has(w)) return w;
+    if (PM_FLAGS.has(w)) {
+      // pnpm and npm take a `true` or `false` after a flag as its value (tried on this Mac): `pnpm -w true release` runs
+      // `release`, where the word after the flag would be read as the program run
+      if (words[i + 1] === "true" || words[i + 1] === "false") return w;
+      continue;
+    }
+    if (PM_VALUE.has(name) && (w.includes("=") || !ahead)) continue;
     return w;
   }
   return null;

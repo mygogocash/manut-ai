@@ -2,7 +2,7 @@
 // These live together, in one file, because each calls `classify` and `classify` calls each, and a file may not import the one that imports it.
 import { type Where } from "./types";
 import { has, hasIn, live, noOptions, operands, optName, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
-import { PKG_ADDRESS, PM_OWN, PM_VALUE, script, strangePmOption } from "./packages";
+import { PKG_ADDRESS, PM_OWN, pmNext, script, strangePmOption } from "./packages";
 import { knownOptions, optionsOf } from "./options";
 import { checker, CHECKERS, checkOptions, FRAMEWORKS, RUNNER_FLAGS, RUNNER_JOINED, RUNNER_VALUES } from "./checkers";
 import { parts, resolve, SCP_LIKE, URL_LIKE, within } from "./paths";
@@ -23,8 +23,10 @@ import { phoneTool } from "./phone";
 function packageManager(words: string[], where: Where): Verdict {
   const pm = words[0];
   if (has(words, "-g", "--global", "--location")) return thisMac();
-  const ops = operands(words, 1, PM_VALUE);
-  if (strangePmOption(words, 1, ops.length ? ops[0] : words.length) || (pm === "npm" && strangePmOption(words, 1, words.length))) return unknownProgram(pm);
+  // Only the options this manager reads the next word for step over it (item 287b, the third review of #1221): a shared
+  // list stepped over `publish` in `pnpm -w publish`, which publishes, and read the line as a read.
+  const ops = operands(words, 1, pmNext(pm));
+  if (strangePmOption(words, 1, ops.length ? ops[0] : words.length, pm, true) || (pm === "npm" && strangePmOption(words, 1, words.length, pm, true))) return unknownProgram(pm);
   if (!ops.length) return pm === "yarn" ? v("install", say("kit.say.installAll"), 1) : v("read", say("kit.say.read"));
   const at = ops[0];
   const sub = words[at];
@@ -44,7 +46,7 @@ function packageManager(words: string[], where: Where): Verdict {
   // A package manager's own subcommand reads the options after it as its own, as npm reads every option, so each must be
   // one it is read with (item 287b): `pnpm install --config.script-shell=./x.sh` runs every install script through the
   // shell it names. exec, x and dlx hand theirs to the tool they run, which `tool` reads, and config asks on any below.
-  if (PM_OWN.has(sub) && !["exec", "x", "dlx", "config"].includes(sub) && strangePmOption(words, head, words.length)) return unknownProgram(pm);
+  if (PM_OWN.has(sub) && !["exec", "x", "dlx", "config"].includes(sub) && strangePmOption(words, head, words.length, pm, false)) return unknownProgram(pm);
   if (["add", "install", "i", "in", "ci"].includes(sub)) {
     if (sub === "ci" || !rest.length) return v("install", say("kit.say.installAll"), head);
     return v("install", rest.length === 1 ? say("kit.say.add1") : say("kit.say.addN", { n: rest.length }), head);
@@ -61,7 +63,7 @@ function packageManager(words: string[], where: Where): Verdict {
     const name = rest[0];
     // the options between `run` and the script's name are the package manager's own (item 287b), read as the subcommands'
     // are: `pnpm run --config.script-shell=./x.sh build` runs the build through the shell it names
-    if (strangePmOption(words, head, ops.length > 1 ? ops[1] : words.length)) return unknownProgram(pm);
+    if (strangePmOption(words, head, ops.length > 1 ? ops[1] : words.length, pm, true)) return unknownProgram(pm);
     return name ? handed(words.indexOf(name, head) + 1, script(name, head + 1)) : v("read", say("kit.say.read"));
   }
   // dlx fetches the tool from the registry every time; exec (and bun's x) runs the project's own

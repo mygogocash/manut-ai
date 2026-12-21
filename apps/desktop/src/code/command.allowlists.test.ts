@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import type { KitAction, KitLevel } from "@manut/member-grants";
 import { decideAsk, readAsk, type AskWords } from "./ask";
 import { emptyProject } from "./project";
-import { readCommand, type Where } from "./command";
+import { readCommand, scriptRun, type Where } from "./command";
 import { optionsOf } from "./command/options";
 
 const root = "/Users/fon/northlight-portal";
@@ -979,7 +979,8 @@ describe("the package managers' own subcommands, and what a script is handed", (
         ["pnpm install --frozen-lockfile", "install"],
         ["pnpm add -D vitest", "install"],
         ["pnpm update -L", "install"],
-        ["yarn --frozen-lockfile", "install"],
+        // yarn is not installed on the Mac that read the lists, so it takes no option (the third review of #1221)
+        ["yarn --frozen-lockfile", "unknown"],
         ["bun audit --json", "check"],
         ["pnpm ls --depth 1", "read"],
         ["pnpm run --json", "read"],
@@ -1299,5 +1300,95 @@ describe("the second security review of #1221 (item 287b)", () => {
     expect(readCommand("gh pr create --template docs/pr.md -t x", at)).toMatchObject({ action: "push", unseen: true });
     for (const line of ["gh pr create --template .github/pull_request_template.md -t x", "gh pr create -T .github/pull_request_template.md -t x"])
       expect([line, readCommand(line, at)]).toMatchObject([line, { action: "unknown", unseen: true }]);
+  });
+});
+
+describe("the third security review of #1221 (item 287b)", () => {
+  const LEVELS: KitLevel[] = ["asks_every_time", "edits_alone", "edits_and_safe_commands", "everything_in_project"];
+  const aloneAt = (line: string) => LEVELS.filter((level) => answer(line, level) === "alone");
+
+  it("steps over the word after a package manager's option only where that manager takes it as the value", () => {
+    // each ran a script or a subcommand the line was not read as, on this Mac (pnpm 12.23.0, npm 11.21.3, bun 1.4.5): pnpm
+    // reads `-w` and `--tag` alone, takes a flag's `true` or `false` as its value, npm's `--filter` is no option of its own
+    // and its `-L` takes the next word, and bun's `--parallel` and `--sequential` run every script named after them
+    const ran: Step[] = [
+      ["pnpm -w publish", "live"],
+      ["pnpm -w release", "live"],
+      ["pnpm --tag release", "unknown"],
+      ["pnpm run -w release test", "live"],
+      ["pnpm -w true release", "unknown"],
+      ["pnpm --if-present false release", "unknown"],
+      ["npm --filter publish test", "unknown"],
+      ["npm -L test publish", "unknown"],
+      ["bun --parallel test release", "unknown"],
+      ["bun --sequential test release", "unknown"],
+      ["bun -r test release", "unknown"],
+    ];
+    for (const [line] of ran) expect([line, aloneAt(line)]).toEqual([line, []]);
+    expect(misread(ran)).toEqual([]);
+    expect(
+      misread([
+        ["pnpm --filter web test", "check"],
+        ["pnpm -C apps/web test", "check"],
+        ["pnpm -w test", "check"],
+        ["pnpm --tag=next test", "check"],
+        ["pnpm ls --depth 1", "read"],
+        ["npm -w test publish", "live"],
+        ["npm --tag next test", "check"],
+        ["npm ls --depth 0", "read"],
+        ["bun --filter web test", "check"],
+        ["bun --cwd web test", "check"],
+        // pnpm here takes the next word for these two and not for `--workspace-dir`, the opposite of what the review
+        // found, so written apart before the subcommand each asks, and joined each goes as before
+        ["pnpm --workspace-concurrency 2 test", "unknown"],
+        ["pnpm --resume-from web test", "unknown"],
+        ["pnpm --workspace-dir apps test", "unknown"],
+        ["pnpm --workspace-concurrency=2 test", "check"],
+        // yarn is not installed here, so it takes no option
+        ["yarn add -D vitest", "unknown"],
+        ["yarn test", "check"],
+      ]),
+    ).toEqual([]);
+    // the card names no script while an option before its name leaves which one runs unknown
+    for (const [line, name] of [["npm -L test publish", null], ["pnpm --if-present false release", null], ["pnpm run --if-present build", "build"], ["pnpm --tag=next test", "test"]] as const)
+      expect([line, scriptRun(line)]).toEqual([line, name]);
+  });
+
+  it("reads git config's own `get` and `list` only as the first word after `config`", () => {
+    // each wrote `core.editor = vim` into a file named `get` or `list` on this Mac (git 2.54)
+    for (const line of ["git config --file get core.editor vim", "git config -f list core.editor vim"]) {
+      expect([line, aloneAt(line)]).toEqual([line, []]);
+      expect([line, readCommand(line, at).action]).toEqual([line, "unknown"]);
+    }
+    expect(
+      misread([
+        ["git config get user.name", "read"],
+        ["git config get --file .gitmodules submodule.x.url", "read"],
+        ["git config user.name", "read"],
+        ["git config --file .gitmodules --list", "read"],
+        // every scope, the person's own among them, may hold a token, so a listing of them asks as before
+        ["git config --list", "unknown"],
+      ]),
+    ).toEqual([]);
+  });
+
+  it("reads xxd's words from its first file on as files, as xxd does", () => {
+    // each wrote a file named after the option on this Mac: xxd stops reading options at its first file
+    for (const line of ["xxd src/a.bin -p", "xxd src/a.bin -c16"]) {
+      expect([line, aloneAt(line)]).toEqual([line, []]);
+      expect([line, readCommand(line, at).action]).toEqual([line, "unknown"]);
+    }
+    expect(
+      misread([
+        ["xxd - -p", "unknown"],
+        ["xxd -c -p src/a.bin", "unknown"],
+        ["xxd src/a.bin", "read"],
+        ["xxd -c 16 src/a.bin", "read"],
+        ["xxd -p -- src/a.bin", "read"],
+        ["xxd -p src/a.bin out.hex", "change"],
+        // a value written apart is stepped over, so the file after it is the first
+        ["xxd -s 0 src/a.bin out.hex", "change"],
+      ]),
+    ).toEqual([]);
   });
 });

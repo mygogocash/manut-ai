@@ -470,18 +470,31 @@ export const readOptions = (key: string, args: readonly string[]) => readKind(ke
  *  `-s`, or a colour joined to `-R`. */
 const XXD_JOINED = /^-([cglos](0x[0-9a-fA-F]+|[0-9]+)|R(always|auto|never))$/;
 
+/** xxd's options that take a value (its list's `values`). */
+const XXD_VALUES = new Set(["-c", "-g", "-l", "-n", "-o", "-s", "-R"]);
+
 /** xxd's words as its list reads them, or null when one asks (item 287b, the second review of #1221). xxd reads an option
  *  by its first two letters and never bundles (tried on this Mac): `-rn` is `-r` and `-pc` is `-p` (`xxd -pc /dev/null
  *  package.json` empties package.json, the file it writes, whose name was read as one it reads), and a value option
  *  written longer (`-cols`, `-len`, `-name`, `-seek`) takes the next word. So a word longer than its option goes only as a
- *  value joined to its option (`XXD_JOINED`); the help's own `-ps` asks, as it did before. */
+ *  value joined to its option (`XXD_JOINED`); the help's own `-ps` asks, as it did before. xxd also stops reading options
+ *  at its first file, or at `-` for the standard input, and takes the next word as the file it writes whatever it is
+ *  (item 287b, the third review of #1221): `xxd src/a.bin -p` writes a file named `-p` (tried on this Mac). So the words
+ *  from the first file on are files, after a `--` for `optionsOf`, and one after the first that starts with `-`, but `-`
+ *  alone for the standard output, asks. A value option written apart takes the next word whatever it is, so that word is
+ *  its value, never the first file. */
 function xxdWords(args: readonly string[]): string[] | null {
   const out: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const w = args[i];
     if (w === "--") return [...out, ...args.slice(i)];
-    if (w.startsWith("-") && w.length > 2 && !XXD_JOINED.test(w)) return null;
+    if (!w.startsWith("-") || w === "-") {
+      const files = args.slice(i);
+      return files.slice(1).some((f) => f.startsWith("-") && f !== "-") ? null : [...out, "--", ...files];
+    }
+    if (w.length > 2 && !XXD_JOINED.test(w)) return null;
     out.push(w);
+    if (XXD_VALUES.has(w) && i + 1 < args.length) out.push(args[++i]);
   }
   return out;
 }
