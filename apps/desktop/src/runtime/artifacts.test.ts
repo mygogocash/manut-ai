@@ -59,7 +59,7 @@ describe("a page's source (item 1132a)", () => {
       { made: "", at: 1 }, { made: "x".repeat(MAX_SOURCE_MADE + 1), at: 1 }, { made: "a b", at: 1 }, { made: "a/b", at: 1 },
       { made: "ก", at: 1 }, { made: 7, at: 1 }, { made: "a", at: -0.001 }, { made: "a", at: Number.NaN },
       { made: "a", at: Number.POSITIVE_INFINITY }, { made: "a", at: (Number.MAX_SAFE_INTEGER + 2) / 1000 }, { made: "a", at: "1" },
-      { made: "a" }, null, "a",
+      { made: "a" }, null, "a", [], Object.assign([], { made: "a", at: 1 }),
     ]) {
       expect(sourceOk(source), JSON.stringify(source)).toBe(false);
       expect(shareRefusal({ ...page, source: source as never }), JSON.stringify(source)).toBe("invalid_source");

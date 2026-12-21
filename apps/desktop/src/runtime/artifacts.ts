@@ -1,4 +1,3 @@
-import { isObj } from "../lib/guards";
 import type { RemovalApproval } from "./removalIntent";
 // What the Artifacts page asks of a runtime about the shop's artifact links (item 83; docs/pilot-api.md, "Artifact links"): the
 // links the owner made, a page published as a link anyone with it can open, and a link removed. Like the memory, routine and People
@@ -130,8 +129,11 @@ export const utf8Bytes = (text: string): number => new TextEncoder().encode(text
 /** Whether the API would take `source` as a page's source: an id by the made list's rule, and a time in seconds that is a whole,
  *  safe number of milliseconds from 0 once rounded, which is how a publish sends it (`shareBody`). */
 export function sourceOk(source: unknown): source is ArtifactSource {
-  if (!isObj(source) || typeof source.made !== "string" || !SOURCE_MADE.test(source.made)) return false;
-  const at = source.at;
+  // The shape is checked here rather than with lib/guards.ts: a second window reaches this module (through jobs/shareBlocks.ts),
+  // and windows/secondary.test.ts counts every module it reaches.
+  if (typeof source !== "object" || source === null || Array.isArray(source)) return false;
+  const { made, at } = source as { made?: unknown; at?: unknown };
+  if (typeof made !== "string" || !SOURCE_MADE.test(made)) return false;
   return typeof at === "number" && Number.isFinite(at) && at >= 0 && Number.isSafeInteger(Math.round(at * 1000));
 }
 

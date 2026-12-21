@@ -20,8 +20,9 @@
 // that they looked at every file (fileReview.ts), so an unreviewed bundle cannot reach a yes whatever the page draws.
 //
 // A page from something the team made names that item and its version (`source`, item 1132a; runtime/made.ts `sharePlanOf`). The
-// ask keeps the source as part of its detail, by its two fields alone, says it in words (`shareSourceText`), and a yes publishes
-// exactly that source: `artifacts.publish` takes nothing but the ask's id, so no caller can give or swap one afterwards.
+// ask holds the source as part of its detail, by its two fields alone, and a yes publishes exactly that source: `artifacts.publish`
+// takes nothing but the ask's id, so no caller can give or swap one afterwards. Its words are `shareSourceText`, which item 1132b
+// draws in the ask; until then the ask holds a source it does not show (docs/runtime-adapter.md, "No way round it").
 import { InMemoryApprovalStore, type ApprovalOption, type ApprovalRecord } from "@manut/approval-core";
 import { dayText, hhmm } from "../app/time";
 import { t } from "../i18n";
@@ -68,8 +69,8 @@ async function open(kind: "public_post" | "command", detail: Detail): Promise<st
   return id;
 }
 
-/** A page's plan as its ask keeps it: a copy of its own, with the source by its two fields alone, so the ask holds what it shows and
- *  nothing more. */
+/** A page's plan as its ask keeps it: a copy of its own, with the source by its two fields alone, so nothing a caller added to the
+ *  source is kept. The ask holds the source; item 1132b draws it (`shareSourceText`). */
 function sharePlanCopy(plan: SharePlan): SharePlan {
   const { source, ...rest } = plan;
   return source ? { ...rest, source: { made: source.made, at: source.at } } : { ...rest };
@@ -79,9 +80,10 @@ function sharePlanCopy(plan: SharePlan): SharePlan {
  *  a caller that changes its plan after asking, its source included, changes nothing a yes publishes. */
 export const askToShare = (plan: SharePlan): Promise<string> => open("public_post", { what: "publish", plan: sharePlanCopy(plan) });
 
-/** The line a publish ask shows for a page from something the team made (item 1132a), "From “Spring teaser” · version of
+/** The line a publish ask is to show for a page from something the team made (item 1132a), "From “Spring teaser” · version of
  *  21 December, 14:05": the item by the title the ask shows, and the version by when the item last changed, the day as the made
- *  list says it. Null for a page that names no item (a file from this Mac, or one an agent asked to share). */
+ *  list says it. Null for a page that names no item (a file from this Mac, or one an agent asked to share). The ask holds the
+ *  source; item 1132b draws this line in it (`AskPanel`), and until then it is not shown. */
 export function shareSourceText(plan: Pick<SharePlan, "title" | "source">, nowMs: number): string | null {
   const source = plan.source;
   if (!source) return null;

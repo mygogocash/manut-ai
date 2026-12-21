@@ -159,7 +159,7 @@ describe("publishing a page", () => {
     expect(api.to("POST", "/v1/artifacts")).toHaveLength(4);
   });
 
-  it("sends the made item and version its ask showed, in milliseconds, and no source a caller gives or swaps in (item 1132a)", async () => {
+  it("sends the made item and version its ask holds, in milliseconds, and no source a caller gives or swaps in (item 1132a)", async () => {
     const { api, req } = await opened();
     const source = { made: "made-mj9x2k1ab-001-0a1b2c3d", at: (NOW - 120_000) / 1000 };
     api.on("POST", "/v1/artifacts", { status: 200, json: { artifact: { ...ARTIFACT, source: { made: source.made, at: NOW - 120_000 } } } });

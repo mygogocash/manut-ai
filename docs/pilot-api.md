@@ -4419,8 +4419,8 @@ settles and consumes a server approval too (item 175); calling the API directly 
   `source` (item 1132a) names which made item, and which version of it, the page is: exactly `{ made, at }`, `made` the item's
   id, 1 to 200 letters, digits, `.`, `_`, `:` or `-` (a kept item's id or a task's draft, the made list's own id rule), and
   `at` when that item last changed, a whole number of Unix milliseconds from 0 up to 2^53 - 1. Any other `source`, `null` or
-  a missing or extra field included, is 400 `invalid_source`, and a bundle of skills with one is 400 `invalid_request`. A
-  link published without one, every link made before item 1132a included, has no `source` and lists, opens and exports as
+  a missing or extra field included, is 400 `invalid_source`, and so is a bundle of skills with any `source`, since a bundle
+  is never something the team made. A link published without one, every link made before item 1132a included, has no `source` and lists, opens and exports as
   before. Then 403
   `{ error: "feature_disabled", feature: "artifactLinks" }` while the switch is off, 503 `artifact_origin_not_configured`
   while no usable origin is set, and 409 `{ error: "too_many", max: 50 }` once the shop holds 50 links. Answers
@@ -4553,8 +4553,9 @@ headers, removal, export and deletion), with a kind of its own, `skills`, and a 
 `SKILL_LINKS`, which no environment sets): a bundle is published and read only while `skillLinks` and `artifactLinks` are both on,
 so the operator can allow pages and not skills.
 
-**The bundle.** `POST /v1/artifacts` with exactly `{ title, kind: "skills", skills }`, where `skills` is 1 to 20 skills, each
-exactly `{ name, files }`, and each file exactly `{ path, text }`:
+**The bundle.** `POST /v1/artifacts` with exactly `{ title, kind: "skills", skills }` (one with a `source` as well is 400
+`invalid_source`, item 1132a), where `skills` is 1 to 20 skills, each exactly `{ name, files }`, and each file exactly
+`{ path, text }`:
 
 - `name` is the folder the skill is installed as: 1 to 64 of `A-Z a-z 0-9 . _ -`, starting with a letter or digit, never `..`.
   No two names of a bundle are equal in any letter case.

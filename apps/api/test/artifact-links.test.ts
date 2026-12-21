@@ -443,12 +443,13 @@ describe("a page's source (item 1132a)", () => {
       body: '{"title":"Menu","kind":"html","text":"x","source":{"made":"made-1","at":1e400}}' });
     expect(infinite.status).toBe(400);
     expect(await infinite.json()).toEqual({ error: "invalid_source" });
-    // A bundle of skills is the person's own and never names an item: one with a source is not a publish's body at all.
-    expect(await publish(owner, { ...BUNDLE, source: SOURCE })).toMatchObject({ status: 400, body: { error: "invalid_request" } });
-    // The Worker refuses it itself, with the body's other checks and before the switch is read: with the switch off a bad
-    // source is still 400, never the switch's 403.
+    // A bundle of skills is the person's own and never names an item, so one with any source is refused as the object refuses it.
+    expect(await publish(owner, { ...BUNDLE, source: SOURCE })).toMatchObject({ status: 400, body: { error: "invalid_source" } });
+    // The Worker refuses both itself, with the body's other checks and before the switch is read: with the switch off a bad
+    // source and a bundle with a source are still 400, never the switch's 403.
     expect((await setFlags({ artifactLinks: false })).status).toBe(200);
     expect(await publish(owner, { ...PAGE_BODY, source: { ...SOURCE, at: -1 } })).toMatchObject({ status: 400, body: { error: "invalid_source" } });
+    expect(await publish(owner, { ...BUNDLE, source: SOURCE })).toMatchObject({ status: 400, body: { error: "invalid_source" } });
     expect(await publish(owner, { ...PAGE_BODY, source: SOURCE })).toMatchObject({ status: 403, body: { error: "feature_disabled" } });
     expect((await setFlags({ artifactLinks: true })).status).toBe(200);
 

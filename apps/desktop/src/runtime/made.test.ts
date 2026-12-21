@@ -82,6 +82,17 @@ describe("the page Share… asks to publish", () => {
     // The same item changed since is another version, and that is the version asked about.
     expect(sharePlanOf(item(6, { at: 1_766_300_060 }), "ws-a")?.source).toEqual({ made: "i0006", at: 1_766_300_060 });
   });
+
+  it("shares an item the API could not name as a page with no source, as before item 1132a, rather than refusing it", () => {
+    // An id past the made list's rule (too long, or a character it never mints) or a time that is no time.
+    for (const [id, at] of [["t".repeat(195) + ":draft", 1_766_300_000], ["task 9:draft", 1_766_300_000], ["i0007", Number.NaN],
+      ["i0007", -1]] as const) {
+      const plan = sharePlanOf(item(7, { id, at }), "ws-a");
+      expect(plan, id).toEqual({ shop: "ws-a", title: "Item 7", kind: "markdown", text: "words 7", bytes: 7 });
+      expect(plan && Object.hasOwn(plan, "source"), id).toBe(false);
+      expect(plan && shareRefusal(plan), id).toBeNull();
+    }
+  });
 });
 
 describe("an item's name and its download (item 237q2)", () => {
