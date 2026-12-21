@@ -2148,6 +2148,113 @@ describe("draft routines and idempotent createId (#1126)", () => {
       else expect(clock.timer).toMatchObject({ tenant: s.tenant });
     }
   });
+
+  it("preserves Resume A's active clock when Resume B persists its token, loses the clock-write response, and finishes cleanup BEFORE Resume A commits", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+
+    for (const [label, trigger] of [
+      ["daily", { kind: "daily" as const, at: "08:00" }],
+      ["monthly", { kind: "monthly" as const, day: 21, at: "08:00" }],
+    ] as const) {
+      const draft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+        name: `Lost clock-write B-before-A ${label} draft`,
+        action: "brief",
+        member: "ton",
+        trigger,
+        draft: true,
+      })).body.routine;
+
+      let onAReachedCommit: () => void = () => {};
+      const aReachedCommit = new Promise<void>((resolve) => {
+        onAReachedCommit = resolve;
+      });
+      let releaseACommit: () => void = () => {};
+      const aCommitGate = new Promise<void>((resolve) => {
+        releaseACommit = resolve;
+      });
+
+      const envA = {
+        ...bindings,
+        TENANT: {
+          idFromName: (id: string) => bindings.TENANT.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.TENANT.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                if (u.includes("/routines/resume")) {
+                  onAReachedCommit();
+                  await aCommitGate;
+                }
+                return real.fetch(input, init);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      const envB = {
+        ...bindings,
+        SCHEDULES: {
+          idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.SCHEDULES.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const req = input instanceof Request ? input : new Request(input, init);
+                if (req.method === "POST" && req.url.includes("/routine-clocks")) {
+                  // Persist B's token inside ScheduleObject, then lose the response so ensureClocks returns false.
+                  const persisted = await real.fetch(req);
+                  await persisted.body?.cancel();
+                  return new Response("lost after persist", { status: 500 });
+                }
+                return real.fetch(req);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      // 1. Resume A writes its clock ([A]) and holds before committing the store resume.
+      const promiseA = routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: draft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        envA,
+        {} as ExecutionContext,
+      );
+      await aReachedCommit;
+
+      // 2. While A is still paused before committing, B persists [A, B], loses the clock-write response, reads
+      //    still-draft, and COMPLETES its conditional removeClock (returning 503 clock_unavailable).
+      const resB = await routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: draft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        envB,
+        {} as ExecutionContext,
+      );
+      expect(resB?.status).toBe(503);
+      expect(await resB?.json()).toEqual({ error: "clock_unavailable" });
+
+      // 3. Resume A now commits its store activation (200, paused: false); A's active clock MUST still exist.
+      releaseACommit();
+      const resA = await promiseA;
+      expect(resA?.status).toBe(200);
+      expect(((await resA?.json()) as { routine: RoutineView }).routine.paused).toBe(false);
+
+      const clock = await clockOf(s.tenant, draft.id);
+      if (label === "daily") expect(clock.schedule).toMatchObject({ routineId: draft.id });
+      else expect(clock.timer).toMatchObject({ tenant: s.tenant });
+    }
+  });
 });
 
 type ClaimOutcome = { outcome: string };
