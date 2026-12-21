@@ -13,8 +13,9 @@
 /// it, as every store's do, so no read can reach another tenant's keys by a prefix.
 /// - `appr:${tenant}:${requestId}`: `{ taskId, at, asker?, askedAt?, settled? }`. Where the request is, and when the entry
 ///   was written. `asker` is the team member who asked it (item 373), null for a request no member asked, and absent on
-///   an entry written before askers were kept or by a read. Once a read has found the request settled, when it was asked
-///   (approval-core's `createdAt`) and `settled`.
+///   an entry written before askers were kept or by a read. The task binds the same asker to the request's action as it
+///   opens (task-object.ts `askedBy`), so the outbox and the task agree on whose ask it is. Once a read has found the
+///   request settled, when it was asked (approval-core's `createdAt`) and `settled`.
 /// - `appr-open:${tenant}:${requestId}`: the task id. The requests that may still be open: an entry joins before its
 ///   request opens, and leaves once a read of its task finds the request settled or not there.
 /// - `appr-done:${tenant}:${inverted askedAt}:${requestId}`: the settled ones, so that listing them in key order is
@@ -23,10 +24,13 @@
 /// - `appr-end:${tenant}:${requestId}`: `{ taskId, entryAt, removals }`, the outbox of a member's removal (item 373,
 ///   member-asks.ts): a request that may still be open and that a removed member may have asked, written in the
 ///   removal's own transaction (`endAsksOnRemovalSync`) and kept until the sweep has reported what its task found.
+/// - `appr-end-turn:${tenant}`: `{ after }`, the last request of the outbox the sweep's latest step read, so the next
+///   step starts after it and comes round to the start (`endingRound`): a request whose task cannot be read never holds
+///   up the ones after it.
 ///
 /// Rules this module keeps:
 /// - An entry is written before its request opens, by the task object, the one place requests open (task-object.ts,
-///   `indexRequest`). A request whose entry could not be written is not opened, so no request is ever missing from the
+///   `indexAsk`). A request whose entry could not be written is not opened, so no request is ever missing from the
 ///   lookup; a request that never opened after its entry was written leaves a stale entry, which reads clear.
 /// - Settled is final. approval-core settles a request once; an expiry is a fixed instant; and a superseded request's
 ///   attempt never holds its task again (task-object.ts, `runningAttemptSync`). So moving an entry out of the open set
@@ -49,6 +53,7 @@ import type { ApprovalRecord, Standing } from "@manut/approval-core";
 import { auditPutSync } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { TEAM_ROSTER } from "./team-roster";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -77,14 +82,19 @@ const MAX_ASKER = 128;
 /// How many of the outbox's requests one step of the sweep reads and withdraws (member-asks.ts). One step runs beside a
 /// read or a removal, so it keeps to what a backfill step reads; the rest wait for the next step.
 export const ENDING_PAGE = 25;
-/// The most removals one request's outbox record holds: one per member of the roster (routine-store.ts), since a
-/// member removed again before the sweep reached the request is already named.
-const MAX_REMOVALS = 3;
-/// The most routines one removal names: every routine a shop keeps (routine-store.ts `MAX_ROUTINES`).
-const MAX_REMOVAL_ROUTINES = 50;
+/// The most removals one request's outbox record holds: one per member of the roster, since only a roster member is
+/// ever removed (routine-store.ts `POST /routines/team/remove`) and a member removed again before the sweep reached the
+/// request is already named on it (`endAsksOnRemovalSync`). The routines one removal names are the store's own, which
+/// keeps at most `MAX_ROUTINES` (routine-store.ts), so neither list is cut here.
+const MAX_REMOVALS = TEAM_ROSTER.length;
 
 type Entry = { taskId: string; at: number; asker?: string | null; askedAt?: number; settled?: true };
 type BackfillState = { next: number } | { ready: true; at: string };
+/// Where the sweep is in the outbox: the last request its latest step read (`appr-end-turn:${tenant}`).
+type TurnState = { after: string };
+/// A sweep step's move past the page it read: from the place it read the page at (null before any step moved it) to the
+/// page's last request. Taken only while the place is still `from` (`moveTurnSync`).
+export type Turn = { from: string | null; to: string };
 
 /// Who is asking a request about to open, as the task object names it (task-object.ts `openingInLookup`): the executor of
 /// the attempt that asks, or the routine whose night reply it is. Neither for a reply no routine claimed.
@@ -106,7 +116,13 @@ export type EndingItem = Ending & { requestId: string };
 /// or not held there.
 export const WITHDRAW_OUTCOMES = ["withdrawn", "already_withdrawn", "decided", "ended", "not_member", "missing"] as const;
 export type WithdrawOutcome = (typeof WITHDRAW_OUTCOMES)[number];
-export type EndedReport = { requestId: string; member: string; outcome: WithdrawOutcome };
+/// What a task found for one request and one removal, the removal named by its member and its time (`Removal.at`), so
+/// a report about an earlier removal of the member never answers for a later one.
+export type EndedReport = { requestId: string; member: string; at: number; outcome: WithdrawOutcome };
+/// What the lookup's write before a request opens answered (`indexAsk`): stored, with the team member the entry names as
+/// the asker (null when no member asked, left out when the lookup did not say); refused, writing nothing, because the
+/// asker is a member off the team; or not written.
+export type AskIndexed = { state: "indexed"; asker?: string | null } | { state: "member_off" | "unavailable" };
 
 /// A request and the task the lookup says holds it.
 export type Located = { requestId: string; taskId: string };
@@ -123,6 +139,7 @@ const stateKey = (tenant: string) => `appr-state:${tenant}`;
 const indexKey = (tenant: string) => `tenant-tasks:${tenant}`;
 const endingPrefix = (tenant: string) => `appr-end:${tenant}:`;
 const endingKey = (tenant: string, requestId: string) => `${endingPrefix(tenant)}${requestId}`;
+const turnKey = (tenant: string) => `appr-end-turn:${tenant}`;
 
 /// The settled entry's key: the inverted time first, zero-padded, so ascending keys are newest asked first, and ties
 /// fall to the request id, ascending, as the approvals list breaks them.
@@ -142,7 +159,9 @@ function isId(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
-function isAskedAt(value: unknown): value is number {
+/// Whether `value` is an instant a JavaScript date can hold, in epoch milliseconds: when a request was asked, or when a
+/// member was removed.
+function isInstant(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME;
 }
 
@@ -195,7 +214,9 @@ function openSync(kv: SyncKvStorage, tenant: string, requestId: string, taskId: 
 /// added again asks new requests the outbox never names, and approval-core never reopens a withdrawn one. A request
 /// whose entry is written after this cannot be the removed member's, since `/approvals/asked` refuses a member off the
 /// team in a transaction this one is ordered with. A member removed again before the sweep reached a request is
-/// already named on it, and is kept as first named.
+/// already named on it, and is kept as first named, so a record holds at most one removal per roster member
+/// (`MAX_REMOVALS`). `member` is a roster member and `routineIds` the store's routines of the member: the remove route
+/// checks the one and the store bounds the other (routine-store.ts).
 export function endAsksOnRemovalSync(kv: SyncKvStorage, tenant: string, member: string, routineIds: readonly string[],
   nowMs: number): number {
   const prefix = openPrefix(tenant);
@@ -208,28 +229,30 @@ export function endAsksOnRemovalSync(kv: SyncKvStorage, tenant: string, member: 
     const key = endingKey(tenant, requestId);
     const ending = kv.get<Ending>(key);
     if (ending?.removals.some((removal) => removal.member === member)) continue;
-    const removal: Removal = { member, routineIds: routineIds.slice(0, MAX_REMOVAL_ROUTINES), at: nowMs };
+    const removal: Removal = { member, routineIds: [...routineIds], at: nowMs };
     kv.put(key, { taskId: entry.taskId, entryAt: entry.at,
-      removals: [...(ending?.removals ?? []), removal].slice(-MAX_REMOVALS) } satisfies Ending);
+      removals: [...(ending?.removals ?? []), removal] } satisfies Ending);
     named += 1;
   }
   return named;
 }
 
 /// Applies what the sweep's tasks found (member-asks.ts): each removal reported leaves its request's outbox record, and
-/// the record goes once no removal is left on it. A request its task does not hold yet may still be opening, so it stays
-/// until `STALE_AFTER_MS` after its entry was written, when it no longer can. An ask found withdrawn, now or by a
-/// decision that read the outbox first (task-object.ts `removalsFor`), is written to the shop's log here, in the same
-/// transaction that removes its removal: a report sent twice finds the removal gone and logs nothing again, and an ask
-/// whose report was lost is logged when the next sweep finds it already withdrawn by this removal. One an earlier removal
-/// of the member withdrew, named again by a later one before a read moved its entry, is reported `ended` and logged only
-/// by the removal that ended it. Answers how many removals left.
+/// the record goes once no removal is left on it. A report names its removal by the member and the removal's time, so
+/// a slow sweep's report about an earlier removal of the member, which arrives after the member was added and removed
+/// again, matches nothing and leaves the later removal for its own sweep. A request its task does not hold yet may
+/// still be opening, so it stays until `STALE_AFTER_MS` after its entry was written, when it no longer can. An ask found
+/// withdrawn, now or by a decision that read the outbox first (task-object.ts `removalsFor`), is written to the shop's
+/// log here, in the same transaction that removes its removal: a report sent twice finds the removal gone and logs
+/// nothing again, and an ask whose report was lost is logged when the next sweep finds it already withdrawn by this
+/// removal. One an earlier removal of the member withdrew, named again by a later one before a read moved its entry, is
+/// reported `ended` and logged only by the removal that ended it. Answers how many removals left.
 function endedSync(kv: SyncKvStorage, tenant: string, reports: readonly EndedReport[], nowMs: number): number {
   let done = 0;
   for (const report of reports) {
     const key = endingKey(tenant, report.requestId);
     const ending = kv.get<Ending>(key);
-    const removal = ending?.removals.find((one) => one.member === report.member);
+    const removal = ending?.removals.find((one) => one.member === report.member && one.at === report.at);
     if (ending === undefined || removal === undefined) continue;
     if (report.outcome === "missing" && nowMs - ending.entryAt <= STALE_AFTER_MS) continue;
     const removals = ending.removals.filter((one) => one !== removal);
@@ -253,12 +276,50 @@ function endedOf(body: Record<string, unknown>): EndedReport[] | null {
   const checked: EndedReport[] = [];
   for (const report of reports) {
     if (!isRecord(report) || !isId(report.requestId, MAX_REQUEST_ID) || !isId(report.member, MAX_ASKER) ||
-        !(WITHDRAW_OUTCOMES as readonly unknown[]).includes(report.outcome)) {
+        !isInstant(report.at) || !(WITHDRAW_OUTCOMES as readonly unknown[]).includes(report.outcome)) {
       return null;
     }
-    checked.push({ requestId: report.requestId, member: report.member, outcome: report.outcome as WithdrawOutcome });
+    checked.push({ requestId: report.requestId, member: report.member, at: report.at,
+      outcome: report.outcome as WithdrawOutcome });
   }
   return checked;
+}
+
+/// A report's move past the page its step read: undefined when it carries none, null when it names something no page
+/// gives.
+function turnOf(body: Record<string, unknown>): Turn | null | undefined {
+  const { turn } = body;
+  if (turn === undefined) return undefined;
+  if (!isRecord(turn) || !(turn.from === null || isId(turn.from, MAX_REQUEST_ID)) || !isId(turn.to, MAX_REQUEST_ID)) {
+    return null;
+  }
+  return { from: turn.from, to: turn.to };
+}
+
+/// Moves the sweep's place to the last request of the page a step read, only while the place is still where that page
+/// was read from: a slow step's report never sends the place back over pages read after it, and two steps that read the
+/// same page move it once.
+function moveTurnSync(kv: SyncKvStorage, tenant: string, turn: Turn): void {
+  const at = kv.get<TurnState>(turnKey(tenant))?.after ?? null;
+  if (at === turn.from) kv.put(turnKey(tenant), { after: turn.to } satisfies TurnState);
+}
+
+/// Up to `ENDING_PAGE + 1` requests of the outbox in the sweep's round: those after `after` in key order, then from the
+/// start up to `after` itself, so every request comes round once a round whatever becomes of the ones before it. The
+/// second listing stops at the first key the first one took, so no request is read twice and the storage's own key order
+/// decides where the round ends.
+function endingRound(kv: SyncKvStorage, tenant: string, after: string | null): [string, Ending][] {
+  const prefix = endingPrefix(tenant);
+  const want = ENDING_PAGE + 1;
+  const round = [...kv.list<Ending>({ prefix, limit: want,
+    ...(after !== null ? { startAfter: endingKey(tenant, after) } : {}) })];
+  if (after === null || round.length === want) return round;
+  const taken = new Set(round.map(([key]) => key));
+  for (const [key, ending] of kv.list<Ending>({ prefix, limit: want - round.length })) {
+    if (taken.has(key)) break;
+    round.push([key, ending]);
+  }
+  return round;
 }
 
 /// What `/approvals/asked` was told of who asks, or null when it names something no ask names.
@@ -307,7 +368,7 @@ export function learnSync(kv: SyncKvStorage, tenant: string, learned: Learned, n
 }
 
 function isFound(value: unknown): value is Learned["found"][number] {
-  return isLocated(value) && isAskedAt((value as Record<string, unknown>).askedAt) &&
+  return isLocated(value) && isInstant((value as Record<string, unknown>).askedAt) &&
     typeof (value as Record<string, unknown>).open === "boolean";
 }
 
@@ -331,13 +392,15 @@ function learnedOf(body: Record<string, unknown>): Learned | null {
 ///   of tasks in the index after the key `after`, newest asked first, and the key to go on from, or null at the end.
 /// - `GET /approvals/where?tenant=&request=` answers `{ ready, taskId }`: the task that holds the request, or null when
 ///   there is no entry or its task is not in the index.
-/// - `GET /approvals/ending?tenant=` answers `{ ending, more }`: the first `ENDING_PAGE` requests of the outbox, and
-///   whether it holds more; with `&request=`, `{ ending }`: that request's record, or null.
+/// - `GET /approvals/ending?tenant=` answers `{ ending, more, from }`: the next `ENDING_PAGE` requests of the outbox in
+///   the sweep's round (`endingRound`), whether it holds more, and the place the page was read from; with `&request=`,
+///   `{ ending }`: that request's record, or null.
 /// - `POST /approvals/asked` with `{ tenant, requestId, taskId, member?, routineId? }`: the entry of a request about to
-///   open, with who asks (`askerOf`). Refused 409 `member_off`, writing nothing, when the asker is a team member off
-///   the team (item 373).
+///   open, with who asks (`askerOf`), answering `{ indexed, created, asker }`, the asker the entry holds. Refused 409
+///   `member_off`, writing nothing, when the asker is a team member off the team (item 373).
 /// - `POST /approvals/learned` with `{ tenant, found, missing }`: what a read found (`learnSync`).
-/// - `POST /approvals/ended` with `{ tenant, reports }`: what the sweep's tasks found (`endedSync`).
+/// - `POST /approvals/ended` with `{ tenant, reports, turn? }`: what the sweep's tasks found (`endedSync`), and the
+///   step's move past the page it read (`moveTurnSync`), in one transaction.
 export async function approvalIndexRoute(storage: DurableObjectStorage, request: Request, url: URL,
   askerOf: AskerOf): Promise<Response> {
   const route = `${request.method} ${url.pathname}`;
@@ -362,10 +425,12 @@ export async function approvalIndexRoute(storage: DurableObjectStorage, request:
         return json({ ending: kv.get<Ending>(endingKey(tenant, requestId)) ?? null });
       }
       const prefix = endingPrefix(tenant);
-      const page = [...kv.list<Ending>({ prefix, limit: ENDING_PAGE + 1 })];
+      const from = kv.get<TurnState>(turnKey(tenant))?.after ?? null;
+      const page = endingRound(kv, tenant, from);
       return json({
         ending: page.slice(0, ENDING_PAGE).map(([key, ending]) => ({ ...ending, requestId: key.slice(prefix.length) })),
         more: page.length > ENDING_PAGE,
+        from,
       });
     }
     if (route === "GET /approvals/settled") {
@@ -412,28 +477,33 @@ export async function approvalIndexRoute(storage: DurableObjectStorage, request:
     const asking = askingOf(body);
     if (!isLocated(body) || asking === null) return json({ error: "invalid_request" }, 400);
     const { requestId, taskId } = body;
-    // Whether this write made the entry, so a caller that counts new requests (a push) does not count a retry again.
-    let created = false;
-    const off = storage.transactionSync(() => {
+    const written = storage.transactionSync(() => {
       // In the transaction that writes the entry, so a removal is either before it, and this ask is refused, or after
       // it, and the removal's outbox names it (`endAsksOnRemovalSync`). A retry is checked again, since the member may
       // have been removed since its first try.
       const asked = askerOf(kv, tenant, asking);
-      if (asked.off) return true;
+      if (asked.off) return null;
       // Ids are minted fresh for each request, so an entry already there can only be this one's, and it is kept.
-      if (kv.get<Entry>(entryKey(tenant, requestId)) === undefined) {
-        openSync(kv, tenant, requestId, taskId, Date.now(), asked.asker);
-        created = true;
-      }
-      return false;
+      const entry = kv.get<Entry>(entryKey(tenant, requestId));
+      if (entry === undefined) openSync(kv, tenant, requestId, taskId, Date.now(), asked.asker);
+      // `created` tells a caller that counts new requests (a push) not to count a retry again. `asker` is the one the
+      // entry holds, which the task binds to the request (task-object.ts `askedBy`), so the task and the outbox agree
+      // on whose ask it is even if the routine that claimed it was deleted between two tries. An entry with no asker
+      // recorded binds the one resolved now.
+      return { created: entry === undefined, asker: entry?.asker !== undefined ? entry.asker : asked.asker };
     });
-    if (off) return json({ error: "member_off" }, 409);
-    return json({ indexed: true, created });
+    if (written === null) return json({ error: "member_off" }, 409);
+    return json({ indexed: true, ...written });
   }
   if (route === "POST /approvals/ended") {
     const reports = endedOf(body);
-    if (!reports) return json({ error: "invalid_request" }, 400);
-    return json({ done: storage.transactionSync(() => endedSync(kv, tenant, reports, Date.now())) });
+    const turn = turnOf(body);
+    if (!reports || turn === null) return json({ error: "invalid_request" }, 400);
+    return json({ done: storage.transactionSync(() => {
+      const done = endedSync(kv, tenant, reports, Date.now());
+      if (turn !== undefined) moveTurnSync(kv, tenant, turn);
+      return done;
+    }) });
   }
   if (route === "POST /approvals/learned") {
     const learned = learnedOf(body);
@@ -523,6 +593,7 @@ export function wipeApprovalIndex(storage: DurableObjectStorage, tenant: string)
       .flatMap((prefix) => [...kv.list({ prefix })].map(([key]) => key));
     for (const key of doomed) kv.delete(key);
     kv.delete(stateKey(tenant));
+    kv.delete(turnKey(tenant));
   });
 }
 
@@ -533,30 +604,37 @@ export function wipeApprovalIndex(storage: DurableObjectStorage, tenant: string)
 const approvalsHeaders = { "content-type": "application/json", "x-approvals": "1" };
 
 /// The task object's write before a request opens (task-object.ts `openingInLookup`), with who asks: `indexed` once the
-/// entry is stored, `member_off` when the asker is a team member off the team, which stores nothing and opens nothing
-/// (item 373), and `unavailable` when the lookup cannot be written. A request with no tenant is in no shop's index, so
-/// no shop's approvals list it and there is no lookup to write; it answers `indexed`.
+/// entry is stored, with the asker the entry holds (`AskIndexed`), `member_off` when the asker is a team member off the
+/// team, which stores nothing and opens nothing (item 373), and `unavailable` when the lookup cannot be written. A
+/// request with no tenant is in no shop's index, so no shop's approvals list it, no removal's outbox can name it and
+/// there is no lookup to write; it answers `indexed` with no asker.
 export async function indexAsk(env: Pick<TenantDataEnv, "TENANT">, tenant: string, requestId: string, taskId: string,
-  asking: Asking): Promise<"indexed" | "member_off" | "unavailable"> {
-  if (tenant === "") return "indexed";
+  asking: Asking): Promise<AskIndexed> {
+  if (tenant === "") return { state: "indexed" };
   try {
     const response = await tenantCall(env, tenant, "/approvals/asked", { method: "POST", headers: approvalsHeaders,
       body: JSON.stringify({ tenant, requestId, taskId, ...asking }) });
     if (response.status === 409) {
       const refused = (await response.json().catch(() => null)) as { error?: unknown } | null;
-      return refused?.error === "member_off" ? "member_off" : "unavailable";
+      return { state: refused?.error === "member_off" ? "member_off" : "unavailable" };
     }
-    await response.body?.cancel();
-    return response.ok ? "indexed" : "unavailable";
+    if (!response.ok) {
+      await response.body?.cancel();
+      return { state: "unavailable" };
+    }
+    // The entry is stored once the lookup answered ok, whatever its body says: an asker it does not name, or names in
+    // a shape no entry holds, is left out, and the task then checks who asked as it did before askers were bound.
+    const { asker } = ((await response.json().catch(() => null)) ?? {}) as { asker?: unknown };
+    return asker === null || isId(asker, MAX_ASKER) ? { state: "indexed", asker } : { state: "indexed" };
   } catch {
-    return "unavailable";
+    return { state: "unavailable" };
   }
 }
 
 /// `indexAsk` for a request no team member asks: true once the entry is stored.
 export async function indexRequest(env: Pick<TenantDataEnv, "TENANT">, tenant: string, requestId: string,
   taskId: string): Promise<boolean> {
-  return (await indexAsk(env, tenant, requestId, taskId, {})) === "indexed";
+  return (await indexAsk(env, tenant, requestId, taskId, {})).state === "indexed";
 }
 
 async function readLookup<T>(env: Pick<TenantDataEnv, "TENANT">, tenant: string, path: string):
@@ -579,9 +657,10 @@ export function openEntries(env: Pick<TenantDataEnv, "TENANT">, tenant: string):
   return readLookup(env, tenant, `/approvals/open?tenant=${encodeURIComponent(tenant)}`);
 }
 
-/// The first `ENDING_PAGE` requests of the removals' outbox, or undefined when it cannot be read.
+/// The next `ENDING_PAGE` requests of the removals' outbox in the sweep's round, with the place they were read from, or
+/// undefined when it cannot be read.
 export function endingPage(env: Pick<TenantDataEnv, "TENANT">, tenant: string):
-  Promise<{ ending: EndingItem[]; more: boolean } | undefined> {
+  Promise<{ ending: EndingItem[]; more: boolean; from: string | null } | undefined> {
   return readLookup(env, tenant, `/approvals/ending?tenant=${encodeURIComponent(tenant)}`);
 }
 
@@ -594,13 +673,14 @@ export async function removalsEnding(env: Pick<TenantDataEnv, "TENANT">, tenant:
   return read === undefined ? undefined : (read.ending?.removals ?? []);
 }
 
-/// Tells the lookup what the sweep's tasks found (`endedSync`). Whether it took the report: one it did not take is
-/// found again by the next sweep, whose tasks answer the same for what they already withdrew.
+/// Tells the lookup what the sweep's tasks found (`endedSync`) and moves its place past the page the step read
+/// (`moveTurnSync`). Whether it took the report: one it did not take is found again by the next sweep, whose tasks answer
+/// the same for what they already withdrew, and the place stays where it was, so the next step reads the same page.
 export async function reportEnded(env: Pick<TenantDataEnv, "TENANT">, tenant: string,
-  reports: readonly EndedReport[]): Promise<boolean> {
+  reports: readonly EndedReport[], turn: Turn): Promise<boolean> {
   try {
     const response = await tenantCall(env, tenant, "/approvals/ended",
-      { method: "POST", headers: approvalsHeaders, body: JSON.stringify({ tenant, reports }) });
+      { method: "POST", headers: approvalsHeaders, body: JSON.stringify({ tenant, reports, turn }) });
     await response.body?.cancel();
     return response.ok;
   } catch {

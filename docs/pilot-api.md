@@ -117,7 +117,9 @@ Body `{ "approve": true }` or `{ "approve": false }`. Approving with consent mis
 the view comes back as `dispatching` and the page polls `GET` until `confirmed`, `failed` or `unknown`.
 A second decision answers 409 `{ "error": "already_decided", "view": ApprovalView }`. A decision on a reply that ended
 because the owner removed the team member who asked it (item 373) answers 409 `{ "error": "withdrawn", "view": ApprovalView }`,
-the view in its `withdrawn` state, and begins nothing.
+the view in its `withdrawn` state, and begins nothing. When the reply's task cannot decide it now, the link answers 503
+`{ "error": "decision_unavailable" }`: among other times, when the removals' outbox the task reads before a decision
+cannot be read (item 373, "A removed member's asks", below), in which case the task decided nothing.
 
 ```ts
 type ApprovalView = {
@@ -766,7 +768,7 @@ What is written, and by whom:
 | `attempt.ended` | the worker (its own finish), the system (`budget`, `silent`, `deadline`), or whoever cancelled it | `taskId`, `attemptId` | `done`, `failed` with a `reason`, or `cancelled` |
 | `approval.requested` | worker | `taskId`, `attemptId`, `requestId`, `actionId`; a browser write's `signInId`, and no `requestId` or `actionId` when none was opened | `ok`; for a browser write or an append of Ton's books also `refused` with why (`not_my_job`, `not_connected`, `unknown_member`, `invalid_write`, `member_not_allowed`, `month_not_over`, `google_broken` and so on), or `skipped` with `draft_only` in practice mode |
 | `approval.decided` | owner or helper, with the id they decided as (`owner-session` for the shop's own session, the linked account's id for an owner session, the helper's id for a helper session) | the same | `approved`, `declined`, or `refused` with approval-core's refusal as the `reason` (`already_decided`, `not_permitted`, `attempt_ended`, `expired` and so on) |
-| `approval.superseded` | system | the same | `superseded`, reason `attempt_ended` |
+| `approval.superseded` | system | the same; with reason `member_removed`, `taskId`, `requestId`, `actionId` and the removed member's `memberId`, and no `attemptId` | `superseded`, reason `attempt_ended`, or `member_removed` once for each request a member's removal ended (item 373) |
 | `memory.remembered`, `memory.confirmed`, `memory.corrected`, `memory.forgotten` | operator, or the owner from a session (the linked account's id; `owner-session` for the shop's own session) | `factId` | `ok` |
 | `memory.proposed` | a worker (by its attempt) or the system, as the caller of `proposeFact` says | `factId` | `ok`, or `awaiting_owner` for a customer's words, which wait for the owner |
 | `invite.created`, `invite.revoked` | operator, or the owner from a session (as for memory) | `inviteId` | `ok` |
@@ -2243,21 +2245,29 @@ order and the order of refusals are the ones above, and the desktop and the web 
   so a request is read once more for `open` after it leaves it, and never again.
 - **A removed member's asks** (item 373, `apps/api/src/member-asks.ts`). Each entry keeps who asked: the member whose
   job asked it, or whose routine claimed a night reply; a plain proposal (an operator's reply) is no member's ask, and an
-  entry written before this keeps no asker. `POST /v1/team/remove` names, in its own transaction, every open entry of the
-  member's or with no asker in the lookup's outbox, with every routine of the member's. The Worker then works through the
-  outbox, 25 requests at a time (`ENDING_PAGE`), after the removal and on each approvals read while any are left: it asks
-  each request's own task to withdraw it through approval-core (`withdrawTransition`), and the task does so only for a
-  request that member asked (its attempt's member, or one of its routines' claim) and that still waits. The record turns
-  `withdrawn`; its action stays proposed, with `withdrawal` (`AskWithdrawal`, above), and never begins. A request already
+  entry written before this keeps no asker. The lookup answers the entry's asker to the task, which binds it to the
+  request's action as it opens (`askedBy`), so a night reply stays its member's ask even once the routine that claimed it
+  is deleted. `POST /v1/team/remove` names, in its own transaction, every open entry of the member's or with no asker in
+  the lookup's outbox, with every routine of the member's and the removal's time. The Worker then works through the
+  outbox, 25 requests at a time (`ENDING_PAGE`), after the removal and on each approvals read while any are left, in a
+  round: each step starts after the last request the step before it read and comes round to the start, so a request
+  whose task cannot be read is tried again next round and never holds up the ones after it. It asks each request's own
+  task to withdraw it through approval-core (`withdrawTransition`), and the task does so only for a request that member
+  asked (its `askedBy`; for an action from before askers were bound, its attempt's member or one of the member's
+  routines' claim) and that still waits. The record turns `withdrawn`; its action stays proposed, with `withdrawal`
+  (`AskWithdrawal`, above), and never begins, and the task pings the shop's live feed only then. A request already
   decided, expired or superseded stays as it is, and so does another member's. The log gets `approval.superseded` with
-  `reason: "member_removed"` and the member's `memberId`, once for each request, written as its record leaves the outbox.
-  A task that does not hold the request yet keeps it in the outbox for ten minutes after its entry was written. A
-  decision that reads after the removal (a session's, the link's, the old action route's, an allowance's settle) reads
-  the outbox first and withdraws the request in its own transaction, so approval-core refuses it as `superseded`, reason
-  `withdrawn`, wherever the sweep has got to; when the outbox cannot be read, it decides nothing and answers 503
-  `approvals_unavailable`. Adding the member again reopens nothing: a withdrawn request is final, and the outbox names
-  only the entries that existed at the removal. While the member is off, a reply routine of theirs is covered by no
-  allowance.
+  `reason: "member_removed"` and the member's `memberId`, once for each request, written as its record leaves the outbox;
+  a report names the removal by its member and time, so a late report about an earlier removal of the member never ends
+  a later one's record. A task that does not hold the request yet keeps it in the outbox for ten minutes after its entry
+  was written. A decision that reads after the removal (a session's, the link's, the old action route's, an allowance's
+  settle) reads the outbox before it decides and withdraws the request in its own transaction, so approval-core refuses
+  it as `superseded`, reason `withdrawn`, wherever the sweep has got to; when the outbox cannot be read, it decides
+  nothing and answers 503 `approvals_unavailable` (the link's 503 is `decision_unavailable`). A decision whose read of
+  the outbox came before the removal committed may still settle the request, once; the sweep then finds it decided and
+  leaves it. The old action route answers a withdrawn reply 409 `withdrawn` before it looks at the reply's expiry.
+  Adding the member again reopens nothing: a withdrawn request is final, and the outbox names only the entries that
+  existed at the removal. While the member is off, a reply routine of theirs is covered by no allowance.
 - **Scope.** Readers see only entries whose task is in the shop's index, and each task is read with only the shop's
   tenant. An entry planted in one shop's lookup never shows or decides another shop's request: a task outside the index
   is never read, and a task of another shop answers as if it held nothing.
@@ -3174,9 +3184,12 @@ claim nothing is opened and the draft waits, as before. With one, the reply is p
 ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
 `POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
 routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
-reply's claim names) as the last step before the settle, and hands approval-core's `settleByAllowance` only that one, and only if
-its id is still the one the runner saw: a Turn off, or a Turn off and on again, that lands after the runner's read answers
-`{ settled: false, reason: "revoked" | "changed" }` and settles nothing. A covered reply settles once through the same `settleSync` a press uses, decided by
+reply's claim names), then the shop's removals' outbox (item 373, "A removed member's asks"), the last read before the settle, and
+hands approval-core's `settleByAllowance` only that allowance, and only if its id is still the one the runner saw: a Turn off, or a
+Turn off and on again, that lands after the runner's read answers `{ settled: false, reason: "revoked" | "changed" }` and settles
+nothing. A routine whose member is off the team has no allowance (`null`, so `revoked`), and a removal of the member written after
+the allowance's read withdraws the reply before the settle, which approval-core then refuses. A read that fails settles nothing and
+answers 503: `routines_unavailable` for the allowance, `approvals_unavailable` for the outbox. A covered reply settles once through the same `settleSync` a press uses, decided by
 `allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
 the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
 400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed

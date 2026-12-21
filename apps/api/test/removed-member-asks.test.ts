@@ -1,15 +1,19 @@
 import { runInDurableObject } from "cloudflare:test";
 import type { ApprovalRecord, ApprovalRequest, Standing } from "@manut/approval-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ENDING_PAGE } from "../src/approval-index";
+import { ENDING_PAGE, type Ending } from "../src/approval-index";
 import type { Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
+import { endRemovedAsks } from "../src/member-asks";
 import { OWNER_SESSION } from "../src/owner-session";
 import { runRoutineOccurrence, type RoutineView } from "../src/routines";
 import { routineWrite } from "../src/routine-setup";
+import { MAX_ROUTINES } from "../src/routine-store";
+import { MAX_NAMED_REQUESTS } from "../src/task-limits";
 import type { ActionProposalJSON } from "../src/task-object";
 import { tenantCall, tenantStub } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
+import { namespaceWith, withObjectBinding } from "./object-bindings";
 import {
   admin,
   asSession,
@@ -34,6 +38,11 @@ import {
 // task that holds it and logs it once; a decision that reads after the removal withdraws the ask itself first; and a member
 // off the team asks nothing new. Every surface is refused and nothing is sent: the global fetch answers 599 for everything
 // but LINE, which is counted, so a send to Linear or LINE would show.
+//
+// A race is run in one order at a time. The other side of it is done inside the call it races with, on the calling
+// object's own binding (object-bindings.ts), before that call reaches the other object or after it has its answer. A
+// promise the test resolves cannot let a task's held call go on: workerd would run what follows in the test's context,
+// which may not use the task's I/O.
 
 const flowEnv = { ...bindings, MODEL_PROVIDER: "stand-in" } as Env & { MODEL_PROVIDER: string };
 const PROJECT = "ws/member-asks";
@@ -101,13 +110,16 @@ async function removeMember(owner: Headers, member: string) {
   expect(removed.status, JSON.stringify(removed.body)).toBe(200);
 }
 
-/// The removal written straight to the shop's object, as if the Worker's sweep after it had been cut off: the outbox is
-/// written, and no task has been asked anything yet.
-async function removeWithoutSweep(s: Owned, member: string) {
-  const approval = await approvedRemoval(s.owner, member);
+/// The removal, with the owner's yes already given (`approvedRemoval`), written straight to the shop's object as if the
+/// Worker's sweep after it had been cut off: the outbox is written, and no task has been asked anything yet.
+async function writeRemoval(s: Owned, member: string, approval: string) {
   const removed = await routineWrite(bindings, s.shop.tenant, "/routines/team/remove",
     { member, approval, owner: OWNER_SESSION, actor: { kind: "owner" } });
   expect(removed?.status).toBe(200);
+}
+
+async function removeWithoutSweep(s: Owned, member: string) {
+  await writeRemoval(s, member, await approvedRemoval(s.owner, member));
 }
 
 const decide = (owner: Headers, requestId: string, optionId = "approve") =>
@@ -128,6 +140,85 @@ async function endedLog(tenant: string) {
 
 /// Every send that left for Linear: the global fetch answers it 599, so a send that went would still be counted here.
 const linearSends = () => line.outbound().filter((url) => url.includes("linear"));
+
+/// An entry in the shop's lookup for a request about to open on `taskId`, asked by `member`, as the task object writes
+/// it before it opens one; no request opens behind it.
+async function plantAsk(tenant: string, requestId: string, taskId: string, member: string) {
+  const asked = await tenantCall(bindings, tenant, "/approvals/asked", { method: "POST",
+    headers: { "content-type": "application/json", "x-approvals": "1" },
+    body: JSON.stringify({ tenant, requestId, taskId, member }) });
+  expect(asked.status).toBe(200);
+  await asked.body?.cancel();
+}
+
+type Page = { ending: (Ending & { requestId: string })[]; more: boolean; from: string | null };
+
+/// The page of the outbox the sweep's next step reads.
+async function outboxPage(tenant: string): Promise<Page> {
+  const read = await tenantCall(bindings, tenant, `/approvals/ending?tenant=${encodeURIComponent(tenant)}`);
+  expect(read.status).toBe(200);
+  return (await read.json()) as Page;
+}
+
+/// The outbox's record of one request, or null when it holds none.
+async function endingOf(tenant: string, requestId: string): Promise<Ending | null> {
+  const read = await tenantCall(bindings, tenant,
+    `/approvals/ending?tenant=${encodeURIComponent(tenant)}&request=${encodeURIComponent(requestId)}`);
+  expect(read.status).toBe(200);
+  return ((await read.json()) as { ending: Ending | null }).ending;
+}
+
+/// A gate a sweep's call to the shop's object waits at, for a sweep the test itself runs (so the call is the test's
+/// own). `reached` resolves when the call comes to it, and `open` lets it go on to the shop's object.
+function gate() {
+  let arrive!: () => void;
+  let open!: () => void;
+  const reached = new Promise<void>((resolve) => { arrive = resolve; });
+  const opened = new Promise<void>((resolve) => { open = resolve; });
+  return {
+    reached,
+    open: () => open(),
+    before: async (real: () => Promise<Response>) => {
+      arrive();
+      await opened;
+      return real();
+    },
+  };
+}
+
+/// The Worker's own bindings with the shop's object reached through `answer` (object-bindings.ts `namespaceWith`), for a
+/// sweep run with them.
+const sweepEnv = (answer: Parameters<typeof namespaceWith>[1]) =>
+  ({ ...bindings, TENANT: namespaceWith("TENANT", answer) }) as unknown as Env;
+
+/// The task's calls to its shop's object, with every read of the removals' outbox answered 500.
+const outboxDown = () => namespaceWith("TENANT", (request) => new URL(request.url).pathname === "/approvals/ending"
+  ? Promise.resolve(new Response("down", { status: 500 })) : null);
+
+/// Counts the shop-feed pings a task object starts (task-object.ts `touchFeed`). Each is counted as it starts, inside
+/// the request that starts it, so every ping of a request is counted by the time its answer is back.
+async function feedPings(taskId: string): Promise<() => number> {
+  let spy: { mock: { calls: unknown[] } } | undefined;
+  await runInDurableObject(taskStub(taskId), (instance) => {
+    spy = vi.spyOn(instance as unknown as { touchFeed: (request: Request) => void }, "touchFeed");
+  });
+  return () => spy!.mock.calls.length;
+}
+
+/// The removal of `member` made at `removedAt`, asked of the task that holds `requestIds`, as the sweep asks it.
+async function withdrawAt(tenant: string, taskId: string, member: string, removedAt: number, requestIds: string[]) {
+  const answer = await taskStub(taskId).fetch(new Request("https://task/requests/withdraw", { method: "POST",
+    headers: { "content-type": "application/json", "x-tenant": tenant, "x-control": "1" },
+    body: JSON.stringify({ member, routineIds: [], removedAt, requestIds }) }));
+  expect(answer.status).toBe(200);
+  return ((await answer.json()) as { outcomes: Record<string, string> }).outcomes;
+}
+
+/// The owner's yes on a reply through the task's old action route, as a session's propose-and-decide client sends it.
+const oldRoute = (s: Owned, reply: Reply) => taskStub(reply.taskId).fetch(new Request(
+  `https://task/actions/${encodeURIComponent(reply.actionId)}/decision`, { method: "POST",
+    headers: { "content-type": "application/json", "x-tenant": s.shop.tenant },
+    body: JSON.stringify({ approve: true, by: "owner" }) }));
 
 describe("removing a member ends its asks", () => {
   it("withdraws the removed member's waiting asks, and leaves other members' asks and decided ones as they are", async () => {
@@ -242,34 +333,60 @@ describe("removing a member ends its asks", () => {
 
     expect((await storedRequest(s.shop.tenant, asked.taskId, asked.requestId)).record.status).toBe("withdrawn");
     expect((await endedLog(s.shop.tenant)).map((entry) => entry.subject.requestId)).toEqual([asked.requestId]);
-    const ending = await tenantCall(bindings, s.shop.tenant, `/approvals/ending?tenant=${encodeURIComponent(s.shop.tenant)}`);
-    expect(await ending.json()).toEqual({ ending: [], more: false });
+    expect(await outboxPage(s.shop.tenant)).toMatchObject({ ending: [], more: false });
   });
 
-  it("leaves an ask the owner approved before the removal, and settles a race once", async () => {
+  it("withdraws the ask when a decision's read of the outbox comes after the removal committed", async () => {
     const s = await ownedShop();
-    const approvedFirst = await memberAsks(s, "nam", "Approved first");
-    expect((await decide(s.owner, approvedFirst.requestId)).status).toBe(200);
-    const racing = await memberAsks(s, "nam", "Racing parcel");
+    const asked = await memberAsks(s, "nam");
+    const approval = await approvedRemoval(s.owner, "nam");
+    // The decision's read of the outbox is held until the removal is written, then goes on to the shop's object.
+    const held = namespaceWith("TENANT", (request, _id, real) => new URL(request.url).pathname === "/approvals/ending"
+      ? writeRemoval(s, "nam", approval).then(real) : null);
+    const decided = await withObjectBinding(taskStub(asked.taskId), "TENANT", held,
+      () => decide(s.owner, asked.requestId));
 
-    const [decided] = await Promise.all([decide(s.owner, racing.requestId), removeMember(s.owner, "nam")]);
+    expect(decided.status).toBe(409);
+    expect(decided.body).toMatchObject({ result: { refused: "superseded", reason: "withdrawn" },
+      withdrawal: { reason: "member_removed", member: "nam" } });
+    expect((await storedRequest(s.shop.tenant, asked.taskId, asked.requestId)).record.status).toBe("withdrawn");
+    expect(linearSends()).toEqual([]);
+    // The sweep finds it withdrawn by this removal already, and the log takes it once.
+    expect(await endRemovedAsks(bindings, s.shop.tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(await endedLog(s.shop.tenant)).toHaveLength(1);
+  });
 
-    expect((await storedRequest(s.shop.tenant, approvedFirst.taskId, approvedFirst.requestId)).record.status)
-      .toBe("decided");
-    const raced = await storedRequest(s.shop.tenant, racing.taskId, racing.requestId);
-    const log = await endedLog(s.shop.tenant);
-    expect(log.some((entry) => entry.subject.requestId === approvedFirst.requestId)).toBe(false);
-    // Whichever came first, the ask settled once: the yes stood and the removal left it, or the removal ended it and the
-    // yes was refused.
-    if (raced.record.status === "decided") {
-      expect(decided.status).toBe(200);
-      expect(raced.action.withdrawal).toBeUndefined();
-      expect(log.some((entry) => entry.subject.requestId === racing.requestId)).toBe(false);
-    } else {
-      expect(raced.record.status).toBe("withdrawn");
-      expect(decided.status).toBe(409);
-      expect(log.filter((entry) => entry.subject.requestId === racing.requestId)).toHaveLength(1);
-    }
+  it("lets a decision that read the outbox before the removal committed settle once, and the sweep leaves it", async () => {
+    const s = await ownedShop();
+    const asked = await memberAsks(s, "nam");
+    const approval = await approvedRemoval(s.owner, "nam");
+    // The decision reads the outbox, which holds no removal yet, and its answer is held until the removal is written.
+    const held = namespaceWith("TENANT", (request, _id, real) => new URL(request.url).pathname === "/approvals/ending"
+      ? real().then(async (answer) => {
+        await writeRemoval(s, "nam", approval);
+        return answer;
+      })
+      : null);
+    const declined = await withObjectBinding(taskStub(asked.taskId), "TENANT", held,
+      () => decide(s.owner, asked.requestId, "decline"));
+
+    expect(declined.status).toBe(200);
+    const stored = await storedRequest(s.shop.tenant, asked.taskId, asked.requestId);
+    expect(stored.record.status).toBe("decided");
+    expect(stored.action.state).toBe("rejected");
+    expect(stored.action.withdrawal).toBeUndefined();
+    // The removal named it (no read had moved its entry), and the sweep's report says its task found it decided.
+    const reports: unknown[] = [];
+    const watched = sweepEnv((request, _id, real) => new URL(request.url).pathname === "/approvals/ended"
+      ? request.clone().json().then((body) => {
+        reports.push(...(body as { reports: unknown[] }).reports);
+        return real();
+      })
+      : null);
+    expect(await endRemovedAsks(watched, s.shop.tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(reports).toEqual([{ requestId: asked.requestId, member: "nam", at: expect.any(Number), outcome: "decided" }]);
+    expect(await endingOf(s.shop.tenant, asked.requestId)).toBeNull();
+    expect(await endedLog(s.shop.tenant)).toEqual([]);
   });
 
   it("looks at an entry written before askers were kept, and the task says whose it is", async () => {
@@ -290,8 +407,7 @@ describe("removing a member ends its asks", () => {
     expect((await storedRequest(s.shop.tenant, nam.taskId, nam.requestId)).record.status).toBe("withdrawn");
     expect((await storedRequest(s.shop.tenant, pim.taskId, pim.requestId)).record.status).toBe("pending");
     // Pim's left the outbox, since its task said it was not Nam's, so no read is held up by it.
-    const ending = await tenantCall(bindings, s.shop.tenant, `/approvals/ending?tenant=${encodeURIComponent(s.shop.tenant)}`);
-    expect(await ending.json()).toEqual({ ending: [], more: false });
+    expect(await outboxPage(s.shop.tenant)).toMatchObject({ ending: [], more: false });
   });
 });
 
@@ -299,12 +415,7 @@ describe("the removal's outbox", () => {
   it("is read a page of ENDING_PAGE at a time, and a report removes what it names once", async () => {
     const s = await ownedShop();
     const ids = Array.from({ length: ENDING_PAGE + 1 }, () => crypto.randomUUID());
-    for (const requestId of ids) {
-      const asked = await tenantCall(bindings, s.shop.tenant, "/approvals/asked", { method: "POST",
-        headers: { "content-type": "application/json", "x-approvals": "1" },
-        body: JSON.stringify({ tenant: s.shop.tenant, requestId, taskId: "planted-task", member: "nam" }) });
-      expect(asked.status).toBe(200);
-    }
+    for (const requestId of ids) await plantAsk(s.shop.tenant, requestId, "planted-task", "nam");
     // A member's ask is refused once the member is off.
     await removeWithoutSweep(s, "nam");
     const refused = await tenantCall(bindings, s.shop.tenant, "/approvals/asked", { method: "POST",
@@ -313,23 +424,201 @@ describe("the removal's outbox", () => {
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "member_off" });
 
-    const read = async () => (await (await tenantCall(bindings, s.shop.tenant,
-      `/approvals/ending?tenant=${encodeURIComponent(s.shop.tenant)}`)).json()) as
-      { ending: { requestId: string }[]; more: boolean };
-    const page = await read();
+    const page = await outboxPage(s.shop.tenant);
     expect(page.ending).toHaveLength(ENDING_PAGE);
     expect(page.more).toBe(true);
-    const report = (reports: { requestId: string }[]) => tenantCall(bindings, s.shop.tenant, "/approvals/ended", {
+    const report = (items: Page["ending"]) => tenantCall(bindings, s.shop.tenant, "/approvals/ended", {
       method: "POST", headers: { "content-type": "application/json", "x-approvals": "1" },
-      body: JSON.stringify({ tenant: s.shop.tenant,
-        reports: reports.map(({ requestId }) => ({ requestId, member: "nam", outcome: "withdrawn" })) }) });
+      body: JSON.stringify({ tenant: s.shop.tenant, reports: items.map(({ requestId, removals }) =>
+        ({ requestId, member: "nam", at: removals[0]!.at, outcome: "withdrawn" })) }) });
     expect(await (await report(page.ending)).json()).toEqual({ done: ENDING_PAGE });
     // Sent again, it finds nothing left to remove and logs nothing more.
     expect(await (await report(page.ending)).json()).toEqual({ done: 0 });
-    const rest = await read();
+    const rest = await outboxPage(s.shop.tenant);
     expect(rest.ending).toHaveLength(1);
     expect(rest.more).toBe(false);
     expect(await endedLog(s.shop.tenant)).toHaveLength(ENDING_PAGE);
+  });
+
+  it("moves past requests whose task cannot be read, so they never hold up the ones after them", async () => {
+    const s = await ownedShop();
+    const tenant = s.shop.tenant;
+    // A whole page of Nam's asks ahead of the real one in the outbox's key order ("00-" sorts before every UUID), all
+    // in a task that answers nothing but errors.
+    const stuck = Array.from({ length: ENDING_PAGE }, (_, i) => `00-stuck-${String(i).padStart(2, "0")}`);
+    for (const requestId of stuck) await plantAsk(tenant, requestId, "stuck-task", "nam");
+    const real = await memberAsks(s, "nam");
+    await removeWithoutSweep(s, "nam");
+    const stuckTask = bindings.TASK.idFromName("stuck-task");
+    const failing = { ...bindings, TASK: namespaceWith("TASK", (_request, id) =>
+      id.equals(stuckTask) ? Promise.resolve(new Response("down", { status: 500 })) : null) } as unknown as Env;
+
+    // The first step reads the stuck page: nothing is withdrawn, and it still moves past them.
+    expect(await endRemovedAsks(failing, tenant)).toEqual({ withdrawn: 0, more: true });
+    expect((await storedRequest(tenant, real.taskId, real.requestId)).record.status).toBe("pending");
+    // The next starts after them, so the real ask ends, and the stuck ones come round again behind it.
+    expect(await endRemovedAsks(failing, tenant)).toEqual({ withdrawn: 1, more: true });
+    expect((await storedRequest(tenant, real.taskId, real.requestId)).record.status).toBe("withdrawn");
+    const left = await outboxPage(tenant);
+    expect(left.ending.map((item) => item.requestId).sort()).toEqual(stuck);
+    expect(left.more).toBe(false);
+  });
+
+  it("pings the shop's feed only when a task withdrew an ask", async () => {
+    const s = await ownedShop();
+    const tenant = s.shop.tenant;
+    const waits = await memberAsks(s, "nam");
+    const declined = await memberAsks(s, "nam", "Declined parcel");
+    expect((await decide(s.owner, declined.requestId, "decline")).status).toBe(200);
+    const waitsPings = await feedPings(waits.taskId);
+    const declinedPings = await feedPings(declined.taskId);
+    await removeWithoutSweep(s, "nam");
+
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 1, more: false });
+    expect(waitsPings()).toBe(1);
+    // The declined ask's task found it decided: nothing there changed, so it told nobody.
+    expect(declinedPings()).toBe(0);
+    // Asked again about the ask it withdrew, the task answers as before and tells nobody again.
+    const removedAt = Date.parse((await storedRequest(tenant, waits.taskId, waits.requestId)).action.withdrawal!.at);
+    expect(await withdrawAt(tenant, waits.taskId, "nam", removedAt, [waits.requestId]))
+      .toEqual({ [waits.requestId]: "already_withdrawn" });
+    expect(waitsPings()).toBe(1);
+  });
+
+  it("takes a slow sweep's report only for its own removal, once the member was added and removed again", async () => {
+    const s = await ownedShop();
+    const tenant = s.shop.tenant;
+    const asked = await memberAsks(s, "nam");
+    await removeWithoutSweep(s, "nam");
+    const first = (await endingOf(tenant, asked.requestId))!.removals[0]!.at;
+    // A sweep of the first removal, held after its task withdrew the ask and before its report reaches the lookup.
+    const report = gate();
+    const slow = endRemovedAsks(sweepEnv((request, _id, real) =>
+      new URL(request.url).pathname === "/approvals/ended" ? report.before(real) : null), tenant);
+    await report.reached;
+    expect((await storedRequest(tenant, asked.taskId, asked.requestId)).record.status).toBe("withdrawn");
+    // Another sweep reports the first removal meanwhile, and the log takes the ask once.
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(await endedLog(tenant)).toHaveLength(1);
+    // Nam is added and removed again before any read moved the ask's entry, so the second removal names it too, a
+    // minute later on the clock.
+    expect((await asSession(s.owner, "POST", "/v1/team/add", { member: "nam" })).status).toBe(200);
+    const second = first + 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(second);
+    await removeWithoutSweep(s, "nam");
+    vi.spyOn(Date, "now").mockRestore();
+    const named = [expect.objectContaining({ member: "nam", at: second })];
+    expect((await endingOf(tenant, asked.requestId))?.removals).toEqual(named);
+
+    report.open();
+    expect(await slow).toEqual({ withdrawn: 1, more: false });
+    // The late report named the first removal: it neither ended the second's record nor logged the ask again.
+    expect((await endingOf(tenant, asked.requestId))?.removals).toEqual(named);
+    expect(await endedLog(tenant)).toHaveLength(1);
+    // The second removal's own sweep finds the ask ended before it: its record goes, and nothing more is logged.
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(await endingOf(tenant, asked.requestId)).toBeNull();
+    expect(await endedLog(tenant)).toHaveLength(1);
+  });
+
+  it("never reaches another shop's request, whatever its record names", async () => {
+    const a = await ownedShop();
+    const b = await ownedShop();
+    const theirs = await memberAsks(b, "nam");
+    // A record in shop A's outbox that names shop B's task and request.
+    await plantAsk(a.shop.tenant, theirs.requestId, theirs.taskId, "nam");
+    await removeWithoutSweep(a, "nam");
+    expect((await endingOf(a.shop.tenant, theirs.requestId))?.taskId).toBe(theirs.taskId);
+
+    // B's task answers A's sweep as if it held nothing: the request stays B's and waits.
+    expect(await endRemovedAsks(bindings, a.shop.tenant)).toEqual({ withdrawn: 0, more: false });
+    const stored = await storedRequest(b.shop.tenant, theirs.taskId, theirs.requestId);
+    expect(stored.record.status).toBe("pending");
+    expect(stored.action.withdrawal).toBeUndefined();
+    // B's own decision reads B's outbox only, and settles it.
+    expect((await decide(b.owner, theirs.requestId, "decline")).status).toBe(200);
+    expect((await storedRequest(b.shop.tenant, theirs.taskId, theirs.requestId)).record.status).toBe("decided");
+    expect(await endedLog(a.shop.tenant)).toEqual([]);
+    expect(await endedLog(b.shop.tenant)).toEqual([]);
+  });
+
+  it("refuses a withdrawal past its bounds or for someone off the roster, and takes one at its bounds", async () => {
+    const s = await ownedShop();
+    const tenant = s.shop.tenant;
+    const asked = await memberAsks(s, "nam");
+    const ask = (fields: Record<string, unknown>) => taskStub(asked.taskId).fetch(new Request(
+      "https://task/requests/withdraw", { method: "POST",
+        headers: { "content-type": "application/json", "x-tenant": tenant, "x-control": "1" },
+        body: JSON.stringify({ member: "nam", routineIds: [], removedAt: Date.now(), requestIds: [asked.requestId],
+          ...fields }) }));
+    const ids = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+    // A name off the roster (only a roster member is ever removed), one routine more than a shop keeps, one request
+    // more than a call may name, no request at all, and a time that is not a whole millisecond.
+    for (const fields of [{ member: "zed" }, { member: "Nam" }, { member: 7 }, { routineIds: ids(MAX_ROUTINES + 1) },
+      { requestIds: [asked.requestId, ...ids(MAX_NAMED_REQUESTS)] }, { requestIds: [] }, { removedAt: 1.5 }]) {
+      const answer = await ask(fields);
+      expect(answer.status, Object.keys(fields)[0]).toBe(400);
+      expect(await answer.json()).toEqual({ error: "invalid_request" });
+    }
+    expect((await storedRequest(tenant, asked.taskId, asked.requestId)).record.status).toBe("pending");
+
+    // Every routine a shop keeps, and every request a call may name, are taken.
+    const answer = await ask({ routineIds: ids(MAX_ROUTINES), requestIds: [asked.requestId, ...ids(MAX_NAMED_REQUESTS - 1)] });
+    expect(answer.status).toBe(200);
+    const { outcomes } = (await answer.json()) as { outcomes: Record<string, string> };
+    expect(Object.keys(outcomes)).toHaveLength(MAX_NAMED_REQUESTS);
+    expect(outcomes[asked.requestId]).toBe("withdrawn");
+  });
+});
+
+describe("an outbox that cannot be read", () => {
+  it("refuses a person's decision 503 and leaves the ask waiting, sending nothing", async () => {
+    const s = await ownedShop();
+    const asked = await memberAsks(s, "nam");
+    await removeWithoutSweep(s, "nam");
+
+    const refused = await withObjectBinding(taskStub(asked.taskId), "TENANT", outboxDown(),
+      () => decide(s.owner, asked.requestId));
+
+    expect(refused.status).toBe(503);
+    expect(refused.body).toMatchObject({ error: "approvals_unavailable" });
+    expect((await storedRequest(s.shop.tenant, asked.taskId, asked.requestId)).record.status).toBe("pending");
+    expect(linearSends()).toEqual([]);
+  });
+
+  it("refuses the owner's link and the old action route 503, pushing nothing to LINE", async () => {
+    const { s, reply } = await nightReply();
+    await removeWithoutSweep(s, "nam");
+
+    await withObjectBinding(taskStub(reply.taskId), "TENANT", outboxDown(), async () => {
+      const pressed = await linkPost(reply, "decision", { approve: true });
+      expect(pressed.status).toBe(503);
+      expect(pressed.body).toMatchObject({ error: "decision_unavailable" });
+      const old = await oldRoute(s, reply);
+      expect(old.status).toBe(503);
+      expect(await old.json()).toEqual({ error: "approvals_unavailable" });
+    });
+
+    expect(line.pushes()).toBe(0);
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).record.status).toBe("pending");
+  });
+
+  it("refuses a settle under the allowance 503 while the member is still on the team", async () => {
+    const { s, routine, reply } = await nightReply();
+    const current = await tenantCall(bindings, s.shop.tenant,
+      `/routines/allowance?tenant=${encodeURIComponent(s.shop.tenant)}&routineId=${encodeURIComponent(routine.id)}`);
+    const { allowance } = (await current.json()) as { allowance: { id: string } };
+
+    // The allowance holds, so only the outbox, read after it, stands between the runner and the settle.
+    const refused = await withObjectBinding(taskStub(reply.taskId), "TENANT", outboxDown(), () =>
+      taskStub(reply.taskId).fetch(new Request(`https://task/requests/${encodeURIComponent(reply.actionId)}/allowance`, {
+        method: "POST", headers: { "content-type": "application/json", "x-tenant": s.shop.tenant, "x-routines": "1" },
+        body: JSON.stringify({ allowanceId: allowance.id }) })));
+
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "approvals_unavailable" });
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).record.status).toBe("pending");
+    expect(line.pushes()).toBe(0);
   });
 });
 
@@ -375,6 +664,31 @@ async function nightReply(): Promise<{ s: Owned; routine: RoutineView; reply: Re
 }
 
 describe("a removed member's night reply", () => {
+  it("ends a reply its member asked when the routine that claimed it was deleted before the removal", async () => {
+    const { s, routine, reply } = await nightReply();
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action.askedBy).toBe("nam");
+    const ask = await asSession<{ request: ApprovalRequest }>(s.owner, "POST", "/v1/routines/removal",
+      { routineId: routine.id, name: "Answer order questions" });
+    expect(ask.status, JSON.stringify(ask.body)).toBe(200);
+    expect((await asSession(s.owner, "POST", "/v1/routines/removal/decision",
+      { approval: ask.body.request.id, seenRevision: ask.body.request.revision, approve: true })).status).toBe(200);
+    expect((await asSession(s.owner, "POST", "/v1/routines/remove",
+      { routineId: routine.id, approval: ask.body.request.id })).status).toBe(200);
+    // Deleting the routine left its reply waiting for the owner.
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).record.status).toBe("pending");
+
+    await removeMember(s.owner, "nam");
+
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action).toMatchObject({ state: "proposed",
+      withdrawal: { reason: "member_removed", member: "nam" } });
+    expect(await linkView(reply)).toMatchObject({ state: "withdrawn" });
+    const pressed = await linkPost(reply, "decision", { approve: true });
+    expect(pressed.status).toBe(409);
+    expect(pressed.body).toMatchObject({ error: "withdrawn" });
+    expect(line.pushes()).toBe(0);
+    expect(await endedLog(s.shop.tenant)).toHaveLength(1);
+  });
+
   it("ends on the owner's link too, which shows it ended and sends nothing", async () => {
     const { s, routine, reply } = await nightReply();
     expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action.claim)
@@ -418,14 +732,24 @@ describe("the old action route", () => {
   it("refuses a removed member's reply as withdrawn", async () => {
     const { s, reply } = await nightReply();
     await removeWithoutSweep(s, "nam");
-    const refused = await taskStub(reply.taskId).fetch(new Request(
-      `https://task/actions/${encodeURIComponent(reply.actionId)}/decision`, { method: "POST",
-        headers: { "content-type": "application/json", "x-tenant": s.shop.tenant },
-        body: JSON.stringify({ approve: true, by: "owner" }) }));
+    const refused = await oldRoute(s, reply);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "withdrawn" });
     expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action).toMatchObject({ state: "proposed",
       withdrawal: { reason: "member_removed", member: "nam" } });
     expect(line.pushes()).toBe(0);
+  });
+
+  it("answers a withdrawn reply as withdrawn past its expiry too, and never marks it expired", async () => {
+    const { s, reply } = await nightReply();
+    await removeMember(s.owner, "nam");
+    const { action } = await storedRequest(s.shop.tenant, reply.taskId, reply.actionId);
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse(action.expiresAt) + 60_000);
+    const refused = await oldRoute(s, reply);
+    vi.spyOn(Date, "now").mockRestore();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toEqual({ error: "withdrawn" });
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action).toMatchObject({ state: "proposed",
+      withdrawal: { reason: "member_removed", member: "nam" } });
   });
 });

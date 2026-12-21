@@ -62,10 +62,12 @@ import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import { effectiveActionState, type ActionProposalJSON, type AttemptJSON, type DraftJSON, type TaskDocJSON, type TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
 import { heldFor } from "./routine-store";
+import { TEAM_ROSTER } from "./team-roster";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import { postUpdate } from "./update-store";
 
-const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
+/// The roster (team-roster.ts): every member an operator may ask.
+const WORKER_MEMBERS = TEAM_ROSTER;
 export type WorkerMember = (typeof WORKER_MEMBERS)[number];
 
 /// What an operator asks a member to do. A reply names a customer's message the shop already holds, so the draft can

@@ -183,17 +183,23 @@ describe("the owner's page", () => {
     expect(screen.getByText("Ended")).toBeTruthy();
     expect(screen.queryAllByRole("button")).toEqual([]);
     expect(screen.queryByRole("status")).toBeNull();
+    // Nothing was pressed, so the focus stays where the page left it.
+    expect(document.activeElement).toBe(document.body);
   });
 
-  it("shows the ended request, never an answer someone else gave, when a press finds its member was removed", async () => {
+  it("reads the ended request's status line first when a press finds its member was removed, never an answer someone gave", async () => {
     const decide = vi.fn(() => Promise.reject(new ApiError(409, "withdrawn", sampleView({ state: "withdrawn" }))));
     renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()), decide }));
     fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
 
-    expect(await screen.findByText("Nam was removed from the team, so this request ended. Nothing was sent to Ploy.")).toBeTruthy();
+    const heading = await screen.findByRole("heading",
+      { name: "Nam was removed from the team, so this request ended. Nothing was sent to Ploy." });
     expect(decide).toHaveBeenCalledTimes(1);
-    // No "already answered" banner: nobody answered it, and the card itself says why it ended.
-    expect(screen.queryByRole("status")).toBeNull();
+    // The pressed button is gone, and the focus is on the ended card's heading, so a screen reader reads why it ended first.
+    expect(document.activeElement).toBe(heading);
+    // The one polite line says only that the press changed nothing: nobody answered it.
+    expect(screen.getByRole("status").textContent).toBe("This request had already ended, so your answer was not used.");
+    expect(screen.queryByText(/already answered/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 

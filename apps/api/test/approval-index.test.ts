@@ -7,6 +7,7 @@ import type { ActionProposalJSON } from "../src/task-object";
 import { tenantCall, tenantDelete, tenantPrune, tenantStub } from "../src/tenant-data";
 import { adminFetch, tenantSession, trustedTaskPut } from "./authenticated-fixtures";
 import { joinHelper, plantRequest, setupShop, shopTask } from "./people-fixtures";
+import { namespaceWith, withObjectBinding } from "./object-bindings";
 
 // The shop's approval lookup (approval-index.ts; docs/pilot-api.md, "How the shop's approvals are found"): which task
 // holds each approval-core request, which may still be open, and the settled ones newest first. Through the real Worker
@@ -180,41 +181,6 @@ async function forgetLookup(tenant: string): Promise<void> {
   await runInDurableObject(tenantStub(bindings, tenant), async (_instance, state) => {
     await state.storage.delete([...(await state.storage.list({ prefix: "appr" })).keys()]);
   });
-}
-
-/// Runs `body` with one object's own binding swapped, as when that object's call to another fails, and puts the
-/// original back.
-async function withObjectBinding<T>(stub: DurableObjectStub, binding: "TASK" | "TENANT", replacement: unknown,
-  body: () => Promise<T>): Promise<T> {
-  let original: unknown;
-  await runInDurableObject(stub, (instance) => {
-    const object = instance as unknown as { env: Record<string, unknown> };
-    original = object.env;
-    object.env = { ...object.env, [binding]: replacement };
-  });
-  try {
-    return await body();
-  } finally {
-    await runInDurableObject(stub, (instance) => {
-      (instance as unknown as { env: unknown }).env = original;
-    });
-  }
-}
-
-/// A namespace that hands every call to the real one, except those `answer` takes over.
-function namespaceWith(binding: "TASK" | "TENANT",
-  answer: (request: Request, id: DurableObjectId, real: () => Promise<Response>) => Promise<Response> | null) {
-  const namespace = bindings[binding];
-  return {
-    idFromName: (name: string) => namespace.idFromName(name),
-    get: (id: DurableObjectId) => {
-      const stub = namespace.get(id);
-      return { fetch: (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = new Request(input, init);
-        return answer(request, id, () => stub.fetch(request)) ?? stub.fetch(request);
-      } };
-    },
-  };
 }
 
 /// The requests newest asked first, then by id, as the approvals list orders them, from their records in their tasks.

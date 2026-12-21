@@ -86,6 +86,9 @@ export type OwnerStrings = {
   unknownTitle: string;
   alreadyAnswered: (clock: string | null) => string;
   nothingSentTwice: string;
+  /// Over the ended card when the owner's press found the request already ended by its member's removal (item 373):
+  /// nobody answered it, and the press changed nothing.
+  endedBeforeAnswer: string;
 
   /// When one of the owner's helpers decided (docs/people.md): the canvas's "Approved by Mint at 19:42." under the
   /// outcome, and the outcome's own sentence with the helper in it instead of "You".
@@ -185,6 +188,7 @@ export const en: OwnerStrings = {
       ? `This request was already answered at ${clock}, so your answer was not used.`
       : "This request was already answered, so your answer was not used.",
   nothingSentTwice: "Nothing was sent twice.",
+  endedBeforeAnswer: "This request had already ended, so your answer was not used.",
 
   approvedBy: (helper, clock) => (clock ? `Approved by ${helper} at ${clock}.` : `Approved by ${helper}.`),
   declinedBy: (helper, clock) => (clock ? `Declined by ${helper} at ${clock}.` : `Declined by ${helper}.`),

@@ -174,6 +174,12 @@ export type ActionProposalJSON = {
   /// approval-core's `allowanceCovers` to read. Only the runner sets it (`x-routines`, `proposeAction`); a reply proposed
   /// any other way has none, so no allowance can ever cover it.
   claim?: ReplyClaim;
+  /// The team member who asked this action's request, as the shop's approval lookup named it when the request opened
+  /// (item 373, approval-index.ts `POST /approvals/asked`): the asking attempt's executor, or the member whose routine
+  /// claimed a night reply, and null when no member asked it. A removal ends the request by it, so a night reply stays
+  /// its member's ask after the routine that claimed it is deleted. Absent on an action from before askers were bound,
+  /// and on one with no shop, which a removal checks by the asking attempt and the member's routines instead.
+  askedBy?: string | null;
   /// Why approval-core withdrew this action's request, set in the same write as the withdrawal (item 373): the team
   /// member who asked was removed. The action itself stays as it was asked and is never begun, since only a decided
   /// request moves it on; this says only why every surface shows the ask ended.
