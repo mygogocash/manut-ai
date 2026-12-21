@@ -188,22 +188,34 @@ const PASSWORD_WORDS: readonly { words: RegExp; value: "any" | "digits" }[] = [
   },
 ];
 
-/** Quotes and brackets that open a value, and those that close it with the marks that end a sentence or a phrase. */
+/** Quotes and brackets that open a value, and those that close it with the marks that end a sentence or a phrase
+ *  (`withoutClosing`). */
 const OPENS = /^["'“‘„«「『([]+/u;
-const CLOSES = /["'”’»」』)\].,!?]+$/u;
+const CLOSES: ReadonlySet<string> = new Set(['"', "'", "”", "’", "»", "」", "』", ")", "]", ".", ",", "!", "?"]);
 /** A value in quotes, opened and closed ("'s" opens nothing), by a Swedish or a Finnish quote too ('’sol’'). */
 const QUOTED = new RegExp(`^["'“‘„«「『${OPEN_TOO}].*["'${CLOSE_QUOTES}][.,!?)\\]]*$`, "u");
 /** Every quote and bracket a PIN's or a code's digits may stand in, whichever way a language turns them ('PIN: ’4821’',
  *  '„4821“', '»4821«'), the spaces inside them ('PIN : « 4821 »'), and the marks that end a sentence or a phrase after
  *  them. Only a value in quotes holds a space (`QUOTED_PIECE`): read whole, one holding other words as well is no code,
- *  and after a colon its words are read one by one (`givesPassword`). */
-const AROUND_DIGITS = /^[\s"'“‘„‚«‹「『”’»›」』([]+|[\s"'“‘„‚«‹「『”’»›」』)\].,!?]+$/gu;
-/** A value that ends its phrase though more follows: "coffeelover, ask the staff for a new one". */
-const ENDS_PHRASE = /[,)\]]["'”’»」』]*$/u;
+ *  and after a colon its words are read one by one (`givesPassword`). What stands before the digits is matched from the
+ *  start; what stands after them is read back from the end (`digitsWithin`). */
+const BEFORE_DIGITS = /^[\s"'“‘„‚«‹「『”’»›」』([]+/u;
+const AFTER_DIGITS: ReadonlySet<string> = new Set(['"', "'", "“", "‘", "„", "‚", "«", "‹", "「", "『", "”", "’", "»", "›", "」", "』", ")",
+  "]", ".", ",", "!", "?"]);
+const SPACE = /^\s$/u;
+/** A value that ends its phrase though more follows ("coffeelover, ask the staff for a new one"): it ends in a comma or a
+ *  closing bracket, with only closing quotes after it (`endsWithPhraseMark`). */
+const PHRASE_MARKS: ReadonlySet<string> = new Set([",", ")", "]"]);
+const QUOTES_AFTER: ReadonlySet<string> = new Set(['"', "'", "”", "’", "»", "」", "』"]);
+/** A piece made only of pictures (emoji, a skin tone, a flag, and what joins them): it says how the words feel, not more of
+ *  them, so a value straight before one ends its phrase ("correct horse battery staple" and a smiling face), as one before a
+ *  comma does. The joiner and the selector that asks for a picture are named by their properties, as the others are: written
+ *  as characters, one straight after the other reads as a combining sequence in a class of single characters. */
+const PICTURES = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{Join_Control}\p{Variation_Selector}]+$/u;
 /** The words that close a sentence in Thai (its polite words), Japanese and Korean (their "is"), with nothing more said in it:
  *  a value straight before one ends its phrase, as one before a comma does ("รหัสไวไฟคือ coffeelover ค่ะ", "パスワードは cafe
  *  です"). Any other word in those scripts may carry the sentence on ("パスワードは Settings で変えます"), so it ends nothing. */
-const CLOSING_WORD = wordsIn("^(?:ครับ|คับ|ค่ะ|คะ|ค่า|นะ(?:คะ|ครับ)?|จ้ะ|จ้า|です|でした|だ|입니다|이에요|예요)$", "u");
+const CLOSING_WORD = wordsIn("^(?:ครับผม|ครับ|คับ|ค่ะ|คะ|ค่า|นะ(?:คะ|ครับ)?|จ้ะ|จ้า|です|でした|だ|입니다|이에요|예요)$", "u");
 /** A plain word of a passphrase: Latin letters, with a hyphen or an apostrophe inside it, as password generators join words
  *  ("correct-horse-battery-staple") and as English writes "Mali's" and "don't". Each part between hyphens counts as a word.
  *  Thai, Chinese, Japanese and Korean are letters too, but a run of them is the sentence around a password, which those
@@ -236,7 +248,8 @@ const SENTENCE_WORDS: ReadonlySet<string> = new Set([
   // When, how often, how much and where.
   "very", "too", "quite", "rather", "really", "just", "only", "also", "even", "still", "already", "always", "usually", "often",
   "sometimes", "rarely", "seldom", "ever", "again", "now", "soon", "later", "today", "tonight", "tomorrow", "yesterday",
-  "hourly", "daily", "weekly", "monthly", "yearly", "annually", "here", "there", "everywhere", "somewhere", "anywhere",
+  "hourly", "daily", "weekly", "biweekly", "fortnightly", "monthly", "quarterly", "yearly", "annually", "here", "there",
+  "everywhere", "somewhere", "anywhere",
   "nowhere", "first", "last", "ago", "yet", "twice", "almost", "maybe", "perhaps", "please", "o'clock",
   // Numbers.
   "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
@@ -338,8 +351,34 @@ function numberKind(text: string): "card_number" | "id_number" | null {
   return null;
 }
 
+/** Where `text` ends once the characters at its end that `strip` takes are left out, read back from the end one character at
+ *  a time. A pattern anchored at the end ("[.,!?]+$") is tried again from every place before it, which takes the square of a
+ *  long run of such characters (item 364b's review measured 0.8 seconds for 40,000); this reads each once. Every character
+ *  these take is one UTF-16 unit, so half of a pair, an emoji's, is never taken. */
+function endWithout(text: string, strip: (char: string) => boolean): number {
+  let end = text.length;
+  while (end > 0 && strip(text[end - 1]!)) end -= 1;
+  return end;
+}
+
+/** `token` without the quotes, brackets and marks that close it (`CLOSES`). */
+const withoutClosing = (token: string): string => token.slice(0, endWithout(token, (c) => CLOSES.has(c)));
+
+/** A PIN's or a code's token without the quotes, brackets, spaces and marks around its digits (`BEFORE_DIGITS` and
+ *  `AFTER_DIGITS`). */
+function digitsWithin(token: string): string {
+  const from = token.replace(BEFORE_DIGITS, "");
+  return from.slice(0, endWithout(from, (c) => AFTER_DIGITS.has(c) || SPACE.test(c)));
+}
+
+/** Whether `token` ends in a mark that ends a phrase (`PHRASE_MARKS`), with only closing quotes after it. */
+function endsWithPhraseMark(token: string): boolean {
+  const end = endWithout(token, (c) => QUOTES_AFTER.has(c));
+  return end > 0 && PHRASE_MARKS.has(token[end - 1]!);
+}
+
 /** Whether `token` is the password a password word gave: for a PIN or a code, 4 to 12 digits in any quotes or brackets
- *  (`AROUND_DIGITS`); for a password, anything in quotes, or four characters or more with a digit or a symbol in them,
+ *  (`digitsWithin`); for a password, anything in quotes, or four characters or more with a digit or a symbol in them,
  *  except a web or an email address ("password reset: shop.com/reset" says where to go). `plainWord`: a plain word counts
  *  as well, since it alone follows "is" or a colon and ends its phrase ("the wifi password is coffeelover"); with more
  *  after it, it is a sentence about a password ("the password is on the router"), and straight after the word, a kind of
@@ -347,11 +386,13 @@ function numberKind(text: string): "card_number" | "id_number" | null {
 function isValue(token: string, value: "any" | "digits", plainWord: boolean): boolean {
   if (RUN.test(token)) return false;
   if (value === "digits") {
-    const digits = token.replace(AROUND_DIGITS, "");
+    const digits = digitsWithin(token);
     return DIGITS.test(digits) && digits.length >= MIN_CODE && digits.length <= MAX_CODE;
   }
-  const core = token.replace(OPENS, "").replace(CLOSES, "");
-  if (!core) return false;
+  const core = withoutClosing(token.replace(OPENS, ""));
+  // Pictures alone say how the words feel and are typed as no password is ('Wifi password: ask the staff' and a flag), though
+  // a flag or a thumb with a skin tone is four characters of symbols.
+  if (!core || PICTURES.test(core)) return false;
   if (ADDRESS.test(core)) return false;
   if (QUOTED.test(token)) return true;
   if (core.length >= MIN_PASSWORD && NOT_WORDLIKE.test(core)) return true;
@@ -422,11 +463,12 @@ function sentenceWord(part: string): boolean {
 }
 
 /** Whether the value at `tokens[i]` ends its phrase: it is the last of its sentence (`valueSpan`), it ends with a mark that ends
- *  a phrase ("coffeelover, ask the staff"), or a word closing a sentence in Thai, Japanese or Korean comes next
- *  (`CLOSING_WORD`). */
+ *  a phrase ("coffeelover, ask the staff"), or what comes next is a word closing a sentence in Thai, Japanese or Korean
+ *  (`CLOSING_WORD`) or only pictures (`PICTURES`: "coffeelover" and a smiling face). */
 function endsPhrase(tokens: readonly string[], i: number): boolean {
   const next = tokens[i + 1];
-  return next === undefined || ENDS_PHRASE.test(tokens[i] ?? "") || CLOSING_WORD.test(next);
+  if (next === undefined || endsWithPhraseMark(tokens[i] ?? "")) return true;
+  return CLOSING_WORD.test(next) || PICTURES.test(withoutClosing(next));
 }
 
 /** Whether the plain words from `tokens[start]` to the end of their phrase (`endsPhrase`) are a password of several words, a
@@ -435,13 +477,14 @@ function endsPhrase(tokens: readonly string[], i: number): boolean {
  *  (`SENTENCE_WORDS`), the first not one that says what to do or where the password is (`LEADING_WORDS`), and
  *  `MIN_PASSWORD` characters or more in all, the spaces between them left out, as for one word. Words with anything else
  *  among them (a digit, a mark, Thai) are no passphrase here, though a word holding a digit or a mark is a password by
- *  itself (`isValue`). At most `MAX_PHRASE_WORDS` words are read, so the scan is bounded however long the words after the
- *  password word are. */
+ *  itself (`isValue`). At most `MAX_PHRASE_WORDS` words are read, and each in one pass from either end (`OPENS` is anchored
+ *  at its start, and `withoutClosing` reads back from its end), so this takes time in proportion to the words it reads,
+ *  however long they are. */
 function givesPhrase(tokens: readonly string[], start: number, fewest: number): boolean {
   let words = 0;
   let length = 0;
   for (let i = start; i < tokens.length; i++) {
-    const core = (tokens[i] ?? "").replace(OPENS, "").replace(CLOSES, "");
+    const core = withoutClosing((tokens[i] ?? "").replace(OPENS, ""));
     if (!PLAIN_WORD.test(core)) return false;
     const parts = core.split("-");
     words += parts.length;
