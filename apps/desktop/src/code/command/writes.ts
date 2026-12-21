@@ -117,7 +117,7 @@ export function fileOptions(name: string, args: readonly string[], gnu: boolean)
     const end = words.indexOf("--");
     return !(end < 0 ? words : words.slice(0, end)).some(isOption);
   }
-  return optionsOf({ ...(FILES[name] ?? {}), literal: true }, words) === null;
+  return optionsOf({ ...FILES[name], literal: true }, words) === null;
 }
 
 // ---- git's changing subcommands (git 2.54.0, `git <sub> -h`) ----------------------------------------------------------
@@ -351,11 +351,11 @@ const WRITE_OPTIONS: Record<string, Known> = { ...GIT, ...OTHERS };
 
 /** Whether every option of a step that writes, deletes or sends is on its list (item 287b). A key with no list takes no
  *  option at all. */
-export const writeOptions = (key: string, args: readonly string[]) => optionsOf({ ...(WRITE_OPTIONS[key] ?? {}), literal: true }, args) === null;
+export const writeOptions = (key: string, args: readonly string[]) => optionsOf({ ...WRITE_OPTIONS[key], literal: true }, args) === null;
 
 /** The words of such a step that are no option and no option's value, read with its list: what it names. */
 export function writeOperands(key: string, args: readonly string[]): string[] {
   const out: string[] = [];
-  optionsOf({ ...(WRITE_OPTIONS[key] ?? {}), literal: true }, args, false, undefined, (w) => out.push(w));
+  optionsOf({ ...WRITE_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
   return out;
 }
