@@ -379,22 +379,54 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     if (locale === "zh") expect(hint).not.toContain("发送邀请");
   });
 
+  const ONE_HOUR: Record<LinkLocale, string> = {
+    en: "1 hour",
+    th: "1 ชั่วโมง",
+    ja: "1 時間",
+    ko: "1시간",
+    zh: "1 小时",
+  };
+  const TWENTY_FOUR_HOURS: Record<LinkLocale, string> = {
+    en: "24 hours",
+    th: "24 ชั่วโมง",
+    ja: "24 時間",
+    ko: "24시간",
+    zh: "24 小时",
+  };
+  const HOUR_UNIT: Record<LinkLocale, RegExp> = {
+    en: /\bhours?\b/i,
+    th: /ชั่วโมง/,
+    ja: /時間/,
+    ko: /시간/,
+    zh: /小时/,
+  };
+
   it.each(ALL_LANGUAGES)("states 1 hour, 24 hours, or no duration accurately for each delete link variant, in %s", (locale) => {
     const s = deleteStrings(locale);
-    expect(s.expiredTitle).toContain("1");
+    const oneHour = ONE_HOUR[locale];
+    const oneDay = TWENTY_FOUR_HOURS[locale];
+    expect(s.expiredTitle).toContain(oneHour);
     expect(s.expiredTitle).not.toContain("24");
-    expect(s.linkExpiredBody).toContain("1");
+    expect(s.expiredTitle).not.toContain(oneDay);
+    expect(s.linkExpiredBody).toContain(oneHour);
     expect(s.linkExpiredBody).not.toContain("24");
+    expect(s.linkExpiredBody).not.toContain(oneDay);
     expect(s.linkExpiredBody).toContain("Manut AI");
-    expect(s.expiredTitle24).toContain("24");
-    expect(s.linkExpiredBody24).toContain("24");
+    expect(s.expiredTitle24).toContain(oneDay);
+    expect(s.expiredTitle24).not.toContain(oneHour);
+    expect(s.linkExpiredBody24).toContain(oneDay);
+    expect(s.linkExpiredBody24).not.toContain(oneHour);
     expect(s.linkExpiredBody24).toContain("Manut AI");
-    expect(s.operatorLinkExpiredBody).toContain("24");
+    expect(s.operatorLinkExpiredBody).toContain(oneDay);
+    expect(s.operatorLinkExpiredBody).not.toContain(oneHour);
     expect(s.operatorLinkExpiredBody).toContain("Manut AI");
-    expect(s.unknownExpiredTitle).not.toMatch(/\b(1|24)\b/);
-    expect(s.linkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
+    for (const unknown of [s.unknownExpiredTitle, s.linkExpiredBodyUnknown, s.operatorLinkExpiredBodyUnknown]) {
+      expect(unknown).not.toContain(oneHour);
+      expect(unknown).not.toContain(oneDay);
+      expect(unknown).not.toMatch(HOUR_UNIT[locale]);
+      expect(unknown).not.toMatch(/\b(1|24)\b/);
+    }
     expect(s.linkExpiredBodyUnknown).toContain("Manut AI");
-    expect(s.operatorLinkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
     expect(s.operatorLinkExpiredBodyUnknown).toContain("Manut AI");
     expect(s.expiredHint).toContain("Manut AI");
     expect(s.operatorExpiredHint).toContain("Manut AI");
