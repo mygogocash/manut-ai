@@ -106,21 +106,37 @@ export function strangePmOption(words: string[], from: number, to: number, pm: s
 
 const SCHEME = /^(?:git\+)?[a-z][a-z0-9+.-]*:/i;
 const ARCHIVE = /\.(?:tgz|tar\.gz|tar)$/i;
+/** npm-package-arg's folder and file forms that the slash and scheme checks miss (its `isPosixFile`): `.`, `..`, `.foo`
+ *  and `~/`. `~1.2.3` is a range. */
+const FROM_DISK = /^(?:\.|~[\\/])/;
 
-/** A package named by where it is fetched from rather than by its name: asking it reaches a computer the words name, and
- *  the address can carry anything out. Read as npm-package-arg reads a package's words (item 287b, the fifth review of
- *  #1221, where `pnpm view a@attacker.example:x/y.git`, `pnpm view x@gitlab:a/b` and `pnpm view owner/repo` each asked a
- *  host by git): a scheme (`git+ssh:`, `gitlab:`, `sourcehut:`), a host after any user (`a@host.example:x/y.git`), a
- *  slash or an archive in a name that is not a scope's (`owner/repo` is GitHub's short form), or a scheme, a slash or an
- *  archive after the `@` that ends a name (`x@gitlab:a/b`, `x@owner/repo`). A scope's own `@`, and a version or a tag
- *  after a name (`@scope/pkg@1.2.3`, `react@19`), are none. */
-export function pkgAddress(word: string): boolean {
+/** A word as a URL parser reads it, which hosted-git-info's `new URL` is: every tab and newline dropped, and the spaces
+ *  and control characters at either end (the WHATWG URL standard), so `' gist:abc'` and `'gi<tab>st:abc'` name gist. */
+const asUrlReads = (word: string) => word.replace(/[\t\n\r]/g, "").replace(/^[\p{Cc}\s]+|[\p{Cc}\s]+$/gu, "");
+
+function addressAsWritten(word: string): boolean {
   if (word.includes("://") || SCHEME.test(word) || /^[^@]+@[^:.]+\.[^:]+:.+$/i.test(word)) return true;
   const end = word.indexOf("@", word.startsWith("@") ? 1 : 0);
   const name = end > 0 ? word.slice(0, end) : word;
-  if (!name.startsWith("@") && (/[\\/]/.test(name) || ARCHIVE.test(name))) return true;
-  const spec = end > 0 ? word.slice(end + 1) : "";
-  return SCHEME.test(spec) || /[\\/]/.test(spec) || ARCHIVE.test(spec);
+  if (!name.startsWith("@") && (/[\\/]/.test(name) || ARCHIVE.test(name) || FROM_DISK.test(name))) return true;
+  if (end <= 0) return false;
+  // No registry version, range or tag holds a `/`, `\`, `:` or `@` (a tag must survive `encodeURIComponent`), so any of
+  // them after the name is an address: `x@1:p@gist.github.com:abc123` asks gist by git.
+  const spec = asUrlReads(word.slice(end + 1));
+  return /[\\/:@]/.test(spec) || ARCHIVE.test(spec) || FROM_DISK.test(spec);
+}
+
+/** A package named by where it is fetched from rather than by its name: asking it reaches a computer the words name, and
+ *  the address can carry anything out. Read as npm-package-arg reads a package's words (item 287b, the fifth and sixth
+ *  reviews of #1221, where `pnpm view a@attacker.example:x/y.git`, `pnpm view x@gitlab:a/b`, `pnpm view owner/repo` and
+ *  `pnpm view ' gist:abc'` each asked a host by git, and `pnpm view x@..` read the folder above the project): a scheme
+ *  (`git+ssh:`, `gitlab:`, `sourcehut:`), a host after any user (`a@host.example:x/y.git`), a slash, an archive or a
+ *  folder in a name that is not a scope's (`owner/repo` is GitHub's short form), or a slash, `:`, `@`, an archive or a
+ *  folder after the `@` that ends a name (`x@gitlab:a/b`, `x@owner/repo`, `x@..`). A scope's own `@`, and a version or a
+ *  tag after a name (`@scope/pkg@1.2.3`, `react@~1.2.3`), are none. Each word is read both as written, as
+ *  npm-package-arg reads it first (`' @host.example:x'` is the scp form), and as a URL parser reads it. */
+export function pkgAddress(word: string): boolean {
+  return addressAsWritten(word) || addressAsWritten(asUrlReads(word));
 }
 
 /** A package manager's own subcommands: none of them runs a script of the project's by its name. */

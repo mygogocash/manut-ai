@@ -47,11 +47,12 @@ function packageManager(words: string[], where: Where): Verdict {
   // one it is read with (item 287b): `pnpm install --config.script-shell=./x.sh` runs every install script through the
   // shell it names. exec, x and dlx hand theirs to the tool they run, which `tool` reads, and config asks on any below.
   // pnpm hands view, info and show to npm (`pnpm view --help` prints npm's), so their options are read with npm's lists.
-  // It does so only for its first word (a `switch` on it in pnpm's own code), and it has no explain: after an option, or
-  // explain anywhere, it runs a program of that name (item 287b, the fifth review of #1221), and `pnpm --silent view
-  // '+!touch pwned' +q package.json` runs vim's `view`, which runs the command.
+  // It does so only for its first word (a `switch` on it in pnpm's own code): after an option it runs a program of that
+  // name (item 287b, the fifth review of #1221), and `pnpm --silent view '+!touch pwned' +q package.json` runs vim's
+  // `view`, which runs the command. explain is npm's alone: pnpm, bun and yarn 1 have none, and run a script or a
+  // program of that name (the sixth review).
   const toNpm = pm === "pnpm" && ["view", "info", "show"].includes(sub) && at === 1;
-  const asProgram = pm === "pnpm" && (["view", "info", "show"].includes(sub) ? at !== 1 : sub === "explain");
+  const asProgram = (sub === "explain" && pm !== "npm") || (pm === "pnpm" && ["view", "info", "show"].includes(sub) && at !== 1);
   const lists = toNpm ? "npm" : pm;
   if (PM_OWN.has(sub) && !["exec", "x", "dlx", "config"].includes(sub) && strangePmOption(words, head, words.length, lists, false)) return unknownProgram(pm);
   if (["add", "install", "i", "in", "ci"].includes(sub)) {
@@ -91,7 +92,9 @@ function packageManager(words: string[], where: Where): Verdict {
     // any word after the subcommand, and joined to an option, whoever reads that option's value (item 287b, the fourth
     // review of #1221): pnpm hands `view` to npm, which reads `--filter` as a flag, so `pnpm view --filter
     // git@host:x/y.git` asked that host for the address, while pnpm's own list had stepped over it as the filter's value.
-    const named = words.slice(head).flatMap((w) => [w, w.slice(w.indexOf("=") + 1)]);
+    // An option joined to its value counts by the value alone (the sixth review): read whole, `--filter=@manut/desktop`
+    // looked like the name `--filter=` followed by the address `manut/desktop`.
+    const named = words.slice(head).map((w) => (/^-[^=]*=/.test(w) ? w.slice(w.indexOf("=") + 1) : w));
     if (has(words, "--registry") || words.some((w) => /^--@[^=\s]*:registry/.test(w)) || named.some(pkgAddress)) return sends();
     return v("read", say("kit.say.read"));
   }
