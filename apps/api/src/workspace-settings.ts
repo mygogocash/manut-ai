@@ -211,7 +211,7 @@ export function deletionEmail(
   link: string,
   expiresAt: string,
   idempotencyKey: string,
-  lifetimeHours: DeletionLifetimeHours | undefined = 1,
+  lifetimeHours?: DeletionLifetimeHours,
 ): CodeEmail {
   const name = workspace.replace(/\p{Cc}/gu, " ").trim();
   const expiryLine = lifetimeHours === 1

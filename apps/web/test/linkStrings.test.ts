@@ -292,12 +292,10 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     ["delete", "decisionFailed"],
     ["delete", "decisionUnclear"],
     ["delete", "linkExpiredBody"],
-    ["delete", "ownerLinkExpiredBody24"],
-    ["delete", "ownerLinkExpiredBodyUnknown"],
+    ["delete", "linkExpiredBody24"],
+    ["delete", "linkExpiredBodyUnknown"],
     ["delete", "operatorLinkExpiredBody"],
     ["delete", "operatorLinkExpiredBodyUnknown"],
-    ["delete", "unknownLinkExpiredBody24"],
-    ["delete", "unknownLinkExpiredBody"],
     ["join", "joinFailed"],
   ];
 
@@ -387,22 +385,23 @@ describe("the words that follow a lost answer, a lost connection or a link that 
     expect(s.expiredTitle).not.toContain("24");
     expect(s.linkExpiredBody).toContain("1");
     expect(s.linkExpiredBody).not.toContain("24");
+    expect(s.linkExpiredBody).toContain("Manut AI");
     expect(s.expiredTitle24).toContain("24");
-    expect(s.ownerLinkExpiredBody24).toContain("24");
-    expect(s.ownerLinkExpiredBody24).not.toContain("Manut AI");
+    expect(s.linkExpiredBody24).toContain("24");
+    expect(s.linkExpiredBody24).toContain("Manut AI");
     expect(s.operatorLinkExpiredBody).toContain("24");
-    expect(s.unknownLinkExpiredBody24).toContain("24");
+    expect(s.operatorLinkExpiredBody).toContain("Manut AI");
     expect(s.unknownExpiredTitle).not.toMatch(/\b(1|24)\b/);
-    expect(s.ownerLinkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
+    expect(s.linkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
+    expect(s.linkExpiredBodyUnknown).toContain("Manut AI");
     expect(s.operatorLinkExpiredBodyUnknown).not.toMatch(/\b(1|24)\b/);
-    expect(s.unknownLinkExpiredBody).not.toMatch(/\b(1|24)\b/);
-    // Owner-requested and unattributed intros never claim the Manut AI team asked for it.
+    expect(s.operatorLinkExpiredBodyUnknown).toContain("Manut AI");
+    expect(s.expiredHint).toContain("Manut AI");
+    expect(s.operatorExpiredHint).toContain("Manut AI");
+    // Owner-requested and unattributed intros and kept hints never claim the Manut AI team asked for it.
     expect(s.intro).not.toContain("Manut AI");
     expect(s.unknownIntro).not.toContain("Manut AI");
     expect(s.keptHint).not.toContain("Manut AI");
-    expect(s.expiredHint).not.toContain("Manut AI");
-    expect(s.linkExpiredBody).not.toContain("Manut AI");
-    expect(s.ownerLinkExpiredBodyUnknown).not.toContain("Manut AI");
     expect(s.linkInvalidBody).not.toContain("LINE");
   });
 });

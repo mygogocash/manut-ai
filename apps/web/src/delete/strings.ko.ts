@@ -51,9 +51,8 @@ export const ko: DeleteStrings = {
   expiredTitle: "1시간 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
   expiredTitle24: "24시간 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
   unknownExpiredTitle: "기한 안에 응답이 없어 아무것도 삭제되지 않았습니다.",
-  expiredHint: "데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
+  expiredHint: "데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   operatorExpiredHint: "데이터를 삭제하려면 Manut AI 팀에 새 링크를 요청하세요.",
-  unknownExpiredHint: "데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   alreadyAnswered: (clock) =>
     clock
       ? `이 요청은 ${clock}에 이미 응답되어 이번 응답은 사용되지 않았습니다.`
@@ -61,19 +60,15 @@ export const ko: DeleteStrings = {
 
   linkExpiredTitle: "이 링크는 만료되었습니다",
   linkExpiredBody:
-    "삭제 링크는 1시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
-  ownerLinkExpiredBody24:
-    "이 삭제 링크는 24시간 동안 사용할 수 있었으며 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
-  ownerLinkExpiredBodyUnknown:
-    "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하세요.",
+    "삭제 링크는 1시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
+  linkExpiredBody24:
+    "이 삭제 링크는 24시간 동안 사용할 수 있었으며 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
+  linkExpiredBodyUnknown:
+    "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   operatorLinkExpiredBody:
     "Manut AI 팀의 링크는 24시간 동안 사용할 수 있으며 이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 Manut AI 팀에 새 링크를 요청하세요.",
   operatorLinkExpiredBodyUnknown:
     "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 Manut AI 팀에 새 링크를 요청하세요.",
-  unknownLinkExpiredBody24:
-    "이 삭제 링크는 24시간 동안 사용할 수 있었으며 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
-  unknownLinkExpiredBody:
-    "이 링크는 기간이 지났습니다. 그 전에 응답하셨다면 그 응답은 그대로 유효합니다. 지금 데이터를 삭제하려면 설정에서 새 링크를 요청하거나 Manut AI 팀에 문의하세요.",
   linkInvalidTitle: "이 링크는 사용할 수 없습니다",
   linkInvalidBody:
     "링크가 잘렸거나 변경되었을 수 있습니다. 링크가 담긴 이메일이나 메시지에서 다시 열어 주세요. 이 링크로는 아무것도 삭제되지 않았습니다.",

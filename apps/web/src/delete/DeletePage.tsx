@@ -203,21 +203,22 @@ export function DeletePage({
   );
 }
 
+/// Replacement wording for a 410 link_expired response. Only an operator-originated confirmation points solely to the
+/// Manut AI team; for owner-originated or unattributed links, the page holds no session and cannot verify that the visitor
+/// still has a linked owner account and verified email for Settings (for example, when the console reused a pending
+/// owner confirmation after an owner unlink), so it keeps the Manut AI team route available alongside Settings.
 function expiredLinkCopy(
   s: DeleteStrings,
   who: DeletionRequester | undefined,
   lifetimeHours: DeletionLifetimeHours | undefined,
 ): string {
-  if (who === "owner") {
-    if (lifetimeHours === 1) return s.linkExpiredBody;
-    if (lifetimeHours === 24) return s.ownerLinkExpiredBody24;
-    return s.ownerLinkExpiredBodyUnknown;
-  }
   if (who === "operator") {
     if (lifetimeHours === 24) return s.operatorLinkExpiredBody;
     return s.operatorLinkExpiredBodyUnknown;
   }
-  return lifetimeHours === 24 ? s.unknownLinkExpiredBody24 : s.unknownLinkExpiredBody;
+  if (lifetimeHours === 1) return s.linkExpiredBody;
+  if (lifetimeHours === 24) return s.linkExpiredBody24;
+  return s.linkExpiredBodyUnknown;
 }
 
 function phaseOf(err: unknown): Phase {
@@ -303,11 +304,7 @@ function viewCard(
         : view.lifetimeHours === 24
           ? s.expiredTitle24
           : s.unknownExpiredTitle;
-      const hint = view.requestedBy === "owner"
-        ? s.expiredHint
-        : view.requestedBy === "operator"
-          ? s.operatorExpiredHint
-          : s.unknownExpiredHint;
+      const hint = view.requestedBy === "operator" ? s.operatorExpiredHint : s.expiredHint;
       return {
         title,
         card: (

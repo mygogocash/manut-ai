@@ -8,7 +8,7 @@ import { ENDED_SIGN_IN_KEEP_MS, endedSignInsWith, MAX_ENDED_SIGN_INS, MAX_NAME, 
   SIGN_OUT_CLAIM_MS } from "../src/people-store";
 import { END_CHAINS_LOOKAHEAD, END_CHAINS_SCAN_ROWS, endTenantChains } from "../src/session-index";
 import { tenantStub } from "../src/tenant-data";
-import { MAILED_DELETION_TTL_MS, RENAME_PATH, WORKSPACE_DELETION_PATH } from "../src/workspace-settings";
+import { deletionEmail, MAILED_DELETION_TTL_MS, RENAME_PATH, WORKSPACE_DELETION_PATH } from "../src/workspace-settings";
 import {
   admin,
   asSession,
@@ -372,6 +372,27 @@ describe("asking for the deletion link by mail", () => {
       { tenant: shop.tenant, confirmationId, expiresAtMs: Date.now() - 1000 });
     expect(await deletionView(expiredToken)).toEqual({ status: 410,
       body: { error: "link_expired", requestedBy: "owner", lifetimeHours: 24 } });
+  });
+
+  it("keeps an unknown deletion email lifetime duration-free while preserving 1-hour and 24-hour wording", () => {
+    const expiresAt = "2026-12-21T12:00:00.000Z";
+    const link = "https://web.example/delete/token";
+    const oneHour = deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-1", 1);
+    expect(oneHour.text).toContain(`The link works once, for one hour (until ${expiresAt}).`);
+    expect(oneHour.text).not.toContain("24 hours");
+
+    const oneDay = deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-24", 24);
+    expect(oneDay.text).toContain(`The link works once, for 24 hours (until ${expiresAt}).`);
+    expect(oneDay.text).not.toContain("one hour");
+
+    for (const email of [
+      deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-omitted"),
+      deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-undefined", undefined),
+    ]) {
+      expect(email.text).toContain(`The link works once, until ${expiresAt}.`);
+      expect(email.text).not.toContain("one hour");
+      expect(email.text).not.toContain("24 hours");
+    }
   });
 });
 
