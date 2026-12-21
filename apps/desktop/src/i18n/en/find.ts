@@ -25,5 +25,5 @@ export const find = {
   "find.olderOffline": "Searching older messages needs a connection. Matches already found stay available.",
   "find.olderRetry": "Try again",
   "find.reply": "Reply",
-  "find.replyTip": "Reply to this match in the composer",
+  "find.replyTip": "Quote this match and reply in the chat box",
 };

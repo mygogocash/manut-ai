@@ -27,5 +27,5 @@ export const find: Record<keyof typeof en, string> = {
   "find.olderOffline": "以前のメッセージを検索するには接続が必要です。見つかった一致はそのまま使えます。",
   "find.olderRetry": "もう一度試す",
   "find.reply": "返信",
-  "find.replyTip": "入力欄でこの一致に返信",
+  "find.replyTip": "この一致を引用して入力欄で返信",
 };

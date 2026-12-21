@@ -160,9 +160,14 @@ export function makeChatFinder(deps: FindDeps): ChatFinder {
     },
     focusNewMatch(prevKeys) {
       if (!query || !matches.length) return false;
+      // Only blocks prepended strictly above the first previously known row count as newly loaded older messages;
+      // skip leading loose `top+*` dividers (e.g. "Today") when locating that anchor, and ignore bottom-appended rows.
+      const firstOldIdx =
+        prevKeys.size > 0 ? blocks.findIndex((b) => !b.key.startsWith("top+") && prevKeys.has(b.key)) : blocks.length;
+      const upperBound = firstOldIdx >= 0 ? firstOldIdx : blocks.length;
       const foundIdx = matches.findIndex((m) => {
         const b = blocks[m.block];
-        return !!b && !prevKeys.has(b.key);
+        return !!b && m.block < upperBound && !prevKeys.has(b.key);
       });
       if (foundIdx < 0) return false;
       settle(foundIdx, true);

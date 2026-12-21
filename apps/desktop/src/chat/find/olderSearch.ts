@@ -7,8 +7,9 @@
 //   newly loaded page reveals a match for the active query, or when all pages are loaded, or on error.
 // - Stale-response guard (CodeRabbit rules 1, 4, 5): every run captures a generation counter, an `AbortController`, and
 //   the active scope `{ chat, shop, signOutGen, query, caseSensitive }`. Switching chats, switching workspaces, signing
-//   out, changing the query or Match case, or closing Find invalidates the in-flight run so a late response or error
-//   changes nothing.
+//   out, changing the query or Match case, or closing Find aborts the signal and invalidates the run so a late page
+//   resolution or error never changes Find's active result, focus, or bar state (while the underlying `threadOlder` store
+//   request drops stale cursors on its own when the chat changed).
 // - Failure recovery (CodeRabbit rule 2): a failed or offline page read leaves already-found matches untouched, clears
 //   the busy flag in `finally`, and surfaces an honest error so the person can retry.
 // - Single-flight and repeated-cursor guard (CodeRabbit rule 3): a second trigger while loading does nothing, and a
@@ -57,8 +58,10 @@ export interface OlderSearchDeps {
   isOffline(): boolean;
   /** Loads one page before the current cursor. Receives an AbortSignal that aborts on invalidation. */
   loadPage(signal: AbortSignal): Promise<void>;
-  /** Called after a page resolves and the scope is still current: refreshes Find and reports if a new match appeared. */
-  afterPage(): Promise<{ foundNewMatch: boolean }>;
+  /** Waits for the newly loaded page to commit to the DOM without mutating Find state. */
+  afterPage(): Promise<void>;
+  /** Synchronously refreshes Find and focuses a newly prepended older match; called ONLY after `isCurrent()` passes. */
+  focusNewMatch(): boolean;
   /** Receives every state transition while the controller is live. */
   onState(state: OlderSearchState): void;
   /** Localised message shown when offline. */
@@ -159,9 +162,10 @@ export function makeOlderSearchController(deps: OlderSearchDeps): OlderSearchCon
           loadedPages += 1;
           searchedAny = true;
 
-          const { foundNewMatch } = await deps.afterPage();
+          await deps.afterPage();
           if (!isCurrent()) return false;
 
+          const foundNewMatch = deps.focusNewMatch();
           const remaining = deps.cursor();
           if (!remaining) {
             emit({ status: "complete", loadedPages, batchCapped: false, error: null, searchedAny: true });
@@ -172,20 +176,16 @@ export function makeOlderSearchController(deps: OlderSearchDeps): OlderSearchCon
             emit({ status: "idle", loadedPages, batchCapped: false, error: null, searchedAny: true });
             return true;
           }
-
-          // Stop cleanly if the runtime returned the exact same cursor so we never loop forever.
-          if (seenCursors.has(remaining)) {
-            emit({ status: "idle", loadedPages, batchCapped: false, error: null, searchedAny: true });
-            return false;
-          }
         }
 
         if (!isCurrent()) return false;
-        const stillMore = Boolean(deps.cursor());
+        const remainingCursor = deps.cursor();
+        const stillMore = Boolean(remainingCursor);
+        const repeated = Boolean(remainingCursor && seenCursors.has(remainingCursor));
         emit({
           status: stillMore ? "idle" : "complete",
           loadedPages,
-          batchCapped: stillMore && loadedPages >= FIND_OLDER_PAGE_BATCH,
+          batchCapped: stillMore && !repeated && loadedPages >= FIND_OLDER_PAGE_BATCH,
           error: null,
           searchedAny,
         });

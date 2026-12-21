@@ -2,7 +2,8 @@
 //
 // When a person finds an older message in a conversation and chooses to reply there, this store holds the chosen
 // destination chip for that chat in memory, keyed by workspace and chat (`slotOf` in app/draftScope.ts, item 361).
-// Nothing is sent when a destination is chosen, and no other thread's or workspace's draft is modified.
+// Nothing is sent when a destination is chosen, and no other thread's or workspace's draft is modified. Replies stay
+// in the open chat and prepend the matched message excerpt as a `>` quote block on explicit send.
 //
 // Clearing the chip restores the previous destination (an earlier destination choice, an earlier external "Reply there"
 // chip if one was superseded, or the chat's default destination) without copying any draft across threads or workspaces.
@@ -59,18 +60,48 @@ const listeners = changes();
 
 const validChatKey = (key: string): boolean => isSafeKey(key) && !key.includes(SHOP_SEP);
 
+/** Collapse whitespace and truncate to at most `max` UTF-16 units without splitting a surrogate pair. */
+export function truncateSurrogateSafe(text: string, max: number): string {
+  const oneLine = text.replace(/\s+/g, " ").trim();
+  if (!oneLine || oneLine.length <= max) return oneLine;
+  let cut = Math.max(0, max - 1);
+  if (cut > 0) {
+    const code = oneLine.charCodeAt(cut - 1);
+    if (code >= 0xd800 && code <= 0xdbff) cut -= 1;
+  }
+  return `${oneLine.slice(0, cut).trimEnd()}…`;
+}
+
+/** Find the first non-null `previousReply` carried anywhere in `node` or its ancestors so trimming never loses it. */
+function preservedReplyIn(node: ReplyDestination | null | undefined): ReplyChip | null | undefined {
+  let cur = node ?? null;
+  while (cur) {
+    if (cur.previousReply) return cur.previousReply;
+    cur = cur.previous ?? null;
+  }
+  return undefined;
+}
+
+/** Trim the chain to at most `maxDepth` nodes, carrying any `previousReply` from dropped tail nodes onto the new tail. */
 function trimDepth(node: ReplyDestination | null | undefined, maxDepth: number): ReplyDestination | null {
   if (!node || maxDepth <= 0) return null;
+  if (maxDepth === 1) {
+    const carriedReply = node.previousReply ?? preservedReplyIn(node.previous);
+    if (!node.previous && carriedReply === node.previousReply) return node;
+    return {
+      ...node,
+      previous: null,
+      ...(carriedReply !== undefined ? { previousReply: carriedReply } : {}),
+    };
+  }
   const prev = trimDepth(node.previous, maxDepth - 1);
   return prev === (node.previous ?? null) ? node : { ...node, previous: prev };
 }
 
 function cleanExcerpt(text: string | undefined): string | undefined {
   if (!text) return undefined;
-  const oneLine = text.replace(/\s+/g, " ").trim();
-  if (!oneLine) return undefined;
-  if (oneLine.length <= REPLY_EXCERPT_MAX) return oneLine;
-  return `${oneLine.slice(0, REPLY_EXCERPT_MAX - 1).trimEnd()}…`;
+  const trimmed = truncateSurrogateSafe(text, REPLY_EXCERPT_MAX);
+  return trimmed || undefined;
 }
 
 // Adopt destinations created before the first workspace id was learned, matching carry.ts and drafts.ts (item 361).
@@ -79,10 +110,8 @@ function adoptDestinations(shop: string): void {
   let changed = false;
   for (const [slot, dest] of Object.entries(bySlot)) {
     if (!isUnfiled(slot)) continue;
-    const named = dest.shop;
-    if (!named && !shop) continue;
     changed = true;
-    const targetShop = named && isShopId(named) ? named : shop;
+    const targetShop = dest.shop && isShopId(dest.shop) ? dest.shop : shop;
     const nextSlot = slotOf(slot, targetShop);
     if (!ownOf(bySlot, nextSlot)) {
       bySlot[nextSlot] = { ...dest, shop: targetShop };
@@ -140,12 +169,33 @@ export function clearReplyDestination(
   return { cleared: current, restored };
 }
 
-/** Consume and drop the entire destination chain for `chatKey` in `shop` once an explicit send settles. */
-export function consumeReplyDestination(chatKey: string, shop?: string): void {
+/** Cut `node`'s chain at `targetId` (dropping `targetId` and its ancestors), returning the updated chain or undefined if not found. */
+function cutAtId(node: ReplyDestination, targetId: string): ReplyDestination | null | undefined {
+  if (node.id === targetId) return null;
+  if (!node.previous) return undefined;
+  const nextPrev = cutAtId(node.previous, targetId);
+  if (nextPrev === undefined) return undefined;
+  return { ...node, previous: nextPrev };
+}
+
+/** Consume the sent destination for `chatKey` in `shop` once an explicit send, Set aside, or Send at reset settles.
+ *  When `id` is passed (the destination captured at send start), only that destination and its superseded chain are
+ *  removed: a newer destination picked while an async send was in flight stays intact, and a destination already removed
+ *  by the person leaves any restored prior destination untouched. */
+export function consumeReplyDestination(chatKey: string, shop?: string, id?: string): void {
   if (!validChatKey(chatKey)) return;
   const slot = slotOf(chatKey, shop);
-  if (!ownOf(bySlot, slot)) return;
-  delete bySlot[slot];
+  const current = ownOf(bySlot, slot);
+  if (!current) return;
+  if (!id) {
+    delete bySlot[slot];
+    listeners.emitSnapshot();
+    return;
+  }
+  const next = cutAtId(current, id);
+  if (next === undefined) return;
+  if (next === null) delete bySlot[slot];
+  else bySlot[slot] = next;
   listeners.emitSnapshot();
 }
 
@@ -158,11 +208,11 @@ export function forgetReplyDestinations(): void {
 
 /** Format an outgoing message with its reply destination's quoted excerpt in front, leaving plain sends untouched when absent. */
 export function withReplyDestination(body: string, dest: ReplyDestination | null): string {
-  const typed = body.trim();
-  if (!dest?.excerpt) return typed;
+  if (!dest?.excerpt) return body;
   const { quote, more } = cutQuote(dest.excerpt);
-  if (!quote.trim()) return typed;
+  if (!quote.trim()) return body;
   const block = quoteLines({ quote, more, note: "" });
+  const typed = body.trim();
   return typed ? `${block}\n\n${typed}` : block;
 }
 

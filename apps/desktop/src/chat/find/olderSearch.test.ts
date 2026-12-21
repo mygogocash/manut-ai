@@ -1,7 +1,8 @@
 // On-demand older-page search controller for in-chat Find (UX U03, #1131).
 // Covers: finding a match before the first loaded page, bounded batch limit (+1), honest failure & offline recovery
 // without dropping existing matches, repeated-cursor loop protection, single-flight deduplication, and stale-response
-// invalidation across chat switches, workspace switches, query changes, sign-out and close (CodeRabbit rules 1-6, 8).
+// invalidation across chat switches, workspace switches, query changes, sign-out, close, and pending afterPage paint
+// (CodeRabbit rules 1-6, 8).
 import { describe, expect, it, vi } from "vitest";
 import {
   FIND_OLDER_PAGE_BATCH,
@@ -43,7 +44,10 @@ function makeRig(opts: RigOptions = {}) {
   const states: OlderSearchState[] = [];
   const signals: AbortSignal[] = [];
   const waiters: ReturnType<typeof deferred>[] = [];
+  const afterWaiters: ReturnType<typeof deferred>[] = [];
   let holdLoad = false;
+  let holdAfter = false;
+  const focusCalls: number[] = [];
 
   const ctrl = makeOlderSearchController({
     scope: () => ({ ...scope }),
@@ -62,7 +66,17 @@ function makeRig(opts: RigOptions = {}) {
       }
       if (cursorIdx < cursors.length - 1) cursorIdx += 1;
     },
-    afterPage: async () => ({ foundNewMatch: opts.matchAtPage === loads }),
+    afterPage: async () => {
+      if (holdAfter) {
+        const d = deferred();
+        afterWaiters.push(d);
+        await d.promise;
+      }
+    },
+    focusNewMatch: () => {
+      focusCalls.push(loads);
+      return opts.matchAtPage === loads;
+    },
     onState: (s) => states.push(s),
     offlineMessage: () => "Offline error",
     fallbackError: () => "Fallback error",
@@ -73,6 +87,8 @@ function makeRig(opts: RigOptions = {}) {
     states,
     signals,
     waiters,
+    afterWaiters,
+    focusCalls,
     loads: () => loads,
     last: () => states[states.length - 1],
     setScope: (patch: Partial<OlderSearchScope>) => {
@@ -83,6 +99,9 @@ function makeRig(opts: RigOptions = {}) {
     },
     setHold: (on: boolean) => {
       holdLoad = on;
+    },
+    setHoldAfter: (on: boolean) => {
+      holdAfter = on;
     },
     setFailAt: (page: number | undefined) => {
       opts.failAtPage = page;
@@ -96,6 +115,7 @@ describe("olderSearch controller", () => {
     const found = await r.ctrl.searchOlder();
     expect(found).toBe(true);
     expect(r.loads()).toBe(2);
+    expect(r.focusCalls).toEqual([1, 2]);
     expect(r.last()).toEqual({
       status: "idle",
       loadedPages: 2,
@@ -120,14 +140,12 @@ describe("olderSearch controller", () => {
   });
 
   it("stops at FIND_OLDER_PAGE_BATCH (limit + 1 pages available) and allows continuing with a second batch", async () => {
-    // Limit + 1 pages available (6 pages total behind cursors c1..c6 -> undefined).
     const cursors: (string | undefined)[] = [
       ...Array.from({ length: FIND_OLDER_PAGE_BATCH + 1 }, (_, i) => `c${i + 1}`),
       undefined,
     ];
     const r = makeRig({ cursors, matchAtPage: FIND_OLDER_PAGE_BATCH + 1 });
 
-    // First batch loads exactly FIND_OLDER_PAGE_BATCH pages and marks batchCapped.
     const first = await r.ctrl.searchOlder();
     expect(first).toBe(false);
     expect(r.loads()).toBe(FIND_OLDER_PAGE_BATCH);
@@ -139,7 +157,6 @@ describe("olderSearch controller", () => {
       searchedAny: true,
     });
 
-    // Second batch reaches page 6 (the match) and finishes all pages.
     const second = await r.ctrl.searchOlder();
     expect(second).toBe(true);
     expect(r.loads()).toBe(FIND_OLDER_PAGE_BATCH + 1);
@@ -164,7 +181,6 @@ describe("olderSearch controller", () => {
       searchedAny: false,
     });
 
-    // Retry succeeds and advances from the same cursor without losing prior state.
     const retry = await r.ctrl.searchOlder();
     expect(retry).toBe(true);
     expect(r.loads()).toBe(2);
@@ -207,7 +223,13 @@ describe("olderSearch controller", () => {
     const found = await r.ctrl.searchOlder();
     expect(found).toBe(false);
     expect(r.loads()).toBe(1);
-    expect(r.last()?.status).toBe("idle");
+    expect(r.last()).toEqual({
+      status: "idle",
+      loadedPages: 1,
+      batchCapped: false,
+      error: null,
+      searchedAny: true,
+    });
   });
 
   it("drops a late response or late error when switching chats mid-search", async () => {
@@ -216,17 +238,35 @@ describe("olderSearch controller", () => {
     const pending = r.ctrl.searchOlder();
     expect(r.last()?.status).toBe("loading");
 
-    // Switch chats while page load is in flight.
     r.setScope({ chat: "fold:buddy:t2" });
     r.ctrl.invalidate(true);
     expect(r.signals[0]!.aborted).toBe(true);
     const countAfterSwitch = r.states.length;
 
-    // Late rejection from the first chat must not emit an error into the second chat.
     r.waiters[0]!.reject(new Error("Stale failure"));
     expect(await pending).toBe(false);
     expect(r.states.length).toBe(countAfterSwitch);
     expect(r.last()?.error).toBeNull();
+    expect(r.focusCalls).toEqual([]);
+  });
+
+  it("never calls focusNewMatch when the query or scope changes while afterPage is pending", async () => {
+    const r = makeRig({ cursors: ["p2", undefined], matchAtPage: 1 });
+    r.setHoldAfter(true);
+    const pending = r.ctrl.searchOlder();
+    // Wait a microtask for loadPage to complete and enter afterPage.
+    await Promise.resolve();
+    expect(r.afterWaiters).toHaveLength(1);
+
+    // Query changes while waiting for paint commit.
+    r.setScope({ query: "refund" });
+    r.ctrl.invalidate();
+    const countAfterInvalidate = r.states.length;
+
+    r.afterWaiters[0]!.resolve();
+    expect(await pending).toBe(false);
+    expect(r.focusCalls).toEqual([]);
+    expect(r.states.length).toBe(countAfterInvalidate);
   });
 
   it("drops a late response when switching workspaces or signing out mid-search", async () => {
@@ -234,14 +274,12 @@ describe("olderSearch controller", () => {
     r.setHold(true);
     const pending = r.ctrl.searchOlder();
 
-    // Workspace switch happens before the pending load resolves (even without invalidate).
     r.setScope({ shop: "shop-b" });
     const countBeforeResolve = r.states.length;
     r.waiters[0]!.resolve();
     expect(await pending).toBe(false);
     expect(r.states.length).toBe(countBeforeResolve);
 
-    // Sign-out generation bump also drops late completions.
     r.ctrl.invalidate(true);
     const pending2 = r.ctrl.searchOlder();
     r.setScope({ signOutGen: 2 });
@@ -253,6 +291,7 @@ describe("olderSearch controller", () => {
 
   it("drops a late completion after the query changes or the controller is disposed", async () => {
     const onState = vi.fn();
+    const focusNewMatch = vi.fn(() => true);
     let query = "first";
     const d = deferred();
     const ctrl = makeOlderSearchController({
@@ -260,7 +299,8 @@ describe("olderSearch controller", () => {
       cursor: () => "c1",
       isOffline: () => false,
       loadPage: () => d.promise,
-      afterPage: async () => ({ foundNewMatch: true }),
+      afterPage: async () => undefined,
+      focusNewMatch,
       onState,
       offlineMessage: () => "Offline",
       fallbackError: () => "Failed",
@@ -272,6 +312,7 @@ describe("olderSearch controller", () => {
     const callsAfterInvalidate = onState.mock.calls.length;
     d.resolve();
     expect(await p).toBe(false);
+    expect(focusNewMatch).not.toHaveBeenCalled();
     expect(onState).toHaveBeenCalledTimes(callsAfterInvalidate);
 
     ctrl.dispose();

@@ -23,11 +23,10 @@ import { findOptionKey, isFindKey } from "../../sessions/term/engine-input";
 import { isMacPlatform } from "../../sessions/term/engine-links";
 import type { FindResults } from "../../sessions/term/engine-find";
 import { useConnection } from "../../app/connection";
-import { draftGen, shopOf, useDraftGen } from "../../app/draftScope";
-import { chatTarget } from "../../state/chatRoutes";
+import { draftGen, shopOf, useDraftEpoch, useDraftGen } from "../../app/draftScope";
+import { askFrom, chatTarget } from "../../state/chatRoutes";
 import { getStore, useStore } from "../../state/store";
-import { firstWords } from "../box/carry";
-import { setReplyDestination } from "../box/replyDestination";
+import { setReplyDestination, truncateSurrogateSafe } from "../box/replyDestination";
 import { makeChatFinder, type ChatFinder } from "./finder";
 import { forceOpen, setFinding } from "./folds";
 import { registerFindHost, usedFindHost, type FindHost } from "./host";
@@ -264,28 +263,27 @@ const afterPaint = (): Promise<void> =>
     }
   });
 
-/** Human-readable name for the conversation `chat` (thread title when in a thread, else member display name). */
+/** Human-readable name for the conversation `chat` (thread title when in a thread, else route label or member display name). */
 function destinationLabelFor(chat: string): string {
   const st = getStore().getState();
   const target = chatTarget(chat);
   if (target.session) {
     const row = (st.threads[target.bot] ?? []).find((r) => r.thread === target.session);
-    return row?.title?.trim() || t("thread.untitled");
+    if (row) return row.title.trim() || t("thread.untitled");
   }
-  const bot = st.bots.find((b) => b.name === chat);
-  return bot?.display_name || chat;
+  return askFrom(st, chat);
 }
 
 function FindBar({
   chat,
-  shop,
+  epoch,
   scroller,
   hold,
   onClose,
   again,
 }: {
   chat: string;
-  shop: string;
+  epoch: number;
   scroller: RefObject<HTMLDivElement | null>;
   hold: RefObject<(() => void) | undefined>;
   onClose: () => void;
@@ -302,6 +300,7 @@ function FindBar({
   const [options, setOptions] = useState<FindOptions>(FIND_PLAIN);
   const [results, setResults] = useState<FindResults>({ index: -1, count: 0, capped: false });
   const [olderState, setOlderState] = useState<OlderSearchState>(OLDER_SEARCH_IDLE);
+  const [hasComposer, setHasComposer] = useState(false);
 
   const chatRec = s.chats[chat];
   const hasOlder = Boolean(chatRec?.older);
@@ -323,6 +322,8 @@ function FindBar({
     const el = scroller.current;
     if (!el) return;
     let gone = false;
+    // Offer Reply only when this timeline's pane actually has a composer (never in read-only SideBySide LaneChat).
+    setHasComposer(Boolean(el.parentElement?.querySelector("[data-testid=composer]")));
     const painter = makePainter(el, layer.current);
     const f = makeChatFinder({
       read: () => readBlocks(el as unknown as ElLike, { look }),
@@ -346,7 +347,7 @@ function FindBar({
     const ctrl = makeOlderSearchController({
       scope: () => ({
         chat,
-        shop: getStore().getState().shops.current ?? "",
+        shop: shopOf(),
         signOutGen: draftGen(),
         query: textRef.current,
         caseSensitive: optsRef.current.caseSensitive,
@@ -355,15 +356,16 @@ function FindBar({
       isOffline: () => offlineRef.current || (typeof navigator !== "undefined" && navigator.onLine === false),
       loadPage: async (signal) => {
         if (signal.aborted || !target.session) return;
+        // Refresh first so any recently arrived bottom message is already in prevBlockKeys before prepending older rows.
+        f.refresh();
         prevBlockKeys.current = f.blockKeys();
         await getStore().actions.threadOlder(target.bot, target.session);
       },
-      afterPage: async () => {
-        await afterPaint();
-        if (gone) return { foundNewMatch: false };
+      afterPage: () => afterPaint(),
+      focusNewMatch: () => {
+        if (gone) return false;
         f.refresh();
-        const foundNewMatch = textRef.current ? f.focusNewMatch(prevBlockKeys.current) : false;
-        return { foundNewMatch };
+        return textRef.current ? f.focusNewMatch(prevBlockKeys.current) : false;
       },
       onState: (next) => {
         if (gone) return;
@@ -437,9 +439,9 @@ function FindBar({
       again.current = null;
       setFinding(chat, false);
     };
-    // the bar is made once for its chat and workspace; what is typed after goes through the handlers below
+    // the bar is made once for its chat and workspace epoch; what is typed after goes through the handlers below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat, shop]);
+  }, [chat, epoch]);
 
   const focusAfterClose = () => {
     const pane = scroller.current?.parentElement;
@@ -465,10 +467,11 @@ function FindBar({
     const activeMatch = finder.current?.currentMatch();
     if (!activeMatch) return;
     const st = getStore().getState();
-    const currentShop = shopOf(st.shops.current ?? "");
+    // Use shopOf() with no argument so an away sign-out (shops.current === null) stays in the open workspace (item 361).
+    const currentShop = shopOf();
     const previousReply = st.replyTo[chat] ?? null;
     const rowId = activeMatch.block.key.split(":")[0] || undefined;
-    const excerpt = firstWords(activeMatch.block.text, 96);
+    const excerpt = truncateSurrogateSafe(activeMatch.block.text, 96);
     setReplyDestination(
       chat,
       {
@@ -493,7 +496,7 @@ function FindBar({
       hasOlder={canLoadOlder && hasOlder}
       older={olderState}
       onSearchOlder={canLoadOlder ? () => void olderCtrl.current?.searchOlder() : undefined}
-      onReply={handleReply}
+      onReply={hasComposer ? handleReply : undefined}
       barRef={barRef}
       inputRef={input}
       layerRef={layer}
@@ -513,11 +516,10 @@ function FindBar({
 /** Mounted by every timeline (chat/parts/Timeline.tsx). It registers the chat as a place ⌘F can open a bar in (host.ts),
  *  and draws the bar while it is open. `hold` tells the timeline to stop following new messages. */
 export function ChatFind({ chat, scroller, hold }: { chat: string; scroller: RefObject<HTMLDivElement | null>; hold?: () => void }) {
-  const s = useStore();
-  const shop = s.shops.current ?? "";
+  const epoch = useDraftEpoch();
   const signOutGen = useDraftGen();
-  const scopeKey = `${chat}:${shop}:${signOutGen}`;
-  // The chat + workspace + session generation the bar was opened for: switching chat, switching workspace or signing out closes it.
+  const scopeKey = `${chat}:${epoch}:${signOutGen}`;
+  // The chat + workspace epoch + session generation the bar was opened for: switching chat, switching workspace or signing out closes it.
   const [openFor, setOpenFor] = useState<string | null>(null);
   const open = openFor === scopeKey;
   const isOpen = useRef(false);
@@ -553,5 +555,5 @@ export function ChatFind({ chat, scroller, hold }: { chat: string; scroller: Ref
     };
   }, [chat, scopeKey, scroller]);
   if (!open) return null;
-  return <FindBar key={scopeKey} chat={chat} shop={shop} scroller={scroller} hold={holdRef} onClose={() => setOpenFor(null)} again={again} />;
+  return <FindBar key={scopeKey} chat={chat} epoch={epoch} scroller={scroller} hold={holdRef} onClose={() => setOpenFor(null)} again={again} />;
 }

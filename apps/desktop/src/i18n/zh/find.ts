@@ -27,5 +27,5 @@ export const find: Record<keyof typeof en, string> = {
   "find.olderOffline": "搜索更早消息需要网络连接。已找到的匹配仍可使用。",
   "find.olderRetry": "重试",
   "find.reply": "回复",
-  "find.replyTip": "在输入框中回复此匹配",
+  "find.replyTip": "引用此匹配并在输入框中回复",
 };

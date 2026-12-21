@@ -1,9 +1,10 @@
 // Workspace-scoped, removable reply destination chips carried into the composer (UX U03, #1131).
-// Covers: setting and clearing destinations, restoring previous destination (stack + superseded ReplyChip),
-// bounded stack depth (limit + 1), workspace isolation (item 361), deliberate sign-out clearing (item 377),
-// never mutating drafts across threads or workspaces, and quoted outgoing formatting.
+// Covers: setting and clearing destinations, restoring previous destination (stack + superseded ReplyChip even past
+// REPLY_DEST_DEPTH_MAX), targeted consumeReplyDestination by id during async sends, workspace isolation including
+// away sign-out (shops.current === null), deliberate sign-out clearing (item 377), surrogate-safe excerpt truncation,
+// and leaving plain sends untrimmed when no excerpt is active.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resetDraftShop, setDraftShop } from "../../app/draftScope";
+import { resetDraftShop, setDraftShop, shopOf } from "../../app/draftScope";
 import { clearHalfDone } from "../../app/signOutClear";
 import {
   clearReplyDestination,
@@ -13,8 +14,23 @@ import {
   REPLY_DEST_DEPTH_MAX,
   REPLY_EXCERPT_MAX,
   setReplyDestination,
+  truncateSurrogateSafe,
   withReplyDestination,
 } from "./replyDestination";
+
+const hasLoneSurrogate = (s: string): boolean => {
+  for (let i = 0; i < s.length; i += 1) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xd800 && c <= 0xdbff) {
+      const next = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      i += 1;
+    } else if (c >= 0xdc00 && c <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+};
 
 beforeEach(() => {
   resetDraftShop();
@@ -56,46 +72,67 @@ describe("replyDestination", () => {
     });
     expect(getReplyDestination("fold:buddy:t1")?.id).toBe(second?.id);
 
-    // Clearing the newest choice restores the prior Find destination cleanly.
     const pop1 = clearReplyDestination("fold:buddy:t1");
     expect(pop1?.cleared.id).toBe(second?.id);
     expect(pop1?.restored?.id).toBe(first?.id);
     expect(getReplyDestination("fold:buddy:t1")?.excerpt).toBe("Deposit is 30% upfront.");
 
-    // Clearing the remaining choice returns the superseded ReplyChip and restores default destination (null).
     const pop2 = clearReplyDestination("fold:buddy:t1");
     expect(pop2?.cleared.previousReply).toEqual(priorChip);
     expect(pop2?.restored).toBeNull();
     expect(getReplyDestination("fold:buddy:t1")).toBeNull();
   });
 
-  it("caps previous-destination depth at REPLY_DEST_DEPTH_MAX (limit + 1)", () => {
+  it("caps previous-destination depth at REPLY_DEST_DEPTH_MAX (limit + 1) while preserving previousReply on the tail", () => {
     setDraftShop("shop-a");
-    for (let i = 1; i <= REPLY_DEST_DEPTH_MAX + 2; i += 1) {
+    const priorChip = { session_id: "slack-tail", source: "slack", place: "#support", kind: "thread" as const };
+    setReplyDestination("buddy", {
+      destination: "Chat 1",
+      targetChat: "buddy",
+      excerpt: "Match 1",
+      previousReply: priorChip,
+    });
+    for (let i = 2; i <= REPLY_DEST_DEPTH_MAX + 2; i += 1) {
       setReplyDestination("buddy", {
         destination: `Chat ${i}`,
         targetChat: "buddy",
         excerpt: `Match ${i}`,
       });
     }
+
     let cleared = 0;
-    while (clearReplyDestination("buddy")) cleared += 1;
+    let lastCleared = null;
+    while (true) {
+      const res = clearReplyDestination("buddy");
+      if (!res) break;
+      cleared += 1;
+      lastCleared = res.cleared;
+    }
     expect(cleared).toBe(REPLY_DEST_DEPTH_MAX);
+    expect(lastCleared?.previousReply).toEqual(priorChip);
   });
 
-  it("truncates long excerpts to REPLY_EXCERPT_MAX and collapses whitespace", () => {
-    const long = `  ${"word ".repeat(50)}  `;
+  it("truncates long excerpts safely without splitting surrogate pairs (96-char and 120-char boundaries)", () => {
+    // 94 ASCII chars + 2-unit emoji (😀) straddles index 95 (cut = 96 - 1 = 95 lands right on the high surrogate).
+    const straddle96 = `${"a".repeat(94)}😀tail`;
+    const cut96 = truncateSurrogateSafe(straddle96, 96);
+    expect(cut96.length).toBeLessThanOrEqual(96);
+    expect(hasLoneSurrogate(cut96)).toBe(false);
+    expect(cut96).toBe(`${"a".repeat(94)}…`);
+
+    // Same at REPLY_EXCERPT_MAX (120): 118 ASCII chars + emoji straddles index 119.
+    const straddle120 = `${"b".repeat(118)}😀tail`;
     const dest = setReplyDestination("buddy", {
       destination: "Manut",
       targetChat: "buddy",
-      excerpt: long,
+      excerpt: straddle120,
     });
     expect(dest?.excerpt?.length).toBeLessThanOrEqual(REPLY_EXCERPT_MAX);
-    expect(dest?.excerpt?.endsWith("…")).toBe(true);
-    expect(dest?.excerpt).not.toMatch(/\s{2,}/);
+    expect(hasLoneSurrogate(dest?.excerpt ?? "")).toBe(false);
+    expect(dest?.excerpt).toBe(`${"b".repeat(118)}…`);
   });
 
-  it("isolates destinations by workspace and chat key (item 361 / CodeRabbit rule 5)", () => {
+  it("isolates destinations by workspace and stays in the active workspace when shops.current becomes null", () => {
     setDraftShop("shop-a");
     setReplyDestination("buddy", {
       destination: "Manut",
@@ -103,18 +140,21 @@ describe("replyDestination", () => {
       excerpt: "Workspace A confidential policy",
     });
 
-    // Switching to Workspace B shows nothing from Workspace A.
     setDraftShop("shop-b");
     expect(getReplyDestination("buddy")).toBeNull();
     expect(getReplyDestination("fold:buddy:other")).toBeNull();
 
-    setReplyDestination("buddy", {
-      destination: "Manut",
-      targetChat: "buddy",
-      excerpt: "Workspace B note",
-    });
+    // Simulate signed-out-while-away: runtime reports shops.current === null, which leaves draftShop at shop-b.
+    setDraftShop(null);
+    expect(shopOf()).toBe("shop-b");
+    setReplyDestination(
+      "buddy",
+      { destination: "Manut", targetChat: "buddy", excerpt: "Workspace B away note" },
+      shopOf(),
+    );
+    expect(getReplyDestination("buddy", "shop-b")?.excerpt).toBe("Workspace B away note");
+    expect(getReplyDestination("buddy", "shop-a")?.excerpt).toBe("Workspace A confidential policy");
 
-    // Clearing Workspace B leaves Workspace A untouched.
     clearReplyDestination("buddy", "shop-b");
     expect(getReplyDestination("buddy", "shop-b")).toBeNull();
     expect(getReplyDestination("buddy", "shop-a")?.excerpt).toBe("Workspace A confidential policy");
@@ -132,14 +172,30 @@ describe("replyDestination", () => {
     expect(getReplyDestination("buddy", "shop-b")).toBeNull();
   });
 
-  it("consumes the entire chain on explicit send and clears all workspaces on deliberate sign-out (item 377)", () => {
+  it("consumes only the captured destination id so newer or restored destinations survive in-flight async sends", () => {
     setDraftShop("shop-a");
-    setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "One" });
-    setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "Two" });
-    consumeReplyDestination("buddy");
-    expect(getReplyDestination("buddy")).toBeNull();
+    const first = setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "One" })!;
+    const second = setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "Two" })!;
 
-    // Deliberate sign-out clears across every workspace.
+    // Scenario A: send started with `first`, then user picked `second` while send was in flight.
+    consumeReplyDestination("buddy", "shop-a", first.id);
+    expect(getReplyDestination("buddy", "shop-a")?.id).toBe(second.id);
+    expect(getReplyDestination("buddy", "shop-a")?.previous).toBeNull();
+
+    // Scenario B: user picks `third`, starts send with `third`, then removes `third` (restoring `second`) before send settles.
+    const third = setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "Three" })!;
+    clearReplyDestination("buddy", "shop-a");
+    expect(getReplyDestination("buddy", "shop-a")?.id).toBe(second.id);
+    consumeReplyDestination("buddy", "shop-a", third.id);
+    expect(getReplyDestination("buddy", "shop-a")?.id).toBe(second.id);
+
+    // Scenario C: normal send settles when captured id is still head.
+    consumeReplyDestination("buddy", "shop-a", second.id);
+    expect(getReplyDestination("buddy", "shop-a")).toBeNull();
+  });
+
+  it("clears all workspaces on deliberate sign-out (item 377)", () => {
+    setDraftShop("shop-a");
     setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "A" }, "shop-a");
     setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "B" }, "shop-b");
     clearHalfDone({ dispatch: () => {} });
@@ -147,7 +203,7 @@ describe("replyDestination", () => {
     expect(getReplyDestination("buddy", "shop-b")).toBeNull();
   });
 
-  it("prepends the quoted excerpt only on explicit send formatting", () => {
+  it("prepends the quoted excerpt on explicit send and leaves plain sends untrimmed when no excerpt is active", () => {
     const dest = setReplyDestination("fold:buddy:t1", {
       destination: "Order Policy",
       targetChat: "fold:buddy:t1",
@@ -156,6 +212,6 @@ describe("replyDestination", () => {
     expect(withReplyDestination("Confirmed, we can keep 30%.", dest)).toBe(
       "> Deposit is 30% upfront.\n\nConfirmed, we can keep 30%.",
     );
-    expect(withReplyDestination("Plain reply", null)).toBe("Plain reply");
+    expect(withReplyDestination("  Plain reply with spacing  ", null)).toBe("  Plain reply with spacing  ");
   });
 });

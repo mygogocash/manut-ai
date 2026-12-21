@@ -352,9 +352,11 @@ function ComposerBox({
   const going = goes(carried, scope);
   // visible, removable reply destination carried from Find (UX U03, #1131), scoped by workspace and chat
   const replyDest = useReplyDestination(bot.name, home);
+  const threadCmd = onNewThread ? threadCommand(text) : null;
+  const activeReplyDest = threadCmd ? null : replyDest;
   const has = text.trim().length > 0 || good.length > 0 || folders.length > 0 || going.length > 0;
-  /** What goes: the reply destination quote (if any), the carried chips that may, then the text with its folders on their own lines. */
-  const full = () => withReplyDestination(withCarried(folders.length ? withFolders(text, folders) : text, carried, scope), replyDest);
+  /** What goes: the reply destination quote (when `./chat` does not supersede it), the carried chips that may, then the text with its folders on their own lines. */
+  const full = () => withReplyDestination(withCarried(folders.length ? withFolders(text, folders) : text, carried, scope), activeReplyDest);
   /** A send or Cmd+S took the chips that may go here; refused ones stay, as red files do. The chat keeps every shop they
    *  passed through, so its own chips carry them on (item 121). Only the ones it took leave, read off the chat's list as it is
    *  now: a send that takes a while leaves the box open (item 248), and a chip brought in meanwhile is the next message's. */
@@ -488,7 +490,6 @@ function ComposerBox({
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
   // the + menu reads the same list when it opens, for its Skills row (item 324); the store asks once per member
   const readSkills = useCallback(() => loadSkills(bot.name), [loadSkills, bot.name]);
-  const threadCmd = onNewThread ? threadCommand(text) : null;
   const tokens = useMemo(() => {
     const found = findTokens(text, names);
     return threadCmd ? [{ name: "chat", start: threadCmd.start, end: threadCmd.end }, ...found.filter((k) => k.start >= threadCmd.end)] : found;
@@ -778,7 +779,7 @@ function ComposerBox({
 
   useLayoutEffect(() => {
     if (autoFocus) ref.current?.focus();
-  }, [autoFocus, bot.name, reply?.session_id, replyDest?.id]);
+  }, [autoFocus, bot.name, reply?.session_id]);
 
   // "Ask in chat" from the Runs drawer: the text lands here for the person to edit and send.
   const draft = store.ui.draft;
@@ -953,6 +954,7 @@ function ComposerBox({
     // what this save takes from the box, to tell it from what is put in meanwhile
     const taken = text;
     const saved = good;
+    const savedDest = activeReplyDest;
     setSending(true);
     setErr(null);
     try {
@@ -965,7 +967,7 @@ function ComposerBox({
       wentFrom(taken);
       setFolders([]);
       sentCarried();
-      consumeReplyDestination(bot.name, home);
+      if (savedDest) consumeReplyDestination(bot.name, home, savedDest.id);
       // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
       for (const c of saved) if (c.url) URL.revokeObjectURL(c.url);
       const took = new Set(saved.map((c) => c.id));
@@ -1095,6 +1097,7 @@ function ComposerBox({
     const body = full();
     // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
     const taken = text;
+    const sentDest = activeReplyDest;
     // What the send took leaves the box once, at the moment the send has gone, whether the caller says so (`settle`, for one that must have it
     // done before the page can leave) or the box does when the send returns: a second settling would take a repeat of the same words that the
     // person typed since.
@@ -1106,7 +1109,7 @@ function ComposerBox({
       wentFrom(taken);
       setFolders([]);
       sentCarried();
-      consumeReplyDestination(bot.name, home);
+      if (sentDest) consumeReplyDestination(bot.name, home, sentDest.id);
       // Home can fail to open the chat after reporting the send. Its files belong to the bubble
       // from this point, including their preview URLs. Files added since belong to the next message.
       if (good.length && onSendFiles) {
@@ -1266,15 +1269,16 @@ function ComposerBox({
     // Move focus to the textarea before removing the focused chip button so focus never drops to document.body.
     ref.current?.focus();
     const res = clearReplyDestination(bot.name, home);
-    if (res?.cleared.previousReply && !res.restored && !cleared() && shopOf(home) === shopOf()) {
+    if (res?.cleared.previousReply && !res.restored && !reply && !cleared() && shopOf(home) === shopOf()) {
       store.setReplyTo(res.cleared.previousReply, bot.name);
     }
   };
-  /** Clear a `./chat` / `./thread` destination chip: strip the leading command prefix while keeping any typed message text. */
+  /** Clear a `./chat` / `./thread` destination chip: strip only the leading command prefix and at most one space without trimming user text. */
   const clearNewThreadDest = () => {
     if (!threadCmd) return;
     ref.current?.focus();
-    const rest = threadCmd.first;
+    const after = text.slice(threadCmd.end);
+    const rest = after.startsWith(" ") ? after.slice(1) : after;
     placeCaret.current = rest.length;
     edit(rest);
   };
@@ -1310,13 +1314,15 @@ function ComposerBox({
             ? (offlineText ?? t("cmp.offline", { bot: bot.display_name }))
             : ghost
               ? ghost
-              : replyDest
-                ? t("cmp.replyDestPlaceholder", { place: replyDest.destination })
-                : reply
-                  ? t("cmp.replyThere", { bot: bot.display_name })
-                  : asking
-                    ? t("cmp.asking")
-                    : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
+              : threadCmd
+                ? t("cmp.newThreadDest", { bot: bot.display_name })
+                : replyDest
+                  ? t("cmp.replyDestPlaceholder", { place: replyDest.destination })
+                  : reply
+                    ? t("cmp.replyThere", { bot: bot.display_name })
+                    : asking
+                      ? t("cmp.asking")
+                      : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
         }
         aria-label={labelText ?? t("cmp.message", { bot: bot.display_name })}
         // near the limit the field is described by the count in words (the counter beside Send is drawn for the eye only)
@@ -1665,7 +1671,29 @@ function ComposerBox({
             </button>
           </span>
         )}
-        {replyDest && (
+        {threadCmd ? (
+          <span
+            className="reply-dest-chip"
+            data-testid="reply-dest-chip"
+            data-kind="new-thread"
+            data-target={bot.name}
+          >
+            <NewThreadIcon />
+            <span className="rc-t">
+              <span className="rc-place">{t("cmp.newThreadDest", { bot: bot.display_name })}</span>
+            </span>
+            <button
+              type="button"
+              className="rc-x"
+              aria-label={t("cmp.removeDest", { place: t("cmp.newThreadDest", { bot: bot.display_name }) })}
+              title={t("cmp.remove")}
+              onClick={clearNewThreadDest}
+              data-testid="reply-dest-remove"
+            >
+              <CloseIcon />
+            </button>
+          </span>
+        ) : replyDest ? (
           <span
             className="reply-dest-chip"
             data-testid="reply-dest-chip"
@@ -1692,30 +1720,7 @@ function ComposerBox({
               <CloseIcon />
             </button>
           </span>
-        )}
-        {!replyDest && threadCmd && (
-          <span
-            className="reply-dest-chip"
-            data-testid="reply-dest-chip"
-            data-kind="new-thread"
-            data-target={bot.name}
-          >
-            <NewThreadIcon />
-            <span className="rc-t">
-              <span className="rc-place">{t("cmp.newThreadDest", { bot: bot.display_name })}</span>
-            </span>
-            <button
-              type="button"
-              className="rc-x"
-              aria-label={t("cmp.removeDest", { place: t("cmp.newThreadDest", { bot: bot.display_name }) })}
-              title={t("cmp.remove")}
-              onClick={clearNewThreadDest}
-              data-testid="reply-dest-remove"
-            >
-              <CloseIcon />
-            </button>
-          </span>
-        )}
+        ) : null}
         {rows ? (
           <>
             {fieldEl}
@@ -1761,10 +1766,12 @@ function ComposerBox({
               type="button"
               className="card-btn"
               onClick={() => {
+                const queuedDest = activeReplyDest;
                 if (!limit.onWait(full())) return;
                 edit("");
                 setFolders([]);
                 sentCarried();
+                if (queuedDest) consumeReplyDestination(bot.name, home, queuedDest.id);
               }}
               data-testid="composer-wait"
             >

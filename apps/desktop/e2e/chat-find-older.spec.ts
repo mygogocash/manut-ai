@@ -45,6 +45,7 @@ interface StageWindow {
   __calls: { method: string; path: string; query: string; body?: unknown }[];
   __releaseHeldOlder?: () => void;
   __heldOlderReady?: boolean;
+  __heldOlderSettled?: boolean;
 }
 
 async function stubConnectedShell(page: Page, opts: StubOpts = {}) {
@@ -59,6 +60,7 @@ async function stubConnectedShell(page: Page, opts: StubOpts = {}) {
       const w = window as unknown as StageWindow;
       w.__calls = [];
       w.__heldOlderReady = false;
+      w.__heldOlderSettled = false;
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
       const shopA = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
@@ -199,6 +201,7 @@ async function stubConnectedShell(page: Page, opts: StubOpts = {}) {
               await new Promise<void>((resolve) => {
                 w.__releaseHeldOlder = resolve;
               });
+              w.__heldOlderSettled = true;
               if (holdReject) return reply(503, { error: "older_unavailable" });
             }
 
@@ -410,12 +413,37 @@ test("switching chats mid-search invalidates the in-flight older page so a stale
   await page.getByTestId("chat-find-input").fill("courier");
   await expect(page.getByTestId("chat-find-count")).toHaveText("1 of 2");
 
-  // Release the stale in-flight failure from cht-long: cht-other's active result stays completely untouched.
+  // Release the stale in-flight failure from cht-long and wait on the deterministic stub signal (no sleep):
+  // cht-other's active result stays completely untouched.
   await page.evaluate(() => (window as unknown as StageWindow).__releaseHeldOlder?.());
-  await page.waitForTimeout(200);
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as StageWindow).__heldOlderSettled))).toBe(true);
   await expect(page.getByTestId("chat-find-count")).toHaveText("1 of 2");
   await expect(page.getByTestId("chat-find-older")).toHaveCount(0);
   await expect(page.getByTestId("chat-find-retry")).toHaveCount(0);
+});
+
+test("changing query while an older page is in flight inside the same Find bar keeps the active match from jumping", async ({ page }) => {
+  await stubConnectedShell(page, { holdBefore: "m71", holdReject: false });
+  await waitForApp(page);
+  await openThread(page, "cht-long");
+
+  await openFind(page);
+  await page.getByTestId("chat-find-input").fill("vintage-clause");
+  await page.getByTestId("chat-find-older-btn").click();
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as StageWindow).__heldOlderReady))).toBe(true);
+  await expect(page.getByTestId("chat-find-older")).toHaveAttribute("data-state", "loading");
+
+  // Change query in the same mounted Find bar before the older page resolves.
+  await page.getByTestId("chat-find-input").fill("deposit");
+  await expect(page.getByTestId("chat-find-count")).toHaveText("1 of 1");
+  await expect(page.getByTestId("chat-find-older")).toHaveAttribute("data-state", "idle");
+
+  // Release the held older page (which ALSO contains "Deposit" on m45): the total count updates via DOM refresh,
+  // but the active match stays on the page-1 match ("2 of 2") and does NOT jump to the older match ("1 of 2").
+  await page.evaluate(() => (window as unknown as StageWindow).__releaseHeldOlder?.());
+  await expect.poll(() => page.evaluate(() => Boolean((window as unknown as StageWindow).__heldOlderSettled))).toBe(true);
+  await expect(page.getByTestId("timeline")).toContainText("Deposit is 30% upfront for custom orders.");
+  await expect(page.getByTestId("chat-find-count")).toHaveText("2 of 2");
 });
 
 test("destination chip stays visible and removable until send, restores prior destination, and never leaks drafts across threads or workspaces", async ({ page }) => {
@@ -458,7 +486,18 @@ test("destination chip stays visible and removable until send, restores prior de
   await page.getByTestId("composer").fill("Confirmed, keep 30% upfront.");
   expect(await postCalls(page)).toHaveLength(0);
 
-  // Switch to Workspace B: Workspace A's destination chip and draft never appear in Workspace B.
+  // Switch to Workspace B: Workspace A's destination chip and draft never appear in Workspace B,
+  // including on the shared main chat key `buddy` present in both workspaces.
+  await openMainChat(page);
+  await page.evaluate(async () => {
+    const mod = (await import(/* @vite-ignore */ "/src/chat/box/replyDestination.ts" as string)) as {
+      setReplyDestination(key: string, input: { destination: string; targetChat: string; excerpt: string }): void;
+    };
+    mod.setReplyDestination("buddy", { destination: "Manut", targetChat: "buddy", excerpt: "Workspace A main match" });
+  });
+  await page.getByTestId("composer").fill("Workspace A main draft");
+  await expect(page.getByTestId("reply-dest-chip")).toContainText("Workspace A main match");
+
   await switchWorkspace(page, "pilot:shop-b");
   await expect
     .poll(() =>
@@ -470,10 +509,11 @@ test("destination chip stays visible and removable until send, restores prior de
       }),
     )
     .toBe("pilot:shop-b");
+  await openMainChat(page);
   await expect(page.getByTestId("reply-dest-chip")).toHaveCount(0);
   await expect(page.getByTestId("composer")).toHaveValue("");
 
-  // Switch back to Workspace A and reopen Order Policy: chip and private draft stayed with Workspace A.
+  // Switch back to Workspace A: both the shared `buddy` chat and Order Policy kept their Workspace A chips and drafts.
   await switchWorkspace(page, "pilot:shop-a");
   await expect
     .poll(() =>
@@ -486,6 +526,12 @@ test("destination chip stays visible and removable until send, restores prior de
       }),
     )
     .toBe(true);
+  await openMainChat(page);
+  await expect(page.getByTestId("reply-dest-chip")).toContainText("Workspace A main match");
+  await expect(page.getByTestId("composer")).toHaveValue("Workspace A main draft");
+  await page.getByTestId("reply-dest-remove").click();
+  await expect(page.getByTestId("reply-dest-chip")).toHaveCount(0);
+
   await openThread(page, "cht-long");
   await expect(page.getByTestId("reply-dest-chip")).toContainText("Replying in Order Policy");
   await expect(page.getByTestId("composer")).toHaveValue("Confirmed, keep 30% upfront.");
