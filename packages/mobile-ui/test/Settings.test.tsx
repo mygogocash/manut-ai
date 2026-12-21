@@ -204,8 +204,10 @@ describe("rows, each only where it works now", () => {
     expect(set).toHaveBeenLastCalledWith({ textSize: "largest" });
     const sizeButtons = within(textSize).getAllByRole("radio");
     sizeButtons[1]!.focus();
+    set.mockClear();
     fireEvent.keyDown(sizeButtons[1]!, { key: "End" });
     expect(document.activeElement).toBe(sizeButtons[3]);
+    expect(set).toHaveBeenCalledTimes(1);
     expect(set).toHaveBeenLastCalledWith({ textSize: "largest" });
   });
 

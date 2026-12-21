@@ -32,7 +32,7 @@ beforeEach(() => {
   setLang("en");
   disk();
   reloadThemes();
-  store.actions.setLook({ palette: "manut", width: "medium", faces: "move" });
+  store.actions.setLook({ palette: "manut", width: "medium", text: "medium", faces: "move" });
   store.actions.setTheme("dark");
 });
 afterEach(() => {
