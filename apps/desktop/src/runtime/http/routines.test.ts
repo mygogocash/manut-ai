@@ -616,6 +616,8 @@ describe("draft createId canonical trigger replay in HTTP testkit (#1126)", () =
       )
     ).routine;
     expect(replay.id).toBe(first.id);
+    expect(first.createId).toBe("http-canon-1");
+    expect((await req("routine.list", { fresh: true })).routines.find((r: { id: string }) => r.id === first.id)?.createId).toBe("http-canon-1");
     const dailyFirst = (
       await req(
         "routine.create",

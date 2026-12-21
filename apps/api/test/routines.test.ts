@@ -1782,10 +1782,11 @@ describe("draft routines and idempotent createId (#1126)", () => {
       const clock = await clockOf(s.tenant, draft.id);
       if (label === "daily") {
         expect(clock.schedule).toMatchObject({ routineId: draft.id });
-        // Public schedule reads must never leak the internal ownerToken.
+        // Public schedule reads must never leak internal draftTokens.
         const publicList = await asSession<{ schedules: Record<string, unknown>[] }>(owner, "GET", "/v1/schedules");
         const listed = publicList.body.schedules.find((entry) => entry.id === draft.id);
         expect(listed).toBeDefined();
+        expect(listed).not.toHaveProperty("draftTokens");
         expect(listed).not.toHaveProperty("ownerToken");
       } else {
         expect(clock.timer).toMatchObject({ tenant: s.tenant });
@@ -1833,6 +1834,194 @@ describe("draft routines and idempotent createId (#1126)", () => {
     );
     expect(res?.status).toBe(409);
     expect(await clockOf(s.tenant, orphanDraft.id)).toEqual({});
+  });
+
+  it("keeps the clock via draftTokens reference set when Resume A pauses before commit while Resume B fails and cleans up, deletes on double failure, and returns createId on RoutineView", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+
+    // 1. CodeRabbit's exact A-waits / B-fails-and-cleans-up / A-commits ordering (daily sched: and monthly rclock:).
+    for (const [label, trigger] of [
+      ["daily", { kind: "daily" as const, at: "08:00" }],
+      ["monthly", { kind: "monthly" as const, day: 18, at: "08:00" }],
+    ] as const) {
+      const createId = `cid-refset-${label}`;
+      const madeDraft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+        name: `Refset ${label} draft`,
+        action: "brief",
+        member: "ton",
+        trigger,
+        draft: true,
+        createId,
+      })).body.routine;
+      // Owner RoutineView carries exact createId for client reconciliation.
+      expect(madeDraft.createId).toBe(createId);
+      expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines.find((r) => r.id === madeDraft.id)?.createId)
+        .toBe(createId);
+
+      let onAReachedCommit: () => void = () => {};
+      const aReachedCommit = new Promise<void>((resolve) => {
+        onAReachedCommit = resolve;
+      });
+      let releaseACommit: () => void = () => {};
+      const aCommitGate = new Promise<void>((resolve) => {
+        releaseACommit = resolve;
+      });
+
+      const envA = {
+        ...bindings,
+        TENANT: {
+          idFromName: (id: string) => bindings.TENANT.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.TENANT.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                if (u.includes("/routines/resume")) {
+                  onAReachedCommit();
+                  await aCommitGate;
+                }
+                return real.fetch(input, init);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      const envB = {
+        ...bindings,
+        TENANT: {
+          idFromName: (id: string) => bindings.TENANT.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.TENANT.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                if (u.includes("/routines/resume")) {
+                  return new Response(JSON.stringify({ error: "member_off" }), {
+                    status: 409,
+                    headers: { "content-type": "application/json" },
+                  });
+                }
+                return real.fetch(input, init);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      // Resume A writes its clock ([A]) and pauses right before committing in TenantObject.
+      const promiseA = routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: madeDraft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        envA,
+        {} as ExecutionContext,
+      );
+      await aReachedCommit;
+
+      // Resume B appends its token ([A, B]), fails, reads still-draft, and calls removeClock({ ifOwnerToken: B }).
+      const resB = await routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: madeDraft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        envB,
+        {} as ExecutionContext,
+      );
+      expect(resB?.status).toBe(409);
+
+      // Resume A now commits: its token A kept the clock alive, so the active routine MUST still have its clock!
+      releaseACommit();
+      const resA = await promiseA;
+      expect(resA?.status).toBe(200);
+      expect(((await resA?.json()) as { routine: RoutineView }).routine.paused).toBe(false);
+
+      const clock = await clockOf(s.tenant, madeDraft.id);
+      if (label === "daily") expect(clock.schedule).toMatchObject({ routineId: madeDraft.id });
+      else expect(clock.timer).toMatchObject({ tenant: s.tenant });
+    }
+
+    // 2. Double-failure cleanup: both Resume A and Resume B write, both fail, and once both clean up the clock IS deleted.
+    const doubleFailDraft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Double failure draft",
+      action: "brief",
+      member: "ton",
+      trigger: { kind: "daily", at: "10:00" },
+      draft: true,
+    })).body.routine;
+
+    let onAFailPause: () => void = () => {};
+    const aFailPaused = new Promise<void>((resolve) => {
+      onAFailPause = resolve;
+    });
+    let releaseAFail: () => void = () => {};
+    const aFailGate = new Promise<void>((resolve) => {
+      releaseAFail = resolve;
+    });
+
+    const failingEnv = (gate?: boolean) =>
+      ({
+        ...bindings,
+        TENANT: {
+          idFromName: (id: string) => bindings.TENANT.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.TENANT.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                if (u.includes("/routines/resume")) {
+                  if (gate) {
+                    onAFailPause();
+                    await aFailGate;
+                  }
+                  return new Response(JSON.stringify({ error: "member_off" }), {
+                    status: 409,
+                    headers: { "content-type": "application/json" },
+                  });
+                }
+                return real.fetch(input, init);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      }) as typeof bindings;
+
+    const failA = routinesRoute(
+      new Request("https://api.test/v1/routines/resume", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ routineId: doubleFailDraft.id }),
+      }),
+      new URL("https://api.test/v1/routines/resume"),
+      failingEnv(true),
+      {} as ExecutionContext,
+    );
+    await aFailPaused;
+
+    // B writes [A, B], fails, removes B -> clock still held by A.
+    const failB = await routinesRoute(
+      new Request("https://api.test/v1/routines/resume", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ routineId: doubleFailDraft.id }),
+      }),
+      new URL("https://api.test/v1/routines/resume"),
+      failingEnv(false),
+      {} as ExecutionContext,
+    );
+    expect(failB?.status).toBe(409);
+    expect((await clockOf(s.tenant, doubleFailDraft.id)).schedule).toMatchObject({ routineId: doubleFailDraft.id });
+
+    // Now A also fails and removes A -> draftTokens becomes empty -> clock IS deleted.
+    releaseAFail();
+    expect((await failA)?.status).toBe(409);
+    expect(await clockOf(s.tenant, doubleFailDraft.id)).toEqual({});
   });
 });
 

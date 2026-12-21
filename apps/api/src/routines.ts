@@ -499,10 +499,15 @@ async function createRoutine(env: RoutineEnv, tenant: string, body: Record<strin
     return json({ error: "invalid_request" }, 400);
   }
   const isDraft = body.draft === true;
-  const nowMs = Date.now();
-  const built = buildRoutine(body, { nowMs, paused: isDraft, ...(isDraft ? { pausedReason: "draft" as const } : {}) });
-  if (!built.ok) return json({ error: built.error }, 400);
   const createId = typeof body.createId === "string" ? body.createId : undefined;
+  const nowMs = Date.now();
+  const built = buildRoutine(body, {
+    nowMs,
+    paused: isDraft,
+    ...(isDraft ? { pausedReason: "draft" as const } : {}),
+    ...(createId !== undefined ? { createId } : {}),
+  });
+  if (!built.ok) return json({ error: built.error }, 400);
   if (!isDraft && createId !== undefined) {
     const fingerprint = await createFingerprintDigest(built.routine);
     let lookup: Response;
@@ -563,10 +568,9 @@ async function createRoutine(env: RoutineEnv, tenant: string, body: Record<strin
   return json({ routine: routineView(routine, team, lastRun, nowMs, recentRuns) });
 }
 
-/// Removes a routine's clock best-effort ONLY when a fresh store read confirms the routine is still paused as a draft
-/// AND `ScheduleObject` atomically confirms the stored clock still carries `ifOwnerToken`. Even if a concurrent resume
-/// writes a new clock (with a fresh `ownerToken`) and enables the routine between our draft read and `removeClock`, the
-/// conditional delete no-ops and preserves the active routine's clock.
+/// Removes this draft-resume attempt's token from the clock's `draftTokens` reference set ONLY when a fresh store read
+/// confirms the routine is still paused as a draft. `ScheduleObject` deletes the clock only if `draftTokens` becomes
+/// empty (and never touches a permanent clock), so a concurrent resume attempt's clock is preserved across any ordering.
 async function cleanupDraftClockIfStillDraft(
   env: RoutineEnv,
   tenant: string,

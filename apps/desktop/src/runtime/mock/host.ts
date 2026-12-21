@@ -239,6 +239,8 @@ interface StoredRoutine {
   enabled: boolean;
   /** why the routine was turned off automatically (item 365) or saved as a draft (#1126) */
   pausedReason?: RoutinePausedReason;
+  /** optional client idempotency key supplied on creation (`routine.create` `createId`, #1126) */
+  createId?: string;
   /** team member assigned to carry out the routine, defaulting to `RUN_MEMBER[action]` */
   member?: string;
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
@@ -1115,6 +1117,7 @@ export class MockHost {
       // person, the owner.
       allowanceOffer: allowanceOffer({ role: "owner", routine: { ...routine, member: routine.action === "reply" ? "nam" : "ton" },
         ...(allowance ? { allowance } : {}), tally: offer ?? EMPTY_TALLY, now: this.nowMs() }).offer,
+      ...(stored.createId ? { createId: stored.createId } : {}),
     };
   }
 
@@ -2316,7 +2319,13 @@ export class MockHost {
         }
         if (this.routines.length >= MAX_ROUTINES) throw new OpError("full", `The team already has ${MAX_ROUTINES} routines. Remove one first.`);
         const finalRoutine: Routine = { ...made.routine, id: this.nextId("routine") };
-        const stored: StoredRoutine = { routine: finalRoutine, enabled: !isDraft, ...(isDraft ? { pausedReason: "draft" } : {}), member };
+        const stored: StoredRoutine = {
+          routine: finalRoutine,
+          enabled: !isDraft,
+          ...(isDraft ? { pausedReason: "draft" } : {}),
+          ...(createId !== undefined ? { createId } : {}),
+          member,
+        };
         this.routines.push(stored);
         if (createId !== undefined) {
           const shopRecords = this.routineCreateIds.get(shopKey) ?? [];

@@ -42,15 +42,12 @@ const UNKNOWN_TRANSPORT: ReadonlySet<string> = new Set(["offline", "unavailable"
 export type SaveReconcileState = "needs_check" | "checking" | "failed" | "ready";
 
 /** Pending save whose outcome is unknown, kept above the panel keyed by workspace + job so closing and reopening the
- *  panel still locks the fields, reconciles via a fresh read before allowing retry, and resends the exact same
- *  `{ createId, body }`. */
+ *  panel still locks the fields, reconciles via a fresh read by exact `createId` before allowing retry, and resends the
+ *  exact same `{ createId, body }`. */
 export interface PendingDraftSave {
   createId: string;
   body: NewRoutine;
   draft: RoutineDraft;
-  /** Pre-save routine IDs when known, so fresh-read reconciliation only matches newly created routines and never
-   *  falsely attaches to an unrelated pre-existing routine with the same name. */
-  baselineIds: ReadonlySet<string> | null;
   reconcile: SaveReconcileState;
 }
 
@@ -79,8 +76,6 @@ export interface RoutineDraftPanelProps {
   teamPaused: boolean;
   pausedMembers?: readonly string[];
   memberNames?: Readonly<Record<string, string>>;
-  /** IDs of routines already present before opening/saving, if already loaded in the host state. */
-  existingRoutineIds?: readonly string[];
   nowMs?: number;
   actions: RoutineDraftActions;
   newCreateId?: () => string;
@@ -288,20 +283,6 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     if (alreadyOn) p.onTurnedOn?.(routine);
   };
 
-  const findReconciledRoutine = (pending: PendingDraftSave, routines: readonly RoutineRow[]): RoutineRow | null => {
-    if (pending.baselineIds === null) return null;
-    const trimmedName = pending.body.name.trim();
-    const matches = routines.filter(
-      (r) =>
-        !pending.baselineIds!.has(r.id) &&
-        r.name === trimmedName &&
-        r.action === pending.body.action &&
-        r.member === pending.body.member &&
-        r.timeZone === pending.body.timeZone,
-    );
-    return matches.length === 1 ? matches[0]! : null;
-  };
-
   const reconcileSave = async (
     snap: { gen: number; shop: string | null; jobId: string; owner: boolean },
     saveKey: string,
@@ -315,7 +296,8 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     try {
       const listed = await p.actions.routineList({ fresh: true });
       if (listed.shop === snap.shop) {
-        const matched = findReconciledRoutine(checking, listed.routines);
+        // Reconcile strictly by exact `createId`: never match by heuristic fields (name/action/member/timeZone).
+        const matched = listed.routines.find((r) => r.createId === pending.createId) ?? null;
         if (matched) {
           if (pendingDraftSaves.get(saveKey)?.createId === pending.createId) pendingDraftSaves.delete(saveKey);
           if (!stillCurrent(snap)) return;
@@ -370,12 +352,10 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     let body: NewRoutine;
     let draftSnapshot: RoutineDraft;
     let createId: string;
-    let baselineIds: ReadonlySet<string> | null;
     if (unknownSave !== null) {
       body = unknownSave.body;
       draftSnapshot = unknownSave.draft;
       createId = unknownSave.createId;
-      baselineIds = unknownSave.baselineIds;
     } else {
       const problem = formProblem(draft);
       if (problem) {
@@ -392,7 +372,6 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       }
       createId = (p.newCreateId ?? makeCreateId)();
       draftSnapshot = { ...draft, weekdays: [...draft.weekdays] };
-      baselineIds = p.existingRoutineIds !== undefined ? new Set(p.existingRoutineIds) : null;
       body = {
         name: draft.name,
         action: draft.action,
@@ -410,7 +389,6 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       createId,
       body,
       draft: draftSnapshot,
-      baselineIds,
       reconcile: "needs_check",
     };
     // Record the pending save BEFORE sending so unmounting mid-request still retains `{ createId, body }` for a safe

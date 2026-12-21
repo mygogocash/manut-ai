@@ -1948,6 +1948,7 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
           member,
           paused: isDraft,
           ...(isDraft ? { pausedReason: "draft" as const } : {}),
+          ...(createId !== undefined ? { createId } : {}),
           createdAt: iso(nowMs),
         };
         state.routines.push(routine);

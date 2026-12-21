@@ -551,7 +551,7 @@ describe("draft routines and createId in Practice (#1126)", () => {
       createId: "practice-cid-1",
     };
     const first = (await rt.request("routine.create", req)).routine;
-    expect(first).toMatchObject({ enabled: false, pausedReason: "draft", next: null, member: "ton", timeZone: "Asia/Bangkok" });
+    expect(first).toMatchObject({ enabled: false, pausedReason: "draft", createId: "practice-cid-1", next: null, member: "ton", timeZone: "Asia/Bangkok" });
     const replay = (await rt.request("routine.create", req)).routine;
     expect(replay.id).toBe(first.id);
     expect((await rows()).length).toBe(before + 1);

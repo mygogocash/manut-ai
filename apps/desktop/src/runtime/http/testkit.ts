@@ -1461,6 +1461,7 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
         when: describeTrigger(routine),
         paused: isDraft,
         ...(isDraft ? { pausedReason: "draft" } : {}),
+        ...(createId !== undefined ? { createId } : {}),
         next: next === null ? null : iso(next),
         ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" } : {}),
         createdAt: iso(now()),

@@ -803,6 +803,7 @@ export type Routine = {
   when: string;
   paused: boolean;
   pausedReason?: "member_removed" | "draft";
+  createId?: string;
   next: string | null;
   waitsFor?: "stock_feed";
   /// The shop template it came from.

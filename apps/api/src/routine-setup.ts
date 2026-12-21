@@ -66,6 +66,9 @@ export type RoutineView = {
   /// A stock routine waits for a stock feed, which Manut AI does not have yet.
   waitsFor?: "stock_feed";
   template?: string;
+  /// Client idempotency key supplied when this routine was created (`POST /v1/routines` `createId`, #1126), so the
+  /// owner's client can reconcile a lost save reply by exact `createId` without guessing on name/member heuristics.
+  createId?: string;
   createdAt: string;
   lastRun: RoutineRun | null;
   /// Up to the newest `RECENT_RUNS_LIMIT` (10) runs of this routine, newest first (item 365; storage keeps up to 30).
@@ -142,7 +145,7 @@ function defaultMember(action: ActionKind): WorkerMember {
 /// the module note.
 export function buildRoutine(
   input: RoutineInput,
-  options: { nowMs: number; paused: boolean; pausedReason?: RoutinePausedReason; template?: string },
+  options: { nowMs: number; paused: boolean; pausedReason?: RoutinePausedReason; template?: string; createId?: string },
 ): BuildResult {
   if (input.asksFirst !== undefined && typeof input.asksFirst !== "boolean") return { ok: false, error: "invalid_request" };
   // routine-rules checks every field itself, whatever its type, so each goes over as it came.
@@ -166,6 +169,7 @@ export function buildRoutine(
       member,
       paused: options.paused,
       ...(options.paused && options.pausedReason ? { pausedReason: options.pausedReason } : {}),
+      ...(options.createId !== undefined ? { createId: options.createId } : {}),
       createdAt: iso(options.nowMs),
       ...(options.template !== undefined ? { template: options.template } : {}),
     },
@@ -207,6 +211,7 @@ export function routineView(routine: StoredRoutine, team: Team, lastRun: Routine
     next: next === null ? null : iso(next),
     ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" as const } : {}),
     ...(routine.template !== undefined ? { template: routine.template } : {}),
+    ...(routine.createId !== undefined ? { createId: routine.createId } : {}),
     createdAt: routine.createdAt,
     lastRun: recent[0] ?? lastRun,
     recentRuns: recent,
@@ -264,8 +269,9 @@ export async function readRoutines(env: Pick<TenantDataEnv, "TENANT">, tenant: s
 }
 
 /// Asks the shop's schedule object to keep a clock for each routine that runs at set times. A clock it already keeps
-/// retains its instant and revision, while atomically updating `ownerToken` (or clearing it when omitted) so a stale
-/// draft-resume cleanup can never remove a clock owned by a newer resume. Answers whether the object took them all.
+/// retains its instant and revision; when `ownerToken` is supplied (draft resume), `ScheduleObject` adds it to the
+/// clock's `draftTokens` reference set (keeping permanent clocks permanent), and when omitted promotes the clock to
+/// permanent (`draftTokens: undefined`). Answers whether the object took them all.
 export async function ensureClocks(
   env: Pick<TenantDataEnv, "SCHEDULES">,
   tenant: string,
@@ -291,8 +297,9 @@ export async function ensureClocks(
   }
 }
 
-/// Removes a routine's clock. When `ifOwnerToken` is passed, `ScheduleObject` deletes atomically only if the stored
-/// clock still carries that exact token. Best effort: a clock left behind removes itself at its next instant.
+/// Removes a routine's clock. When `ifOwnerToken` is passed, `ScheduleObject` removes only that token from the clock's
+/// `draftTokens` reference set and deletes the clock only if the set becomes empty (never deleting a permanent clock or
+/// one still referenced by another resume attempt). Best effort: a clock left behind removes itself at its next instant.
 export async function removeClock(
   env: Pick<TenantDataEnv, "SCHEDULES">,
   tenant: string,

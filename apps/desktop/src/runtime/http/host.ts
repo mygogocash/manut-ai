@@ -308,6 +308,7 @@ const scheduleSig = (s: ShopSnapshot) => {
       r.when,
       r.paused,
       r.pausedReason ?? null,
+      r.createId ?? null,
       !r.paused && (r.pausedWithEveryone === true || s.team?.paused === true),
       routineWaitingForYou(r, waiting),
       r.next,

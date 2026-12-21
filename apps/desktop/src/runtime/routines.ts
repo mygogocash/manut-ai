@@ -97,6 +97,8 @@ export interface RoutineRow {
    *  approved unchanged five times in a row, it is allowable, none holds and no Not now rests. It grants nothing: the card on the
    *  Manut page only opens the night-replies confirm above. False when the runtime cannot say. */
   allowanceOffer: boolean;
+  /** optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126) for exact reconciliation */
+  createId?: string;
 }
 
 /** The statuses a routine's run has (`RunStatus` in apps/api/src/routine-store.ts). */

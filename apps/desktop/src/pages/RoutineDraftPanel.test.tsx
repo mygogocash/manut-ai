@@ -349,15 +349,22 @@ describe("RoutineDraftPanel (#1126)", () => {
     expect(stateful.created).toHaveLength(1);
   });
 
-  it("blocks Save retry while fresh routineList reconciliation is pending and ignores unrelated pre-existing routines with the same name", async () => {
+  it("blocks Save retry while fresh routineList reconciliation is pending and ignores unrelated routines with identical fields but missing/different createId", async () => {
     let resolveList: (value: { shop: string | null; routines: RoutineRow[] }) => void = () => {};
-    let createCalls = 0;
-    const preExisting = ROW({ id: "rt-preexisting-same-name", name: "Write a weekly studio update." });
+    const seen: NewRoutine[] = [];
+    // Two brand-new unrelated routines with the EXACT same name, action, member, trigger, and timeZone as our draft,
+    // one with no createId and one with a different createId. Neither may ever be matched!
+    const unrelatedNoId = ROW({ id: "rt-unrelated-no-cid", name: "Write a weekly studio update." });
+    const unrelatedOtherId = ROW({
+      id: "rt-unrelated-other-cid",
+      name: "Write a weekly studio update.",
+      createId: "some-other-cid-99",
+    });
     const actions: RoutineDraftActions = {
-      routineCreate: vi.fn(async () => {
-        createCalls += 1;
-        if (createCalls === 1) throw new OpError("unavailable", t("rt.change.noReply"));
-        return { routine: ROW({ id: "rt-new-draft", name: "Write a weekly studio update." }) };
+      routineCreate: vi.fn(async (_shop, params) => {
+        seen.push(params);
+        if (seen.length === 1) throw new OpError("unavailable", t("rt.change.noReply"));
+        return { routine: ROW({ id: "rt-new-draft", name: params.name, createId: params.createId }) };
       }),
       routineResume: vi.fn(async () => ({ routine: ROW({ id: "rt-new-draft", enabled: true, pausedReason: null }) })),
       routineList: vi.fn(
@@ -368,7 +375,7 @@ describe("RoutineDraftPanel (#1126)", () => {
       ),
     };
 
-    render({ actions, existingRoutineIds: [preExisting.id] });
+    render({ actions, newCreateId: () => "cid-exact-1" });
     await act(async () => {
       q("routine-draft-save")!.click();
       await Promise.resolve();
@@ -383,11 +390,12 @@ describe("RoutineDraftPanel (#1126)", () => {
       q<HTMLFormElement>("routine-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
       await Promise.resolve();
     });
-    expect(createCalls).toBe(1);
+    expect(seen).toHaveLength(1);
 
-    // Resolving routineList with only the pre-existing routine must NOT falsely reconcile to it; Save unlocks to retry.
+    // Resolving routineList with unrelated routines sharing identical fields MUST NOT reconcile; pendingDraftSaves stays
+    // retained and Save unlocks to retry with the original createId.
     await act(async () => {
-      resolveList({ shop: "shop-a", routines: [preExisting] });
+      resolveList({ shop: "shop-a", routines: [unrelatedNoId, unrelatedOtherId] });
       await Promise.resolve();
       await Promise.resolve();
     });
@@ -398,32 +406,37 @@ describe("RoutineDraftPanel (#1126)", () => {
       q("routine-draft-save")!.click();
       await Promise.resolve();
     });
-    expect(createCalls).toBe(2);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toEqual(seen[0]);
+    expect(seen[1]!.createId).toBe("cid-exact-1");
     expect(q("routine-draft-confirm")).not.toBeNull();
   });
 
-  it("keeps Save disabled when fresh routineList fails, offers Check again, and reconciles if the newly created routine appeared", async () => {
+  it("keeps Save disabled when fresh routineList fails, offers Check again, and reconciles strictly by exact createId (preserving enabled state)", async () => {
     let failList = true;
-    const preExisting = ROW({ id: "rt-old-1", name: "Write a weekly studio update." });
-    const newlyCreated = ROW({
+    const unrelatedSameFields = ROW({ id: "rt-unrelated-same", name: "Write a weekly studio update." });
+    const exactMatch = ROW({
       id: "rt-server-committed-1",
       name: "Write a weekly studio update.",
-      enabled: false,
-      pausedReason: "draft",
+      enabled: true,
+      pausedReason: null,
+      next: Math.floor((NOW + 3600_000) / 1000),
+      createId: "cid-reconcile-exact",
     });
     const onSaved = vi.fn();
+    const onTurnedOn = vi.fn();
     const actions: RoutineDraftActions = {
       routineCreate: vi.fn(async () => {
         throw new OpError("offline", t("rt.offline"));
       }),
-      routineResume: vi.fn(async () => ({ routine: { ...newlyCreated, enabled: true, pausedReason: null } })),
+      routineResume: vi.fn(async () => ({ routine: exactMatch })),
       routineList: vi.fn(async () => {
         if (failList) throw new OpError("unavailable", "list down");
-        return { shop: "shop-a", routines: [preExisting, newlyCreated] };
+        return { shop: "shop-a", routines: [unrelatedSameFields, exactMatch] };
       }),
     };
 
-    render({ actions, existingRoutineIds: [preExisting.id], onSaved });
+    const { props } = render({ actions, newCreateId: () => "cid-reconcile-exact", onSaved, onTurnedOn });
     await act(async () => {
       q("routine-draft-save")!.click();
       await Promise.resolve();
@@ -441,7 +454,8 @@ describe("RoutineDraftPanel (#1126)", () => {
     });
     expect(actions.routineCreate).toHaveBeenCalledTimes(1);
 
-    // Pressing Check again once routineList recovers finds the newly created routine and reconciles without calling routineCreate again.
+    // Pressing Check again once routineList recovers matches exact createId (ignoring unrelatedSameFields),
+    // reflects its actual enabled: true state, clears pendingDraftSaves, and never calls routineCreate again.
     failList = false;
     await act(async () => {
       q("routine-draft-check-again")!.click();
@@ -450,9 +464,16 @@ describe("RoutineDraftPanel (#1126)", () => {
     });
     expect(actions.routineCreate).toHaveBeenCalledTimes(1);
     expect(actions.routineList).toHaveBeenCalledTimes(2);
-    expect(q("routine-draft-confirm")).not.toBeNull();
+    expect(q("routine-draft-active")).not.toBeNull();
+    expect(q("routine-draft-confirm")).toBeNull();
     expect(q("routine-draft-check-again")).toBeNull();
-    expect(onSaved).toHaveBeenCalledWith(newlyCreated);
+    expect(onSaved).toHaveBeenCalledWith(exactMatch);
+    expect(onTurnedOn).toHaveBeenCalledWith(exactMatch);
+
+    // Reopening the panel confirms pendingDraftSaves was cleared (fields are editable again, not stuck locked).
+    act(() => root.render(null));
+    act(() => root.render(<RoutineDraftPanel {...props} />));
+    expect(q<HTMLInputElement>("routine-draft-name")!.disabled).toBe(false);
   });
 
   it("derives active state directly from res.routine.enabled when a create replay returns an already-enabled routine", async () => {

@@ -2845,7 +2845,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const api = fresh();
     const draftReq = { ...NEW, draft: true, createId: "web-cid-1" } as unknown as Parameters<typeof api.createRoutine>[0];
     const first = await api.createRoutine(draftReq);
-    expect(first).toMatchObject({ paused: true, pausedReason: "draft", next: null });
+    expect(first).toMatchObject({ paused: true, pausedReason: "draft", createId: "web-cid-1", next: null });
     const replay = await api.createRoutine(draftReq);
     expect(replay.id).toBe(first.id);
     await expect(api.createRoutine({ ...draftReq, name: "Changed" } as never)).rejects.toMatchObject({ status: 409, code: "create_id_reused" });

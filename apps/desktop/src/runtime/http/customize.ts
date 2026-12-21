@@ -94,6 +94,7 @@ export function teamRoutineRow(r: TeamRoutine, ctx?: RoutineRowContext): Routine
     pausedWithEveryone,
     waitingForYou: routineWaitingForYou(r, ctx?.waitingTasks),
     allowanceOffer: r.allowanceOffer,
+    ...(r.createId ? { createId: r.createId } : {}),
   };
 }
 

@@ -117,6 +117,8 @@ export type StoredRoutine = {
   /// Set when the system turned the routine off (for example, when its team member was removed), so the app says why
   /// it is off. Cleared when the owner switches the routine back on.
   pausedReason?: RoutinePausedReason;
+  /// Optional client idempotency key supplied on creation (`POST /v1/routines` `createId`, #1126).
+  createId?: string;
   createdAt: string;
   /// The shop template it came from, when it did.
   template?: string;
@@ -355,12 +357,13 @@ function isMember(value: unknown): value is WorkerMember {
 /// rule included), a member, and only the fields a stored routine has.
 function isStoredRoutine(value: unknown): value is StoredRoutine {
   if (!isRecord(value)) return false;
-  const allowed = ["id", "name", "action", "timeZone", "trigger", "asksFirst", "member", "paused", "pausedReason", "createdAt", "template"];
+  const allowed = ["id", "name", "action", "timeZone", "trigger", "asksFirst", "member", "paused", "pausedReason", "createId", "createdAt", "template"];
   if (!Object.keys(value).every((key) => allowed.includes(key))) return false;
   return typeof value.id === "string" && ROUTINE_ID.test(value.id) && checkRoutine(value) === null &&
     isMember(value.member) && typeof value.paused === "boolean" &&
     (value.pausedReason === undefined ||
       (value.paused === true && (value.pausedReason === "member_removed" || value.pausedReason === "draft"))) &&
+    (value.createId === undefined || (typeof value.createId === "string" && ADD_ID.test(value.createId))) &&
     typeof value.createdAt === "string" &&
     Number.isFinite(Date.parse(value.createdAt)) &&
     (value.template === undefined || (typeof value.template === "string" && SHORT_ID.test(value.template)));
@@ -662,6 +665,7 @@ const WRITES: Readonly<Record<string, Write>> = {
       return refuse(400, "invalid_request");
     }
     const routine = body.routine;
+    if (routine.createId !== createId) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
     const fingerprint = typeof createDigest === "string" ? createDigest : "";
     const createRecords = createId !== undefined ? (kv.get<CreateIdRecord[]>(keys.createIds(tenant)) ?? []) : null;
