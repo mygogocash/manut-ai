@@ -69,9 +69,10 @@ describe("A1: an option's value joined to it, bundled after other options, or it
       ["git diff --outp=d.txt", "git diff --stat", "read"],
       ["git reflog show --output=out.txt", "git reflog show", "read"],
       ["git log -p --output=../outside.txt", "git log -p", "read"],
-      ["yq -Pi '.a = 1' a.yaml", "yq -P '.a' a.yaml", "read"],
+      // yq takes no option since item 287b, and jq's `--rawfile` is not on jq's list, so their plain lines have none
+      ["yq -Pi '.a = 1' a.yaml", "yq '.a' a.yaml", "read"],
       ["yq --inpl '.a = 1' a.yaml", "yq '.a' a.yaml", "read"],
-      ["jq -n --rawfile k /Users/fon/.ssh/id_rsa '$k'", "jq -n --rawfile k notes.txt '$k'", "read"],
+      ["jq -n --rawfile k /Users/fon/.ssh/id_rsa '$k'", "jq -n --arg k notes '$k'", "read"],
       ["tar -xIf./x a.tar", "tar -czf a.tgz src", "change"],
       ["rsync -e./tunnel.sh src/ backup/", "rsync -a src/ backup/", "change"],
       ["rsync -ave ./tunnel.sh src/ backup/", "rsync -av src/ backup/", "change"],
@@ -436,7 +437,7 @@ describe("B4: a reading program's output file", () => {
       ["xxd -u a.bin out.hex", "xxd -u a.bin", "read"],
       ["xxd -cols 8 a.bin out.hex", "xxd -c 8 a.bin", "read"],
       ["yq -s '\"out_\" + $index' a.yaml", "yq '.a' a.yaml", "read"],
-      ["yq --split-exp .name a.yaml", "yq -o json a.yaml", "read"],
+      ["yq --split-exp .name a.yaml", "yq '.name' a.yaml", "read"],
       // a plain plan is not a read either since item 293 (it runs the project's configuration and reaches the network)
       ["terraform plan -out=tf.plan", "terraform plan", "unknown"],
       ["terraform plan -out tf.plan", "terraform plan -refresh-only", "unknown"],
@@ -476,7 +477,8 @@ describe("B5: a file read from outside the project that the words did not show a
       // `--arg` and its kind take a name and a value: the word after them is not the filter
       ["jq -n --arg x 1 'import \"k\" as $k; $k'", "jq -n --arg x 1 '$x'", "read"],
       ["jq --argjson a 1 --arg b 2 -n 'env'", "jq --argjson a 1 --arg b 2 '.[$b]' data.json", "read"],
-      ["jq --slurpfile k /Users/fon/.aws/credentials -n '$k'", "jq --slurpfile k more.json '$k' data.json", "read"],
+      // `--slurpfile` is not on jq's list since item 287b, so it asks wherever its file is
+      ["jq --slurpfile k /Users/fon/.aws/credentials -n '$k'", "jq --argjson k '[1]' '$k' data.json", "read"],
       ["jq --arg f x . /Users/fon/.ssh/id_rsa", "jq --arg f x '.[$f]' data.json", "read"],
       ["yq '.a = strenv(AWS_SECRET_ACCESS_KEY)' a.yaml", "yq '.a' a.yaml", "read"],
       ["git grep -f /Users/fon/.ssh/id_rsa src", "git grep -f patterns.txt src", "read"],
@@ -755,7 +757,8 @@ describe("C2: a check or a read with an option its own list does not hold (item 
       // an option's value that is a file a change to which always asks, on a program with no list
       ["cat --x=.husky/pre-commit a.txt", "cat -n a.txt", "read"],
       ["diff --to-file=CLAUDE.md a.txt", "diff --label=old a.txt b.txt", "read"],
-      ["sort --random-source=.claude/settings.local.json a.txt", "sort --random-source=seed.txt a.txt", "read"],
+      // `--random-source` is not on sort's list since item 287b, so it asks wherever its file is
+      ["sort --random-source=.claude/settings.local.json a.txt", "sort -R a.txt", "read"],
     ]);
     // a fix is the change it makes, which a level may let go alone, never a check
     for (const line of ["ruff check --fix-only src", "ruff check --add-noqa src", "npx eslint --fix src", "cargo clippy --fix"]) expect([line, read(line).action]).toEqual([line, "change"]);
@@ -847,7 +850,7 @@ describe("C4: a read that prints a secret from outside the project without namin
       ["ps eww -ax", "ps aux", "read"],
       ["ps -Eww", "ps -ef", "read"],
       ["ps aeux", "ps -o pid,command -p 1", "read"],
-      ["yq -n 'load(\"/Users/fon/.ssh/id_rsa\")'", "yq -n '.a'", "read"],
+      ["yq -n 'load(\"/Users/fon/.ssh/id_rsa\")'", "yq '.a' a.yaml", "read"],
       ["yq -n 'load_str(\"/Users/fon/.aws/credentials\")'", "yq '.a' a.yaml", "read"],
       ["yq e -n 'env(HOME)'", "yq e '.a' a.yaml", "read"],
       ["yq eval -n 'load_xml(\"x.xml\")'", "yq eval '.b' a.yaml", "read"],
@@ -1139,11 +1142,12 @@ describe("D4: a read that prints secrets, a tag pushed, a branch moved back (ite
       ["kubectl get --raw /api/v1/namespaces/default/secrets", "kubectl get pods -n web -o name", "read"],
       ["kubectl describe -f k8s/db-secret.yaml", "kubectl describe deploy web", "read"],
       ["kubectl get -Rf k8s/ -o yaml", "kubectl get pods -A", "read"],
-      ["yq -n --expression='load_str(\"/Users/fon/.aws/credentials\")'", "yq -n --expression='.a'", "read"],
-      ["yq -n 'eval(\"lo\" + \"ad_str(\\\"/Users/fon/.aws/credentials\\\")\")'", "yq -n '.a + 1'", "read"],
+      // yq takes no option since item 287b, so its plain lines here have none
+      ["yq -n --expression='load_str(\"/Users/fon/.aws/credentials\")'", "yq '.a' a.yaml", "read"],
+      ["yq -n 'eval(\"lo\" + \"ad_str(\\\"/Users/fon/.aws/credentials\\\")\")'", "yq '.a + 1' a.yaml", "read"],
       ["yq -n 'eval(\"e\" + \"nv(AWS_SECRET_ACCESS_KEY)\")'", "yq '.a' a.yaml", "read"],
-      ["yq -o json 'load_str(\"/Users/fon/.aws/credentials\")' a.yaml", "yq -o json '.a' a.yaml", "read"],
-      ["yq -I 4 -n 'env(HOME)'", "yq -I 4 '.a' a.yaml", "read"],
+      ["yq -o json 'load_str(\"/Users/fon/.aws/credentials\")' a.yaml", "yq e '.a' a.yaml", "read"],
+      ["yq -I 4 -n 'env(HOME)'", "yq ea '.a' a.yaml", "read"],
       ["yq --from-file expr.yq a.yaml", "yq e '.a' a.yaml", "read"],
       ["jq -f filter.jq package.json", "jq .name package.json", "read"],
       ["jq --from-file filter.jq package.json", "jq -r .version package.json", "read"],

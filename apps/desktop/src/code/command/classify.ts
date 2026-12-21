@@ -9,9 +9,9 @@ import { parts, resolve, SCP_LIKE, URL_LIKE, within } from "./paths";
 import { git } from "./git";
 import { gh } from "./gh";
 import { search } from "./search";
-import { CHANGES, DELETES, ONLY_TEXT, OPAQUE_PROGRAMS, READS, RUNS_PROGRAM, RUNTIMES, SAFE_VAR, SED_FLAGS, sedSafe, SENDS, THIS_MAC, UNIQ_VALUES, WRITES_UNNAMED, XXD_VALUES } from "./programs";
-import { JQ_ONE_VALUE, JQ_TWO_VALUES, jqOperands, printsEnv } from "./jq";
-import { LISTED_READS, readOptions } from "./reads";
+import { CHANGES, DELETES, ONLY_TEXT, OPAQUE_PROGRAMS, READS, RUNS_PROGRAM, RUNTIMES, SAFE_VAR, SED_FLAGS, sedSafe, SENDS, THIS_MAC, WRITES_UNNAMED } from "./programs";
+import { JQ_ONE_VALUE, JQ_TWO_VALUES, jqOperands, jqOptions, printsEnv } from "./jq";
+import { LISTED_READS, readKind, readOperands } from "./reads";
 import { changeFolder } from "./cd";
 import { guardedPath } from "./protected";
 import { lang, pip, python } from "./languages";
@@ -163,8 +163,8 @@ export function classify(words: string[], where: Where): Verdict {
     return words[1] === "mr" && words[2] === "create" && !words.some((w) => URL_LIKE.test(w) || /^(-R|--repo)(=|$)/.test(w) || /^-R./.test(w))
       ? v("push", say("kit.say.mr"), 3, { saves: true, text: textAfter(words, ["-t", "--title", "-d", "--description", "-m", "--message"]) })
       : unknownProgram(name);
-  if (["grep", "egrep", "fgrep"].includes(name)) return (search(words, "grep"));
-  if (["rg", "ag"].includes(name)) return (search(words, "rg"));
+  // each by its own list (item 287b, `search.ts`)
+  if (["grep", "egrep", "fgrep", "rg", "ag"].includes(name)) return search(words, where.gnu === true);
   if (name === "find") return find(words, where);
   // A list of files read from a file (`--files0-from`, `--files-from`, tar's `-T`, zip's `-@`): the files it reads, or
   // packs into the project, are named nowhere in the command, so whether they are outside it is not known.
@@ -236,26 +236,25 @@ export function classify(words: string[], where: Where): Verdict {
     return v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) });
   }
   if (name === "export") {
+    // It takes no option (item 287b): bash's `-p` prints every exported variable, keys among them, `-f` exports a function
+    // to the programs it starts, and `-n` takes a variable back, none of them a value set for the next commands.
+    if (words.slice(1).some((w) => w.startsWith("-"))) return v("unknown", say("kit.say.opaque"));
     // a value set for the next commands is read in advance only when it is a harmless one
     // with nothing after it, it prints every variable set, keys among them, as printenv does
     const ops = operands(words, 1);
     return ops.length && ops.every((i) => !words[i].includes("=") || SAFE_VAR.test(words[i])) ? v("read", say("kit.say.read"), undefined, { text: new Set(ops) }) : v("unknown", say("kit.say.opaque"));
   }
-  // `-R` runs tree again in every folder with `-o`, writing a file in each
-  if (name === "tree" && hasIn("LPIHT", words.slice(1), "-o", "-R")) return v("change", say("kit.say.change"), 1);
-  // programs that read, but write their output into a file named after the input (uniq, xxd) or by an option
-  if ((name === "uniq" || name === "xxd") && operands(words, 1, name === "uniq" ? UNIQ_VALUES : XXD_VALUES).length > 1) return v("change", say("kit.say.change"), 1);
-  // lsof's device cache, on a system built with one, is a file it builds and updates
-  if (name === "lsof" && words.some((w) => w.startsWith("-D"))) return v("change", say("kit.say.change"), 1);
-  if ((name === "less" || name === "more") && hasIn("bhjkpPtTxyz#", words.slice(1), "-o", "-O", "--log-file", "--LOG-FILE")) return v("change", say("kit.say.change"), 1);
-  if (name === "file" && hasIn("mfFeP", words.slice(1), "-C", "--compile")) return v("change", say("kit.say.change"), 1);
+  // unset takes no option either (item 287b): bash's `-f` and `-v` and zsh's `-m`, which takes away every variable a
+  // pattern matches, are read nowhere, so with one it asks
+  if (name === "unset" && words.slice(1).some((w) => w.startsWith("-"))) return v("unknown", say("kit.say.opaque"));
   if (name === "hostname" && operands(words, 1).length) return thisMac();
   if (name === "jq" || name === "yq") {
-    // yq's `--split-exp` writes each result into a file its expression names
-    if (hasIn("poIs", words.slice(1), "-i", "--inplace") || (name === "yq" && hasIn("poI", words.slice(1), "-s", "--split-exp"))) return (v("change", say("kit.say.change"), 1));
-    // With `-f` the filter comes from a file, which is not read in advance: it may print the environment (`$ENV`) or, in yq,
-    // load any file (item 120). jq takes the first file it is given as the filter wherever `-f` stands.
-    if (hasIn("L", words.slice(1), "-f", "--from-file")) return unknownProgram(name);
+    // Only the options on jq's list go without an ask (item 287b, `jq.ts`), and yq, which is not installed on the Mac that
+    // read the lists, takes none. Writing in place (`-i`, `--inplace`), yq's files split out by an expression (`-s`,
+    // `--split-exp`), a filter read from a file (`-f`, `--from-file`, which may print the environment or, in yq, load any
+    // file, item 120), a folder of modules (`-L`) and a file read into a variable (`--slurpfile`, `--rawfile`) are none
+    // of them on it, so each asks, as every option the list does not know does.
+    if (!jqOptions(words, name)) return unknownProgram(name);
     const all = jqOperands(words);
     // yq takes its expression after `eval` or `eval-all` (`e`, `ea`) when one is written
     const ops = name === "yq" && ["eval", "e", "eval-all", "ea"].includes(words[all[0]] ?? "") ? all.slice(1) : all;
@@ -282,7 +281,13 @@ export function classify(words: string[], where: Where): Verdict {
     if (name === "yq" && looked.some((w) => /(?:^|[^.\w$])eval\s*\(/.test(w))) return unknownProgram(name);
     return (v("read", say("kit.say.read"), undefined, { text: new Set(ops.slice(0, 1)) }));
   }
-  if (name === "sort") return (hasIn("ktST", words.slice(1), "-o", "--output") ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read")));
+  if (name === "sort") {
+    // read from its list (item 287b, `reads.ts`): `-o` and `--output` write the file they name, and any option the list
+    // does not have asks, the folder for its temporary files and the program it compresses them with among them
+    const kind = readKind(where.gnu ? "sort (GNU)" : "sort", words.slice(1));
+    if (kind === "unknown") return unknownProgram(name);
+    return kind === "change" ? v("change", say("kit.say.change"), 1) : v("read", say("kit.say.read"));
+  }
   if (name === "tee") return (v("change", say("kit.say.change"), 1));
   if (name === "cd" || name === "chdir") return changeFolder(words, where);
   // the folder stack, a script read into this shell and text run as a command can each move the shell anywhere
@@ -298,8 +303,19 @@ export function classify(words: string[], where: Where): Verdict {
   // 234b): any other option asks, as one nobody has read may write, run a program or read what the words do not show.
   // Since item 287 (the owner, 6 Dec 2026: only listed options go without an ask) every other read is too, and one with
   // no list takes no option
-  if ((LISTED_READS.has(name) || READS.has(name)) && !readOptions(where.gnu ? `${name} (GNU)` : name, words.slice(1))) return unknownProgram(name);
-  if (READS.has(name)) return v("read", say("kit.say.read"));
+  if (LISTED_READS.has(name) || READS.has(name)) {
+    const key = where.gnu ? `${name} (GNU)` : name;
+    const kind = readKind(key, words.slice(1));
+    if (kind === "unknown") return unknownProgram(name);
+    // An option on its list that writes a file (item 287b): less's `-o` and `-O`, which copy what it shows into the file
+    // they name, and file's `-C`, which writes a magic.mgc. Their long forms, tree's `-o` and lsof's device cache (`-D`)
+    // are on no list, so they ask.
+    if (kind === "change") return v("change", say("kit.say.change"), 1);
+    // uniq and xxd write their output into a second file they are given, counted once their options are read with their
+    // own list, so an option the list does not know never hides the file it writes
+    if ((name === "uniq" || name === "xxd") && readOperands(key, words.slice(1)).length > 1) return v("change", say("kit.say.change"), 1);
+    return v("read", say("kit.say.read"));
+  }
   if (DELETES.has(name)) return v("delete", say("kit.say.delete"), "exact");
   if (WRITES_UNNAMED.has(name)) return unknownProgram(name);
   if (name === "cp" && hasIn("tS", words.slice(1), "-s", "-l", "--symbolic-link", "--link")) return unknownProgram(name);

@@ -359,7 +359,7 @@ const SUM = { flags: "-b -t -w -z --binary --help --ignore-missing --quiet --sta
 // The owner answered on 6 Dec 2026 that everything that goes alone is read from an allow-list of its options (item 287,
 // item 112's question). Until then the reads below went alone with any option but the few their reading looked for, so
 // each now has a list read from its own manual on the Mac that built it (macOS 27, `man <name>`, its SYNOPSIS and
-// OPTIONS, BSD's options), and a read with no list here (tree, fd, less, tac, true) takes no option at all: any other option asks.
+// OPTIONS, BSD's options), and a read with no list here (tree, fd, tac, true) takes no option at all: any other option asks.
 // Left out, and why, where an option of the manual is not on its list: `--libxo` (du, df, wc, uptime), whose arguments
 // can name a file it writes; hexdump's `-f` and file's `-f`, `-m` and `-M`, which read a file named only as an option's
 // value; and lsof's `+`-forms, which this reader does not take as options. Nothing on a list writes, runs a program or
@@ -388,10 +388,11 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
   uniq: { flags: "-c -d -i -u --count --repeated --ignore-case --unique", values: "-f -s --skip-fields --skip-chars", optional: "-D --all-repeated" },
   // `xxd -h`, as installed (2025-08-24): `-s` is left out, since its form `-ps` would read the file after it as its value
   xxd: { flags: "-a -b -C -E -e -h -i -u -d -v -r -p", values: "-c -g -l -n -o -R" },
-  // less(1) on this Mac, short forms only. Left out: `-k` (a key file binds keys to commands), `-o` and `-O` (a log it
-  // writes, read as a change before the list), `-t` and `-T` (a tags file)
-  less: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#" },
-  more: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#" },
+  // less(1) on this Mac, short forms only. Left out: `-k` (a key file binds keys to commands) and `-t` and `-T` (a tags
+  // file). `-o` and `-O` copy what it shows into the file they name, which makes it a change (item 287b); their long
+  // forms are not on the list, so they ask
+  less: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#", outputs: "-o -O" },
+  more: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#", outputs: "-o -O" },
   basename: { flags: "-a", values: "-s" },
   dirname: {},
   realpath: { flags: "-q" },
@@ -417,7 +418,8 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
   od: { flags: "-a -B -b -c -D -d -e -F -f -H -h -I -i -L -l -O -o -s -v -X -x", values: "-A -j -N -t" },
   hexdump: { flags: "-b -c -C -d -o -v -x", values: "-e -n -s" },
   strings: { flags: `-a -o ${DIGITS}`, values: "-t -n" },
-  file: { flags: "-b -c -d -D -h -i -I -k -L -n -N -p -r -s -v -z --exclude-quiet --extension --mime-encoding --mime-type --help", values: "-P" },
+  // `-C` (`--compile`) writes a magic.mgc into the folder it runs in, which makes it a change (item 287b)
+  file: { flags: "-b -c -d -D -h -i -I -k -L -n -N -p -r -s -v -z --exclude-quiet --extension --mime-encoding --mime-type --help", values: "-P", changes: "-C --compile" },
   md5: { flags: "-p -q -r -t -x", values: "-c -s" },
   md5sum: SUM,
   sha1sum: SUM,
@@ -433,11 +435,37 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
 
 for (const [name, k] of Object.entries(MORE_READ_OPTIONS)) READ_OPTIONS[name] = k;
 
+// ---- sort (item 287b) -------------------------------------------------------------------------------------------------
+//
+// sort 2.3-Apple, as macOS 27.3 has it (`man sort`); which of its long options take their value only when it is joined
+// was tried on this Mac: `--check` does (`--check quiet` reads a file named quiet), and `--parallel`, which the manual
+// writes with no value, takes the next word. `-o` and `--output` write what it sorts into the file they name, a change
+// whose path is checked as any path is. Left out, so they ask: `-T` and `--temporary-directory`, which write its temporary
+// files into the folder they name; `--compress-program`, which runs a program; `--random-source`, which reads the file it
+// names behind an `=`; and `--files0-from`, which reads the files to sort from a file no path check reaches. A GNU system
+// has no list for it, so there every option asks.
+READ_OPTIONS.sort = {
+  flags: [
+    "-c -C -m --merge -u --unique -s -b --ignore-leading-blanks -d --dictionary-order -f --ignore-case -g",
+    "--general-numeric-sort -h --human-numeric-sort -i --ignore-nonprinting -M --month-sort -n --numeric-sort -R",
+    "--random-sort -r --reverse -V --version-sort -z --zero-terminated --debug --radixsort --mergesort --qsort --heapsort",
+    "--mmap --version --help",
+  ].join(" "),
+  values: "-S --buffer-size -k --key -t --field-separator --batch-size --parallel --sort",
+  optional: "--check",
+  outputs: "-o --output",
+};
+
 /** The programs read from their own list wherever they stand: the others here are read by their family's reading. */
 export const LISTED_READS = new Set(["cat", "ls"]);
 
-/** Whether every option of a read is on its list (item 234). A key with no list takes none. */
-export const readOptions = (key: string, args: readonly string[]) => optionsOf({ ...READ_OPTIONS[key], literal: true }, args) === null;
+/** Whether every option of a read is on its list (item 234). A key with no list takes none. An option that writes (item
+ *  287b: less's `-o`, file's `-C`, sort's `-o`) is not one a read takes, so it is not on the list for this question. */
+export const readOptions = (key: string, args: readonly string[]) => readKind(key, args) === null;
+
+/** What a read's options make of it (item 287b): null when each is on its list and none writes, `change` when each is on
+ *  its list and one writes a file (less's `-o`, file's `-C`, sort's `-o`), `unknown` when one is not on its list. */
+export const readKind = (key: string, args: readonly string[]) => optionsOf({ ...READ_OPTIONS[key], literal: true }, args);
 
 /** The values a read's options `names` take, read with its list (`valuesOf`). */
 export const readValues = (key: string, args: readonly string[], names: string) => valuesOf(READ_OPTIONS[key] ?? {}, args, names);

@@ -26,6 +26,9 @@ export interface Known {
   values?: string;
   changes?: string;
   optional?: string;
+  /** Options whose value names the file the program writes its output into (item 287b: sort's `-o`, less's `-o`). Each
+   *  makes the step a change, and its value is taken as a value option's is, so the path check reads it as a path. */
+  outputs?: string;
   long1?: true;
   /** Only the names written count (item 234): `--no-name` is not read as taking back a listed `--name`. The everyday reads'
    *  lists (`reads.ts`) are written so, since a `--no-` word can be an option of its own (`git diff --no-index`). */
@@ -35,6 +38,9 @@ export interface Known {
 const optKey = (w: string) => (w.startsWith("--") ? `--${w.slice(2).toLowerCase().replace(/[-_]/g, "")}` : w);
 
 const setOf = (list = "", long1 = false) => new Set(list.split(/\s+/).filter(Boolean).map((w) => optKey(long1 && !w.startsWith("--") ? `-${w}` : w)));
+
+/** Option names as `optionsOf` hands them to `seen` (item 287b): a long one without letter case, `-` and `_`. */
+export const optionNames = (list: string, long1 = false): ReadonlySet<string> => setOf(list, long1);
 
 const PIP_COMMON = "-h --help --isolated -v --verbose -q --quiet --no-input --no-cache-dir --disable-pip-version-check --no-color --no-python-version-warning";
 
@@ -154,13 +160,22 @@ export function valuesOf(k: Known, args: readonly string[], names: string): stri
 }
 
 /** `knownOptions` for a list given whole, which the everyday reads' lists (`reads.ts`) share with the checks' (item 234).
- *  `seen` is told each option of `values` or `optional` it reads, by its name as the list writes it, and the value it takes;
- *  `operand` each word that is no option and no option's value (item 234b), those after `--` among them. */
-export function optionsOf(k: Known, args: readonly string[], handed = false, seen?: (name: string, value: string) => void, operand?: (word: string) => void): "change" | "unknown" | null {
+ *  `seen` is told each option of `values`, `optional` or `outputs` it reads, by its name as the list writes it, the value it
+ *  takes, and where that value is: the index in `args` of the word that holds it (the option's own word when it is joined,
+ *  the next word when it is not), or -1 when it takes none there (item 287b). `operand` is told each word that is no option
+ *  and no option's value (item 234b), those after `--` among them, with its index in `args`. */
+export function optionsOf(
+  k: Known,
+  args: readonly string[],
+  handed = false,
+  seen?: (name: string, value: string, at: number) => void,
+  operand?: (word: string, at: number) => void,
+): "change" | "unknown" | null {
   const flags = setOf(k.flags, k.long1);
   const values = setOf(k.values, k.long1);
   const changes = setOf(k.changes, k.long1);
   const optional = setOf(k.optional, k.long1);
+  const outputs = setOf(k.outputs, k.long1);
   /** Whether the word after a value option at `i` is its value (item 120): never one that starts with `-`, and never for one
    *  whose value is optional. */
   const takesNext = (i: number, n: string) => !optional.has(n) && takesWord(args[i + 1]);
@@ -169,26 +184,27 @@ export function optionsOf(k: Known, args: readonly string[], handed = false, see
     const w = args[i];
     if (w === "--") {
       if (handed) continue;
-      for (const rest of args.slice(i + 1)) operand?.(rest);
+      for (let j = i + 1; j < args.length; j++) operand?.(args[j], j);
       break;
     }
     if (!w.startsWith("-") || w === "-") {
-      operand?.(w);
+      operand?.(w, i);
       continue;
     }
     if (w.startsWith("--") || k.long1) {
       const n = optKey(`--${w.replace(/^--?/, "").split("=")[0]}`);
       if (flags.has(n) || (!k.literal && n.startsWith("--no") && flags.has(`--${n.slice(4)}`))) continue;
-      if (values.has(n) || optional.has(n)) {
+      if (values.has(n) || optional.has(n) || outputs.has(n)) {
+        if (outputs.has(n)) change = true;
         const eq = w.indexOf("=");
         // the value is stepped over whether or not anyone is told of it: an optional call's arguments are not evaluated
         // when there is no `seen`, so `seen?.(n, args[++i])` would not step, and the value would be read again as an
         // operand (item 234b)
-        if (eq >= 0) seen?.(n, w.slice(eq + 1));
+        if (eq >= 0) seen?.(n, w.slice(eq + 1), i);
         else if (takesNext(i, n)) {
           i += 1;
-          seen?.(n, args[i]);
-        } else seen?.(n, "");
+          seen?.(n, args[i], i);
+        } else seen?.(n, "", -1);
         continue;
       }
       if (changes.has(n)) {
@@ -204,12 +220,13 @@ export function optionsOf(k: Known, args: readonly string[], handed = false, see
         change = true;
         continue;
       }
-      if (values.has(c) || optional.has(c)) {
-        if (j < w.length - 1) seen?.(c, w.slice(j + 1));
+      if (values.has(c) || optional.has(c) || outputs.has(c)) {
+        if (outputs.has(c)) change = true;
+        if (j < w.length - 1) seen?.(c, w.slice(j + 1), i);
         else if (takesNext(i, c)) {
           i += 1;
-          seen?.(c, args[i]);
-        } else seen?.(c, "");
+          seen?.(c, args[i], i);
+        } else seen?.(c, "", -1);
         break;
       }
       return "unknown";
