@@ -258,10 +258,12 @@ describe("RoutineDraftPanel (#1126)", () => {
     const actions = { ...stateful.actions, routineCreate };
     const nextId = () => `cid-${++cidSeq}`;
 
-    // 1. Offline (may occur after send on dropped connections per api_link.rs): locks fields, retains { createId, body }, refreshes list.
+    // 1. Offline (may occur after send on dropped connections per api_link.rs): awaits fresh routineList reconciliation,
+    //    locks fields, retains { createId, body }.
     const { props } = render({ actions, newCreateId: nextId });
     await act(async () => {
       q("routine-draft-save")!.click();
+      await Promise.resolve();
       await Promise.resolve();
     });
     expect(q("routine-draft-status")?.textContent).toContain("Couldn't confirm it was saved");
@@ -273,6 +275,7 @@ describe("RoutineDraftPanel (#1126)", () => {
     mode = "unavailable";
     await act(async () => {
       q("routine-draft-save")!.click();
+      await Promise.resolve();
       await Promise.resolve();
     });
     expect(seen).toHaveLength(2);
@@ -329,8 +332,13 @@ describe("RoutineDraftPanel (#1126)", () => {
       await Promise.resolve();
     });
 
-    // Reopen the same workspace + job: pending save is restored, fields locked, retry reuses cid-unmount-1.
-    act(() => root.render(<RoutineDraftPanel {...props} actions={actions} newCreateId={nextId} />));
+    // Reopen the same workspace + job: pending save is restored, fields locked, fresh routineList runs automatically,
+    // and retry reuses cid-unmount-1.
+    await act(async () => {
+      root.render(<RoutineDraftPanel {...props} actions={actions} newCreateId={nextId} />);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
     expect(q<HTMLInputElement>("routine-draft-name")!.disabled).toBe(true);
     await act(async () => {
       q("routine-draft-save")!.click();
@@ -339,6 +347,112 @@ describe("RoutineDraftPanel (#1126)", () => {
     expect(seen).toHaveLength(2);
     expect(seen[1]).toEqual(seen[0]);
     expect(stateful.created).toHaveLength(1);
+  });
+
+  it("blocks Save retry while fresh routineList reconciliation is pending and ignores unrelated pre-existing routines with the same name", async () => {
+    let resolveList: (value: { shop: string | null; routines: RoutineRow[] }) => void = () => {};
+    let createCalls = 0;
+    const preExisting = ROW({ id: "rt-preexisting-same-name", name: "Write a weekly studio update." });
+    const actions: RoutineDraftActions = {
+      routineCreate: vi.fn(async () => {
+        createCalls += 1;
+        if (createCalls === 1) throw new OpError("unavailable", t("rt.change.noReply"));
+        return { routine: ROW({ id: "rt-new-draft", name: "Write a weekly studio update." }) };
+      }),
+      routineResume: vi.fn(async () => ({ routine: ROW({ id: "rt-new-draft", enabled: true, pausedReason: null }) })),
+      routineList: vi.fn(
+        () =>
+          new Promise<{ shop: string | null; routines: RoutineRow[] }>((resolve) => {
+            resolveList = resolve;
+          }),
+      ),
+    };
+
+    render({ actions, existingRoutineIds: [preExisting.id] });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+
+    // While routineList({ fresh: true }) is unresolved, Save MUST stay disabled and refuse clicks/form submits.
+    expect(actions.routineList).toHaveBeenCalledWith({ fresh: true });
+    expect(q<HTMLButtonElement>("routine-draft-save")!.disabled).toBe(true);
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.saveChecking"));
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      q<HTMLFormElement>("routine-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(createCalls).toBe(1);
+
+    // Resolving routineList with only the pre-existing routine must NOT falsely reconcile to it; Save unlocks to retry.
+    await act(async () => {
+      resolveList({ shop: "shop-a", routines: [preExisting] });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(q("routine-draft-confirm")).toBeNull();
+    expect(q<HTMLButtonElement>("routine-draft-save")!.disabled).toBe(false);
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.saveUnknown"));
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+    });
+    expect(createCalls).toBe(2);
+    expect(q("routine-draft-confirm")).not.toBeNull();
+  });
+
+  it("keeps Save disabled when fresh routineList fails, offers Check again, and reconciles if the newly created routine appeared", async () => {
+    let failList = true;
+    const preExisting = ROW({ id: "rt-old-1", name: "Write a weekly studio update." });
+    const newlyCreated = ROW({
+      id: "rt-server-committed-1",
+      name: "Write a weekly studio update.",
+      enabled: false,
+      pausedReason: "draft",
+    });
+    const onSaved = vi.fn();
+    const actions: RoutineDraftActions = {
+      routineCreate: vi.fn(async () => {
+        throw new OpError("offline", t("rt.offline"));
+      }),
+      routineResume: vi.fn(async () => ({ routine: { ...newlyCreated, enabled: true, pausedReason: null } })),
+      routineList: vi.fn(async () => {
+        if (failList) throw new OpError("unavailable", "list down");
+        return { shop: "shop-a", routines: [preExisting, newlyCreated] };
+      }),
+    };
+
+    render({ actions, existingRoutineIds: [preExisting.id], onSaved });
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // Fresh read failed: Save stays blocked, Check again appears with honest error.
+    expect(q<HTMLButtonElement>("routine-draft-save")!.disabled).toBe(true);
+    expect(q("routine-draft-check-again")).not.toBeNull();
+    expect(q("routine-draft-status")?.textContent).toBe(t("routines.draft.saveCheckFailed"));
+    await act(async () => {
+      q("routine-draft-save")!.click();
+      q<HTMLFormElement>("routine-form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(actions.routineCreate).toHaveBeenCalledTimes(1);
+
+    // Pressing Check again once routineList recovers finds the newly created routine and reconciles without calling routineCreate again.
+    failList = false;
+    await act(async () => {
+      q("routine-draft-check-again")!.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(actions.routineCreate).toHaveBeenCalledTimes(1);
+    expect(actions.routineList).toHaveBeenCalledTimes(2);
+    expect(q("routine-draft-confirm")).not.toBeNull();
+    expect(q("routine-draft-check-again")).toBeNull();
+    expect(onSaved).toHaveBeenCalledWith(newlyCreated);
   });
 
   it("derives active state directly from res.routine.enabled when a create replay returns an already-enabled routine", async () => {

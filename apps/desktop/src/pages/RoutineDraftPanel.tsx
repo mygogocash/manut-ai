@@ -39,12 +39,19 @@ const MONTH_DAYS = Array.from({ length: 28 }, (_, i) => i + 1);
  *  cache-offline rejections, so retaining `{ createId, body }` and reconciling via fresh read is always safe. */
 const UNKNOWN_TRANSPORT: ReadonlySet<string> = new Set(["offline", "unavailable", "disconnected", "unknown", "internal"]);
 
+export type SaveReconcileState = "needs_check" | "checking" | "failed" | "ready";
+
 /** Pending save whose outcome is unknown, kept above the panel keyed by workspace + job so closing and reopening the
- *  panel still locks the fields and resends the exact same `{ createId, body }`. */
+ *  panel still locks the fields, reconciles via a fresh read before allowing retry, and resends the exact same
+ *  `{ createId, body }`. */
 export interface PendingDraftSave {
   createId: string;
   body: NewRoutine;
   draft: RoutineDraft;
+  /** Pre-save routine IDs when known, so fresh-read reconciliation only matches newly created routines and never
+   *  falsely attaches to an unrelated pre-existing routine with the same name. */
+  baselineIds: ReadonlySet<string> | null;
+  reconcile: SaveReconcileState;
 }
 
 const pendingDraftSaves = new Map<string, PendingDraftSave>();
@@ -72,6 +79,8 @@ export interface RoutineDraftPanelProps {
   teamPaused: boolean;
   pausedMembers?: readonly string[];
   memberNames?: Readonly<Record<string, string>>;
+  /** IDs of routines already present before opening/saving, if already loaded in the host state. */
+  existingRoutineIds?: readonly string[];
   nowMs?: number;
   actions: RoutineDraftActions;
   newCreateId?: () => string;
@@ -100,14 +109,29 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     initialPending ? initialPending.draft : routineDraftFor(p.job, { teamMembers: p.teamMembers, timeZone: p.timeZone }),
   );
   const [unknownSave, setUnknownSave] = useState<PendingDraftSave | null>(() => initialPending);
-  const [busy, setBusy] = useState<"save" | "resume" | "runs" | "status" | null>(null);
+  const [saveCheck, setSaveCheck] = useState<"idle" | "checking" | "failed" | "ready">(() =>
+    !initialPending
+      ? "idle"
+      : initialPending.reconcile === "ready"
+        ? "ready"
+        : initialPending.reconcile === "failed"
+          ? "failed"
+          : "checking",
+  );
+  const [busy, setBusy] = useState<"save" | "reconcile" | "resume" | "runs" | "status" | null>(null);
   const [saved, setSaved] = useState<RoutineRow | null>(null);
   const [turnedOn, setTurnedOn] = useState(false);
   const [activationUnknown, setActivationUnknown] = useState(false);
   const [checks, setChecks] = useState<Checks>(CHECKS_NONE);
   const [memberError, setMemberError] = useState<string | null>(null);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(() =>
-    initialPending ? { text: t("routines.draft.saveUnknown"), bad: true } : null,
+    !initialPending
+      ? null
+      : initialPending.reconcile === "ready"
+        ? { text: t("routines.draft.saveUnknown"), bad: true }
+        : initialPending.reconcile === "failed"
+          ? { text: t("routines.draft.saveCheckFailed"), bad: true }
+          : { text: t("routines.draft.saveChecking"), bad: true },
   );
   const [runsState, setRunsState] = useState<RunsViewState | null>(null);
 
@@ -137,6 +161,15 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       mountedRef.current = false;
       genRef.current += 1;
     };
+  }, []);
+
+  const reconcileSaveRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (initialPending && (initialPending.reconcile === "needs_check" || initialPending.reconcile === "checking")) {
+      reconcileSaveRef.current?.();
+    }
+    // Only kick off automatic reconciliation on initial mount when reopening an unchecked pending save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Workspace switch or job change invalidates all in-flight operations and closes the panel (rules 1 & 5).
@@ -237,8 +270,98 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     });
   };
 
+  const applySavedRoutine = (routine: RoutineRow, saveKey: string, createId: string) => {
+    if (pendingDraftSaves.get(saveKey)?.createId === createId) pendingDraftSaves.delete(saveKey);
+    const alreadyOn = routine.enabled === true;
+    focusCheckWhoRef.current = !alreadyOn;
+    focusOpenAutomationsRef.current = alreadyOn;
+    restoreFocusRef.current = null;
+    setUnknownSave(null);
+    setSaveCheck("idle");
+    setSaved(routine);
+    setTurnedOn(alreadyOn);
+    setActivationUnknown(false);
+    setChecks(CHECKS_NONE);
+    setRunsState(runsStateFromRow(routine));
+    setStatus({ text: t(alreadyOn ? "routines.draft.turnedOn" : "routines.draft.saved"), bad: false });
+    p.onSaved?.(routine);
+    if (alreadyOn) p.onTurnedOn?.(routine);
+  };
+
+  const findReconciledRoutine = (pending: PendingDraftSave, routines: readonly RoutineRow[]): RoutineRow | null => {
+    if (pending.baselineIds === null) return null;
+    const trimmedName = pending.body.name.trim();
+    const matches = routines.filter(
+      (r) =>
+        !pending.baselineIds!.has(r.id) &&
+        r.name === trimmedName &&
+        r.action === pending.body.action &&
+        r.member === pending.body.member &&
+        r.timeZone === pending.body.timeZone,
+    );
+    return matches.length === 1 ? matches[0]! : null;
+  };
+
+  const reconcileSave = async (
+    snap: { gen: number; shop: string | null; jobId: string; owner: boolean },
+    saveKey: string,
+    pending: PendingDraftSave,
+  ) => {
+    const checking: PendingDraftSave = { ...pending, reconcile: "checking" };
+    if (pendingDraftSaves.get(saveKey)?.createId === pending.createId) pendingDraftSaves.set(saveKey, checking);
+    setUnknownSave(checking);
+    setSaveCheck("checking");
+    setStatus({ text: t("routines.draft.saveChecking"), bad: true });
+    try {
+      const listed = await p.actions.routineList({ fresh: true });
+      if (listed.shop === snap.shop) {
+        const matched = findReconciledRoutine(checking, listed.routines);
+        if (matched) {
+          if (pendingDraftSaves.get(saveKey)?.createId === pending.createId) pendingDraftSaves.delete(saveKey);
+          if (!stillCurrent(snap)) return;
+          applySavedRoutine(matched, saveKey, pending.createId);
+          return;
+        }
+        const ready: PendingDraftSave = { ...checking, reconcile: "ready" };
+        if (pendingDraftSaves.get(saveKey)?.createId === pending.createId) pendingDraftSaves.set(saveKey, ready);
+        if (!stillCurrent(snap)) return;
+        setUnknownSave(ready);
+        setSaveCheck("ready");
+        setStatus({ text: t("routines.draft.saveUnknown"), bad: true });
+        restoreFocusRef.current = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-save"]') ?? null;
+        return;
+      }
+    } catch {
+      // Fall through to explicit failed-reconciliation state below.
+    }
+    const failed: PendingDraftSave = { ...checking, reconcile: "failed" };
+    if (pendingDraftSaves.get(saveKey)?.createId === pending.createId) pendingDraftSaves.set(saveKey, failed);
+    if (!stillCurrent(snap)) return;
+    setUnknownSave(failed);
+    setSaveCheck("failed");
+    setStatus({ text: t("routines.draft.saveCheckFailed"), bad: true });
+    restoreFocusRef.current = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-check-again"]') ?? null;
+  };
+
+  const checkPendingSave = async () => {
+    if (!unknownSave || saved !== null || busy !== null) return;
+    const snap = captureScope();
+    const saveKey = pendingKey(snap.shop, snap.jobId);
+    setBusy("reconcile");
+    try {
+      await reconcileSave(snap, saveKey, unknownSave);
+    } finally {
+      if (mountedRef.current && genRef.current === snap.gen) setBusy(null);
+    }
+  };
+
+  reconcileSaveRef.current = () => {
+    void checkPendingSave();
+  };
+
   const saveDraft = async () => {
     if (busy !== null || saved !== null) return;
+    if (unknownSave !== null && saveCheck !== "ready") return;
     if (!ownerRef.current) {
       setStatus({ text: t("routines.err.ownerOnly"), bad: true });
       return;
@@ -247,10 +370,12 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
     let body: NewRoutine;
     let draftSnapshot: RoutineDraft;
     let createId: string;
+    let baselineIds: ReadonlySet<string> | null;
     if (unknownSave !== null) {
       body = unknownSave.body;
       draftSnapshot = unknownSave.draft;
       createId = unknownSave.createId;
+      baselineIds = unknownSave.baselineIds;
     } else {
       const problem = formProblem(draft);
       if (problem) {
@@ -267,6 +392,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       }
       createId = (p.newCreateId ?? makeCreateId)();
       draftSnapshot = { ...draft, weekdays: [...draft.weekdays] };
+      baselineIds = p.existingRoutineIds !== undefined ? new Set(p.existingRoutineIds) : null;
       body = {
         name: draft.name,
         action: draft.action,
@@ -280,9 +406,15 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
 
     const snap = captureScope();
     const saveKey = pendingKey(snap.shop, snap.jobId);
-    const pending: PendingDraftSave = unknownSave ?? { createId, body, draft: draftSnapshot };
+    const pending: PendingDraftSave = {
+      createId,
+      body,
+      draft: draftSnapshot,
+      baselineIds,
+      reconcile: "needs_check",
+    };
     // Record the pending save BEFORE sending so unmounting mid-request still retains `{ createId, body }` for a safe
-    // idempotent retry if the response is lost.
+    // reconciled retry if the response is lost.
     pendingDraftSaves.set(saveKey, pending);
     const priorFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     // Move focus onto the panel container before disabling inputs so Enter submit never drops focus to document.body.
@@ -295,19 +427,7 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       // Operation bookkeeping is independent of the UI unmount guard: clear only our matching createId on confirmed answer.
       if (pendingDraftSaves.get(saveKey)?.createId === createId) pendingDraftSaves.delete(saveKey);
       if (!stillCurrent(snap)) return;
-      const alreadyOn = res.routine.enabled === true;
-      focusCheckWhoRef.current = !alreadyOn;
-      focusOpenAutomationsRef.current = alreadyOn;
-      restoreFocusRef.current = null;
-      setUnknownSave(null);
-      setSaved(res.routine);
-      setTurnedOn(alreadyOn);
-      setActivationUnknown(false);
-      setChecks(CHECKS_NONE);
-      setRunsState(runsStateFromRow(res.routine));
-      setStatus({ text: t(alreadyOn ? "routines.draft.turnedOn" : "routines.draft.saved"), bad: false });
-      p.onSaved?.(res.routine);
-      if (alreadyOn) p.onTurnedOn?.(res.routine);
+      applySavedRoutine(res.routine, saveKey, createId);
     } catch (e) {
       const why = unavailable(e);
       const code = why.kind === "unavailable" ? why.code : "unknown";
@@ -318,12 +438,13 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
       }
       if (!stillCurrent(snap)) return;
       if (UNKNOWN_TRANSPORT.has(code)) {
-        setUnknownSave(pending);
-        setStatus({ text: t("routines.draft.saveUnknown"), bad: true });
-        restoreFocusRef.current = panelRef.current?.querySelector<HTMLElement>('[data-testid="routine-draft-save"]') ?? null;
-        void p.actions.routineList({ fresh: true }).catch(() => undefined);
+        // Await fresh routineList reconciliation BEFORE unlocking Save retry so a lost save cannot be retried while
+        // the check is pending or failed. Switch busy phase from "save" to "reconcile" so Save is truly disabled.
+        setBusy("reconcile");
+        await reconcileSave(snap, saveKey, pending);
       } else {
         setUnknownSave(null);
+        setSaveCheck("idle");
         if (code === "wrong_member" || code === "unknown_member") {
           const msg = problemText(code);
           setMemberError(msg);
@@ -745,10 +866,21 @@ export function RoutineDraftPanel(p: RoutineDraftPanelProps) {
               type="submit"
               busy={busy === "save"}
               busyLabel={t("routines.draft.saving")}
-              disabled={busy !== null && busy !== "save"}
+              disabled={(busy !== null && busy !== "save") || (unknownSave !== null && saveCheck !== "ready")}
               testId="routine-draft-save"
             >
               {t("routines.draft.save")}
+            </Button>
+          )}
+          {saved === null && unknownSave !== null && saveCheck === "failed" && (
+            <Button
+              kind="secondary"
+              busy={busy === "reconcile"}
+              disabled={busy !== null && busy !== "reconcile"}
+              onClick={() => void checkPendingSave()}
+              testId="routine-draft-check-again"
+            >
+              {t("routines.draft.checkAgain")}
             </Button>
           )}
           <Button kind="quiet" disabled={busy !== null} onClick={close} testId="routine-cancel">

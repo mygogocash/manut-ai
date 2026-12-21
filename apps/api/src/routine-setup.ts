@@ -264,17 +264,25 @@ export async function readRoutines(env: Pick<TenantDataEnv, "TENANT">, tenant: s
 }
 
 /// Asks the shop's schedule object to keep a clock for each routine that runs at set times. A clock it already keeps
-/// stays as it is, so asking again (a routine resumed, a template applied twice) never moves an instant. Answers
-/// whether the object took them all.
-export async function ensureClocks(env: Pick<TenantDataEnv, "SCHEDULES">, tenant: string,
-  routines: readonly StoredRoutine[]): Promise<boolean> {
+/// retains its instant and revision, while atomically updating `ownerToken` (or clearing it when omitted) so a stale
+/// draft-resume cleanup can never remove a clock owned by a newer resume. Answers whether the object took them all.
+export async function ensureClocks(
+  env: Pick<TenantDataEnv, "SCHEDULES">,
+  tenant: string,
+  routines: readonly StoredRoutine[],
+  options?: { ownerToken?: string },
+): Promise<boolean> {
   const timed = routines.filter((routine) => routine.trigger.kind !== "stockBelow").map(rulesOf);
   if (timed.length === 0) return true;
   try {
     const response = await scheduleStub(env, tenant).fetch(new Request("https://schedules/routine-clocks", {
       method: "POST",
       headers: { "content-type": "application/json", "x-tenant": tenant, "x-routine": "1" },
-      body: JSON.stringify({ tenant, routines: timed }),
+      body: JSON.stringify({
+        tenant,
+        routines: timed,
+        ...(options?.ownerToken !== undefined ? { ownerToken: options.ownerToken } : {}),
+      }),
     }));
     await response.body?.cancel();
     return response.ok;
@@ -283,12 +291,20 @@ export async function ensureClocks(env: Pick<TenantDataEnv, "SCHEDULES">, tenant
   }
 }
 
-/// Removes a routine's clock. Best effort: a clock left behind removes itself at its next instant.
-export async function removeClock(env: Pick<TenantDataEnv, "SCHEDULES">, tenant: string, routineId: string):
-  Promise<void> {
+/// Removes a routine's clock. When `ifOwnerToken` is passed, `ScheduleObject` deletes atomically only if the stored
+/// clock still carries that exact token. Best effort: a clock left behind removes itself at its next instant.
+export async function removeClock(
+  env: Pick<TenantDataEnv, "SCHEDULES">,
+  tenant: string,
+  routineId: string,
+  options?: { ifOwnerToken?: string },
+): Promise<void> {
   try {
+    const query = options?.ifOwnerToken !== undefined
+      ? `?ifOwnerToken=${encodeURIComponent(options.ifOwnerToken)}`
+      : "";
     const response = await scheduleStub(env, tenant).fetch(new Request(
-      `https://schedules/routine-clocks/${encodeURIComponent(routineId)}`,
+      `https://schedules/routine-clocks/${encodeURIComponent(routineId)}${query}`,
       { method: "DELETE", headers: { "x-tenant": tenant, "x-routine": "1" } },
     ));
     await response.body?.cancel();

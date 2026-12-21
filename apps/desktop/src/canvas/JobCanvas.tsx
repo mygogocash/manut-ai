@@ -1673,6 +1673,7 @@ export function JobCanvas({
             teamPaused={teamPaused}
             pausedMembers={pausedMembers}
             memberNames={memberNames}
+            existingRoutineIds={s.automations ? s.automations.map((a) => a.id) : undefined}
             actions={{
               routineCreate: s.routineCreate,
               routineResume: s.routineResume,

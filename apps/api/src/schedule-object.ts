@@ -32,6 +32,10 @@ export type ScheduleJSON = {
   /// routine (a worker's job through the job flow) instead of minting a plain cloud task. Only the routine routes write
   /// such a schedule, through `/routine-clocks`; the public schedule routes cannot save over it or delete it.
   routineId?: string;
+  /// Optional per-attempt ownership token written by a draft resume attempt so a failed attempt's conditional cleanup
+  /// (`DELETE /routine-clocks/:id?ifOwnerToken=...`) can never delete a clock written or claimed by a newer resume.
+  /// Stripped by `publicSchedule` so it never appears on public schedule reads.
+  ownerToken?: string;
 };
 
 type OccurrenceJSON = {
@@ -47,7 +51,7 @@ type OccurrenceJSON = {
 /// The clock of a monthly or window routine, which `ScheduleJSON` cannot express: the routine as routine-rules has it,
 /// timed by its `nextRun`, with the same rules as a schedule's (one run per intended instant, missed past the grace).
 /// Stored as `rclock:${routineId}`, its runs as `rocc:${occurrenceId}`.
-type RoutineClock = { routine: Routine; tenant: string; createdAt: string };
+type RoutineClock = { routine: Routine; tenant: string; createdAt: string; ownerToken?: string };
 
 /// The daily summary's clock (daily-summary.ts): when the owner wants it, in the shop's zone. One a tenant, stored as
 /// `sumclock`, its days as `socc:${occurrenceId}`.
@@ -682,14 +686,15 @@ export class ScheduleObject extends DurableObject {
     return Response.json({ schedulesWiped, occurrencesWiped });
   }
 
-  /// `POST /routine-clocks` `{ tenant, routines }`, routine-rules routines: a clock for each, a schedule for a daily or
-  /// weekly one through `toSchedule` and a timer for a monthly or window one. A clock this object already keeps is
-  /// left as it is, so asking again never moves an instant or starts a new revision. One write for all of them.
+  /// `POST /routine-clocks` `{ tenant, routines, ownerToken? }`, routine-rules routines: a clock for each, a schedule
+  /// for a daily or weekly one through `toSchedule` and a timer for a monthly or window one. A clock this object already
+  /// keeps retains its timing, revision and createdAt, while atomically updating `ownerToken` (overwriting with the new
+  /// token or clearing it when written without one) so a stale attempt's conditional delete never removes a newer clock.
   private async saveRoutineClocks(request: Request): Promise<Response> {
     if (request.headers.get("x-routine") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
     const tenant = this.tenantOf(request);
     if (!tenant) return Response.json({ error: "tenant_required" }, { status: 400 });
-    const parsed = await readJsonBody<{ routines?: unknown }>(request, MAX_BODY_BYTES);
+    const parsed = await readJsonBody<{ routines?: unknown; ownerToken?: unknown }>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
     const routines = parsed.value.routines;
     if (!Array.isArray(routines) || routines.length > 64 || !routines.every((routine) =>
@@ -697,6 +702,11 @@ export class ScheduleObject extends DurableObject {
       (routine as Routine).trigger.kind !== "stockBelow")) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
+    const rawToken = parsed.value.ownerToken;
+    if (rawToken !== undefined && (typeof rawToken !== "string" || !/^[a-zA-Z0-9._-]{1,128}$/.test(rawToken))) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const ownerToken = rawToken;
     const now = Date.now();
     const createdAt = new Date(now).toISOString();
     const writes: Record<string, ScheduleJSON | RoutineClock> = {};
@@ -706,6 +716,12 @@ export class ScheduleObject extends DurableObject {
         const prior = await this.ctx.storage.get<ScheduleJSON>(`sched:${routine.id}`);
         if (prior) {
           if (prior.tenant !== tenant || !prior.routineId) return Response.json({ error: "conflict" }, { status: 409 });
+          if (ownerToken !== undefined) {
+            if (prior.ownerToken !== ownerToken) writes[`sched:${routine.id}`] = { ...prior, ownerToken };
+          } else if (prior.ownerToken !== undefined) {
+            const { ownerToken: _cleared, ...rest } = prior;
+            writes[`sched:${routine.id}`] = rest;
+          }
           continue;
         }
         const next = nextFire(shape.hour, shape.minute, shape.weekdays, shape.timeZone, now);
@@ -729,9 +745,26 @@ export class ScheduleObject extends DurableObject {
           nextFire: next,
           createdAt,
           routineId: routine.id,
+          ...(ownerToken !== undefined ? { ownerToken } : {}),
         };
-      } else if (!(await this.ctx.storage.get(`rclock:${routine.id}`))) {
-        writes[`rclock:${routine.id}`] = { routine, tenant, createdAt };
+      } else {
+        const priorClock = await this.ctx.storage.get<RoutineClock>(`rclock:${routine.id}`);
+        if (priorClock) {
+          if (priorClock.tenant !== tenant) return Response.json({ error: "conflict" }, { status: 409 });
+          if (ownerToken !== undefined) {
+            if (priorClock.ownerToken !== ownerToken) writes[`rclock:${routine.id}`] = { ...priorClock, ownerToken };
+          } else if (priorClock.ownerToken !== undefined) {
+            const { ownerToken: _cleared, ...rest } = priorClock;
+            writes[`rclock:${routine.id}`] = rest;
+          }
+        } else {
+          writes[`rclock:${routine.id}`] = {
+            routine,
+            tenant,
+            createdAt,
+            ...(ownerToken !== undefined ? { ownerToken } : {}),
+          };
+        }
       }
     }
     if (Object.keys(writes).length > 0) await this.ctx.storage.put(writes);
@@ -739,17 +772,35 @@ export class ScheduleObject extends DurableObject {
     return Response.json({ ok: true });
   }
 
-  /// `DELETE /routine-clocks/{routineId}`: the routine's schedule or timer. Its occurrence records stay, as a deleted
-  /// schedule's do, until the tenant is wiped.
+  /// `DELETE /routine-clocks/{routineId}` (optional `?ifOwnerToken=...`): removes the routine's schedule or timer.
+  /// When `ifOwnerToken` is present, deletes atomically inside this DO only if the stored clock still carries that exact
+  /// `ownerToken`, preserving any clock claimed or overwritten by a newer resume. Its occurrence records stay until wipe.
   private async removeRoutineClock(request: Request, routineId: string): Promise<Response> {
     if (request.headers.get("x-routine") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
+    const url = new URL(request.url);
+    const hasFilter = url.searchParams.has("ifOwnerToken");
+    const ifOwnerToken = url.searchParams.get("ifOwnerToken");
+    if (hasFilter && (!ifOwnerToken || !/^[a-zA-Z0-9._-]{1,128}$/.test(ifOwnerToken))) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
     const tenant = this.tenantOf(request);
+    let removed = false;
     const schedule = await this.ctx.storage.get<ScheduleJSON>(`sched:${routineId}`);
-    if (schedule?.routineId && !this.foreign(schedule.tenant, request)) await this.ctx.storage.delete(`sched:${routineId}`);
+    if (
+      schedule?.routineId &&
+      !this.foreign(schedule.tenant, request) &&
+      (!hasFilter || schedule.ownerToken === ifOwnerToken)
+    ) {
+      await this.ctx.storage.delete(`sched:${routineId}`);
+      removed = true;
+    }
     const clock = await this.ctx.storage.get<RoutineClock>(`rclock:${routineId}`);
-    if (clock && clock.tenant === tenant) await this.ctx.storage.delete(`rclock:${routineId}`);
-    await this.rearm();
-    return Response.json({ removed: true });
+    if (clock && clock.tenant === tenant && (!hasFilter || clock.ownerToken === ifOwnerToken)) {
+      await this.ctx.storage.delete(`rclock:${routineId}`);
+      removed = true;
+    }
+    if (removed) await this.rearm();
+    return Response.json({ removed });
   }
 
   /// The routine timer's sweep at `nowMs`: each monthly or window routine's latest instant, run once, recorded missed
@@ -929,7 +980,9 @@ function nextOccurrences(schedule: ScheduleJSON, count: number): number[] {
 }
 
 function publicSchedule(schedule: ScheduleJSON): ScheduleJSON {
-  return schedule;
+  if (schedule.ownerToken === undefined) return schedule;
+  const { ownerToken: _internal, ...rest } = schedule;
+  return rest;
 }
 
 /// The latest instant at or before `nowMs` a monthly or window routine was meant to start (a window starts at its

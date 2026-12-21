@@ -1687,6 +1687,153 @@ describe("draft routines and idempotent createId (#1126)", () => {
     );
     expect(allSchedules).toEqual([`sched:${winner.id}`]);
   });
+
+  it("preserves an active routine's clock via ifOwnerToken when a second resume interleaves between draft read and removeClock, while non-interleaved failure still cleans up its own draft clock", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+
+    // 1. Exact interleaving on a daily draft (sched:) AND a monthly draft (rclock:):
+    //    Attempt 1 fails -> reads still-draft -> pauses right before DELETE /routine-clocks/:id
+    //    -> Attempt 2 resumes (writes new ownerToken + flips paused: false)
+    //    -> Attempt 1's conditional DELETE runs -> active clock MUST survive.
+    for (const [label, trigger] of [
+      ["daily", { kind: "daily" as const, at: "08:00" }],
+      ["monthly", { kind: "monthly" as const, day: 15, at: "08:00" }],
+    ] as const) {
+      const draft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+        name: `Interleaved ${label} draft`,
+        action: "brief",
+        member: "ton",
+        trigger,
+        draft: true,
+      })).body.routine;
+
+      let onDeleteReached: () => void = () => {};
+      const deleteReached = new Promise<void>((resolve) => {
+        onDeleteReached = resolve;
+      });
+      let releaseDelete: () => void = () => {};
+      const deleteGate = new Promise<void>((resolve) => {
+        releaseDelete = resolve;
+      });
+
+      const attempt1Env = {
+        ...bindings,
+        TENANT: {
+          idFromName: (id: string) => bindings.TENANT.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.TENANT.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                if (u.includes("/routines/resume")) {
+                  return new Response(JSON.stringify({ error: "member_off" }), {
+                    status: 409,
+                    headers: { "content-type": "application/json" },
+                  });
+                }
+                return real.fetch(input, init);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+        SCHEDULES: {
+          idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.SCHEDULES.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const req = input instanceof Request ? input : new Request(input, init);
+                if (req.method === "DELETE" && req.url.includes(`/routine-clocks/${draft.id}`)) {
+                  onDeleteReached();
+                  await deleteGate;
+                }
+                return real.fetch(req);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      const attempt1Promise = routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: draft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        attempt1Env,
+        {} as ExecutionContext,
+      );
+
+      // Wait until Attempt 1 has read the still-draft state and paused right before DELETE /routine-clocks/:id.
+      await deleteReached;
+
+      // Attempt 2 now succeeds against the real bindings, overwriting ownerToken and enabling the routine.
+      const attempt2 = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines/resume", { routineId: draft.id });
+      expect(attempt2.status).toBe(200);
+      expect(attempt2.body.routine.paused).toBe(false);
+
+      // Release Attempt 1's stale conditional DELETE: it MUST NOT delete Attempt 2's active clock!
+      releaseDelete();
+      const attempt1Res = await attempt1Promise;
+      expect(attempt1Res?.status).toBe(409);
+
+      const clock = await clockOf(s.tenant, draft.id);
+      if (label === "daily") {
+        expect(clock.schedule).toMatchObject({ routineId: draft.id });
+        // Public schedule reads must never leak the internal ownerToken.
+        const publicList = await asSession<{ schedules: Record<string, unknown>[] }>(owner, "GET", "/v1/schedules");
+        const listed = publicList.body.schedules.find((entry) => entry.id === draft.id);
+        expect(listed).toBeDefined();
+        expect(listed).not.toHaveProperty("ownerToken");
+      } else {
+        expect(clock.timer).toMatchObject({ tenant: s.tenant });
+      }
+    }
+
+    // 2. Non-interleaved failure: Attempt 1's conditional DELETE with matching ownerToken DOES remove its own orphaned clock.
+    const orphanDraft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Orphaned cleanup draft",
+      action: "brief",
+      member: "ton",
+      trigger: { kind: "daily", at: "09:15" },
+      draft: true,
+    })).body.routine;
+    const refusedOnlyEnv = {
+      ...bindings,
+      TENANT: {
+        idFromName: (id: string) => bindings.TENANT.idFromName(id),
+        get: (id: DurableObjectId) => {
+          const real = bindings.TENANT.get(id);
+          return {
+            fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+              const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+              if (u.includes("/routines/resume")) {
+                return new Response(JSON.stringify({ error: "member_off" }), {
+                  status: 409,
+                  headers: { "content-type": "application/json" },
+                });
+              }
+              return real.fetch(input, init);
+            },
+          };
+        },
+      } as unknown as DurableObjectNamespace,
+    };
+    const res = await routinesRoute(
+      new Request("https://api.test/v1/routines/resume", {
+        method: "POST",
+        headers: { ...owner, "content-type": "application/json" },
+        body: JSON.stringify({ routineId: orphanDraft.id }),
+      }),
+      new URL("https://api.test/v1/routines/resume"),
+      refusedOnlyEnv,
+      {} as ExecutionContext,
+    );
+    expect(res?.status).toBe(409);
+    expect(await clockOf(s.tenant, orphanDraft.id)).toEqual({});
+  });
 });
 
 type ClaimOutcome = { outcome: string };

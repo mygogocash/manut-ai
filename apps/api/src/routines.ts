@@ -563,14 +563,20 @@ async function createRoutine(env: RoutineEnv, tenant: string, body: Record<strin
   return json({ routine: routineView(routine, team, lastRun, nowMs, recentRuns) });
 }
 
-/// Removes a routine's clock best-effort ONLY when a fresh store read confirms the routine is still paused as a draft.
-/// If the read fails, the routine is missing, or a concurrent resume enabled it, leaves the clock untouched so an active
-/// routine never loses its clock.
-async function cleanupDraftClockIfStillDraft(env: RoutineEnv, tenant: string, routineId: string): Promise<void> {
+/// Removes a routine's clock best-effort ONLY when a fresh store read confirms the routine is still paused as a draft
+/// AND `ScheduleObject` atomically confirms the stored clock still carries `ifOwnerToken`. Even if a concurrent resume
+/// writes a new clock (with a fresh `ownerToken`) and enables the routine between our draft read and `removeClock`, the
+/// conditional delete no-ops and preserves the active routine's clock.
+async function cleanupDraftClockIfStillDraft(
+  env: RoutineEnv,
+  tenant: string,
+  routineId: string,
+  ifOwnerToken: string,
+): Promise<void> {
   const latest = await readRoutines(env, tenant);
   const current = latest?.routines.find((routine) => routine.id === routineId);
   if (current && current.paused && current.pausedReason === "draft") {
-    await removeClock(env, tenant, routineId);
+    await removeClock(env, tenant, routineId, { ifOwnerToken });
   }
 }
 
@@ -590,17 +596,18 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
     return json({ error: "member_off" }, 409);
   }
   const wasDraft = target.paused && target.pausedReason === "draft";
-  if (!(await ensureClocks(env, tenant, [target]))) {
+  const attemptToken = wasDraft ? crypto.randomUUID() : undefined;
+  if (!(await ensureClocks(env, tenant, [target], attemptToken ? { ownerToken: attemptToken } : undefined))) {
     // `ensureClocks` returning false does not prove ScheduleObject persisted nothing before failing to rearm/ack.
-    // Reconcile best-effort only while the routine is still confirmed a paused draft.
-    if (wasDraft) await cleanupDraftClockIfStillDraft(env, tenant, target.id);
+    // Conditionally clean up only if still a paused draft AND the clock still carries this attempt's `ownerToken`.
+    if (attemptToken) await cleanupDraftClockIfStillDraft(env, tenant, target.id, attemptToken);
     return json({ error: "clock_unavailable" }, 503);
   }
   const answer = await routineWrite(env, tenant, path, { routineId: body.routineId, actor });
   // Never delete a clock when `answer` is null (reply lost after the store may have committed). On a confirmed store
-  // error/refusal, delete only after a fresh read confirms no concurrent resume enabled the draft.
-  if (answer !== null && !answer.ok && wasDraft) {
-    await cleanupDraftClockIfStillDraft(env, tenant, target.id);
+  // error/refusal, delete conditionally by `ifOwnerToken` only after a fresh read confirms the routine is still a draft.
+  if (answer !== null && !answer.ok && attemptToken) {
+    await cleanupDraftClockIfStillDraft(env, tenant, target.id, attemptToken);
   }
   return routineAnswer(answer, Date.now());
 }
