@@ -9,8 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { CoreFeed, FeedState } from "./coreFeed";
 import { LaneView } from "./LaneView";
-import type { LaneActions, LaneState } from "./laneActions";
-import type { ViewItem } from "./protocol";
+import { INTENT_ENVELOPE_BYTES, MAX_DRAFT_CHARS, type LaneActions, type LaneState } from "./laneActions";
+import { byteLength, decodeIntent, LIMITS, PROTOCOL_VERSION, type ClarificationPayload, type ViewItem } from "./protocol";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -39,13 +39,14 @@ const question = (version: number): ViewItem => ({
 describe("a card in the lane's window", () => {
   let host: HTMLDivElement;
   let root: Root;
-  const draw = (item: ViewItem, opts: { core?: { asks: string[] } | null; answer?: LaneActions["answer"] } = {}) => {
+  const draw = (item: ViewItem | ViewItem[], opts: { core?: { asks: string[] } | null; answer?: LaneActions["answer"] } = {}) => {
+    const items = Array.isArray(item) ? item : [item];
     const core = opts.core
-      ? { state: { status: "live", rows: [item], cut: false, older: "none", asks: new Set(opts.core.asks), answers: { answering: [], notes: {} }, olderRead: "idle", canOlder: false } as FeedState, answer: (async () => "unavailable") as CoreFeed["answer"], showOlder: async () => {} }
+      ? { state: { status: "live", rows: items, cut: false, older: "none", asks: new Set(opts.core.asks), answers: { answering: [], notes: {} }, olderRead: "idle", canOlder: false } as FeedState, answer: (async () => "unavailable") as CoreFeed["answer"], showOlder: async () => {} }
       : null;
     act(() => {
       root.render(
-        createElement(LaneView, { view: { kind: "lane", title: "Fix the cart", draft: "", offset: 0, hasMore: false, items: [item] }, state: idle, waiting: false, actions: actionsOf(opts.answer ?? (async () => ({ kind: "unavailable" }))), codeView: "owner", core }),
+        createElement(LaneView, { view: { kind: "lane", title: "Fix the cart", draft: "", offset: 0, hasMore: false, items }, state: idle, waiting: false, actions: actionsOf(opts.answer ?? (async () => ({ kind: "unavailable" }))), codeView: "owner", core }),
       );
     });
   };
@@ -130,7 +131,8 @@ describe("a card in the lane's window", () => {
     type(words, "  Typecheck  ");
     submit.focus();
     act(() => submit.click());
-    expect(answer).toHaveBeenCalledWith("ask-m1", { choiceIds: ["c0", "other"], text: "Typecheck" }, undefined);
+    // The press carries the stamp of the row it was drawn from, so a revised ask cannot take it (item 265b).
+    expect(answer).toHaveBeenCalledWith("ask-m1", { renderReceipt: "r-1", presentationVersion: 1 }, { choiceIds: ["c0", "other"], text: "Typecheck" }, undefined);
     expect(document.activeElement).toBe(document.querySelector(".lane-ask-title"));
     // Replacement version clears previous picks and text.
     draw(multi(2), { answer });
@@ -179,6 +181,7 @@ describe("a card in the lane's window", () => {
     act(() => submit.click());
     expect(answer).toHaveBeenCalledWith(
       "ask-iv1",
+      { renderReceipt: "r-1", presentationVersion: 1 },
       {
         answers: [
           { questionId: "q0", choiceIds: ["c1"], text: "" },
@@ -189,5 +192,126 @@ describe("a card in the lane's window", () => {
       undefined,
     );
     expect(document.activeElement).toBe(document.querySelector(".lane-ask-title"));
+  });
+
+  // Item 265b: an interview's questions as the radio group pattern has them, named by their own words, and answered only while the answers
+  // fit one answer whole.
+  const interviewRow = (itemId: string, questions: NonNullable<Extract<ViewItem, { kind: "ask" }>["questions"]>): ViewItem => ({
+    kind: "ask",
+    askKind: "clarification",
+    itemId,
+    requestId: `${itemId}-r`,
+    renderReceipt: "r-1",
+    presentationVersion: 1,
+    title: `${questions.length} questions`,
+    exactAction: "",
+    options: [{ id: "submit", label: "Submit" }],
+    questions,
+    state: "open",
+  });
+  const pickOne = { id: "q0", question: "Where should it go?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "c1", label: "Prod" }, { id: "c2", label: "Dev" }, { id: "other", label: "Something else" }] };
+  const pickAny = { id: "q1", question: "Which checks?", multi: true, options: [{ id: "c0", label: "Lint" }, { id: "c1", label: "Tests" }, { id: "other", label: "Something else" }] };
+
+  it("keeps one tab stop in a question's radios, never unchooses one by a press, and clears it with Clear, focus first (item 265b)", () => {
+    draw(interviewRow("ask-iv2", [pickOne, pickAny]));
+    const radios = () => [...document.querySelectorAll<HTMLButtonElement>('[data-testid="second-iv-q-q0"] [role="radio"]')];
+    const stops = () => radios().map((r) => r.tabIndex);
+    const checked = () => radios().map((r) => r.getAttribute("aria-checked"));
+    const key = (on: HTMLElement, name: string) => act(() => void on.dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true })));
+    // nothing chosen: the first radio is the one tab stop, and nothing offers to clear
+    expect(stops()).toEqual([0, -1, -1]);
+    expect(byTest("second-iv-q0-clear")).toBeNull();
+    // ArrowDown on the focused first radio, with nothing chosen, chooses the second, never the first again
+    radios()[0]!.focus();
+    key(radios()[0]!, "ArrowDown");
+    expect(checked()).toEqual(["false", "true", "false"]);
+    expect(document.activeElement).toBe(radios()[1]);
+    expect(stops()).toEqual([-1, 0, -1]);
+    // a press on the chosen radio (a click, or Space, which a button turns into one) keeps it chosen
+    act(() => radios()[1]!.click());
+    expect(checked()).toEqual(["false", "true", "false"]);
+    expect(stops()).toEqual([-1, 0, -1]);
+    // Clear unchooses it, after it moved focus to the group's first radio, which is the tab stop again
+    const clear = byTest("second-iv-q0-clear") as HTMLButtonElement;
+    expect(clear.textContent).toBe("Clear choice");
+    clear.focus();
+    act(() => clear.click());
+    expect(checked()).toEqual(["false", "false", "false"]);
+    expect(document.activeElement).toBe(radios()[0]);
+    expect(stops()).toEqual([0, -1, -1]);
+    expect(byTest("second-iv-q0-clear")).toBeNull();
+    expect(byTest("second-ask-count")?.textContent).toContain("0 of 2 answered");
+    // ArrowUp on the first wraps to the last, and the tab stop goes with it
+    key(radios()[0]!, "ArrowUp");
+    expect(checked()).toEqual(["false", "false", "true"]);
+    expect(document.activeElement).toBe(radios()[2]);
+    expect(stops()).toEqual([-1, -1, 0]);
+  });
+
+  it("names each question's group by its legend, so the name is the words shown, with ids of their own in every card (item 265b)", () => {
+    draw([interviewRow("ask-iv3", [pickOne, pickAny]), interviewRow("ask-iv4", [pickOne, pickAny])]);
+    const groups = [...document.querySelectorAll<HTMLElement>('[role="radiogroup"], .lane-iv-q [role="group"]')];
+    expect(groups).toHaveLength(4);
+    const ids = groups.map((g) => g.getAttribute("aria-labelledby") ?? "");
+    expect(new Set(ids).size).toBe(4);
+    for (const group of groups) {
+      expect(group.hasAttribute("aria-label")).toBe(false);
+      const legend = document.getElementById(group.getAttribute("aria-labelledby")!)!;
+      expect(legend.tagName).toBe("LEGEND");
+      // the legend of its own question, not a neighbour's
+      expect(legend.closest("fieldset")).toBe(group.closest("fieldset"));
+    }
+    expect(document.getElementById(groups[0]!.getAttribute("aria-labelledby")!)!.textContent).toContain("Where should it go?");
+    expect(document.getElementById(groups[1]!.getAttribute("aria-labelledby")!)!.textContent).toContain("Which checks?");
+  });
+
+  it("keeps an interview's Submit off and says why once its answers together are over what one answer carries, and on at that limit (item 265b)", () => {
+    const words = (id: string) => ({ id, question: `Notes ${id}?`, multi: false, options: [{ id: "other", label: "Your answer (optional)" }] });
+    const row = interviewRow("ask-iv5", [words("q0"), words("q1"), words("q2")]);
+    const answer = vi.fn(async () => ({ kind: "done" }) as never);
+    draw(row, { answer });
+    const room = LIMITS.intentBytes - INTENT_ENVELOPE_BYTES;
+    // two fields at the box's own limit, of characters three bytes each, and the third makes up the rest
+    const wide = "猫".repeat(MAX_DRAFT_CHARS);
+    const ref = { kind: "clarification-response", itemId: "ask-iv5", requestId: "ask-iv5-r", renderReceipt: "r-1", presentationVersion: 1 };
+    const sent = (rest: string) => ({ answers: [{ questionId: "q0", choiceIds: ["other"], text: wide }, { questionId: "q1", choiceIds: ["other"], text: wide }, { questionId: "q2", choiceIds: ["other"], text: rest }] });
+    const bytes = (rest: string) => byteLength(JSON.stringify({ ...ref, ...sent(rest) }));
+    const fill = room - bytes("");
+    expect(fill).toBeGreaterThan(0);
+    expect(fill).toBeLessThanOrEqual(MAX_DRAFT_CHARS);
+    type(byTest("second-iv-q0-words") as HTMLInputElement, wide);
+    type(byTest("second-iv-q1-words") as HTMLInputElement, wide);
+    const last = byTest("second-iv-q2-words") as HTMLInputElement;
+    const submit = byTest("second-ask-submit") as HTMLButtonElement;
+    const why = byTest("second-ask-too-long")!;
+    // at the limit: Submit is on and nothing is said
+    type(last, "a".repeat(fill));
+    expect(bytes("a".repeat(fill))).toBe(room);
+    expect(submit.disabled).toBe(false);
+    expect(why.textContent).toBe("");
+    expect(why.getAttribute("role")).toBe("status");
+    // one byte over: Submit is off, the card says why, and Return in a field sends nothing either
+    type(last, "a".repeat(fill + 1));
+    expect(submit.disabled).toBe(true);
+    expect(why.textContent).toBe("These answers are too long to send together. Shorten some of them, then submit.");
+    act(() => last.form!.requestSubmit());
+    expect(answer).not.toHaveBeenCalled();
+    // back at the limit, the answer goes, and the intent it makes fits even the largest envelope an intent can have
+    type(last, "a".repeat(fill));
+    expect(why.textContent).toBe("");
+    act(() => submit.click());
+    expect(answer).toHaveBeenCalledTimes(1);
+    const calls = answer.mock.calls as unknown as [string, unknown, ClarificationPayload, unknown][];
+    expect(calls[0]![2]).toEqual(sent("a".repeat(fill)));
+    const most = Number.MAX_SAFE_INTEGER;
+    const worst = {
+      kind: "intent",
+      operationId: most,
+      startDeadline: most,
+      seen: { version: PROTOCOL_VERSION, ownerEpoch: most, scopeGeneration: most, displayGeneration: most, sequence: most, target: { kind: "lane", laneId: "\u0001".repeat(LIMITS.idBytes) } },
+      action: { ...ref, ...calls[0]![2] },
+    };
+    expect(byteLength(JSON.stringify({ ...worst, action: 0 })) - 1).toBeLessThanOrEqual(INTENT_ENVELOPE_BYTES);
+    expect(decodeIntent(worst).ok).toBe(true);
   });
 });

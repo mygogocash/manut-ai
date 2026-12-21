@@ -12,7 +12,9 @@ import { askDisplay, resetAskDisplay, holdAsks } from "./askDisplay";
 import { AskReceipts, SETTLED } from "./askReceipts";
 import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, RECONCILE_MS, type LaneAccess } from "./laneOwner";
 import { askParts, askPrint, projectLane, type AskStamper, type CardReading } from "./laneProjection";
-import { decodeIntent, LIMITS, PROTOCOL_VERSION, type Action, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { decodeIntent, LIMITS, PROTOCOL_VERSION, type Action, type ClarificationPayload, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { questionParts } from "./questionParts";
+import type { AskQuestion } from "./types";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
 
@@ -147,6 +149,19 @@ describe("an ask in a lane's view", () => {
     // the rule Always allow would keep is part of what is answered: a changed rule is a new presentation
     const parts = askParts(ask(), card)!;
     expect(askPrint(ask({ id: "x", request_id: "y" }), parts, null)).not.toBe(askPrint(ask({ id: "x", request_id: "y" }), { ...parts, rule: "{}" }, null));
+  });
+
+  it("counts whether a question takes several picks, and an interview's questions, as part of what it shows (item 265b)", () => {
+    // Flipping a real question's picks also changes its own-words label, which would hide a print that left `multi` out; here only the one
+    // field differs, so the print alone has to tell the two apart.
+    const q: ClarifyItem = { kind: "clarify", id: "clarify-q1", ts: 1, request_id: "q1", question: "Which checks?", choices: ["Lint", "Tests"] };
+    const parts = questionParts(q)!;
+    expect(askPrint(q, { ...parts, multi: true }, null)).not.toBe(askPrint(q, parts, null));
+    const sub: AskQuestion = { id: "q0", question: "Where should it go?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "other", label: "Something else" }] };
+    const print = (questions: AskQuestion[]) => askPrint(q, { ...parts, questions }, null);
+    expect(print([sub])).not.toBe(print([{ ...sub, options: [{ id: "c0", label: "Prod" }, sub.options[1]!] }]));
+    expect(print([sub])).not.toBe(print([{ ...sub, multi: true }]));
+    expect(print([sub])).toBe(print([{ ...sub }]));
   });
 
   it("is pending while an answer to it is on its way, and settled, with the choice in the card's words, once it is", () => {
@@ -780,6 +795,58 @@ describe("the window answers everything main's card does (item 265)", () => {
     binding.stop();
   });
 
+  // Item 265b: what a question shows is all of it, an interview's questions and whether it takes several picks included. Once either
+  // changes, main publishes the next version, and a receipt for the one before opens nothing: `c0` pressed on "Staging" is never sent as
+  // the "Prod" that `c0` now names.
+  const interviewOf = (target: string[]): ClarifyItem =>
+    question({
+      questions: [
+        { qid: "where", question: "Where should it go?", choices: target },
+        { qid: "checks", question: "Which checks?", choices: ["Lint", "Tests"], multi_select: true },
+      ],
+    });
+  it.each([
+    [
+      "an interview whose question's choices changed, with as many questions as before",
+      interviewOf(["Staging", "Prod"]),
+      interviewOf(["Prod", "Staging"]),
+      { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] },
+      { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] },
+      { where: "Prod", checks: null },
+    ],
+    [
+      "a question that now takes several picks",
+      question({ choices: ["Blue", "Green"] }),
+      question({ choices: ["Blue", "Green"], multi: true }),
+      { choiceId: "c0", text: "" },
+      { choiceIds: ["c0"], text: "" },
+      JSON.stringify(["Blue"]),
+    ],
+  ] as [string, ClarifyItem, ClarifyItem, ClarificationPayload, ClarificationPayload, unknown][])(
+    "refuses the old receipt of %s, published as the next version, with nothing sent (item 265b)",
+    async (_name, first, revised, old, fresh, said) => {
+      const w = world({ first });
+      const binding = await bind(w);
+      const client = await view();
+      const row = askOf(client);
+      w.change(w.state.chats.buddy.items.map((i) => (i === first ? revised : i)));
+      w.emit();
+      await flush(PUBLISH_MS);
+      const now = askOf(client);
+      expect(now.presentationVersion).toBe(row.presentationVersion + 1);
+      expect(now.renderReceipt).not.toBe(row.renderReceipt);
+      const stamp = (r: Ask) => ({ itemId: r.itemId, requestId: r.requestId, renderReceipt: r.renderReceipt, presentationVersion: r.presentationVersion });
+      const refused = await send(client, { kind: "clarification-response", ...stamp(row), ...old } as Action);
+      expect(finalOf(refused)).toEqual({ state: "refused", reason: "stale_sequence" });
+      expect(w.questions).toEqual([]);
+      // the card drawn now is answered, with what its ids name now
+      const taken = await send(client, { kind: "clarification-response", ...stamp(now), ...fresh } as Action);
+      expect(finalOf(taken)).toEqual({ state: "accepted", reason: "completed" });
+      expect(w.questions).toEqual([["q1", said, "buddy"]]);
+      binding.stop();
+    },
+  );
+
   it("keeps over-limit multi-pick and interview questions as words, so nothing is cut", async () => {
     const tooManyChoices = question({ multi: true, choices: Array.from({ length: LIMITS.options }, (_, i) => `Opt ${i}`) });
     const tooManyQuestions = question({ questions: Array.from({ length: LIMITS.questions + 1 }, (_, i) => ({ qid: `q${i}`, question: `Q${i}?` })) });
@@ -880,5 +947,19 @@ describe("a question held by the window vs an over-limit question (CodeRabbit on
     expect(await settleQuestionOutcome(big.store, "buddy", overLimit, { q0: "Yes" }, { from: "card" })).toEqual({ kind: "accepted" });
     expect(big.questions).toHaveLength(1);
     release();
+  });
+
+  it("draws a question whose request id the protocol cannot carry as words in the window, and takes main's card for it while held (item 265b)", async () => {
+    // 200 bytes, over `idBytes`: the window could not name it in an answer, so it is no card there, and main's card is the way to answer it
+    const long = question({ multi: true, request_id: "r".repeat(200) });
+    const w = world({ first: long });
+    const binding = await bind(w);
+    const client = await view();
+    const v = client.getSnapshot().snapshot!.view;
+    expect(v.kind === "lane" ? v.items.map((i) => i.kind) : []).toEqual(["text", "text"]);
+    expect(askDisplay("buddy")).toBe("elsewhere");
+    expect(await settleQuestionOutcome(w.store, "buddy", long, JSON.stringify(["Blue"]), { from: "card" })).toEqual({ kind: "accepted" });
+    expect(w.questions).toEqual([["r".repeat(200), JSON.stringify(["Blue"]), "buddy"]]);
+    binding.stop();
   });
 });

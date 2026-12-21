@@ -311,7 +311,35 @@ fn validate_options(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn validate_choice_ids<'a>(v: &'a Value, min: usize) -> Result<bool> {
+/// Whether `c` is white space as JavaScript's `String.prototype.trim` reads it: WhiteSpace (tab, vertical tab, form feed, U+FEFF and
+/// every Zs character) and LineTerminator (LF, CR, U+2028, U+2029). Rust's `char::is_whitespace` differs on two characters: it counts
+/// U+0085 and not U+FEFF. The window refuses own words that are blank with `text.trim() === ""` (`protocol.ts`), so this side reads
+/// blank the same way, or one side would take as words what the other refuses (item 265b).
+fn js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\u{0009}'
+            | '\u{000A}'
+            | '\u{000B}'
+            | '\u{000C}'
+            | '\u{000D}'
+            | '\u{0020}'
+            | '\u{00A0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200A}'
+            | '\u{2028}'
+            | '\u{2029}'
+            | '\u{202F}'
+            | '\u{205F}'
+            | '\u{3000}'
+            | '\u{FEFF}'
+    )
+}
+/// Whether `words` are empty or only white space, as `words.trim() === ""` reads them in JavaScript.
+fn js_blank(words: &str) -> bool {
+    words.chars().all(js_space)
+}
+fn validate_choice_ids(v: &Value, min: usize) -> Result<bool> {
     let list = array(v, "options")?;
     if list.len() < min {
         return Err(Refusal::Malformed);
@@ -480,7 +508,7 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
                 if !has_other && !words.is_empty() {
                     return Err(Refusal::Malformed);
                 }
-                if has_other && words.trim().is_empty() {
+                if has_other && js_blank(words) {
                     return Err(Refusal::Malformed);
                 }
                 Ok(())
@@ -514,7 +542,7 @@ fn validate_action(v: &Value, target: &Target) -> Result<()> {
                     if !has_other && !words.is_empty() {
                         return Err(Refusal::Malformed);
                     }
-                    if has_other && words.trim().is_empty() {
+                    if has_other && js_blank(words) {
                         return Err(Refusal::Malformed);
                     }
                 }
@@ -2414,6 +2442,8 @@ mod tests {
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":["c0"],"text":"smuggled"}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[OWN_WORDS],"text":""}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[OWN_WORDS],"text":"   "}),
+            // blank as JavaScript's trim reads it, which counts U+FEFF and Rust's `trim` does not (item 265b)
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[OWN_WORDS],"text":"\u{FEFF}"}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceId":"c0","choiceIds":["c0"],"text":""}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":["c0"],"text":"","extra":1}),
         ] {
@@ -2478,11 +2508,19 @@ mod tests {
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":[],"text":"smuggled"}]}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":"smuggled"}]}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":[OWN_WORDS],"text":"  "}]}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":[OWN_WORDS],"text":"\u{FEFF}"}]}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0","c0"],"text":""}]}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":"","extra":true}]}),
             json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":["c0"],"text":""}],"text":""}),
         ] {
             assert_eq!(decode_intent(make_intent(bad.clone())), Err(Refusal::Malformed), "{bad}");
+        }
+        // U+0085 is white space to Rust's `trim` and not to JavaScript's, so own words of it are words on both sides (item 265b).
+        for ok in [
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"choiceIds":[OWN_WORDS],"text":"\u{0085}"}),
+            json!({"kind":"clarification-response","itemId":"i","requestId":"r","renderReceipt":"t","presentationVersion":1,"answers":[{"questionId":"q0","choiceIds":[OWN_WORDS],"text":"\u{0085}"}]}),
+        ] {
+            assert!(decode_intent(make_intent(ok.clone())).is_ok(), "{ok}");
         }
 
         // Snapshot ask validation for multi and questions at exact limits and limit + 1.
@@ -2533,6 +2571,25 @@ mod tests {
         ] {
             assert_eq!(decode_snapshot(make_snap(bad.clone())), Err(Refusal::Malformed), "{bad}");
         }
+    }
+
+    #[test]
+    fn blank_own_words_are_read_as_javascript_trim_reads_them() {
+        // Every code point JavaScript's `trim` takes away (ECMAScript WhiteSpace and LineTerminator), as read from a JavaScript engine by
+        // trimming each code point alone, so the list does not come from `js_space` itself.
+        const JS_TRIMS: [u32; 25] = [
+            0x9, 0xA, 0xB, 0xC, 0xD, 0x20, 0xA0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009,
+            0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF,
+        ];
+        for c in (0..=0x10FFFF_u32).filter_map(char::from_u32) {
+            assert_eq!(js_space(c), JS_TRIMS.contains(&(c as u32)), "U+{:04X}", c as u32);
+        }
+        assert!(js_blank(""));
+        assert!(js_blank(&JS_TRIMS.iter().filter_map(|&c| char::from_u32(c)).collect::<String>()));
+        // where Rust's own `trim` reads blank otherwise: U+0085 is words here, U+FEFF is blank here
+        assert!(!js_blank("\u{0085}") && "\u{0085}".trim().is_empty());
+        assert!(js_blank("\u{FEFF}") && !"\u{FEFF}".trim().is_empty());
+        assert!(!js_blank(" a "));
     }
 
     #[test]

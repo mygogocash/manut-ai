@@ -85,6 +85,29 @@ export function questionParts(item: ClarifyItem): AskParts | null {
   return multi ? { ...base, multi: true } : base;
 }
 
+/** A question's words as one text, for a question drawn as words only, and for the size of what the window must read whole. */
+export function clarifyWords(item: ClarifyItem): string {
+  const lines = [item.question, ...(item.choices ?? [])];
+  for (const q of item.questions ?? []) lines.push(q.question, ...(q.choices ?? []));
+  return lines.filter(Boolean).map(revealHidden).join("\n");
+}
+
+/** A question as a lane's own window draws it with controls, or null when the window shows it as words only, or not at all (item 265b).
+ *  This is the one test of it: the window's row (`questionRow` in askRows.ts) draws a card only when this gives parts, and main's card
+ *  (`Clarify` in Cards.slot.tsx) and main's answer path (`judgeQuestion` in respond.ts) give up their controls only for a question it
+ *  gives parts for. If the two disagreed, a question the window shows as words would be refused in main as well, and nobody could answer it.
+ *
+ *  Besides the card's parts it checks what the lane's projection checks before it draws a card (`build` in laneProjection.ts): an item id
+ *  and a request id the protocol can carry (`idBytes`), and words that are there and fit one row whole (`textBytes`). Main refuses a whole
+ *  view whose ask is over that size, so such a question stays answerable in main. `byteLength` counts a lone surrogate as the three bytes
+ *  of the U+FFFD that `wellFormed` would put in its place, so the size here is the size the projection measures. */
+export function windowQuestionParts(item: ClarifyItem): AskParts | null {
+  if (!item.id || byteLength(item.id) > LIMITS.idBytes || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  const words = clarifyWords(item);
+  if (!words || byteLength(words) > LIMITS.textBytes) return null;
+  return questionParts(item);
+}
+
 /** Resolves a multi-select pick against `choices`: returns a JSON array of the agent's exact choice strings plus optional trimmed `other`
  *  text (matching `chat/cards/answers.ts` `answerOf`), or null on any duplicate/unknown id, empty selection, or smuggled text. */
 function resolveMulti(choices: readonly string[], choiceIds: readonly string[], text: string): string | null {

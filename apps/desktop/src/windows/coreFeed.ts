@@ -23,7 +23,7 @@ import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/jour
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { approvalWords, askRow, clarifyWords, plainCard, questionRow, type AskStamper } from "./askRows";
 import { clip, MARK, wellFormed, wordRow } from "./laneWords";
-import { byteLength, LIMITS, type ClarificationPayload, type ViewItem } from "./protocol";
+import { byteLength, LIMITS, type AskShown, type ClarificationPayload, type ViewItem } from "./protocol";
 import { clarificationAnswer, OWN_WORDS } from "./questionParts";
 import { t } from "../i18n";
 import { MASK } from "../lib/secrets";
@@ -168,8 +168,11 @@ export interface CoreFeed {
   getSnapshot(): FeedState;
   subscribe(listener: () => void): () => void;
   /** Answers ask `itemId` as this feed drew it with choice `choice` (a choice id string or a structured clarification payload, item 265b),
-   *  through the core. One at a time for each ask; nothing is sent again by itself. */
-  answer(itemId: string, choice: string | ClarificationPayload, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
+   *  through the core. `shown` is the stamp of the card the person pressed on, which names the generation the core gave the ask: the press is
+   *  made only while the feed still draws that generation, so a press on an ask the agent opened again under the same request id is never
+   *  an answer to the new one (it is `unavailable`, with nothing sent, and the card drawn now says so). One at a time for each ask; nothing
+   *  is sent again by itself. */
+  answer(itemId: string, shown: AskShown, choice: string | ClarificationPayload, text?: string): Promise<CoreAskNote | "accepted" | "unavailable">;
   /** Sends `text` to the lane through the core (item 221d), under a command id of its own for this one press, which the core records
    *  before it holds the message for main's page (item 221e), so the call is acted on once. Nothing is sent again by itself; a press again
    *  is a new send with a new id. */
@@ -310,10 +313,15 @@ export function streamAt(entries: readonly Entry[], stream: Streamed | null): nu
   return seen === stream.after ? entries.length : -1;
 }
 
+/** The stamp of a card drawn from the core: the generation the core gave the ask, as its receipt and its version. The core never revises
+ *  an ask in place (`session_core/agent_asks.rs`: a request id used again opens a record of its own), so one generation is one
+ *  presentation, and a press names it back (`answer`). */
+const coreStamp = (askGen: number): AskShown => ({ renderReceipt: `core-${askGen}`, presentationVersion: askGen });
+
 // How the window stamps the cards it draws from the core. The stamp names the generation the core gave the ask, which an answer sends back;
 // there is no receipt of main's behind it, since main is not part of this answer. Nothing is "pending": a press on its way is the feed's.
 const STAMP: AskStamper = {
-  live: (item) => ({ renderReceipt: `core-${item.ask_gen ?? 0}`, presentationVersion: item.ask_gen ?? 0 }),
+  live: (item) => coreStamp(item.ask_gen ?? 0),
   settled: (item) => ({ renderReceipt: "settled", presentationVersion: item.ask_gen ?? 0 }),
   pending: () => false,
   questions: true,
@@ -726,8 +734,8 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
         if (!listeners.size) unwatchStream();
       };
     },
-    async answer(itemId, choice, text = "") {
-      // the ask as this feed last drew it: the one the person was shown, with the generation the core gave it
+    async answer(itemId, shown, choice, text = "") {
+      // the ask as this feed draws it now, with the generation the core gave it
       if (dirty) this.getSnapshot();
       const ask = asks.get(itemId);
       if (stopped || display === undefined || !ask || typeof ask.ask_gen !== "number") return "unavailable";
@@ -735,6 +743,14 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
       const key = askKey(itemId, askGen);
       // one answer at a time for each ask: a second press while one is going is no second answer (rule 3)
       if (answers.answering.includes(key)) return "unavailable";
+      // The card pressed on was drawn from this generation, or it was another ask (item 265b): the agent opened the request again after the
+      // person saw it, and a pick on the old words is never sent as a pick on the new ones. Said under the card drawn now, as main's path
+      // says it (`askNotes`), so the press is not lost in silence, and that card can be answered.
+      const drawn = coreStamp(askGen);
+      if (shown.renderReceipt !== drawn.renderReceipt || shown.presentationVersion !== drawn.presentationVersion) {
+        setAnswers({ answering: answers.answering, notes: { ...answers.notes, [key]: "not_taken" } });
+        return "unavailable";
+      }
       let option: string;
       let answer: string | ClarifyAnswers | undefined;
       if (ask.kind === "approval") {

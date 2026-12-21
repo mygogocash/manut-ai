@@ -27,6 +27,8 @@ export const second = {
   "second.askChoices": "Your answer",
   "second.askMultiChoices": "Choose one or more answers",
   "second.askInterview": "Questions from this lane",
+  "second.askClear": "Clear choice",
+  "second.askTooLong": "These answers are too long to send together. Shorten some of them, then submit.",
   "second.askPending": "Sending your answer",
   "second.askSettled": "Answered: {choice}",
   "second.askNotTaken": "That answer was not taken. If the ask is still here, you can answer again.",

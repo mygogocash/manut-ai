@@ -13,7 +13,7 @@ import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
 import { clip, MARK, wellFormed } from "./laneWords";
 import { byteLength, LIMITS, type ViewItem } from "./protocol";
-import { questionParts, type AskParts } from "./questionParts";
+import { clarifyWords, windowQuestionParts, type AskParts } from "./questionParts";
 
 // The words of an ask are the ones its card shows (chat/cards/Cards.slot.tsx), from the same functions: the title, the command with its
 // keys masked as `showCommand` does (a browser write's sentence is read whole, as the API wrote it, and a computer use ask is drawn
@@ -50,12 +50,8 @@ function approvalLines(item: ApprovalItem): string[] {
 /** An approval's words as one text, for an ask drawn as words only. */
 export const approvalWords = (item: ApprovalItem): string => approvalLines(item).join("\n");
 
-/** A question's words as one text, for a question drawn as words only. */
-export function clarifyWords(item: ClarifyItem): string {
-  const lines = [item.question, ...(item.choices ?? [])];
-  for (const q of item.questions ?? []) lines.push(q.question, ...(q.choices ?? []));
-  return lines.filter(Boolean).map(revealHidden).join("\n");
-}
+// A question's words live beside `windowQuestionParts`, which measures them, in the leaf module main's card can import.
+export { clarifyWords };
 
 /** What main's card reads of an approval, besides the approval: its buttons, the lines Kit says under the command, and the rule Always
  *  allow would keep (code/KitCardParts.tsx). A projection that has no card of main's to read gives the plain card's buttons. */
@@ -116,8 +112,9 @@ export function askRow(item: ApprovalItem, shop: string | null, items: readonly 
 
 /** A question as a card with its choices while it is open, and as its answer once it has one (items 265 and 265b); null otherwise, and it is words. */
 export function questionRow(item: ClarifyItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
-  const found = asks?.questions ? questionParts(item) : null;
-  if (!asks || !found || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  // the one test main's card and main's answer path use too, so a question this draws as words is never refused in main (item 265b)
+  const found = asks?.questions ? windowQuestionParts(item) : null;
+  if (!asks || !found) return null;
   // A choice the journal masked is not offered: pressing it would answer with the mask. The ones it left whole stay answerable.
   const parts = asks.journalMasked
     ? {

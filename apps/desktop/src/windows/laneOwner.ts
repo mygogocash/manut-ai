@@ -4,7 +4,7 @@ import type { ApprovalItem, ClarifyItem } from "../state/types";
 import { AskReceipts } from "./askReceipts";
 import type { Delivery, WindowBridge } from "./bridge";
 import { carriesMask } from "./laneActions";
-import { askParts, askPrint, clarificationAnswer, draftHidden, plainCard, projectLane, questionParts, type AskStamper, type CardReading, type LanePresentation } from "./laneProjection";
+import { askParts, askPrint, clarificationAnswer, draftHidden, plainCard, projectLane, windowQuestionParts, type AskStamper, type CardReading, type LanePresentation } from "./laneProjection";
 import type { PaneOwner } from "./paneOwner";
 import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type LaneTarget, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 
@@ -157,7 +157,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   };
   /** What the person sees of an ask now and may answer, under the scope it is read in; null for an ask not shown as a card. */
   const printOf = (item: ApprovalItem | ClarifyItem, shop: string | null): string | null => {
-    const parts = item.kind === "approval" ? askParts(item, cardOf(item)) : questionParts(item);
+    const parts = item.kind === "approval" ? askParts(item, cardOf(item)) : windowQuestionParts(item);
     return parts && JSON.stringify([askPrint(item, parts, shop), access.scope()]);
   };
 
@@ -333,7 +333,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           const key = keyOf(found.item);
           const live = receipts.verify(key, ref);
           if (!live) return refused("stale_sequence");
-          const parts = questionParts(found.item);
+          const parts = windowQuestionParts(found.item);
           if (!parts) return refused("not_available");
           // Confirm every id named in the payload matches an option published in `parts` as well as main's canonical item.
           if ("answers" in ref) {

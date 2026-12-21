@@ -316,9 +316,11 @@ It never ends as `accepted`; only the runtime's own word is that.
 
 Differences from this design, and what is left: the receipt is a token and a counted version, not a signature. Reloading main with a
 receipt out, and a changed epoch, are 163m's (below, done). Multi-pick questions and multi-question interviews within protocol bounds are
-now interactive in the window too (item 265b, below); only over-limit questions (past `LIMITS.questions` questions, `LIMITS.options - 1`
-choices per question, `LIMITS.labelBytes` per choice label, or `LIMITS.textBytes` per sub-question prompt) stay words in the window and
-remain answerable in main.
+now interactive in the window too (item 265b, below). A question the window cannot draw with controls stays answerable in main: one past
+a card's limits (`LIMITS.questions` questions, `LIMITS.options - 1` choices per question, `LIMITS.labelBytes` per choice label) or with a
+request id over `LIMITS.idBytes` is words in the window; one whose words together are over `LIMITS.textBytes` refuses main's whole view
+(`too_large`) and is words clipped to that size on the core's path; and one whose item id is over `LIMITS.idBytes` is not drawn in the
+window at all.
 
 **Everything the card answers, implemented in 265.** The window offers every button main's card shows for an ask, by the card's own reading
 (`code/KitCardParts.tsx` `cardButtons`, which the card draws too): Deny, Allow once, Allow for the session, and for a coding session's ask
@@ -346,6 +348,29 @@ option strings and original `qid` keys (`windows/questionParts.ts`, `windows/lan
 while `judgeQuestion` (`chat/cards/respond.ts`) and `Clarify`/`Interview` (`chat/cards/Cards.slot.tsx`) hide main's interactive controls
 while the second window holds the lane for every question within those bounds and restore them on release. Over-limit questions stay
 words-only in the second window and remain answerable in main.
+
+One test says which questions the window draws with controls: `windowQuestionParts` (`windows/questionParts.ts`), the card's parts from
+`questionParts` with an item id and a request id within `LIMITS.idBytes` and words that are there and within `LIMITS.textBytes`. The
+window's row (`questionRow`), main's answer path (`laneOwner.ts`), `judgeQuestion` and `Clarify` all read it, so a question the window
+does not draw with controls (it shows it as words, or not at all) is not refused in main as held there. While main is not answering and
+the window draws a card from the core (221c), the window turns the ids into the agent's words itself, with the same `clarificationAnswer`:
+a choice's exact string, a multi-pick's JSON array as one string, and an interview's answers keyed by the agent's `qid`s; it refuses a
+choice the journal masked, which would answer with the mask.
+
+An answer is bound to the presentation the person pressed on, end to end, for approvals and questions alike. The card passes the
+`renderReceipt` and `presentationVersion` of the row it drew (`AskShown`), and `laneActions.ts` makes the intent only while the view's row
+still carries exactly those, on the first attempt and on each retry. Main refuses a press on a revised ask as `stale_sequence`, which
+`intentRunner` retries after reading the view again; the retry ends as `not_available` with nothing sent, where it used to take the
+revised row's new receipt and answer an ask the person never saw. On the core's path the stamp is the generation the core gave the ask
+(`core-${ask_gen}`), which the feed compares before it sends; the core opens a reused request id as a new generation and does not revise
+an ask in place.
+
+Both decoders read own words as blank the way JavaScript's `trim` does: the shell's `js_blank` counts U+FEFF as white space and U+0085 as
+words, where Rust's own `trim` reads both the other way. An interview's answers together must fit one intent: its Submit stays off, and
+the card says why, while the action's JSON is over `LIMITS.intentBytes` less `INTENT_ENVELOPE_BYTES` (2 KiB for the intent's envelope,
+which is 1,047 bytes at most today), on either path. A single-pick sub-question is a radio group: a press chooses and does not unchoose,
+Clear unchooses after it moves focus to the first radio, the arrow keys step from the focused radio, one radio is the tab stop, and the
+question's legend names the group.
 
 ### The fixed window, implemented in 163f
 

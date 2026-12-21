@@ -90,6 +90,9 @@ describe("bounded JSON and closed contracts", () => {
     [{ kind: "clarification-response", ...reference, choiceId: "answer", text: "a reply" }, lane],
     [{ kind: "clarification-response", ...reference, choiceIds: ["c0", "c1"], text: "" }, lane],
     [{ kind: "clarification-response", ...reference, choiceIds: ["c0", "other"], text: "custom" }, lane],
+    // U+0085 is not white space to JavaScript's trim, and the shell reads blank as it does (`js_blank` in windows.rs, item 265b)
+    [{ kind: "clarification-response", ...reference, choiceIds: ["other"], text: "\u0085" }, lane],
+    [{ kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["other"], text: "\u0085" }] }, lane],
     [{ kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }, { questionId: "q1", choiceIds: [], text: "" }] }, lane],
     [{ kind: "terminal-input", generation: 1, data: "\u0000\r" }, session], [{ kind: "terminal-resize", generation: 2, columns: 80, rows: 24 }, panel],
     [{ kind: "terminal-delivered" }, session], [{ kind: "terminal-delivered" }, panel],
@@ -111,12 +114,15 @@ describe("bounded JSON and closed contracts", () => {
     { kind: "clarification-response", ...reference, choiceIds: ["c0", "c0"], text: "" },
     { kind: "clarification-response", ...reference, choiceIds: ["c0"], text: "smuggled" },
     { kind: "clarification-response", ...reference, choiceIds: ["other"], text: "   " },
+    // U+FEFF is white space to JavaScript's trim, and so to the shell's `js_blank` too (item 265b)
+    { kind: "clarification-response", ...reference, choiceIds: ["other"], text: "\uFEFF" },
     { kind: "clarification-response", ...reference, choiceId: "c0", choiceIds: ["c0"], text: "" },
     { kind: "clarification-response", ...reference, answers: [] },
     { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }, { questionId: "q0", choiceIds: ["c1"], text: "" }] },
     { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: [], text: "smuggled" }] },
     { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "smuggled" }] },
     { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["other"], text: "" }] },
+    { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["other"], text: "\uFEFF" }] },
     { kind: "clarification-response", ...reference, answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }], text: "" },
     { kind: "terminal-resize", generation: 1, columns: 0, rows: 24 }, { kind: "terminal-resize", generation: 1, columns: 80, rows: LIMITS.dimension + 1 },
     // a Stop names a turn by a whole number from one, or none (item 221f)

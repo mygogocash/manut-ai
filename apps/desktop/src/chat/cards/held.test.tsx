@@ -99,4 +99,29 @@ describe("a card whose lane is shown in a window of its own", () => {
     expect(ivBack).toContain('type="submit"');
     expect(ivBack).not.toContain("card-elsewhere");
   });
+
+  // The window draws a question with controls only when the protocol can carry its ids and its words fit one row whole
+  // (`windowQuestionParts`); one it shows as words must stay answerable here, or nobody could answer it (item 265b).
+  it("keeps controls in main for a question the window can only show as words: an id the protocol cannot carry, or words over one row (item 265b)", () => {
+    setLang("en");
+    holdAsks("agent:lane-1");
+    const held = (item: ClarifyItem) => renderToString(<Cards bot="agent:lane-1" item={item} />).includes("card-elsewhere");
+    const bytes = (s: string) => new TextEncoder().encode(s).length;
+    // a request id of 200 bytes is over `idBytes`
+    const longRequest: ClarifyItem = { ...multiQuestion, id: "clarify-long", request_id: "r".repeat(200) };
+    expect(bytes(longRequest.request_id)).toBe(200);
+    const html = renderToString(<Cards bot="agent:lane-1" item={longRequest} />);
+    expect(html).not.toContain("card-elsewhere");
+    expect(html).toContain('role="checkbox"');
+    // the limit itself is carried, and one byte over it is not, for the request id and the item's own id alike
+    expect(held({ ...multiQuestion, request_id: "r".repeat(LIMITS.idBytes) })).toBe(true);
+    expect(held({ ...multiQuestion, request_id: "r".repeat(LIMITS.idBytes + 1) })).toBe(false);
+    expect(held({ ...multiQuestion, id: "c".repeat(LIMITS.idBytes) })).toBe(true);
+    expect(held({ ...multiQuestion, id: "c".repeat(LIMITS.idBytes + 1) })).toBe(false);
+    // words that fill one row exactly are drawn there, and one byte more is refused there, so main keeps that question
+    const choices = "\nLint\nTests";
+    const worded = (total: number): ClarifyItem => ({ ...multiQuestion, question: "x".repeat(total - choices.length) });
+    expect(held(worded(LIMITS.textBytes))).toBe(true);
+    expect(held(worded(LIMITS.textBytes + 1))).toBe(false);
+  });
 });

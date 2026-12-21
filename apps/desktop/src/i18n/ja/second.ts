@@ -27,6 +27,8 @@ export const second: Record<keyof typeof en, string> = {
   "second.askChoices": "あなたの答え",
   "second.askMultiChoices": "1つ以上選んでください",
   "second.askInterview": "このレーンからの質問",
+  "second.askClear": "選択を取り消す",
+  "second.askTooLong": "答えが長すぎて、まとめて送れません。いくつかを短くしてから送信してください。",
   "second.askPending": "答えを送っています",
   "second.askSettled": "回答済み：{choice}",
   "second.askNotTaken": "その答えは受け付けられませんでした。承認がまだここにある場合は、もう一度答えられます。",

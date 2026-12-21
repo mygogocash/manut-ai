@@ -24,7 +24,10 @@ export type Outcome =
   | { readonly kind: "unavailable" };
 
 // Refusals that mean the intent was not carried out and the view was simply older than main's: read it again and make the intent against
-// what it holds. Every other refusal is passed on as it is.
+// what it holds. Every other refusal is passed on as it is. Main also refuses an answer to an ask that was revised after the window was shown
+// it as `stale_sequence`, so the view read again can hold a different ask under the same id: an answer's `make` compares the presentation
+// the person pressed on with the one the view holds and says nothing when they differ (item 265b, `laneActions.ts`), which ends the action
+// as `not_available` with nothing sent, and never as a pick on words the person did not see.
 const AGAIN: ReadonlySet<Refusal> = new Set<Refusal>(["stale_sequence", "sequence_gap", "snapshot_required", "expired"]);
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -42,7 +45,8 @@ export interface IntentRunnerDeps {
 
 export interface IntentRunner {
   /** One action as one operation. `make` builds it from the view held at the moment it is made, and says nothing when what it was about is
-   *  gone, so every attempt carries what the person can see now and never what they saw first. */
+   *  gone, or is no longer what the person acted on: an answer is bound to the presentation of the ask that was pressed (item 265b), so an
+   *  attempt made again against a newer view carries the same press on the same ask, or nothing. */
   run(make: (view: Snapshot) => Action | null): Promise<Outcome>;
   /** The page is done with this runner (item 163o): the poll for the receipt of an intent still pending stops at once, and nothing more is asked
    *  of the shell for it. What was in flight ends as an outcome nobody can know, as it does when the wait runs out, and is never made again. */

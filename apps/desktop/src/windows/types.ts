@@ -51,12 +51,18 @@ export interface SnapshotIdentity extends Generation {
   readonly sequence: number;
 }
 
-interface AskReference {
-  readonly itemId: string;
-  readonly requestId: string;
+/** The presentation of an ask that a person was shown and pressed on (item 265b): the render receipt and the presentation version its card
+ *  was drawn with. A window makes an answer only while the ask still carries exactly these, on its first attempt and on every retry, so a
+ *  press is never carried over to an ask that was revised after the person saw it. */
+export interface AskShown {
   readonly renderReceipt: string;
   // This version belongs to the owner's presentation, not ApprovalItem or the runtime's revision.
   readonly presentationVersion: number;
+}
+
+interface AskReference extends AskShown {
+  readonly itemId: string;
+  readonly requestId: string;
 }
 
 /** One sub-question of a multi-question interview in a lane snapshot (item 265b). Main issues positional ids (`q0`, `q1`, ... for questions;

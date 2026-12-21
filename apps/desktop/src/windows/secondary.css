@@ -622,6 +622,14 @@
   flex-direction: column;
   gap: 4px;
 }
+/* a question's Clear sits under its radios at its own width, not stretched across the column (item 265b) */
+.lane-iv-clear {
+  align-self: flex-start;
+}
+/* why an interview's Submit is off: its answers together are more than one answer carries (item 265b) */
+.lane-ask-limit {
+  color: var(--danger);
+}
 .lane-radio-row {
   display: flex;
   align-items: flex-start;

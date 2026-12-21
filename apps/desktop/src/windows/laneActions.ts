@@ -1,7 +1,7 @@
 import { MASK } from "../lib/secrets";
 import type { WindowBridge } from "./bridge";
 import { createIntentRunner, type IntentRunner, type Outcome } from "./intentRunner";
-import type { ClarificationPayload, Receipt, Result, Snapshot, ViewItem } from "./protocol";
+import { byteLength, LIMITS, type AskShown, type ClarificationPayload, type Receipt, type Result, type Snapshot, type ViewItem } from "./protocol";
 import type { ViewState } from "./viewClient";
 import type { CoreSendOutcome, CoreStopOutcome } from "./coreFeed";
 import type { WindowDraft } from "./windowDraft";
@@ -31,6 +31,20 @@ export const DRAFT_MAX_MS = 1_500;
 export const FLUSH_MS = 3_000;
 /** The most the box holds, which is what main's own draft keeps (app/drafts.ts, held equal by laneActions.test.ts). */
 export const MAX_DRAFT_CHARS = 20_000;
+
+/** The room an intent takes besides its action: its kind, its operation id and deadline, and the identity of the snapshot it was made
+ *  against, whose lane id may take six bytes a character once escaped. That is 1,047 bytes at most today (laneActions.test.ts measures
+ *  it), so this holds back twice the kilobyte it nearly fills: an answer that fits here fits the intent the shell decodes (`intentBytes`). */
+export const INTENT_ENVELOPE_BYTES = 2 * 1024;
+
+/** Whether an answer to the ask `row` fits one intent whole (item 265b), counted as the shell counts it: the action's JSON in UTF-8 bytes.
+ *  An interview's own words are bounded one field at a time (`MAX_DRAFT_CHARS`), and sixteen fields are not bounded together, so the card
+ *  keeps Submit off and says why rather than send what the shell would refuse as too large. A card drawn from the core takes the same
+ *  bound, so an interview is answered the same way whichever path it goes by. */
+export function answerFits(row: { readonly itemId: string; readonly requestId: string } & AskShown, payload: ClarificationPayload): boolean {
+  const action = { kind: "clarification-response", itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion, ...payload };
+  return byteLength(JSON.stringify(action)) <= LIMITS.intentBytes - INTENT_ENVELOPE_BYTES;
+}
 
 /** Whether words carry the mask (`MASK`, what main's view shows in place of a key). Main's copy of its draft in a view carries it where
  *  it hid something, and a copy that does is for reading only (item 163o): neither this window's box nor main's owner lets it be written
@@ -71,10 +85,12 @@ export interface LaneActions {
   /** Sends the box's words. One at a time: a press while a send is going does nothing. */
   send(): Promise<Outcome>;
   stop(): Promise<Outcome>;
-  /** Answers an ask with one of the choices it offers, or a structured clarification payload (multi-pick `choiceIds` or interview `answers`,
-   *  item 265b). One at a time for each ask. `text` is the person's own words, for a question's text option only (item 265); main refuses
-   *  words with any other choice. */
-  answer(itemId: string, choice: string | ClarificationPayload, text?: string): Promise<Outcome>;
+  /** Answers an ask, an approval or a question, with one of the choices it offers, or a structured clarification payload (multi-pick
+   *  `choiceIds` or interview `answers`, item 265b). `shown` is the presentation the person pressed on, as its card drew it: the answer is
+   *  made only while the view still holds the ask with exactly that receipt and version, on the first attempt and on every retry, so a press
+   *  is never carried over to an ask main revised since (it ends as `not_available`, with nothing sent). One at a time for each ask. `text`
+   *  is the person's own words, for a question's text option only (item 265); main refuses words with any other choice. */
+  answer(itemId: string, shown: AskShown, choice: string | ClarificationPayload, text?: string): Promise<Outcome>;
   /** Puts a message the window held for main back in the box (item 221e): `words` are checked for room first, and only then is the core
    *  asked (`take`) to give it back, so words taken back are never lost. False when there was no room or the core did not give it back. */
   putBack(words: string, take: () => Promise<string | null>): Promise<boolean>;
@@ -355,16 +371,20 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       set({ stopping: false, note: !refused ? null : turn !== undefined ? "turn_ended" : "nothing_to_stop" });
       return outcome;
     },
-    async answer(itemId, choice, text = "") {
+    async answer(itemId, shown, choice, text = "") {
       if (state.answering.includes(itemId)) return { kind: "unavailable" };
       const { [itemId]: _gone, ...rest } = state.askNotes;
       set({ answering: [...state.answering, itemId], askNotes: rest });
-      // built from the ask as the view shows it when its turn comes, so a receipt that moved on is the one sent, and an ask that is no longer
-      // open or no longer offers the choice is no answer at all
+      // Made from the ask as the view shows it when its turn comes, and only while that is still the presentation the person pressed on: an
+      // ask that is no longer open, no longer offers the choice, or that main published again with another receipt or version since is no
+      // answer at all. The last holds on every retry too: a refusal for an older view makes the intent again against the view read again
+      // (`intentRunner.ts`), and that view may hold a revised ask, a pick on whose old words must never be sent as a pick on its new ones
+      // (item 265b: "Staging" in place of "Prod", Allow once on `pnpm test` in place of one on `pnpm test && rm -rf ~`).
       const outcome = await run((view) => {
         const row = askOf(view, itemId);
         if (!row || row.state !== "open") return null;
-        const base = { itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion };
+        if (row.renderReceipt !== shown.renderReceipt || row.presentationVersion !== shown.presentationVersion) return null;
+        const base = { itemId: row.itemId, requestId: row.requestId, renderReceipt: shown.renderReceipt, presentationVersion: shown.presentationVersion };
         if (typeof choice === "string") {
           if (row.multi || row.questions || !row.options.some((o) => o.id === choice)) return null;
           // a question carries the words typed for its text option, and nothing for a choice (item 265)

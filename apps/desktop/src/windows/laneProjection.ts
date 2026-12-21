@@ -3,10 +3,10 @@ import { approvalWords, askParts, askRow, clarifyWords, plainCard, questionRow, 
 import { byteLength, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
 import { maskSecrets } from "../lib/secrets";
 import { clip, wellFormed, wordRow } from "./laneWords";
-import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, type AskParts } from "./questionParts";
+import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, windowQuestionParts, type AskParts } from "./questionParts";
 
 // The words and rows of an ask are built in `askRows.ts`, which the second window's own fold of the core draws with too (item 221c).
-export { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, askParts, plainCard, type AskParts, type AskStamper, type CardReading };
+export { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, windowQuestionParts, askParts, plainCard, type AskParts, type AskStamper, type CardReading };
 
 /** What main reads of one lane to publish it: words and nothing that does anything. */
 export interface LanePresentation {

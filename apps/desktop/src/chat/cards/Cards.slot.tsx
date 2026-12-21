@@ -11,7 +11,7 @@
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
-import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { useShowingCache } from "../../runtime/link";
@@ -34,7 +34,7 @@ import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
-import { questionParts } from "../../windows/questionParts";
+import { windowQuestionParts } from "../../windows/questionParts";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
 
 export const slot = "cards";
@@ -730,8 +730,9 @@ function AskedBy({ who }: { who?: AskSubagent }) {
 function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const open = useOpen(bot, item);
   // While another window holds this lane's interactive asks, main hides its controls for every question the window draws interactively
-  // (single-pick, multi-pick, and bounded interviews, item 265b) and keeps controls only for over-limit questions that stay words there.
-  const elsewhere = useAskDisplay(bot) === "elsewhere" && questionParts(item) !== null;
+  // (single-pick, multi-pick, and bounded interviews, item 265b) and keeps controls only for questions that stay words there: over a limit,
+  // or with an id the protocol cannot carry. `windowQuestionParts` is the window's own test, so the two never disagree.
+  const elsewhere = useAskDisplay(bot) === "elsewhere" && windowQuestionParts(item) !== null;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [text, setText] = useState("");
@@ -741,6 +742,12 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const formRef = useRef<HTMLFormElement>(null);
   const interview = (item.questions?.length ?? 0) > 1;
   useFocusRequest(bot, item.id, interview ? formRef : ref, open);
+  // When the window takes this question's controls (item 265b), the control that held the focus is gone with them: the card takes it,
+  // before the browser paints, so a keyboard user stays on the question and is not sent back to the top of the page (ui rule: focus goes
+  // somewhere on every close). Focus the person put anywhere else stays where it is.
+  useLayoutEffect(() => {
+    if (elsewhere) focusIfLost(interview ? formRef.current : ref.current);
+  }, [elsewhere, interview]);
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : revealHidden(item.question);
   const landed = useLanded(item.answer !== undefined);
