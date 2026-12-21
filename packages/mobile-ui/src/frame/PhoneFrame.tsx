@@ -1315,8 +1315,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         title.current;
       if (survivor && !moreSection.closest("[inert]")) {
         survivor.focus();
-        // While `retryThreads()` is finishing its `"loading"` -> `"ok"` transition, cloud rows may not be in the DOM yet;
-        // schedule More focus so once the committed list arrives, focus lands on a surviving cloud row if one exists.
+        // When Retry starts a reload before rows mount, focus lands on a More tile immediately and `{ more: null }`
+        // re-applies on commit (landing on a surviving cloud row if committed in that pass, or staying on the tile while loading).
         if (!cloudSurvivor) refocus.current = { more: null };
       } else {
         refocus.current = { more: null };
@@ -1489,9 +1489,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   };
   reconcileRef.current = reconcileUncertain;
   const handleChatRemoved = (id: string) => {
-    const shop = removing?.workspace ?? workspaceId;
-    const from = removing?.from ?? removeReturn.current?.from ?? "drawer";
-    const person = removing?.person ?? (shop !== null ? knownWorkspaces?.find((w) => w.id === shop)?.you : undefined) ?? workspace?.you ?? null;
+    const currentRemoving = removingNow.current;
+    const currentPage = pageNow.current;
+    const shop = currentRemoving?.workspace ?? workspaceNow.current;
+    const from = currentRemoving?.from ?? removeReturn.current?.from ?? "drawer";
+    const person =
+      currentRemoving?.person ??
+      (shop !== null ? accessNow.current.knownWorkspaces?.find((w) => w.id === shop)?.you : undefined) ??
+      workspace?.you ??
+      null;
     removeReturn.current = null;
     setRemoving(null);
     if (shop !== null) {
@@ -1516,9 +1522,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
-    if (page?.kind === "cloud" && page.thread === id) {
+    if (currentPage?.kind === "cloud" && currentPage.thread === id) {
       moveTo(rootOf<Page>({ kind: "manut" }));
-    } else if (from === "more" && page?.kind === "more") {
+    } else if (from === "more" && currentPage?.kind === "more") {
       refocus.current = { more: null };
     } else {
       refocus.current = wideNow.current ? { sidebar: null } : "menu";
@@ -1589,6 +1595,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     syncPendingShops();
     void persistPendingRemovals();
   };
+  const hasPendingShop = (id: string | null) =>
+    id !== null && [...(pendingMap.get(id)?.ids.values() ?? [])].some((v) => v.stage === "pending");
   const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
     const shop = confirm?.shop ?? workspaceId;
     if (!pendingHydratedRef.current) {
@@ -1599,7 +1607,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         if (startedShop !== activeShop) return;
         if (!ok) {
           if (!confirm) {
-            if (activeShop === null || !pendingShops.has(activeShop)) evacuateFocus(new Set(), true);
+            if (!hasPendingShop(activeShop)) evacuateFocus(new Set(), true);
             void retryThreadsRef.current();
           }
           return;
@@ -1619,7 +1627,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             return;
           }
         }
-        if (activeShop === null || !pendingShops.has(activeShop)) evacuateFocus(new Set(), true);
+        if (!hasPendingShop(activeShop)) evacuateFocus(new Set(), true);
         void retryThreadsRef.current();
       });
       return;
@@ -1639,7 +1647,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return;
       }
     }
-    if (shop === null || !pendingShops.has(shop)) evacuateFocus(new Set(), true);
+    if (!hasPendingShop(shop)) evacuateFocus(new Set(), true);
     void reads.retryThreads();
   };
   const pendingHere = workspaceId !== null && pendingShops.has(workspaceId);

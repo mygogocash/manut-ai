@@ -112,17 +112,29 @@ export function ChatItem({
   const removeBtn = useRef<HTMLButtonElement>(null);
   const shareBtn = useRef<HTMLButtonElement>(null);
   const [removeDisabled, setRemoveDisabled] = useState(removeOffline);
+  const [trayInert, setTrayInert] = useState(!open);
   const focusTrayOnOpen = useRef(false);
   const canRemove = onRemove !== undefined;
   const canShare = onShare !== undefined;
   const actionCount = (canPin ? 1 : 0) + (canShare ? 1 : 0) + (canRemove ? 1 : 0);
   const hasActions = actionCount > 0;
+  // Move focus back to the row before marking the actions tray inert on any external close (such as a workspace switch).
+  useLayoutEffect(() => {
+    if (!open) {
+      if (actsBox.current && document.activeElement instanceof Node && actsBox.current.contains(document.activeElement)) {
+        rowBtn.current?.focus();
+      }
+      setTrayInert(true);
+    } else {
+      setTrayInert(false);
+    }
+  }, [open]);
   // When ArrowLeft or the Actions button opened the tray, move focus to its first enabled action once inert clears.
   useEffect(() => {
-    if (!open || !focusTrayOnOpen.current) return;
+    if (!open || trayInert || !focusTrayOnOpen.current) return;
     focusTrayOnOpen.current = false;
     actsBox.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
-  }, [open]);
+  }, [open, trayInert]);
   // Move focus back to the row before disabling the focused Remove or Share button when going offline so focus never drops to body.
   useLayoutEffect(() => {
     const focused = document.activeElement;
@@ -170,7 +182,7 @@ export function ChatItem({
       onKeyDown={act}
     >
       {hasActions && (
-        <div ref={actsBox} className="pf-swipe-acts" inert={!open || undefined}>
+        <div ref={actsBox} className="pf-swipe-acts" inert={trayInert || undefined}>
           {canPin && (
             <button
               type="button"

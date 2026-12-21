@@ -310,8 +310,11 @@ beforeEach(() => {
   sessionStorage.clear();
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  await act(async () => {
+    await Promise.resolve();
+  });
   window.matchMedia = originalMatchMedia;
   localStorage.clear();
   sessionStorage.clear();
@@ -432,11 +435,13 @@ describe("MoreHub cloud chats section (item 339c)", () => {
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("resets open swipe tray across workspace switches even when the new workspace shares a chat id", () => {
+  it("resets open swipe tray across workspace switches even when the new workspace shares a chat id and evacuates focus off the closing tray", () => {
     const { rerender } = drawMore({ where: cloudReadsEn.inCloud, chats: baseChats, open: vi.fn(), remove: vi.fn(), workspace: "ws-1" });
     const row = screen.getAllByTestId("more-cloud-chat")[0]!;
     fireEvent.click(within(row).getByRole("button", { name: "Actions for Restock jasmine rice" }));
     expect(row.getAttribute("data-open")).toBe("true");
+    const actsBox = row.querySelector<HTMLElement>(".pf-swipe-acts")!;
+    expect(actsBox.contains(document.activeElement)).toBe(true);
 
     rerender(
       <MobileHostProvider host={{ YourMac: NoMac, prefs: createMemoryPrefsStore() }}>
@@ -447,7 +452,12 @@ describe("MoreHub cloud chats section (item 339c)", () => {
         />
       </MobileHostProvider>,
     );
-    expect(screen.getAllByTestId("more-cloud-chat")[0]!.hasAttribute("data-open")).toBe(false);
+    const updatedRow = screen.getAllByTestId("more-cloud-chat")[0]!;
+    const updatedActs = updatedRow.querySelector<HTMLElement>(".pf-swipe-acts")!;
+    expect(updatedRow.hasAttribute("data-open")).toBe(false);
+    expect(updatedActs.hasAttribute("inert")).toBe(true);
+    expect(updatedActs.contains(document.activeElement)).toBe(false);
+    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-1");
   });
 
   it("marks cloud chats inert and closes any open swipe tray while the pin-replace dialog is open", () => {
@@ -590,6 +600,16 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
       expect(server.paths().some((p) => p.endsWith("/remove"))).toBe(false);
       expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(2);
 
+      // Escape closes without answering and restores focus to cht-2 in More.
+      fireEvent.click(within(secondRow).getByRole("button", { name: "Actions for Confirm Friday shift" }));
+      fireEvent.click(within(secondRow).getByTestId("more-chat-remove"));
+      const escapeSheet = await screen.findByTestId("phone-remove-sheet");
+      await screen.findByTestId("phone-remove-confirm");
+      fireEvent.keyDown(escapeSheet, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+      expect(screen.getByTestId("more-cloud-chats").contains(document.activeElement)).toBe(true);
+      expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
+
       view.unmount();
     }
   });
@@ -727,7 +747,7 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
         return { status: 404, body: { error: "thread_not_found" } };
       },
     });
-    const { store } = fakeOffline();
+    const { store, clearScope } = fakeOffline();
     renderFrame(server.transport, store);
 
     const moreChats = await goToMore(false);
@@ -752,6 +772,8 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
     await waitFor(() => expect(within(screen.getByTestId("more-cloud-chats")).getAllByTestId("more-cloud-chat")).toHaveLength(1));
     expect(screen.getByTestId("more-cloud-chats").contains(document.activeElement)).toBe(true);
     expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
+    await waitFor(() => expect(clearScope).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(localStorage.length).toBe(0));
   });
 
   it("evacuates focus cleanly when Retry clears a pure read failure on More", async () => {
@@ -833,6 +855,216 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     await waitFor(() => expect(screen.getByTestId("more-cloud-chats").textContent).toContain("Beta chat"));
     expect(screen.getByTestId("more-cloud-chats").textContent).not.toContain("Alpha chat");
+    expect(
+      screen.getByTestId("more-cloud-chats").contains(document.activeElement) ||
+        screen.getByTestId("more-grid").contains(document.activeElement),
+    ).toBe(true);
+  });
+
+  it("reads live pendingMap (not stale pendingShops) after async ensureHydrated resolves false before evacuating Retry focus", async () => {
+    stubMedia(false);
+    let releaseStep3!: (reply: CloudReply) => void;
+    const step3Deferred = new Promise<CloudReply>((resolve) => {
+      releaseStep3 = resolve;
+    });
+    let releaseHydrate!: (res: { ok: false; refusal: "failed" }) => void;
+    const hydrateDeferred = new Promise<{ ok: false; refusal: "failed" }>((resolve) => {
+      releaseHydrate = resolve;
+    });
+
+    const baseServer = cloudServer({
+      workspaces: [
+        { id: "ws-1", name: "First Studio", role: "owner", threads: [{ id: "cht-1", title: "Alpha chat" }] },
+        { id: "ws-2", name: "Second Studio", role: "owner", threads: [{ id: "cht-9", title: "Beta chat" }] },
+      ],
+    });
+    const transport: CloudTransport = {
+      ...baseServer.transport,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          return await step3Deferred;
+        }
+        return await baseServer.transport.send(r);
+      },
+    };
+    const baseOffline = fakeOffline();
+    const copy1: OfflineStore = {
+      ...baseOffline.store,
+      pendingRemovals: async () => ({ ok: true, value: [] }),
+      savePendingRemovals: async () => ({ ok: true, value: null }),
+    };
+    const copy2: OfflineStore = {
+      ...baseOffline.store,
+      pendingRemovals: () => hydrateDeferred,
+      savePendingRemovals: async () => ({ ok: true, value: null }),
+    };
+
+    const prefs = createMemoryPrefsStore({ activeWorkspace: "ws-1" });
+    const controls = createCloudControlsFactory();
+    const backend = practiceBackend({ paired: false });
+    const strings = phoneStrings();
+    const makeTree = (offline: OfflineStore) => (
+      <MobileHostProvider host={{ YourMac: NoMac, prefs, cloud: transport, offline, controls }}>
+        <PhoneFrame s={strings} words={phoneWords} backend={backend} practice={false} clock={() => T0} />
+      </MobileHostProvider>
+    );
+    const { rerender } = render(makeTree(copy1));
+
+    // Start removing cht-1 in ws-1 so recordPendingBeforeStep3 marks ws-1 pending while step 3 is held in flight.
+    const moreChats = await goToMore(false);
+    const row = within(moreChats).getByTestId("more-cloud-chat");
+    fireEvent.click(within(row).getByRole("button", { name: "Actions for Alpha chat" }));
+    fireEvent.click(within(row).getByTestId("more-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(baseServer.sent.some((r) => r.path === "/v1/web/chat/threads/removal/decision")).toBe(true));
+
+    // Switch ws-1 -> ws-2 (closing the sheet while step 3 stays in flight) and return to ws-1 with a 500 threads failure.
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "ws-2" });
+    });
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    baseServer.setThreadsStatus(500);
+    await act(async () => {
+      await prefs.update({ activeWorkspace: "ws-1" });
+    });
+
+    const retryBtn = await screen.findByTestId("more-cloud-chats-retry");
+    // Swap to copy2 so pendingHydratedRef resets to false while pendingShops still contains ws-1.
+    rerender(makeTree(copy2));
+    retryBtn.focus();
+    expect(document.activeElement).toBe(retryBtn);
+
+    // Click Retry while ensureHydrated is unresolved: retryCloudThreads captures stale pendingShops = {ws-1}.
+    baseServer.setThreadsStatus(200);
+    fireEvent.click(retryBtn);
+
+    // Before hydration resolves false, background step 3 succeeds and retires ws-1's pending entry to cleanup.
+    baseServer.removeThreadOnServer("ws-1", "cht-1");
+    await act(async () => {
+      releaseStep3({ status: 200, body: { removed: true, id: "cht-1" } });
+      await Promise.resolve();
+    });
+
+    // Hydration fails: with live pendingMap, ws-1 is no longer pending so Retry focus evacuates before threads reloads.
+    await act(async () => {
+      releaseHydrate({ ok: false, refusal: "failed" });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("more-cloud-chats-retry")).toBeNull());
     expect(document.activeElement).not.toBe(document.body);
+    expect(screen.getByTestId("more-grid").contains(document.activeElement)).toBe(true);
+  });
+
+  it("handles step-3 confirmation in handleChatRemoved using live page/removing refs after another chat's reconciliation moves page", async () => {
+    stubMedia(true);
+    let releaseStep3Cht2!: (reply: CloudReply) => void;
+    const step3Cht2 = new Promise<CloudReply>((resolve) => {
+      releaseStep3Cht2 = resolve;
+    });
+    let allowCht1Gone = false;
+    const baseServer = cloudServer({
+      dropStep3: false,
+      probeOverride: (tid) => {
+        if (tid !== "cht-1") return null;
+        return allowCht1Gone ? { status: 404, body: { error: "thread_not_found" } } : { status: 503, body: { error: "unavailable" } };
+      },
+    });
+    let removeCalls = 0;
+    const transport: CloudTransport = {
+      ...baseServer.transport,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          removeCalls += 1;
+          if (removeCalls === 1) return { error: "offline" };
+          return await step3Cht2;
+        }
+        return await baseServer.transport.send(r);
+      },
+    };
+    renderFrame(transport, fakeOffline().store);
+
+    // 1. Open cht-1 as the current cloud page and trigger an uncertain step 3 for it so cht-1 is pending.
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /^Restock jasmine rice/ }));
+    await screen.findByTestId("cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: "Actions for Restock jasmine rice" }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.getByTestId("phone-remove-error").textContent).toBe(removeChatEn.uncertain));
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+
+    // 2. While still viewing cht-1, start removing cht-2 and hold its step 3 in flight.
+    const row2 = within(side).getAllByTestId("phone-cloud-chat")[1]!;
+    fireEvent.click(within(row2).getByRole("button", { name: "Actions for Confirm Friday shift" }));
+    fireEvent.click(within(row2).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(removeCalls).toBe(2));
+
+    // 3. Reconnect reconciles cht-1 as gone, moving page to Manut while keeping cht-2's removal sheet mounted.
+    act(() => setOnline(false));
+    allowCht1Gone = true;
+    baseServer.removeThreadOnServer("t_1", "cht-1");
+    act(() => setOnline(true));
+    await waitFor(() => expect(screen.queryByTestId("cloud-chat")).toBeNull());
+    expect(screen.getByTestId("phone-remove-sheet")).toBeTruthy();
+
+    // 4. cht-2's step 3 now confirms: handleChatRemoved completes cleanly using live refs and restores sidebar focus.
+    baseServer.removeThreadOnServer("t_1", "cht-2");
+    await act(async () => {
+      releaseStep3Cht2({ status: 200, body: { removed: true, id: "cht-2" } });
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(within(side).queryByTestId("phone-cloud-chat")).toBeNull();
+    expect(side.contains(document.activeElement)).toBe(true);
+  });
+
+  it("reads live removingNow and pageNow in handleChatRemoved when removing metadata updates mid-step-3", async () => {
+    stubMedia(true);
+    let releaseStep3!: (reply: CloudReply) => void;
+    const step3Deferred = new Promise<CloudReply>((resolve) => {
+      releaseStep3 = resolve;
+    });
+    const baseServer = cloudServer();
+    let step3Sent = false;
+    const transport: CloudTransport = {
+      ...baseServer.transport,
+      send: async (r) => {
+        if (r.method === "POST" && r.path === "/v1/web/chat/threads/remove") {
+          step3Sent = true;
+          return await step3Deferred;
+        }
+        return await baseServer.transport.send(r);
+      },
+    };
+    renderFrame(transport, fakeOffline().store);
+
+    // On tablet viewing More, start removing cht-1 from the sidebar (from: "drawer") and hold step 3 in flight.
+    const moreChats = await goToMore(true);
+    const side = screen.getByRole("navigation", { name: f["phone.menu"] });
+    const sideRow = within(side).getAllByTestId("phone-cloud-chat")[0]!;
+    fireEvent.click(within(sideRow).getByRole("button", { name: "Actions for Restock jasmine rice" }));
+    fireEvent.click(within(sideRow).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(step3Sent).toBe(true));
+
+    // Update removing origin to "more" for the same chat key while step 3 is still in flight.
+    const moreRow = within(moreChats).getAllByTestId("more-cloud-chat")[0]!;
+    fireEvent.click(within(moreRow).getByRole("button", { name: "Actions for Restock jasmine rice" }));
+    fireEvent.click(within(moreRow).getByTestId("more-chat-remove"));
+
+    // Resolve step 3: handleChatRemoved must read live removingNow.current ("more") instead of R1's stale "drawer".
+    baseServer.removeThreadOnServer("t_1", "cht-1");
+    await act(async () => {
+      releaseStep3({ status: 200, body: { removed: true, id: "cht-1" } });
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    expect(screen.getByTestId("more-cloud-chats").contains(document.activeElement)).toBe(true);
+    expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
   });
 });
