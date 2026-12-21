@@ -9,7 +9,7 @@ import { OWNER_SESSION } from "../src/owner-session";
 import { runRoutineOccurrence, type RoutineView } from "../src/routines";
 import { routineWrite } from "../src/routine-setup";
 import { MAX_ROUTINES } from "../src/routine-store";
-import { MAX_NAMED_REQUESTS } from "../src/task-limits";
+import { MAX_NAMED_REQUESTS, MAX_REQUEST_ID } from "../src/task-limits";
 import type { ActionProposalJSON } from "../src/task-object";
 import { tenantCall, tenantStub } from "../src/tenant-data";
 import { adminFetch, tenantSession } from "./authenticated-fixtures";
@@ -542,6 +542,33 @@ describe("the removal's outbox", () => {
     expect(await endedLog(b.shop.tenant)).toEqual([]);
   });
 
+  it("keeps the place a later step moved to when an earlier step's report comes after it", async () => {
+    const s = await ownedShop();
+    const tenant = s.shop.tenant;
+    // Three pages of Nam's asks, in the outbox's key order, all in a task that holds none of them, so each stays named.
+    const ids = Array.from({ length: 2 * ENDING_PAGE + 1 }, (_, i) => `00-page-${String(i).padStart(3, "0")}`);
+    for (const requestId of ids) await plantAsk(tenant, requestId, "planted-task", "nam");
+    await removeWithoutSweep(s, "nam");
+    const firstPage = ids[ENDING_PAGE - 1];
+    const secondPage = ids[2 * ENDING_PAGE - 1];
+
+    // Step A reads the first page and is held as it reports.
+    const report = gate();
+    const a = endRemovedAsks(sweepEnv((request, _id, real) =>
+      new URL(request.url).pathname === "/approvals/ended" ? report.before(real) : null), tenant);
+    await report.reached;
+    // Meanwhile step B reads the first page too and moves the place past it, and step C reads the second.
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: true });
+    expect((await outboxPage(tenant)).from).toBe(firstPage);
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: true });
+    expect((await outboxPage(tenant)).from).toBe(secondPage);
+
+    // A's report about the first page comes last, and the place stays past the second.
+    report.open();
+    expect(await a).toEqual({ withdrawn: 0, more: true });
+    expect((await outboxPage(tenant)).from).toBe(secondPage);
+  });
+
   it("refuses a withdrawal past its bounds or for someone off the roster, and takes one at its bounds", async () => {
     const s = await ownedShop();
     const tenant = s.shop.tenant;
@@ -552,18 +579,23 @@ describe("the removal's outbox", () => {
         body: JSON.stringify({ member: "nam", routineIds: [], removedAt: Date.now(), requestIds: [asked.requestId],
           ...fields }) }));
     const ids = (count: number) => Array.from({ length: count }, () => crypto.randomUUID());
+    const longId = (length: number) => "r".repeat(length);
     // A name off the roster (only a roster member is ever removed), one routine more than a shop keeps, one request
-    // more than a call may name, no request at all, and a time that is not a whole millisecond.
+    // more than a call may name, no request at all, an id one character too long, and a time that is not a whole
+    // millisecond or comes before 1970.
     for (const fields of [{ member: "zed" }, { member: "Nam" }, { member: 7 }, { routineIds: ids(MAX_ROUTINES + 1) },
-      { requestIds: [asked.requestId, ...ids(MAX_NAMED_REQUESTS)] }, { requestIds: [] }, { removedAt: 1.5 }]) {
+      { requestIds: [asked.requestId, ...ids(MAX_NAMED_REQUESTS)] }, { requestIds: [] },
+      { requestIds: [longId(MAX_REQUEST_ID + 1)] }, { routineIds: [longId(MAX_REQUEST_ID + 1)] }, { removedAt: 1.5 },
+      { removedAt: -1 }]) {
       const answer = await ask(fields);
       expect(answer.status, Object.keys(fields)[0]).toBe(400);
       expect(await answer.json()).toEqual({ error: "invalid_request" });
     }
     expect((await storedRequest(tenant, asked.taskId, asked.requestId)).record.status).toBe("pending");
 
-    // Every routine a shop keeps, and every request a call may name, are taken.
-    const answer = await ask({ routineIds: ids(MAX_ROUTINES), requestIds: [asked.requestId, ...ids(MAX_NAMED_REQUESTS - 1)] });
+    // Every routine a shop keeps, every request a call may name, and ids of the longest length, are taken.
+    const answer = await ask({ routineIds: [longId(MAX_REQUEST_ID), ...ids(MAX_ROUTINES - 1)],
+      requestIds: [asked.requestId, longId(MAX_REQUEST_ID), ...ids(MAX_NAMED_REQUESTS - 2)] });
     expect(answer.status).toBe(200);
     const { outcomes } = (await answer.json()) as { outcomes: Record<string, string> };
     expect(Object.keys(outcomes)).toHaveLength(MAX_NAMED_REQUESTS);
@@ -605,15 +637,11 @@ describe("an outbox that cannot be read", () => {
 
   it("refuses a settle under the allowance 503 while the member is still on the team", async () => {
     const { s, routine, reply } = await nightReply();
-    const current = await tenantCall(bindings, s.shop.tenant,
-      `/routines/allowance?tenant=${encodeURIComponent(s.shop.tenant)}&routineId=${encodeURIComponent(routine.id)}`);
-    const { allowance } = (await current.json()) as { allowance: { id: string } };
+    const allowance = await allowanceOn(s, routine);
 
-    // The allowance holds, so only the outbox, read after it, stands between the runner and the settle.
+    // The allowance holds, so only the outbox, read before it, stands between the runner and the settle.
     const refused = await withObjectBinding(taskStub(reply.taskId), "TENANT", outboxDown(), () =>
-      taskStub(reply.taskId).fetch(new Request(`https://task/requests/${encodeURIComponent(reply.actionId)}/allowance`, {
-        method: "POST", headers: { "content-type": "application/json", "x-tenant": s.shop.tenant, "x-routines": "1" },
-        body: JSON.stringify({ allowanceId: allowance.id }) })));
+      settleUnder(s, reply, allowance!.id));
 
     expect(refused.status).toBe(503);
     expect(await refused.json()).toEqual({ error: "approvals_unavailable" });
@@ -662,6 +690,20 @@ async function nightReply(): Promise<{ s: Owned; routine: RoutineView; reply: Re
   return { s, routine, reply: { taskId: proposed!.taskId, actionId: proposed!.actionId,
     token: proposed!.approvalUrl.slice(proposed!.approvalUrl.indexOf("/approve/") + "/approve/".length) } };
 }
+
+/// The allowance that holds on `routine` now, as the task object reads it (routine-store.ts `GET /routines/allowance`).
+async function allowanceOn(s: Owned, routine: RoutineView): Promise<{ id: string } | null> {
+  const read = await tenantCall(bindings, s.shop.tenant,
+    `/routines/allowance?tenant=${encodeURIComponent(s.shop.tenant)}&routineId=${encodeURIComponent(routine.id)}`);
+  expect(read.status).toBe(200);
+  return ((await read.json()) as { allowance: { id: string } | null }).allowance;
+}
+
+/// The routine runner's settle of `reply` under the allowance it saw (task-object.ts `POST /requests/:id/allowance`).
+const settleUnder = (s: Owned, reply: Reply, allowanceId: string) => taskStub(reply.taskId).fetch(new Request(
+  `https://task/requests/${encodeURIComponent(reply.actionId)}/allowance`, { method: "POST",
+    headers: { "content-type": "application/json", "x-tenant": s.shop.tenant, "x-routines": "1" },
+    body: JSON.stringify({ allowanceId }) }));
 
 describe("a removed member's night reply", () => {
   it("ends a reply its member asked when the routine that claimed it was deleted before the removal", async () => {
@@ -719,12 +761,74 @@ describe("a removed member's night reply", () => {
 
   it("is covered by no allowance once its member is removed", async () => {
     const { s, routine } = await nightReply();
-    const allowance = () => tenantCall(bindings, s.shop.tenant,
-      `/routines/allowance?tenant=${encodeURIComponent(s.shop.tenant)}&routineId=${encodeURIComponent(routine.id)}`);
     // The allowance the reply's routine was given still holds while Nam is on the team.
-    expect(((await (await allowance()).json()) as { allowance: unknown }).allowance).not.toBeNull();
+    expect(await allowanceOn(s, routine)).not.toBeNull();
     await removeMember(s.owner, "nam");
-    expect(await (await allowance()).json()).toEqual({ allowance: null });
+    expect(await allowanceOn(s, routine)).toBeNull();
+  });
+});
+
+describe("a settle under the allowance", () => {
+  // The task reads the removals' outbox first and the allowance last, so the allowance's read stays the last before the
+  // settle (#421): what the owner does while the outbox is read is seen by it. Each owner's act is done inside the task's
+  // own call for the outbox (object-bindings.ts). The clock is in the routine's window (all day but 11:58 to 12:02 in
+  // Bangkok) on today's date, where the owner's session holds, so the allowance would cover the reply but for that act.
+  for (const act of ["turns the allowance off", "removes its member"] as const) {
+    it(`settles nothing when the owner ${act} while the task reads the outbox`, async () => {
+      const { s, routine, reply } = await nightReply();
+      const seen = await allowanceOn(s, routine);
+      const approval = act === "removes its member" ? await approvedRemoval(s.owner, "nam") : null;
+      let at = Date.now();
+      while (bangkok(at) >= "11:50" && bangkok(at) <= "12:10") at += 60_000;
+      vi.spyOn(Date, "now").mockReturnValue(at);
+      let acted = 0;
+      const answer = await withObjectBinding(taskStub(reply.taskId), "TENANT", namespaceWith("TENANT",
+        (request, _id, real) => {
+          if (new URL(request.url).pathname !== "/approvals/ending") return null;
+          // The Turn off lands before the outbox answers, and the removal just after, so the outbox names nothing.
+          if (approval === null) {
+            return asSession<{ routine?: { allowance: unknown } }>(s.owner, "POST", "/v1/routines/allowance/revoke",
+              { routineId: routine.id }).then((off) => {
+              if (off.status === 200 && off.body.routine?.allowance === null) acted += 1;
+              return real();
+            });
+          }
+          return real().then(async (outbox) => {
+            await writeRemoval(s, "nam", approval);
+            acted += 1;
+            return outbox;
+          });
+        }), () => settleUnder(s, reply, seen!.id));
+      vi.spyOn(Date, "now").mockRestore();
+
+      expect(acted).toBe(1);
+      expect(answer.status).toBe(200);
+      expect(await answer.json()).toEqual({ settled: false, reason: "revoked" });
+      const stored = await storedRequest(s.shop.tenant, reply.taskId, reply.actionId);
+      expect(stored.record.status).toBe("pending");
+      expect(stored.action.withdrawal).toBeUndefined();
+      expect(line.pushes()).toBe(0);
+      expect((await auditEntries(s.shop.tenant)).some((entry) => entry.action === "reply.allowed")).toBe(false);
+    });
+  }
+
+  it("withdraws a removed member's reply before the allowance's read, and tells the shop's screens when that read fails", async () => {
+    const { s, routine, reply } = await nightReply();
+    const seen = await allowanceOn(s, routine);
+    await removeWithoutSweep(s, "nam");
+    const pings = await feedPings(reply.taskId);
+
+    const refused = await withObjectBinding(taskStub(reply.taskId), "TENANT", namespaceWith("TENANT", (request) =>
+      new URL(request.url).pathname === "/routines/allowance" ? Promise.resolve(new Response("down", { status: 500 }))
+        : null), () => settleUnder(s, reply, seen!.id));
+
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toEqual({ error: "routines_unavailable" });
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action).toMatchObject({ state: "proposed",
+      withdrawal: { reason: "member_removed", member: "nam" } });
+    // Its 503 pings no feed by itself, so the withdrawal before it is told once.
+    expect(pings()).toBe(1);
+    expect(line.pushes()).toBe(0);
   });
 });
 
@@ -732,11 +836,19 @@ describe("the old action route", () => {
   it("refuses a removed member's reply as withdrawn", async () => {
     const { s, reply } = await nightReply();
     await removeWithoutSweep(s, "nam");
+    const pings = await feedPings(reply.taskId);
     const refused = await oldRoute(s, reply);
     expect(refused.status).toBe(409);
     expect(await refused.json()).toEqual({ error: "withdrawn" });
     expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action).toMatchObject({ state: "proposed",
       withdrawal: { reason: "member_removed", member: "nam" } });
+    // The route's own transaction withdrew it, and its 409 pings no feed by itself, so the shop's screens are told once.
+    expect(pings()).toBe(1);
+    // Pressed again, it finds the reply already withdrawn: nothing changed, so nothing more is told.
+    const again = await oldRoute(s, reply);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toEqual({ error: "withdrawn" });
+    expect(pings()).toBe(1);
     expect(line.pushes()).toBe(0);
   });
 

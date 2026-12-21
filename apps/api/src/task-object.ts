@@ -1250,18 +1250,21 @@ export class TaskObject extends DurableObject {
   /// approval-core's reason. Only the runner calls it.
   ///
   /// The allowance it settles under is never the runner's copy. It is read here from the routine's own record, for the
-  /// routine the reply's own claim names, and the id the runner saw must still be the one that holds. So an owner's Turn
-  /// off (or a Turn off and on again, which mints a new id) that the shop's object wrote before this read settles
-  /// nothing: the reply stays pending for the owner (`revoked` or `changed`). A routine whose member is off the team has
-  /// no allowance that holds (routine-store.ts `GET /routines/allowance`, item 373), so the read answers null and the
-  /// reply stays pending (`revoked`) once the member's removal is written before it.
+  /// routine the reply's own claim names, as the last read before the settle, and the id the runner saw must still be
+  /// the one that holds. So an owner's Turn off (or a Turn off and on again, which mints a new id) that the shop's object
+  /// wrote before this read settles nothing: the reply stays pending for the owner (`revoked` or `changed`). A routine
+  /// whose member is off the team has no allowance that holds (routine-store.ts `GET /routines/allowance`, item 373), so
+  /// a removal of the member written before this read leaves the reply pending (`revoked`) too. Between this read and
+  /// the settle this object does only its own synchronous work, so nothing else it holds can move in between.
   ///
-  /// The removals' outbox is read after the allowance, as the last read before the settle (`removalsFor`, item 373): a
-  /// removal of the member who asked, written after the allowance's read and before this one, withdraws the reply in
-  /// its own transaction first, so approval-core refuses the settle. Either read that fails settles nothing and answers
-  /// 503, `routines_unavailable` for the allowance and `approvals_unavailable` for the outbox. Between the last read and
-  /// the settle this object does only its own synchronous work, so nothing else it holds can move in between. A removal
-  /// written after both reads may still find the reply settled, as a person's decision that read first may (member-asks.ts).
+  /// The removals' outbox is read before the allowance (`removalsFor`, item 373), so the allowance's read stays the
+  /// last: a removal of the member who asked, written before the outbox's read, withdraws the reply in its own
+  /// transaction, and approval-core refuses the settle even if the member was added again since. Either read that fails
+  /// settles nothing and answers 503, `approvals_unavailable` for the outbox and `routines_unavailable` for the
+  /// allowance; a withdrawal made before the allowance's 503 is told to the shop's feed all the same. A removal written
+  /// after the allowance's read may still find the reply settled, as a person's decision that read first may
+  /// (member-asks.ts), and so may one written after the outbox's read if the member is added again before the
+  /// allowance's.
   private async settleByAllowance(request: Request, requestId: string): Promise<Response> {
     if (request.headers.get("x-routines") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
     const parsed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
@@ -1277,22 +1280,25 @@ export class TaskObject extends DurableObject {
     if (!action || this.foreignAction(action, request)) return Response.json({ error: "not_found" }, { status: 404 });
     // A reply with no runner's claim names no routine, so no allowance can cover it.
     if (!action.claim) return Response.json({ settled: false, reason: "not_covered" });
-    const current = await this.currentAllowance(this.ownerOf(doc, request), action.claim.routineId);
-    if (current === "unavailable") return Response.json({ error: "routines_unavailable" }, { status: 503 });
-    if (current === null) return Response.json({ settled: false, reason: "revoked" });
-    if (current.id !== seen) return Response.json({ settled: false, reason: "changed" });
-    const allowance = current;
-    // After the allowance's read, so a removal that read missed is seen here: its ask is withdrawn before the settle.
+    const { routineId } = action.claim;
+    // The outbox before the allowance, so the allowance's read is the last before the settle (#421): an owner's Turn off
+    // that lands while the outbox is read is seen by it.
     const removals = await this.removalsFor(request, doc, requestId);
     if (removals === "unavailable") return Response.json({ error: "approvals_unavailable" }, { status: 503 });
-    if (removals.length > 0) {
-      this.ctx.storage.transactionSync(() => {
-        const fresh = kv.get<TaskDocJSON>("task");
-        if (fresh) this.endForRemovalsSync(kv, fresh, request, requestId, removals, Date.now());
-      });
+    const withdrew = removals.length > 0 && this.ctx.storage.transactionSync(() => {
+      const fresh = kv.get<TaskDocJSON>("task");
+      return fresh !== undefined && this.endForRemovalsSync(kv, fresh, request, requestId, removals, Date.now());
+    });
+    const current = await this.currentAllowance(this.ownerOf(doc, request), routineId);
+    if (current === "unavailable") {
+      // A 503 pings no feed (`FEED_ROUTES`), so a withdrawal stored above is told to the shop's screens here.
+      if (withdrew) this.touchFeed(request);
+      return Response.json({ error: "routines_unavailable" }, { status: 503 });
     }
+    if (current === null) return Response.json({ settled: false, reason: "revoked" });
+    if (current.id !== seen) return Response.json({ settled: false, reason: "changed" });
     const now = Date.now();
-    const settled = await settleByAllowance(this.allowanceStore(request), allowance, requestId,
+    const settled = await settleByAllowance(this.allowanceStore(request), current, requestId,
       { running: { attemptId: this.runningAttemptSync(kv, now / 1000) }, now });
     const after = kv.get<ActionProposalJSON>(`action:${requestId}`);
     if (settled.settled) return Response.json({ settled: true, action: after });

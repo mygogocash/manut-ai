@@ -3183,13 +3183,15 @@ where it is, and says nothing about money (`apps/api/src/night-replies.ts`; the 
 claim nothing is opened and the draft waits, as before. With one, the reply is proposed through the pilot's reply flow, the
 ordinary `reply` request opening with it (the claim beside the text in its `detail`), and only then the task object's
 `POST /requests/:id/allowance` (the runner's own mark, `x-routines`, with exactly the `{ allowanceId }` the runner saw) reads the
-routine's current allowance from the routine's own record (the shop object's `GET /routines/allowance`, for the routine the
-reply's claim names), then the shop's removals' outbox (item 373, "A removed member's asks"), the last read before the settle, and
-hands approval-core's `settleByAllowance` only that allowance, and only if its id is still the one the runner saw: a Turn off, or a
-Turn off and on again, that lands after the runner's read answers `{ settled: false, reason: "revoked" | "changed" }` and settles
-nothing. A routine whose member is off the team has no allowance (`null`, so `revoked`), and a removal of the member written after
-the allowance's read withdraws the reply before the settle, which approval-core then refuses. A read that fails settles nothing and
-answers 503: `routines_unavailable` for the allowance, `approvals_unavailable` for the outbox. A covered reply settles once through the same `settleSync` a press uses, decided by
+shop's removals' outbox (item 373, "A removed member's asks"), withdrawing the reply in its own transaction when a removal of the
+member who asked names it, and then the routine's current allowance from the routine's own record (the shop object's
+`GET /routines/allowance`, for the routine the reply's claim names), the last read before the settle. It hands approval-core's
+`settleByAllowance` only that allowance, and only if its id is still the one the runner saw: a Turn off, or a Turn off and on
+again, that lands after the runner's read, even while the task reads the outbox, answers `{ settled: false, reason: "revoked" |
+"changed" }` and settles nothing. A routine whose member is off the team has no allowance (`null`, so `revoked`), so a removal
+written before the allowance's read settles nothing either, and approval-core refuses a reply already withdrawn. A read that fails
+settles nothing and answers 503: `approvals_unavailable` for the outbox, `routines_unavailable` for the allowance (a withdrawal
+made before it is still told to the shop's feed). A covered reply settles once through the same `settleSync` a press uses, decided by
 `allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
 the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
 400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed

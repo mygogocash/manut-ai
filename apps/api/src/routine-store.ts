@@ -408,11 +408,12 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       return json({ runs: [...kv.list<RoutineRun>(listOptions)].map(([, run]) => run) });
     }
     // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
-    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
-    // A routine whose member is off the team has none that holds (item 373): its member's asks end at the removal, so no
-    // settle that reads after it goes out under its allowance, whatever the outbox's sweep has reached. A settle whose
-    // reads (this one and the outbox's after it) both completed before the removal may still go just after it, as a
-    // decision that read first may (member-asks.ts).
+    // a night reply's settle, as the last read before it (task-object.ts `settleByAllowance`), so an owner's Turn off
+    // that this object has written stops any settle that reads after it. A routine whose member is off the team has none
+    // that holds (item 373): its member's asks end at the removal, so no settle that reads this after the removal goes
+    // out under its allowance, whatever the outbox's sweep has reached. A settle that read this before the removal may
+    // still go just after it, as a decision that read first may (member-asks.ts), and so may one whose read of the
+    // outbox came before the removal if the member is added again before this read.
     if (route === "GET /routines/allowance") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);

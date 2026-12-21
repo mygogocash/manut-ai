@@ -13,14 +13,16 @@
 ///   what each task found; the report removes the record and logs the ask once, in one transaction, so a sweep cut off
 ///   and run again withdraws nothing twice and logs nothing twice;
 /// - until its record is gone, a decision on a member's ask reads the outbox before it decides (task-object.ts
-///   `removalsFor`, after the allowance's read for an allowance's settle), and the task withdraws the request in the
-///   decision's own transaction, which approval-core then refuses: a decision that reads after the removal committed
-///   never settles the ask, whatever became of the sweep;
+///   `removalsFor`; an allowance's settle reads it just before the allowance, which it reads last), and the task
+///   withdraws the request in the decision's own transaction, which approval-core then refuses: a decision that reads
+///   after the removal committed never settles the ask, whatever became of the sweep;
 /// - and a member off the team asks nothing new (`/approvals/asked` refuses `member_off`), so nothing opens after the
 ///   snapshot that the outbox would miss.
 ///
 /// A decision that read the outbox before the removal committed may still settle the ask: the request settles once,
-/// and the sweep then finds it decided and leaves it.
+/// and the sweep then finds it decided and leaves it. An allowance's settle also reads the allowance after the outbox,
+/// and a removed member's routine has none that holds, so it settles after the removal only when that read came before
+/// the removal too, or after the member was added again.
 
 import {
   endingPage,

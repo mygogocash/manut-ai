@@ -1,8 +1,9 @@
 import { createExecutionContext, env, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BACKFILL_TASKS, indexRequest, STALE_AFTER_MS } from "../src/approval-index";
+import { BACKFILL_TASKS, endAsksOnRemovalSync, indexRequest, STALE_AFTER_MS } from "../src/approval-index";
 import worker, { type Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
+import { endRemovedAsks } from "../src/member-asks";
 import type { ActionProposalJSON } from "../src/task-object";
 import { tenantCall, tenantDelete, tenantPrune, tenantStub } from "../src/tenant-data";
 import { adminFetch, tenantSession, trustedTaskPut } from "./authenticated-fixtures";
@@ -681,6 +682,17 @@ describe("deleting a shop", () => {
     const done = await proposeReply(tenant, taskId, "done");
     await decideInTask(tenant, taskId, done.id);
     expect(ids((await list(headers, "state=open")).body.approvals)).toEqual([open.id]);
+    // A removal's outbox and the sweep's place in it go too (item 373): Nam asks, is removed, and one sweep step reads
+    // the outbox (the task holds no such request, so the record stays named) and moves the place past it.
+    const asked = await tenantCall(bindings, tenant, "/approvals/asked", { method: "POST",
+      headers: { "content-type": "application/json", "x-approvals": "1" },
+      body: JSON.stringify({ tenant, requestId: crypto.randomUUID(), taskId, member: "nam" }) });
+    expect(asked.status).toBe(200);
+    await runInDurableObject(tenantStub(bindings, tenant), (_instance, state) => {
+      expect(endAsksOnRemovalSync(state.storage.kv, tenant, "nam", [], Date.now())).toBe(1);
+    });
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(await lookupKeys(tenant)).toEqual(expect.arrayContaining([`appr-end-turn:${tenant}`]));
     expect((await lookupKeys(tenant)).length).toBeGreaterThan(3);
 
     const deleted = await tenantDelete(bindings, tenant);
