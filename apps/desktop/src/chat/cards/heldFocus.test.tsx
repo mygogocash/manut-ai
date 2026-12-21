@@ -69,4 +69,24 @@ describe("main's card when the lane's window takes its question", () => {
     expect(byTest("card-elsewhere")).not.toBeNull();
     expect(document.activeElement).toBe(other);
   });
+
+  // The cross-model review of #1212: only the window taking the controls moves the focus. A card drawn while the window already holds
+  // them took no control from anyone, so a page that opens with the lane in its window keeps the focus where the page put it.
+  it.each([
+    ["a question", words, "input.card-in", "card-clarify"],
+    ["an interview", interview, 'button[type="submit"]', "card-interview"],
+  ] as const)("takes no focus for %s drawn while the window holds its controls, and takes it when they are taken again", (_name, item, control, card) => {
+    const release = holdAsks(BOT);
+    expect(document.activeElement).toBe(document.body);
+    draw(item);
+    expect(byTest("card-elsewhere")).not.toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    // the lane comes back, the person goes to a control, and the window takes the controls again: that is a taking, as for any card
+    act(() => release());
+    const back = host.querySelector<HTMLElement>(control)!;
+    back.focus();
+    act(() => void holdAsks(BOT));
+    expect(back.isConnected).toBe(false);
+    expect(document.activeElement).toBe(byTest(card));
+  });
 });

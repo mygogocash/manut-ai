@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { IntentLedger } from "./intentLedger";
-import { LIMITS, PROTOCOL_VERSION, SnapshotCursor, byteLength, decodeIntent, decodeReceipt, decodeSnapshot, startRefusal, type Action, type Receipt, type Result, type SnapshotIdentity, type Target } from "./protocol";
+import { LIMITS, PROTOCOL_VERSION, SnapshotCursor, byteLength, carriesId, decodeIntent, decodeReceipt, decodeSnapshot, startRefusal, type Action, type Receipt, type Result, type SnapshotIdentity, type Target } from "./protocol";
 
 const now = 10_000;
 const lane: Target = { kind: "lane", laneId: "lane-1" };
@@ -583,5 +583,30 @@ describe("per-generation operation replay and serialization", () => {
     const confirmed = value(ledger.complete(receipt(1, { state: "accepted", reason: "completed" }, 3)));
     expect(ledger.complete(receipt(1, { state: "refused", reason: "not_available" }, 3))).toEqual({ ok: false, reason: "not_available" });
     expect(value(ledger.enqueue(intent(), identity({ sequence: 3 }), now))).toBe(confirmed);
+  });
+});
+
+// Item 265b: the rows main draws are built only from ids that pass `carriesId`, so it must read every id as the decoders do. Each shape an
+// id can take: plain, an emoji (a surrogate pair is one character), at the limit and one byte over in UTF-8 (with an emoji's four bytes
+// too), empty, and each way a surrogate can stand alone.
+describe("an id the protocol carries", () => {
+  const EMOJI = "\uD83D\uDE00";
+  it.each([
+    ["plain", "approval-r1", true],
+    ["an emoji", `clarify-${EMOJI}`, true],
+    ["at the limit", "a".repeat(LIMITS.idBytes), true],
+    ["at the limit with an emoji last", `${"a".repeat(LIMITS.idBytes - 4)}${EMOJI}`, true],
+    ["one byte over", "a".repeat(LIMITS.idBytes + 1), false],
+    ["one byte over with an emoji last", `${"a".repeat(LIMITS.idBytes - 3)}${EMOJI}`, false],
+    ["empty", "", false],
+    ["a lone high surrogate", "clarify-\uD83D", false],
+    ["a lone low surrogate", "clarify-\uDE00", false],
+    ["a low surrogate before a high one", "\uDE00\uD83D", false],
+  ])("reads an id that is %s as the decoders read it", (_shape, value, carried) => {
+    expect(carriesId(value)).toBe(carried);
+    for (const field of ["itemId", "requestId"] as const) {
+      const action = { kind: "approval-response", ...reference, choiceId: "yes", [field]: value } as Action;
+      expect(decodeIntent(intent(1, action)).ok, field).toBe(carried);
+    }
   });
 });

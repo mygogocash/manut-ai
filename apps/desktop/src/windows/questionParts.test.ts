@@ -8,7 +8,7 @@ import ts from "@typescript/typescript6";
 import { describe, expect, it } from "vitest";
 import type { ClarifyItem } from "../state/types";
 import { LIMITS } from "./protocol";
-import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts } from "./questionParts";
+import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, windowQuestionParts } from "./questionParts";
 
 const SRC_DIR = fileURLToPath(new URL("..", import.meta.url));
 
@@ -226,6 +226,47 @@ describe("questionParts and questionAnswer", () => {
     expect(questionInterviewAnswers(iv, [{ questionId: "q0", choiceIds: [], text: "" }, { questionId: "q0", choiceIds: [], text: "" }])).toBeNull();
     expect(clarificationAnswer(iv, { choiceId: "c0", text: "" })).toBeNull();
     expect(clarificationAnswer(iv, { choiceIds: ["c0"], text: "" })).toBeNull();
+  });
+});
+
+// Item 265b (cross-model review of #1212): what the window draws must be what the protocol carries, or main's view of the lane is refused
+// whole while main has already given the question's controls to the window, and nobody can answer it.
+describe("what the window can carry of a question", () => {
+  // the shapes text can take around surrogates: a lone high one, a lone low one, a low one before a high one, and a pair (an emoji),
+  // which is one character and must never be taken for a lone one
+  const HIGH = "\uD83D";
+  const LOW = "\uDE00";
+  const EMOJI = "\uD83D\uDE00";
+
+  it("is words for a request id that is empty or holds a lone surrogate, and for an item id that holds one, and a card for an emoji in either", () => {
+    // the card's parts are there: only what the protocol carries of the ids makes it words
+    expect(questionParts(makeQuestion({ request_id: "" }))).not.toBeNull();
+    expect(windowQuestionParts(makeQuestion({ request_id: "" }))).toBeNull();
+    for (const lone of [HIGH, LOW, `${LOW}${HIGH}`]) {
+      expect(windowQuestionParts(makeQuestion({ request_id: `req-${lone}` }))).toBeNull();
+      expect(windowQuestionParts(makeQuestion({ id: `q-${lone}` }))).toBeNull();
+    }
+    expect(windowQuestionParts(makeQuestion({ id: `clarify-${EMOJI}`, request_id: EMOJI }))).not.toBeNull();
+  });
+
+  it("shows a lone surrogate in a question's words as the replacement mark, keeps an emoji whole, and answers with the agent's own strings", () => {
+    const single = makeQuestion({ question: `Which ${HIGH}target?`, choices: [`Staging${LOW}`, `Dev ${EMOJI}`] });
+    const parts = windowQuestionParts(single)!;
+    expect(parts.title).toBe("Which \uFFFDtarget?");
+    expect(parts.options.map((o) => o.label).slice(0, 2)).toEqual(["Staging\uFFFD", `Dev ${EMOJI}`]);
+    // the window's copy is the only thing changed: a pick answers with the choice exactly as the agent gave it
+    expect(clarificationAnswer(single, { choiceId: "c0", text: "" })).toBe(`Staging${LOW}`);
+    expect(clarificationAnswer(single, { choiceId: "c1", text: "" })).toBe(`Dev ${EMOJI}`);
+    const iv = makeQuestion({
+      questions: [
+        { qid: "env", question: `Target ${LOW}${HIGH}?`, choices: [`Prod${HIGH}`, "Dev"] },
+        { qid: "note", question: `Notes ${EMOJI}?` },
+      ],
+    });
+    const ivParts = windowQuestionParts(iv)!;
+    expect(ivParts.questions!.map((q) => q.question)).toEqual(["Target \uFFFD\uFFFD?", `Notes ${EMOJI}?`]);
+    expect(ivParts.questions![0]!.options[0]!.label).toBe("Prod\uFFFD");
+    expect(clarificationAnswer(iv, { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] })).toEqual({ env: `Prod${HIGH}`, note: null });
   });
 });
 

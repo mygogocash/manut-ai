@@ -164,6 +164,62 @@ describe("an ask in a lane's view", () => {
     expect(print([sub])).toBe(print([{ ...sub }]));
   });
 
+  it("counts what an answer settles though the card does not draw it: the core's generation, an approval's revision and an interview's own question ids (item 265b)", () => {
+    // Each pair shows the person the same words, so only the field the print carries tells them apart. Without it main gives the second
+    // ask the first one's receipt (`AskReceipts.stamp`), and a press on the first, or a retry of one, settles the second.
+    const approval = ask({ ask_gen: 1, words: "pnpm test", revision: 1 });
+    const parts = askParts(approval)!;
+    const approvalPrint = (item: ApprovalItem) => askPrint(item, parts, null);
+    expect(approvalPrint({ ...approval, ask_gen: 2 })).not.toBe(approvalPrint(approval));
+    expect(approvalPrint({ ...approval, revision: 2 })).not.toBe(approvalPrint(approval));
+    expect(approvalPrint({ ...approval })).toBe(approvalPrint(approval));
+    const iv: ClarifyItem = {
+      kind: "clarify",
+      id: "clarify-iv",
+      ts: 1,
+      request_id: "iv",
+      question: "",
+      ask_gen: 3,
+      questions: [
+        { qid: "env", question: "Target?", choices: ["Staging", "Prod"] },
+        { qid: "note", question: "Notes?" },
+      ],
+    };
+    const ivParts = questionParts(iv)!;
+    const ivPrint = (item: ClarifyItem) => askPrint(item, ivParts, null);
+    expect(ivPrint({ ...iv, ask_gen: 4 })).not.toBe(ivPrint(iv));
+    // the same questions in the same words, answered under other ids: the window's `q0` would now stand for `target`, not `env`
+    expect(ivPrint({ ...iv, questions: [{ ...iv.questions![0]!, qid: "target" }, iv.questions![1]!] })).not.toBe(ivPrint(iv));
+    expect(ivPrint({ ...iv, questions: iv.questions!.map((q) => ({ ...q })) })).toBe(ivPrint(iv));
+  });
+
+  it("leaves out a row whose id the protocol cannot carry, draws as words an ask whose request id it cannot carry, and publishes the rest (item 265b)", () => {
+    // A question opened under a request id that holds a lone surrogate: its card and the context row above it are keyed by that id
+    // (reducer.ts), and either would have refused the whole view. An approval with no request id cannot be answered by name. A question
+    // whose words hold a lone surrogate is a card still, with the replacement mark in its place and an emoji kept whole.
+    const lone = "r\uD83D";
+    const items: ChatItem[] = [
+      { kind: "assistant", id: "a1", ts: 1, text: "Before the asks" },
+      { kind: "assistant", id: `clarify-note-${lone}`, ts: 2, text: "Some context" },
+      { kind: "clarify", id: `clarify-${lone}`, ts: 2, request_id: lone, question: "Which one?", choices: ["A", "B"] },
+      ask({ id: "approval-", request_id: "" }),
+      { kind: "clarify", id: "clarify-w", ts: 3, request_id: "w", question: "Which \uDE00one?", choices: ["A\uD83D", "B \uD83D\uDE00"] },
+    ];
+    const drawn = rows(items, stamper({ questions: true }));
+    expect(drawn.map((r) => `${r.kind}:${r.itemId}`)).toEqual(["text:a1", "text:approval-", "ask:clarify-w"]);
+    const card = drawn[2] as Ask;
+    expect(card.title).toBe("Which \uFFFDone?");
+    expect(card.options.map((o) => o.label).slice(0, 2)).toEqual(["A\uFFFD", "B \uD83D\uDE00"]);
+  });
+
+  it("draws an approval whose words hold a lone surrogate as a card, with the replacement mark in its place and an emoji whole (item 265b)", () => {
+    // The card's title and the whole of what it asks are the agent's text, which can carry a lone surrogate the protocol refuses: one would
+    // have refused the lane's whole view, while main hides the card's buttons from itself for as long as the window holds the lane.
+    const [row] = rows([ask({ title: "Run \uD83Dthe tests", command: "echo \uDE00 && echo \uD83D\uDE00", cwd: "/site\uD83D" })], stamper()) as Ask[];
+    expect(row).toMatchObject({ kind: "ask", askKind: "approval", state: "open", title: "Run \uFFFDthe tests" });
+    expect(row.exactAction.split("\n")).toEqual(["echo \uFFFD && echo \uD83D\uDE00", t("card.inCwd", { cwd: "/site\uFFFD" })]);
+  });
+
   it("is pending while an answer to it is on its way, and settled, with the choice in the card's words, once it is", () => {
     const open = ask();
     expect((rows([open], stamper({ pending: () => true }))[0] as Ask).state).toBe("pending");

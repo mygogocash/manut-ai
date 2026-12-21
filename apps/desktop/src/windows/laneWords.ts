@@ -6,7 +6,7 @@ import { finishedLine } from "../chat/activity/turnLine";
 import { maskSecrets } from "../lib/secrets";
 import { answerSoFar } from "../state/activity";
 import type { ChatItem } from "../state/types";
-import { byteLength, LIMITS, type ViewItem } from "./protocol";
+import { byteLength, carriesId, LIMITS, type ViewItem } from "./protocol";
 
 export const MARK = "…";
 const SURROGATE = /[\uD800-\uDFFF]/;
@@ -52,7 +52,8 @@ export function plainWords(item: ChatItem): string | null {
 /** `item` as a text row, masked and cut to the protocol's size, or null when it shows nothing or has an id the protocol cannot carry. */
 export function wordRow(item: ChatItem): ViewItem | null {
   const words = plainWords(item);
-  if (words === null || !item.id || byteLength(item.id) > LIMITS.idBytes) return null;
+  // an id the protocol cannot carry (`carriesId`) would refuse the whole view: a question's note row takes its request id, as the question does
+  if (words === null || !carriesId(item.id)) return null;
   const text = maskSecrets(wellFormed(words));
   return text ? { kind: "text", itemId: item.id, text: clip(text, LIMITS.textBytes) } : null;
 }

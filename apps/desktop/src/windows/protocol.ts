@@ -28,6 +28,18 @@ function text(value: unknown, max: number, nonempty = false): asserts value is s
   }
 }
 function id(value: unknown): void { text(value, LIMITS.idBytes, true); }
+/** Whether `value` is an id the protocol carries: not empty, within `LIMITS.idBytes` in UTF-8, and with no lone surrogate, which a Rust
+ *  string cannot hold (a surrogate pair, such as an emoji's, is one character and is carried). It is the decoders' own check (`id`), so a
+ *  row built only from ids that pass it is never refused for one of them, where one such id would refuse the whole view it is in. */
+export function carriesId(value: string): boolean {
+  try {
+    id(value);
+    return true;
+  } catch (error) {
+    if (error instanceof Invalid) return false;
+    throw error;
+  }
+}
 function choice(value: unknown, options: readonly unknown[]): void {
   if (!options.includes(value)) refuse("malformed");
 }

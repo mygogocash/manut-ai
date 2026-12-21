@@ -118,6 +118,13 @@ describe("a card whose lane is shown in a window of its own", () => {
     expect(held({ ...multiQuestion, request_id: "r".repeat(LIMITS.idBytes + 1) })).toBe(false);
     expect(held({ ...multiQuestion, id: "c".repeat(LIMITS.idBytes) })).toBe(true);
     expect(held({ ...multiQuestion, id: "c".repeat(LIMITS.idBytes + 1) })).toBe(false);
+    // An empty request id, or an id with a lone surrogate of either kind, is one the protocol refuses (`carriesId`), so main keeps those
+    // too; a surrogate pair is one character, and an emoji in either id is carried and held.
+    expect(held({ ...multiQuestion, request_id: "" })).toBe(false);
+    expect(held({ ...multiQuestion, request_id: "r\uD83D" })).toBe(false);
+    expect(held({ ...multiQuestion, request_id: "r\uDE00" })).toBe(false);
+    expect(held({ ...multiQuestion, id: "clarify-\uD83D" })).toBe(false);
+    expect(held({ ...multiQuestion, id: "clarify-\uD83D\uDE00", request_id: "\uD83D\uDE00" })).toBe(true);
     // words that fill one row exactly are drawn there, and one byte more is refused there, so main keeps that question
     const choices = "\nLint\nTests";
     const worded = (total: number): ClarifyItem => ({ ...multiQuestion, question: "x".repeat(total - choices.length) });

@@ -5,8 +5,14 @@ import { t } from "../i18n";
 import { revealHidden } from "../lib/secrets";
 import type { ClarifyAnswers } from "../lib/protocol";
 import type { ClarifyItem } from "../state/types";
-import { byteLength, LIMITS } from "./protocol";
+import { wellFormed } from "./laneWords";
+import { byteLength, carriesId, LIMITS } from "./protocol";
 import { OWN_WORDS, type AskQuestion, type ClarificationAnswerEntry, type ClarificationPayload } from "./types";
+
+/** A question's words as its card in the window shows them: what does not show is revealed (`revealHidden`), and a lone surrogate, which
+ *  the protocol refuses and an agent's text can carry, becomes the replacement mark, so one cannot refuse the whole view the card is in.
+ *  A surrogate pair is one character and stays. These are the window's copy only: an answer is made from the agent's own strings. */
+const shown = (text: string): string => wellFormed(revealHidden(text));
 
 /** The option of a question that is the person's own words: the card's "Other..." row, or its text field for a question with no choices. */
 export { OWN_WORDS };
@@ -53,12 +59,12 @@ export function questionParts(item: ClarifyItem): AskParts | null {
     const questions: AskQuestion[] = [];
     for (let i = 0; i < qs.length; i++) {
       const q = qs[i]!;
-      const prompt = revealHidden(q.question);
+      const prompt = shown(q.question);
       if (byteLength(prompt) > LIMITS.textBytes) return null;
       const choices = questionChoices(q.choices);
       // One option slot is reserved for the person's own words (`other`).
       if (choices.length >= LIMITS.options) return null;
-      const labels = choices.map((c) => revealHidden(c));
+      const labels = choices.map(shown);
       if (labels.some((l) => byteLength(l) > LIMITS.labelBytes)) return null;
       const multi = Boolean(q.multi_select && choices.length > 0);
       const ownLabel = t(choices.length ? (multi ? "card.otherMulti" : "card.otherOne") : "card.answerOpt");
@@ -75,12 +81,12 @@ export function questionParts(item: ClarifyItem): AskParts | null {
   const multi = Boolean(item.multi && choices.length > 0);
   // One option is reserved for the person's own words, so choices must stay strictly below the option cap.
   if (choices.length >= LIMITS.options) return null;
-  const labels = choices.map((c) => revealHidden(c));
+  const labels = choices.map(shown);
   if (labels.some((l) => byteLength(l) > LIMITS.labelBytes)) return null;
   const ownLabel = t(choices.length ? (multi ? "card.otherMulti" : "card.otherOne") : "card.yourAnswer");
   if (byteLength(ownLabel) > LIMITS.labelBytes) return null;
   const options = [...labels.map((label, i) => ({ id: choiceId(i), label })), { id: OWN_WORDS, label: ownLabel }];
-  const question = revealHidden(item.question);
+  const question = shown(item.question);
   const base = byteLength(question) > LIMITS.labelBytes ? { title: t("card.question"), exactAction: question, options } : { title: question, exactAction: "", options };
   return multi ? { ...base, multi: true } : base;
 }
@@ -98,11 +104,12 @@ export function clarifyWords(item: ClarifyItem): string {
  *  gives parts for. If the two disagreed, a question the window shows as words would be refused in main as well, and nobody could answer it.
  *
  *  Besides the card's parts it checks what the lane's projection checks before it draws a card (`build` in laneProjection.ts): an item id
- *  and a request id the protocol can carry (`idBytes`), and words that are there and fit one row whole (`textBytes`). Main refuses a whole
- *  view whose ask is over that size, so such a question stays answerable in main. `byteLength` counts a lone surrogate as the three bytes
- *  of the U+FFFD that `wellFormed` would put in its place, so the size here is the size the projection measures. */
+ *  and a request id the protocol carries (`carriesId`: not empty, within `idBytes`, and with no lone surrogate, so an empty request id
+ *  is words too), and words that are there and fit one row whole (`textBytes`). Main refuses a whole view whose ask is over that size, so
+ *  such a question stays answerable in main. `byteLength` counts a lone surrogate as the three bytes of the U+FFFD that `wellFormed` would
+ *  put in its place, so the size here is the size the projection measures. */
 export function windowQuestionParts(item: ClarifyItem): AskParts | null {
-  if (!item.id || byteLength(item.id) > LIMITS.idBytes || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  if (!carriesId(item.id) || !carriesId(item.request_id)) return null;
   const words = clarifyWords(item);
   if (!words || byteLength(words) > LIMITS.textBytes) return null;
   return questionParts(item);

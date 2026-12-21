@@ -903,6 +903,16 @@ describe("what the journal masked and what the rows could not hold", () => {
     expect(cards(rowsOf(entries([approval("r2", 3)]), 0))).toHaveLength(1);
   });
 
+  it("draws nothing for an ask whose item id the protocol cannot carry, as main's projection does, and an emoji's whole (item 265b)", () => {
+    // An ask's item id is its request id's (`clarify-<request id>`, reducer.ts), so a lone surrogate in one is in both: no card and no
+    // words, with a generation or without one. A surrogate pair is one character, and its ask is drawn.
+    const ask = (requestId: string, gen?: number) => ({ event: "clarify.request", request_id: requestId, question: "Which one?", choices: ["A", "B"], ...(gen ? { ask_gen: gen } : {}) });
+    expect(rowsOf(entries([ask("q\uD83D")]), 0)).toEqual([]);
+    expect(rowsOf(entries([ask("q\uDE00", 3)]), 0)).toEqual([]);
+    expect(rowsOf(entries([ask("q\uD83D\uDE00")]), 0)).toMatchObject([{ kind: "text", itemId: "clarify-q\uD83D\uDE00" }]);
+    expect(cards(rowsOf(entries([ask("q\uD83D\uDE00", 4)]), 0))).toHaveLength(1);
+  });
+
   it("leaves out a choice the journal masked, keeps the others answerable, and refuses a press on the masked one", async () => {
     const ask = { event: "clarify.request", request_id: "q1", question: "Which key?", choices: ["hello", MASK], ask_gen: 5 };
     const [card] = cards(rowsOf(entries([ask]), 0)) as Extract<ViewItem, { kind: "ask" }>[];

@@ -144,6 +144,10 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
   const interview = question && !!row.questions?.length;
   const multi = question && !!row.multi && !interview;
   const own = question && !interview ? row.options.find((o) => o.id === OWN_WORDS) : undefined;
+  // The choices the card's buttons or boxes offer: every option of an approval, and a question's but its own words, which have a field of
+  // their own. A question can have none, when it asks only for words or when the journal masked every choice (`questionRow`, item 265b),
+  // and then no group is drawn: an empty group would be named and read out with nothing in it.
+  const choiceOptions = question ? row.options.filter((o) => o.id !== OWN_WORDS) : row.options;
   const open = row.state === "open" && !how.closed;
 
   const validMultiPicked = multi ? row.options.filter((o) => o.id !== OWN_WORDS && draft.picked.includes(o.id)).map((o) => o.id) : [];
@@ -167,23 +171,21 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
           {row.exactAction}
         </pre>
       )}
-      {open && !multi && !interview && (
+      {open && !multi && !interview && choiceOptions.length > 0 && (
         <div className="lane-ask-choices" role="group" aria-label={t("second.askChoices")}>
-          {row.options
-            .filter((option) => !(question && option.id === OWN_WORDS))
-            .map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                // Allow once is the card's one filled button, as main's card draws it; every other choice is quiet (item 265)
-                className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
-                disabled={off}
-                data-testid={`second-ask-${option.id}`}
-                onClick={() => answer(option.id)}
-              >
-                {option.label}
-              </button>
-            ))}
+          {choiceOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              // Allow once is the card's one filled button, as main's card draws it; every other choice is quiet (item 265)
+              className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
+              disabled={off}
+              data-testid={`second-ask-${option.id}`}
+              onClick={() => answer(option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       )}
       {open && !multi && !interview && own && (
@@ -224,24 +226,26 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
             answer({ choiceIds, text: multiTrimmed });
           }}
         >
-          <p className="lane-ask-hint">{t("card.pickAny")}</p>
-          <div className="lane-ask-checks" role="group" aria-label={t("second.askMultiChoices")}>
-            {row.options
-              .filter((option) => option.id !== OWN_WORDS)
-              .map((option) => (
-                <Checkbox
-                  key={option.id}
-                  checked={validMultiPicked.includes(option.id)}
-                  disabled={off}
-                  label={option.label}
-                  testId={`second-ask-${option.id}`}
-                  onChange={(checked) => {
-                    const next = checked ? [...validMultiPicked, option.id] : validMultiPicked.filter((id) => id !== option.id);
-                    setDraft({ picked: next });
-                  }}
-                />
-              ))}
-          </div>
+          {choiceOptions.length > 0 && (
+            <>
+              <p className="lane-ask-hint">{t("card.pickAny")}</p>
+              <div className="lane-ask-checks" role="group" aria-label={t("second.askMultiChoices")}>
+                {choiceOptions.map((option) => (
+                  <Checkbox
+                    key={option.id}
+                    checked={validMultiPicked.includes(option.id)}
+                    disabled={off}
+                    label={option.label}
+                    testId={`second-ask-${option.id}`}
+                    onChange={(checked) => {
+                      const next = checked ? [...validMultiPicked, option.id] : validMultiPicked.filter((id) => id !== option.id);
+                      setDraft({ picked: next });
+                    }}
+                  />
+                ))}
+              </div>
+            </>
+          )}
           {own && (
             <input
               className="lane-input"
@@ -296,7 +300,8 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
                         {choices.length > 0 && <span className="lane-iv-hint"> · {t(q.multi ? "card.pickAny" : "card.pickOne")}</span>}
                       </span>
                     </legend>
-                    {q.multi ? (
+                    {/* no group for a question with no choices left (the journal masked them all): its own words are its answer */}
+                    {choices.length === 0 ? null : q.multi ? (
                       <div className="lane-ask-checks" role="group" aria-labelledby={legendOf(q.id)}>
                         {choices.map((opt) => (
                           <Checkbox
@@ -312,7 +317,7 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
                           />
                         ))}
                       </div>
-                    ) : choices.length > 0 ? (
+                    ) : (
                       <>
                         <div
                           className="lane-iv-radios"
@@ -361,7 +366,7 @@ function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draf
                           </button>
                         )}
                       </>
-                    ) : null}
+                    )}
                     {qOwn && (
                       <input
                         className="lane-input"

@@ -12,7 +12,7 @@ import { askOpen } from "../state/selectors";
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import type { Stamp } from "./askReceipts";
 import { clip, MARK, wellFormed } from "./laneWords";
-import { byteLength, LIMITS, type ViewItem } from "./protocol";
+import { byteLength, carriesId, LIMITS, type ViewItem } from "./protocol";
 import { clarifyWords, windowQuestionParts, type AskParts } from "./questionParts";
 
 // The words of an ask are the ones its card shows (chat/cards/Cards.slot.tsx), from the same functions: the title, the command with its
@@ -66,9 +66,13 @@ export function askParts(item: ApprovalItem, card: CardReading = plainCard(item)
   if (item.outdated || item.passOn || item.shop) return null;
   const options = card.buttons.map((b) => ({ id: buttonId(b), label: t(b.label) }));
   if (options.length === 0) return null;
-  const lines = approvalLines(item);
+  const written = approvalLines(item);
   // Kit's words go under the command as the card draws them, after it and before the plan and the folder
-  if (card.says.length) lines.splice(Math.min(lines.length, 2), 0, ...card.says);
+  if (card.says.length) written.splice(Math.min(written.length, 2), 0, ...card.says);
+  // A lone surrogate, which the protocol refuses and an agent's command can carry, is the replacement mark, as main's card draws it, so
+  // one cannot refuse the whole view (item 265b, as a question's words). A surrogate pair is one character and stays, and the size is
+  // the same, since `byteLength` counts a lone surrogate as the three bytes of the mark. The answer is a button, never these words.
+  const lines = written.map(wellFormed);
   const rule = card.rule;
   // a title the protocol cannot carry as a title is not cut: the whole of it goes with the rest, under the card's plain one
   if (byteLength(lines[0]) > LIMITS.labelBytes) return { title: t("card.approvalNeeded"), exactAction: lines.join("\n"), options, rule };
@@ -99,7 +103,8 @@ export interface AskStamper {
  *  answered from a window; null otherwise, and the ask is words. `items` is the chat the ask is in, which says whether it is still open. */
 export function askRow(item: ApprovalItem, shop: string | null, items: readonly ChatItem[], asks: AskStamper | undefined): ViewItem | null {
   const parts = asks && asks.approvals !== false ? askParts(item, asks.card?.(item)) : null;
-  if (!asks || !parts || byteLength(item.request_id) > LIMITS.idBytes) return null;
+  // a request id the protocol cannot carry (`carriesId`: empty, over its cap, or with a lone surrogate) is words, as a question's is
+  if (!asks || !parts || !carriesId(item.request_id)) return null;
   // what the card would show is not what is pending once the journal masked it: no button may stand for the original action
   // (the raw fields are read, since the card's own masking of a key it was given whole also writes the mask)
   if (asks.journalMasked && [item.command, item.plan, item.title, item.cwd, item.tool?.line, item.tool?.shownLine].some((f) => typeof f === "string" && f.includes(MASK))) return null;

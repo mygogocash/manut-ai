@@ -23,7 +23,7 @@ import type { Delivered, Entry, Hello, Read, Subscribed } from "../sessions/jour
 import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { approvalWords, askRow, clarifyWords, plainCard, questionRow, type AskStamper } from "./askRows";
 import { clip, MARK, wellFormed, wordRow } from "./laneWords";
-import { byteLength, LIMITS, type AskShown, type ClarificationPayload, type ViewItem } from "./protocol";
+import { carriesId, LIMITS, type AskShown, type ClarificationPayload, type ViewItem } from "./protocol";
 import { clarificationAnswer, OWN_WORDS } from "./questionParts";
 import { t } from "../i18n";
 import { MASK } from "../lib/secrets";
@@ -370,7 +370,7 @@ export function saysFrom(entries: readonly Entry[]): Map<string, readonly string
  *  answered from words that were cut. */
 function askWordsRow(item: Ask): ViewItem | null {
   const text = wellFormed(item.kind === "approval" ? approvalWords(item) : clarifyWords(item));
-  return text && item.id && byteLength(item.id) <= LIMITS.idBytes ? { kind: "text", itemId: item.id, text: clip(text, LIMITS.textBytes) } : null;
+  return text && carriesId(item.id) ? { kind: "text", itemId: item.id, text: clip(text, LIMITS.textBytes) } : null;
 }
 
 /** The rows the window draws from the fold's `items`, oldest first, at most `FEED_ROWS`, the newest; and the asks among them it can

@@ -1,6 +1,6 @@
 import type { ApprovalItem, ChatItem } from "../state/types";
 import { approvalWords, askParts, askRow, clarifyWords, plainCard, questionRow, type AskStamper, type CardReading } from "./askRows";
-import { byteLength, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
+import { byteLength, carriesId, decodeSnapshot, LIMITS, type Result, type Side, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
 import { maskSecrets } from "../lib/secrets";
 import { clip, wellFormed, wordRow } from "./laneWords";
 import { clarificationAnswer, OWN_WORDS, questionAnswer, questionInterviewAnswers, questionMultiAnswer, questionParts, windowQuestionParts, type AskParts } from "./questionParts";
@@ -29,9 +29,30 @@ const FRAMING = 512;
 export const draftHidden = (draft: string): boolean => maskSecrets(draft) !== draft;
 
 /** Everything that makes up what the person sees of an ask and may answer: its identity, its words, its choices, the rule it would keep
- *  and the shop. A change of any of it is a new presentation, and a receipt for the old one opens nothing (askReceipts.ts). */
-export function askPrint(item: Pick<ApprovalItem, "id" | "request_id">, parts: AskParts, shop: string | null): string {
-  return JSON.stringify([item.id, item.request_id, parts.title, parts.exactAction, parts.options, parts.rule ?? null, parts.multi ?? false, parts.questions ?? null, shop]);
+ *  and the shop, and what an answer to it settles though the card does not draw it (item 265b): the generation the core gave the ask, an
+ *  approval's revision (item 237n) and an interview's own question ids, which the window's positional ids stand for. An ask opened again
+ *  under its request id is a new ask in the same words, and so is one revised to the same words, so each is a new presentation too. A
+ *  change of any of it is a new presentation, and a receipt for the old one opens nothing (askReceipts.ts), so a press on the old ask,
+ *  or a retry of one, never settles the new. */
+export function askPrint(
+  item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen"> & { readonly revision?: number; readonly questions?: readonly { readonly qid: string }[] },
+  parts: AskParts,
+  shop: string | null,
+): string {
+  return JSON.stringify([
+    item.id,
+    item.request_id,
+    item.ask_gen ?? null,
+    item.revision ?? null,
+    parts.title,
+    parts.exactAction,
+    parts.options,
+    parts.rule ?? null,
+    parts.multi ?? false,
+    parts.questions ?? null,
+    item.questions?.map((q) => q.qid) ?? null,
+    shop,
+  ]);
 }
 
 type Row = { readonly view: ViewItem; readonly size: number };
@@ -71,8 +92,9 @@ function build(item: ChatItem, shop: string | null, ctx: Ctx): Built {
     case "clarify": words = clarifyWords(item); break;
     default: return null;
   }
-  // an id the protocol cannot carry (empty, over its cap) is a row nothing could address
-  if (!item.id || byteLength(item.id) > LIMITS.idBytes) return null;
+  // an id the protocol cannot carry (empty, over its cap, or with a lone surrogate) is a row nothing could address, and would refuse the
+  // whole view it was in
+  if (!carriesId(item.id)) return null;
   // an ask is shown as its card shows it (above), never masked a second time
   const text = wellFormed(words);
   if (!text) return null;

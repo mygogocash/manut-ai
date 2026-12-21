@@ -744,9 +744,13 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   useFocusRequest(bot, item.id, interview ? formRef : ref, open);
   // When the window takes this question's controls (item 265b), the control that held the focus is gone with them: the card takes it,
   // before the browser paints, so a keyboard user stays on the question and is not sent back to the top of the page (ui rule: focus goes
-  // somewhere on every close). Focus the person put anywhere else stays where it is.
+  // somewhere on every close). Only that change does it, as `hadPane` in windows/LaneView.tsx: a card drawn while the window already holds
+  // its controls took no control away, so it takes no focus either. Focus the person put anywhere else stays where it is.
+  const wasElsewhere = useRef(elsewhere);
   useLayoutEffect(() => {
-    if (elsewhere) focusIfLost(interview ? formRef.current : ref.current);
+    const taken = elsewhere && !wasElsewhere.current;
+    wasElsewhere.current = elsewhere;
+    if (taken) focusIfLost(interview ? formRef.current : ref.current);
   }, [elsewhere, interview]);
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : revealHidden(item.question);

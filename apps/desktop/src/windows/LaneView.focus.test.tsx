@@ -7,6 +7,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import { MASK } from "../lib/secrets";
+import type { ClarifyItem } from "../state/types";
+import { questionRow, type AskStamper } from "./askRows";
 import type { CoreFeed, FeedState } from "./coreFeed";
 import { LaneView } from "./LaneView";
 import { INTENT_ENVELOPE_BYTES, MAX_DRAFT_CHARS, type LaneActions, type LaneState } from "./laneActions";
@@ -313,5 +316,41 @@ describe("a card in the lane's window", () => {
     };
     expect(byteLength(JSON.stringify({ ...worst, action: 0 })) - 1).toBeLessThanOrEqual(INTENT_ENVELOPE_BYTES);
     expect(decodeIntent(worst).ok).toBe(true);
+  });
+
+  // The cross-model review of #1212: a question with no choices left draws no group of them. The journal masks a choice an agent wrote a
+  // key into, and the window offers no choice the journal masked (`questionRow`), so every choice can go; a question that asks only for
+  // words has none to begin with. An empty group would be named and read out with nothing in it, under a hint to pick.
+  it("draws no group of choices, and no hint to pick, for a question with none left, and keeps the field for its own words (item 265b)", () => {
+    // the rows as the core's path makes them, from questions whose choices the journal masked
+    const stamp: AskStamper = { live: () => ({ renderReceipt: "r-1", presentationVersion: 1 }), settled: () => ({ renderReceipt: "settled", presentationVersion: 1 }), pending: () => false, questions: true, journalMasked: true };
+    const asked = (requestId: string, over: Partial<ClarifyItem>): ViewItem => {
+      const item: ClarifyItem = { kind: "clarify", id: `clarify-${requestId}`, ts: 1, request_id: requestId, question: "Which key?", ...over };
+      return questionRow(item, null, [item], stamp)!;
+    };
+    const multi = asked("m1", { multi: true, choices: [MASK, `KEY=${MASK}`] });
+    const single = asked("s1", { choices: [MASK] });
+    const wordsOnly = asked("o1", {});
+    const iv = asked("iv1", {
+      question: "",
+      questions: [
+        { qid: "keys", question: "Which keys?", choices: [MASK], multi_select: true },
+        { qid: "where", question: "Where?", choices: ["Here", MASK] },
+      ],
+    });
+    expect(multi).toMatchObject({ multi: true, options: [{ id: "other" }] });
+    draw([multi, single, wordsOnly, iv]);
+    const cards = [...document.querySelectorAll<HTMLElement>('[data-testid="second-ask"]')];
+    expect(cards).toHaveLength(4);
+    for (const card of cards.slice(0, 3)) {
+      expect(card.querySelector('[role="group"]')).toBeNull();
+      expect(card.querySelector('[data-testid="second-ask-words"]')).not.toBeNull();
+    }
+    expect(cards[0]!.querySelector(".lane-ask-hint")).toBeNull();
+    // the interview's first question has none left, so no group and no hint; its second keeps the choice the journal left whole
+    expect(document.querySelector('[data-testid="second-iv-q-q0"] [role="group"]')).toBeNull();
+    expect(document.querySelector('[data-testid="second-iv-q-q0"] .lane-iv-hint')).toBeNull();
+    expect(document.querySelector('[data-testid="second-iv-q-q0"] [data-testid="second-iv-q0-words"]')).not.toBeNull();
+    expect(document.querySelectorAll('[data-testid="second-iv-q-q1"] [role="radio"]')).toHaveLength(1);
   });
 });

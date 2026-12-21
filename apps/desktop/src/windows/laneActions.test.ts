@@ -587,15 +587,15 @@ describe("an ask is answered once", () => {
 // view (`stale_sequence`), the runner then makes the intent again against the view read again, and before the fix that intent was made from
 // the revised ask: a pick on "Staging" went as a pick on "Prod", and Allow once on `pnpm test` as one on `pnpm test && rm -rf ~`.
 describe("an answer is bound to the presentation the person pressed on (item 265b)", () => {
-  const interview = (q0: string[]): ClarifyItem => ({
+  const interview = (q0: string[], qids: readonly [string, string] = ["env", "note"]): ClarifyItem => ({
     kind: "clarify",
     id: "clarify-iv1",
     ts: 4,
     request_id: "iv1",
     question: "",
     questions: [
-      { qid: "env", question: "Target?", choices: q0 },
-      { qid: "note", question: "Notes?" },
+      { qid: qids[0], question: "Target?", choices: q0 },
+      { qid: qids[1], question: "Notes?" },
     ],
   });
   // each case: the ask as the person saw it, the same ask revised under the same ids with as many choices, and the press on what they saw
@@ -603,6 +603,13 @@ describe("an answer is bound to the presentation the person pressed on (item 265
     ["an interview whose first question's choices were swapped", interview(["Staging", "Prod"]), interview(["Prod", "Staging"]), { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] }],
     ["a single-pick question whose choices were swapped", { ...question, choices: ["Blue", "Green"] }, { ...question, choices: ["Green", "Blue"] }, "c0"],
     ["an approval whose command was revised", { ...ask, command: "pnpm test" }, { ...ask, command: "pnpm test && rm -rf ~" }, "once"],
+    // The cross-model review of #1212: a new ask that shows the same words is a new ask too. The core opens a request id again under a new
+    // generation (reducer.ts replaces the card in place, under the same item id), an approval is revised to the same words (item 237n), or
+    // an interview's questions come under other ids; a press on the first must never settle the second.
+    ["an approval the agent opened again under its request id, in the same words", { ...ask, ask_gen: 1 }, { ...ask, ask_gen: 2 }, "once"],
+    ["an approval revised to the same words at a higher revision", { ...ask, words: "pnpm test", revision: 1 }, { ...ask, words: "pnpm test", revision: 2 }, "once"],
+    ["a question the agent opened again under its request id, in the same words", { ...question, ask_gen: 1 }, { ...question, ask_gen: 2 }, "c0"],
+    ["an interview whose questions kept their words under other ids", interview(["Staging", "Prod"]), interview(["Staging", "Prod"], ["target", "note"]), { answers: [{ questionId: "q0", choiceIds: ["c0"], text: "" }] }],
   ];
   const isAnswer = (i: Intent) => i.action.kind === "approval-response" || i.action.kind === "clarification-response";
 
