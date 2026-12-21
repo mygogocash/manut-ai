@@ -229,20 +229,25 @@ export async function artifactsRoute(request: Request, url: URL, env: ArtifactEn
   return json({ error: "artifacts_unavailable" }, 503);
 }
 
-/// The fields a publish's body has, exactly: a bundle of skills carries `skills` where a page carries `text`, and a page from
-/// something the team made carries `source` as well (item 1132a). A bundle with a `source` is refused by the count alone.
+/// The fields a publish's body has, exactly: a bundle of skills carries `skills` where a page carries `text`, and either may carry
+/// `source` (item 1132a), so that `publishRefusal` answers a bundle with one as the shop's object does, 400 `invalid_source`.
 function publishFields(value: unknown): readonly string[] {
   if (!isRecord(value)) return [];
-  if (value.kind === "skills") return ["title", "kind", "skills"];
-  return Object.hasOwn(value, "source") ? ["title", "kind", "text", "source"] : ["title", "kind", "text"];
+  const fields = value.kind === "skills" ? ["title", "kind", "skills"] : ["title", "kind", "text"];
+  return Object.hasOwn(value, "source") ? [...fields, "source"] : fields;
 }
 
-/// Why a publish's fields cannot be a page or a bundle, or null: a title the list can show, a kind it knows, and text that is not
-/// empty, or skills `skillsRefusal` takes; either not over `MAX_ARTIFACT_BYTES` as stored (a bundle's whole manifest); and a page's
-/// source, when it has one, one `isArtifactSource` takes (400 `invalid_source`).
+/// Why a publish's fields cannot be a page or a bundle, or null: a title the list can show, a kind it knows, a source, when there
+/// is one, on a page and one `isArtifactSource` takes (400 `invalid_source`), and text that is not empty, or skills `skillsRefusal`
+/// takes; either not over `MAX_ARTIFACT_BYTES` as stored (a bundle's whole manifest). The source is checked where the shop's object
+/// checks it, after the title and the kind, so both answer a body the same way.
 function publishRefusal(body: Record<string, unknown>): Response | null {
   if (!isArtifactTitle(body.title)) return json({ error: "invalid_title" }, 400);
   if (!isArtifactKind(body.kind)) return json({ error: "invalid_kind" }, 400);
+  // A bundle of skills is the person's own skills, never something the team made, so it never has a source.
+  if (Object.hasOwn(body, "source") && (body.kind === "skills" || !isArtifactSource(body.source))) {
+    return json({ error: "invalid_source" }, 400);
+  }
   if (body.kind === "skills") {
     const refused = skillsRefusal(body.skills);
     if (refused) return json({ error: "invalid_skills", ...refused }, 400);
@@ -252,7 +257,6 @@ function publishRefusal(body: Record<string, unknown>): Response | null {
     return null;
   }
   if (typeof body.text !== "string" || body.text.length === 0) return json({ error: "invalid_text" }, 400);
-  if (Object.hasOwn(body, "source") && !isArtifactSource(body.source)) return json({ error: "invalid_source" }, 400);
   if (artifactBytes(body.text) > MAX_ARTIFACT_BYTES) return json({ error: "too_large", max: MAX_ARTIFACT_BYTES }, 413);
   return null;
 }

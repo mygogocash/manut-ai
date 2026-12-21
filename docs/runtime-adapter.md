@@ -1211,7 +1211,9 @@ change (`src/runtime/artifactAsks.ts`).
 - **No way round it.** `artifacts.publish` takes only an ask's id. The runtime takes that ask's own plan
   from approval-core (`takeSettled`) only when it was settled with a yes, only for its own kind of change, and only once; an
   ask that waits, was answered no, was withdrawn or expired, or was used already publishes nothing (`not_settled`). So what is
-  published is exactly what the person saw. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
+  published is exactly what the person saw, with one exception for now: a page's `source` (item 1132a, "What the team made"
+  below) is held by the ask and published by its yes, but the ask does not show it until item 1132b draws it, so item 1132a
+  is not to reach `main` without item 1132b. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
   the server request. `artifacts.remove` takes only that request's id after its explicit yes. Both runtime and server check
   the binding, and the server consumes it transactionally with deletion, so the API itself cannot bypass the ask. An agent that asks to
   share a file is shown this same ask (item 246, below).
@@ -1232,8 +1234,8 @@ change (`src/runtime/artifactAsks.ts`).
 - **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`, with `source: { made, at }` (`at` in milliseconds)
   when the ask named the made item the page came from ("What the team made", below); removal sends `{ id, title }` to `/removal`,
   `{ approval, seenRevision, approve }` to `/removal/decision`, then `{ id, approval }` to `/remove`, with
-  the shop's own owner session. A page the API would refuse (no title, not HTML or Markdown, empty, over 128 KiB, or a body over
-  the shell's 256 KiB) is refused here first. A change that got no answer is never sent again: its ask is used, and the page
+  the shop's own owner session. A page the API would refuse (no title, not HTML or Markdown, empty, over 128 KiB, a body over
+  the shell's 256 KiB, or a source the API would not take, `invalid_source`) is refused here first. A change that got no answer is never sent again: its ask is used, and the page
   reads the list again.
 - **What the page is shown.** The links newest first, each with its kind, size, day and address, and Open (the default
   browser), Copy link and Remove; a link the API sent without an https address, or with a field this build cannot read, makes
@@ -1257,8 +1259,10 @@ helper the owner does not let see chats is answered `owner_only`, and lists noth
 above with the item's own text (a sheet as a Markdown table, an HTML page as HTML); in Practice that ask is shown with its Yes
 off. That ask's plan also names the item and its version (`source`: the item's id and when it last changed, item 1132a), which
 the ask keeps by those two fields alone and words as `shareSourceText` (`src/runtime/artifactAsks.ts`); a yes publishes exactly
-that source, and the link then carries it in the owner's list, never on the public page. The ask does not draw that line yet:
-the Artifacts page's ask and links are item 1132b's.
+that source, and the link then carries it in the owner's list, never on the public page. An item whose id or time the API
+would not take is shared without a source, as every page was before. The ask does not draw that line yet: the Artifacts page's
+ask and links are item 1132b's, and until it lands the source is the one thing a yes publishes that the ask does not show
+("No way round it", above).
 Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
 failed read is said, never shown as an empty list.
 

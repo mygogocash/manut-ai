@@ -80,7 +80,7 @@ describe("a page from something the team made (item 1132a)", () => {
     expect(await takeSettled(id, "publish")).toEqual(MADE);
   });
 
-  it("publishes exactly the source it showed, whatever its caller changes before or after the yes", async () => {
+  it("publishes exactly the source it holds, whatever its caller changes before or after the yes", async () => {
     const plan: SharePlan = { ...MADE, source: { ...SOURCE } };
     const id = await askToShare(plan);
     plan.source!.made = "made-other";
