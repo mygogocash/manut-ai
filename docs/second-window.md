@@ -232,10 +232,12 @@ fail, the word is not tried again, so the lane window open then may not be fence
 after the sign-out may send, and `laneClearing` records the word as not confirmed, so every open of a lane's window fails with no window
 asked for (`lane_clear_failed`) until a later sign-out's word is confirmed or main's page loads again. A send reads its window under the
 held messages' lock, so one that read it before the sign-out holds its message before the clear, which takes it. A window opened after the
-sign-out is a new registration and sends as before; main asks the shell for one only once the shell has answered every sign-out's
-`core_lane_cleared` said so far, one said during the wait too, and confirmed the newest (`laneClearing` in `sessions/windowHeld.ts`,
+sign-out is a new registration and sends as before; main asks the shell for a lane's one (`target.kind === "lane"`) only once the
+shell has answered every sign-out's `core_lane_cleared` said so far, one said during the wait too, and confirmed the newest (`laneClearing` in `sessions/windowHeld.ts`,
 waited for by `open` in `windows/displayShell.ts`), so the fence never falls on a window the next person opened, and an open whose
-answers have not all come within `LANE_CLEAR_WAIT_MS` (5 seconds) fails with no window asked for (`lane_clear_late`). A window the shell made while the scope moved (a sign-out, or a switch of shop or connection)
+answers have not all come within `LANE_CLEAR_WAIT_MS` (5 seconds) fails with no window asked for (`lane_clear_late`). A
+terminal's window does not wait for these words and opens whatever their outcome, since the fence governs no terminal's window
+(`shown_lane`). A window the shell made while the scope moved (a sign-out, or a switch of shop or connection)
 is closed before the lane is bound to it (`begin` in `windows/display.ts`). Main's page hands over none it took before the
 sign-out and had not handed over by then: each of those is settled not sent, and the one main was sending is not handed over once the
 sign-out has come, even after the wait for the session's files; its row leaves main's chat at the sign-out, and none of its words name the

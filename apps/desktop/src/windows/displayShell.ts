@@ -86,8 +86,11 @@ async function afterLaneClearing<T>(ask: () => Promise<T>): Promise<T> {
 export const shellDisplay: DisplayShell = {
   // the target is the whole of what a page says: no address, label, size or script of its own choosing makes a window
   open: async (target) => {
-    // after a deliberate sign-out's word about lane windows is answered, so the shell fences the window open then, never this one
-    const made = registration(await afterLaneClearing(() => invoke<unknown>("windows_open_secondary", { target })));
+    const ask = () => invoke<unknown>("windows_open_secondary", { target });
+    // A lane's window only after a deliberate sign-out's word about lane windows is answered and confirmed, so the shell fences the window
+    // open then, never this one. A terminal's window does not wait: that fence governs no terminal's window (windows.rs `shown_lane`), so
+    // a word refused or still on its way holds none of them up (CodeRabbit on #1180).
+    const made = registration(await (target.kind === "lane" ? afterLaneClearing(ask) : ask()));
     if (made.role !== "secondary") throw new Error("window_registration_invalid");
     return made;
   },

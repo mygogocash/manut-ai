@@ -257,6 +257,12 @@ function clearedOf(v: unknown): number | null {
   return typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
 }
 
+/** Where the page keeps `fence` for a load of itself again: its session storage, under a key of its own and not the count of sign-outs
+ *  (`draftGen`), so a higher number taken up from the shell outlives a reload while that count, which the boxes are keyed by, stays as it is
+ *  (CodeRabbit on #1180). Where storage refuses, the number is kept for this page only, and a page loaded again starts from the count and
+ *  takes up the shell's answer to its listen. */
+const SNAPSHOT_FENCE_KEY = "manut.snapshotFence";
+
 /**
  * The number of deliberate sign-outs the shell reads a press under, as this page knows it (item 377, snap.rs `Snap::cleared`): a press handed
  * over under another is opened nowhere (`openHanded`). It starts at the page's own count (`draftGen`), moves past itself at each sign-out
@@ -266,11 +272,32 @@ function clearedOf(v: unknown): number | null {
  * `draftGen`: the boxes are keyed by that, and a message held after a sign-out compares it as it goes out, so a higher number from the shell
  * would make every box again, with the files a person attached since, and refuse a message the next person queued (CodeRabbit on #1180).
  */
-let fence = draftGen();
+let fence = Math.max(draftGen(), readSavedFence());
+
+function readSavedFence(): number {
+  try {
+    const n = Number(globalThis.sessionStorage?.getItem(SNAPSHOT_FENCE_KEY));
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  } catch {
+    // no session storage here, or storage refused: nothing kept
+    return 0;
+  }
+}
+
+function saveFence(n: number): void {
+  try {
+    globalThis.sessionStorage?.setItem(SNAPSHOT_FENCE_KEY, String(n));
+  } catch {
+    // kept in memory for this page only, as said above
+  }
+}
 
 /** Takes up a number the shell answered with or handed a press over under: a whole number above the page's, and nothing else. */
 function takeUp(n: unknown): void {
-  if (typeof n === "number" && Number.isSafeInteger(n) && n > fence) fence = n;
+  if (typeof n === "number" && Number.isSafeInteger(n) && n > fence) {
+    fence = n;
+    saveFence(fence);
+  }
 }
 
 /** The page's words to the shell about its number (the listen, each sign-out, each word said again) whose answer is not taken up yet. */
@@ -328,12 +355,15 @@ let signingOut = 0;
  *  answer leaves the page's own move. */
 export function snapshotCleared(): void {
   fence += 1;
+  saveFence(fence);
+  // The number this sign-out moved to, taken now and not when the module has loaded: two sign-outs before it loads tell the shell two
+  // numbers, one each, and the shell, which gives each sign-out a number of its own, is not left one ahead of the page (CodeRabbit on #1180).
+  const sent = fence;
   if (typeof window === "undefined" || !inTauri()) return;
   signingOut += 1;
   said(
     import("@tauri-apps/api/core")
-      // the number when the word leaves, so a second sign-out meanwhile is the one the shell is told
-      .then(({ invoke }) => invoke("snapshot_cleared", { cleared: fence }))
+      .then(({ invoke }) => invoke("snapshot_cleared", { cleared: sent }))
       .then(takeUp)
       .catch(() => undefined)
       .finally(() => {

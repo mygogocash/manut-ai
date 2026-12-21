@@ -262,6 +262,49 @@ describe("the page's side of the snapshot's key", () => {
     expect(await noticeKind()).toBe("needs");
   });
 
+  // CodeRabbit on #1180, its eighth round: two sign-outs before the module that speaks to the shell has loaded tell the shell a number each,
+  // and the shell, which gives each sign-out a number of its own, ends level with the page rather than one ahead of it
+  it("tells the shell one number for each of two sign-outs said before either word left, and the shell ends level with the page", async () => {
+    const kept = storage(() => false);
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
+    const snap = await import("./snapshot");
+    snap.snapshotCleared();
+    snap.snapshotCleared();
+    await snap.snapshotAnsweredForTests();
+    expect(told()).toEqual([{ cleared: 1 }, { cleared: 2 }]);
+    expect(shell.number()).toBe(2);
+    expect(kept.get("manut.snapshotFence")).toBe("2");
+  });
+
+  // CodeRabbit on #1180, its eighth round: the shell is one ahead of the page's count of sign-outs, and the page took its number up. A page
+  // loaded again that started from the count would move, at a sign-out whose word to the shell fails, to the shell's number, under which a
+  // press read before the sign-out was taken.
+  it("a page loaded again starts from the shell's number it took up, so a sign-out whose word fails still opens nothing read before it", async () => {
+    const kept = storage(() => false);
+    tauri.answer = (command) => Promise.resolve(command === "snapshot_listen" ? 1 : null);
+    const first = await import("./snapshot");
+    first.startSnapshots();
+    await first.snapshotAnsweredForTests();
+    expect(kept.get("manut.snapshotFence")).toBe("1");
+    // main's page loads again, and the shell's answers to it are lost
+    vi.resetModules();
+    tauri.answer = (command) => (command === "snapshot_listen" || command === "snapshot_cleared" ? Promise.reject(new Error("lost")) : Promise.resolve(null));
+    const snap = await import("./snapshot");
+    const { draftGen } = await import("../app/draftScope");
+    const { clearHalfDone } = await import("../app/signOutClear");
+    expect(draftGen()).toBe(0);
+    snap.startSnapshots();
+    await snap.snapshotAnsweredForTests();
+    // a press the shell read under its number, and then a sign-out whose word to the shell fails
+    const read = { cleared: 1, kind: "needs", what: "accessibility" };
+    clearHalfDone({ dispatch: () => {} });
+    await snap.snapshotAnsweredForTests();
+    expect(told()).toEqual([{ cleared: 2 }]);
+    expect(await snap.openHanded(read, true)).toEqual({ to: "none" });
+    expect(draftGen()).toBe(1);
+  });
+
   // CodeRabbit on #1180, its fourth round: on a page loaded again after a sign-out its storage refused, the shell answers the next sign-out
   // with a number above the page's own count. A message the next person sends while an answer runs waits under the page's count, and the
   // shell's number, coming after it, is the snapshots' alone: the message still goes when the turn ends.

@@ -317,7 +317,10 @@ person", so this is the design, written before the code, and what was built from
   page takes up (`Snap::signed_out`). The page takes the shell's number up into the number it reads presses under alone
   (`fence`, `computer/snapshot.ts`), apart from its own count of sign-outs (`draftGen`), which keys its boxes and which a
   message held after a sign-out compares as it goes out, so a higher number from the shell makes no box again and stops no
-  message. Until that answer comes the page opens no press, since its own number may then be one
+  message. The page keeps that number for a load of itself again in its session storage under a key of its own
+  (`manut.snapshotFence`), where storage takes the write, so a page loaded again starts from the higher of it and its count,
+  and tells the shell, at each sign-out, the number that sign-out moved it to, taken as the sign-out is said, so two
+  sign-outs close together tell the shell two numbers and leave it level with the page. Until that answer comes the page opens no press, since its own number may then be one
   the shell gave an earlier sign-out, and the person presses again, except when the word fails or is refused on its way
   back, which ends that wait as an answer does (`snapshotCleared`), so a later press under the page's own number opens
   without the shell's number for the sign-out. So a press read before a sign-out is not the next person's,

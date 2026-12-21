@@ -137,6 +137,33 @@ describe("a lane's window opened after a deliberate sign-out", () => {
     }
   });
 
+  // CodeRabbit on #1180, its eighth round: the sign-out's fence governs a lane's window alone (windows.rs `shown_lane`)
+  it("opens a terminal's window while a sign-out's word is on its way and after it was refused, and a lane's not after the refusal", async () => {
+    const term = { kind: "session-terminal", sessionId: "s1" } as const;
+    const termMade = { ...made, target: term };
+    let refuse: (e: Error) => void = () => {};
+    let asked: () => void = () => {};
+    const clearAsked = new Promise<void>((r) => (asked = r));
+    shell.invoke.mockImplementation((command: string, args?: { target?: { kind: string } }) => {
+      if (command !== "core_lane_cleared") return Promise.resolve(args?.target?.kind === "lane" ? made : termMade);
+      asked();
+      return new Promise<void>((_, reject) => (refuse = reject));
+    });
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+    try {
+      laneCleared();
+      await clearAsked;
+      expect(await shellDisplay.open(term)).toEqual(termMade);
+      refuse(new Error("refused"));
+      await expect(shellDisplay.open(lane)).rejects.toThrow("lane_clear_failed");
+      expect(await shellDisplay.open(term)).toEqual(termMade);
+      const opened = shell.invoke.mock.calls.map(([command, args]) => (command === "windows_open_secondary" ? `open ${(args as { target: { kind: string } }).target.kind}` : command));
+      expect(opened).toEqual(["core_lane_cleared", "open session-terminal", "open session-terminal"]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("fails with no window asked for when the shell has not answered within LANE_CLEAR_WAIT_MS, and not a moment before", async () => {
     const w = heldWords();
     vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
