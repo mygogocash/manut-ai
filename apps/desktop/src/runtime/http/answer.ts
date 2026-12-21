@@ -107,9 +107,11 @@ export function supersededWords(reason: unknown): string {
 }
 
 /** A request that ended because the owner removed the team member who asked it (item 373): "Nam was removed", by the name the owner
- *  gave the member when this app was told it, else the name the member goes by. */
+ *  gave the member when this app was told it, else the name the member goes by. Only the templates' own members are looked up, so a
+ *  roster id the API sent that names something every object has (`constructor`) is shown as it came. */
 export function removedMemberWords(member: string, members?: ReadonlyMap<string, string>): string {
-  return t("rt.ask.memberRemoved", { name: members?.get(member) || MEMBER_TEMPLATES[member]?.name || member });
+  const template = Object.hasOwn(MEMBER_TEMPLATES, member) ? MEMBER_TEMPLATES[member] : undefined;
+  return t("rt.ask.memberRemoved", { name: members?.get(member) || template?.name || member });
 }
 
 /** When a request ran out of time: "Expired at 19:42", or "Timed out" when the API gave no time. */

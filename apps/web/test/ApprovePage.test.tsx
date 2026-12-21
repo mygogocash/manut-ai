@@ -203,6 +203,22 @@ describe("the owner's page", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
+  it("moves the focus to the ended card's heading when a press that failed finds its member was removed", async () => {
+    let reads = 0;
+    const getApproval = vi.fn(() => Promise.resolve(sampleView(reads++ === 0 ? {} : { state: "withdrawn" })));
+    const decide = vi.fn(() => Promise.reject(new ApiError(503, "decision_unavailable")));
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval, decide }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+
+    const heading = await screen.findByRole("heading",
+      { name: "Nam was removed from the team, so this request ended. Nothing was sent to Ploy." });
+    expect(getApproval).toHaveBeenCalledTimes(2);
+    // The pressed button is gone, and the focus is on the heading that says why the request ended, never on the page.
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByRole("status").textContent).toBe("This request had already ended, so your answer was not used.");
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
   it("names the helper who answered first, instead of a second Approve button", async () => {
     const decided = sampleView({ state: "confirmed", decidedAt: "2026-11-23T12:42:00Z", decidedByHelper: "Mint" });
     const decide = vi.fn(() => Promise.reject(new ApiError(409, "already_decided", decided)));

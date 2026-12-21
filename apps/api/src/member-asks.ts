@@ -17,12 +17,14 @@
 ///   withdraws the request in the decision's own transaction, which approval-core then refuses: a decision that reads
 ///   after the removal committed never settles the ask, whatever became of the sweep;
 /// - and a member off the team asks nothing new (`/approvals/asked` refuses `member_off`), so nothing opens after the
-///   snapshot that the outbox would miss.
+///   snapshot that the outbox would miss; nor does a night reply whose routine was deleted before it opened
+///   (`routine_gone`), whose member can no longer be known.
 ///
-/// A decision that read the outbox before the removal committed may still settle the ask: the request settles once,
-/// and the sweep then finds it decided and leaves it. An allowance's settle also reads the allowance after the outbox,
-/// and a removed member's routine has none that holds, so it settles after the removal only when that read came before
-/// the removal too, or after the member was added again.
+/// The owner's LINE card reads the outbox too (owner-line.ts `pushCard`), so no card goes out for an ask a removal had
+/// named by the time of that read, even when the sweep has not reached its task yet. A decision that read the outbox before the removal committed may
+/// still settle the ask: the request settles once, and the sweep then finds it decided and leaves it. An allowance's
+/// settle also reads the allowance after the outbox, and a removed member's routine has none that holds, so it settles
+/// after the removal only when that read came before the removal too, or after the member was added again.
 
 import {
   endingPage,
@@ -34,9 +36,35 @@ import {
   type WithdrawOutcome,
 } from "./approval-index";
 import { MAX_NAMED_REQUESTS } from "./task-limits";
+import type { ActionProposalJSON } from "./task-types";
 import type { TenantDataEnv } from "./tenant-data";
 
 type SweepEnv = Pick<TenantDataEnv, "TENANT" | "TASK">;
+
+/// Who asked a request, as its action records it: the asker the shop's lookup bound as it opened, and the routine's
+/// claim on a night reply.
+type AskedFields = Pick<ActionProposalJSON, "askedBy" | "claim">;
+
+/// Whether a team member may have asked a request, so that a removal could end it: the asker the shop's lookup bound as
+/// it opened (`askedBy`, null when no member asked) or, on an action from before askers were bound, any request an
+/// attempt asked (`attemptId`, the attempt its record names; approval-core never stores a null one) or a routine claimed.
+/// Only such a request is looked up in the outbox, by a decision (task-object.ts `removalsFor`) and by the owner's card
+/// (owner-line.ts `pushCard`).
+export function mayBeMembers(action: AskedFields, attemptId: string | null | undefined): boolean {
+  if (action.askedBy !== undefined) return action.askedBy !== null;
+  return attemptId != null || action.claim !== undefined;
+}
+
+/// Whether `removal` ends a request by who asked it: the asker the shop's lookup bound as it opened (`askedBy`), so a
+/// night reply stays its member's ask after the routine that claimed it is deleted; or, on an action from before askers
+/// were bound, the member whose attempt asked it (`executorOf` reads that attempt's executor, and is left out for a
+/// request no attempt asked) or one of whose routines claimed it at the removal. The task that withdraws the request
+/// (task-object.ts `withdrawForRemovalSync`) and the owner's card (owner-line.ts `pushCard`) both decide by it.
+export function endsAsk(removal: Removal, action: AskedFields, executorOf?: () => string | undefined): boolean {
+  if (action.askedBy !== undefined) return action.askedBy === removal.member;
+  if (executorOf !== undefined) return executorOf() === removal.member;
+  return action.claim !== undefined && removal.routineIds.includes(action.claim.routineId);
+}
 
 /// The requests one task is asked to withdraw for one removal.
 type WithdrawCall = { taskId: string; removal: Removal; requestIds: string[] };

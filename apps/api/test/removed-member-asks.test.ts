@@ -1,11 +1,12 @@
 import { runInDurableObject } from "cloudflare:test";
 import type { ApprovalRecord, ApprovalRequest, Standing } from "@manut/approval-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ENDING_PAGE, type Ending } from "../src/approval-index";
+import { ENDING_PAGE, MAX_TIME, STALE_AFTER_MS, type Ending } from "../src/approval-index";
 import type { Env } from "../src/index";
 import { startAttempt, workerPort, type JobFlags, type WorkerPort } from "../src/job-flow";
 import { endRemovedAsks } from "../src/member-asks";
 import { OWNER_SESSION } from "../src/owner-session";
+import { proposeRoutineReply, readShop } from "../src/pilot";
 import { runRoutineOccurrence, type RoutineView } from "../src/routines";
 import { routineWrite } from "../src/routine-setup";
 import { MAX_ROUTINES } from "../src/routine-store";
@@ -19,9 +20,11 @@ import {
   asSession,
   auditEntries,
   bindings,
+  call,
   CUSTOMER,
   linkPost,
   linkView,
+  proposeReply,
   setFlags,
   setupShop,
   shopConsents,
@@ -220,6 +223,22 @@ const oldRoute = (s: Owned, reply: Reply) => taskStub(reply.taskId).fetch(new Re
     headers: { "content-type": "application/json", "x-tenant": s.shop.tenant },
     body: JSON.stringify({ approve: true, by: "owner" }) }));
 
+/// Makes a request look as one from before askers were bound holds it: no `askedBy` on its action in the task, and no
+/// asker on its entry in the shop's lookup, so every removal's outbox names it and its task decides by the attempt that
+/// asked it or the routine that claimed it.
+async function fromBeforeAskers(tenant: string, taskId: string, requestId: string) {
+  await runInDurableObject(taskStub(taskId), async (_instance, state) => {
+    const key = `action:${requestId}`;
+    const { askedBy: _askedBy, ...action } = (await state.storage.get<ActionProposalJSON>(key))!;
+    await state.storage.put(key, action);
+  });
+  await runInDurableObject(tenantStub(bindings, tenant), async (_instance, state) => {
+    const key = `appr:${tenant}:${requestId}`;
+    const { asker: _asker, ...entry } = (await state.storage.get<Record<string, unknown>>(key))!;
+    await state.storage.put(key, entry);
+  });
+}
+
 describe("removing a member ends its asks", () => {
   it("withdraws the removed member's waiting asks, and leaves other members' asks and decided ones as they are", async () => {
     const s = await ownedShop();
@@ -409,6 +428,41 @@ describe("removing a member ends its asks", () => {
     // Pim's left the outbox, since its task said it was not Nam's, so no read is held up by it.
     expect(await outboxPage(s.shop.tenant)).toMatchObject({ ending: [], more: false });
   });
+
+  it("ends asks from before askers were bound by the member whose attempt asked each, in a decision and in the sweep", async () => {
+    const s = await ownedShop();
+    const pressed = await memberAsks(s, "nam", "Pressed parcel");
+    const swept = await memberAsks(s, "nam", "Swept parcel");
+    const pims = await memberAsks(s, "pim");
+    for (const asked of [pressed, swept, pims]) await fromBeforeAskers(s.shop.tenant, asked.taskId, asked.requestId);
+    expect((await storedRequest(s.shop.tenant, pressed.taskId, pressed.requestId)).action.askedBy).toBeUndefined();
+    await removeWithoutSweep(s, "nam");
+
+    // The decision reads the outbox for an ask an attempt asked, and the task finds that attempt was Nam's.
+    const refused = await decide(s.owner, pressed.requestId);
+    expect(refused.status).toBe(409);
+    expect(refused.body).toMatchObject({ result: { refused: "superseded", reason: "withdrawn" },
+      withdrawal: { reason: "member_removed", member: "nam" } });
+    // The sweep ends the other the same way, and leaves Pim's, whose attempt was Pim's.
+    expect(await endRemovedAsks(bindings, s.shop.tenant)).toEqual({ withdrawn: 1, more: false });
+    expect((await storedRequest(s.shop.tenant, swept.taskId, swept.requestId)).action).toMatchObject({
+      withdrawal: { reason: "member_removed", member: "nam" } });
+    expect((await storedRequest(s.shop.tenant, pims.taskId, pims.requestId)).record.status).toBe("pending");
+    expect(linearSends()).toEqual([]);
+  });
+
+  it("leaves an operator's reply open, which no member asked", async () => {
+    const s = await ownedShop();
+    const plain = await proposeReply(s.shop, "Your parcel ships tomorrow.");
+    expect((await storedRequest(s.shop.tenant, plain.taskId, plain.actionId)).action.askedBy).toBeNull();
+    await removeWithoutSweep(s, "nam");
+
+    // The removal's outbox never named it, so no decision on it reads a removal and no sweep asks its task.
+    expect(await endingOf(s.shop.tenant, plain.actionId)).toBeNull();
+    expect(await endRemovedAsks(bindings, s.shop.tenant)).toEqual({ withdrawn: 0, more: false });
+    expect((await storedRequest(s.shop.tenant, plain.taskId, plain.actionId)).record.status).toBe("pending");
+    expect((await listed(s.owner, "open")).map((one) => one.record.request.id)).toEqual([plain.actionId]);
+  });
 });
 
 describe("the removal's outbox", () => {
@@ -542,6 +596,26 @@ describe("the removal's outbox", () => {
     expect(await endedLog(b.shop.tenant)).toEqual([]);
   });
 
+  it("keeps a request its task does not hold until ten minutes after its entry, then lets it go", async () => {
+    const s = await ownedShop();
+    const tenant = s.shop.tenant;
+    const requestId = crypto.randomUUID();
+    await plantAsk(tenant, requestId, "planted-task", "nam");
+    await removeWithoutSweep(s, "nam");
+    const { entryAt } = (await endingOf(tenant, requestId))!;
+
+    // Up to STALE_AFTER_MS after its entry the request may still be opening, so its task's "missing" keeps it.
+    vi.spyOn(Date, "now").mockReturnValue(entryAt + STALE_AFTER_MS);
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: false });
+    expect(await endingOf(tenant, requestId)).not.toBeNull();
+    // A millisecond later it never will open, so its record goes, and nothing is logged for it.
+    vi.spyOn(Date, "now").mockReturnValue(entryAt + STALE_AFTER_MS + 1);
+    expect(await endRemovedAsks(bindings, tenant)).toEqual({ withdrawn: 0, more: false });
+    vi.spyOn(Date, "now").mockRestore();
+    expect(await endingOf(tenant, requestId)).toBeNull();
+    expect(await endedLog(tenant)).toEqual([]);
+  });
+
   it("keeps the place a later step moved to when an earlier step's report comes after it", async () => {
     const s = await ownedShop();
     const tenant = s.shop.tenant;
@@ -582,20 +656,21 @@ describe("the removal's outbox", () => {
     const longId = (length: number) => "r".repeat(length);
     // A name off the roster (only a roster member is ever removed), one routine more than a shop keeps, one request
     // more than a call may name, no request at all, an id one character too long, and a time that is not a whole
-    // millisecond or comes before 1970.
+    // millisecond, comes before 1970, or comes after the last a date can hold (it would make no withdrawal's date).
     for (const fields of [{ member: "zed" }, { member: "Nam" }, { member: 7 }, { routineIds: ids(MAX_ROUTINES + 1) },
       { requestIds: [asked.requestId, ...ids(MAX_NAMED_REQUESTS)] }, { requestIds: [] },
       { requestIds: [longId(MAX_REQUEST_ID + 1)] }, { routineIds: [longId(MAX_REQUEST_ID + 1)] }, { removedAt: 1.5 },
-      { removedAt: -1 }]) {
+      { removedAt: -1 }, { removedAt: MAX_TIME + 1 }]) {
       const answer = await ask(fields);
       expect(answer.status, Object.keys(fields)[0]).toBe(400);
       expect(await answer.json()).toEqual({ error: "invalid_request" });
     }
     expect((await storedRequest(tenant, asked.taskId, asked.requestId)).record.status).toBe("pending");
 
-    // Every routine a shop keeps, every request a call may name, and ids of the longest length, are taken.
+    // Every routine a shop keeps, every request a call may name, ids of the longest length, and the last time a date
+    // can hold, are taken.
     const answer = await ask({ routineIds: [longId(MAX_REQUEST_ID), ...ids(MAX_ROUTINES - 1)],
-      requestIds: [asked.requestId, longId(MAX_REQUEST_ID), ...ids(MAX_NAMED_REQUESTS - 2)] });
+      requestIds: [asked.requestId, longId(MAX_REQUEST_ID), ...ids(MAX_NAMED_REQUESTS - 2)], removedAt: MAX_TIME });
     expect(answer.status).toBe(200);
     const { outcomes } = (await answer.json()) as { outcomes: Record<string, string> };
     expect(Object.keys(outcomes)).toHaveLength(MAX_NAMED_REQUESTS);
@@ -656,10 +731,11 @@ function bangkok(ms: number): string {
     hourCycle: "h23" }).format(new Date(ms));
 }
 
-/// A night shop's reply routine, its member Nam's, and the claimed reply it proposed for a customer's order question,
-/// waiting for the owner, with the owner's link for it. As night-replies.test.ts makes one: the allowance is on, but the
-/// run is at Bangkok's noon, outside the window it covers, so the reply waits for the owner instead of being sent.
-async function nightReply(): Promise<{ s: Owned; routine: RoutineView; reply: Reply }> {
+const QUESTION = "Where is my order ORD-1042?";
+
+/// A night shop's reply routine, its member Nam's, with the owner's allowance on it, and a customer's order question for
+/// it, as night-replies.test.ts makes them.
+async function nightShop(): Promise<{ s: Owned; routine: RoutineView; messageId: string }> {
   const s = await ownedShop();
   expect((await admin("POST", "/v1/admin/pilot/payments", { tenant: s.shop.tenant, orderRef: "ORD-1042",
     amountSatang: 45_000, promptPayId: "0812345678" })).status).toBe(200);
@@ -672,8 +748,18 @@ async function nightReply(): Promise<{ s: Owned; routine: RoutineView; reply: Re
   const written = await tenantCall(bindings, s.shop.tenant, "/pilot/messages", { method: "POST",
     headers: { "content-type": "application/json", "x-pilot": "1" },
     body: JSON.stringify({ tenant: s.shop.tenant, connectionId: s.shop.connectionId,
-      events: [{ webhookEventId: crypto.randomUUID(), lineUserId: CUSTOMER, text: "Where is my order ORD-1042?" }] }) });
+      events: [{ webhookEventId: crypto.randomUUID(), lineUserId: CUSTOMER, text: QUESTION }] }) });
   expect(written.status).toBe(200);
+  const messages = await admin<{ messages: { id: string; text: string }[] }>("GET",
+    `/v1/admin/pilot/messages?tenant=${encodeURIComponent(s.shop.tenant)}`);
+  return { s, routine, messageId: messages.body.messages.find((message) => message.text === QUESTION)!.id };
+}
+
+/// A night shop's reply routine (`nightShop`) and the claimed reply it proposed for the customer's order question,
+/// waiting for the owner, with the owner's link for it. As night-replies.test.ts makes one: the allowance is on, but the
+/// run is at Bangkok's noon, outside the window it covers, so the reply waits for the owner instead of being sent.
+async function nightReply(): Promise<{ s: Owned; routine: RoutineView; reply: Reply }> {
+  const { s, routine } = await nightShop();
   // A fixed noon at least four days on, when the shop's LINE connection is past its days of practice.
   let noon = Date.now() + 4 * DAY;
   while (bangkok(noon) !== "12:00") noon += 60_000;
@@ -699,6 +785,17 @@ async function allowanceOn(s: Owned, routine: RoutineView): Promise<{ id: string
   return ((await read.json()) as { allowance: { id: string } | null }).allowance;
 }
 
+/// The owner's deletion of `routine`: the shared approval, its yes, and the removal that consumes it.
+async function deleteRoutine(s: Owned, routine: RoutineView) {
+  const ask = await asSession<{ request: ApprovalRequest }>(s.owner, "POST", "/v1/routines/removal",
+    { routineId: routine.id, name: routine.name });
+  expect(ask.status, JSON.stringify(ask.body)).toBe(200);
+  expect((await asSession(s.owner, "POST", "/v1/routines/removal/decision",
+    { approval: ask.body.request.id, seenRevision: ask.body.request.revision, approve: true })).status).toBe(200);
+  expect((await asSession(s.owner, "POST", "/v1/routines/remove",
+    { routineId: routine.id, approval: ask.body.request.id })).status).toBe(200);
+}
+
 /// The routine runner's settle of `reply` under the allowance it saw (task-object.ts `POST /requests/:id/allowance`).
 const settleUnder = (s: Owned, reply: Reply, allowanceId: string) => taskStub(reply.taskId).fetch(new Request(
   `https://task/requests/${encodeURIComponent(reply.actionId)}/allowance`, { method: "POST",
@@ -709,13 +806,7 @@ describe("a removed member's night reply", () => {
   it("ends a reply its member asked when the routine that claimed it was deleted before the removal", async () => {
     const { s, routine, reply } = await nightReply();
     expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action.askedBy).toBe("nam");
-    const ask = await asSession<{ request: ApprovalRequest }>(s.owner, "POST", "/v1/routines/removal",
-      { routineId: routine.id, name: "Answer order questions" });
-    expect(ask.status, JSON.stringify(ask.body)).toBe(200);
-    expect((await asSession(s.owner, "POST", "/v1/routines/removal/decision",
-      { approval: ask.body.request.id, seenRevision: ask.body.request.revision, approve: true })).status).toBe(200);
-    expect((await asSession(s.owner, "POST", "/v1/routines/remove",
-      { routineId: routine.id, approval: ask.body.request.id })).status).toBe(200);
+    await deleteRoutine(s, routine);
     // Deleting the routine left its reply waiting for the owner.
     expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).record.status).toBe("pending");
 
@@ -765,6 +856,109 @@ describe("a removed member's night reply", () => {
     expect(await allowanceOn(s, routine)).not.toBeNull();
     await removeMember(s.owner, "nam");
     expect(await allowanceOn(s, routine)).toBeNull();
+  });
+
+  for (const by of ["the sweep", "the owner's press"] as const) {
+    it(`ends a reply from before askers were bound by its member's routine, in ${by}`, async () => {
+      const { s, routine, reply } = await nightReply();
+      await fromBeforeAskers(s.shop.tenant, reply.taskId, reply.actionId);
+      const before = (await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action;
+      expect(before.askedBy).toBeUndefined();
+      expect(before.claim).toMatchObject({ routineId: routine.id });
+
+      if (by === "the sweep") {
+        await removeMember(s.owner, "nam");
+      } else {
+        // The press reads the outbox for a reply a routine claimed, and the task finds that routine was Nam's.
+        await removeWithoutSweep(s, "nam");
+        const pressed = await linkPost(reply, "decision", { approve: true });
+        expect(pressed.status).toBe(409);
+        expect(pressed.body).toMatchObject({ error: "withdrawn" });
+      }
+      expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).action).toMatchObject({ state: "proposed",
+        withdrawal: { reason: "member_removed", member: "nam" } });
+      expect(line.pushes()).toBe(0);
+    });
+  }
+});
+
+describe("a night reply whose routine is gone", () => {
+  // Nam drafts the reply before the runner proposes it (routines.ts `replyUnderAllowance`), and the owner may delete the
+  // routine meanwhile, and remove Nam too. The runner then proposes it as it would have (pilot.ts `proposeRoutineReply`),
+  // with its claim naming the routine. Its member can no longer be known, so no removal could end it: it opens nothing.
+  for (const removes of [false, true]) {
+    it(`opens nothing once the owner deleted its routine${removes ? " and removed its member" : ""}`, async () => {
+      const { s, routine, messageId } = await nightShop();
+      await deleteRoutine(s, routine);
+      if (removes) await removeMember(s.owner, "nam");
+      const shop = await readShop(flowEnv, s.shop.tenant);
+
+      const proposed = await proposeRoutineReply(flowEnv, shop!, messageId, "Your order ORD-1042 is on its way.",
+        { routineId: routine.id, topic: "order_status", orderId: "ORD-1042", orderFound: true }, on);
+
+      expect(proposed).toEqual({ ok: false, error: "routine_gone" });
+      // No reply in the shop's records, nothing waiting for the owner, and nothing pushed on LINE.
+      const replies = await admin<{ actions: unknown[] }>("GET",
+        `/v1/admin/pilot/actions?tenant=${encodeURIComponent(s.shop.tenant)}`);
+      expect(replies.body.actions).toEqual([]);
+      expect(await listed(s.owner, "open")).toEqual([]);
+      expect(line.pushes()).toBe(0);
+    });
+  }
+});
+
+/// Manut AI's own LINE account, which pushes the owner's cards, with made-up keys.
+const MANUT_LINE = { channelId: "2000000373", botUserId: `U${"7".repeat(32)}`,
+  channelSecret: "fixture-manut-line-channel-secret-asks", channelAccessToken: "fixture-manut-line-access-token-asks",
+  basicId: "@manutai" };
+
+async function signedBy(secret: string, raw: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" },
+    false, ["sign"]);
+  const digest = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(raw)));
+  let binary = "";
+  for (const byte of digest) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/// Turns owner messages on and links an owner on LINE to the shop through a real code sent to Manut AI's account. The
+/// link's answer to the owner and the cards of the replies still waiting for them are pushed by the time this returns
+/// (people-fixtures.ts `call`).
+async function linkOwnerOnLine(tenant: string) {
+  expect((await setFlags({ officeInbound: true, officeCloud: true, officeExternalWrites: true, ownerLine: true })).status)
+    .toBe(200);
+  expect((await admin("POST", "/v1/admin/pilot/owner-line/account", MANUT_LINE)).status).toBe(200);
+  const minted = await admin<{ code: string }>("POST", "/v1/admin/pilot/owner-line/link-codes", { tenant });
+  expect(minted.status).toBe(200);
+  const raw = JSON.stringify({ destination: MANUT_LINE.botUserId, events: [{ type: "message", mode: "active",
+    timestamp: Date.now(), source: { type: "user", userId: `U${"8".repeat(32)}` },
+    webhookEventId: `01K${Date.now().toString(36).toUpperCase()}000373`, deliveryContext: { isRedelivery: false },
+    replyToken: "fixture-owner-reply-token", message: { type: "text", id: `${Date.now()}`, text: minted.body.code } }] });
+  const delivered = await call("/v1/inbound/owner-line", { method: "POST", body: raw,
+    headers: { "content-type": "application/json", "x-line-signature": await signedBy(MANUT_LINE.channelSecret, raw) } });
+  expect(delivered.status).toBe(200);
+}
+
+describe("the owner's card", () => {
+  it("is never pushed for a reply whose member was removed before the sweep reached it, and an operator's reply still gets one", async () => {
+    const { s, reply } = await nightReply();
+    const plain = await proposeReply(s.shop, "Your parcel ships tomorrow.");
+    await removeWithoutSweep(s, "nam");
+    // The removal is written, and nothing has withdrawn Nam's reply in its task yet.
+    expect((await storedRequest(s.shop.tenant, reply.taskId, reply.actionId)).record.status).toBe("pending");
+
+    // An owner links now, and each reply still waiting gets its card (owner-line.ts `cardsForNewOwner`): only the
+    // operator's, since the outbox names Nam's.
+    await linkOwnerOnLine(s.shop.tenant);
+    expect(line.pushes()).toBe(1);
+    const cards = await admin<{ actions: { actionId: string; ownerCard?: { state: string } }[] }>("GET",
+      `/v1/admin/pilot/actions?tenant=${encodeURIComponent(s.shop.tenant)}`);
+    expect(cards.body.actions.find((one) => one.actionId === plain.actionId)?.ownerCard).toMatchObject({ state: "sent" });
+    expect(cards.body.actions.find((one) => one.actionId === reply.actionId)?.ownerCard).toBeUndefined();
+    // The operator's send of Nam's card is refused as a reply that no longer waits, and pushes nothing.
+    expect(await admin("POST", "/v1/admin/pilot/owner-line/cards", { tenant: s.shop.tenant, actionId: reply.actionId }))
+      .toEqual({ status: 409, body: { error: "reply_not_waiting" } });
+    expect(line.pushes()).toBe(1);
   });
 });
 

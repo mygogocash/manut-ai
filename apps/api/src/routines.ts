@@ -899,7 +899,8 @@ type AllowedReply =
 ///    the id of the allowance it saw; the task object reads the routine's current allowance from the routine's own record
 ///    inside the settle and settles nothing unless that same allowance still holds, so a Turn off that lands at any point
 ///    before then, even after the runner's own read here, stops this reply. A reply it does not cover stays open for the
-///    owner, who gets its card on LINE as for any proposed reply.
+///    owner, who gets its card on LINE as for any proposed reply, unless a removal of its member names it (owner-line.ts
+///    `pushCard`).
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
 async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,

@@ -124,6 +124,10 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
     try {
       const current = await api.getApproval(token);
       setView(current);
+      // A withdrawn request was decided by nobody, so this press was not used either, as a 409 would have said. The
+      // press's button is gone, so the ended card's heading takes the focus, with the line that says the press changed
+      // nothing.
+      if (current.state === "withdrawn") setAlreadyAnswered(true);
       setStep("card");
       // Still waiting, but an answer may still be on its way: the call failed, not necessarily the request. The words say
       // only that the answer could not be confirmed, for an Approve and for a No alike, and never what was or was not sent,
