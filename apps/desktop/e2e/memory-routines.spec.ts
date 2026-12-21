@@ -680,6 +680,30 @@ test.describe("connected to an API", () => {
     await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
   });
 
+  // Item 364b: the fact goes before its question's own request is made, so that request is refused as gone. The row goes with the
+  // question, as when the forget itself finds the fact gone, nothing is decided or forgotten, and the list is read again.
+  test("takes away the row and the question of a fact that was gone before its Forget question opened, and sends no yes", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    const beside = await page.getByTestId("memory-known").locator("[data-fact]").evaluateAll((rows) => {
+      const at = rows.findIndex((row) => row.textContent?.includes("Rush work"));
+      return (rows[at + 1] ?? rows[at - 1])?.getAttribute("data-fact") ?? null;
+    });
+    expect(beside).not.toBeNull();
+    await page.evaluate(() => (window as unknown as Stage).__dropFact("f1"));
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
+    await expect(page.getByTestId("forget-question")).toBeVisible();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
+    const reads = (await calls(page)).filter((c) => c.path === "/v1/memory").length;
+    await page.getByTestId("forget-yes").click();
+    await expect(page.getByTestId("memory-error")).toHaveText("That fact is gone already.");
+    await expect(fact(page, "Rush work")).toHaveCount(0);
+    await expect(page.getByTestId("forget-question")).toHaveCount(0);
+    await expect(page.locator(`[data-testid="memory-pane"] [data-fact="${beside}"]`)).toBeFocused();
+    await expect.poll(async () => (await calls(page)).filter((c) => c.path === "/v1/memory").length).toBeGreaterThan(reads);
+    expect(await changes(page)).toEqual([["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }]]);
+  });
+
   // Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password, a card number or an ID number
   // stays on the owner's list, apart from what the team uses, marked not used with its reason beside it and Forget alone. Nothing deletes it
   // but the owner's Forget, which goes through the same approval as any other fact's.

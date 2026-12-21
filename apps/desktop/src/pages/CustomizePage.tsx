@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
@@ -901,6 +901,9 @@ export function CustomizePage() {
   const forget = async (fact: string) => {
     if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy) return;
     const intent = forgetIntent.current;
+    // The shop whose list the question was asked on, and the one shown: a fact found gone is taken off that list only.
+    const listed = facts.kind === "ready" ? facts.value.shop : undefined;
+    const at = viewingRef.current;
     memoryDispatch({ type: "begin" });
     try {
       const approval = await intent.approve();
@@ -908,6 +911,21 @@ export function CustomizePage() {
       await remember({ what: "forget", fact, approval: approval.id });
     } catch (e) {
       if (forgetIntent.current !== intent) return;
+      // The question's own request was refused as gone: the fact went before the owner answered (forgotten in another window or on
+      // another device), and the intent keeps that refusal, so another press would only repeat it. The row goes with its question, as when the forget
+      // itself finds the fact gone, in the same words, the focus goes beside it, and the list is read again (item 364b).
+      if (intent.failedToOpen && (e as { code?: string })?.code === "not_found") {
+        // Beside the row, read while it is still drawn.
+        const near = factNear(fact);
+        forgetIntent.current = null;
+        // A read begun before the fact went could bring it back, so this counts as a change.
+        changes.current += 1;
+        setFacts((now) => (now.kind === "ready" && now.value.shop === listed ? { kind: "ready", value: { ...now.value, items: withoutFact(now.value.items, fact) } } : now));
+        memoryDispatch({ type: "gone", message: t("memory.refuse.not_found") });
+        focusAfterForget(near);
+        void rereadFacts(at);
+        return;
+      }
       memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
       focusInFact(fact, "forget-keep");
     }

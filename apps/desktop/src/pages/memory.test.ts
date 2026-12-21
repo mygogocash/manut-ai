@@ -214,6 +214,15 @@ describe("Correct and Forget ask once more, in place, before anything is done", 
     expect(act(s, { type: "cancel" }).error).toBeNull();
   });
 
+  // Item 364b: a fact that went before its question was answered has nothing left to ask about, so the question goes with its
+  // row, unlike a refusal, which keeps the question to try again.
+  it("closes the question with the words saying why when the fact is gone before its question is answered", () => {
+    const s = act(start, { type: "add", text: "We ship on weekdays" }, { type: "forget", fact: "f2" }, { type: "begin" }, { type: "gone", message: t("memory.refuse.not_found") });
+    expect(s).toEqual({ ask: null, add: "We ship on weekdays", busy: false, error: "That fact is gone already." });
+    expect(act(s, { type: "begin" }).error).toBeNull();
+    expect(act(s, { type: "forget", fact: "f3" })).toEqual({ ask: { kind: "forget", fact: "f3" }, add: "We ship on weekdays", busy: false, error: null });
+  });
+
   it("leaves another row's open question alone when a fact is confirmed with It's true", () => {
     const s = act(start, { type: "forget", fact: "f1" }, { type: "begin" }, { type: "done", what: "confirm" });
     expect(s.ask).toEqual({ kind: "forget", fact: "f1" });

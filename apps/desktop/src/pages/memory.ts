@@ -112,6 +112,8 @@ export type MemoryAction =
   | { type: "begin" }
   | { type: "done"; what: "remember" | "confirm" | "pick" | "correct" | "forget" }
   | { type: "failed"; message: string }
+  /** the fact went before its question was answered: the question goes with the row, and the words say why */
+  | { type: "gone"; message: string }
   /** another shop is shown: nothing asked or typed about the last one stays */
   | { type: "reset" };
 
@@ -141,6 +143,9 @@ export function memoryReduce(s: MemoryUi, a: MemoryAction): MemoryUi {
           : { ...s, ask: null, busy: false, error: null };
     case "failed":
       return { ...s, busy: false, error: a.message };
+    // Unlike a refusal, nothing is left to try again: the question closes, and its words stay to say why the row went.
+    case "gone":
+      return { ...s, ask: null, busy: false, error: a.message };
     case "reset":
       return MEMORY_START;
   }
