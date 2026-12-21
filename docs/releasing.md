@@ -54,7 +54,7 @@ releases so far are unsigned pre-releases, and a signed build follows as the fir
   (`docs/decisions/296-desktop-0.1.2.md`) after moving the new updater key (`B63CC33A3F959336`) into the protected `release`
   environment (`docs/decisions/198-updater-key.md`). All four CI platform jobs ran under `tauri-action` 1.0 and published 13
   assets (`Manut.AI_0.1.2_aarch64.dmg`, `Manut.AI_0.1.2_x64.dmg`, both `.app.tar.gz` bundles with `.sig`, `amd64.AppImage`
-  with `.sig`, `amd64.deb`, `x64-setup.exe` with `.sig`, and `latest.json`).
+  with `.sig`, `amd64.deb` with `.sig` (the `.deb` does not self-update), `x64-setup.exe` with `.sig`, and `latest.json`).
 
 - **Opening an unsigned Mac build.** macOS does not open an unsigned app that was downloaded until the person allows it:
   open the `.dmg`, drag Manut AI to Applications, open it once (macOS says it could not verify the app), then System
@@ -342,7 +342,7 @@ What changes in the outputs:
 How its first run is checked: on a `desktop-v` tag after the first signed release, the sign job's own checks pass; the build jobs' logs say
 "Updater signing is skipped due to --no-sign flag" and their steps name no secret; `verify-release.mjs` passes on the
 draft with its asset list; the `.dmg` opens with no warning on a Mac that has not seen it; and an installed build on key
-`B63CC33A3F959336` takes the update. For the nightly: the first night's feed job passes its key check, and a Nightly Mac
+`B63CC33A3F959336` takes the update. For the nightly: the first night's feed job passes its key check, and an Alpha Mac
 takes the update.
 
 ## Verified vs not verified yet
