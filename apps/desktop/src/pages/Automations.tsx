@@ -291,10 +291,10 @@ export function AutomationsPage() {
   );
 }
 
-function statusText(a: Automation, st: Status = statusOf(a)): string {
+export function statusText(a: Automation, st: Status = statusOf(a)): string {
   const at = toSec(a.last_run_at);
   if (a.waiting_for_you) return t("routines.waitingForYou");
-  if (a.paused && a.paused_reason === "member_removed") return t("routines.offMemberRemovedGeneric");
+  if (st === "paused" && a.paused_reason === "member_removed") return t("routines.offMemberRemovedGeneric");
   if (st === "paused") return t("auto.st.paused");
   if (a.paused_with_everyone) return t("routines.pausedWithEveryone");
   const partial = partialProgressText(a.last_progress);
@@ -352,7 +352,7 @@ function Row({ a, on, busy, onOpen, onToggle }: { a: Automation; on: boolean; bu
   );
 }
 
-function Detail({
+export function Detail({
   a,
   bots,
   busy,
@@ -433,8 +433,9 @@ function Detail({
           t("auto.lastNever")
         ) : (
           (() => {
-            const ran = statusOf({ ...a, paused: false });
-            return <StatusMark a={a} st={ran} text={t("auto.lastLine", { status: statusText(a, ran), n: a.repeat.completed })} />;
+            const raw = { ...a, paused: false, waiting_for_you: false, paused_with_everyone: false };
+            const ran = statusOf(raw);
+            return <StatusMark a={a} st={ran} text={t("auto.lastLine", { status: statusText(raw, ran), n: a.repeat.completed })} />;
           })()
         )}
         {a.last_error && st === "failed" && !w && <div className="au-errline">{t("auto.lastError", { error: a.last_error })}</div>}

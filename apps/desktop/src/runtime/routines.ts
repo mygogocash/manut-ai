@@ -108,7 +108,7 @@ export interface RoutineLastRun {
 
 /** Merges a run into an existing recent-runs list (newest first, deduped by job or instant, capped at `RECENT_RUNS_LIMIT`). */
 export function mergeRecentRuns(existing: readonly RoutineLastRun[] | undefined, run: RoutineLastRun): RoutineLastRun[] {
-  const rest = (existing ?? []).filter((one) => (run.job !== null && one.job === run.job ? false : one.at !== run.at));
+  const rest = (existing ?? []).filter((one) => (run.job !== null && one.job !== null ? one.job !== run.job : one.at !== run.at));
   return [run, ...rest].sort((a, b) => b.at - a.at).slice(0, RECENT_RUNS_LIMIT);
 }
 

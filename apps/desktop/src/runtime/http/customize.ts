@@ -64,7 +64,7 @@ export function routineWaitingForYou(r: TeamRoutine, waitingTasks?: ReadonlySet<
 /** A team routine as the Routines list shows it: the API's words, its next run, its last 10 runs and its honest live states.
  *  A kind of work this build does not know is `null`, so the page claims nothing about it. */
 export function teamRoutineRow(r: TeamRoutine, ctx?: RoutineRowContext): RoutineRow {
-  const pausedWithEveryone = !r.paused && (r.pausedWithEveryone === true || ctx?.teamPaused === true);
+  const pausedWithEveryone = !r.paused && (ctx?.teamPaused !== undefined ? ctx.teamPaused : r.pausedWithEveryone === true);
   const lastRun = r.lastRun === undefined ? "unknown" : lastRunRow(r.lastRun, ctx?.tasks);
   const recentRuns =
     r.recentRuns !== undefined

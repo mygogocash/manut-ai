@@ -2,7 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { createRoutine, nextRun, type Routine, type Trigger } from "@manut/routine-rules";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
-import { runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
+import { routinesRoute, runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
 import { PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT, RECENT_RUNS_LIMIT, routineTenantRoute, RUNS_KEPT } from "../src/routine-store";
 import { latestRoutineInstant, type ScheduleJSON, type ScheduleObject } from "../src/schedule-object";
 import type { ActionProposalJSON, DraftJSON } from "../src/task-object";
@@ -1216,6 +1216,60 @@ describe("item 365: last 10 runs, pause everyone state, progress and disabling o
     expect(afterFail.body.team.members).toContain("ton");
     expect(afterFail.body.routines.find((r) => r.id === tonOn.id)).toMatchObject({ paused: false });
     expect(afterFail.body.routines.find((r) => r.id === tonOn.id)!.pausedReason).toBeUndefined();
+  });
+
+  it("serves GET /v1/routines/runs from a single Durable Object read without a second /routines/runs round-trip", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Morning brief",
+      action: "brief",
+      trigger: { kind: "daily", at: "08:00" },
+    });
+    const id = created.body.routine.id;
+    const base = Math.floor(Date.now() / 1000) * 1000 - 15 * MINUTE;
+    for (let i = 0; i < 12; i += 1) {
+      const instant = base + i * MINUTE;
+      await tenantCall(bindings, s.tenant, "/routines/claim", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, late: false, gate: null, nowMs: instant }),
+      });
+      await tenantCall(bindings, s.tenant, "/routines/finish", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, status: "done", nowMs: instant + 1000 }),
+      });
+    }
+
+    const routinePaths: string[] = [];
+    const wrappedTenant = {
+      idFromName: (name: string) => bindings.TENANT.idFromName(name),
+      get: (doId: DurableObjectId) => {
+        const stub = bindings.TENANT.get(doId);
+        return new Proxy(stub, {
+          get(target, prop, receiver) {
+            if (prop === "fetch") {
+              return (input: RequestInfo | URL, init?: RequestInit) => {
+                const reqUrl = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url);
+                if (reqUrl.pathname.startsWith("/routines")) routinePaths.push(reqUrl.pathname);
+                return target.fetch(input as never, init);
+              };
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+      },
+    } as unknown as DurableObjectNamespace;
+
+    const url = new URL(`https://api.example.test/v1/routines/runs?routineId=${enc(id)}`);
+    const req = new Request(url, { method: "GET", headers: owner });
+    const res = await routinesRoute(req, url, { ...bindings, TENANT: wrappedTenant } as unknown as Env, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+    expect(res!.status).toBe(200);
+    const body = (await res!.json()) as { routineId: string; runs: RoutineRun[] };
+    expect(body.routineId).toBe(id);
+    expect(body.runs).toHaveLength(RECENT_RUNS_LIMIT);
+    expect(routinePaths).toEqual(["/routines"]);
   });
 });
 

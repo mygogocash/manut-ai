@@ -305,7 +305,7 @@ const scheduleSig = (s: ShopSnapshot) => {
       r.when,
       r.paused,
       r.pausedReason ?? null,
-      !r.paused && (r.pausedWithEveryone === true || s.team?.paused === true),
+      !r.paused && (s.team !== undefined ? s.team.paused : r.pausedWithEveryone === true),
       routineWaitingForYou(r, waiting),
       r.next,
       r.asksFirst,
@@ -1507,13 +1507,16 @@ export class HttpHost {
     this.showTeam(shop, (w) => ({
       ...w,
       team: answered,
-      ...(removedMember
-        ? {
-            routines: w.routines.map((r) =>
-              r.member === removedMember && !r.paused ? { ...r, paused: true, pausedReason: "member_removed" as const, next: null } : r,
-            ),
-          }
-        : {}),
+      routines: w.routines.map((r) => {
+        if (removedMember && r.member === removedMember && !r.paused) {
+          return { ...r, paused: true, pausedReason: "member_removed" as const, pausedWithEveryone: false, next: null };
+        }
+        if (r.paused) return r;
+        if (answered.paused) {
+          return r.pausedWithEveryone === true && r.next === null ? r : { ...r, pausedWithEveryone: true, next: null };
+        }
+        return r.pausedWithEveryone ? { ...r, pausedWithEveryone: false } : r;
+      }),
     }));
   }
 
@@ -1598,12 +1601,14 @@ export class HttpHost {
   }
 
   /** Snapshot context for enriching a single routine row (pause-everyone, open asks, tasks). */
-  private routineContext(shopId: string, work: ShopWork): RoutineRowContext {
-    const approvals = this.snapshot ? (partOf(this.snapshot, shopId)?.approvals ?? this.snapshot.approvals) : [];
+  private routineContext(shopId: string, fallback: ShopWork): RoutineRowContext {
+    const part = this.snapshot ? partOf(this.snapshot, shopId) : null;
+    const current = part?.work ?? fallback;
+    const approvals = part?.approvals ?? this.snapshot?.approvals ?? [];
     return {
-      teamPaused: work.team.paused,
+      teamPaused: current.team.paused,
       waitingTasks: new Set(approvals.filter(isAsk).map((a) => a.taskId)),
-      tasks: work.tasks,
+      tasks: current.tasks,
     };
   }
 
@@ -1674,13 +1679,14 @@ export class HttpHost {
       routines: w.routines.map((r) => {
         if (r.id !== routineId) return r;
         const base = r.recentRuns ?? (r.lastRun && r.lastRun !== "unknown" ? [r.lastRun] : []);
-        const merged = [run, ...base.filter((one) => (run.taskId !== null && one.taskId === run.taskId ? false : one.instant !== run.instant))]
+        const merged = [run, ...base.filter((one) => (run.taskId !== null && one.taskId !== null ? one.taskId !== run.taskId : one.instant !== run.instant))]
           .sort((a, b) => b.instant - a.instant)
           .slice(0, RECENT_RUNS_LIMIT);
         return { ...r, ...(newerRun(r.lastRun, run) ? {} : { lastRun: run }), recentRuns: merged };
       }),
     }));
-    return { run: lastRunRow(run, work.tasks) as RoutineLastRun };
+    const liveTasks = (this.snapshot ? partOf(this.snapshot, shop.id)?.work?.tasks : null) ?? work.tasks;
+    return { run: lastRunRow(run, liveTasks) as RoutineLastRun };
   }
 
   /** The owner's Not now on the night replies offered for one of `shop`'s routines (item 237p): `POST /v1/routines/allowance/decline`

@@ -1160,4 +1160,68 @@ describe("item 365: last 10 runs, honest states, and disabling routines on membe
     expect(await refusal(req("routine.resume", { shop: SHOP_A.id, routine: "rt-ton-on" })))
       .toEqual({ code: "member_off", message: t("routines.err.memberOff") });
   });
+
+  it("clears pausedWithEveryone and emits routines.update immediately on team.resume even before the next poll", async () => {
+    const { api, rt, req } = await opened({
+      team: { paused: true, since: new Date(T0).toISOString(), members: ["nam", "pim", "ton"] },
+      routines: [routineJson({ id: "rt-1", paused: false, pausedWithEveryone: true, next: null })],
+      schedules: [],
+    });
+    const heard: string[] = [];
+    rt.on("routines.update", () => heard.push("routines.update"));
+    api.on("POST", "/v1/team/resume", { status: 200, json: { team: { paused: false, since: null, members: ["nam", "pim", "ton"] } } });
+    const poll = api.hold("GET", "/v1/routines");
+    await req("team.resume", { shop: SHOP_A.id });
+    expect(heard).toContain("routines.update");
+    expect((await req("routine.list", {})).routines[0]).toMatchObject({ id: "rt-1", enabled: true, pausedWithEveryone: false });
+    expect((await req("automations.list", {})).automations[0].paused_with_everyone).toBeUndefined();
+    poll.release();
+  });
+
+  it("uses live post-await team state when building a RoutineRow after a routine write", async () => {
+    const { api, req } = await opened({
+      team: { paused: false, since: null, members: ["nam", "pim", "ton"] },
+      routines: [routineJson({ id: "rt-1", paused: true, next: null })],
+      schedules: [],
+    });
+    api.on("POST", "/v1/routines/resume", {
+      status: 200,
+      json: { routine: routineJson({ id: "rt-1", paused: false, next: new Date(T0 + 3_600_000).toISOString() }) },
+    });
+    api.on("POST", "/v1/team/pause", {
+      status: 200,
+      json: { team: { paused: true, since: new Date(NOW).toISOString(), members: ["nam", "pim", "ton"] } },
+    });
+    const resumeHold = api.hold("POST", "/v1/routines/resume");
+    const resuming = req("routine.resume", { shop: SHOP_A.id, routine: "rt-1" });
+    await req("team.pause", { shop: SHOP_A.id });
+    resumeHold.release();
+    const { routine } = await resuming;
+    expect(routine).toMatchObject({ id: "rt-1", enabled: true, pausedWithEveryone: true, next: null });
+  });
+
+  it("treats an all-unreadable recentRuns array as unknown rather than empty", async () => {
+    const { req } = await opened({
+      routines: [routineJson({ id: "rt-bad", lastRun: { status: "exploded" }, recentRuns: [{ status: "exploded" }] })],
+      schedules: [],
+    });
+    const row = (await req("routine.list", {})).routines[0];
+    expect(row.lastRun).toBe("unknown");
+    expect(row.recentRuns).toBeUndefined();
+  });
+
+  it("keeps distinct routine.run jobs that land in the same second", async () => {
+    const first = { routineId: "rt-1", instant: iso(T0), status: "done", member: "ton", at: iso(T0), taskId: "task-a" };
+    const second = { routineId: "rt-1", instant: iso(T0), status: "done", member: "ton", at: iso(T0), taskId: "task-b" };
+    const { api, req } = await opened({
+      routines: [routineJson({ id: "rt-1", lastRun: first, recentRuns: [first] })],
+      schedules: [],
+    });
+    const poll = api.hold("GET", "/v1/routines");
+    api.on("POST", "/v1/routines/run", { status: 200, json: { run: second } });
+    await req("routine.run", { shop: SHOP_A.id, routine: "rt-1", press: "11111111-1111-4111-8111-111111111111", pressedAt: NOW });
+    const runs = (await req("routine.list", {})).routines[0].recentRuns;
+    expect(runs.map((r: { job: string }) => r.job)).toEqual(["task-b", "task-a"]);
+    poll.release();
+  });
 });
