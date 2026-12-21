@@ -375,17 +375,19 @@ describe("useOwnerRead refreshes the active account on focus and visibilitychang
     });
   };
 
-  it("asks ghAccounts(true) again on focus and visibilitychange, updates the account, and drops late answers", async () => {
+  it("asks ghAccounts(true) again on focus and visibilitychange, switches the cached read to the new account, and drops late answers", async () => {
     const seen: { current: OwnerRead | null } = { current: null };
     let firstFocusResolve!: (a: GhAccounts) => void;
     let call = 0;
+    const HEAD_B = "b".repeat(40);
+    let readyCall = 0;
     const ghAccounts = vi.fn((fresh?: boolean) => {
       call++;
       if (call === 1) return Promise.resolve(accts("alice"));
       if (call === 2) return new Promise<GhAccounts>((resolve) => { firstFocusResolve = resolve; });
       return Promise.resolve(accts(fresh ? "bob" : "alice"));
     });
-    const ready = vi.fn(async () => said());
+    const ready = vi.fn(async () => (++readyCall === 1 ? said({ head: A }) : said({ head: HEAD_B })));
     const host = { kind: "mock", ghAccounts, ready } as unknown as TaskHost;
 
     function Probe() {
@@ -397,7 +399,8 @@ describe("useOwnerRead refreshes the active account on focus and visibilitychang
     await flush();
     expect(ghAccounts).toHaveBeenCalledTimes(1);
     expect(ghAccounts).toHaveBeenNthCalledWith(1, false);
-    expect(seen.current?.account).toBe("alice@github.com");
+    expect(seen.current?.read?.said.head).toBe(A);
+    expect(readyFor("github", "you/shop", 12, "alice@github.com")?.said.head).toBe(A);
 
     // Focus triggers a fresh account check (call 2, held pending)
     await act(async () => {
@@ -413,7 +416,7 @@ describe("useOwnerRead refreshes the active account on focus and visibilitychang
     });
     expect(ghAccounts).toHaveBeenCalledTimes(2);
 
-    // Visible visibilitychange asks again (call 3, resolves immediately to bob)
+    // Visible visibilitychange asks again (call 3, resolves immediately to bob and reads under bob's key)
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
     await act(async () => {
       document.dispatchEvent(new Event("visibilitychange"));
@@ -421,13 +424,15 @@ describe("useOwnerRead refreshes the active account on focus and visibilitychang
     await flush();
     expect(ghAccounts).toHaveBeenCalledTimes(3);
     expect(ghAccounts).toHaveBeenNthCalledWith(3, true);
-    expect(seen.current?.account).toBe("bob@github.com");
+    expect(seen.current?.read?.said.head).toBe(HEAD_B);
+    expect(readyFor("github", "you/shop", 12, "bob@github.com")?.said.head).toBe(HEAD_B);
 
     // Resolving the older focus request (call 2) with "stale-alice" must be dropped
     await act(async () => {
       firstFocusResolve(accts("stale-alice"));
     });
     await flush();
-    expect(seen.current?.account).toBe("bob@github.com");
+    expect(seen.current?.read?.said.head).toBe(HEAD_B);
+    expect(readyFor("github", "you/shop", 12, "stale-alice@github.com")).toBeNull();
   });
 });

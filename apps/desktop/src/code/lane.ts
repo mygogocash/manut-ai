@@ -371,8 +371,7 @@ export function laneLine(i: LaneLineInput): Say | null {
       return { key: "lane.line.stale" };
     case "not_run":
       // the files came back after a rewind and the chat did not: said until the next turn starts
-      if (i.lane.backAt !== undefined) return { key: "lane.line.broughtBack", vars: { time: i.time ?? "" } };
-      return testState(i.lane) === "stale" ? { key: "lane.line.stale" } : null;
+      return i.lane.backAt !== undefined ? { key: "lane.line.broughtBack", vars: { time: i.time ?? "" } } : null;
     case "failed":
       return null;
   }

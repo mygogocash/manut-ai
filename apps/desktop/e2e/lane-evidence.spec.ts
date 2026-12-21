@@ -182,12 +182,14 @@ test("expanding details shows Verified when all proofs match and Not verified wi
   await expect(evOk.getByTestId("lane-evidence-branch")).toContainText(BRANCH_QR);
   await expect(evOk.getByTestId("lane-evidence-head")).toContainText(HEAD_A.slice(0, 7));
   await expect(evOk.getByTestId("lane-evidence-clean")).toHaveText("Clean");
-  await expect(evOk.getByTestId("lane-evidence-local")).toContainText(HEAD_A.slice(0, 7));
+  await expect(evOk.getByTestId("lane-evidence-local-rev")).toHaveCount(0);
+  await expect(evOk.getByTestId("lane-evidence-local")).toContainText("Checked");
   await expect(evOk.getByTestId("lane-evidence-remote")).toContainText(HEAD_A.slice(0, 7));
   await expect(evOk.getByTestId("lane-evidence-remote")).toContainText("3 of 3 passed");
   await expect(evOk.getByTestId("lane-evidence-remote")).toContainText("Approved");
   await expect(evOk.getByTestId("lane-evidence-remote")).toContainText("No conflicts");
-  await expect(evOk.getByTestId("lane-evidence-deployment")).toContainText("Deployment: no proof here");
+  await expect(evOk.getByTestId("lane-evidence-deployment").locator("dt")).toHaveText("Deployment");
+  await expect(evOk.getByTestId("lane-evidence-deployment").locator("dd")).toHaveText("No proof here");
   await expect(evOk).not.toContainText(/\bLive\b/i);
   await expect(evOk).not.toContainText(/\bDeployed\b/i);
   await expect(evOk.getByTestId("lane-evidence-gaps")).toHaveCount(0);
@@ -197,10 +199,10 @@ test("expanding details shows Verified when all proofs match and Not verified wi
   const evBad = row(page, mismatched).getByTestId("lane-evidence");
   await expect(evBad).toHaveAttribute("data-verified", "false");
   await expect(evBad.getByTestId("lane-evidence-verdict")).toHaveText("Not verified");
-  await expect(evBad.getByTestId("lane-evidence-local-rev")).toHaveText(HEAD_A.slice(0, 7));
+  await expect(evBad.getByTestId("lane-evidence-head")).toContainText(HEAD_A.slice(0, 7));
   await expect(evBad.getByTestId("lane-evidence-remote-rev")).toHaveText(HEAD_B.slice(0, 7));
   await expect(evBad.locator('[data-gap="head_mismatch"]')).toBeVisible();
-  await expect(evBad.getByTestId("lane-evidence-deployment")).toContainText("Deployment: no proof here");
+  await expect(evBad.getByTestId("lane-evidence-deployment").locator("dd")).toHaveText("No proof here");
 
   // Stage updated remote checks matching HEAD_A and click Check again -> becomes Verified
   await page.evaluate(
@@ -224,27 +226,48 @@ test("expanding details shows Verified when all proofs match and Not verified wi
   await expect(evBad.getByTestId("lane-evidence-gaps")).toHaveCount(0);
 });
 
-test("keyboard navigation expands details, triggers Check again, and collapses back cleanly", async ({ page }) => {
+test("keyboard navigation expands details, flips verdict on Check again while keeping focus, and collapses back cleanly", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const { verified } = await setupLanes(page);
+  const { mismatched } = await setupLanes(page);
 
-  const expand = row(page, verified).getByTestId("lane-expand");
+  const expand = row(page, mismatched).getByTestId("lane-expand");
   await expand.focus();
   await page.keyboard.press("Enter");
-  const ev = row(page, verified).getByTestId("lane-evidence");
-  await expect(ev).toHaveAttribute("data-verified", "true");
+  const ev = row(page, mismatched).getByTestId("lane-evidence");
+  await expect(ev).toHaveAttribute("data-verified", "false");
+  await expect(ev.locator('[data-gap="head_mismatch"]')).toBeVisible();
 
-  // Focus Check again via keyboard and activate with Enter
+  // Stage an updated remote answer matching HEAD_A before activating Check again via keyboard
+  await page.evaluate(
+    ([repo, headA]) => {
+      (window as any).__manutTasks.ready[`github:${repo}:43`] = {
+        state: "open",
+        draft: false,
+        head: headA,
+        updated: "2026-12-20T10:10:00Z",
+        mergeable: "MERGEABLE",
+        status: "CLEAN",
+        review: "approved",
+        checks: { passed: 2, failed: 0, pending: 0, total: 2 },
+      };
+    },
+    [REPO, HEAD_A] as const,
+  );
+
+  // Focus Check again via keyboard, activate with Enter, assert verdict flips AND button keeps focus
   const checkBtn = ev.getByTestId("lane-evidence-check");
   await checkBtn.focus();
   await expect(checkBtn).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(ev).toHaveAttribute("data-verified", "true");
+  await expect(ev.getByTestId("lane-evidence-verdict")).toHaveText("Verified");
+  await expect(ev.getByTestId("lane-evidence-gaps")).toHaveCount(0);
+  await expect(checkBtn).toBeFocused();
 
   // Collapse details via keyboard
   await expand.focus();
   await page.keyboard.press("Enter");
-  await expect(row(page, verified).getByTestId("lane-details")).toHaveCount(0);
+  await expect(row(page, mismatched).getByTestId("lane-details")).toHaveCount(0);
   await expect(expand).toBeFocused();
 });
 

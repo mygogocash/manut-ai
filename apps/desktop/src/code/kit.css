@@ -566,6 +566,21 @@
   align-items: center;
   gap: 8px 10px;
 }
+.kitp .lane-evidence-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.kitp .lane-evidence-notice {
+  font-size: var(--fs-12);
+  color: var(--aui-danger);
+}
+.kitp .lane-evidence-note {
+  margin: 6px 0 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
 .kitp .lane-evidence-meta {
   font-size: var(--fs-12);
   color: var(--aui-muted);
@@ -577,10 +592,11 @@
 .kitp .lane-evidence-clean[data-state="clean"] {
   color: var(--aui-success);
 }
-.kitp .lane-evidence-clean[data-state="unsaved"] {
+.kitp .lane-evidence-clean[data-state="unsaved"],
+.kitp .lane-evidence-clean[data-state="dirty"] {
   color: var(--aui-warning, var(--aui-danger));
 }
-.kitp .lane-evidence-btn {
+.kitp .lane-evidence-again {
   margin-left: auto;
 }
 .kitp .lane-evidence-rows {

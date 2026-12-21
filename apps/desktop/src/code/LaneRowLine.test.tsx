@@ -19,7 +19,7 @@ const input = (over: Partial<LaneRowInput> = {}): LaneRowInput => ({
 });
 const row = (over: Partial<LaneRowInput> = {}, extra: Partial<LaneRow> = {}): LaneRow => ({ ...laneRowOf(input(over)), ...extra });
 const draw = (r: LaneRow, over: Partial<Parameters<typeof LaneRowView>[0]> = {}) =>
-  renderToString(createElement(LaneRowView, { row: r, now: 100_000, place: "normal", mark: undefined, onOpen: vi.fn(), backOpen: false, detailsOpen: false, ...over }));
+  renderToString(createElement(LaneRowView, { row: r, now: 100_000, place: "normal", mark: undefined, onOpen: vi.fn(), backOpen: false, detailsOpen: false, unsaved: 0, ...over }));
 
 describe("the row's size", () => {
   it("is a named height of 40px, which the styles read from the row", () => {
@@ -89,6 +89,13 @@ describe("the row's parts", () => {
     expect(rowParts(localOk, 1, 1).checks).toMatchObject({ tone: "seen", source: "local" });
     expect(draw(localOk, { unsaved: 1 })).toContain('data-tone="seen"');
     expect(draw(localOk, { unsaved: 1 })).not.toContain("✓");
+
+    // Saving a file in the editor after the local test run turns local checked from "ok" to "seen" (M3)
+    const checkedWithRun = row({}, { status: "checked", passed: 14, ranAt: 5_000 });
+    expect(rowParts(checkedWithRun, 1, 0, 4_000).checks).toMatchObject({ tone: "ok", source: "local" });
+    expect(rowParts(checkedWithRun, 1, 0, 5_001).checks).toMatchObject({ tone: "seen", source: "local" });
+    expect(draw(checkedWithRun, { savedAt: 5_001 })).toContain('data-tone="seen"');
+    expect(draw(checkedWithRun, { savedAt: 5_001 })).not.toContain("✓");
   });
 
   it("has the time of its last change, and none for a lane that has no time yet", () => {

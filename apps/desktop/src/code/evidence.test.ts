@@ -4,7 +4,16 @@ import { describe, expect, it } from "vitest";
 import { PULLS_MAX_AGE } from "../tasks/pulls";
 import { NOTHING_SAID, type PullReady } from "../tasks/types";
 import type { LaneStatus } from "./lane";
-import { evidenceExpiry, isHeadHash, isReadFresh, laneEvidence, shortHead, type LaneEvidenceInput } from "./evidence";
+import {
+  evidenceExpiry,
+  isEditedAfterRun,
+  isHeadHash,
+  isNonNegInt,
+  isReadFresh,
+  laneEvidence,
+  shortHead,
+  type LaneEvidenceInput,
+} from "./evidence";
 import { readLaneRemote } from "./laneRemote";
 
 const HEAD_A = "a".repeat(40);
@@ -29,8 +38,12 @@ const said = (over: Partial<PullReady> = {}): PullReady => ({
 const baseline = (over: Partial<LaneEvidenceInput> = {}): LaneEvidenceInput => ({
   status: "checked",
   replayed: false,
+  ranAt: NOW - 5_000,
+  savedAt: null,
   unsaved: 0,
   folder: { head: HEAD_A, clean: true, readAt: NOW - 1_000 },
+  hasPull: true,
+  remoteSource: "github",
   ready: { said: said(), readAt: NOW - 1_000, account: ACCT },
   activeAccount: ACCT,
   now: NOW,
@@ -65,6 +78,21 @@ describe("laneEvidence invariant", () => {
     expect(laneEvidence(baseline({ unsaved: -1 }))).toEqual({ verified: false, gaps: ["unsaved_buffers"] });
   });
 
+  it("rejects a local checked run when a file was saved in the editor after the run (M3)", () => {
+    expect(laneEvidence(baseline({ ranAt: NOW - 5_000, savedAt: NOW - 4_000 }))).toEqual({
+      verified: false,
+      gaps: ["local_edited_after_run"],
+    });
+    // Saving before or at the run time does not invalidate a later test run
+    expect(laneEvidence(baseline({ ranAt: NOW - 5_000, savedAt: NOW - 6_000 }))).toEqual({ verified: true, head: HEAD_A });
+    expect(laneEvidence(baseline({ ranAt: NOW - 5_000, savedAt: NOW - 5_000 }))).toEqual({ verified: true, head: HEAD_A });
+    // A save with an unknown ranAt fails closed
+    expect(laneEvidence(baseline({ ranAt: null, savedAt: NOW - 4_000 }))).toEqual({
+      verified: false,
+      gaps: ["local_edited_after_run"],
+    });
+  });
+
   it("rejects a dirty folder", () => {
     expect(laneEvidence(baseline({ folder: { head: HEAD_A, clean: false, readAt: NOW - 1_000 } }))).toEqual({
       verified: false,
@@ -96,7 +124,7 @@ describe("laneEvidence invariant", () => {
     }
   });
 
-  it("rejects checks: null, total: 0, passed < total, failed > 0 and pending > 0", () => {
+  it("rejects checks: null, total: 0, passed < total, failed > 0, pending > 0, and non-integer/NaN/undefined/negative counts", () => {
     expect(laneEvidence(baseline({ ready: { said: said({ checks: null }), readAt: NOW - 1_000, account: ACCT } }))).toEqual({
       verified: false,
       gaps: ["checks_unknown"],
@@ -121,6 +149,36 @@ describe("laneEvidence invariant", () => {
         baseline({ ready: { said: said({ checks: { passed: 2, failed: 0, pending: 1, total: 3 } }), readAt: NOW - 1_000, account: ACCT } }),
       ),
     ).toEqual({ verified: false, gaps: ["checks_pending"] });
+
+    // Strict checks gate: NaN, undefined, 1.5, -1, Infinity on any count must return checks_unknown
+    for (const bad of [Number.NaN, undefined, 1.5, -1, Number.POSITIVE_INFINITY] as unknown[]) {
+      for (const field of ["total", "passed", "failed", "pending"] as const) {
+        const checks = { passed: 4, failed: 0, pending: 0, total: 4, [field]: bad } as unknown as PullReady["checks"];
+        expect(
+          laneEvidence(baseline({ ready: { said: said({ checks }), readAt: NOW - 1_000, account: ACCT } })),
+          `${field}=${String(bad)}`,
+        ).toEqual({ verified: false, gaps: ["checks_unknown"] });
+      }
+    }
+  });
+
+  it("reports no_pull when a lane has no open pull request instead of remote_unread", () => {
+    expect(laneEvidence(baseline({ hasPull: false, remoteSource: null, ready: null, activeAccount: null }))).toEqual({
+      verified: false,
+      gaps: ["no_pull"],
+    });
+  });
+
+  it("reports gitlab_account_unsupported for GitLab lanes instead of generic account_unknown", () => {
+    expect(
+      laneEvidence(
+        baseline({
+          remoteSource: "gitlab",
+          ready: { said: said(), readAt: NOW - 1_000, account: null },
+          activeAccount: null,
+        }),
+      ),
+    ).toEqual({ verified: false, gaps: ["gitlab_account_unsupported"] });
   });
 
   it("rejects a changed account or a null account on either side", () => {
@@ -210,7 +268,7 @@ describe("laneEvidence invariant", () => {
 });
 
 describe("evidence helpers", () => {
-  it("validates commit hashes and shortens them to 7 characters", () => {
+  it("validates commit hashes, safe non-negative integers, edited-after-run, and shortens hashes to 7 characters", () => {
     expect(isHeadHash(HEAD_A)).toBe(true);
     expect(isHeadHash(HEAD_256)).toBe(true);
     expect(isHeadHash(HEAD_A.toUpperCase())).toBe(false);
@@ -218,6 +276,18 @@ describe("evidence helpers", () => {
     expect(isHeadHash(null)).toBe(false);
     expect(shortHead(HEAD_A)).toBe("aaaaaaa");
     expect(shortHead(null)).toBe("");
+
+    expect(isNonNegInt(0)).toBe(true);
+    expect(isNonNegInt(5)).toBe(true);
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, undefined, "3", Number.MAX_SAFE_INTEGER + 1]) {
+      expect(isNonNegInt(bad), String(bad)).toBe(false);
+    }
+
+    expect(isEditedAfterRun(100, null)).toBe(false);
+    expect(isEditedAfterRun(100, 99)).toBe(false);
+    expect(isEditedAfterRun(100, 100)).toBe(false);
+    expect(isEditedAfterRun(100, 101)).toBe(true);
+    expect(isEditedAfterRun(undefined, 101)).toBe(true);
   });
 
   it("computes earliest expiry among fresh reads only", () => {

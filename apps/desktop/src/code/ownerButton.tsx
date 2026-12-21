@@ -31,8 +31,6 @@ export interface OwnerRead {
   failed: boolean;
   /** Whether the account to read as is known yet: no read is asked for before it is, so none is kept under a wrong key. */
   ready: boolean;
-  /** The active account (`<login>@<host>`) that owns this read, or null when none is known or not GitHub. */
-  account: string | null;
   /** "Check again": a read if the limit allows one; otherwise nothing is asked and `told` says when the app last looked. */
   check: () => void;
   /** When the person last pressed "Check again" inside the limit (ms), so the line says when the app last looked; null otherwise. */
@@ -117,8 +115,8 @@ export function useOwnerRead(pull: LanePull | null, host: TaskHost = taskHost())
     void checkAgain(host, source, repo, number, now, known.id).then((did) => setTold(did === "told" ? now : null));
   }, [host, source, repo, number, known]);
 
-  if (!source || !known) return { read: null, failed: false, ready: false, account: null, check, told: null };
-  return { read: readyFor(source, repo, number, known.id), failed: readyFailed(source, repo, number, known.id), ready: true, account: known.id ?? null, check, told };
+  if (!source || !known) return { read: null, failed: false, ready: false, check, told: null };
+  return { read: readyFor(source, repo, number, known.id), failed: readyFailed(source, repo, number, known.id), ready: true, check, told };
 }
 
 /** "Check again": one read of the request if the limit allows it (`shouldReadReady`, the same limit as every read of it), and otherwise
