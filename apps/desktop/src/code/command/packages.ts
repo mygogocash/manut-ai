@@ -44,7 +44,12 @@ export function strangePmOption(words: string[], from: number, to: number): stri
     if (!w.startsWith("-") || w === "-") continue;
     if (PM_FLAGS.has(w)) continue;
     if (PM_VALUE.has(w.split("=")[0])) {
-      if (!w.includes("=") && takesWord(words[i + 1])) i++;
+      // a value it needs is the next word, and one that starts with `-`, or none, makes the option strange, as `optionsOf`
+      // reads it (item 287b, the second review of #1221): the word after it cannot be told an option from a value
+      if (!w.includes("=")) {
+        if (!takesWord(words[i + 1])) return w;
+        i++;
+      }
       continue;
     }
     return w;

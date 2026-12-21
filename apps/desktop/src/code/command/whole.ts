@@ -15,10 +15,13 @@ import { PM_OWN, PM_VALUE } from "./packages";
  *  others as in `-fsSLo~/.zshenv`). A program reads a short option's value from the letter after it, so the path starts
  *  wherever a part of the word reads as one. A value may itself be a `name=value` its program reads again (helm's
  *  `--set-file=key=/abs`, kubectl's `--output=go-template-file=/abs`, docker's `--build-context=name=/abs`), so what
- *  follows every `=` is a place, not only the first (item 234b). */
+ *  follows every `=` is a place, not only the first (item 234b). A word that starts with `-` is a place too when what comes
+ *  before its first `=` holds a `/` or a `\`, which no option's name does: after `--` it is a file's name (item 287b, the
+ *  second review of #1221: `cat -- --x/../../../../etc/passwd` reads /etc/passwd, and `tee -a -- --x/../../.zshrc` writes
+ *  the home folder's .zshrc), and before it the program refuses it or it names a place all the same (`-I/abs`). */
 function valuesIn(w: string): string[] {
   const out: string[] = [];
-  if (!w.startsWith("-")) out.push(w);
+  if (!w.startsWith("-") || /[\\/]/.test(w.split("=")[0])) out.push(w);
   for (let eq = w.indexOf("="); eq >= 0; eq = w.indexOf("=", eq + 1)) out.push(w.slice(eq + 1));
   if (/^-[^-]./.test(w)) {
     for (let k = 2; k < w.length; k++) {

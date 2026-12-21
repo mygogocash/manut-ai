@@ -388,8 +388,9 @@ const MORE_READ_OPTIONS: Record<string, Known> = {
   fold: { flags: "-b -s", values: "-w" },
   rev: {},
   uniq: { flags: "-c -d -i -u --count --repeated --ignore-case --unique", values: "-f -s --skip-fields --skip-chars", optional: "-D --all-repeated" },
-  // `xxd -h`, as installed (2025-08-24): `-s` is left out, since its form `-ps` would read the file after it as its value
-  xxd: { flags: "-a -b -C -E -e -h -i -u -d -v -r -p", values: "-c -g -l -n -o -R" },
+  // `xxd -h`, as installed (2025-08-24), read through `xxdWords`, since xxd never bundles. `-r` is on no list (item 287b,
+  // the second review of #1221): it writes the bytes a dump describes into the file it is given
+  xxd: { flags: "-a -b -C -E -e -h -i -u -d -v -p", values: "-c -g -l -n -o -s -R" },
   // less(1) on this Mac, short forms only. Left out: `-k` (a key file binds keys to commands) and `-t` and `-T` (a tags
   // file). `-o` and `-O` copy what it shows into the file they name, which makes it a change (item 287b); their long
   // forms are not on the list, so they ask
@@ -465,17 +466,46 @@ export const LISTED_READS = new Set(["cat", "ls"]);
  *  287b: less's `-o`, file's `-C`, sort's `-o`) is not one a read takes, so it is not on the list for this question. */
 export const readOptions = (key: string, args: readonly string[]) => readKind(key, args) === null;
 
+/** A word of xxd longer than its option that xxd reads as `optionsOf` does: a number joined to `-c`, `-g`, `-l`, `-o` or
+ *  `-s`, or a colour joined to `-R`. */
+const XXD_JOINED = /^-([cglos](0x[0-9a-fA-F]+|[0-9]+)|R(always|auto|never))$/;
+
+/** xxd's words as its list reads them, or null when one asks (item 287b, the second review of #1221). xxd reads an option
+ *  by its first two letters and never bundles (tried on this Mac): `-rn` is `-r` and `-pc` is `-p` (`xxd -pc /dev/null
+ *  package.json` empties package.json, the file it writes, whose name was read as one it reads), and a value option
+ *  written longer (`-cols`, `-len`, `-name`, `-seek`) takes the next word. So a word longer than its option goes only as a
+ *  value joined to its option (`XXD_JOINED`); the help's own `-ps` asks, as it did before. */
+function xxdWords(args: readonly string[]): string[] | null {
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const w = args[i];
+    if (w === "--") return [...out, ...args.slice(i)];
+    if (w.startsWith("-") && w.length > 2 && !XXD_JOINED.test(w)) return null;
+    out.push(w);
+  }
+  return out;
+}
+
+/** The words a read's list reads: xxd's as `xxdWords` gives them, every other's as they are. */
+const listWords = (key: string, args: readonly string[]) => (key === "xxd" ? xxdWords(args) : [...args]);
+
 /** What a read's options make of it (item 287b): null when each is on its list and none writes, `change` when each is on
  *  its list and one writes a file (less's `-o`, file's `-C`, sort's `-o`), `unknown` when one is not on its list. */
-export const readKind = (key: string, args: readonly string[]) => optionsOf({ ...READ_OPTIONS[key], literal: true }, args);
+export const readKind = (key: string, args: readonly string[]) => {
+  const words = listWords(key, args);
+  return words === null ? "unknown" : optionsOf({ ...READ_OPTIONS[key], literal: true }, words);
+};
 
 /** The values a read's options `names` take, read with its list (`valuesOf`). */
 export const readValues = (key: string, args: readonly string[], names: string) => valuesOf(READ_OPTIONS[key] ?? {}, args, names);
 
 /** The words of a read that are no option and no option's value, read with its list (item 234b): what it names. */
 export function readOperands(key: string, args: readonly string[]): string[] {
+  const words = listWords(key, args);
+  // words its list cannot read are each counted, so a file they write is never missed
+  if (words === null) return [...args];
   const out: string[] = [];
-  optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
+  optionsOf({ ...READ_OPTIONS[key], literal: true }, words, false, undefined, (w) => out.push(w));
   return out;
 }
 

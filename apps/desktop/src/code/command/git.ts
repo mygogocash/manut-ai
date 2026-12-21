@@ -221,7 +221,13 @@ function fetch(words: string[], head: number): Verdict {
       if (w === "--multiple") multiple = true;
       if (FETCH_FLAGS.has(w)) continue;
       if (FETCH_VALUES.has(name)) {
-        if (!w.includes("=") && !["--recurse-submodules"].includes(w) && takesWord(words[i + 1])) i++;
+        // A value it needs takes the next word whatever it is (git's parse-options), so one that starts with `-` asks, as
+        // `optionsOf` reads it (item 287b, the second review of #1221: `git fetch --shallow-since -j <address>` fetches
+        // from the address, which was read as `-j`'s value). `--recurse-submodules` takes its value only after `=`.
+        if (!w.includes("=") && w !== "--recurse-submodules") {
+          if (!takesWord(words[i + 1])) return unknownProgram("git");
+          i++;
+        }
         continue;
       }
       // bundled short flags (`-pq`) and a job count joined to its option (`-j4`)
@@ -248,8 +254,9 @@ const LIST_VALUES = new Set(["--contains", "--no-contains", "--merged", "--no-me
 
 const LIST_BY = ["--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"];
 
-/** Whether a git branch or git tag only lists: each option is one that lists, and a name it is given is a pattern. */
-function onlyLists(args: string[], kind: "branch" | "tag"): boolean {
+/** Whether a git branch or git tag only lists: each option is one that lists, and a name it is given is a pattern. null
+ *  when the words cannot be read (a `--sort` or `--format` followed by a word that starts with `-`, or by none). */
+function onlyLists(args: string[], kind: "branch" | "tag"): boolean | null {
   let operands = 0;
   let by = false;
   for (let i = 0; i < args.length; i++) {
@@ -262,8 +269,13 @@ function onlyLists(args: string[], kind: "branch" | "tag"): boolean {
     if (LIST_BY.includes(name)) by = true;
     if (LIST_FLAGS[kind].has(w) || (kind === "tag" && /^-n[0-9]+$/.test(w))) continue;
     if (LIST_VALUES.has(name)) {
-      // the commit after `--contains` is optional and is taken as a pattern either way
-      if (!w.includes("=") && ["--sort", "--format"].includes(w) && takesWord(args[i + 1])) i++;
+      // The commit after `--contains` is optional and is taken as a pattern either way. `--sort` and `--format` take the
+      // next word whatever it is (git's parse-options), so one that starts with `-` asks (item 287b, the second review of
+      // #1221: `git branch --format --sort newbranch` makes newbranch, which was read as `--sort`'s value).
+      if (!w.includes("=") && ["--sort", "--format"].includes(w)) {
+        if (!takesWord(args[i + 1])) return null;
+        i++;
+      }
       continue;
     }
     return false;
@@ -292,7 +304,12 @@ function configReads(args: string[], rest: string[]): boolean {
       if (!w.startsWith("-") || w === "-") continue;
       if (CONFIG_GET_FLAGS.has(w)) continue;
       if (CONFIG_GET_VALUES.has(w.split("=")[0])) {
-        if (!w.includes("=") && takesWord(args[i + 1])) i++;
+        // a value it needs takes the next word whatever it is, so one that starts with `-` asks (item 287b, the second
+        // review of #1221)
+        if (!w.includes("=")) {
+          if (!takesWord(args[i + 1])) return false;
+          i++;
+        }
         continue;
       }
       return false;
@@ -309,7 +326,12 @@ function configReads(args: string[], rest: string[]): boolean {
       continue;
     }
     if (CONFIG_VALUES.has(name)) {
-      if (!w.includes("=") && takesWord(args[i + 1])) i++;
+      // as above: `git config --file --list core.editor vim` writes the setting into a file named `--list`, and
+      // `--list` was read as one more option that reads
+      if (!w.includes("=")) {
+        if (!takesWord(args[i + 1])) return false;
+        i++;
+      }
       continue;
     }
     return false;
@@ -551,8 +573,9 @@ function gitStep(words: string[], where: Where): Verdict {
     case "clean":
       // `-x` and `-X` take the files git ignores too: the agents' local settings, keys, what the developer keeps out of git,
       // so they are on the list of a dry run only, which deletes nothing. A dry run is a `-n` git reads as one (item 287b):
-      // in `-e -n` it is the pattern of the files kept, and after `--` the name of a file to delete. A `-n` written beside
-      // an option the dry run's list does not have (`-n -f`) asks rather than reading as the delete.
+      // in `-e -n` it is the pattern of the files kept, and after `--` the name of a file to delete. A `-n` beside an option
+      // the dry run's list does not have asks when written apart (`-n -f`), and bundled with it (`-nf`) reads as the
+      // delete the write list takes: git does neither, but each asks at least where the dry run would.
       if (readFlag("git clean", args, "-n --dry-run")) return listed("git clean");
       if (hasExactly(args, "-n", "--dry-run")) return unread();
       return writeOptions("git clean", args) ? del() : unread();
@@ -574,7 +597,7 @@ function gitStep(words: string[], where: Where): Verdict {
     }
     case "branch":
       // a listing is read by `onlyLists`; anything else by the list of what makes, moves, copies or deletes one
-      if (!onlyLists(args, "branch") && !writeOptions("git branch", args)) return unread();
+      if (onlyLists(args, "branch") === null || (!onlyLists(args, "branch") && !writeOptions("git branch", args))) return unread();
       if (has(args, "-d", "-D", "--delete")) return del();
       // a branch moved to another commit, or another renamed or copied over it, loses its commits as a reset does (item 120)
       if (has(args, "-f", "--force", "-M", "-C")) return moving(del(say("kit.say.discard")));
@@ -583,7 +606,7 @@ function gitStep(words: string[], where: Where): Verdict {
       if (onlyLists(args, "branch")) return verifiesSignature(args) ? unknownProgram("git") : history();
       return moving(change());
     case "tag": {
-      if (!onlyLists(args, "tag") && !writeOptions("git tag", args)) return unread();
+      if (onlyLists(args, "tag") === null || (!onlyLists(args, "tag") && !writeOptions("git tag", args))) return unread();
       if (has(args, "-d", "--delete")) return del();
       if (onlyLists(args, "tag")) return verifiesSignature(args) ? unknownProgram("git") : history();
       // the tag it makes, by its name, for a push of it later (item 120): its first word that is no option and no option's

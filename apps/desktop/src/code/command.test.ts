@@ -235,7 +235,9 @@ describe("what a step does", () => {
   });
 
   it("calls a reading program that writes a file a change", () => {
-    for (const line of ["uniq a.txt b.txt", "xxd -r dump.hex out.bin", "xxd a.bin a.hex", "less -o log.txt a.txt", "file -C"]) expect([line, action(line)]).toEqual([line, "change"]);
+    // xxd's `-r`, which writes the bytes a dump describes, is on no list since item 287b's second review, so it asks
+    for (const line of ["uniq a.txt b.txt", "xxd -p dump.bin out.hex", "xxd a.bin a.hex", "less -o log.txt a.txt", "file -C"]) expect([line, action(line)]).toEqual([line, "change"]);
+    expect(action("xxd -r dump.hex out.bin")).toBe("unknown");
     // file's `-m` reads the magic file it names, which is not on its list (item 287), so with it `-C` asks (item 287b)
     expect(action("file -C -m magic")).toBe("unknown");
     expect(action("uniq in.txt .git/hooks/pre-commit")).toBe("unknown");

@@ -362,8 +362,17 @@ export function classify(words: string[], where: Where): Verdict {
   // refusal does not read through a change (item 287b), so it asks
   if (name === "unzip" && !["-l", "-t", "-v", "-Z"].includes(words[1] ?? "")) return unknownProgram(name);
   // gunzip writes the file named after the archive, its ending taken off. `--uncompress` is gzip's other name for `-d`
-  // (`gzip -h` on this Mac, item 287b). `-r` is on no list (`writes.ts`): the files it writes are named by no word.
-  if ((name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress", "--uncompress"))) && words.slice(1).some((w) => !w.startsWith("-") && guardedPath(w.replace(/(\.gz|\.z|-gz|-z|_z)$/i, ""), where))) return unknownProgram(name);
+  // (`gzip -h` on this Mac, item 287b). `-r` is on no list (`writes.ts`): the files it writes are named by no word. This
+  // Mac's gzip takes off `.bz2`, `.xz`, `.lz`, `.zst` and more as well as `.gz` (item 287b, the second review of #1221:
+  // `gzip -df package.json.xz` wrote package.json), so each name is checked with its last ending taken off, with gzip's
+  // endings that have no dot (`-gz`, `-z`, `_z`) taken off, and with a `.tgz` and the like read as the `.tar` it writes.
+  // A word after `--` is a file whatever it starts with.
+  if (name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress", "--uncompress"))) {
+    const end = words.indexOf("--");
+    const files = end < 0 ? words.slice(1).filter((w) => !w.startsWith("-")) : [...words.slice(1, end).filter((w) => !w.startsWith("-")), ...words.slice(end + 1)];
+    const written = (w: string) => [w.replace(/\.[^./\\]+$/, ""), w.replace(/(-gz|-z|_z)$/i, ""), w.replace(/\.t(gz|az|bz2?|xz|zst)$/i, ".tar")];
+    if (files.some((w) => written(w).some((x) => guardedPath(x, where)))) return unknownProgram(name);
+  }
   if (CHANGES.has(name)) return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
   if (name === "rsync") {
     if (words.slice(1).some((w) => SCP_LIKE.test(w) || /^[^/\s]+:/.test(w))) return sends();
@@ -396,10 +405,18 @@ export function classify(words: string[], where: Where): Verdict {
       }
       if (RUNNER_FLAGS[name].has(w) || RUNNER_JOINED[name].test(w)) continue;
       if (values.has(w.split("=")[0])) {
-        // make's `-j` and `-l` take a number after them only when one is there (GNU make's manual: `-j [jobs]`); no value
-        // option takes a word that starts with `-` (item 120: `make -j --file=other.mk test` runs the other file's test)
+        // make's `-j` and `-l` take a number after them only when one is there (GNU make's manual: `-j [jobs]`), so the
+        // option after them is read as one (item 120: `make -j --file=other.mk test` runs the other file's test, and asks).
+        // Every other value option needs its value and takes the next word whatever it is (getopt, pflag) or refuses to
+        // start (clap), so one that starts with `-`, or none, asks (item 287b, the second review of #1221: `make -C -n
+        // deploy` runs deploy in a folder named `-n`, which was read as a dry run).
         const optional = name === "make" && ["-j", "--jobs", "-l", "--load-average"].includes(w);
-        if (!w.includes("=") && takesWord(words[i + 1]) && (!optional || /^[0-9.]+$/.test(words[i + 1]))) i++;
+        if (!w.includes("=")) {
+          if (optional) {
+            if (/^[0-9.]+$/.test(words[i + 1] ?? "")) i++;
+          } else if (!takesWord(words[i + 1])) return unknownProgram(name);
+          else i++;
+        }
         continue;
       }
       return unknownProgram(name);
