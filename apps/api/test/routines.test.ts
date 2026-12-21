@@ -2023,6 +2023,131 @@ describe("draft routines and idempotent createId (#1126)", () => {
     expect((await failA)?.status).toBe(409);
     expect(await clockOf(s.tenant, doubleFailDraft.id)).toEqual({});
   });
+
+  it("preserves Resume A's active clock when Resume B persists its token then loses the clock-write response and cleans up after A commits", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+
+    for (const [label, trigger] of [
+      ["daily", { kind: "daily" as const, at: "08:00" }],
+      ["monthly", { kind: "monthly" as const, day: 20, at: "08:00" }],
+    ] as const) {
+      const draft = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+        name: `Lost clock-write ${label} draft`,
+        action: "brief",
+        member: "ton",
+        trigger,
+        draft: true,
+      })).body.routine;
+
+      let onAReachedCommit: () => void = () => {};
+      const aReachedCommit = new Promise<void>((resolve) => {
+        onAReachedCommit = resolve;
+      });
+      let releaseACommit: () => void = () => {};
+      const aCommitGate = new Promise<void>((resolve) => {
+        releaseACommit = resolve;
+      });
+
+      const envA = {
+        ...bindings,
+        TENANT: {
+          idFromName: (id: string) => bindings.TENANT.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.TENANT.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const u = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+                if (u.includes("/routines/resume")) {
+                  onAReachedCommit();
+                  await aCommitGate;
+                }
+                return real.fetch(input, init);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      let onBDeleteReached: () => void = () => {};
+      const bDeleteReached = new Promise<void>((resolve) => {
+        onBDeleteReached = resolve;
+      });
+      let releaseBDelete: () => void = () => {};
+      const bDeleteGate = new Promise<void>((resolve) => {
+        releaseBDelete = resolve;
+      });
+
+      const envB = {
+        ...bindings,
+        SCHEDULES: {
+          idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+          get: (id: DurableObjectId) => {
+            const real = bindings.SCHEDULES.get(id);
+            return {
+              fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+                const req = input instanceof Request ? input : new Request(input, init);
+                if (req.method === "POST" && req.url.includes("/routine-clocks")) {
+                  // Persist B's token inside ScheduleObject, then lose the response so ensureClocks returns false.
+                  const persisted = await real.fetch(req);
+                  await persisted.body?.cancel();
+                  return new Response("lost after persist", { status: 500 });
+                }
+                if (req.method === "DELETE" && req.url.includes(`/routine-clocks/${draft.id}`)) {
+                  // Pause B between B's draft read and B's conditional removeClock.
+                  onBDeleteReached();
+                  await bDeleteGate;
+                }
+                return real.fetch(req);
+              },
+            };
+          },
+        } as unknown as DurableObjectNamespace,
+      };
+
+      // 1. Resume A writes its clock ([A]) and holds before committing the store resume.
+      const promiseA = routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: draft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        envA,
+        {} as ExecutionContext,
+      );
+      await aReachedCommit;
+
+      // 2. Resume B persists its token ([A, B]), loses the clock-write response, reads still-draft, and pauses at removeClock.
+      const promiseB = routinesRoute(
+        new Request("https://api.test/v1/routines/resume", {
+          method: "POST",
+          headers: { ...owner, "content-type": "application/json" },
+          body: JSON.stringify({ routineId: draft.id }),
+        }),
+        new URL("https://api.test/v1/routines/resume"),
+        envB,
+        {} as ExecutionContext,
+      );
+      await bDeleteReached;
+
+      // 3. Resume A commits its store activation while B is paused before conditional removeClock.
+      releaseACommit();
+      const resA = await promiseA;
+      expect(resA?.status).toBe(200);
+      expect(((await resA?.json()) as { routine: RoutineView }).routine.paused).toBe(false);
+
+      // 4. Release B's cleanup: B returns 503 clock_unavailable and removes only B's token, preserving A's active clock.
+      releaseBDelete();
+      const resB = await promiseB;
+      expect(resB?.status).toBe(503);
+      expect(await resB?.json()).toEqual({ error: "clock_unavailable" });
+
+      const clock = await clockOf(s.tenant, draft.id);
+      if (label === "daily") expect(clock.schedule).toMatchObject({ routineId: draft.id });
+      else expect(clock.timer).toMatchObject({ tenant: s.tenant });
+    }
+  });
 });
 
 type ClaimOutcome = { outcome: string };
