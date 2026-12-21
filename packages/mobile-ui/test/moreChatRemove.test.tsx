@@ -1067,4 +1067,26 @@ describe("PhoneFrame + More cloud chat removal integration (item 339c)", () => {
     expect(screen.getByTestId("more-cloud-chats").contains(document.activeElement)).toBe(true);
     expect(document.activeElement?.getAttribute("data-cloud")).toBe("cht-2");
   });
+
+  it("keeps More open when tapped on the first shell commit before the opening effect runs", async () => {
+    stubMedia(false);
+    const server = cloudServer();
+    let clicked = false;
+    const observer = new MutationObserver(() => {
+      if (clicked) return;
+      const tab = document.querySelector<HTMLButtonElement>("[data-testid='shell-tab-more']");
+      if (!tab) return;
+      clicked = true;
+      observer.disconnect();
+      fireEvent.click(tab);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      renderFrame(server.transport);
+      expect(await screen.findByTestId("more-cloud-chats")).toBeTruthy();
+      expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.more"]);
+    } finally {
+      observer.disconnect();
+    }
+  });
 });

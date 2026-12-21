@@ -562,6 +562,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
   }, [sharing, showReads, reads.owner, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
+  // Mirrors `stack` synchronously so an explicit tap before the initial `opening` effect runs is never overwritten by it.
+  const stackNow = useRef(stack);
+  stackNow.current = stack;
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
   menuOpen.current = menu;
@@ -971,18 +974,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const opensOn = opening && startChat === null ? firstChat(chats) : null;
   const opensHost = opensOn?.host, opensChat = opensOn?.row.chat;
   useEffect(() => {
-    if (!opening) return;
+    if (!opening || stackNow.current !== null) return;
     if (startHost !== null && startChat !== null) {
       const at: ChatPlace = { host: startHost, chat: startChat };
       setShown((was) => forgetSheets(was, at));
-      setStack(pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
+      setStack((was) => was ?? pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
       return;
     }
     if (entries.length === 0 && !cloudOn && controls.hasPendingDeletion) {
-      setStack(rootOf<Page>({ kind: "more" }));
+      setStack((was) => was ?? rootOf<Page>({ kind: "more" }));
       return;
     }
-    setStack(rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
+    setStack((was) => was ?? rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
   }, [opening, opensHost, opensChat, startHost, startChat, entries.length, cloudOn, controls.hasPendingDeletion]);
 
   // The chat on screen is the one its Mac has open: ask for it when the page is a chat, and again if the Mac comes up late.
@@ -1076,6 +1079,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setCalling(false);
     setSheet(null);
     if (!keepRemoving) setRemoving(null);
+    stackNow.current = next;
     setStack(next);
     setMenu(false);
     putTop(null);
