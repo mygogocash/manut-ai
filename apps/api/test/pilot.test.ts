@@ -1071,6 +1071,8 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       goes: { messages: 2, replies: 1, payments: 1, lineConnected: true },
       state: "awaiting_owner",
       expiresAt: asked.body.expiresAt,
+      requestedBy: "operator",
+      lifetimeHours: 24,
     } });
   });
 
@@ -1083,7 +1085,8 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     expect(decided.status).toBe(200);
     expect(decided.body).toEqual({ shopName: "Baan Somtam",
       goes: { messages: 2, replies: 1, payments: 1, lineConnected: true },
-      state: "deleted", expiresAt: asked.body.expiresAt, decidedAt: expect.any(String) });
+      state: "deleted", expiresAt: asked.body.expiresAt, decidedAt: expect.any(String),
+      requestedBy: "operator", lifetimeHours: 24 });
 
     const { deletion } = await deletionRecord(shop.tenant);
     expect(deletion?.counts).toMatchObject({ tasksWiped: 1, connectionsWiped: 1 });
@@ -1098,6 +1101,44 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     });
     // The confirmation outlives the shop, so its link still says what happened, with what the shop held.
     expect((await deletionView(token)).body).toEqual(decided.body);
+  });
+
+  it("leaves superseded legacy 24-hour confirmations unattributed instead of guessing operator", async () => {
+    const { shop } = await liveShopWithData();
+    const first = await askToDelete(shop.tenant);
+    const firstToken = deletionTokenOf(first.body.confirmUrl);
+    const { confirmation } = await deletionRecord(shop.tenant);
+    const firstId = confirmation!.request.id;
+    // Rewrite stored records to simulate a pre-PR 24-hour ownerDeletesShop confirmation (askedBy set, no detail.requestedBy/lifetimeHours).
+    const auth = bindings.AUTH.get(bindings.AUTH.idFromName("auth"));
+    await runInDurableObject(auth, async (_instance, state) => {
+      const recKey = `pilot-deletion:${encodeURIComponent(shop.tenant)}`;
+      const rec = await state.storage.get<DeletionRecord & { askedBy?: string }>(recKey);
+      await state.storage.put(recKey, { ...rec!, deletedBy: null, askedBy: "acct-legacy-owner" });
+      const confKey = `pilot-deletion-confirmation:${encodeURIComponent(shop.tenant)}:${firstId}`;
+      const conf = await state.storage.get<ConfirmationRecord>(confKey);
+      const detail = conf!.request.detail as Record<string, unknown>;
+      const { requestedBy: _r, lifetimeHours: _l, ...legacyDetail } = detail;
+      await state.storage.put(confKey, { ...conf!, request: { ...conf!.request, detail: legacyDetail } });
+    });
+
+    // While current, the deletion record's askedBy identifies it as owner-requested with its 24h lifetime.
+    expect((await deletionView(firstToken)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "owner",
+      lifetimeHours: 24 });
+    expect((await decideDeletion(firstToken, false)).body).toMatchObject({ state: "declined", requestedBy: "owner",
+      lifetimeHours: 24 });
+
+    // Once a newer request supersedes the deletion record, the legacy 24h confirmation cannot prove requester, so
+    // requestedBy is omitted (never misattributed as "operator") on both 200 views and 410 expiry.
+    expect((await askToDelete(shop.tenant)).status).toBe(202);
+    const superseded = await deletionView(firstToken);
+    expect(superseded.status).toBe(200);
+    expect(superseded.body.state).toBe("declined");
+    expect(superseded.body.requestedBy).toBeUndefined();
+    expect(superseded.body.lifetimeHours).toBe(24);
+    const expiredFirst = await mintDeletionToken(LINK_SECRET,
+      { tenant: shop.tenant, confirmationId: firstId, expiresAtMs: Date.now() - 1000 });
+    expect(await deletionView(expiredFirst)).toEqual({ status: 410, body: { error: "link_expired", lifetimeHours: 24 } });
   });
 
   it("deletes nothing when the owner keeps their data, and a new request asks again with a new link", async () => {
@@ -1172,8 +1213,14 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       { ...claim, confirmationId: crypto.randomUUID(), expiresAtMs: Date.now() + 3600_000 });
     const tampered = `${nowhere.split(".")[0]}.${mac}`;
 
-    expect(await deletionView(expired)).toEqual({ status: 410, body: { error: "link_expired" } });
-    expect(await decideDeletion(expired, true)).toEqual({ status: 410, body: { error: "link_expired" } });
+    expect(await deletionView(expired)).toEqual({ status: 410,
+      body: { error: "link_expired", requestedBy: "operator", lifetimeHours: 24 } });
+    expect(await decideDeletion(expired, true)).toEqual({ status: 410,
+      body: { error: "link_expired", requestedBy: "operator", lifetimeHours: 24 } });
+    // An expired token whose confirmation does not exist still answers 410 without claiming a requester.
+    const expiredNowhere = await mintDeletionToken(LINK_SECRET,
+      { ...claim, confirmationId: crypto.randomUUID(), expiresAtMs: Date.now() - 1000 });
+    expect(await deletionView(expiredNowhere)).toEqual({ status: 410, body: { error: "link_expired" } });
     for (const bad of [forged, tampered, `${payload}.${"A".repeat(43)}`, "garbage", nowhere]) {
       expect(await deletionView(bad)).toEqual({ status: 404, body: { error: "link_invalid" } });
       expect(await decideDeletion(bad, true)).toEqual({ status: 404, body: { error: "link_invalid" } });
@@ -1198,8 +1245,12 @@ describe("deleting a live shop needs its owner's confirmation", () => {
       await state.storage.put(key, { ...stored, request: { ...stored!.request, expiresAt: Date.now() - 1000 } });
     });
 
-    expect((await deletionView(token)).body.state).toBe("expired");
-    expect(await decideDeletion(token, true)).toEqual({ status: 410, body: { error: "link_expired" } });
+    const expiredView = await deletionView(token);
+    expect(expiredView.body.state).toBe("expired");
+    expect(expiredView.body.requestedBy).toBe("operator");
+    expect(expiredView.body.lifetimeHours).toBe(24);
+    expect(await decideDeletion(token, true)).toEqual({ status: 410,
+      body: { error: "link_expired", requestedBy: "operator", lifetimeHours: 24 } });
     expect(await messages(shop.tenant)).toHaveLength(2);
     expect((await listedShop(shop.tenant))?.deletion).toMatchObject({ state: "expired" });
 
@@ -1227,7 +1278,8 @@ describe("deleting a live shop needs its owner's confirmation", () => {
     expect((await linkPost(deletionToken, "decision", { approve: true })).status).toBe(404);
     expect(await messages(shop.tenant)).toHaveLength(2);
     expect((await view(replyToken)).body).toMatchObject({ state: "proposed", needsConsent: true });
-    expect((await deletionView(deletionToken)).body.state).toBe("awaiting_owner");
+    expect((await deletionView(deletionToken)).body).toMatchObject({ state: "awaiting_owner", requestedBy: "operator",
+      lifetimeHours: 24 });
     expect(pushes()).toHaveLength(0);
 
     // The separation is in the MAC itself: a payload each check would accept, signed with the real secret under
