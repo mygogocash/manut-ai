@@ -2,7 +2,7 @@
 // These live together, in one file, because each calls `classify` and `classify` calls each, and a file may not import the one that imports it.
 import { type Where } from "./types";
 import { has, hasIn, live, noOptions, operands, optName, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
-import { PKG_ADDRESS, PM_OWN, pmNext, script, strangePmOption } from "./packages";
+import { pkgAddress, PM_OWN, pmNext, script, strangePmOption } from "./packages";
 import { knownOptions, optionsOf } from "./options";
 import { checker, CHECKERS, checkOptions, FRAMEWORKS, RUNNER_FLAGS, RUNNER_JOINED, RUNNER_VALUES } from "./checkers";
 import { parts, resolve, SCP_LIKE, URL_LIKE, within } from "./paths";
@@ -46,8 +46,13 @@ function packageManager(words: string[], where: Where): Verdict {
   // A package manager's own subcommand reads the options after it as its own, as npm reads every option, so each must be
   // one it is read with (item 287b): `pnpm install --config.script-shell=./x.sh` runs every install script through the
   // shell it names. exec, x and dlx hand theirs to the tool they run, which `tool` reads, and config asks on any below.
-  // pnpm hands view, info and show to npm (`pnpm view --help` prints npm's), so their options are read with npm's lists
-  const lists = pm === "pnpm" && ["view", "info", "show"].includes(sub) ? "npm" : pm;
+  // pnpm hands view, info and show to npm (`pnpm view --help` prints npm's), so their options are read with npm's lists.
+  // It does so only for its first word (a `switch` on it in pnpm's own code), and it has no explain: after an option, or
+  // explain anywhere, it runs a program of that name (item 287b, the fifth review of #1221), and `pnpm --silent view
+  // '+!touch pwned' +q package.json` runs vim's `view`, which runs the command.
+  const toNpm = pm === "pnpm" && ["view", "info", "show"].includes(sub) && at === 1;
+  const asProgram = pm === "pnpm" && (["view", "info", "show"].includes(sub) ? at !== 1 : sub === "explain");
+  const lists = toNpm ? "npm" : pm;
   if (PM_OWN.has(sub) && !["exec", "x", "dlx", "config"].includes(sub) && strangePmOption(words, head, words.length, lists, false)) return unknownProgram(pm);
   if (["add", "install", "i", "in", "ci"].includes(sub)) {
     if (sub === "ci" || !rest.length) return v("install", say("kit.say.installAll"), head);
@@ -81,13 +86,13 @@ function packageManager(words: string[], where: Where): Verdict {
     if (rest[0] !== "get" || after.some((w) => w.startsWith("-")) || rest.slice(1).some((w) => /auth|token|passw|secret|cert|key/i.test(w))) return thisMac();
     return v("read", say("kit.say.read"));
   }
-  if (["ls", "list", "why", "outdated", "view", "info", "show", "root", "bin", "help", "doctor", "explain", "licenses", "--version", "-v"].includes(sub)) {
+  if (!asProgram && ["ls", "list", "why", "outdated", "view", "info", "show", "root", "bin", "help", "doctor", "explain", "licenses", "--version", "-v"].includes(sub)) {
     // Asking a registry the agent named, or about a package by its address, reaches that computer. The address counts in
     // any word after the subcommand, and joined to an option, whoever reads that option's value (item 287b, the fourth
     // review of #1221): pnpm hands `view` to npm, which reads `--filter` as a flag, so `pnpm view --filter
     // git@host:x/y.git` asked that host for the address, while pnpm's own list had stepped over it as the filter's value.
     const named = words.slice(head).flatMap((w) => [w, w.slice(w.indexOf("=") + 1)]);
-    if (has(words, "--registry") || words.some((w) => /^--@[^=\s]*:registry/.test(w)) || named.some((w) => PKG_ADDRESS.test(w))) return sends();
+    if (has(words, "--registry") || words.some((w) => /^--@[^=\s]*:registry/.test(w)) || named.some(pkgAddress)) return sends();
     return v("read", say("kit.say.read"));
   }
   if (["create", "init", "link"].includes(sub)) return unknownProgram(pm);
