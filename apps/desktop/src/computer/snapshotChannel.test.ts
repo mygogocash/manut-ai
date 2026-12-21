@@ -498,6 +498,18 @@ describe("the page's side of the snapshot's key", () => {
     expect(await third.openHanded({ cleared: 2, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "notice" });
   });
 
+  // The unconfirmed mark is the desktop app's alone: a page in a browser never writes it and has no shell to confirm it by, so it does not
+  // read it either, and a mark found in its storage refuses no press.
+  it("leaves a page in a browser opening presses when its storage holds the desktop app's unconfirmed mark", async () => {
+    vi.stubGlobal("window", {});
+    const kept = storage(() => false);
+    kept.set("manut.snapshotUnconfirmed", "1");
+    const snap = await import("./snapshot");
+    expect(await snap.openHanded({ kind: "needs", what: "accessibility" }, false)).toEqual({ to: "notice" });
+    expect(await noticeKind()).toBe("needs");
+    expect(tauri.invoked).toEqual([]);
+  });
+
   // CodeRabbit on #1180, its fourth round: on a page loaded again after a sign-out its storage refused, the shell answers the next sign-out
   // with a number above the page's own count. A message the next person sends while an answer runs waits under the page's count, and the
   // shell's number, coming after it, is the snapshots' alone: the message still goes when the turn ends.

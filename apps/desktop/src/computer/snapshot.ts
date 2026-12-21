@@ -368,8 +368,9 @@ function saveUnconfirmed(on: boolean): void {
 }
 
 /** A sign-out a page before this one ran and the shell had not confirmed (`SNAPSHOT_UNCONFIRMED_KEY`): this page starts with it unconfirmed,
- *  and tells the shell of it before it listens (`startSnapshots`). */
-const carriedUnconfirmed = readSavedUnconfirmed();
+ *  and tells the shell of it before it listens (`startSnapshots`). Read in the desktop app alone, as only there is it written
+ *  (`snapshotCleared`): a page in a browser has no shell to confirm it by, so a mark found there would refuse every press while it stays. */
+const carriedUnconfirmed = typeof window !== "undefined" && inTauri() && readSavedUnconfirmed();
 /** The deliberate sign-outs this page has told the shell of, in order, and the latest of them the shell confirmed: answered with a number
  *  at least the one it was told, which only `Snap::signed_out` gives, moving the shell past every press read before it. A listen and a word
  *  said again never confirm one, since they only keep the higher of two numbers. While the latest is not confirmed, no press is opened
@@ -394,7 +395,10 @@ function confirmSignOut(seq: number, sent: number, n: unknown): void {
  *  page takes it up (`takeUp`). The page's own move is not enough: a page whose storage refused an earlier sign-out's number and loaded
  *  again moves to the number the shell gave that one, under which a press of the person signing out now may have been read (CodeRabbit on
  *  #1180). Until the answer is taken up, no press is opened (`openHanded`), and after a refusal or a lost answer none is until a later
- *  sign-out's word is confirmed or the page loads again. Main's alone, as `snapshot_listen` is. Nothing tries the word again. */
+ *  sign-out's word is confirmed. Main's alone, as `snapshot_listen` is. Within one load of the page nothing tries a refused or lost word
+ *  again, and a later sign-out's own word stands in for it. Across a reload the page carries the sign-out over unconfirmed in its session
+ *  storage (`manut.snapshotUnconfirmed`), and the page loaded again tells the shell of it before it listens (`startSnapshots`), and
+ *  tells it again only when `startSnapshots` runs again after a listen that failed. */
 export function snapshotCleared(): void {
   fence += 1;
   saveFence(fence);
@@ -445,7 +449,7 @@ export function startSnapshots(): void {
           try {
             confirmSignOut(1, sent, await invoke("snapshot_cleared", { cleared: sent }));
           } catch {
-            // stays unconfirmed: no press opens until a later sign-out is confirmed
+            // stays unconfirmed: no press opens until a later sign-out is confirmed, or a later load of the page confirms it
           }
         }
         // ready to hear before the shell may send: a press that comes the moment it holds the channel is not lost

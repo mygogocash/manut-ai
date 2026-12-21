@@ -322,7 +322,7 @@ person", so this is the design, written before the code, and what was built from
   and tells the shell, at each sign-out, the number that sign-out moved it to, taken as the sign-out is said, so two
   sign-outs close together tell the shell two numbers and leave it level with the page. Until that answer comes the page opens no press, since its own number may then be one
   the shell gave an earlier sign-out, and the person presses again. A word the shell did not confirm (refused, lost, or
-  never sent because the page could not load the shell's API) keeps that refusal, with nothing said to the shell again,
+  never sent because the page could not load the shell's API) keeps that refusal, with nothing said to the shell again during that load,
   until a later sign-out's word is confirmed with a number at least the one it was told, which moves the shell past every
   press read before it, even while an earlier word has no answer (`snapshotCleared`, `openHanded`); a listen's answer
   confirms none. The page keeps the unconfirmed sign-out in its session storage (`manut.snapshotUnconfirmed`), so a page
