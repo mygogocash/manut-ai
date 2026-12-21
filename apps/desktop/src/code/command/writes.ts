@@ -1,7 +1,7 @@
 // The options a step that writes, deletes or sends may have (item 287b): the file programs, git's changing subcommands,
 // gh's, docker's and cargo's, each read from its own manual or `--help` on the Mac that built them.
 // Its own file because the lists are long and are changed by reading a program's own help, as `reads.ts` is for the reads.
-import { optionsOf, type Known } from "./options";
+import { optionNames, optionsOf, type Known } from "./options";
 
 // ---- why there are lists here (item 287b) ------------------------------------------------------------------------------
 //
@@ -17,7 +17,9 @@ import { optionsOf, type Known } from "./options";
 // their options were not read there. Every list is matched as written (`literal`): a shortened name asks.
 
 /** The file programs (macOS's own manuals). Left out, and why: cp's `-s` and `-l` (a link makes a later change land where
- *  it leads); install's `-s` (it runs strip), `-l` (links) and its owner, group, flags, destination and log options; gzip's
+ *  it leads); cp's and chmod's `-H` and `-L`, which follow the links they meet (a copy then reads, and a mode change
+ *  writes, wherever a link inside the project leads, outside it too, where no path check looks), as rsync's and tar's are
+ *  left out below; install's `-s` (it runs strip), `-l` (links) and its owner, group, flags, destination and log options; gzip's
  *  and gunzip's `-N` (the name it writes comes from inside the archive) and `-S` (with a suffix of its own, the file gunzip
  *  writes is no longer the archive's name with `.gz` taken off, which the check of a protected path reads); rsync's deletes
  *  (`--delete` and its kinds, `--remove-source-files`, `--max-delete`, `--force`), its programs and network (`-e`, `--rsh`,
@@ -36,19 +38,22 @@ const FILES: Record<string, Known> = {
   tee: { flags: "-a -i" },
   mkdir: { flags: "-p -v", values: "-m" },
   touch: { flags: "-a -c -h -m", values: "-A -r -t -d" },
-  cp: { flags: "-R -r -H -L -P -f -i -n -a -c -N -p -S -v -X -x" },
+  cp: { flags: "-R -r -P -f -i -n -a -c -N -p -S -v -X -x" },
   mv: { flags: "-f -i -n -h -v" },
-  // a mode that starts with `-` (`-x`, `-wx`) is the mode, and ends chmod's options (`chmodOptions`)
-  chmod: { flags: "-f -h -v -R -H -L -P" },
+  // a mode that starts with `-` (`-x`, `-wx`) is the mode, and ends chmod's options (`chmodWords`)
+  chmod: { flags: "-f -h -v -R -P" },
   install: { flags: "-b -C -c -d -p -S -v", values: "-B -m" },
   truncate: { flags: "-c", values: "-s -r" },
   // `gzip -h` on that Mac (Apple gzip 487.60.2), whose `-L` has no long form there. `-c` (`--stdout`, `--to-stdout`) is
   // left out: it prints what it decompresses, and the key-file refusal reads only a step that reads, so a key file's text
-  // would show through a change (`gunzip -c .env.gz`)
+  // would show through a change (`gunzip -c .env.gz`). So is `-r` (`--recursive`, item 287b, the review of #1221): it
+  // compresses each file in the folders it names, putting `<name>.gz` in its place, or decompresses each archive there,
+  // and none of those names is a word the check of a protected path reads (`gzip -r .` replaces `.claude/settings.json`
+  // and every file in `.git`, and `gzip -dr .` writes whatever an archive's name says)
   gzip: {
     flags: [
       "-1 -2 -3 -4 -5 -6 -7 -8 -9 --fast --best -d --decompress --uncompress -f --force -h --help -k --keep -L -l --list",
-      "-n --no-name -q --quiet -r --recursive -t --test -V --version -v --verbose",
+      "-n --no-name -q --quiet -t --test -V --version -v --verbose",
     ].join(" "),
   },
   // its own lists of patterns end at the next option: the patterns after the first are read as files, which only asks more
@@ -97,10 +102,14 @@ function tarWords(args: readonly string[]): string[] {
   return [...out, ...args.slice(next)];
 }
 
+/** A chmod mode that starts with `-` (`-x`, `-wx`), which chmod takes for the mode, not for options. */
+const CHMOD_MODE = /^-[rwxXstugo]+$/;
+
 /** chmod's options are the words before its mode: a mode may start with `-` (`chmod -x f`, `chmod -R -wx d`, tried on this
- *  Mac), and chmod takes it for the mode, as it does the first word that is no option. */
+ *  Mac), and chmod takes it for the mode, as it does the first word that is no option. macOS's chmod reads no option after
+ *  its mode (`chmod 644 -R d` names a file `-R`). */
 function chmodWords(args: readonly string[]): string[] {
-  const at = args.findIndex((w) => !w.startsWith("-") || w === "-" || w === "--" || /^-[rwxXstugo]+$/.test(w));
+  const at = args.findIndex((w) => !w.startsWith("-") || w === "-" || w === "--" || CHMOD_MODE.test(w));
   return at < 0 ? [...args] : args.slice(0, at);
 }
 
@@ -109,13 +118,16 @@ const isOption = (w: string) => w.startsWith("-") && w !== "-";
 
 /** Whether every option of a file program is on its list (item 287b). unzip takes only the one word that says it lists,
  *  tests or describes (read before this) and no other option. On a GNU system none has a list, since GNU's options were
- *  not read, so any option before `--` asks there, a tar's first word spelled out as its options first. */
+ *  not read, so any option before `--` asks there, a tar's first word spelled out as its options first. GNU's chmod reads
+ *  its options anywhere before `--`, after its mode and its files too (getopt's permutation: `chmod 644 --recursive src`),
+ *  so every word there is looked at, and the one exception is a single mode that starts with `-` (`chmod -x f`). */
 export function fileOptions(name: string, args: readonly string[], gnu: boolean): boolean {
   if (name === "unzip") return !args.slice(1).some(isOption);
-  const words = name === "tar" ? tarWords(args) : name === "chmod" ? chmodWords(args) : [...args];
+  const words = name === "tar" ? tarWords(args) : name === "chmod" && !gnu ? chmodWords(args) : [...args];
   if (gnu) {
     const end = words.indexOf("--");
-    return !(end < 0 ? words : words.slice(0, end)).some(isOption);
+    const options = (end < 0 ? words : words.slice(0, end)).filter(isOption);
+    return name === "chmod" ? options.length <= 1 && options.every((w) => CHMOD_MODE.test(w)) : options.length === 0;
   }
   return optionsOf({ ...FILES[name], literal: true }, words) === null;
 }
@@ -125,12 +137,16 @@ export function fileOptions(name: string, args: readonly string[], gnu: boolean)
 // Left out of every list, so they ask: what signs or checks a signature (`-S`, `--gpg-sign`, `--sign`, `--signed`, `-v`
 // and `--verify` of a tag, `--verify-signatures`, `-u` and `--local-user` of a tag), which runs gpg or whatever the
 // person's settings name; a merge strategy (`-s`, `--strategy`), since one that is not git's own is a program
-// (`git-merge-<name>`); what opens an editor or asks as it goes (`-e`, `--edit`, `-i`, `--interactive`, `-p`, `--patch`,
-// `--edit-todo`, `--edit-description`, `-c` and `--reedit-message`, `--fixup`, `--squash`); a rebase's `-x` and `--exec`;
+// (`git-merge-<name>`); what asks for an editor by name or asks as it goes (`-e`, `--edit`, `-i`, `--interactive`, `-p`,
+// `--patch`, `--edit-todo`, `--edit-description`, `-c` and `--reedit-message`, `--fixup`, `--squash`), though a step with
+// no option can open the person's editor too (a `git commit` with no message on its line; from a terminal, a `git revert`
+// or a merge that makes a commit), which no list can leave out; a rebase's `-x` and `--exec`;
 // what skips the project's hooks, which may be the check that keeps a key out of a commit (`-n` and `--no-verify` of a
 // commit, `--no-verify` of a merge, a rebase, a pull and a push, `--no-post-rewrite`); what reads a message, a list of paths
 // or a template from a file (`-F` and `--file` of a merge and a tag, `--pathspec-from-file`); a clean's `-x` and `-X`,
-// which delete what git ignores, the keys among it; what works inside the submodules (`--recurse-submodules`, but a push's,
+// which delete what git ignores, the keys among it; a stash's `-a` and `--all`, which put what git ignores, the keys among
+// it, into a stash commit among git's own objects, where a later step can read or send it (item 287b, the review of
+// #1221); what works inside the submodules (`--recurse-submodules`, but a push's,
 // which `push` reads and sends live); an upstream set as a branch is made (`--track`, `--set-upstream` of a pull, a
 // branch's `-u`); a fetch's `--force`, `--upload-pack`, `--refmap` and `--server-option`; a repository made elsewhere
 // (`--separate-git-dir`, `--template`); and update-ref's `--stdin`. A commit's `-F`, `--file`, `-t` and `--template` are on
@@ -197,7 +213,9 @@ const GIT: Record<string, Known> = {
     flags: "--quit --continue --abort --skip -n --no-commit --commit --no-edit -s --signoff --no-signoff --rerere-autoupdate --no-rerere-autoupdate --reference",
     values: "--cleanup -m --mainline -X --strategy-option",
   },
-  // `--rebase` is read only bare: `--rebase=interactive` opens an editor
+  // `--rebase` is read only bare: `--rebase=interactive` opens an editor. `-j` and `--jobs` take the next word, though git
+  // 2.54's help writes their value as optional: pull hands `--jobs` to fetch alone, before the repository, and fetch takes
+  // the next word as its value, so `git pull -j 4 <address>` fetches from the address (tried on this Mac)
   "git pull": {
     flags: [
       "-v --verbose -q --quiet --progress --no-progress -r --rebase --no-rebase -n --stat --no-stat --compact-summary --squash",
@@ -206,8 +224,8 @@ const GIT: Record<string, Known> = {
       "-k --keep --unshallow --update-shallow -4 --ipv4 -6 --ipv6 --show-forced-updates --no-show-forced-updates",
       "--no-recurse-submodules",
     ].join(" "),
-    values: "--cleanup -X --strategy-option --depth --shallow-since --shallow-exclude --deepen --negotiation-tip",
-    optional: "--log -j --jobs",
+    values: "--cleanup -X --strategy-option --depth --shallow-since --shallow-exclude --deepen --negotiation-tip -j --jobs",
+    optional: "--log",
   },
   // every option that makes a push go live or delete is here, read by `push` as it was, and none that runs a program
   "git push": {
@@ -234,7 +252,7 @@ const GIT: Record<string, Known> = {
     values: "-m --message --trailer --cleanup --contains --no-contains --merged --no-merged --sort --points-at --format",
     optional: "-n --column --color",
   },
-  "git stash push": { flags: "-k --keep-index --no-keep-index -S --staged -q --quiet -u --include-untracked --no-include-untracked -a --all", values: "-m --message" },
+  "git stash push": { flags: "-k --keep-index --no-keep-index -S --staged -q --quiet -u --include-untracked --no-include-untracked", values: "-m --message" },
   "git stash apply": { flags: "-q --quiet --index" },
   "git stash drop": { flags: "-q --quiet" },
   "git worktree add": {
@@ -328,12 +346,14 @@ const OTHERS: Record<string, Known> = {
   // what `cargo fmt` hands rustfmt after `--`: `--backup`, `--emit`, `--config`, `--config-path` and `--print-config` are
   // left out, since each writes or reads a file or sets what it does
   rustfmt: { flags: "--check -l --files-with-diff -v --verbose -q --quiet", values: "--edition --style-edition --color" },
+  // `-p` and `--package` take the next word, though their help writes the value as optional: clap takes one there when it
+  // is no option, and without one cargo add and remove stop with an error and change nothing (tried on this Mac), so
+  // `cargo add -p web serde` adds one package, serde, to the member named web
   "cargo add": {
     flags: `${CARGO_SHARED} --no-default-features --default-features --optional --no-optional --public --no-public -n --dry-run --ignore-rust-version --dev --build`,
-    values: "-F --features --rename --color -m --manifest-path --path --branch --tag --rev --target",
-    optional: "-p --package",
+    values: "-F --features --rename --color -m --manifest-path --path --branch --tag --rev --target -p --package",
   },
-  "cargo remove": { flags: `${CARGO_SHARED} -n --dry-run --dev --build`, values: "--color --target -m --manifest-path", optional: "-p --package" },
+  "cargo remove": { flags: `${CARGO_SHARED} -n --dry-run --dev --build`, values: "--color --target -m --manifest-path -p --package" },
   "cargo update": { flags: `${CARGO_SHARED} -n --dry-run --recursive -w --workspace --ignore-rust-version`, values: "--precise --color -m --manifest-path" },
   "cargo clean": {
     flags: `${CARGO_SHARED} --doc -n --dry-run --workspace -r --release`,
@@ -357,5 +377,16 @@ export const writeOptions = (key: string, args: readonly string[]) => optionsOf(
 export function writeOperands(key: string, args: readonly string[]): string[] {
   const out: string[] = [];
   optionsOf({ ...WRITE_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
+  return out;
+}
+
+/** The values the options `names` take in such a step, read with its list as the program reads them (item 287b): joined,
+ *  bundled after a flag (`gh pr create -dF body.md`), or the next word, and never a word that is another option's value. */
+export function writeValues(key: string, args: readonly string[], names: string): string[] {
+  const want = optionNames(names);
+  const out: string[] = [];
+  optionsOf({ ...WRITE_OPTIONS[key], literal: true }, args, false, (n, value) => {
+    if (want.has(n)) out.push(value);
+  });
   return out;
 }

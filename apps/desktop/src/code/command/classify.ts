@@ -361,8 +361,9 @@ export function classify(words: string[], where: Where): Verdict {
   // it lists, tests or describes the archive: `-p` prints what it holds, a key file's text among it, which the key-file
   // refusal does not read through a change (item 287b), so it asks
   if (name === "unzip" && !["-l", "-t", "-v", "-Z"].includes(words[1] ?? "")) return unknownProgram(name);
-  // gunzip writes the file named after the archive, its ending taken off
-  if ((name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress"))) && words.slice(1).some((w) => !w.startsWith("-") && guardedPath(w.replace(/(\.gz|\.z|-gz|-z|_z)$/i, ""), where))) return unknownProgram(name);
+  // gunzip writes the file named after the archive, its ending taken off. `--uncompress` is gzip's other name for `-d`
+  // (`gzip -h` on this Mac, item 287b). `-r` is on no list (`writes.ts`): the files it writes are named by no word.
+  if ((name === "gunzip" || (name === "gzip" && has(words.slice(1), "-d", "--decompress", "--uncompress"))) && words.slice(1).some((w) => !w.startsWith("-") && guardedPath(w.replace(/(\.gz|\.z|-gz|-z|_z)$/i, ""), where))) return unknownProgram(name);
   if (CHANGES.has(name)) return fileOptions(name, words.slice(1), where.gnu === true) ? v("change", say("kit.say.change"), 1) : unknownProgram(name);
   if (name === "rsync") {
     if (words.slice(1).some((w) => SCP_LIKE.test(w) || /^[^/\s]+:/.test(w))) return sends();

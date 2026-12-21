@@ -50,13 +50,18 @@ export function lang(name: string, words: string[]): Verdict {
   if (sub === "fmt") {
     const dash = args.indexOf("--");
     const own = dash < 0 ? args : args.slice(0, dash);
-    if (!writeOptions("cargo fmt", own) || (dash >= 0 && !writeOptions("rustfmt", args.slice(dash + 1)))) return unknownProgram(name);
-    return hasExactly(words, "--check") ? v("check", say("kit.say.check")) : v("change", say("kit.say.format"), 2);
+    const handed = dash < 0 ? [] : args.slice(dash + 1);
+    if (!writeOptions("cargo fmt", own) || !writeOptions("rustfmt", handed)) return unknownProgram(name);
+    // a check only when cargo's own `--check` or rustfmt's is an option (item 287b): rustfmt reads what follows its own
+    // `--` as files, so `cargo fmt -- src/main.rs -- --check` rewrites src/main.rs and looks for a file named `--check`
+    // (tried on this Mac), and `hasExactly` looks only before the first `--` of the words it is given
+    return hasExactly(own, "--check") || hasExactly(handed, "--check") ? v("check", say("kit.say.check")) : v("change", say("kit.say.format"), 2);
   }
   if (["build", "doc", "add", "remove", "update", "clean"].includes(sub) && !writeOptions(`cargo ${sub}`, args)) return unknownProgram(name);
   if (["build", "doc"].includes(sub)) return v("change", say("kit.say.build"), 2);
   if (["add", "remove", "update"].includes(sub)) {
-    // the packages it names, counted once the values its options take are stepped over (`-F derive` names no package)
+    // the packages it names, counted once the values its options take are stepped over (`-F derive` names no package, and
+    // `-p web` names the member it adds to, `writes.ts`)
     const n = writeOperands(`cargo ${sub}`, args).length;
     if (sub === "update") return v("install", say("kit.say.update"), 2);
     return v("install", sub === "add" ? (n === 1 ? say("kit.say.add1") : say("kit.say.addN", { n })) : n === 1 ? say("kit.say.remove1") : say("kit.say.removeN", { n }), 2);

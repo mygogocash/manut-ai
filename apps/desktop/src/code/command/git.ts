@@ -1,7 +1,7 @@
 // What git does: the read-only and changing subcommands, fetch, branch and tag listings, config reads, and the push that goes live.
 // Its own file because it is the largest family and shares nothing with the others beyond the verdict helpers.
 import { resolve, samePath, SCP_LIKE, URL_LIKE, WIN_ABS } from "./paths";
-import { readKind, readOptions, verifiesSignature } from "./reads";
+import { readFlag, readKind, readOptions, verifiesSignature } from "./reads";
 import { has, hasExactly, hasIn, isOpt, live, noOptions, operands, say, sends, strictest, takesWord, textAfter, thisMac, unknownProgram, v, type Verdict } from "./verdict";
 import { writeOperands, writeOptions } from "./writes";
 import { type GitSettings, type Say, type Where } from "./types";
@@ -135,8 +135,9 @@ function readRuns(g: GitSettings, sub: string, args: string[], rest: string[]): 
     case "clean":
       return g.fsmonitor;
     case "archive":
-      // `tar.<format>.command` runs for that format (`--format=tgz`, or one an output's name gives, which `-o` asks for
-      // already): read for any archive, which only asks more
+      // `tar.<format>.command` runs for that format (`--format=tgz`, or the one the name of the file `-o` or `--output`
+      // writes gives, `-o out.tgz`, which its list reads as a change since item 287b): read for any archive, which only
+      // asks more
       return g.smudge || g.tarCommand;
     case "help":
       return rest.length > 0 && g.helpViewer;
@@ -324,11 +325,14 @@ function configReads(args: string[], rest: string[]): boolean {
 const GIT_REV = /^[A-Za-z0-9@][\w@{}./-]*?(?:[~^]\d*)+$/;
 
 /** A diff's or a log's `--output` (item 287b): the words with it and its value taken out, for the subcommand's own list to
- *  read the rest, and whether it was there. Every command that shows a diff or a log takes it (`git stash show`, `git
- *  reflog show`), and it writes what the command shows into the file it names, so the step is a change, its path checked as
- *  any other; it was read as one before the list was, which let an option the list does not have (`--ext-diff`, which runs
- *  the person's diff program) come along unread. A start of its name (`--out=`) is not it, and asks. */
-function outputOf(args: readonly string[]): { args: string[]; output: boolean } {
+ *  read the rest, and whether it was there. The commands that show a diff or a log take it (`git diff`, `git stash show`,
+ *  the logs, `git reflog show`, `git shortlog`, tried on this Mac), and it writes what the command shows into the file it
+ *  names, so the step is a change, its path checked as any other; it was read as one before the list was, which let an
+ *  option the list does not have (`--ext-diff`, which runs the person's diff program) come along unread. Only those
+ *  commands are read with it: any other's list has no `--output`, so there it asks (`git status --output=out.txt`). A
+ *  start of its name (`--out=`) is not it, and asks. null when it is followed by a word that starts with `-` (but `-`
+ *  alone) or by none, which git takes as the file's name or refuses to start on (`Known` in `options.ts`). */
+function outputOf(args: readonly string[]): { args: string[]; output: boolean } | null {
   const out: string[] = [];
   let output = false;
   for (let i = 0; i < args.length; i++) {
@@ -338,8 +342,9 @@ function outputOf(args: readonly string[]): { args: string[]; output: boolean } 
       break;
     }
     if (w === "--output") {
+      if (!takesWord(args[i + 1])) return null;
       output = true;
-      if (takesWord(args[i + 1])) i++;
+      i++;
     } else if (w.startsWith("--output=")) output = true;
     else out.push(w);
   }
@@ -396,11 +401,12 @@ function gitStep(words: string[], where: Where): Verdict {
   if (["fetch", "clone", "ls-remote", "pull"].includes(sub) && has(args, "-u", "-c")) return unknownProgram("git");
   if (sub === "grep" && hasIn(GIT_GREP_VALUES, args, "-O")) return unknownProgram("git");
   if (sub === "rebase" && has(args, "-x")) return unknownProgram("git");
-  // A step that fetches from, or sends to, an address the agent wrote rather than a remote the project has. A pull's
-  // repository is its first word that is no option and no option's value, read with its own list (item 287b): `git pull
-  // --depth 1 <address>` names the address after the depth.
-  const from = sub === "pull" ? (writeOperands("git pull", args)[0] ?? "") : (rest[0] ?? "");
-  if ((["pull", "clone"].includes(sub) && gitAddress(from)) || (sub === "submodule" && rest.slice(1).some(gitAddress))) return sends();
+  // A step that fetches from, or sends to, an address the agent wrote rather than a remote the project has. A pull's words
+  // that are no option and no option's value are read with its own list (item 287b), each of them, so the address counts
+  // wherever it stands: `git pull --depth 1 <address>` names it after the depth, and `git pull -j 4 <address>` fetches
+  // from it, since pull hands `--jobs` to fetch alone and fetch takes the next word as its value (tried on this Mac).
+  const pulled = sub === "pull" && writeOperands("git pull", args).some(gitAddress);
+  if (pulled || (sub === "clone" && gitAddress(rest[0] ?? "")) || (sub === "submodule" && rest.slice(1).some(gitAddress))) return sends();
   // where a remote points is a setting: it decides what a later fetch reads and where a push sends
   if (sub === "remote" && ["add", "set-url"].includes(rest[0] ?? "")) return unknownProgram("git");
   const history = () => v("read", say("kit.say.history"));
@@ -417,7 +423,9 @@ function gitStep(words: string[], where: Where): Verdict {
   // left to the rest of the reading. A read the person's settings make run a program with nothing on its line asks too
   // (item 234b). One that writes what it shows into a file (`--output`, an archive's `-o`) is a change (item 287b).
   const listed = (key: string): Verdict => {
-    const o = outputOf(args);
+    // only a diff takes `--output` (`outputOf`): on any other list it is no option, so it asks
+    const o = sub === "diff" || key === "git stash show" ? outputOf(args) : { args: [...args], output: false };
+    if (o === null) return unknownProgram("git");
     const kind = readKind(key, o.args);
     if (kind === "unknown") return unknownProgram("git");
     if (bySettings((g) => readRuns(g, sub, o.args, rest))) return settingsRun();
@@ -427,7 +435,7 @@ function gitStep(words: string[], where: Where): Verdict {
   // settings make check a signature or run a driver (item 234b), which a shortlog never does (checked with git 2.54)
   const logged = (key = "git log"): Verdict => {
     const o = outputOf(args);
-    if (verifiesSignature(o.args) || !readOptions(key, o.args)) return unknownProgram("git");
+    if (o === null || verifiesSignature(o.args) || !readOptions(key, o.args)) return unknownProgram("git");
     if (sub !== "shortlog" && bySettings((g) => logRuns(g, sub, o.args))) return settingsRun();
     return o.output ? change() : history();
   };
@@ -542,8 +550,11 @@ function gitStep(words: string[], where: Where): Verdict {
       return has(args, "--hard", "--keep", "--merge") ? del(say("kit.say.discard")) : change();
     case "clean":
       // `-x` and `-X` take the files git ignores too: the agents' local settings, keys, what the developer keeps out of git,
-      // so they are on the list of a dry run only, which deletes nothing
-      if (hasExactly(args, "-n", "--dry-run")) return listed("git clean");
+      // so they are on the list of a dry run only, which deletes nothing. A dry run is a `-n` git reads as one (item 287b):
+      // in `-e -n` it is the pattern of the files kept, and after `--` the name of a file to delete. A `-n` written beside
+      // an option the dry run's list does not have (`-n -f`) asks rather than reading as the delete.
+      if (readFlag("git clean", args, "-n --dry-run")) return listed("git clean");
+      if (hasExactly(args, "-n", "--dry-run")) return unread();
       return writeOptions("git clean", args) ? del() : unread();
     case "rm":
       if (!writeOptions("git rm", args)) return unread();
@@ -575,8 +586,9 @@ function gitStep(words: string[], where: Where): Verdict {
       if (!onlyLists(args, "tag") && !writeOptions("git tag", args)) return unread();
       if (has(args, "-d", "--delete")) return del();
       if (onlyLists(args, "tag")) return verifiesSignature(args) ? unknownProgram("git") : history();
-      // the tag it makes, by its name, for a push of it later (item 120)
-      const name = operands(words, head, new Set(["-m", "--message", "-F", "--file", "-u", "--local-user", "--cleanup"])).map((i) => words[i])[0];
+      // the tag it makes, by its name, for a push of it later (item 120): its first word that is no option and no option's
+      // value, read with its list (item 287b), so the value of `--trailer`, `--sort` or `--contains` is never the name
+      const name = writeOperands("git tag", args)[0];
       // with `-f` it moves a tag that is there already, and where that tag pointed is lost, as a reset loses commits (item 287b)
       const made = has(args, "-f", "--force") ? del(say("kit.say.discard")) : change();
       return { ...made, text: textAfter(words, ["-m", "--message"]), ...(name ? { tags: [name] } : {}) };

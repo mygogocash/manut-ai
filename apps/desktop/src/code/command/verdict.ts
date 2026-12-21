@@ -96,9 +96,15 @@ export const has = (words: string[], ...opts: string[]) => words.some((w) => opt
 export const hasIn = (values: string, words: string[], ...opts: string[]) => words.some((w) => opts.some((o) => isOpt(w, o, values)));
 
 /** Whether one of `opts` is written in full, for an option that makes a step looser (a dry run, a list). It counts only
- *  as written and only while no word takes an option back (`--no-dry-run`, or any start of one), so a word read too
- *  much into never lets a step through. */
-export const hasExactly = (words: string[], ...opts: string[]) => words.some((w) => opts.includes(w)) && !words.some((w) => w.startsWith("--no-"));
+ *  as written, only before `--` (item 287b: what follows names a file, so `git rm -- --cached` deletes the file named
+ *  `--cached`), and only while no word there takes an option back (`--no-dry-run`, or any start of one), so a word read
+ *  too much into never lets a step through. It does not tell an option's value from an option (`-e -n`): each caller reads
+ *  the line with its program's list first, which refuses a value option followed by a word that starts with `-`. */
+export const hasExactly = (words: string[], ...opts: string[]) => {
+  const end = words.indexOf("--");
+  const own = end < 0 ? words : words.slice(0, end);
+  return own.some((w) => opts.includes(w)) && !own.some((w) => w.startsWith("--no-"));
+};
 
 /** The words that are an option's value from `opts`: a message, a name, a pattern. */
 export function textAfter(words: string[], opts: string[]): Set<number> {
@@ -111,8 +117,8 @@ export function textAfter(words: string[], opts: string[]): Set<number> {
 
 /** Whether `next`, the word after an option that takes a value, is read as that value by an allow-list (item 120): never a
  *  word that starts with `-` (but `-` alone, which names the input), so a program whose value is optional cannot hide its
- *  next option there. A program whose value is required takes the word or refuses to start: reading it as an option only
- *  asks more. */
+ *  next option there. A program whose value is required takes that word as the value all the same, or refuses to start,
+ *  so `optionsOf` reads a line where one is followed by such a word as `unknown` (item 287b). */
 export const takesWord = (next: string | undefined) => next !== undefined && (next === "-" || !next.startsWith("-"));
 
 /** Whether no word before `--` is an option (item 287b): what a program with no list of its options read takes, which is

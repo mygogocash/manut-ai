@@ -2,7 +2,7 @@
 // options each takes harmlessly, and `readOptions`, which asks whether a line's options are all of them.
 // Its own file because, as `options.ts`'s lists for the checks, they are long and are changed by reading a program's own
 // documentation, not by changing code.
-import { optionsOf, valuesOf, type Known } from "./options";
+import { optionNames, optionsOf, valuesOf, type Known } from "./options";
 
 // ---- the everyday reads' options (item 234) -----------------------------------------------------------------------
 //
@@ -477,6 +477,18 @@ export function readOperands(key: string, args: readonly string[]): string[] {
   const out: string[] = [];
   optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, (w) => out.push(w));
   return out;
+}
+
+/** Whether a read's options set one of the flags `names`, read with its list (item 287b): as the program reads its words,
+ *  so a flag bundled with others counts (`-nd`), and one that is an option's value (`git clean -e -n`) or follows `--`
+ *  does not. None counts while an option is not on the list, since the words after it cannot be read. */
+export function readFlag(key: string, args: readonly string[], names: string): boolean {
+  const want = optionNames(names);
+  let set = false;
+  const kind = optionsOf({ ...READ_OPTIONS[key], literal: true }, args, false, undefined, undefined, (n) => {
+    if (want.has(n)) set = true;
+  });
+  return set && kind !== "unknown";
 }
 
 /** A pretty format's `%G` placeholders (`%G?`, `%GS`, `%GK`, …), with the `+`, `-` or space git lets stand between `%` and a
