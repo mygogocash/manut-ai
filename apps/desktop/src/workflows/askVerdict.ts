@@ -12,8 +12,8 @@
 //
 // - The ask is live (not history replayed after a reconnect, which Kit's dial never weighed), whole and current: a request id, its
 //   choices, its title and command as text, no plan, not outdated, no kind of the connected runtime's (a message, a public post, money)
-//   and none of the fields only another runtime's asks carry (`OTHER_RUNTIMES`). Its `tool`, which the shell reads from the agent's own
-//   message, names a file read or a shell command.
+//   and none of the fields no read's ask carries (`NOT_ON_A_READ`). Its `tool`, which the shell reads from the agent's own message,
+//   names a file read or a shell command.
 // - Kit's dial, as its rules read the ask now (`dialVerdict` in code/kitAsks.ts), lets it go alone. The dial reads a command from every
 //   folder the lane's shell may be in, which the ask itself does not say.
 // - Kit's reader (`readAsk` in code/ask.ts), read again from the ask's own folder with no folder beside the lane counted as inside and
@@ -23,10 +23,10 @@
 //   folder and read there alone, and the ask's own folder does not say where the shell is.
 //
 // A check (the tests, a type check, a linter, `npm audit`) is never harmless, though Kit's dial lets one go alone at most levels: Kit
-// reads it as a check, not a read, since it runs the project's own code, which the step itself may have written and which can send,
-// post, pay or write while it runs. A git step whose meaning the person's git settings decide (status, diff, log, a fetch) is not
-// harmless either, since those settings can make it run a program. Anything Kit cannot read whole, and anything that makes the reading
-// throw, counts as an ask, as before.
+// reads every one as a check, not a read. The tests, a linter and a Rust type check also run the project's own code (setup files,
+// config, plugins, `build.rs` and macros), which the step itself may have written and which can send, post, pay or write as it runs.
+// A git step whose meaning the person's git settings decide (status, diff, log, a fetch) is not harmless either, since those settings
+// can make it run a program. Anything Kit cannot read whole, and anything that makes the reading throw, counts as an ask, as before.
 import type { KitLevel } from "@manut/member-grants";
 import { readAsk } from "../code/ask";
 import { dialVerdict, gnuHere, type AskContext } from "../code/kitAsks";
@@ -49,11 +49,12 @@ export interface AskLane {
 
 const isText = (v: unknown): v is string => typeof v === "string";
 
-/** What only another runtime's asks carry (lib/protocol.ts): a browser write's text to read whole and a notification's brief of it, a
- *  shop's ask and when it was asked, a helper's pass-on and its note, a member's words and their revision, and Ask again. A coding
- *  lane's ask carries none of them, so one that does is not the ask this reads. A subagent's name, the gateway's timeout and the core's
- *  stamp (`ask_gen`) are a coding lane's own, and are let through. */
-const OTHER_RUNTIMES = ["whole", "brief", "shop", "asked_at", "pass_on", "passed_on", "words", "revision", "ask_again"] as const;
+/** What no read's ask carries (lib/protocol.ts). A coding lane sets `whole` only on an ask whose text must be read whole, an MCP
+ *  server's tool's or a computer use step's (agent_chat/claude.rs, computer/tap.rs), and other runtimes set it too; the rest come only
+ *  from other runtimes: the gateway's timeout, a notification's brief, a shop's ask and when it was asked, a helper's pass-on and its
+ *  note, a member's words and their revision, and Ask again. An ask that carries any of them is not a read, whatever its `tool` says.
+ *  A subagent's name and the core's stamp (`ask_gen`) are a coding lane's own, on a read's ask too, and are let through. */
+const NOT_ON_A_READ = ["whole", "timeout_s", "brief", "shop", "asked_at", "pass_on", "passed_on", "words", "revision", "ask_again"] as const;
 
 /** Whether `ev` is an ask Kit reads as a read inside `lane`, by the rules above. An ask it cannot tell about is not. */
 export function harmlessAsk(ev: ChatEvent, lane: AskLane): boolean {
@@ -71,11 +72,12 @@ function readsOnly(ev: ChatEvent, lane: AskLane): boolean {
   if (!Array.isArray(ev.choices) || !ev.choices.every(isText)) return false;
   if (ev.cwd !== undefined && !isText(ev.cwd)) return false;
   if (ev.plan !== undefined || (ev.outdated !== undefined && ev.outdated !== false) || ev.kind !== undefined) return false;
-  if (OTHER_RUNTIMES.some((k) => ev[k] !== undefined)) return false;
-  // Of the nine checks on `tool` and on the reading from here on, six (`keyFile`, `saves`, `sends`, `unseen`, `defines`, `tags`) repeat
-  // what Kit's dial and reader enforce today, and the three on `tool` (an object, its `kind`, the reader's `what`) repeat one another:
-  // any one of those three keeps an ask with no `tool` counted, which the dial and the reader would read by its words and let go. All
-  // nine stay, so that a later change to the dial or the reader cannot widen what counts as harmless here.
+  if (NOT_ON_A_READ.some((k) => ev[k] !== undefined)) return false;
+  // Nine of the checks from here on are redundant today: six (`keyFile`, `saves`, `sends`, `unseen`, `defines`, `tags`) repeat what
+  // Kit's dial and reader enforce, and the three on `tool` (an object, its `kind`, the reader's `what`) repeat one another, so any one
+  // of those three is spare beside the other two, though not all three at once: together they keep an ask with no `tool` counted,
+  // which the dial and the reader would read by its words and let go. All nine stay, so that a later change to the dial or the reader
+  // cannot widen what counts as harmless here.
   const tool = ev.tool;
   if (typeof tool !== "object" || tool === null || Array.isArray(tool)) return false;
   const kind = (tool as { kind?: unknown }).kind;

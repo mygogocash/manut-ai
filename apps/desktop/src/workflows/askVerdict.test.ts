@@ -168,17 +168,19 @@ describe("an ask that only reads inside the lane (item 272c)", () => {
     const over: Record<string, unknown>[] = [
       { replay: true },
       { outdated: true },
+      { plan: "1. Read the file" },
       // an outdated or a plan the dial itself would read past: only this item's own check counts these
       { outdated: null },
       { outdated: 0 },
-      { plan: "1. Read the file" },
       { plan: "" },
       { plan: null },
       { kind: "money" },
       { kind: "public_post" },
-      // what only another runtime's asks carry, whatever its value
+      // what no read's ask carries, whatever its value: `whole` (a coding lane's MCP tool or computer use ask, or another runtime's),
+      // the gateway's timeout, and the fields only other runtimes' asks carry
       { whole: true },
       { whole: false },
+      { timeout_s: 600 },
       { brief: "Send the price list to the group" },
       { shop: { id: "s1", name: "Ban Rak Coffee" } },
       { asked_at: 1_766_300_000 },
@@ -204,8 +206,8 @@ describe("an ask that only reads inside the lane (item 272c)", () => {
     // the same ask with none of these is harmless, so each one above is what counted it
     expect(harmless(readFile("src/app.ts"))).toBe(true);
     expect(harmless({ ...readFile("src/app.ts"), outdated: false })).toBe(true);
-    // a coding lane's own fields: the subagent that asked, the gateway's timeout and the core's stamp
-    expect(harmless({ ...readFile("src/app.ts"), subagent: { id: "a1", name: "explorer" }, timeout_s: 600, ask_gen: 3 })).toBe(true);
+    // a coding lane's own fields, on a read's ask too: the subagent that asked and the core's stamp
+    expect(harmless({ ...readFile("src/app.ts"), subagent: { id: "a1", name: "explorer" }, ask_gen: 3 })).toBe(true);
     // an ask that names no folder is read from the lane's own
     expect(harmless(run("cat src/app.ts", { cwd: undefined }))).toBe(true);
   });
