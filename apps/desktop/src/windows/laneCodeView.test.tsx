@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 // The lane's own window follows the choice of view (item 251b), as markup. The choice is the person's, kept by the main window; this window
 // reads it and never writes it. The developer's view has the pane beside the conversation when main published one, as it had before the
 // choice existed, and the owner's view is the conversation and its box alone. The real browser is e2e/lane-owner.spec.ts.
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CODE_VIEW_KEY } from "../code/viewChoice";
@@ -112,6 +115,28 @@ describe("the lane in the window, in each view", () => {
     expect(markup).not.toContain("second-pane");
     expect(markup).not.toContain("with-pane");
     expect(conversation(markup)).toBe(conversation(lane("owner", false)));
+  });
+
+  it("moves focus to the composer when following a switch from Developer to Simple unmounts the focused pane (UX G05 #1113)", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const snapshot = { kind: "lane" as const, title: "Fix the cart", draft: "", offset: 0, hasMore: false, items, side };
+    try {
+      act(() => root.render(<LaneView view={snapshot} state={idle} waiting={false} actions={noActions} pane={pane} codeView="developer" />));
+      const paneControl = host.querySelector<HTMLButtonElement>('[data-testid="second-chip-diff"]')!;
+      expect(paneControl).not.toBeNull();
+      act(() => paneControl.focus());
+      expect(document.activeElement).toBe(paneControl);
+
+      act(() => root.render(<LaneView view={snapshot} state={idle} waiting={false} actions={noActions} pane={pane} codeView="owner" />));
+      expect(host.querySelector('[data-testid="second-pane"]')).toBeNull();
+      expect(document.activeElement?.id).toBe("second-box-field");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });
 

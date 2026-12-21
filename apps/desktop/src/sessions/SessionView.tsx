@@ -1213,7 +1213,7 @@ export function SessionView() {
         {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
         {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">
-            {lane && showChat && <LaneViewSwitch laneId={rec.id} chatKey={chatKey!} laneDir={rec.lane?.dir || null} />}
+            {lane && showChat && <LaneViewSwitch key={chatKey!} laneId={rec.id} chatKey={chatKey!} laneDir={rec.lane?.dir || null} />}
             {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
             {/* only while the switch is on and the lane is here (item 163n) */}
             {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}

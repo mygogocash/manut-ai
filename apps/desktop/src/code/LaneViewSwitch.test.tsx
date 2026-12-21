@@ -187,24 +187,67 @@ describe("LaneViewSwitch in an open lane", () => {
     }
   });
 
-  it("recovers when localStorage refuses to save the preference and persists on retry", () => {
+  it("recovers when localStorage refuses to save the preference, exposes failure context, and restores focus on inline and overflow retry", () => {
     const view = mount(<LaneViewSwitch laneId="l1" chatKey="agent:l1" laneDir="/lane/a" />);
     try {
       refuseWrites = true;
       const developer = view.host.querySelector<HTMLButtonElement>('[data-testid="code-view-developer"]')!;
       click(developer);
-      // View switches for this run, error recovery control appears, and live region reports the failure.
+      // View switches for this run, error recovery control appears with accessible failure context, and live region reports the failure.
       expect(codeView()).toBe("developer");
       expect(saved.get(CODE_VIEW_KEY)).toBe("owner");
       expect(view.host.querySelector('[data-testid="lane-view-live"]')?.textContent).toBe(t("lane.viewSwitch.saveFailed"));
       const retry = view.host.querySelector<HTMLButtonElement>('[data-testid="lane-view-retry"]')!;
       expect(retry).not.toBeNull();
+      const descId = retry.getAttribute("aria-describedby");
+      expect(descId).toBeTruthy();
+      expect(view.host.querySelector(`#${CSS.escape(descId!)}`)?.textContent).toBe(t("lane.viewSwitch.saveFailed"));
 
-      // Storage recovers and clicking Retry persists the preference and clears the error control.
+      // Storage recovers and clicking focused inline Retry persists the preference, clears the error control, and moves focus to the checked inline radio.
+      act(() => retry.focus());
+      expect(document.activeElement).toBe(retry);
       refuseWrites = false;
       click(retry);
       expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
       expect(view.host.querySelector('[data-testid="lane-view-unkept"]')).toBeNull();
+      expect(view.host.querySelector('[data-testid="lane-view-live"]')?.textContent).toBe(t("lane.viewSwitch.saved"));
+      expect(document.activeElement).toBe(developer);
+
+      // Now trigger a save failure switching back to Simple and verify keyboard-only navigation and focus return for overflow Retry.
+      refuseWrites = true;
+      const simple = view.host.querySelector<HTMLButtonElement>('[data-testid="code-view-simple"]')!;
+      click(simple);
+      expect(codeView()).toBe("owner");
+      expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
+
+      const trigger = view.host.querySelector<HTMLButtonElement>('[data-testid="lane-view-overflow"]')!;
+      act(() => trigger.focus());
+      key(trigger, "ArrowDown");
+      const menu = view.host.querySelector<HTMLElement>('[data-testid="lane-view-overflow-menu"]')!;
+      const simpleItem = menu.querySelector<HTMLButtonElement>('[data-testid="lane-view-overflow-simple"]')!;
+      const devItem = menu.querySelector<HTMLButtonElement>('[data-testid="lane-view-overflow-developer"]')!;
+      const overflowRetry = menu.querySelector<HTMLButtonElement>('[data-testid="lane-view-overflow-retry"]')!;
+      expect(overflowRetry.getAttribute("role")).toBe("menuitem");
+      expect(overflowRetry.tabIndex).toBe(-1);
+
+      // ArrowDown walks Simple -> Developer -> Retry without closing the menu.
+      expect(document.activeElement).toBe(simpleItem);
+      key(simpleItem, "ArrowDown");
+      expect(document.activeElement).toBe(devItem);
+      key(devItem, "ArrowDown");
+      expect(document.activeElement).toBe(overflowRetry);
+
+      // Failed overflow retry keeps menu open and focus on Retry.
+      click(overflowRetry);
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(overflowRetry);
+
+      // Successful overflow retry persists preference, closes menu, and restores focus to trigger.
+      refuseWrites = false;
+      click(overflowRetry);
+      expect(saved.get(CODE_VIEW_KEY)).toBe("owner");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(trigger);
       expect(view.host.querySelector('[data-testid="lane-view-live"]')?.textContent).toBe(t("lane.viewSwitch.saved"));
     } finally {
       view.unmount();

@@ -148,7 +148,7 @@ export interface LaneViewSwitchViewProps {
   onPick: (view: CodeView) => void;
   why?: string | undefined;
   unkept?: boolean | undefined;
-  onRetrySave?: (() => void) | undefined;
+  onRetrySave?: (() => boolean | void) | undefined;
   liveMessage?: string | undefined;
   onBlocked?: ((why: string) => void) | undefined;
 }
@@ -170,9 +170,10 @@ function LaneViewOverflow({
   const menuId = useId();
   const holdId = useId();
   const scopeId = useId();
+  const errId = useId();
   const held = why !== undefined;
 
-  const items = () => [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? [])];
+  const items = () => [...(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"], [role="menuitem"]') ?? [])];
 
   useEffect(() => {
     if (!open) return;
@@ -202,6 +203,15 @@ function LaneViewOverflow({
       setOpen(false);
     });
     triggerRef.current?.focus();
+  };
+
+  const retryFromOverflow = () => {
+    let saved = false;
+    flushSync(() => {
+      saved = Boolean(onRetrySave?.());
+      if (saved) setOpen(false);
+    });
+    if (saved) triggerRef.current?.focus();
   };
 
   const onTriggerKey = (e: KeyboardEvent<HTMLButtonElement>) => {
@@ -306,9 +316,17 @@ function LaneViewOverflow({
           </p>
           {unkept && (
             <div className="lane-view-menu-err" data-testid="lane-view-overflow-unkept">
-              <span>{t("lane.viewSwitch.saveFailed")}</span>
+              <span id={errId}>{t("lane.viewSwitch.saveFailed")}</span>
               {onRetrySave && (
-                <button type="button" className="lk" onClick={onRetrySave} data-testid="lane-view-overflow-retry">
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  aria-describedby={errId}
+                  className="lk"
+                  onClick={retryFromOverflow}
+                  data-testid="lane-view-overflow-retry"
+                >
                   {t("lane.viewSwitch.retry")}
                 </button>
               )}
@@ -331,21 +349,35 @@ export function LaneViewSwitchView({
   liveMessage = "",
   onBlocked,
 }: LaneViewSwitchViewProps) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const unkeptId = useId();
   const tips: Readonly<Record<CodeView, string>> = {
     owner: t("lane.viewSwitch.simpleTip"),
     developer: t("lane.viewSwitch.developerTip"),
   };
   const scope = t("lane.viewSwitch.scope");
+  const retryInline = () => {
+    let saved = false;
+    flushSync(() => {
+      saved = Boolean(onRetrySave?.());
+    });
+    if (saved) {
+      wrapRef.current?.querySelector<HTMLButtonElement>('.lane-view-inline [role="radio"][aria-checked="true"]')?.focus();
+    }
+  };
   return (
-    <div className="lane-view-wrap" data-testid="lane-view-switch" data-view={view} data-held={why !== undefined ? "true" : undefined}>
+    <div ref={wrapRef} className="lane-view-wrap" data-testid="lane-view-switch" data-view={view} data-held={why !== undefined ? "true" : undefined}>
       <div className="lane-view-inline">
         <CodeViewSwitchView view={view} onPick={onPick} why={why} tips={tips} scopeNote={scope} onBlocked={onBlocked} />
       </div>
       <LaneViewOverflow view={view} onPick={onPick} why={why} unkept={unkept} onRetrySave={onRetrySave} onBlocked={onBlocked} />
       {unkept && (
         <span className="lane-view-unkept" data-testid="lane-view-unkept" title={t("lane.viewSwitch.saveFailed")}>
+          <span id={unkeptId} className="k-vh">
+            {t("lane.viewSwitch.saveFailed")}
+          </span>
           {onRetrySave && (
-            <button type="button" className="lk lane-view-retry" onClick={onRetrySave} data-testid="lane-view-retry">
+            <button type="button" className="lk lane-view-retry" aria-describedby={unkeptId} onClick={retryInline} data-testid="lane-view-retry">
               {t("lane.viewSwitch.retry")}
             </button>
           )}
@@ -384,9 +416,10 @@ export function LaneViewSwitch({
     else announce(t(next === "developer" ? "lane.viewSwitch.switchedDeveloper" : "lane.viewSwitch.switchedSimple"));
   };
 
-  const handleRetrySave = () => {
+  const handleRetrySave = (): boolean => {
     const ok = retrySaveCodeView();
     announce(t(ok ? "lane.viewSwitch.saved" : "lane.viewSwitch.saveFailed"));
+    return ok;
   };
 
   return (
