@@ -75,6 +75,7 @@ export const th: OwnerStrings = {
       ? `คำขอนี้ถูกตอบแล้วเมื่อ ${clock} คำตอบของคุณจึงไม่ถูกใช้`
       : "คำขอนี้ถูกตอบแล้ว คำตอบของคุณจึงไม่ถูกใช้",
   nothingSentTwice: "ไม่มีอะไรถูกส่งซ้ำ",
+  endedBeforeAnswer: "คำขอนี้สิ้นสุดไปแล้ว คำตอบของคุณจึงไม่ถูกใช้",
 
   approvedBy: (helper, clock) => (clock ? `${helper} อนุมัติเมื่อ ${clock}` : `${helper} อนุมัติ`),
   declinedBy: (helper, clock) => (clock ? `${helper} เลือกไม่ส่งเมื่อ ${clock}` : `${helper} เลือกไม่ส่ง`),

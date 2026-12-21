@@ -71,6 +71,7 @@ export const zh: OwnerStrings = {
   alreadyAnswered: (clock) =>
     clock ? `此请求已在 ${clock} 回答，因此你的回答未被采用。` : "此请求已被回答，因此你的回答未被采用。",
   nothingSentTwice: "没有重复发送任何内容。",
+  endedBeforeAnswer: "此请求已经结束，因此你的回答未被采用。",
 
   approvedBy: (helper, clock) => (clock ? `${helper} 已于 ${clock} 批准。` : `${helper} 已批准。`),
   declinedBy: (helper, clock) => (clock ? `${helper} 已于 ${clock} 拒绝。` : `${helper} 已拒绝。`),

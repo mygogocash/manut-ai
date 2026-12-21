@@ -44,6 +44,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { shopSessionWorks } from "./people-store";
 import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
+import { TEAM_ROSTER } from "./team-roster";
 import { postSync } from "./update-store";
 import type { WorkerMember } from "./workers";
 
@@ -77,7 +78,8 @@ export const PRESSES_KEPT = 200;
 /// outcome is unknown, not "still working", and refusing every later press for ever would be saying more than is known.
 /// The run itself is left as it is, `running`, because nothing here knows how it ended.
 export const RUN_HOLDS_PRESS_MS = 30 * 60 * 1000;
-const MEMBERS: readonly WorkerMember[] = ["nam", "pim", "ton"];
+/// The roster (team-roster.ts), the one list of members every part of the backend reads.
+const MEMBERS: readonly WorkerMember[] = TEAM_ROSTER;
 /// The name each member goes by, as the removal approval names the member the owner was asked about.
 const MEMBER_NAMES: Readonly<Record<WorkerMember, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
 /// Ids this backend mints for routines (`rt-` and a sortable id): no colon, so one routine's run keys never share a
@@ -448,9 +450,12 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
       return json({ runs: [...kv.list<RoutineRun>(listOptions)].map(([, run]) => run) });
     }
     // The allowance on one routine that holds at this instant, or null (item 237j). The task object reads it here inside
-    // a night reply's settle, so an owner's Turn off that this object has written stops any settle that reads after it.
-    // A routine whose member is off the team has none that holds (item 373): its member's asks end at the removal, so
-    // nothing may go out under its allowance after it, whatever the outbox's sweep has reached.
+    // a night reply's settle, as the last read before it (task-object.ts `settleByAllowance`), so an owner's Turn off
+    // that this object has written stops any settle that reads after it. A routine whose member is off the team has none
+    // that holds (item 373): its member's asks end at the removal, so no settle that reads this after the removal goes
+    // out under its allowance, whatever the outbox's sweep has reached. A settle that read this before the removal may
+    // still go just after it, as a decision that read first may (member-asks.ts), and so may one whose read of the
+    // outbox came before the removal if the member is added again before this read.
     if (route === "GET /routines/allowance") {
       const routineId = url.searchParams.get("routineId") ?? "";
       if (!ROUTINE_ID.test(routineId)) return json({ error: "invalid_request" }, 400);

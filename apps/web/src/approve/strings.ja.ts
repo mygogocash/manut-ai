@@ -75,6 +75,7 @@ export const ja: OwnerStrings = {
       ? `このリクエストは ${clock} に回答済みのため、今回の回答は使われませんでした。`
       : "このリクエストは回答済みのため、今回の回答は使われませんでした。",
   nothingSentTwice: "二重には送信されていません。",
+  endedBeforeAnswer: "このリクエストはすでに終了していたため、今回の回答は使われませんでした。",
 
   approvedBy: (helper, clock) => (clock ? `${helper} が ${clock} に承認しました。` : `${helper} が承認しました。`),
   declinedBy: (helper, clock) => (clock ? `${helper} が ${clock} に見送りました。` : `${helper} が見送りました。`),

@@ -75,6 +75,7 @@ export const ko: OwnerStrings = {
       ? `이 요청은 ${clock}에 이미 응답되어 이번 응답은 사용되지 않았습니다.`
       : "이 요청은 이미 응답되어 이번 응답은 사용되지 않았습니다.",
   nothingSentTwice: "두 번 전송되지 않았습니다.",
+  endedBeforeAnswer: "이 요청은 이미 종료되어 이번 응답은 사용되지 않았습니다.",
 
   approvedBy: (helper, clock) => (clock ? `${helper}이(가) ${clock}에 승인했습니다.` : `${helper}이(가) 승인했습니다.`),
   declinedBy: (helper, clock) =>

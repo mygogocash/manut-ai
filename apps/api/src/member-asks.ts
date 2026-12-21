@@ -1,7 +1,9 @@
 /// A removed member's asks end (item 373, docs/pilot-api.md "A removed member's asks"). When the owner removes a team
 /// member (routine-store.ts `POST /routines/team/remove`), every request the member asked that may still be open ends:
-/// approval-core withdraws it in the task that holds it (`withdrawTransition`), so no surface can decide it any more,
-/// and every surface shows it ended because the member was removed (the redesign's approvals flow, `#ask-ends`).
+/// approval-core withdraws it in the task that holds it (`withdrawTransition`), so no surface can decide it any more.
+/// The approvals list and the decision answers carry why (`withdrawal`), and the surfaces that read it say the ask ended
+/// because the member was removed (the redesign's approvals flow, `#ask-ends`): the desktop and the owner's link page so
+/// far; docs/decisions/373-removed-member-asks.md lists the ones left.
 ///
 /// The team lives in the shop's TenantObject and each request in its own task's object, so no one write can do both.
 /// The removal writes, in its own transaction, an outbox record for each open request the member may have asked
@@ -10,14 +12,17 @@
 ///   anything, asks each task to withdraw the requests named (task-object.ts `POST /requests/withdraw`) and reports
 ///   what each task found; the report removes the record and logs the ask once, in one transaction, so a sweep cut off
 ///   and run again withdraws nothing twice and logs nothing twice;
-/// - until its record is gone, a decision on a member's ask reads the outbox first (task-object.ts `removalsFor`), and
-///   the task withdraws the request in the decision's own transaction, which approval-core then refuses: a decision
-///   that reads after the removal committed never settles the ask, whatever became of the sweep;
+/// - until its record is gone, a decision on a member's ask reads the outbox before it decides (task-object.ts
+///   `removalsFor`; an allowance's settle reads it just before the allowance, which it reads last), and the task
+///   withdraws the request in the decision's own transaction, which approval-core then refuses: a decision that reads
+///   after the removal committed never settles the ask, whatever became of the sweep;
 /// - and a member off the team asks nothing new (`/approvals/asked` refuses `member_off`), so nothing opens after the
 ///   snapshot that the outbox would miss.
 ///
 /// A decision that read the outbox before the removal committed may still settle the ask: the request settles once,
-/// and the sweep then finds it decided and leaves it.
+/// and the sweep then finds it decided and leaves it. An allowance's settle also reads the allowance after the outbox,
+/// and a removed member's routine has none that holds, so it settles after the removal only when that read came before
+/// the removal too, or after the member was added again.
 
 import {
   endingPage,
@@ -68,19 +73,24 @@ async function withdrawIn(env: SweepEnv, tenant: string, call: WithdrawCall):
   }
 }
 
-/// One step of the sweep for `tenant`: the first `ENDING_PAGE` requests of the outbox, each withdrawn by its task for
-/// every removal that names it, and what each task found reported back. Answers how many were withdrawn now and whether
-/// the outbox holds more, or undefined when the outbox could not be read or the report not sent; either way the outbox
-/// still names what was not reported, and the next step asks again. A task that cannot be read is left for the next
-/// step too: its requests stay named, and the decision guard holds them meanwhile.
+/// One step of the sweep for `tenant`: the next `ENDING_PAGE` requests of the outbox in its round (approval-index.ts
+/// `endingRound`), each withdrawn by its task for every removal that names it, and what each task found reported back
+/// with the step's move past the page. Answers how many were withdrawn now and whether the outbox holds more, or
+/// undefined when the outbox could not be read or the report not sent; either way the outbox still names what was not
+/// reported, and a later step asks again. A task that cannot be read is left for the next round: its requests stay
+/// named, the decision guard holds them meanwhile, and the step still moves past them, so they never hold up the
+/// requests after them.
 export async function endRemovedAsks(env: SweepEnv, tenant: string):
   Promise<{ withdrawn: number; more: boolean } | undefined> {
   const page = await endingPage(env, tenant);
   if (!page) return undefined;
   // One call per task and removal, since a task checks each request against the removal it is given. The page holds at
   // most `ENDING_PAGE` requests, fewer than one call may name, so a call is never split.
+  const items = page.ending.slice(0, Math.min(ENDING_PAGE, MAX_NAMED_REQUESTS));
+  const last = items.at(-1);
+  if (last === undefined) return { withdrawn: 0, more: false };
   const calls = new Map<string, WithdrawCall>();
-  for (const item of page.ending.slice(0, Math.min(ENDING_PAGE, MAX_NAMED_REQUESTS))) {
+  for (const item of items) {
     for (const removal of item.removals) {
       const key = JSON.stringify([item.taskId, removal.member, removal.at]);
       const call = calls.get(key) ?? { taskId: item.taskId, removal, requestIds: [] };
@@ -95,10 +105,11 @@ export async function endRemovedAsks(env: SweepEnv, tenant: string):
   for (const { call, found } of answers) {
     if (!found) continue;
     for (const [requestId, outcome] of found) {
-      reports.push({ requestId, member: call.removal.member, outcome });
+      reports.push({ requestId, member: call.removal.member, at: call.removal.at, outcome });
       if (outcome === "withdrawn") withdrawn += 1;
     }
   }
-  if (reports.length > 0 && !(await reportEnded(env, tenant, reports))) return undefined;
+  // Sent even with nothing found, so the place moves past a page whose tasks could not be read.
+  if (!(await reportEnded(env, tenant, reports, { from: page.from ?? null, to: last.requestId }))) return undefined;
   return { withdrawn, more: page.more };
 }

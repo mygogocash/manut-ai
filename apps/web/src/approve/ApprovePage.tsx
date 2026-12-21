@@ -229,15 +229,16 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
               />
             ),
           }
-        : viewCard(s, view, ask, (approve) => void answer(approve));
+        : viewCard(s, view, ask, (approve) => void answer(approve), alreadyAnswered);
     title = shown.title;
     card = (
       <>
-        {/* A request that ended because its member was removed was answered by nobody: its own card says why. */}
-        {alreadyAnswered && view.state !== "proposed" && view.state !== "withdrawn" && (
+        {/* A request that ended because its member was removed was answered by nobody: the line says only that the press
+            changed nothing, and the card, whose heading takes the focus, says why it ended. */}
+        {alreadyAnswered && view.state !== "proposed" && (
           <div className="banner info" role="status">
             <span className="grow">
-              {alreadyAnsweredText(s, view)}
+              {view.state === "withdrawn" ? s.endedBeforeAnswer : alreadyAnsweredText(s, view)}
               {approvedStates.has(view.state) ? ` ${s.nothingSentTwice}` : ""}
             </span>
           </div>
@@ -338,12 +339,14 @@ function OpenApp({ s }: { s: OwnerStrings }) {
 }
 
 /// A request's state as a card: its heading, which is also its tab's title (and which names no customer in the tab), and the
-/// card that says it.
+/// card that says it. `pressed` is true when the card replaces the buttons the owner just pressed, because the press found
+/// the request answered or ended already.
 function viewCard(
   s: OwnerStrings,
   view: ApprovalView,
   ask: Ask,
   onAnswer: (approve: boolean) => void,
+  pressed = false,
 ): { title: string; card: ReactNode } {
   const customer = view.customerName;
   const reply = <ReplyQuote label={s.replyLabel(view.memberName)} text={view.replyText} />;
@@ -438,6 +441,7 @@ function viewCard(
             title={s.withdrawnTitle(view.memberName, customer)}
             shop={view.shopName}
             tag={<span className="tag">{s.withdrawnTag}</span>}
+            focusTitle={pressed}
           >
             <Asker s={s} view={view} face="idle" />
             <OpenApp s={s} />
