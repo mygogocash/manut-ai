@@ -137,6 +137,9 @@ describe("the page's side of the snapshot's key", () => {
 
   // item 377: what a press read is the person's who pressed the key, and the shell may hand it over before it hears of a sign-out
   it("tells the shell of a deliberate sign-out, opens nothing a press took before it, and tells the shell again when one comes", async () => {
+    // the shell answers as snap.rs does, a sign-out with a number at least the one it was told, which confirms it
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
     const { startSnapshots } = await import("./snapshot");
     const { clearHalfDone } = await import("../app/signOutClear");
     startSnapshots();
@@ -303,6 +306,71 @@ describe("the page's side of the snapshot's key", () => {
     expect(told()).toEqual([{ cleared: 2 }]);
     expect(await snap.openHanded(read, true)).toEqual({ to: "none" });
     expect(draftGen()).toBe(1);
+  });
+
+  // CodeRabbit on #1180, its ninth round: main's page storage refused both numbers at a sign-out, so the page loaded again starts below the
+  // shell. The shell reads a press under its number, and then a sign-out's word to the shell fails: the page's own raise reaches the shell's
+  // number, under which that press was read. No press opens until a later sign-out the shell confirms moves the shell past it.
+  it("opens no press after a sign-out the shell did not confirm, a listen's answer included, until a later sign-out it confirms", async () => {
+    storage(() => true);
+    const shell = fakeShell();
+    tauri.answer = shell.answer;
+    const first = await import("./snapshot");
+    const firstClear = await import("../app/signOutClear");
+    first.startSnapshots();
+    await first.snapshotAnsweredForTests();
+    firstClear.clearHalfDone({ dispatch: () => {} });
+    await first.snapshotAnsweredForTests();
+    expect(shell.number()).toBe(1);
+    // main's page loads again with neither number kept
+    vi.resetModules();
+    const snap = await import("./snapshot");
+    const { draftGen } = await import("../app/draftScope");
+    const { clearHalfDone } = await import("../app/signOutClear");
+    expect(draftGen()).toBe(0);
+    // a press the shell read under its number, and then a sign-out whose word to the shell is lost
+    const read = { cleared: 1, kind: "needs", what: "accessibility" };
+    tauri.answer = (command, args) => (command === "snapshot_cleared" && args?.again !== true ? Promise.reject(new Error("lost")) : shell.answer(command, args));
+    clearHalfDone({ dispatch: () => {} });
+    await snap.snapshotAnsweredForTests();
+    expect(await snap.openHanded(read, true)).toEqual({ to: "none" });
+    expect(told().filter((said) => said?.again === true)).toEqual([]);
+    // the page listens, and the shell's answer brings the two level without moving the shell: still nothing opens
+    snap.startSnapshots();
+    await snap.snapshotAnsweredForTests();
+    expect(asked().at(-1)?.[1]?.cleared).toBe(1);
+    expect(await snap.openHanded(read, true)).toEqual({ to: "none" });
+    // a later sign-out the shell confirms moves it past that press, which still opens nowhere, and a press after it opens
+    tauri.answer = shell.answer;
+    clearHalfDone({ dispatch: () => {} });
+    await snap.snapshotAnsweredForTests();
+    expect(shell.number()).toBe(2);
+    expect(await snap.openHanded(read, true)).toEqual({ to: "none" });
+    expect(await snap.openHanded({ cleared: 2, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "notice" });
+    expect(await noticeKind()).toBe("needs");
+  });
+
+  it("keeps refusing presses when an earlier sign-out's word is confirmed after a later one's was lost", async () => {
+    storage(() => false);
+    let answerFirst: () => void = () => {};
+    let secondAsked: () => void = () => {};
+    const second = new Promise<void>((resolve) => (secondAsked = resolve));
+    let words = 0;
+    tauri.answer = (command, args) => {
+      if (command !== "snapshot_cleared" || args?.again === true) return Promise.resolve(null);
+      words += 1;
+      if (words === 1) return new Promise((resolve) => (answerFirst = () => resolve(1)));
+      secondAsked();
+      return Promise.reject(new Error("lost"));
+    };
+    const snap = await import("./snapshot");
+    snap.snapshotCleared();
+    snap.snapshotCleared();
+    await second;
+    answerFirst();
+    await snap.snapshotAnsweredForTests();
+    expect(told()).toEqual([{ cleared: 1 }, { cleared: 2 }]);
+    expect(await snap.openHanded({ cleared: 2, kind: "needs", what: "accessibility" }, true)).toEqual({ to: "none" });
   });
 
   // CodeRabbit on #1180, its fourth round: on a page loaded again after a sign-out its storage refused, the shell answers the next sign-out

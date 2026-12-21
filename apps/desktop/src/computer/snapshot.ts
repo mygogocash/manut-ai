@@ -328,10 +328,11 @@ export function openHanded(payload: unknown, shell: boolean, opening: (gen: numb
   const taken = readTaken(payload);
   const at = clearedOf(payload) ?? (shell ? null : fence);
   if (!taken || at === null) return Promise.resolve(null);
-  // A sign-out whose number the shell has not answered yet: the page's own raise may be the number the shell gave an earlier sign-out that
-  // a reload of this page did not keep, under which a press of the person signing out now was read (CodeRabbit on #1180). Opened nowhere,
-  // and the person presses again.
-  if (signingOut > 0) return Promise.resolve({ to: "none" });
+  // A sign-out whose number the shell has not answered yet, or did not confirm: the page's own raise may be the number the shell gave an
+  // earlier sign-out that a reload of this page did not keep, under which a press of the person signing out now was read (CodeRabbit on
+  // #1180). Opened nowhere, and the shell is not told the page's number again, which would only bring the two level without moving the
+  // shell past that press. Only a later sign-out the shell confirms ends the refusal, or this page loading again.
+  if (signingOut > 0 || confirmedSignOut < signOutSeq) return Promise.resolve({ to: "none" });
   if (at !== fence) {
     // Under a number this page has left behind (handed over before the shell heard of the sign-out): the shell is told the page's again,
     // so the next press is taken under it. Under one it has not reached (the shell's, which the page's answer to its listen has not given
@@ -345,14 +346,21 @@ export function openHanded(payload: unknown, shell: boolean, opening: (gen: numb
 
 /** Deliberate sign-outs the page has told the shell of whose number it has not taken up yet (`snapshotCleared`). */
 let signingOut = 0;
+/** The deliberate sign-outs this page has told the shell of, in order, and the latest of them the shell confirmed: answered with a number
+ *  at least the one it was told, which only `Snap::signed_out` gives, moving the shell past every press read before it. A listen and a word
+ *  said again never confirm one, since they only keep the higher of two numbers. While the latest is not confirmed, no press is opened
+ *  (`openHanded`). A later sign-out the shell confirms covers an earlier one it did not, and an earlier one confirmed late covers no later
+ *  one (CodeRabbit on #1180). */
+let signOutSeq = 0;
+let confirmedSignOut = 0;
 
 /** Tells the shell of a deliberate sign-out (item 377, snap.rs `Snap::signed_out`), the cleanup's first step (app/signOutClear.ts): the page
  *  moves its number past itself at once, so a press handed over under the number before is opened nowhere, whatever the shell answers, and
  *  in a browser too. The shell gives the sign-out a number of its own, past every number it gave before and at least the page's, and the
  *  page takes it up (`takeUp`). The page's own move is not enough: a page whose storage refused an earlier sign-out's number and loaded
  *  again moves to the number the shell gave that one, under which a press of the person signing out now may have been read (CodeRabbit on
- *  #1180). Until the answer is taken up, no press is opened (`openHanded`). Main's alone, as `snapshot_listen` is. A refusal or a lost
- *  answer leaves the page's own move. */
+ *  #1180). Until the answer is taken up, no press is opened (`openHanded`), and after a refusal or a lost answer none is until a later
+ *  sign-out's word is confirmed or the page loads again. Main's alone, as `snapshot_listen` is. Nothing tries the word again. */
 export function snapshotCleared(): void {
   fence += 1;
   saveFence(fence);
@@ -360,11 +368,17 @@ export function snapshotCleared(): void {
   // numbers, one each, and the shell, which gives each sign-out a number of its own, is not left one ahead of the page (CodeRabbit on #1180).
   const sent = fence;
   if (typeof window === "undefined" || !inTauri()) return;
+  const seq = (signOutSeq += 1);
   signingOut += 1;
   said(
     import("@tauri-apps/api/core")
       .then(({ invoke }) => invoke("snapshot_cleared", { cleared: sent }))
-      .then(takeUp)
+      .then((n) => {
+        // confirmed only by a number at least the one the shell was told; a refusal, a lost answer or anything else confirms nothing
+        if (typeof n !== "number" || !Number.isSafeInteger(n) || n < sent) return;
+        takeUp(n);
+        if (seq > confirmedSignOut) confirmedSignOut = seq;
+      })
       .catch(() => undefined)
       .finally(() => {
         signingOut -= 1;
