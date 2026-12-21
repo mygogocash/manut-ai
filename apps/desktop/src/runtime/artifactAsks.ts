@@ -18,7 +18,13 @@
 // A bundle of skills (item 84) is asked the same way, as a `public_post` whose detail is the exact bundle, every file's text in it.
 // Its Yes is refused here (`not_reviewed`, and the ask stays waiting) until every file it shows was opened or the person ticked
 // that they looked at every file (fileReview.ts), so an unreviewed bundle cannot reach a yes whatever the page draws.
+//
+// A page from something the team made names that item and its version (`source`, item 1132a; runtime/made.ts `sharePlanOf`). The
+// ask keeps the source as part of its detail, by its two fields alone, says it in words (`shareSourceText`), and a yes publishes
+// exactly that source: `artifacts.publish` takes nothing but the ask's id, so no caller can give or swap one afterwards.
 import { InMemoryApprovalStore, type ApprovalOption, type ApprovalRecord } from "@manut/approval-core";
+import { dayText, hhmm } from "../app/time";
+import { t } from "../i18n";
 import type { RemovePlan, SharePlan } from "./artifacts";
 import type { ChatSharePlan } from "./chatLinks";
 import { FileReview } from "./fileReview";
@@ -62,8 +68,25 @@ async function open(kind: "public_post" | "command", detail: Detail): Promise<st
   return id;
 }
 
-/** Opens the ask to publish `plan`, and answers its id. Nothing is sent. */
-export const askToShare = (plan: SharePlan): Promise<string> => open("public_post", { what: "publish", plan: { ...plan } });
+/** A page's plan as its ask keeps it: a copy of its own, with the source by its two fields alone, so the ask holds what it shows and
+ *  nothing more. */
+function sharePlanCopy(plan: SharePlan): SharePlan {
+  const { source, ...rest } = plan;
+  return source ? { ...rest, source: { made: source.made, at: source.at } } : { ...rest };
+}
+
+/** Opens the ask to publish `plan`, and answers its id. Nothing is sent. The ask keeps a copy (and approval-core one of its own), so
+ *  a caller that changes its plan after asking, its source included, changes nothing a yes publishes. */
+export const askToShare = (plan: SharePlan): Promise<string> => open("public_post", { what: "publish", plan: sharePlanCopy(plan) });
+
+/** The line a publish ask shows for a page from something the team made (item 1132a), "From “Spring teaser” · version of
+ *  21 December, 14:05": the item by the title the ask shows, and the version by when the item last changed, the day as the made
+ *  list says it. Null for a page that names no item (a file from this Mac, or one an agent asked to share). */
+export function shareSourceText(plan: Pick<SharePlan, "title" | "source">, nowMs: number): string | null {
+  const source = plan.source;
+  if (!source) return null;
+  return t("art.ask.source", { item: plan.title.trim(), day: dayText(source.at, nowMs), time: hhmm(new Date(source.at * 1000)) });
+}
 
 /** Opens the ask to publish the bundle of skills `plan`, and answers its id. Nothing is sent, and its Yes waits for every file to be
  *  looked at (`reviewOf`). */

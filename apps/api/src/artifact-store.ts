@@ -5,8 +5,9 @@
 /// Three kinds of key, each with the tenant in it as every other store here has (memory-store.ts):
 ///
 /// - `artifact:${tenant}:${id}`, the record the owner's list reads: its id, title, kind, size, when it was made, the link's
-///   key, and the SHA-256 of the link's secret. The id is a sortable id minted here (`art-…`), never the link's secret, so the
-///   audit log and a removal can name it without either being a way to open the page.
+///   key, the SHA-256 of the link's secret, and, for a page published from something the team made, which item and which
+///   version of it the page is (`source`, item 1132a). The id is a sortable id minted here (`art-…`), never the link's secret,
+///   so the audit log and a removal can name it without either being a way to open the page.
 /// - `artifact-text:${tenant}:${id}`, the page's text, read only by the public read and the export.
 /// - `artifact-link:${hash}`, the public read's way in: the SHA-256 of the link's secret, naming the tenant and the id.
 ///
@@ -71,6 +72,17 @@ const MAX_BODY_BYTES = 6 * MAX_ARTIFACT_BYTES + 16 * 1024;
 const SECRET = /^[A-Za-z0-9_-]{32}$/;
 const SYSTEM: AuditActor = { kind: "system" };
 
+/// The longest id a link's source may name (item 1132a), in characters.
+export const MAX_SOURCE_MADE = 200;
+/// The id a link's source names: a kept item's (`made-…`, made-store.ts) or a task's draft that the desktop lists beside them
+/// (`<task id>:draft`). It is the made list's own id rule (`CURSOR_ID` in made-store.ts and in the desktop's
+/// runtime/http/made.ts), so any item that list shows can be named, and only by letters, digits, `.`, `_`, `:` and `-`.
+const SOURCE_MADE = new RegExp(`^[A-Za-z0-9._:-]{1,${MAX_SOURCE_MADE}}$`);
+
+/// Which of the workspace's made items a page was published from, and which version of it (item 1132a): the item's id and when
+/// it last changed, in Unix milliseconds. The owner's list, a publish's answer and the export carry it; the public read never does.
+export type ArtifactSource = { made: string; at: number };
+
 /// One link as this object keeps it. `key` is the link's path after `/a/`; `linkHash` the SHA-256 of its secret.
 type StoredArtifact = {
   id: string;
@@ -80,6 +92,9 @@ type StoredArtifact = {
   createdAt: number;
   key: string;
   linkHash: string;
+  /// The made item and version the page came from. A link published without one, and every link made before item 1132a, has
+  /// none, and reads as it always did.
+  source?: ArtifactSource;
 };
 
 /// One link as the owner's list shows it: everything but the secret's hash.
@@ -203,6 +218,14 @@ export function isArtifactTitle(value: unknown): value is string {
   return title.length > 0 && title.length <= MAX_TITLE && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(title);
 }
 
+/// Whether `value` is a source a publish may name (item 1132a): exactly `{ made, at }`, `made` by `SOURCE_MADE` and `at` a whole
+/// number of milliseconds from 0 up to the largest safe integer. Anything else is refused, `null` and a time JSON read as
+/// `Infinity` included, so nothing but an item's id and a time can be kept as one.
+export function isArtifactSource(value: unknown): value is ArtifactSource {
+  return isRecord(value) && hasOnly(value, ["made", "at"]) && typeof value.made === "string" && SOURCE_MADE.test(value.made) &&
+    typeof value.at === "number" && Number.isSafeInteger(value.at) && value.at >= 0;
+}
+
 /// The size of a page's text as it is stored and counted against the cap.
 export function artifactBytes(text: string): number {
   return new TextEncoder().encode(text).length;
@@ -234,10 +257,12 @@ export async function artifactTenantRoute(storage: DurableObjectStorage, request
     // The owner's list, newest first. The ids sort by when they were made, so the newest is last in key order.
     if (route === "GET /artifacts") return json({ artifacts: stored(storage.kv, tenant).reverse().map(view) });
     // The export: every page with its text, and never a link's key or its hash. An export is a file the owner keeps and
-    // may pass around, and a live link in it would open the page for whoever reads the file.
+    // may pass around, and a live link in it would open the page for whoever reads the file. A page's source (item 1132a) is
+    // the owner's own record of which item it came from, opens nothing, and is exported with it when it has one.
     if (route === "GET /artifacts/export") {
-      return json({ artifacts: stored(storage.kv, tenant).map(({ id, title, kind, bytes, createdAt }) =>
-        ({ id, title, kind, bytes, createdAt, text: storage.kv.get<string>(keys.text(tenant, id)) ?? "" })) });
+      return json({ artifacts: stored(storage.kv, tenant).map(({ id, title, kind, bytes, createdAt, source }) =>
+        ({ id, title, kind, bytes, createdAt, ...(source ? { source } : {}),
+          text: storage.kv.get<string>(keys.text(tenant, id)) ?? "" })) });
     }
     return json({ error: "not_found" }, 404);
   }
@@ -282,11 +307,19 @@ export async function artifactTenantRoute(storage: DurableObjectStorage, request
   return json({ error: "not_found" }, 404);
 }
 
-/// A new link for `title`, `kind` and `text`. Refused `too_many` once the shop holds `MAX_ARTIFACTS`.
+/// A new link for `title`, `kind` and `text`, and the made item and version it came from when `source` names one. Refused
+/// `too_many` once the shop holds `MAX_ARTIFACTS`.
 async function publish(storage: DurableObjectStorage, tenant: string, body: Record<string, unknown>,
   actor: AuditActor | undefined, selfId: string): Promise<Response> {
   const { title, kind } = body;
   if (!isArtifactTitle(title) || !isArtifactKind(kind)) return json({ error: "invalid_request" }, 400);
+  // Checked again here, as the Worker did (artifacts.ts), and kept field by field. Only a page has a source: a bundle of skills
+  // is the person's own skills, never something the team made.
+  let source: ArtifactSource | undefined;
+  if (body.source !== undefined) {
+    if (kind === "skills" || !isArtifactSource(body.source)) return json({ error: "invalid_source" }, 400);
+    source = { made: body.source.made, at: body.source.at };
+  }
   // A bundle is checked again here, and stored as its manifest; a page as its text.
   let text = body.text;
   if (kind === "skills") {
@@ -308,7 +341,7 @@ async function publish(storage: DurableObjectStorage, tenant: string, body: Reco
     }
     const nowMs = Date.now();
     const record: StoredArtifact = { id: sortableId("art", nowMs, 0), title: title.trim(), kind, bytes, createdAt: nowMs,
-      key: `${shopPart(selfId)}.${secret}`, linkHash };
+      key: `${shopPart(selfId)}.${secret}`, linkHash, ...(source ? { source } : {}) };
     kv.put(keys.record(tenant, record.id), record);
     kv.put(keys.text(tenant, record.id), text);
     kv.put(keys.link(linkHash), { tenant, id: record.id });
@@ -337,8 +370,9 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   return { status: 200, body: { id } as unknown };
 }
 
-/// The public read's lookup, by the link's secret: the page's kind, title and text, or 404 for a secret that names no link, which
-/// is what a removed link's secret names. Nothing is written.
+/// The public read's lookup, by the link's secret: the page's kind, title and text and nothing else of its record (never its
+/// source, which is the owner's alone), or 404 for a secret that names no link, which is what a removed link's secret names.
+/// Nothing is written.
 async function open(kv: SyncKvStorage, secret: string): Promise<Response> {
   if (!SECRET.test(secret)) return json({ error: "not_found" }, 404);
   const link = kv.get<{ tenant: string; id: string }>(keys.link(await sha256Hex(secret)));

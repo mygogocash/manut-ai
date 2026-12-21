@@ -3,7 +3,9 @@
 // and only once. Everything else (no answer yet, a no, a withdrawn or expired ask, an ask of the other kind, an id never opened) gives
 // nothing to publish or remove.
 import { beforeEach, describe, expect, it } from "vitest";
-import { answerArtifactAsk, artifactAskRecord, ASK_WAITS_MS, askToRemove, askToShare, askToShareSkills, resetArtifactAsks, reviewOf, takeSettled, withdrawArtifactAsk } from "./artifactAsks";
+import { dayText } from "../app/time";
+import { setLang } from "../i18n";
+import { answerArtifactAsk, artifactAskRecord, ASK_WAITS_MS, askToRemove, askToShare, askToShareSkills, resetArtifactAsks, reviewOf, shareSourceText, takeSettled, withdrawArtifactAsk } from "./artifactAsks";
 import type { RemovePlan, SharePlan } from "./artifacts";
 import type { SkillsPlan } from "./skillBundle";
 
@@ -64,6 +66,59 @@ describe("asking before a link is published", () => {
     plan.text = "<h1>something else</h1>";
     await answerArtifactAsk(id, true);
     expect((await takeSettled(id, "publish"))?.text).toBe(PAGE.text);
+  });
+});
+
+describe("a page from something the team made (item 1132a)", () => {
+  const SOURCE = { made: "made-mj9x2k1ab-001-0a1b2c3d", at: 1_766_300_700 };
+  const MADE: SharePlan = { ...PAGE, title: "Spring teaser", source: SOURCE };
+
+  it("holds the item and version with the page, by its two fields alone", async () => {
+    const id = await askToShare({ ...MADE, source: { ...SOURCE, title: "not shown" } as never });
+    expect((await artifactAskRecord(id))?.request.detail).toEqual({ what: "publish", plan: MADE });
+    await answerArtifactAsk(id, true);
+    expect(await takeSettled(id, "publish")).toEqual(MADE);
+  });
+
+  it("publishes exactly the source it showed, whatever its caller changes before or after the yes", async () => {
+    const plan: SharePlan = { ...MADE, source: { ...SOURCE } };
+    const id = await askToShare(plan);
+    plan.source!.made = "made-other";
+    await answerArtifactAsk(id, true);
+    plan.source = { made: "made-swapped", at: 1 };
+    const taken = await takeSettled(id, "publish");
+    expect(taken?.source).toEqual(SOURCE);
+    // What one taker does to its copy reaches nothing: the ask is used, and gives no plan again.
+    taken!.source!.made = "made-later";
+    expect(await takeSettled(id, "publish")).toBeNull();
+    expect((await artifactAskRecord(id))?.request.detail).toEqual({ what: "publish", plan: MADE });
+  });
+
+  it("says which item and version the page is in every language, and nothing for a page that names none", () => {
+    const was = process.env.TZ;
+    process.env.TZ = "Asia/Bangkok";
+    try {
+      // 14:05 on 21 December 2026 in Bangkok, asked later that day.
+      const plan = { ...MADE, source: { made: SOURCE.made, at: Date.UTC(2026, 11, 21, 7, 5) / 1000 } };
+      const now = Date.UTC(2026, 11, 21, 9, 0);
+      setLang("en");
+      expect(shareSourceText(plan, now)).toBe("From “Spring teaser” · version of 21 December, 14:05");
+      // A version from another year says its year.
+      expect(shareSourceText({ ...plan, source: { ...plan.source, at: Date.UTC(2025, 11, 21, 7, 5) / 1000 } }, now))
+        .toBe("From “Spring teaser” · version of 21 December 2025, 14:05");
+      for (const lang of ["ja", "ko", "zh"] as const) {
+        setLang(lang);
+        const line = shareSourceText(plan, now) ?? "";
+        for (const part of ["Spring teaser", dayText(plan.source.at, now), "14:05"]) expect(line, `${lang}: ${part}`).toContain(part);
+        expect(line, lang).not.toContain("version");
+      }
+      // A file from this Mac, or one an agent asked to share, names no item.
+      expect(shareSourceText(PAGE, now)).toBeNull();
+    } finally {
+      setLang("en");
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
   });
 });
 

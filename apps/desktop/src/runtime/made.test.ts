@@ -54,7 +54,8 @@ describe("Copy", () => {
 
 describe("the page Share… asks to publish", () => {
   it("is a post's words as Markdown, a page's HTML as HTML, and a sheet as a Markdown table, for the workspace given", () => {
-    expect(sharePlanOf(item(1), "ws-a")).toEqual({ shop: "ws-a", title: "Item 1", kind: "markdown", text: "words 1", bytes: 7 });
+    expect(sharePlanOf(item(1), "ws-a")).toEqual({ shop: "ws-a", title: "Item 1", kind: "markdown", text: "words 1", bytes: 7,
+      source: { made: "i0001", at: 9_999 } });
     expect(sharePlanOf(item(2, { body: { format: "html", text: "<h1>Hi</h1>" } }), "ws-a")?.kind).toBe("html");
     const sheet = sharePlanOf(item(3, { body: { format: "rows", rows: [["Name", "Price"], ["Tea", "40"]] } }), "ws-a");
     expect(sheet?.text).toBe("| Name | Price |\n| --- | --- |\n| Tea | 40 |");
@@ -69,6 +70,17 @@ describe("the page Share… asks to publish", () => {
     const plan = sharePlanOf(item(5, { title: "x".repeat(MAX_TITLE + 1) }), "ws-a");
     expect(plan?.title).toHaveLength(MAX_TITLE);
     expect(plan && shareRefusal(plan)).toBeNull();
+  });
+
+  it("names the item and the version shown as its source, which the API takes (item 1132a)", () => {
+    // A task's draft and a kept item, each with the time the item last changed, in seconds, as the made list holds them.
+    for (const [id, at] of [["task-9:draft", 1_766_300_000.123], ["made-mj9x2k1ab-001-0a1b2c3d", 1_766_300_000]] as const) {
+      const plan = sharePlanOf(item(6, { id, at, body: { format: "html", text: "<h1>Hi</h1>" } }), "ws-a");
+      expect(plan?.source).toEqual({ made: id, at });
+      expect(plan && shareRefusal(plan)).toBeNull();
+    }
+    // The same item changed since is another version, and that is the version asked about.
+    expect(sharePlanOf(item(6, { at: 1_766_300_060 }), "ws-a")?.source).toEqual({ made: "i0006", at: 1_766_300_060 });
   });
 });
 

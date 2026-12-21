@@ -1229,15 +1229,17 @@ change (`src/runtime/artifactAsks.ts`).
   as its own (Claude Code, Codex, DSH, oh-my-pi, Grok, OpenCode and the ACP agents), never a terminal, an oh-my-hermes folder
   chat, a draft, a workflow's lane, a helper lane or a chat with no lane folder; the agent is told how to ask in a note in front
   of each message only while it is offered.
-- **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`; removal sends `{ id, title }` to `/removal`,
+- **What a change sends.** `{ title, kind, text }` to `POST /v1/artifacts`, with `source: { made, at }` (`at` in milliseconds)
+  when the ask named the made item the page came from ("What the team made", below); removal sends `{ id, title }` to `/removal`,
   `{ approval, seenRevision, approve }` to `/removal/decision`, then `{ id, approval }` to `/remove`, with
   the shop's own owner session. A page the API would refuse (no title, not HTML or Markdown, empty, over 128 KiB, or a body over
   the shell's 256 KiB) is refused here first. A change that got no answer is never sent again: its ask is used, and the page
   reads the list again.
 - **What the page is shown.** The links newest first, each with its kind, size, day and address, and Open (the default
   browser), Copy link and Remove; a link the API sent without an https address, or with a field this build cannot read, makes
-  the list unreadable rather than shown in part. Nothing is kept: the links live in the page's state only, never the store, the
-  kept read of the shop, an event or a log.
+  the list unreadable rather than shown in part. A link's `source` (item 1132a) is read too, its time in seconds, and one this
+  build cannot read makes the list unreadable the same way; a link with none, as every one made before it, reads as before.
+  Nothing is kept: the links live in the page's state only, never the store, the kept read of the shop, an event or a log.
 
 ## What the team made
 
@@ -1253,7 +1255,11 @@ jobs make (item 237q3). Practice's sample has the same two: Pim's sign-up page a
 nothing is listed twice or skipped. An API older than the store answers 404, and pages and sheets are then named as `missing`; a
 helper the owner does not let see chats is answered `owner_only`, and lists nothing kept. Share… on an item opens the publish ask
 above with the item's own text (a sheet as a Markdown table, an HTML page as HTML); in Practice that ask is shown with its Yes
-off. Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
+off. That ask's plan also names the item and its version (`source`: the item's id and when it last changed, item 1132a), which
+the ask keeps by those two fields alone and words as `shareSourceText` (`src/runtime/artifactAsks.ts`); a yes publishes exactly
+that source, and the link then carries it in the owner's list, never on the public page. The ask does not draw that line yet:
+the Artifacts page's ask and links are item 1132b's.
+Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
 failed read is said, never shown as an empty list.
 
 The open item's menu (`src/pages/MadeList.tsx`, `src/pages/madeChanges.ts`) holds Rename, Download and Delete…. Rename and

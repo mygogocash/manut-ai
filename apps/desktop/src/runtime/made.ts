@@ -6,7 +6,8 @@
 // runtime keeps nowhere is named in `missing`, so the page says so rather than show an empty filter as if the team had made none.
 //
 // Listing changes nothing. Sharing an item is the publish ask's (artifactAsks.ts): `sharePlanOf` turns an item into the exact
-// page the ask shows, and nothing is published until that ask is settled with a yes. Copy copies what the item shows, and
+// page the ask shows, naming the item and the version it is (`source`, item 1132a), and nothing is published until that ask is
+// settled with a yes. Copy copies what the item shows, and
 // Download saves the same. Rename and Delete (item 237q2) are for an item the person may change (`changeable`); Delete goes
 // through the removal ask (removalIntent.ts), which names the exact item, and a post or a page that went out stays where it went.
 
@@ -137,12 +138,14 @@ export function markdownTable(rows: readonly (readonly string[])[]): string {
 }
 
 /** The page the publish ask shows for `item`, for the workspace `shop`, or null for an item with nothing to publish yet. A post,
- *  a file and a sheet go out as Markdown, a page as what it is. The ask then shows exactly this, and checks it is one the API takes. */
-export function sharePlanOf(item: Pick<MadeItem, "body" | "title">, shop: string): SharePlan | null {
+ *  a file and a sheet go out as Markdown, a page as what it is. Its source is the item and the version shown (item 1132a): the item's
+ *  id and when it last changed, so the link says which item and version it opens. The ask then shows exactly this, and checks it is
+ *  one the API takes. */
+export function sharePlanOf(item: Pick<MadeItem, "body" | "title" | "id" | "at">, shop: string): SharePlan | null {
   const b = item.body;
   if (!b) return null;
   const kind: PageKind = b.format === "html" ? "html" : "markdown";
   const text = b.format === "rows" ? markdownTable(b.rows) : b.text;
   const title = item.title.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE).trim();
-  return { shop, title, kind, text, bytes: utf8Bytes(text) };
+  return { shop, title, kind, text, bytes: utf8Bytes(text), source: { made: item.id, at: item.at } };
 }

@@ -1,6 +1,6 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MAX_ARTIFACT_BYTES, MAX_ARTIFACTS } from "../src/artifact-store";
+import { MAX_ARTIFACT_BYTES, MAX_ARTIFACTS, MAX_SOURCE_MADE } from "../src/artifact-store";
 import { artifactOrigin, forgetArtifactSwitch, PAGE_CACHE, PUBLIC_HEADERS } from "../src/artifacts";
 import worker, { type Env } from "../src/index";
 import { tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
@@ -359,5 +359,110 @@ describe("export and deletion", () => {
     expect((await visit(made.url)).status).toBe(404);
     // Another shop's links stay.
     expect((await visit(kept.url)).status).toBe(200);
+  });
+});
+
+describe("a page's source (item 1132a)", () => {
+  beforeEach(async () => {
+    expect((await setFlags({ artifactLinks: true })).status).toBe(200);
+  });
+
+  /// A kept item's id as the made store mints one, and when it last changed, in Unix milliseconds.
+  const SOURCE = { made: "made-mj9x2k1ab-001-0a1b2c3d", at: 1_766_300_000_123 };
+  const PAGE_BODY = { title: "Menu", kind: "html", text: PAGE };
+  const BUNDLE = { title: "Shop skills", kind: "skills", skills: [{ name: "one", files: [{ path: "SKILL.md", text: "x" }] }] };
+
+  /// The shop's object answered directly, as only the Worker reaches it: past every check the Worker makes first.
+  function toObject(shop: Shop, path: string, init: { method?: string; body?: string; headers?: Record<string, string> } = {}):
+    Promise<Response> {
+    return tenantStub(bindings, shop.tenant).fetch(new Request(`https://tenant${path}`,
+      { ...init, headers: { "x-artifacts": "1", "content-type": "application/json", ...init.headers } }));
+  }
+
+  it("keeps the made item and version a page came from for the owner, and never shows it to a visitor or the audit log", async () => {
+    const { shop, owner } = await ownedShop();
+    const made = await publish(owner, { ...PAGE_BODY, source: SOURCE });
+    expect(made.status).toBe(200);
+    const artifact = made.body.artifact as { id: string; url: string; source?: unknown };
+    expect(artifact.source).toEqual(SOURCE);
+    // The owner's list carries it exactly as the publish answered it.
+    expect((await listed(owner)).body.artifacts).toEqual([artifact]);
+
+    // A visitor is served the page and nothing else: its text exactly, with the headers every page has.
+    const page = await visit(artifact.url);
+    expect(page.status).toBe(200);
+    expect(headersOf(page)).toEqual({ ...PUBLIC_HEADERS, "content-type": "text/html; charset=utf-8", "cache-control": PAGE_CACHE });
+    expect(await page.text()).toBe(PAGE);
+    // The object's own answer to the public read is the kind, the title and the text, and nothing more of the record.
+    const opened = await toObject(shop, "/artifacts/open", { headers: { "x-artifact-secret": artifact.url.split(".").at(-1)! } });
+    expect(await opened.json()).toEqual({ kind: "html", title: "Menu", text: PAGE });
+
+    // The audit entry still names the link by its id alone.
+    const entries = (await auditEntries(shop.tenant)).filter((entry) => entry.action === "artifact.published");
+    expect(entries.map((entry) => entry.subject)).toEqual([{ artifactId: artifact.id }]);
+    expect(JSON.stringify(entries)).not.toContain(SOURCE.made);
+
+    // The export is the owner's file, and says which item each page came from.
+    const exported = (await (await tenantExport(bindings, shop.tenant)).json()) as { artifacts: Record<string, unknown>[] };
+    expect(exported.artifacts).toEqual([{ id: artifact.id, title: "Menu", kind: "html", bytes: new TextEncoder().encode(PAGE).length,
+      createdAt: expect.any(Number), source: SOURCE, text: PAGE }]);
+  });
+
+  it("publishes a page without one as before, so a link kept before item 1132a lists, opens and exports as it did", async () => {
+    const { shop, owner } = await ownedShop();
+    const made = await publish(owner, PAGE_BODY);
+    expect(made.status).toBe(200);
+    // A link published without a source is kept exactly as every link was before item 1132a: no `source` key at all.
+    const artifact = made.body.artifact as { id: string; url: string };
+    expect(Object.keys(artifact).sort()).toEqual(["bytes", "createdAt", "id", "kind", "title", "url"]);
+    const list = (await listed(owner)).body.artifacts as Record<string, unknown>[];
+    expect(list).toEqual([artifact]);
+    expect(list.some((one) => Object.hasOwn(one, "source"))).toBe(false);
+    expect(await (await visit(artifact.url)).text()).toBe(PAGE);
+    const exported = (await (await tenantExport(bindings, shop.tenant)).json()) as { artifacts: Record<string, unknown>[] };
+    expect(Object.hasOwn(exported.artifacts[0]!, "source")).toBe(false);
+  });
+
+  it("refuses every source it cannot take, at the Worker and again at the object, before anything is stored", async () => {
+    const { shop, owner } = await ownedShop();
+    const refused: unknown[] = [
+      null, "made-1", 42, true, [], [SOURCE.made, SOURCE.at],
+      {}, { at: SOURCE.at }, { made: SOURCE.made },
+      { made: "", at: 1 }, { made: "x".repeat(MAX_SOURCE_MADE + 1), at: 1 }, { made: "a b", at: 1 }, { made: "a/b", at: 1 },
+      { made: "ก", at: 1 }, { made: 7, at: 1 },
+      { made: "made-1", at: "1766300000123" }, { made: "made-1", at: null }, { made: "made-1", at: -1 }, { made: "made-1", at: 1.5 },
+      { made: "made-1", at: Number.MAX_SAFE_INTEGER + 1 },
+      { ...SOURCE, title: "Menu" },
+    ];
+    for (const source of refused) {
+      expect(await publish(owner, { ...PAGE_BODY, source }), JSON.stringify(source))
+        .toMatchObject({ status: 400, body: { error: "invalid_source" } });
+    }
+    // JSON reads a number too large for a double as Infinity, which is no time at all.
+    const infinite = await send("/v1/artifacts", { method: "POST", headers: { ...owner, "content-type": "application/json" },
+      body: '{"title":"Menu","kind":"html","text":"x","source":{"made":"made-1","at":1e400}}' });
+    expect(infinite.status).toBe(400);
+    expect(await infinite.json()).toEqual({ error: "invalid_source" });
+    // A bundle of skills is the person's own and never names an item: one with a source is not a publish's body at all.
+    expect(await publish(owner, { ...BUNDLE, source: SOURCE })).toMatchObject({ status: 400, body: { error: "invalid_request" } });
+    // The Worker refuses it itself, with the body's other checks and before the switch is read: with the switch off a bad
+    // source is still 400, never the switch's 403.
+    expect((await setFlags({ artifactLinks: false })).status).toBe(200);
+    expect(await publish(owner, { ...PAGE_BODY, source: { ...SOURCE, at: -1 } })).toMatchObject({ status: 400, body: { error: "invalid_source" } });
+    expect(await publish(owner, { ...PAGE_BODY, source: SOURCE })).toMatchObject({ status: 403, body: { error: "feature_disabled" } });
+    expect((await setFlags({ artifactLinks: true })).status).toBe(200);
+
+    // The object checks again for anyone that reaches it past the Worker: a bad source, and a bundle with any source.
+    for (const body of [{ ...PAGE_BODY, source: { ...SOURCE, at: -1 } }, { ...BUNDLE, source: SOURCE }]) {
+      const answer = await toObject(shop, "/artifacts/publish", { method: "POST", body: JSON.stringify({ tenant: shop.tenant, ...body }) });
+      expect(answer.status, body.kind).toBe(400);
+      expect(await answer.json()).toEqual({ error: "invalid_source" });
+    }
+    expect(await storedKeys(shop)).toEqual([]);
+
+    // At its limits a source is taken: the longest id with time 0, and every character an id may have with the last safe time.
+    for (const source of [{ made: "x".repeat(MAX_SOURCE_MADE), at: 0 }, { made: "Az09._:-", at: Number.MAX_SAFE_INTEGER }]) {
+      expect((await publish(owner, { ...PAGE_BODY, source })).body.artifact, source.made).toMatchObject({ source });
+    }
   });
 });
