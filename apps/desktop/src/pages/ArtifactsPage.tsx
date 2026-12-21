@@ -24,9 +24,9 @@ import { t } from "../i18n";
 import { artifactSettings, useArtifactSettings } from "../lib/artifactLinks";
 import { openExternal } from "../lib/openExternal";
 import { runtimeKind, startedRuntime } from "../runtime";
-import { answerArtifactAsk, askToShare, withdrawArtifactAsk } from "../runtime/artifactAsks";
-import type { ArtifactLink, RemovePlan, SharePlan } from "../runtime/artifacts";
-import { useSignIn } from "../runtime/link";
+import { answerArtifactAsk, askToShare, shareSourceText, withdrawArtifactAsk } from "../runtime/artifactAsks";
+import type { ArtifactLink, Publishing, RemovePlan, SharePlan } from "../runtime/artifacts";
+import { useShowingCache, useSignIn } from "../runtime/link";
 import { askToShareSkills, reviewOf } from "../runtime/artifactAsks";
 import type { FileReview } from "../runtime/fileReview";
 import { bundleWords, refusal } from "../runtime/http/artifacts";
@@ -42,7 +42,9 @@ import { agentLabel } from "../sessions/agents";
 import { SkillFiles } from "./SkillFiles";
 import { getStore, useStore } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
+import { intentAfterFailure, reloadThenReport } from "../settings/SharingPage";
 import { blockedReason, kindText, madeText, ownSkillKey, ownSkills, planFromFile, planFromReads, sizeText, type ArtifactsState, type OwnSkill } from "./artifacts";
+import { isNotFoundError, isTerminalApprovalError, isUnknownStopOutcome, linkPage, stopErrorText, withoutLinkId, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import "./artifacts.css";
 
@@ -192,15 +194,21 @@ function PickPanel({ pick, onPick, onNext, onCancel, onSettings }: { pick: Skill
   );
 }
 
-function AskPanel({ ask, busy, onAnswer, skills }: { ask: ArtifactAsk; busy: boolean; onAnswer: (yes: boolean) => void; skills?: SkillsReview }) {
+function AskPanel({ ask, busy, nowMs, onAnswer, skills }: { ask: ArtifactAsk; busy: boolean; nowMs: number; onAnswer: (yes: boolean) => void; skills?: SkillsReview }) {
   if (ask.kind === "skills") {
     return skills ? <SkillsAskPanel ask={ask} busy={busy} onAnswer={onAnswer} r={skills} /> : null;
   }
   if (ask.kind === "share") {
     const p = ask.plan;
+    const source = shareSourceText(p, nowMs);
     return (
       <div className="art-ask" role="group" aria-label={t("art.ask.share", { title: p.title })} data-testid="art-ask" data-kind="share">
         <b>{t("art.ask.share", { title: p.title })}</b>
+        {source && (
+          <p className="art-source" data-testid="art-ask-source">
+            {source}
+          </p>
+        )}
         <dl>
           <dt>{t("art.ask.kind")}</dt>
           <dd data-testid="art-ask-kind">{kindText(p.kind)}</dd>
@@ -282,7 +290,7 @@ export function ArtifactsView(p: ArtifactsViewProps) {
         {p.picking && (
           <PickPanel pick={p.picking} onPick={p.onPick ?? (() => {})} onNext={p.onPickNext ?? (() => {})} onCancel={p.onPickCancel ?? (() => {})} onSettings={p.onSettings} />
         )}
-        {p.ask && <AskPanel ask={p.ask} busy={p.busy} onAnswer={p.onAnswer} skills={p.skills} />}
+        {p.ask && <AskPanel ask={p.ask} busy={p.busy} nowMs={p.nowMs} onAnswer={p.onAnswer} skills={p.skills} />}
         {p.error && (
           <p className="art-msg err" role="alert" data-testid="art-error">
             {p.error}
@@ -368,11 +376,13 @@ export function ArtifactsPage() {
   const kind = runtimeKind(setting);
   const origin = kind === "http" && setting.mode === "connected" ? setting.origin : null;
   const signIn = useSignIn(origin);
+  const offline = useShowingCache();
   // Links are made only through the API: Practice, and the WebSocket bridge used in development, have none to make.
   const before = gate(settings.publish, kind !== "http" || origin === null, signIn);
   const blocked = before?.kind ?? null;
   const [state, setState] = useState<ArtifactsState>({ kind: "reading" });
   const [links, setLinks] = useState<ArtifactLink[]>([]);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const [ask, setAsk] = useState<ArtifactAsk | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -381,13 +391,27 @@ export function ArtifactsPage() {
   const [picking, setPicking] = useState<SkillPick | null>(null);
   const [shownFile, setShownFile] = useState<string | null>(null);
   const [leftOut, setLeftOut] = useState<string[]>([]);
+  // Inline Stop sharing state for links on made items (item 1132b), keyed by workspace and guarded by scope generation.
+  const [linkStop, setLinkStop] = useState<LinkStopState | null>(null);
+  const [linkNotice, setLinkNotice] = useState<LinkNotice>(null);
   // The review record is outside React; this counts its changes so the page draws them.
   const [, setReviewed] = useState(0);
   const file = useRef<HTMLInputElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const removalIntent = useRef<RemovalIntent | null>(null);
+  const stopIntent = useRef<RemovalIntent | null>(null);
+  const stopNeedsFresh = useRef(false);
+  const loadGen = useRef(0);
+  const scopeGen = useRef(0);
+  const noticeSeq = useRef(0);
+  // Last-known links per workspace so offline mode keeps marks honest and workspace switches never cross-contaminate.
+  const linksByShop = useRef(
+    new Map<string, { shop: string; publishing: Publishing; skillPublishing?: Publishing; links: ArtifactLink[] }>(),
+  );
   const askRef = useRef<ArtifactAsk | null>(null);
   askRef.current = ask;
+  const linkStopRef = useRef<LinkStopState | null>(null);
+  linkStopRef.current = linkStop;
   const bots = useStore().bots;
   // What the team made (item 237q): read for the workspace shown, again when it changes; a read for the one before is dropped.
   const [made, setMade] = useState<MadeState>({ kind: "reading" });
@@ -460,22 +484,73 @@ export function ArtifactsPage() {
     else focusIfLost(madeFocusFallback());
   }, [ask]);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<{ ok: true; shop: string; links: ArtifactLink[] } | { ok: false; code: string }> => {
     // Read again at the moment of sending: the switch may have gone off since the page drew.
-    if (!artifactSettings().publish) return;
+    if (!artifactSettings().publish) return { ok: false, code: "switched_off" };
+    const gen = ++loadGen.current;
+    const scope = scopeGen.current;
+    const at = viewingRef.current;
     try {
       const r = await getStore().actions.artifactsList();
-      setLinks(r.links);
+      if (gen !== loadGen.current || scope !== scopeGen.current || viewingRef.current !== at) {
+        return { ok: false, code: "stale" };
+      }
+      const page = linkPage(r.links);
+      if (at !== null) {
+        linksByShop.current.set(at, {
+          shop: r.shop,
+          publishing: r.publishing,
+          skillPublishing: r.skillPublishing,
+          links: page,
+        });
+      }
+      setLinks(page);
+      setRefreshFailed(false);
       setState({ kind: "ready", shop: r.shop, publishing: r.publishing, skillPublishing: r.skillPublishing });
+      // If a non-busy inline removal ask points to a link the fresh list no longer holds, withdraw it so the ask never orphans.
+      if (linkStopRef.current && linkStopRef.current.phase !== "busy" && !page.some((l) => l.id === linkStopRef.current!.link.id)) {
+        void stopIntent.current?.cancel().catch(() => undefined);
+        stopIntent.current = null;
+        stopNeedsFresh.current = false;
+        setLinkStop(null);
+      }
+      return { ok: true, shop: r.shop, links: page };
     } catch (e) {
+      if (gen !== loadGen.current || scope !== scopeGen.current || viewingRef.current !== at) {
+        return { ok: false, code: "stale" };
+      }
       const err = e as { code?: string; message?: string };
-      setLinks([]);
-      setState({ kind: "failed", code: err.code ?? "unavailable", message: err.message || t("art.err.unavailable") });
+      const code = err.code ?? "unavailable";
+      if (code === "owner_only") {
+        if (at !== null) linksByShop.current.delete(at);
+        setLinks([]);
+        setRefreshFailed(false);
+        setState({ kind: "failed", code: "owner_only", message: err.message || t("art.err.ownerOnly") });
+        return { ok: false, code };
+      }
+      const cached = at !== null ? linksByShop.current.get(at) : undefined;
+      if (cached) {
+        // Keep the last-known links for this workspace rather than wiping a good list on a failed refresh.
+        setLinks(cached.links);
+        setRefreshFailed(true);
+        setState((cur) =>
+          cur.kind === "ready"
+            ? cur
+            : { kind: "ready", shop: cached.shop, publishing: cached.publishing, skillPublishing: cached.skillPublishing },
+        );
+      } else {
+        setLinks([]);
+        setRefreshFailed(false);
+        setState({ kind: "failed", code, message: err.message || t("art.err.unavailable") });
+      }
+      return { ok: false, code };
     }
   }, []);
 
   useEffect(() => {
-    // Another shop, or the switch or sign-in gone: an ask about what was shown before is taken back, so it can settle nothing.
+    // Another shop, or the switch or sign-in gone: invalidate pending reads and withdraw any open ask so it settles nothing.
+    scopeGen.current += 1;
+    loadGen.current += 1;
     const open = askRef.current;
     if (open) {
       if (open.kind === "remove") {
@@ -485,28 +560,189 @@ export function ArtifactsPage() {
       setAsk(null);
       setBusy(false);
     }
+    if (stopIntent.current) {
+      void stopIntent.current.cancel().catch(() => undefined);
+      stopIntent.current = null;
+    }
+    stopNeedsFresh.current = false;
+    setLinkStop(null);
+    setLinkNotice(null);
+    setRefreshFailed(false);
     setPicking(null);
     setError(null);
     setNotice(null);
     if (blocked !== null) {
+      if (blocked === "signed_out" || blocked === "switched_off" || blocked === "practice") {
+        linksByShop.current.clear();
+      }
       setLinks([]);
       return;
     }
+    setLinks([]);
     setState({ kind: "reading" });
     void load();
   }, [blocked, viewing, load]);
 
+  // Refresh the current workspace's links when the connection comes back after offline mode.
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline && blocked === null) void load();
+    wasOffline.current = offline;
+  }, [offline, blocked, load]);
+
   // An ask left open when the page goes away is taken back, so no later answer settles it.
   useEffect(() => () => {
+    scopeGen.current += 1;
+    loadGen.current += 1;
     if (askRef.current?.kind === "remove") void removalIntent.current?.cancel().catch(() => undefined);
     else if (askRef.current) void withdrawArtifactAsk(askRef.current.id);
     removalIntent.current = null;
+    if (stopIntent.current) void stopIntent.current.cancel().catch(() => undefined);
+    stopIntent.current = null;
     if (timer.current) clearTimeout(timer.current);
     if (madeTimer.current) clearTimeout(madeTimer.current);
   }, []);
 
   const shown: ArtifactsState = before ?? state;
   const shop = shown.kind === "ready" ? shown.shop : null;
+
+  const madeLinksState: MadeLinksState = (() => {
+    if (before !== null) return { kind: "none" };
+    if (shown.kind === "reading") return { kind: "reading" };
+    if (shown.kind === "failed") {
+      return shown.code === "owner_only" ? { kind: "owner_only" } : { kind: "failed" };
+    }
+    if (shown.kind === "ready") {
+      return {
+        kind: "ready",
+        shop: shown.shop,
+        links,
+        lastKnown: offline || refreshFailed,
+        ...(refreshFailed && !offline ? { checkFailed: true } : {}),
+      };
+    }
+    return { kind: "none" };
+  })();
+
+  const openLinkRemoval = (targetShop: string, link: ArtifactLink) => {
+    const plan: RemovePlan = { shop: targetShop, id: link.id, title: link.title, url: link.url };
+    const actions = getStore().actions;
+    return new RemovalIntent({
+      open: () => actions.artifactsRemoval(plan),
+      decide: (approval, approve) => actions.artifactsRemovalDecision(approval, approve).then(() => undefined),
+    });
+  };
+
+  const forgetLink = (at: string | null, linkId: string) => {
+    setLinks((cur) => withoutLinkId(cur, linkId));
+    if (at !== null) {
+      const cached = linksByShop.current.get(at);
+      if (cached) linksByShop.current.set(at, { ...cached, links: withoutLinkId(cached.links, linkId) });
+    }
+  };
+
+  const startLinkStop = (item: MadeItem, link: ArtifactLink) => {
+    if (offline || ask || busy || picking || linkStopRef.current || madeLinksState.kind !== "ready") return;
+    setLinkNotice(null);
+    setError(null);
+    setNotice(null);
+    stopNeedsFresh.current = false;
+    stopIntent.current = openLinkRemoval(madeLinksState.shop, link);
+    setLinkStop({
+      shop: madeLinksState.shop,
+      madeId: item.id,
+      madeTitle: item.title,
+      link,
+      phase: "confirm",
+      error: null,
+      errorCount: 0,
+    });
+  };
+
+  const cancelLinkStop = () => {
+    const cur = linkStopRef.current;
+    if (!cur || cur.phase === "busy") return;
+    const held = stopIntent.current;
+    stopIntent.current = null;
+    stopNeedsFresh.current = false;
+    setLinkStop(null);
+    if (held) void held.cancel().catch(() => undefined);
+  };
+
+  const confirmLinkStop = async () => {
+    const cur = linkStopRef.current;
+    if (!cur || !stopIntent.current || cur.phase === "busy" || offline) return;
+    const held = stopNeedsFresh.current
+      ? openLinkRemoval(cur.shop, cur.link)
+      : intentAfterFailure(stopIntent.current, () => openLinkRemoval(cur.shop, cur.link));
+    stopIntent.current = held;
+    stopNeedsFresh.current = false;
+    const scope = scopeGen.current;
+    const at = viewingRef.current;
+    const linkId = cur.link.id;
+    const madeTitle = cur.madeTitle;
+    setLinkStop((s) => (s && s.link.id === linkId ? { ...s, phase: "busy", error: null } : s));
+    try {
+      const done = await held.perform(
+        () => stopIntent.current === held && scopeGen.current === scope && viewingRef.current === at,
+        (approval) => getStore().actions.artifactsRemove(approval.id),
+      );
+      if (!done) {
+        if (held.consumed && scopeGen.current === scope && viewingRef.current === at) await load();
+        return;
+      }
+      if (scopeGen.current !== scope || viewingRef.current !== at) return;
+      stopIntent.current = null;
+      stopNeedsFresh.current = false;
+      setLinkStop(null);
+      forgetLink(at, linkId);
+      setLinkNotice({ kind: "ok", text: t("shr.stopped", { title: madeTitle }), seq: ++noticeSeq.current });
+      await load();
+    } catch (e) {
+      if (stopIntent.current !== held || scopeGen.current !== scope || viewingRef.current !== at) return;
+      if (isNotFoundError(e)) {
+        stopIntent.current = null;
+        stopNeedsFresh.current = false;
+        setLinkStop(null);
+        forgetLink(at, linkId);
+        await load();
+        if (scopeGen.current !== scope || viewingRef.current !== at) return;
+        setLinkNotice({ kind: "ok", text: t("made.links.alreadyStopped"), seq: ++noticeSeq.current });
+        return;
+      }
+      if (isUnknownStopOutcome(e) || held.consumed) {
+        let reread: Awaited<ReturnType<typeof load>> = { ok: false, code: "unavailable" };
+        await reloadThenReport(
+          async () => {
+            reread = await load();
+          },
+          () => {
+            if (stopIntent.current !== held || scopeGen.current !== scope || viewingRef.current !== at) return;
+            if (reread.ok && !reread.links.some((l) => l.id === linkId)) {
+              stopIntent.current = null;
+              stopNeedsFresh.current = false;
+              setLinkStop(null);
+              setLinkNotice({ kind: "ok", text: t("made.links.confirmedStopped"), seq: ++noticeSeq.current });
+              return;
+            }
+            const msg = t("made.links.errUnknown");
+            setLinkStop((s) =>
+              s && s.link.id === linkId ? { ...s, phase: "error", error: msg, errorCount: s.errorCount + 1 } : s,
+            );
+            setLinkNotice({ kind: "err", text: msg, seq: ++noticeSeq.current });
+          },
+          e,
+        );
+        return;
+      }
+      if (isTerminalApprovalError(e)) stopNeedsFresh.current = true;
+      const msg = stopErrorText(e);
+      setLinkStop((s) =>
+        s && s.link.id === linkId ? { ...s, phase: "error", error: msg, errorCount: s.errorCount + 1 } : s,
+      );
+      setLinkNotice({ kind: "err", text: msg, seq: ++noticeSeq.current });
+    }
+  };
 
   const picked = async (chosen: File | undefined) => {
     if (!chosen || shop === null || blockedReason(shown) !== null || ask) return;
@@ -570,7 +806,7 @@ export function ArtifactsPage() {
   /** Share… on something the team made: the publish ask, showing exactly the page it would be, or why it cannot be asked now.
    *  In Practice the ask is shown with its Yes off. Nothing is published here: only a yes to the ask reaches the runtime. */
   const shareMade = async (item: MadeItem) => {
-    if (ask || busy || picking || made.kind !== "ready") return;
+    if (ask || busy || picking || linkStopRef.current || made.kind !== "ready") return;
     setMadeNote(null);
     setError(null);
     setNotice(null);
@@ -626,6 +862,7 @@ export function ArtifactsPage() {
           const done = await intent.perform(() => removalIntent.current === intent,
             approval => getStore().actions.artifactsRemove(approval.id));
           if (!done) return;
+          forgetLink(viewingRef.current, ask.plan.id);
           setNotice(t("art.removed"));
         } else {
           await intent.cancel();
@@ -717,7 +954,7 @@ export function ArtifactsPage() {
           );
         }}
         onRemove={(link) => {
-          if (shop === null || ask || busy) return;
+          if (shop === null || ask || busy || linkStopRef.current) return;
           setError(null);
           setNotice(null);
           const plan: RemovePlan = { shop, id: link.id, title: link.title, url: link.url };
@@ -762,7 +999,7 @@ export function ArtifactsPage() {
             nowMs={Date.now()}
             copied={madeCopied}
             note={madeNote}
-            canShare={ask === null && !busy && !picking}
+            canShare={ask === null && !busy && !picking && linkStop === null}
             nameOf={(bot) => bots.find((b) => b.name === bot)?.display_name || memberName(bot)}
             onChip={(c) => {
               copyGen.current += 1;
@@ -773,6 +1010,7 @@ export function ArtifactsPage() {
               // Opening another item closes a rename form or a removal ask of the one before, which changes nothing.
               const open = changes.current?.state;
               if (open && open.kind !== "idle" && open.id !== id) void changes.current?.cancel();
+              if (linkStopRef.current && linkStopRef.current.madeId !== id && linkStopRef.current.phase !== "busy") cancelLinkStop();
               setOpenItem(id);
               setMadeCopied(false);
               setMadeNote(null);
@@ -809,6 +1047,38 @@ export function ArtifactsPage() {
               onDownload: (item) => void changes.current?.download(item),
               onDelete: (item) => changes.current?.startDelete(made.kind === "ready" ? made.shop : null, item),
               onConfirm: () => void changes.current?.confirm(),
+            }}
+            links={{
+              state: madeLinksState,
+              offline,
+              otherAskOpen: ask !== null || busy || picking !== null || change.state.kind !== "idle",
+              stop: linkStop,
+              copiedLink: copied,
+              notice: linkNotice,
+              onRetryLinks: () => {
+                if (blocked !== null) return;
+                setRefreshFailed(false);
+                if (state.kind === "failed") setState({ kind: "reading" });
+                void load();
+              },
+              onOpenSharing: () => getStore().actions.openSettings("sharing"),
+              onOpenLink: (link) => {
+                if (link.url) void openExternal(link.url);
+              },
+              onCopyLink: (link) => {
+                if (!link.url) return;
+                void navigator.clipboard?.writeText(link.url).then(
+                  () => {
+                    setCopied(link.id);
+                    if (timer.current) clearTimeout(timer.current);
+                    timer.current = setTimeout(() => setCopied(null), COPIED_MS);
+                  },
+                  () => undefined,
+                );
+              },
+              onStartStop: startLinkStop,
+              onConfirmStop: () => void confirmLinkStop(),
+              onCancelStop: cancelLinkStop,
             }}
           />
         }

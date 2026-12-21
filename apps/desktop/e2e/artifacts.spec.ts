@@ -108,6 +108,8 @@ test("lists what the team made, filters it, opens one beside the list, copies it
   const ask = page.getByTestId("art-ask");
   await expect(ask).toHaveAttribute("data-kind", "share");
   await expect(ask).toContainText("Publish “Spring launch teaser post” as a public link?");
+  await expect(page.getByTestId("art-ask-source")).toContainText("From “Spring launch teaser post” · version of");
+  await expect(page.getByTestId("made-link-mark")).toHaveCount(0);
   await expect(page.getByTestId("art-ask-practice")).toBeVisible();
   await expect(page.getByTestId("art-ask-yes")).toBeDisabled();
   await page.getByTestId("art-ask-no").click();
@@ -293,4 +295,238 @@ test("Settings › Sharing says where to turn sharing on, and the chats' switch 
   await expect(page.getByTestId("sharing-off")).toHaveCount(0);
   await expect(page.getByTestId("sharing-error")).toContainText("Public links can be made only once Manut AI is connected to your workspace.");
   expect(api).toEqual([]);
+});
+
+// UX #1132b: connected Artifacts page over a stubbed shell, tested in both dark and light themes:
+// row marks with count in accessible name, Shared section on the open item (changed-since boundary, Who can open it,
+// Until you stop it, Open/Copy/Stop sharing), share ask source line, pre-1132a unsourced note linking to Settings › Sharing,
+// Esc returning focus to that row's Stop sharing button, and stopping link A leaving link B untouched (2 -> 1).
+type StubMode = "owner" | "helper" | "failed";
+
+async function stubConnectedArtifacts(page: import("@playwright/test").Page, opts: { theme: "dark" | "light"; mode: StubMode }) {
+  const fixedNow = new Date("2026-12-21T07:30:00Z");
+  await page.clock.setFixedTime(fixedNow);
+  await page.addInitScript(
+    ({ theme, mode, nowMs }: { theme: "dark" | "light"; mode: StubMode; nowMs: number }) => {
+      localStorage.setItem("manut.theme", theme);
+      localStorage.setItem("manut.artifacts", JSON.stringify({ publish: true }));
+      localStorage.setItem("manut.runtime", JSON.stringify({ mode: "connected", origin: "https://dev.manut.xyz" }));
+      const iso = (ms: number) => new Date(ms).toISOString();
+      const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
+      const role = mode === "helper" ? "helper" : "owner";
+      const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
+      const cache = new Map<string, string>();
+      const itemAtMs = nowMs - 60_000;
+      const madeItems = [
+        {
+          id: "made-page-1",
+          kind: "page",
+          name: "Spring launch page",
+          member: "pim",
+          taskId: "task-1",
+          createdAt: itemAtMs,
+          body: { format: "markdown", text: "# Spring launch\nFresh arrivals this weekend." },
+        },
+        {
+          id: "made-sheet-1",
+          kind: "sheet",
+          name: "Weekend prices",
+          member: "ton",
+          taskId: "task-2",
+          createdAt: nowMs - 120_000,
+          body: { format: "rows", rows: [["Item", "Price"], ["Tea", "45"]] },
+        },
+      ];
+      let artifacts = [
+        {
+          id: "art-a",
+          title: "Spring launch page",
+          kind: "markdown",
+          bytes: 1280,
+          createdAt: itemAtMs - 300_000,
+          url: "https://links.example/a/art-a.k",
+          source: { made: "made-page-1", at: itemAtMs - 300_000 },
+        },
+        {
+          id: "art-b",
+          title: "Spring launch page",
+          kind: "markdown",
+          bytes: 1536,
+          createdAt: itemAtMs,
+          url: "https://links.example/a/art-b.k",
+          source: { made: "made-page-1", at: itemAtMs },
+        },
+        {
+          id: "art-legacy",
+          title: "Old seasonal menu",
+          kind: "html",
+          bytes: 900,
+          createdAt: nowMs - 86_400_000,
+          url: "https://links.example/a/art-legacy.k",
+        },
+      ];
+      let apprSeq = 0;
+      const openReqs = new Map<string, { id: string; artifactId: string }>();
+      let cbSeq = 0;
+      (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+        transformCallback: () => ++cbSeq,
+        invoke: async (cmd: string, args: { url?: string; method?: string; key?: string; text?: string; body?: string | null }) => {
+          if (cmd === "windows_bootstrap") {
+            return { label: "main", role: "main", target: null, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 1 };
+          }
+          if (cmd === "api_session_read") {
+            return JSON.stringify({
+              v: 1,
+              origin: "https://dev.manut.xyz",
+              tenant: "apple:owner-1",
+              deviceId: "device-1",
+              accessToken: "access-1",
+              refreshToken: "refresh-1",
+              accessExpiresAt: nowMs + 3_600_000,
+              signedInAt: nowMs,
+            });
+          }
+          if (cmd === "shop_cache_write") return void cache.set(String(args.key), String(args.text));
+          if (cmd === "shop_cache_read") return cache.get(String(args.key)) ?? null;
+          if (cmd !== "api_request") return null;
+          const url = new URL(String(args.url));
+          const key = `${args.method} ${url.pathname}`;
+          if (key === "GET /v1/shops") return reply(200, { shops: [{ ...shop, role }] });
+          if (key === "POST /v1/shops/session") {
+            return reply(200, {
+              shop,
+              role,
+              account: { id: "owner-account-1" },
+              session: { accessToken: "mos1.shop-a", expiresAt: iso(nowMs + 30 * 86_400_000) },
+            });
+          }
+          if (key === "GET /v1/approvals") return reply(200, { state: "open", approvals: [] });
+          if (key === "GET /v1/tasks") return reply(200, { tasks: [], next: null });
+          if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
+          if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
+          if (key === "GET /v1/routines") {
+            return reply(200, { tenant: shop.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
+          }
+          if (key === "GET /v1/made") return reply(200, { items: madeItems, next: null });
+          if (key === "GET /v1/artifacts") {
+            if (mode === "failed") return reply(503, { error: "unavailable" });
+            return reply(200, {
+              publishing: "on",
+              skillPublishing: "feature_disabled",
+              origin: "https://links.example",
+              artifacts: structuredClone(artifacts),
+            });
+          }
+          if (key === "POST /v1/artifacts/removal") {
+            const body = JSON.parse(String(args.body)) as { id: string; title: string };
+            const reqId = `remove-${++apprSeq}`;
+            openReqs.set(reqId, { id: reqId, artifactId: body.id });
+            return reply(200, {
+              request: {
+                id: reqId,
+                kind: "command",
+                revision: 1,
+                createdAt: nowMs,
+                expiresAt: nowMs + 600_000,
+                detail: { action: "artifact.remove", tenant: shop.id, shopName: shop.name, artifactId: body.id, title: body.title },
+                options: [
+                  { id: "remove", label: "Remove", effect: "approve" },
+                  { id: "keep", label: "Cancel", effect: "decline" },
+                ],
+              },
+            });
+          }
+          if (key === "POST /v1/artifacts/removal/decision") {
+            const body = JSON.parse(String(args.body)) as { approval: string; seenRevision: number; approve: boolean };
+            return reply(200, {
+              decision: {
+                requestId: body.approval,
+                optionId: body.approve ? "remove" : "keep",
+                seenRevision: body.seenRevision,
+                decidedBy: "owner-account-1",
+                role: "owner",
+                decidedAt: nowMs,
+              },
+            });
+          }
+          if (key === "POST /v1/artifacts/remove") {
+            const body = JSON.parse(String(args.body)) as { id: string; approval: string };
+            artifacts = artifacts.filter((a) => a.id !== body.id);
+            return reply(200, { id: body.id });
+          }
+          return reply(404, { error: "not_found" });
+        },
+      };
+    },
+    { theme: opts.theme, mode: opts.mode, nowMs: fixedNow.getTime() },
+  );
+}
+
+for (const theme of ["dark", "light"] as const) {
+  test(`UX #1132b: shared mark, Shared section, Esc focus return, and stopping one link (${theme} theme)`, async ({ page }, testInfo) => {
+    await stubConnectedArtifacts(page, { theme, mode: "owner" });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    await openMore(page, "artifacts");
+
+    const row = page.locator('[data-testid="made-item"][data-id="made-page-1"]');
+    await expect(row).toBeVisible();
+    await expect(row).toContainText("Shared · Anyone with the link · 2 links");
+    // Unsourced legacy link attaches to neither item and is counted with a Settings › Sharing link.
+    await expect(page.locator('[data-testid="made-item"][data-id="made-sheet-1"]')).not.toContainText("Shared");
+    await expect(page.getByTestId("made-unsourced")).toContainText("1 older link is not tied to an item here.");
+    await expect(page.getByTestId("made-unsourced-sharing")).toHaveText("Settings › Sharing");
+
+    // Open the shared page to inspect its Shared section.
+    await row.click();
+    await expect(page.getByTestId("made-shared")).toBeVisible();
+    await expect(page.getByTestId("made-shared-facts")).toContainText("Anyone with the link");
+    await expect(page.getByTestId("made-shared-facts")).toContainText("Until you stop it");
+    await expect(page.getByTestId("made-link-row")).toHaveCount(2);
+    // Changed-since boundary: art-a (older) shows changed line; art-b (equal) does not.
+    await expect(page.locator('[data-link-id="art-a"] [data-testid="made-link-changed"]')).toContainText("changed after it was shared");
+    await expect(page.locator('[data-link-id="art-b"] [data-testid="made-link-changed"]')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1280, height: 960 });
+    await page.screenshot({ path: testInfo.outputPath(`ux-1132b-shared-${theme}.png`), fullPage: false });
+
+    // Open Stop sharing on link A, verify inline ask and capture screenshot, then press Esc -> focus returns to A's Stop sharing button.
+    const stopA = page.locator('[data-link-id="art-a"] [data-testid="made-link-stop"]');
+    await stopA.click();
+    await expect(page.getByTestId("made-link-ask")).toBeVisible();
+    await expect(page.getByTestId("made-link-ask-body")).toContainText("Your item in Manut AI is kept");
+    await expect(page.getByTestId("made-link-stop-no")).toBeFocused();
+    await page.screenshot({ path: testInfo.outputPath(`ux-1132b-stop-ask-${theme}.png`), fullPage: false });
+
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("made-link-ask")).toHaveCount(0);
+    await expect(page.getByTestId("made-canvas")).toBeVisible();
+    await expect(stopA).toBeFocused();
+
+    // Stop link A for real: link B stays, count goes 2 -> 1, item stays.
+    await stopA.click();
+    await page.getByTestId("made-link-stop-yes").click();
+    await expect(page.getByTestId("made-links-note")).toContainText("Stopped sharing Spring launch page");
+    await expect(page.getByTestId("made-link-row")).toHaveCount(1);
+    await expect(page.locator('[data-link-id="art-b"]')).toBeVisible();
+    await expect(row).toContainText("Shared · Anyone with the link");
+    await expect(row).not.toContainText("2 links");
+  });
+}
+
+test("UX #1132b: helper owner_only shows no mark and failed links read shows Couldn't check sharing", async ({ page }) => {
+  await stubConnectedArtifacts(page, { theme: "dark", mode: "helper" });
+  await page.goto("/");
+  await openMore(page, "artifacts");
+  await expect(page.locator('[data-testid="made-item"][data-id="made-page-1"]')).toBeVisible();
+  await expect(page.getByTestId("made-link-mark")).toHaveCount(0);
+  await expect(page.getByTestId("made-links-failed")).toHaveCount(0);
+  await expect(page.getByTestId("made")).not.toContainText("Not shared");
+
+  await stubConnectedArtifacts(page, { theme: "light", mode: "failed" });
+  await page.goto("/");
+  await openMore(page, "artifacts");
+  await expect(page.getByTestId("made-links-failed")).toContainText("Couldn't check sharing");
+  await expect(page.getByTestId("artifacts-empty")).toHaveCount(0);
 });
