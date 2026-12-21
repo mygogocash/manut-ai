@@ -1036,6 +1036,237 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
   });
 
+  it("uses tail-relative afterCount for unloaded chats with an earlier unloaded matching message (including identical timestamps, >120s gap, and failed sends)", async () => {
+    const sharedStore = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    sharedStore.dispatch({ type: "ui.firstRun", flow: null });
+    const sharedShop = sharedStore.getState().shops.current;
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    // 1. CodeRabbit exact case: unloaded msg-0 (t=100) + local-1 (t=105) + local-2 (t=110) while chatLoaded === false.
+    // Dismiss local-2 -> msg-2 dismissed (stays hidden), msg-0 and msg-1 untouched.
+    const key1 = "unloaded-tail-1";
+    expect(Boolean(sharedStore.getState().chats[key1]?.loaded)).toBe(false);
+    act(() => {
+      root.render(
+        <ChatgptInlineOffer
+          chatKey={key1}
+          items={[
+            { kind: "user", id: "local-1", ts: 105, text: "Import my ChatGPT chats" },
+            { kind: "user", id: "local-2", ts: 110, text: "Import my ChatGPT chats" },
+          ]}
+          running={false}
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: key1,
+      now: 120_000,
+      res: {
+        session_id: "s-unloaded-tail-1",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+          { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key1, "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key1, "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key1, "msg-0"))).toBe(false);
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={key1} items={sharedStore.getState().chats[key1]?.items} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+    // 2. Dismiss local-1 (t=105), then send local-2 (t=110) via store dispatch without dismissing -> msg-1 dismissed, msg-2 STILL shows offer.
+    act(() => {
+      root.unmount();
+    });
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const key2 = "unloaded-tail-2";
+    sharedStore.dispatch({ type: "local.user", bot: key2, id: "local-1", text: "Import my ChatGPT chats", now: 105_000 });
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={key2} items={sharedStore.getState().chats[key2]?.items} running={false} />);
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    // User sends local-2 after dismissing local-1 (not dismissed).
+    act(() => {
+      sharedStore.dispatch({ type: "local.user", bot: key2, id: "local-2", text: "Import my ChatGPT chats", now: 110_000 });
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: key2,
+      now: 120_000,
+      res: {
+        session_id: "s-unloaded-tail-2",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+          { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key2, "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key2, "msg-2"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key2, "msg-0"))).toBe(false);
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={key2} items={sharedStore.getState().chats[key2]?.items} running={false} />);
+    });
+    await flush();
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+
+    // 3. All three share identical timestamp t=100 (dismiss local-1, then send local-2 -> msg-1 dismissed, msg-2 shows offer).
+    act(() => {
+      root.unmount();
+    });
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const key3 = "unloaded-tail-same-ts";
+    sharedStore.dispatch({ type: "local.user", bot: key3, id: "local-1", text: "Import my ChatGPT chats", now: 100_000 });
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={key3} items={sharedStore.getState().chats[key3]?.items} running={false} />);
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      sharedStore.dispatch({ type: "local.user", bot: key3, id: "local-2", text: "Import my ChatGPT chats", now: 100_000 });
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: key3,
+      now: 101_000,
+      res: {
+        session_id: "s-unloaded-tail-3",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key3, "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key3, "msg-2"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key3, "msg-0"))).toBe(false);
+
+    // 4. >120s gap (t=50, t=100, t=300): dismiss local-1 (t=100), then send local-2 (t=300) -> msg-1 dismissed, msg-2 shows offer.
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const key4 = "unloaded-tail-gap";
+    sharedStore.dispatch({ type: "local.user", bot: key4, id: "local-1", text: "Import my ChatGPT chats", now: 100_000 });
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={key4} items={sharedStore.getState().chats[key4]?.items} running={false} />);
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      sharedStore.dispatch({ type: "local.user", bot: key4, id: "local-2", text: "Import my ChatGPT chats", now: 300_000 });
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: key4,
+      now: 310_000,
+      res: {
+        session_id: "s-unloaded-tail-4",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 50 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key4, "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key4, "msg-2"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key4, "msg-0"))).toBe(false);
+
+    // 5. Failed subsequent local send decrements afterCount back to 0 so msg-1 still matches cleanly.
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const key5 = "unloaded-tail-fail";
+    sharedStore.dispatch({ type: "local.user", bot: key5, id: "local-1", text: "Import my ChatGPT chats", now: 105_000 });
+    root = createRoot(host);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={key5} items={sharedStore.getState().chats[key5]?.items} running={false} />);
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    act(() => {
+      sharedStore.dispatch({ type: "local.user", bot: key5, id: "local-2", text: "Import my ChatGPT chats", now: 110_000 });
+      sharedStore.dispatch({ type: "send.failed", bot: key5, id: "local-2", error: "offline" });
+      root.unmount();
+    });
+    resetChatgptOfferForTests();
+    sharedStore.dispatch({
+      type: "chat.opened",
+      bot: key5,
+      now: 120_000,
+      res: {
+        session_id: "s-unloaded-tail-5",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+          { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key5, "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(sharedShop, key5, "msg-0"))).toBe(false);
+    root = createRoot(host);
+  });
+
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
     const store = getStore();
     localStorage.setItem(ONBOARDED_KEY, "1");

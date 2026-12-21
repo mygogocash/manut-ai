@@ -43,6 +43,7 @@ interface PendingExplicitEntry {
   at: number;
   afterDurableId: string | null;
   occurrenceAfter: number;
+  afterCount: number;
 }
 
 let status: OfferStatus | null = null;
@@ -50,6 +51,7 @@ let activeAutoOffer: ActiveAutoOffer | null = null;
 let dismissedExplicit: string[] | null = null;
 let dismissedEphemeralExplicit: string[] = [];
 let pendingExplicit: PendingExplicitEntry[] | null = null;
+const trackedLocalSendsAfterPending = new Map<string, { shop: string; chat: string; hash: string }>();
 let liveCompletedChats: string[] = [];
 const listeners = new Set<() => void>();
 
@@ -115,7 +117,8 @@ function samePendingExplicitEntry(a: PendingExplicitEntry, b: PendingExplicitEnt
     a.chat === b.chat &&
     a.hash === b.hash &&
     a.afterDurableId === b.afterDurableId &&
-    a.occurrenceAfter === b.occurrenceAfter
+    a.occurrenceAfter === b.occurrenceAfter &&
+    a.afterCount === b.afterCount
   );
 }
 
@@ -152,7 +155,10 @@ function readPendingExplicit(): PendingExplicitEntry[] {
             validAnchor &&
             typeof r.occurrenceAfter === "number" &&
             Number.isInteger(r.occurrenceAfter) &&
-            r.occurrenceAfter >= 0
+            r.occurrenceAfter >= 0 &&
+            typeof r.afterCount === "number" &&
+            Number.isInteger(r.afterCount) &&
+            r.afterCount >= 0
           ) {
             clean.push({
               shop: r.shop,
@@ -161,6 +167,7 @@ function readPendingExplicit(): PendingExplicitEntry[] {
               at: r.at,
               afterDurableId: r.afterDurableId as string | null,
               occurrenceAfter: r.occurrenceAfter,
+              afterCount: r.afterCount,
             });
           }
         }
@@ -244,6 +251,7 @@ export function dismissExplicitChatgptOffer(
         at: pending.at,
         afterDurableId,
         occurrenceAfter,
+        afterCount: 0,
       };
       writePendingExplicit(dedupePendingExplicit([...readPendingExplicit(), entry]));
       changed = true;
@@ -263,19 +271,83 @@ export function dismissExplicitChatgptOffer(
   emit();
 }
 
+/** Tracks a subsequent identical local send dispatched after an unanchored (`chatLoaded === false`) pending explicit
+ *  dismissal in the same `{ shop, chat }`, incrementing `afterCount` so tail-relative reconciliation stays exact regardless
+ *  of how many earlier unloaded messages precede the chat. */
+export function noteLocalSendAfterPendingExplicit(shop: string | null, chat: string, localId: string, text: string): void {
+  if (!chat || !localId || typeof text !== "string" || !text.trim()) return;
+  if (trackedLocalSendsAfterPending.has(localId)) return;
+  const cur = readPendingExplicit();
+  if (cur.length === 0) return;
+  const shopKey = shop ?? "";
+  const hash = hashPromptText(text);
+  let matched = false;
+  const next = cur.map((e) => {
+    if (e.afterDurableId === null && e.shop === shopKey && e.chat === chat && e.hash === hash) {
+      matched = true;
+      return { ...e, afterCount: e.afterCount + 1 };
+    }
+    return e;
+  });
+  if (!matched) return;
+  trackedLocalSendsAfterPending.set(localId, { shop: shopKey, chat, hash });
+  writePendingExplicit(next);
+}
+
+/** Reverses `noteLocalSendAfterPendingExplicit` when a tracked local send fails or is dropped before reaching the runtime,
+ *  so failed sends never shift the tail-relative reconciliation index. */
+export function undoLocalSendAfterPendingExplicit(localId: string): void {
+  const tracked = trackedLocalSendsAfterPending.get(localId);
+  if (!tracked) return;
+  trackedLocalSendsAfterPending.delete(localId);
+  const cur = readPendingExplicit();
+  if (cur.length === 0) return;
+  let changed = false;
+  const next = cur.map((e) => {
+    if (e.afterDurableId === null && e.shop === tracked.shop && e.chat === tracked.chat && e.hash === tracked.hash && e.afterCount > 0) {
+      changed = true;
+      return { ...e, afterCount: Math.max(0, e.afterCount - 1) };
+    }
+    return e;
+  });
+  if (changed) writePendingExplicit(next);
+}
+
 /** Reconciles an in-memory dismissal of an unhydrated `local-N` message onto its durable runtime id when history hydration
  *  replaces the local row (`applyOpened`), persisting the durable scope so dismissal survives reloads and workspace switches. */
 export function reconcileExplicitChatgptOfferId(shop: string | null, chat: string, localId: string, durableId: string): void {
+  trackedLocalSendsAfterPending.delete(localId);
   const oldScope = explicitOfferScope(shop, chat, localId);
   if (!dismissedEphemeralExplicit.includes(oldScope)) return;
   dismissedEphemeralExplicit = dismissedEphemeralExplicit.filter((s) => s !== oldScope);
   dismissExplicitChatgptOffer(explicitOfferScope(shop, chat, durableId), isEphemeralMessageId(durableId));
 }
 
+function findClosestUndismissed(
+  durableUsers: readonly { id: string; hash: string; ts: number }[],
+  shop: string | null,
+  chat: string,
+  p: PendingExplicitEntry,
+): { id: string; hash: string; ts: number } | undefined {
+  let bestDist = Infinity;
+  let target: { id: string; hash: string; ts: number } | undefined;
+  for (const m of durableUsers) {
+    if (m.hash !== p.hash) continue;
+    const dist = Math.abs(m.ts - p.at);
+    if (dist > PENDING_EXPLICIT_WINDOW_S) continue;
+    if (isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, m.id))) continue;
+    if (dist <= bestDist) {
+      bestDist = dist;
+      target = m;
+    }
+  }
+  return target;
+}
+
 /** Matches hydrated durable runtime user messages on `chat.opened` against pending pre-hydration dismissals persisted before
- *  a reload using positional `(afterDurableId, occurrenceAfter)` anchoring, promoting each matched durable runtime id into
- *  `manut.chatgptOffer.dismissed` and consuming the pending entry. Never matches ephemeral `local-N` sends so a fresh send
- *  after restart never collides. */
+ *  a reload using positional `(afterDurableId, occurrenceAfter)` anchoring for loaded chats and tail-relative `afterCount`
+ *  indexing for unloaded chats, promoting each matched durable runtime id into `manut.chatgptOffer.dismissed` and consuming
+ *  the pending entry. Never matches ephemeral `local-N` sends so a fresh send after restart never collides. */
 export function reconcilePendingExplicitChatgptOffers(
   shop: string | null,
   chat: string,
@@ -327,23 +399,19 @@ export function reconcilePendingExplicitChatgptOffers(
         if (candidate !== undefined && Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S) target = candidate;
       } else {
         // Paginated tail where the anchor scrolled off: pick the non-dismissed match within window closest in timestamp (ties -> newest).
-        let bestDist = Infinity;
-        for (const m of durableUsers) {
-          if (m.hash !== p.hash) continue;
-          const dist = Math.abs(m.ts - p.at);
-          if (dist > PENDING_EXPLICIT_WINDOW_S) continue;
-          if (isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, m.id))) continue;
-          if (dist <= bestDist) {
-            bestDist = dist;
-            target = m;
-          }
-        }
+        target = findClosestUndismissed(durableUsers, shop, chat, p);
       }
     } else {
-      // Unanchored (chatLoaded was false with no durable message in items): filter by the exact same ±120s window used when
-      // computing occurrenceAfter so counts and candidate selection always agree.
-      const matches = durableUsers.filter((m) => m.hash === p.hash && Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S);
-      target = matches[p.occurrenceAfter];
+      // Unanchored (chatLoaded was false): count from the tail using afterCount so any unknown earlier unloaded messages
+      // never shift the index, falling back to the closest non-dismissed match if another device appended newer messages.
+      const matches = durableUsers.filter((m) => m.hash === p.hash);
+      const idx = matches.length - 1 - p.afterCount;
+      const candidate = idx >= 0 ? matches[idx] : undefined;
+      if (candidate !== undefined && Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S) {
+        target = candidate;
+      } else {
+        target = findClosestUndismissed(durableUsers, shop, chat, p);
+      }
     }
     if (!target) {
       nextRemaining.push(p);
@@ -490,6 +558,7 @@ export function resetChatgptOfferForTests(): void {
   dismissedExplicit = null;
   dismissedEphemeralExplicit = [];
   pendingExplicit = null;
+  trackedLocalSendsAfterPending.clear();
   liveCompletedChats = [];
 }
 

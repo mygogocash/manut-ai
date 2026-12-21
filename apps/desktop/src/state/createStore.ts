@@ -23,9 +23,11 @@ import {
   clearChatgptAutoOfferOnScopeChange,
   hasCompletedChatResult,
   isEphemeralMessageId,
+  noteLocalSendAfterPendingExplicit,
   reconcileExplicitChatgptOfferId,
   reconcilePendingExplicitChatgptOffers,
   recordLiveChatResult,
+  undoLocalSendAfterPendingExplicit,
 } from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
@@ -647,6 +649,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (msgs.length) reconcilePendingExplicitChatgptOffers(state.shops.current, chatKey, msgs);
         }
       }
+    }
+    // Track local sends that arrive after an unanchored (chatLoaded === false) pending explicit dismissal so tail-relative
+    // reconciliation survives earlier unloaded messages, and undo the increment if the send fails or is dropped.
+    if (a.type === "local.user" && !a.replay) {
+      noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text);
+    } else if (a.type === "send.failed" || a.type === "queue.drop") {
+      undoLocalSendAfterPendingExplicit(a.id);
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
     // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened).

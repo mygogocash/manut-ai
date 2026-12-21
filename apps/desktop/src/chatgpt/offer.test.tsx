@@ -26,11 +26,13 @@ import {
   MAX_CHATGPT_MATCH_CHARS,
   MAX_DISMISSED_EXPLICIT_SCOPES,
   MAX_PENDING_EXPLICIT_SCOPES,
+  noteLocalSendAfterPendingExplicit,
   reconcilePendingExplicitChatgptOffers,
   resetChatgptOfferForTests,
   setupSeen,
   shouldOfferChatgpt,
   shouldShowInlineChatgptOffer,
+  undoLocalSendAfterPendingExplicit,
 } from "./offer";
 import { chatgptOpen, closeChatgpt, openChatgpt } from "./open";
 import { setChatStoreForTests } from "./store";
@@ -357,6 +359,76 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
+  });
+
+  it("matches unloaded-chat dismissals from the tail even when an earlier unloaded durable message precedes them", () => {
+    fakeStorage();
+    // Unloaded earlier durable msg-0 (t=100) + local-1 (t=105) + local-2 (t=110), dismissing local-2.
+    const latest = latestChatUserMessage(
+      [
+        { kind: "user", id: "local-1", ts: 105, text: "Import my ChatGPT chats" },
+        { kind: "user", id: "local-2", ts: 110, text: "Import my ChatGPT chats" },
+      ],
+      false,
+    );
+    expect(latest?.afterDurableId).toBeNull();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-2"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: latest!.sent,
+      at: latest!.ts,
+      afterDurableId: latest!.afterDurableId,
+      occurrenceAfter: latest!.occurrenceAfter,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
+
+    // Dismiss local-1, note a subsequent send local-2, then undo local-2 on failure -> msg-1 still matches cleanly.
+    fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 105,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    noteLocalSendAfterPendingExplicit("shop-a", "buddy", "local-2", "Import my ChatGPT chats");
+    undoLocalSendAfterPendingExplicit("local-2");
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
+
+    // Fallback when another device appended a much newer identical message after reload so tail index is outside ±120s.
+    fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 105,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+      { id: "msg-other-device", role: "user", text: "Import my ChatGPT chats", ts: 500 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-other-device"))).toBe(false);
   });
 });
 
