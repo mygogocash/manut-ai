@@ -205,6 +205,14 @@
         // The cap is per shop, so the key's own Anthropic workspace, with a $100
         // monthly spend limit (docs/turning-on.md), is what holds dev as a whole.
         "MODEL_DEFAULT_CAP_SATANG": "350000",
+        // PostHog AI observability (src/ai-observability.ts), on in dev only: each
+        // model call is reported as one $ai_generation event with its model,
+        // tokens, latency and cost, never its prompt or answer. The token is the
+        // PostHog project's public, write-only project token (project 214303 on
+        // the US cloud), not a secret. Staging and production leave both unset,
+        // and then nothing is sent, until the owner turns it on there.
+        "POSTHOG_PROJECT_TOKEN": "phc_UM5i50kvCKW8wTXrInMjQrFWzTplgEpTbAm44WxDuBW",
+        "POSTHOG_HOST": "https://us.i.posthog.com",
         // The iPhone app's bundle id (item 241), the topic of its pushes, and
         // with ".push-type.liveactivity" added, of its Live Activity's (item
         // 242). Item 240 moved the app to GoSpark's App Store record, so it is
