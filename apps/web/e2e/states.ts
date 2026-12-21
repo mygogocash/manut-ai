@@ -348,7 +348,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "nobody answered in time",
     path: "/delete/demo-delete-old",
-    shows: "Nobody answered in 24 hours, so nothing was deleted.",
+    shows: "Nobody answered in 1 hour, so nothing was deleted.",
     buttons: [],
   },
   {
