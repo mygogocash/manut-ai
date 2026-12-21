@@ -64,6 +64,8 @@ export interface ShopApproval {
   /** where it stands, read by the API when it answered */
   standing: WireStanding;
   passedOn: PassedOn | null;
+  /** The team member whose removal withdrew the request (item 373), by roster id; absent for any other request. */
+  removedMember?: string;
   raw: unknown;
 }
 
@@ -106,13 +108,21 @@ function passedOnOf(v: unknown): PassedOn | null {
   return { by: str(v.by), name: str(v.name), note: str(v.note), at: ms(v.at) };
 }
 
+/** The roster id of the team member whose removal withdrew a request, from the API's `withdrawal` (item 373), or null for any
+ *  other withdrawal, or none. */
+export function memberRemovedOf(v: unknown): string | null {
+  return isObj(v) && v.reason === "member_removed" && typeof v.member === "string" && v.member !== "" ? v.member : null;
+}
+
 function decodeApproval(v: unknown, unreadable: unknown[]): ShopApproval | null {
   const record = isObj(v) ? decodeRecord(v.record) : null;
   if (!isObj(v) || !record || !record.request.id) {
     unreadable.push(v);
     return null;
   }
-  return { taskId: str(v.taskId), record: shownRecord(record), standing: decodeStanding(v.standing), passedOn: passedOnOf(v.passedOn), raw: v };
+  const removedMember = memberRemovedOf(v.withdrawal);
+  return { taskId: str(v.taskId), record: shownRecord(record), standing: decodeStanding(v.standing), passedOn: passedOnOf(v.passedOn),
+    ...(removedMember ? { removedMember } : {}), raw: v };
 }
 
 /** The approvals of one `GET /v1/approvals` answer (`{ state, approvals }`), in the order the API listed them. An entry

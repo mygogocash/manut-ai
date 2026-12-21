@@ -177,6 +177,26 @@ describe("the owner's page", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
+  it("opens on a request its member's removal ended, says nothing was sent, and offers nothing to press (item 373)", async () => {
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView({ state: "withdrawn" })) }));
+    expect(await screen.findByText("Nam was removed from the team, so this request ended. Nothing was sent to Ploy.")).toBeTruthy();
+    expect(screen.getByText("Ended")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("shows the ended request, never an answer someone else gave, when a press finds its member was removed", async () => {
+    const decide = vi.fn(() => Promise.reject(new ApiError(409, "withdrawn", sampleView({ state: "withdrawn" }))));
+    renderWithApi(<ApprovePage token={TOKEN} />, stubApi({ getApproval: () => Promise.resolve(sampleView()), decide }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve" }));
+
+    expect(await screen.findByText("Nam was removed from the team, so this request ended. Nothing was sent to Ploy.")).toBeTruthy();
+    expect(decide).toHaveBeenCalledTimes(1);
+    // No "already answered" banner: nobody answered it, and the card itself says why it ended.
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+  });
+
   it("names the helper who answered first, instead of a second Approve button", async () => {
     const decided = sampleView({ state: "confirmed", decidedAt: "2026-11-23T12:42:00Z", decidedByHelper: "Mint" });
     const decide = vi.fn(() => Promise.reject(new ApiError(409, "already_decided", decided)));
@@ -480,6 +500,7 @@ describe("the owner's page as single cards", () => {
     [{ state: "expired" }, "Nam asked to send a reply to Ploy. Nobody answered in 24 hours, so nothing was sent.", "Request expired"],
     [{ state: "failed", decidedAt: DECIDED }, "You approved, but LINE did not accept the reply. Nothing was sent to Ploy.", "Reply not sent"],
     [{ state: "unknown", decidedAt: DECIDED }, "We are not sure it was sent. Do not send it again; we will check.", "Not sure it was sent"],
+    [{ state: "withdrawn" }, "Nam was removed from the team, so this request ended. Nothing was sent to Ploy.", "Request ended"],
   ];
   for (const [overrides, heading, tab] of states) {
     it(`gives a request that is ${overrides.state ?? "proposed"} one card, and the tab "${tab}"`, async () => {
@@ -547,6 +568,7 @@ describe("the owner's page as single cards", () => {
       [{ state: "expired" }, true],
       [{ state: "failed" }, true],
       [{ state: "unknown" }, true],
+      [{ state: "withdrawn" }, true],
     ] as const) {
       vi.useFakeTimers();
       const { unmount } = renderWithApi(<ApprovePage token={TOKEN} pollMs={60_000} />,

@@ -14,6 +14,8 @@ import { decodeDecision, isUnknown, type ApprovalKind, type WireDecision } from 
 import { dayTime, longDay } from "../../app/time";
 import { t, type Key } from "../../i18n";
 import { onlyOwnerWords } from "../../lib/shops";
+import { MEMBER_TEMPLATES } from "../mission";
+import { memberRemovedOf } from "./approvals";
 import type { Answer } from "./session";
 import { isObj } from "../../lib/guards";
 
@@ -38,6 +40,8 @@ export interface AnswerContext {
   /** The owner's name, when the person is a helper at the shop: a decision of the owner's is then "by Noi", never "by you". Absent
    *  for the owner themselves, and for the signed-in tenant's own shop, where the person is the owner. */
   owner?: string;
+  /** the display names the owner gave the team's members, by roster id, when this app was told them */
+  members?: ReadonlyMap<string, string>;
 }
 
 /** The request's decision route. Its id is one path segment, whatever it holds. */
@@ -102,6 +106,12 @@ export function supersededWords(reason: unknown): string {
   return t(reason === "withdrawn" ? "rt.ask.withdrawn" : "rt.ask.gone");
 }
 
+/** A request that ended because the owner removed the team member who asked it (item 373): "Nam was removed", by the name the owner
+ *  gave the member when this app was told it, else the name the member goes by. */
+export function removedMemberWords(member: string, members?: ReadonlyMap<string, string>): string {
+  return t("rt.ask.memberRemoved", { name: members?.get(member) || MEMBER_TEMPLATES[member]?.name || member });
+}
+
 /** When a request ran out of time: "Expired at 19:42", or "Timed out" when the API gave no time. */
 export function expiredWords(expiredAt: unknown, now: number): string {
   const at = typeof expiredAt === "number" && expiredAt > 0 ? expiredAt : null;
@@ -138,8 +148,11 @@ export function outcomeOf(answer: Answer, ctx: AnswerContext): Outcome {
       return over(code, decidedWords(decodeDecision(result.decision), ctx.names, ctx.now, ctx.owner), "resolved");
     case "changed":
       return over(code, t("rt.ask.changed"), "cancelled");
-    case "superseded":
-      return over(code, supersededWords(result.reason), "cancelled");
+    case "superseded": {
+      // Ended because its member was removed (item 373), which the refusal names: the card says who.
+      const removed = memberRemovedOf(body.withdrawal);
+      return over(code, removed ? removedMemberWords(removed, ctx.members) : supersededWords(result.reason), "cancelled");
+    }
     case "expired":
       return over(code, expiredWords(result.expiredAt, ctx.now), "timeout");
     case "not_found":

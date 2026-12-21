@@ -174,7 +174,16 @@ export type ActionProposalJSON = {
   /// approval-core's `allowanceCovers` to read. Only the runner sets it (`x-routines`, `proposeAction`); a reply proposed
   /// any other way has none, so no allowance can ever cover it.
   claim?: ReplyClaim;
+  /// Why approval-core withdrew this action's request, set in the same write as the withdrawal (item 373): the team
+  /// member who asked was removed. The action itself stays as it was asked and is never begun, since only a decided
+  /// request moves it on; this says only why every surface shows the ask ended.
+  withdrawal?: AskWithdrawal;
 };
+
+/// Why an ask was withdrawn: its member was removed from the team (member-asks.ts), with the member's roster id and when
+/// that removal was made. The removal's own time, not the withdrawal's, so the withdrawal names the one removal that made
+/// it, and a later removal of the same member finds it was not its own (task-object.ts `withdrawForRemovalSync`).
+export type AskWithdrawal = { reason: "member_removed"; member: string; at: string };
 
 /// The routine runner's claim about a night reply: an order status, for an order the shop found, under one routine.
 /// approval-core's `OrderStatusReplyDetail` without the text, which the request takes from the reply itself.

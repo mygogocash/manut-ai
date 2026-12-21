@@ -59,6 +59,7 @@ import {
 import {
   JOB_REQUEST_OPTIONS,
   type ActionProposalJSON,
+  type AskWithdrawal,
   type AttemptJSON,
   type DraftJSON,
   type TaskDocJSON,
@@ -801,7 +802,7 @@ export async function decideRequest(
   env: JobFlowEnv,
   input: DecisionInput,
   options: JobOptions,
-): Promise<{ ok: true; result: DecideResult; action: ActionProposalJSON["state"] } | Refused> {
+): Promise<{ ok: true; result: DecideResult; action: ActionProposalJSON["state"]; withdrawal?: AskWithdrawal } | Refused> {
   const { tenant, taskId, requestId } = input;
   const approving = JOB_REQUEST_OPTIONS.find((option) => option.id === input.optionId)?.effect === "approve";
   const current = await options.flags();
@@ -835,7 +836,7 @@ export async function decideRequest(
   const action = result.ok && decided.action.state === "approved"
     ? await dispatchApproved(env, tenant, taskId, requestId, options)
     : decided.action.state;
-  return { ok: true, result, action };
+  return { ok: true, result, action, ...(decided.action.withdrawal ? { withdrawal: decided.action.withdrawal } : {}) };
 }
 
 /// Sends an approved action once, through the broker: the begin gate moves it to dispatching exactly once and hands

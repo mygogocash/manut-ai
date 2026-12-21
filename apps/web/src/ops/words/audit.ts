@@ -468,6 +468,8 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   team_paused: "Everyone was paused.",
   member_off: "Its team member was not on.",
   member_paused: "Its team member was paused.",
+  // A request that ended, or a routine turned off, because the owner removed its team member (items 365 and 373).
+  member_removed: "Its team member was removed.",
   // A shop its owner made does no work, and spends nothing on the model, until an operator counts it in (Count it).
   not_counted_in: "The workspace's owner made it, and it is not counted in yet.",
   routines_off: "Routines were switched off.",

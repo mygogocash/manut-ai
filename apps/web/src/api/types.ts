@@ -12,7 +12,9 @@ export type ApprovalState =
   | "dispatching"
   | "confirmed"
   | "failed"
-  | "unknown";
+  | "unknown"
+  /// The request ended because the owner removed the team member who asked (item 373): nothing was sent.
+  | "withdrawn";
 
 export type ApprovalView = {
   shopName: string;

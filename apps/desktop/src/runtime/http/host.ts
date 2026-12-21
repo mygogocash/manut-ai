@@ -233,6 +233,8 @@ const allowanceWords = (code: string): string | null =>
 
 /** The shop a read names by id, among its shops. */
 const partOf = (s: ShopSnapshot | null, shop: string): ShopPart | undefined => s?.shops?.find((p) => p.shop.id === shop);
+/** The display names the owner gave the team's members, by roster id, for an ask that ended with its member's removal (item 373). */
+const teamNames = (team: ShopTeam | undefined): ReadonlyMap<string, string> => new Map(Object.entries(team?.names ?? {}));
 
 /** The signature of the shops a read lists and the one it views, so a read that changed none of them stays quiet. */
 const shopsSig = (s: ShopSnapshot | null) => JSON.stringify([s?.shops?.map((p) => [p.shop.id, p.shop.name, p.shop.owner, p.shop.role]) ?? null, s?.viewing ?? null]);
@@ -959,6 +961,7 @@ export class HttpHost {
     const part = shop ? partOf(was, shop) : undefined;
     const ctx: DecidedContext = {
       names: helperNames(shop ? (part?.approvals ?? []) : was.approvals, read?.records ?? []),
+      members: teamNames(shop ? part?.work?.team : was.team),
       // to a helper the owner's decision is the owner's, by name, and never "yours"
       ...(part?.shop.role === "helper" ? { owner: part.shop.owner } : {}),
       now: this.now(),
@@ -1006,7 +1009,7 @@ export class HttpHost {
     if (!option) throw new OpError("not_offered", t("rt.ask.notOffered"));
     const answered = await this.session.write(decisionPath(request.id), { optionId: option.id, seenRevision: ref.revision });
     const names = new Map(snapshot.approvals.flatMap((a) => (a.passedOn?.name ? [[a.passedOn.by, a.passedOn.name] as const] : [])));
-    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now() });
+    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), members: teamNames(snapshot.team) });
     this.keepClosing(askRef, outcome);
     void this.refresh().catch(() => undefined);
     if (!outcome.ok) throw new OpError(outcome.code, outcome.words);
@@ -1042,7 +1045,8 @@ export class HttpHost {
     }
     const names = new Map(part.approvals.flatMap((a) => (a.passedOn?.name ? [[a.passedOn.by, a.passedOn.name] as const] : [])));
     // to a helper the owner's decision is the owner's, by name, and never "yours" or "from your LINE link"
-    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), ...(part.shop.role === "helper" ? { owner: part.shop.owner } : {}) });
+    const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), members: teamNames(part.work?.team),
+      ...(part.shop.role === "helper" ? { owner: part.shop.owner } : {}) });
     this.keepClosing(askRef, outcome);
     void this.refresh().catch(() => undefined);
     if (!outcome.ok) throw new OpError(outcome.code, outcome.words);

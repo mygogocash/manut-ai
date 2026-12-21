@@ -11,6 +11,7 @@ export const zh: OwnerStrings = {
   tabSent: "回复已发送",
   tabDeclined: "回复已拒绝",
   tabExpired: "请求已过期",
+  tabWithdrawn: "请求已结束",
   tabFailed: "回复未发送",
   tabUnknown: "不确定是否已发送",
   offline: "你已离线。请联网后再回答。",
@@ -59,6 +60,9 @@ export const zh: OwnerStrings = {
   expiredTag: "已过期",
   expiredTitle: (member, customer) =>
     `${member} 请求向 ${customer} 发送回复，但 24 小时内无人回答，因此没有发送任何内容。`,
+  withdrawnTag: "已结束",
+  withdrawnTitle: (member, customer) =>
+    `${member} 已被移出团队，因此此请求已结束。没有向 ${customer} 发送任何内容。`,
   failedTag: "失败",
   failedTitle: (customer) => `你已批准，但 LINE 没有接受这条回复。没有任何内容发给 ${customer}。`,
   failedHint: (member) => `${member} 可以看到发送失败。`,

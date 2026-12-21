@@ -233,7 +233,8 @@ export function ApprovePage({ token, pollMs = POLL_MS }: { token: string; pollMs
     title = shown.title;
     card = (
       <>
-        {alreadyAnswered && view.state !== "proposed" && (
+        {/* A request that ended because its member was removed was answered by nobody: its own card says why. */}
+        {alreadyAnswered && view.state !== "proposed" && view.state !== "withdrawn" && (
           <div className="banner info" role="status">
             <span className="grow">
               {alreadyAnsweredText(s, view)}
@@ -422,6 +423,21 @@ function viewCard(
             title={s.expiredTitle(view.memberName, customer)}
             shop={view.shopName}
             tag={<span className="tag">{s.expiredTag}</span>}
+          >
+            <Asker s={s} view={view} face="idle" />
+            <OpenApp s={s} />
+          </LinkCard>
+        ),
+      };
+    case "withdrawn":
+      return {
+        title: s.tabWithdrawn,
+        card: (
+          <LinkCard
+            key="withdrawn"
+            title={s.withdrawnTitle(view.memberName, customer)}
+            shop={view.shopName}
+            tag={<span className="tag">{s.withdrawnTag}</span>}
           >
             <Asker s={s} view={view} face="idle" />
             <OpenApp s={s} />

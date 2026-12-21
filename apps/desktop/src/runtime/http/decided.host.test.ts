@@ -221,6 +221,13 @@ describe("a request decided elsewhere", () => {
     }
   });
 
+  it("says whose removal ended a request, by the name the member goes by (item 373)", async () => {
+    const { api, store } = await opened();
+    await minuteLater(api, [{ ...settledJson("withdrawn"), withdrawal: { reason: "member_removed", member: "nam", at: REMOVED_AT } }]);
+    expect(cardOf(store, "action-1@1")).toMatchObject({ expired: "cancelled", expiredNote: "Nam was removed" });
+    expect(decisions(api)).toEqual([]);
+  });
+
   it("closes every card that left together with one read, each in its own words, once", async () => {
     const two = [
       taskJson({ actions: [actionJson(), actionJson({ id: "action-2", payload: { text: "It is on its way." } })] }),
@@ -475,6 +482,22 @@ describe("several shops", () => {
     expect(shopCard(store, "b-reply-2")).not.toHaveProperty("expired");
     expect(decisions(api)).toEqual([]);
     for (const call of api.calls) expect(call.url, call.url).not.toMatch(/mos1|mhs1|access-/);
+  });
+
+  it("says whose removal ended a request by the name the owner gave the member, which the removal keeps (item 373)", async () => {
+    const api = fakeApi();
+    const shops = serveShops(api, [SHOP_A, SHOP_B], {
+      [SHOP_A.id]: [approvalJson({ id: "a-reply", createdAt: T0 + 100_000, detail: replyDetail("a-reply", "Your parcel left this morning.") })],
+    }, Date.now, { [SHOP_A.id]: { team: { paused: false, since: null, members: ["pim", "ton"], names: { nam: "Nong Nam" } } } });
+    const { store } = connected(api);
+    await store.actions.init();
+    await settled();
+    shops.approvals[SHOP_A.id] = [];
+    shops.recent[SHOP_A.id] = [{ ...settledJson("withdrawn", { id: "a-reply" }), withdrawal: { reason: "member_removed", member: "nam", at: REMOVED_AT } }];
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settled();
+    expect(shopCard(store, "a-reply")).toMatchObject({ expired: "cancelled", expiredNote: "Nong Nam was removed" });
+    expect(decisions(api)).toEqual([]);
   });
 
   it("reads only the shop whose ask left", async () => {

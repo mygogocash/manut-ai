@@ -223,6 +223,8 @@ describe("a refused answer", () => {
     const cases: [Record<string, unknown>, number, string, ApprovalItem["expired"]][] = [
       [{ error: "superseded", result: { ok: false, refused: "superseded", reason: "attempt_ended" } }, 409, "No longer asked: the work it was for has stopped", "cancelled"],
       [{ error: "superseded", result: { ok: false, refused: "superseded", reason: "withdrawn" } }, 409, "Withdrawn: the team took it back", "cancelled"],
+      // withdrawn because the owner removed the member who asked it (item 373): the card says who
+      [{ error: "superseded", result: { ok: false, refused: "superseded", reason: "withdrawn" }, withdrawal: { reason: "member_removed", member: "nam", at: iso(AT) } }, 409, "Nam was removed", "cancelled"],
       [{ error: "expired", result: { ok: false, refused: "expired", expiredAt: AT } }, 410, `Expired at ${dayTime(AT, NOW)}`, "timeout"],
       [{ error: "not_found" }, 404, "That is not in this workspace any more.", "cancelled"],
     ];

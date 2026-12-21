@@ -23,6 +23,8 @@ export type OwnerStrings = {
   tabSent: string;
   tabDeclined: string;
   tabExpired: string;
+  /// The tab title for a request that ended because its team member was removed (item 373).
+  tabWithdrawn: string;
   tabFailed: string;
   tabUnknown: string;
   /// The page cannot ask Manut AI while the phone is offline, so both answers wait. It says only that the phone is offline and
@@ -73,6 +75,10 @@ export type OwnerStrings = {
   declinedHint: (member: string) => string;
   expiredTag: string;
   expiredTitle: (member: string, customer: string) => string;
+  /// A request that ended because the owner removed its team member (item 373). Nothing was sent: a request ends this way
+  /// only while it still waits, and its reply can never go once it has.
+  withdrawnTag: string;
+  withdrawnTitle: (member: string, customer: string) => string;
   failedTag: string;
   failedTitle: (customer: string) => string;
   failedHint: (member: string) => string;
@@ -117,6 +123,7 @@ export const en: OwnerStrings = {
   tabSent: "Reply sent",
   tabDeclined: "Reply declined",
   tabExpired: "Request expired",
+  tabWithdrawn: "Request ended",
   tabFailed: "Reply not sent",
   tabUnknown: "Not sure it was sent",
   offline: "You're offline. Connect to answer.",
@@ -165,6 +172,9 @@ export const en: OwnerStrings = {
   expiredTag: "Expired",
   expiredTitle: (member, customer) =>
     `${member} asked to send a reply to ${customer}. Nobody answered in 24 hours, so nothing was sent.`,
+  withdrawnTag: "Ended",
+  withdrawnTitle: (member, customer) =>
+    `${member} was removed from the team, so this request ended. Nothing was sent to ${customer}.`,
   failedTag: "Failed",
   failedTitle: (customer) => `You approved, but LINE did not accept the reply. Nothing was sent to ${customer}.`,
   failedHint: (member) => `${member} can see that it failed.`,

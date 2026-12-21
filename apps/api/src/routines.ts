@@ -37,6 +37,7 @@ import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import type { Fact } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
+import { endRemovedAsks } from "./member-asks";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
@@ -215,6 +216,11 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     }
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!answer) return json({ error: "routines_unavailable" }, 503);
+    // The removed member's asks end now (item 373): the removal named them in its outbox in the same write, and this
+    // first step of the sweep withdraws them before the answer, so the app's next read shows them ended. A step cut off
+    // changes nothing of the answer: the outbox keeps what it did not reach, the next approvals read sweeps it, and a
+    // decision on one of them withdraws it first (member-asks.ts).
+    if (response.ok && memberRoute.path === "/routines/team/remove") await endRemovedAsks(env, tenant);
     // A change of members answers the team as every team read shows it, preserving `alreadyAddedByThisRequest` on an
     // idempotent `addId` replay so the caller knows its own earlier try succeeded rather than another device winning.
     return json(

@@ -4,6 +4,7 @@ import {
   openTransition,
   requestStanding,
   settleByAllowance,
+  withdrawTransition,
   type ApprovalKind,
   type ApprovalStore,
   type StandingAllowance,
@@ -13,7 +14,16 @@ import {
   type Role,
   type Standing,
 } from "@manut/approval-core";
-import { indexRequest, isReportableRequestId, OPEN_WINDOW_MS, reportGone } from "./approval-index";
+import {
+  indexAsk,
+  isReportableRequestId,
+  OPEN_WINDOW_MS,
+  removalsEnding,
+  reportGone,
+  type Asking,
+  type Removal,
+  type WithdrawOutcome,
+} from "./approval-index";
 import { readJsonBody } from "./body";
 import { FEED_QUIET_MS, notifyEvent, touchFeed } from "./feed-touch";
 import { BOOKS_KIND, booksDetail, booksPayloadOf, SHEETS_APPEND, type BooksDetail } from "./books-detail";
@@ -88,6 +98,7 @@ import {
 } from "./task-state";
 import type {
   ActionProposalJSON,
+  AskWithdrawal,
   AttemptJSON,
   DraftJSON,
   HashedActionFields,
@@ -109,6 +120,7 @@ import type {
 // each name it exported before, so no importer changed.
 export type {
   ActionProposalJSON,
+  AskWithdrawal,
   AttemptJSON,
   DraftJSON,
   NextPressJSON,
@@ -128,14 +140,27 @@ export {
 export { JOB_REQUEST_OPTIONS, REPLY_REVISION } from "./task-proposal";
 export { effectiveActionState, KNOWN_STATES } from "./task-state";
 
+/// A team member's roster id as a removal names it (routine-store.ts `MEMBERS`), and the most routines one names: every
+/// routine a shop keeps (`MAX_ROUTINES`).
+const MEMBER_ID = /^[a-z][a-z0-9_-]{0,31}$/;
+const MAX_REMOVAL_ROUTINES = 50;
+
+/// Whether `removal` itself withdrew the action's request (item 373): its withdrawal names the same member and the same
+/// removal's time. A withdrawal by an earlier removal of the member, or by anything else, is not this removal's.
+function withdrawnBy(action: ActionProposalJSON, removal: Removal): boolean {
+  const withdrawal = action.withdrawal;
+  return withdrawal?.reason === "member_removed" && withdrawal.member === removal.member &&
+    Date.parse(withdrawal.at) === removal.at;
+}
+
 /// The routes whose writes change what the shop's task list shows (task-listing.ts), and so what its desktops show: the
 /// task itself, its commands, a run claimed, a run's asks, its draft and its end, a sweep of runs that ran out, an action
-/// proposed, decided, begun or settled, and a request decided. A run's progress (its heartbeats, steps and events) is left
-/// out: its start, its draft, its asks and its end are what the screens show, and progress would ping every few seconds
-/// while a job runs. Reads, the wipe and the prune are left out too: the wipe closes the shop's feed itself, and a prune
-/// only ages out what no screen shows.
+/// proposed, decided, begun or settled, a request decided, and a removed member's requests withdrawn. A run's progress
+/// (its heartbeats, steps and events) is left out: its start, its draft, its asks and its end are what the screens show,
+/// and progress would ping every few seconds while a job runs. Reads, the wipe and the prune are left out too: the wipe
+/// closes the shop's feed itself, and a prune only ages out what no screen shows.
 const FEED_ROUTES =
-  /^(PUT \/|POST \/commands|POST \/attempts|POST \/attempts\/sweep|POST \/attempts\/[^/]+\/(finish|end|ask|ask-submit|ask-books|draft)|POST \/actions|POST \/actions\/[^/]+\/(decision|begin|settle)|POST \/requests\/[^/]+\/(decision|allowance))$/;
+  /^(PUT \/|POST \/commands|POST \/attempts|POST \/attempts\/sweep|POST \/attempts\/[^/]+\/(finish|end|ask|ask-submit|ask-books|draft)|POST \/actions|POST \/actions\/[^/]+\/(decision|begin|settle)|POST \/requests\/[^/]+\/(decision|allowance)|POST \/requests\/withdraw)$/;
 
 /// Whether a write to this route, once it succeeded, tells the shop's live feed (`FEED_ROUTES`).
 export function touchesFeed(method: string, pathname: string): boolean {
@@ -497,6 +522,8 @@ export class TaskObject extends DurableObject {
     const nextRead = url.pathname.match(/^\/next\/([^/]+)$/);
     if (request.method === "GET" && nextRead) return this.readNext(request, nextRead[1] ?? "");
     if (request.method === "GET" && url.pathname === "/requests") return this.listRequests(request, url);
+    // Before the request item below, which would read `withdraw` as a request's id.
+    if (request.method === "POST" && url.pathname === "/requests/withdraw") return this.withdrawForRemoval(request);
     const requestItem = url.pathname.match(/^\/requests\/([^/]+)(\/decision|\/allowance)?$/);
     if (requestItem) {
       const requestId = requestItem[1];
@@ -1003,7 +1030,8 @@ export class TaskObject extends DurableObject {
     };
     const first = this.ctx.storage.transactionSync(() => checks(this.ctx.storage.kv));
     if ("status" in first) return this.respond(first);
-    const opening = await this.openingInLookup(request, first.doc, id);
+    // The asking attempt's executor is who asks: a team member removed meanwhile is refused (item 373).
+    const opening = await this.openingInLookup(request, first.doc, id, { member: first.live.executorId });
     if (opening instanceof Response) return opening;
     return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
       const kv = this.ctx.storage.kv;
@@ -1045,14 +1073,17 @@ export class TaskObject extends DurableObject {
 
   /// Writes the entry of a request about to open into its shop's approval lookup (approval-index.ts), before the request
   /// opens: a request whose entry could not be written is never opened, so the shop can always find it. Answers 503
-  /// `approvals_unavailable` when the lookup cannot be written, or the check the opening transaction must make: the
-  /// request still belongs to the shop whose lookup was written, and it opens within `OPEN_WINDOW_MS` of the write, so a
-  /// read that later finds no request behind an older entry may clear it without racing this open.
-  private async openingInLookup(request: Request, doc: TaskDocJSON, requestId: string):
+  /// `approvals_unavailable` when the lookup cannot be written, 409 `member_off` when `asking` names a team member who is
+  /// off the team (item 373), or the check the opening transaction must make: the request still belongs to the shop whose
+  /// lookup was written, and it opens within `OPEN_WINDOW_MS` of the write, so a read that later finds no request behind
+  /// an older entry may clear it without racing this open.
+  private async openingInLookup(request: Request, doc: TaskDocJSON, requestId: string, asking: Asking):
     Promise<Response | { refusal: (now: TaskDocJSON) => SyncAnswer | null }> {
     const tenant = this.ownerOf(doc, request);
     const startedAt = Date.now();
-    if (!(await indexRequest(this.tenantEnv, tenant, requestId, doc.id))) {
+    const indexed = await indexAsk(this.tenantEnv, tenant, requestId, doc.id, asking);
+    if (indexed === "member_off") return Response.json({ error: "member_off" }, { status: 409 });
+    if (indexed !== "indexed") {
       return Response.json({ error: "approvals_unavailable" }, { status: 503 });
     }
     return {
@@ -1150,15 +1181,16 @@ export class TaskObject extends DurableObject {
       const kv = this.ctx.storage.kv;
       const now = Date.now();
       const running = { attemptId: this.runningAttemptSync(kv, now / 1000) };
-      const requests: { record: ApprovalRecord; standing: Standing }[] = [];
+      const requests: { record: ApprovalRecord; standing: Standing; withdrawal?: AskWithdrawal }[] = [];
       const actions = named === null ? [...kv.list<ActionProposalJSON>({ prefix: "action:" })].map(([, action]) => action)
         : named.flatMap((id) => kv.get<ActionProposalJSON>(`action:${id}`) ?? []);
       for (const action of actions) {
         if (this.foreignAction(action, request)) continue;
         const record = this.decidingRecordSync(kv, action);
         if (record === undefined) continue;
+        // Why a withdrawn ask ended goes with it (item 373), so every surface can say its member was removed.
         requests.push({ record, standing: requestStanding(record, { seenRevision: record.request.revision, running,
-          now }) });
+          now }), ...(action.withdrawal ? { withdrawal: action.withdrawal } : {}) });
       }
       return { status: 200, body: { requests } };
     }));
@@ -1177,16 +1209,22 @@ export class TaskObject extends DurableObject {
         decidedBy.length > 128 || !isRole(role)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
-    if (!(await this.load())) return Response.json({ error: "not_found" }, { status: 404 });
+    const loaded = await this.load();
+    if (!loaded) return Response.json({ error: "not_found" }, { status: 404 });
+    const removals = await this.removalsFor(request, loaded, requestId);
+    if (removals === "unavailable") return Response.json({ error: "approvals_unavailable" }, { status: 503 });
     return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
       const kv = this.ctx.storage.kv;
       const doc = kv.get<TaskDocJSON>("task");
+      if (!doc) return { status: 404, body: { error: "not_found" } };
+      const now = Date.now();
+      // Before the action is read, so the refusal answers the action with why its ask ended.
+      this.endForRemovalsSync(kv, doc, request, requestId, removals, now);
       const action = kv.get<ActionProposalJSON>(`action:${requestId}`);
-      if (!doc || !action || this.foreignAction(action, request)) {
+      if (!action || this.foreignAction(action, request)) {
         return { status: 404, body: { error: "not_found" } };
       }
-      const settled = this.settleSync(kv, doc, action, { requestId, optionId, seenRevision, decidedBy, role },
-        Date.now());
+      const settled = this.settleSync(kv, doc, action, { requestId, optionId, seenRevision, decidedBy, role }, now);
       if (!settled.asked) return { status: settled.status, body: { error: settled.error } };
       return { status: 200, body: { result: settled.result, record: settled.record, action: settled.action } };
     }));
@@ -1224,6 +1262,15 @@ export class TaskObject extends DurableObject {
     if (current === null) return Response.json({ settled: false, reason: "revoked" });
     if (current.id !== seen) return Response.json({ settled: false, reason: "changed" });
     const allowance = current;
+    // After the allowance's read, so a removal that read missed is seen here: its ask is withdrawn before the settle.
+    const removals = await this.removalsFor(request, doc, requestId);
+    if (removals === "unavailable") return Response.json({ error: "approvals_unavailable" }, { status: 503 });
+    if (removals.length > 0) {
+      this.ctx.storage.transactionSync(() => {
+        const fresh = kv.get<TaskDocJSON>("task");
+        if (fresh) this.endForRemovalsSync(kv, fresh, request, requestId, removals, Date.now());
+      });
+    }
     const now = Date.now();
     const settled = await settleByAllowance(this.allowanceStore(request), allowance, requestId,
       { running: { attemptId: this.runningAttemptSync(kv, now / 1000) }, now });
@@ -1302,6 +1349,106 @@ export class TaskObject extends DurableObject {
         return settled.asked ? settled.result : { ok: false, refused: "not_found" };
       }),
     };
+  }
+
+  /// `POST /requests/withdraw` with `x-control` and `{ member, routineIds, removedAt, requestIds }` (item 373,
+  /// member-asks.ts): the removal of team member `member` made at `removedAt` (epoch ms) ends, of the requests named, each
+  /// one the member asked that still waits, and
+  /// answers `{ outcomes }`, what it found for each (approval-index.ts `WithdrawOutcome`). It is all one transaction, and
+  /// a request is withdrawn only through approval-core's `withdrawTransition`: a decision that settled first is left as
+  /// it is, and one that comes after is refused as withdrawn. Asked again, it answers `already_withdrawn` and writes
+  /// nothing. Only the control plane calls it, for the shop the task is.
+  private async withdrawForRemoval(request: Request): Promise<Response> {
+    if (request.headers.get("x-control") !== "1" || !request.headers.get("x-tenant")) {
+      return Response.json({ error: "forbidden" }, { status: 403 });
+    }
+    const parsed = await readJsonBody<Record<string, unknown>>(request, MAX_BODY_BYTES);
+    if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
+    const { member, routineIds, removedAt, requestIds } = parsed.value;
+    const isId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= MAX_REQUEST_ID;
+    if (typeof member !== "string" || !MEMBER_ID.test(member) || !Array.isArray(routineIds) ||
+        routineIds.length > MAX_REMOVAL_ROUTINES || !routineIds.every(isId) || typeof removedAt !== "number" ||
+        !Number.isSafeInteger(removedAt) || removedAt < 0 || !Array.isArray(requestIds) ||
+        requestIds.length === 0 || requestIds.length > MAX_NAMED_REQUESTS || !requestIds.every(isId)) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    const doc = await this.load();
+    if (!doc || this.foreign(doc, request)) return Response.json({ error: "not_found" }, { status: 404 });
+    const removal = { member, routineIds, at: removedAt };
+    return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
+      const kv = this.ctx.storage.kv;
+      const current = kv.get<TaskDocJSON>("task");
+      if (!current) return { status: 404, body: { error: "not_found" } };
+      const nowMs = Date.now();
+      const outcomes: Record<string, WithdrawOutcome> = {};
+      for (const requestId of new Set(requestIds)) {
+        outcomes[requestId] = this.withdrawForRemovalSync(kv, current, request, requestId, removal, nowMs);
+      }
+      return { status: 200, body: { outcomes } };
+    }));
+  }
+
+  /// What `removal` does to the request deciding the action `requestId`, in the caller's transaction. The request is the
+  /// removed member's when an attempt of that member asked it (the executor of the attempt it names), or a night reply
+  /// one of the member's routines claimed. One of theirs that still waits is withdrawn through approval-core, and its
+  /// action notes why (`withdrawal`) and is otherwise left as asked, so it can never begin; anything else is answered as
+  /// found and left as it is.
+  private withdrawForRemovalSync(kv: SyncKvStorage, doc: TaskDocJSON, request: Request, requestId: string,
+    removal: Removal, nowMs: number): WithdrawOutcome {
+    const action = kv.get<ActionProposalJSON>(`action:${requestId}`);
+    if (!action || this.foreignAction(action, request)) return "missing";
+    // No request decides it, so it is nobody's ask: a plain proposal, or an old reply decided before replies had requests.
+    const record = this.decidingRecordSync(kv, action);
+    if (record === undefined) return "not_member";
+    const attemptId = record.request.attemptId;
+    const asked = attemptId !== undefined
+      ? kv.get<AttemptJSON>(`attempt:${attemptId}`)?.executorId === removal.member
+      : action.claim !== undefined && removal.routineIds.includes(action.claim.routineId);
+    if (!asked) return "not_member";
+    // Withdrawn already: by this same removal, through a decision that read the outbox first, which the sweep's report
+    // then logs; or before this removal, by an earlier removal of the member (logged then) or anything else, which this
+    // removal neither did nor logs.
+    if (record.status === "withdrawn") return withdrawnBy(action, removal) ? "already_withdrawn" : "ended";
+    if (record.status === "decided") return "decided";
+    const standing = requestStanding(record, { seenRevision: record.request.revision,
+      running: { attemptId: this.runningAttemptSync(kv, nowMs / 1000) }, now: nowMs });
+    // Expired, or superseded because its attempt no longer holds the task: nobody can decide it any more, and every
+    // surface already shows why.
+    if (standing.state !== "open") return "ended";
+    const { next } = withdrawTransition(record, nowMs);
+    if (next === undefined) return "decided";
+    const withdrawal: AskWithdrawal = { reason: "member_removed", member: removal.member,
+      at: new Date(removal.at).toISOString() };
+    kv.put(`request:${requestId}`, next);
+    // An old reply carries its request's id from here on, as one settled by a decision does (`settleSync`).
+    kv.put(`action:${requestId}`, { ...action, requestId: action.id, withdrawal } satisfies ActionProposalJSON);
+    this.appendEventsSync(kv, doc, [{ kind: "updated", via: `action:withdraw:${requestId}` }]);
+    return "withdrawn";
+  }
+
+  /// The removals the shop's outbox names for a request, read before a decision on it (item 373, member-asks.ts), so a
+  /// decision that reads after a removal committed withdraws the request in its own transaction instead of settling it,
+  /// whatever the sweep has reached (`endForRemovalsSync`). It is read only for a request a team member could have
+  /// asked (a worker's, or a night reply a routine claimed) that still waits. `unavailable` when the outbox cannot be
+  /// read, and the decision is then refused rather than taken without it.
+  private async removalsFor(request: Request, doc: TaskDocJSON, requestId: string):
+    Promise<readonly Removal[] | "unavailable"> {
+    const kv = this.ctx.storage.kv;
+    const tenant = this.ownerOf(doc, request);
+    const action = kv.get<ActionProposalJSON>(`action:${requestId}`);
+    if (tenant === "" || !action || this.foreignAction(action, request)) return [];
+    const record = this.decidingRecordSync(kv, action);
+    if (record?.status !== "pending" || (record.request.attemptId === undefined && action.claim === undefined)) return [];
+    return (await removalsEnding(this.tenantEnv, tenant, requestId)) ?? "unavailable";
+  }
+
+  /// Withdraws the request for the first of `removals` whose member asked it (`withdrawForRemovalSync`), in a decision's
+  /// own transaction and before it, so approval-core refuses the decision as withdrawn.
+  private endForRemovalsSync(kv: SyncKvStorage, doc: TaskDocJSON, request: Request, requestId: string,
+    removals: readonly Removal[], nowMs: number): void {
+    for (const removal of removals) {
+      if (this.withdrawForRemovalSync(kv, doc, request, requestId, removal, nowMs) !== "not_member") return;
+    }
   }
 
   /// The requests an attempt asked that still wait for a decision.
@@ -2079,7 +2226,9 @@ export class TaskObject extends DurableObject {
   /// or a session's propose route. The request's entry goes into the shop's approval lookup first
   /// (`openingInLookup`), as a worker's ask's does.
   private async storeReply(request: Request, proposed: TaskDocJSON, proposal: ActionProposalJSON): Promise<Response> {
-    const opening = await this.openingInLookup(request, proposed, proposal.id);
+    // A night reply a routine claimed is the ask of that routine's member (item 373); any other reply is no member's.
+    const opening = await this.openingInLookup(request, proposed, proposal.id,
+      proposal.claim ? { routineId: proposal.claim.routineId } : {});
     if (opening instanceof Response) return opening;
     return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
       const kv = this.ctx.storage.kv;
@@ -2155,7 +2304,11 @@ export class TaskObject extends DurableObject {
     // the client body: a self-attested "by" would let any device approve as
     // anyone. The operator path (empty header) keeps the supplied value.
     const approver = request.headers.get("x-tenant") || body.by;
-    if (reply) return this.reportTallies(this.decideReplyByAction(request, id, body.approve, approver));
+    if (reply) {
+      const removals = await this.removalsFor(request, doc, id);
+      if (removals === "unavailable") return Response.json({ error: "approvals_unavailable" }, { status: 503 });
+      return this.reportTallies(this.decideReplyByAction(request, id, body.approve, approver, removals));
+    }
     const decided: ActionProposalJSON = body.approve
       ? { ...action, state: "approved", approval: { by: approver, at: new Date().toISOString() } }
       : { ...action, state: "rejected" };
@@ -2173,12 +2326,16 @@ export class TaskObject extends DurableObject {
   /// this route never moves a reply's action on its own. It carries no role, so it claims no more than it knows: a
   /// call stamped with the reply's own tenant is the shop deciding, which is its owner; any other caller is at most a
   /// helper, whom approval-core lets decide a reply and nothing owner-only. The answers stay this route's own.
-  private decideReplyByAction(request: Request, id: string, approve: boolean, approver: string): Response {
+  private decideReplyByAction(request: Request, id: string, approve: boolean, approver: string,
+    removals: readonly Removal[]): Response {
     return this.respond(this.ctx.storage.transactionSync((): SyncAnswer => {
       const kv = this.ctx.storage.kv;
       const doc = kv.get<TaskDocJSON>("task");
+      if (!doc) return { status: 404, body: { error: "not_found" } };
+      // A removed member's reply is withdrawn first, so approval-core refuses this decision (item 373).
+      this.endForRemovalsSync(kv, doc, request, id, removals, Date.now());
       const action = kv.get<ActionProposalJSON>(`action:${id}`);
-      if (!doc || !action || this.foreignAction(action, request)) return { status: 404, body: { error: "not_found" } };
+      if (!action || this.foreignAction(action, request)) return { status: 404, body: { error: "not_found" } };
       const tenant = request.headers.get("x-tenant") ?? "";
       const role: Role = tenant !== "" && tenant === action.tenant ? "owner" : "helper";
       const settled = this.settleSync(kv, doc, action, { requestId: id, optionId: approve ? "approve" : "decline",

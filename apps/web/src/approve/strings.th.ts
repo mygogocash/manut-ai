@@ -13,6 +13,7 @@ export const th: OwnerStrings = {
   tabSent: "ส่งข้อความตอบกลับแล้ว",
   tabDeclined: "ไม่ส่งข้อความตอบกลับ",
   tabExpired: "คำขอหมดเวลา",
+  tabWithdrawn: "คำขอสิ้นสุดแล้ว",
   tabFailed: "ส่งข้อความตอบกลับไม่ได้",
   tabUnknown: "ยังไม่แน่ใจว่าส่งแล้วหรือไม่",
   offline: "ออฟไลน์อยู่ เชื่อมต่ออินเทอร์เน็ตเพื่อตอบ",
@@ -61,6 +62,9 @@ export const th: OwnerStrings = {
   expiredTag: "หมดเวลา",
   expiredTitle: (member, customer) =>
     `${member} ขอส่งข้อความถึง ${customer} แต่ไม่มีใครตอบภายใน 24 ชั่วโมง จึงไม่ได้ส่งอะไรออกไป`,
+  withdrawnTag: "สิ้นสุดแล้ว",
+  withdrawnTitle: (member, customer) =>
+    `${member} ถูกนำออกจากทีมแล้ว คำขอนี้จึงสิ้นสุดลง ไม่ได้ส่งอะไรถึง ${customer}`,
   failedTag: "ไม่สำเร็จ",
   failedTitle: (customer) => `คุณอนุมัติแล้ว แต่ LINE ไม่รับข้อความนี้ ยังไม่มีอะไรถูกส่งถึง ${customer}`,
   failedHint: (member) => `${member} เห็นว่าส่งไม่สำเร็จ`,

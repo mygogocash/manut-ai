@@ -322,7 +322,8 @@ describe("a request's entry, written before it opens", () => {
     const reply = await proposeReply(tenant, taskId, "a reply");
     const { requestId } = await workerAsks(tenant, taskId);
     for (const id of [reply.id, requestId]) {
-      expect(await lookupValue(tenant, `appr:${tenant}:${id}`)).toEqual({ taskId, at: expect.any(Number) });
+      // Neither is a team member's ask (item 373): a reply no routine claimed, and an executor that is no member.
+      expect(await lookupValue(tenant, `appr:${tenant}:${id}`)).toEqual({ taskId, at: expect.any(Number), asker: null });
       expect(await lookupValue(tenant, `appr-open:${tenant}:${id}`)).toBe(taskId);
     }
     // A proposal no request decides has no entry.
