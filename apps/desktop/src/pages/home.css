@@ -25,7 +25,7 @@
 .home.nc {
   container-type: inline-size;
   gap: 14px;
-  padding: max(48px, 12vh) 20px 40px;
+  padding: max(24px, 5vh) 20px 40px;
 }
 .nc-banner {
   width: 100%;
@@ -76,7 +76,7 @@
   margin: 0;
   max-width: 696px;
   font-size: 26px;
-  line-height: 1.25;
+  line-height: 1.45;
   font-weight: 600;
   letter-spacing: -0.01em;
   text-align: center;
@@ -428,4 +428,230 @@
 .home .dnote .grow {
   flex: 1;
   min-width: 0;
+}
+
+/* Thai-first Home chat surface (UX H01, #1150): current shop badge, แชต / งาน / ผลงาน + Code destinations,
+   returning-shop summary card, and retained offline/failed age. Keeps line-height >= 1.45 for Thai tone marks
+   and wraps cleanly at narrow viewports and 200% zoom without horizontal overflow. */
+.home .hc-surface {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.home .hc-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.home .hc-shop {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--ink);
+}
+.home .hc-shop-name {
+  overflow-wrap: anywhere;
+}
+.home .hc-shop-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--line);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  font-weight: 500;
+}
+.home .hc-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.home .hc-dest {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--line);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color var(--tr-hover), border-color var(--tr-hover);
+}
+.home .hc-dest::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
+.home .hc-dest.active {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+@media (hover: hover) {
+  .home .hc-dest:not(.active):hover {
+    background: var(--hov);
+    border-color: var(--line-strong);
+  }
+}
+.home .hc-dest:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.home .hc-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.home .hc-retained {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.home .hc-returning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  min-width: 0;
+}
+.home .hc-returning-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.home .hc-thread {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.home .hc-thread:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--rad-sm);
+}
+.home .hc-kicker {
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+.home .hc-thread-title {
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.home .hc-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-left: 2px solid var(--line-strong);
+  background: var(--aui-subtle);
+  border-radius: var(--rad-sm);
+  min-width: 0;
+}
+.home .hc-reply-by {
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+.home .hc-reply-text {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.home .hc-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.home .hc-empty {
+  display: flex;
+  min-width: 0;
+}
+.home .hc-starter-one {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--tr-hover), background-color var(--tr-hover);
+}
+@media (hover: hover) {
+  .home .hc-starter-one:hover {
+    border-color: var(--line-strong);
+    background: var(--hov);
+  }
+}
+.home .hc-starter-one:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.home .hc-starter-text {
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  color: var(--ink);
+  overflow-wrap: anywhere;
 }

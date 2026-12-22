@@ -62,6 +62,7 @@ import { gpt } from "./en/gpt";
 import { gptoffer } from "./en/gptoffer";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
+import { hchat } from "./en/hchat";
 import { head } from "./en/head";
 import { helpers } from "./en/helpers";
 import { history } from "./en/history";
@@ -269,6 +270,7 @@ export const en = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,

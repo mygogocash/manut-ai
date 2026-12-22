@@ -61,6 +61,7 @@ import { gpt } from "./ko/gpt";
 import { gptoffer } from "./ko/gptoffer";
 import { graph } from "./ko/graph";
 import { harness } from "./ko/harness";
+import { hchat } from "./ko/hchat";
 import { head } from "./ko/head";
 import { helpers } from "./ko/helpers";
 import { history } from "./ko/history";
@@ -268,6 +269,7 @@ export const ko: Record<Key, string> = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,

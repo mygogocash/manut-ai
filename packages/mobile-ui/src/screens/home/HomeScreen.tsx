@@ -22,6 +22,7 @@ import { MicButton } from "../../voiceui/VoiceUi";
 export type HomeWords = Pick<FrameWords, "phone.greetNamed" | "phone.homeAsk" | "phone.deck" | "phone.allClear" | "phone.needsYouCount">;
 export type ComposerWords = Pick<FrameWords, "phone.askAnything" | "phone.cannotStart">;
 import type { CardGo, ComposerState, HomeCard } from "./model";
+import { THAI_SURFACE_LABELS, type MobileHomeContext } from "./chatHomeModel";
 import "./home.css";
 
 export interface HomeScreenProps {
@@ -45,6 +46,9 @@ export interface HomeScreenProps {
   foot?: ReactNode;
   /** The Needs you card's open: the oldest ask's chat on the phone, the Needs you view on the web. Only moves the person. */
   openNeeds: () => void;
+  /** Optional Thai-first workspace chat context (UX H01, #1150): current shop, แชต / งาน / ผลงาน + Code destinations,
+   *  returning thread/signed reply/next action/review route or empty starter, provider fallback, and retained context age. */
+  workspaceContext?: MobileHomeContext | null;
 }
 
 function Card({ card, open }: { card: HomeCard; open: HomeScreenProps["open"] }) {
@@ -126,6 +130,167 @@ export function HomeScreen(props: HomeScreenProps) {
           </h2>
           <p className="hs-ask-line">{words["phone.homeAsk"]}</p>
         </div>
+        {props.workspaceContext && (
+          <section
+            className="hs-ws"
+            aria-label={props.workspaceContext.destinations?.navLabel ?? props.workspaceContext.scope.shopName}
+            data-testid="mobile-home-surface"
+            data-shop-id={props.workspaceContext.scope.shopId}
+            data-surface-kind={props.workspaceContext.kind}
+            data-freshness={props.workspaceContext.scope.status}
+          >
+            <div className="hs-ws-top">
+              <span className="hs-ws-shop" data-testid="mobile-current-shop">
+                <span className="hs-ws-shop-name">{props.workspaceContext.scope.shopName}</span>
+                {props.workspaceContext.scope.disambiguator && (
+                  <span className="hs-ws-tag" data-testid="mobile-shop-disambiguator">
+                    {props.workspaceContext.scope.disambiguator}
+                  </span>
+                )}
+              </span>
+              {props.workspaceContext.destinations && (
+                <nav
+                  className="hs-ws-nav"
+                  aria-label={props.workspaceContext.destinations.navLabel}
+                  data-testid="mobile-destinations"
+                >
+                  <button
+                    type="button"
+                    className="hs-ws-dest active"
+                    aria-pressed="true"
+                    onClick={props.workspaceContext.destinations.onChat}
+                    data-testid="mobile-dest-chat"
+                  >
+                    {THAI_SURFACE_LABELS.chat}
+                  </button>
+                  <button
+                    type="button"
+                    className="hs-ws-dest"
+                    onClick={props.workspaceContext.destinations.onJobs}
+                    data-testid="mobile-dest-jobs"
+                  >
+                    <span>{THAI_SURFACE_LABELS.jobs}</span>
+                    {props.workspaceContext.counts.waitingJobs > 0 && (
+                      <span className="hs-ws-count" data-testid="mobile-dest-jobs-count">
+                        {props.workspaceContext.counts.waitingJobs}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="hs-ws-dest"
+                    onClick={props.workspaceContext.destinations.onResults}
+                    data-testid="mobile-dest-results"
+                  >
+                    <span>{THAI_SURFACE_LABELS.results}</span>
+                    {props.workspaceContext.counts.unreadResults > 0 && (
+                      <span className="hs-ws-count" data-testid="mobile-dest-results-count">
+                        {props.workspaceContext.counts.unreadResults}
+                      </span>
+                    )}
+                  </button>
+                  {props.workspaceContext.destinations.onCode && (
+                    <button
+                      type="button"
+                      className="hs-ws-dest"
+                      onClick={props.workspaceContext.destinations.onCode}
+                      data-testid="mobile-dest-code"
+                    >
+                      {props.workspaceContext.destinations.codeLabel ?? "Code"}
+                    </button>
+                  )}
+                </nav>
+              )}
+            </div>
+            {props.workspaceContext.retainedNotice && (
+              <p className="hs-ws-retained" role="status" data-testid="mobile-retained-age">
+                {props.workspaceContext.retainedNotice}
+              </p>
+            )}
+            {props.workspaceContext.providerUnavailable && (
+              <div className="hs-ws-provider" role="status" data-testid="mobile-provider-unavailable">
+                <p className="hs-ws-provider-msg">{props.workspaceContext.providerUnavailable.message}</p>
+                <div className="hs-ws-acts">
+                  <button
+                    type="button"
+                    className="hs-ws-btn primary"
+                    onClick={props.workspaceContext.providerUnavailable.onSetup}
+                    data-testid="mobile-provider-setup"
+                  >
+                    {props.workspaceContext.providerUnavailable.setupLabel}
+                  </button>
+                  <button
+                    type="button"
+                    className="hs-ws-btn"
+                    onClick={props.workspaceContext.providerUnavailable.onSample}
+                    data-testid="mobile-provider-sample"
+                  >
+                    {props.workspaceContext.providerUnavailable.sampleLabel}
+                  </button>
+                </div>
+              </div>
+            )}
+            {props.workspaceContext.kind === "returning" ? (
+              <div className="hs-ws-card" data-testid="mobile-returning">
+                {props.workspaceContext.currentThread && (
+                  <button
+                    type="button"
+                    className="hs-ws-thread"
+                    onClick={props.workspaceContext.currentThread.onOpen}
+                    data-testid="mobile-current-thread"
+                  >
+                    <span className="hs-ws-thread-title">{props.workspaceContext.currentThread.title}</span>
+                  </button>
+                )}
+                {props.workspaceContext.signedReply && (
+                  <div className="hs-ws-reply" data-testid="mobile-signed-reply">
+                    <span className="hs-ws-reply-by">{props.workspaceContext.signedReply.senderName}</span>
+                    <span className="hs-ws-reply-text">{props.workspaceContext.signedReply.excerpt}</span>
+                  </div>
+                )}
+                <div className="hs-ws-acts">
+                  {props.workspaceContext.nextAction && (
+                    <button
+                      type="button"
+                      className="hs-ws-btn primary"
+                      onClick={props.workspaceContext.nextAction.onRun}
+                      data-testid="mobile-next-action"
+                    >
+                      {props.workspaceContext.nextAction.label}
+                    </button>
+                  )}
+                  {props.workspaceContext.reviewRoute && (
+                    <button
+                      type="button"
+                      className="hs-ws-btn"
+                      onClick={props.workspaceContext.reviewRoute.onOpen}
+                      data-testid="mobile-review-route"
+                    >
+                      <span>{props.workspaceContext.reviewRoute.label}</span>
+                      {props.workspaceContext.reviewRoute.count > 0 && (
+                        <span className="hs-ws-count" data-testid="mobile-review-count">
+                          {props.workspaceContext.reviewRoute.count}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              props.workspaceContext.starter && (
+                <button
+                  type="button"
+                  className="pf-card hs-ws-starter"
+                  onClick={() => props.workspaceContext?.starter?.onPick(props.workspaceContext.starter.text)}
+                  data-testid="mobile-empty-starter"
+                >
+                  <span className="hs-ws-reply-by">{props.workspaceContext.starter.label}</span>
+                  <span className="hs-card-text">{props.workspaceContext.starter.text}</span>
+                </button>
+              )
+            )}
+          </section>
+        )}
         {!needs && props.clear && (
           <p className="hs-clear" role="status" data-testid="home-clear">
             {words["phone.allClear"]}

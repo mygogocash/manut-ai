@@ -1,0 +1,23 @@
+export const hchat = {
+  // Thai-first Home chat surface (UX H01, #1150): current shop visibility, แชต / งาน / ผลงาน destinations,
+  // returning-shop context (current thread, signed reply, next action, review route), and offline context age.
+  "hchat.region": "Workspace chat overview",
+  "hchat.nav": "Workspace destinations",
+  "hchat.shop": "Current workspace: {name}",
+  "hchat.helperBadge": "Helper",
+  "hchat.dest.chat": "แชต",
+  "hchat.dest.jobs": "งาน",
+  "hchat.dest.results": "ผลงาน",
+  "hchat.dest.code": "Code",
+  "hchat.dest.jobsAria": "งาน, {n} active",
+  "hchat.dest.resultsAria": "ผลงาน, {n} ready",
+  "hchat.currentThread": "Current thread",
+  "hchat.signedBy": "Signed by {name}",
+  "hchat.nextReview": "Review waiting ask",
+  "hchat.nextContinue": "Continue thread",
+  "hchat.reviewRoute": "Review ({n})",
+  "hchat.reviewClear": "Open review",
+  "hchat.retained": "Showing last known context from {time}.",
+  "hchat.retainedFailed": "Refresh failed. Showing last known context from {time}.",
+  "hchat.emptyStarter": "Start here",
+};

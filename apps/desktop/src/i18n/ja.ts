@@ -61,6 +61,7 @@ import { gpt } from "./ja/gpt";
 import { gptoffer } from "./ja/gptoffer";
 import { graph } from "./ja/graph";
 import { harness } from "./ja/harness";
+import { hchat } from "./ja/hchat";
 import { head } from "./ja/head";
 import { helpers } from "./ja/helpers";
 import { history } from "./ja/history";
@@ -268,6 +269,7 @@ export const ja: Record<Key, string> = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,
