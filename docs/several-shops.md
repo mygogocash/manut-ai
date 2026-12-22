@@ -252,7 +252,8 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   whitespace up to 20,000 characters), keeping the shop's words and anything typed after, for a box that was open when the
   first shop was learnt (whether it stays open, closes afterwards, or reopens) unless the box replaced that text afterwards;
   if the sending box already closed before the first shop was learnt and its unfiled draft then joined an existing shop
-  draft under a new revision, the late send leaves that joined draft unchanged rather than risking the shop's own words. The restart snapshot (`manut.resume`) names the shop it closed on and also
+  draft under a new revision, the late send leaves that joined draft unchanged rather than risking the shop's own words.
+  The restart snapshot (`manut.resume`) names the shop it closed on and also
   holds the words of the other shops, at most 50 drafts and as many files' words in all, the newest kept. After a restart
   each shop's drafts keep their order and
   the shops go by their newest draft, and how two shops' drafts were written between each other is not kept, so at the limit
@@ -276,8 +277,11 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   20,000 characters) still strips the sent prefix while any replaced or retyped text stays whole both in further boxes and
   when closed (`settleSent`); when no box is open, `settleSent` still requires the exact revision left by the sending box, so if
   another box wrote more (including appending) and closed before the send ended, that closed draft stays unchanged and
-  the sent words stay in it so a later Enter can send them again. A box that is still
-  open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
+  the sent words stay in it so a later Enter can send them again. Every pending send and Set aside tracks ownership of its
+  submitted text from start to finish (with or without adoption): a box that is still open takes the sent words off the
+  start of what it holds, as item 248 settled, while replacing those words in place (including an identical paste, an
+  identical `ui.draft`, or Backspace-and-retype) keeps the replacement whole whether the box stays open, closes, or
+  reopens. Home's send asks its box to settle the draft
   once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
   yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not
   kept that way: a file a send has taken, one made by Attach as file (its words come back as the draft), one marked with an

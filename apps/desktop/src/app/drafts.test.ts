@@ -108,6 +108,14 @@ describe("leftOfAdopted", () => {
     expect(leftOfAdopted(almostSpaces, "Hi", `${almostSpaces}\nHi`)).toBe(almostSpaces);
     expect(leftOfAdopted(almostSpaces, "Hi", `${almostSpaces}\nHi there`)).toBe(`${almostSpaces}\nthere`);
   });
+
+  it("returns null and leaves text unchanged when only leading whitespace of sent survived cutDraft", () => {
+    const own = "a".repeat(DRAFT_CAP - 3);
+    expect(adoptedFit(own, "  Hi")).toBeNull();
+    const boxText = `${own}\n\n `;
+    expect(leftOfAdopted(own, "  Hi", boxText, false)).toBe(boxText);
+    expect(leftOfAdopted(own, "  Hi", boxText, true)).toBe(boxText);
+  });
 });
 
 describe("draftLineage and syncDraftLineage", () => {

@@ -419,6 +419,152 @@ describe("a draft in the box stays with its workspace", () => {
       expect(box().value).toBe("own\n\nHi");
       expect(getDraft("buddy", "shop-a")).toBe("own\n\nHi");
     });
+
+    it.each(["mounted", "closed", "reopened"] as const)("keeps identical paste replacement after adoption intact ($0) for Set aside", async (mode) => {
+      let saved: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (saved = resolve));
+      setDraftFiles(() => ({
+        saveFile: async (folder, name) => {
+          await gate;
+          return `/saved/${folder}/${name}`;
+        },
+        readFile: async () => new Uint8Array(),
+        removeFiles: async () => undefined,
+      }));
+      setDraft("buddy", "own", "shop-a");
+      handLoose("buddy", [new File(["hello"], "notes.txt")]);
+      await draw("buddy", { onSendFiles: async () => true });
+      await type("Hi");
+      await act(async () => {
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+      });
+      await inShop("shop-a");
+      expect(box().value).toBe("own\n\nHi");
+      await act(async () => {
+        const el = box();
+        el.setSelectionRange(0, el.value.length);
+        el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromPaste", bubbles: true, cancelable: true }));
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "own\n\nHi");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      if (mode === "closed") {
+        await inShop("shop-b");
+      } else if (mode === "reopened") {
+        await inShop("shop-b");
+        await inShop("shop-a");
+      }
+      await act(async () => {
+        saved();
+      });
+      if (mode !== "closed") expect(box().value).toBe("own\n\nHi");
+      expect(getDraft("buddy", "shop-a")).toBe("own\n\nHi");
+    });
+  });
+
+  describe("non-adopted pending operation ownership", () => {
+    const replaceHi = async (how: "ui.draft" | "paste" | "backspace-retype") => {
+      if (how === "ui.draft") {
+        await act(async () => {
+          getStore().dispatch({ type: "ui.draft", bot: "buddy", text: "Hi" });
+        });
+      } else if (how === "paste") {
+        await act(async () => {
+          const el = box();
+          el.setSelectionRange(0, el.value.length);
+          el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertFromPaste", bubbles: true, cancelable: true }));
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "Hi");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      } else {
+        await act(async () => {
+          const el = box();
+          el.setSelectionRange(2, 2);
+          el.dispatchEvent(new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true, cancelable: true }));
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "H");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        await act(async () => {
+          const el = box();
+          el.setSelectionRange(1, 1);
+          el.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "i", bubbles: true, cancelable: true }));
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, "Hi");
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+      }
+    };
+
+    it.each([
+      { how: "ui.draft", mode: "open" },
+      { how: "ui.draft", mode: "closed" },
+      { how: "ui.draft", mode: "reopened" },
+      { how: "paste", mode: "open" },
+      { how: "paste", mode: "closed" },
+      { how: "paste", mode: "reopened" },
+      { how: "backspace-retype", mode: "open" },
+      { how: "backspace-retype", mode: "closed" },
+      { how: "backspace-retype", mode: "reopened" },
+    ] as const)("keeps replaced text whole for pending send without adoption ($how, $mode)", async ({ how, mode }) => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      await inShop("shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      await replaceHi(how);
+      if (mode === "closed") {
+        await inShop("shop-b");
+      } else if (mode === "reopened") {
+        await inShop("shop-b");
+        await inShop("shop-a");
+      }
+      await act(async () => {
+        end(true);
+      });
+      if (mode !== "closed") expect(box().value).toBe("Hi");
+      expect(getDraft("buddy", "shop-a")).toBe("Hi");
+    });
+
+    it.each([
+      { how: "ui.draft", mode: "open" },
+      { how: "ui.draft", mode: "closed" },
+      { how: "ui.draft", mode: "reopened" },
+      { how: "paste", mode: "open" },
+      { how: "paste", mode: "closed" },
+      { how: "paste", mode: "reopened" },
+      { how: "backspace-retype", mode: "open" },
+      { how: "backspace-retype", mode: "closed" },
+      { how: "backspace-retype", mode: "reopened" },
+    ] as const)("keeps replaced text whole for pending Set aside without adoption ($how, $mode)", async ({ how, mode }) => {
+      let saved: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (saved = resolve));
+      setDraftFiles(() => ({
+        saveFile: async (folder, name) => {
+          await gate;
+          return `/saved/${folder}/${name}`;
+        },
+        readFile: async () => new Uint8Array(),
+        removeFiles: async () => undefined,
+      }));
+      await inShop("shop-a");
+      handLoose("buddy", [new File(["hello"], "notes.txt")], "shop-a");
+      await draw("buddy", { onSendFiles: async () => true });
+      await type("Hi");
+      await act(async () => {
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+      });
+      await replaceHi(how);
+      if (mode === "closed") {
+        await inShop("shop-b");
+      } else if (mode === "reopened") {
+        await inShop("shop-b");
+        await inShop("shop-a");
+      }
+      await act(async () => {
+        saved();
+      });
+      if (mode !== "closed") expect(box().value).toBe("Hi");
+      expect(getDraft("buddy", "shop-a")).toBe("Hi");
+    });
   });
 
   it("removes sent chips only in the workspace of a slow send, even with the same id elsewhere", async () => {

@@ -29,8 +29,9 @@ const leftOut = new Set<string>();
 const revs = new Map<string, number>();
 let revSeq = 0;
 /** Per-slot surviving prefix provenance across remounts, keyed by draft revision (in-memory only, bounded to `MAX_LINEAGE`
- *  revisions per slot): lets a box reopened multiple times still strip a pending send's prefix after an append while preserving
- *  any replaced or retyped text. */
+ *  unpinned revisions per slot; in-flight pinned revisions are skipped during cap eviction, so a slot can temporarily exceed
+ *  `MAX_LINEAGE` while sends are pending): lets a box reopened multiple times still strip a pending send's prefix after an
+ *  append while preserving any replaced or retyped text. */
 const MAX_LINEAGE = 20;
 const lineage = new Map<string, Map<number, string>>();
 /** Refcounts for draft revisions pinned by in-flight pending sends so `MAX_LINEAGE` cap eviction skips them until settled. */
@@ -94,7 +95,7 @@ export function leftOfReopened(sent: string, now: string): string {
 }
 
 /** Derives the cut prefix and surviving submitted tail when first-workspace adoption prepends `own` ahead of `sent`.
- *  Returns null if `sent` is blank or none of it survived `cutDraft`. */
+ *  Returns null if `sent` is blank or no non-whitespace portion of `sent` survived `cutDraft`. */
 export function adoptedFit(own: string, sent: string): { prefix: string; sentInBox: string; fit: string } | null {
   if (!sent.trim()) return null;
   const fullPrefix = `${own}\n\n`;
@@ -104,7 +105,7 @@ export function adoptedFit(own: string, sent: string): { prefix: string; sentInB
   const prefix = own.trim() === "" ? fullPrefix.slice(0, Math.min(fullPrefix.length, DRAFT_CAP)) : fullPrefix;
   if (!fit.startsWith(prefix)) return null;
   const sentInBox = fit.slice(prefix.length);
-  if (!sentInBox) return null;
+  if (!sentInBox.trim()) return null;
   return { prefix, sentInBox, fit };
 }
 
@@ -145,7 +146,9 @@ export function draftLineage(key: string, shop?: string): Map<number, string> {
 
 /** Syncs `key`'s surviving revision prefixes with what an open box holds (`live`). When `touched` is true and the current revision's
  *  prefix no longer matches the stored text (for example an identical full or partial replacement over the prefix), advances the draft
- *  revision so older pending sends cannot settle it in `settleSent` or across another reopen. Bounded to `MAX_LINEAGE` entries. */
+ *  revision so older pending sends cannot settle it in `settleSent` or across another reopen. Bounded to `MAX_LINEAGE` unpinned
+ *  revisions per slot (pinned in-flight revisions are skipped during cap eviction, so a slot can temporarily exceed `MAX_LINEAGE`
+ *  while sends are pending). */
 export function syncDraftLineage(key: string, live: ReadonlyMap<number, string>, shop?: string, touched = false): void {
   const slot = slotOf(key, shop);
   const curText = drafts.get(slot);

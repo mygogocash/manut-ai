@@ -1257,7 +1257,10 @@ function ComposerBox({
       for (const op of pendingOps.current) {
         if (!op.owned) continue;
         op.leftRev = rev;
-        if (op.taken.trim()) op.unpin = pinDraftRev(rev);
+        if (op.taken.trim()) {
+          op.unpin();
+          op.unpin = pinDraftRev(rev);
+        }
       }
     },
     [bot.name, owner, home, bornEpoch, bornGen],
@@ -1358,7 +1361,6 @@ function ComposerBox({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
-    onSendingFiles?.(true);
     // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
     // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
     const made = [...asWords.current].filter(([id]) => good.some((c) => c.id === id));
@@ -1403,7 +1405,10 @@ function ComposerBox({
       if (!handWords(bot.name, madeWords, home)) putWordsBack(bot.name, madeWords, getDraft(bot.name, home), home);
     };
     const lost = new Set<string>();
+    let notified = false;
     try {
+      onSendingFiles?.(true);
+      notified = true;
       // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own
       // chip red and the message waits for it to be removed, as the flow says. Nothing is sent, and no file is held whole to find out.
       await Promise.all(
@@ -1454,7 +1459,7 @@ function ComposerBox({
     } finally {
       finish();
       setSending(false);
-      onSendingFiles?.(false);
+      if (notified) onSendingFiles?.(false);
     }
   };
 
