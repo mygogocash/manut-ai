@@ -5,8 +5,9 @@
   /* level with the send button however many lines the message has */
   align-self: flex-end;
 }
-/* The + (item 324, the design system's Composer): a 34px circle with a hairline, the same size as Send at the bar's other end. */
+/* The + (item 324, the design system's Composer): a 34px circle with a 44x44px touch target, matching Send. */
 .att-plus {
+  position: relative;
   width: 34px;
   height: 34px;
   border-radius: var(--rad-pill);
@@ -17,9 +18,18 @@
   place-items: center;
   transition: var(--tr-control);
 }
-.att-plus:not(:disabled):hover,
+.att-plus::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
 .att-plus[aria-expanded="true"] {
   background: var(--hov);
+}
+@media (hover: hover) {
+  .att-plus:not(:disabled):hover {
+    background: var(--hov);
+  }
 }
 .att-plus:disabled {
   opacity: 0.45;
@@ -59,21 +69,44 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 32px;
-  padding: 0 8px;
+  min-height: 44px;
+  padding: 6px 8px;
   border-radius: var(--r);
   font-size: var(--fs-13);
+  line-height: 1.4;
   color: var(--body);
   text-align: left;
   white-space: nowrap;
 }
-/* the menu sits on --pop, which is lighter than --raise2 in the dark theme: a hovered row is the ink at low alpha */
-.att-row:hover,
-.att-row:focus-visible,
+/* Compact plugins submenu rows keep the 32px desktop dropdown cadence while expanding to 44px on coarse touch pointers. */
+.att-sub .att-row {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+}
+@media (pointer: coarse) {
+  .att-sub .att-row {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 8px;
+  }
+}
+/* Keyboard focus keeps an unmistakable inset ring inside the menu, while hover stays gated to hover-capable pointers. */
 .att-row.on {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
   color: var(--ink);
-  outline: none;
+}
+.att-row:focus-visible {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  color: var(--ink);
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+@media (hover: hover) {
+  .att-row:hover {
+    background: color-mix(in srgb, var(--ink) 9%, transparent);
+    color: var(--ink);
+  }
 }
 /* an entry's icon: 16px in the entry's own text colour, 10px before its words, as every menu's (item 122) */
 .att-ic {
@@ -125,12 +158,13 @@
   color: var(--body);
 }
 
-/* chips row above the input */
+/* chips row above the input: 8px gap and 4px vertical breathing room keep 44px remove hit targets non-overlapping and unclipped */
 .att-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  max-height: 96px;
+  gap: 8px;
+  padding: 4px 2px;
+  max-height: 120px;
   overflow-y: auto;
 }
 /* A file above the text (item 324, the design system's .m-file): the soft ground, rad-lg corners, 12.5px words. */
@@ -138,13 +172,14 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  max-width: 220px;
-  height: 32px;
-  padding: 3px 6px 3px 6px;
+  max-width: 240px;
+  min-height: 36px;
+  padding: 4px 6px 4px 8px;
   border: 1px solid transparent;
   border-radius: var(--rad-lg);
   background: var(--soft);
   font-size: var(--fs-12-5);
+  line-height: 1.4;
 }
 /* a file that could not be read says so in words: room for "Can't read this file" and still the start of the name */
 .att-chip[data-broken] {
@@ -168,11 +203,19 @@
 }
 /* ten or more files as one chip (the flow's "Many files"): a button that opens the row, drawn as the chips beside it are */
 .att-many {
+  position: relative;
   color: var(--ink);
   cursor: pointer;
 }
-.att-many:hover {
-  background: var(--raise2);
+.att-many::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+@media (hover: hover) {
+  .att-many:hover {
+    background: var(--raise2);
+  }
 }
 .att-many svg {
   flex: none;
@@ -234,9 +277,10 @@
   color: var(--danger);
 }
 .att-x {
+  position: relative;
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-sm);
   color: var(--muted);
   font-size: var(--fs-14);
@@ -244,9 +288,16 @@
   display: grid;
   place-items: center;
 }
-.att-x:hover {
-  background: var(--raise2);
-  color: var(--ink);
+.att-x::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+@media (hover: hover) {
+  .att-x:hover {
+    background: var(--raise2);
+    color: var(--ink);
+  }
 }
 
 /* a picture or video: a large square tile with the picture cropped to fill (Codex's composer); its name and size are
@@ -287,10 +338,10 @@
 }
 .att-chip.tile .att-x {
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 22px;
-  height: 22px;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
@@ -298,13 +349,17 @@
   opacity: 0;
   transition: var(--tr-control);
 }
-.att-chip.tile:hover .att-x,
 .att-chip.tile:focus-within .att-x {
   opacity: 1;
 }
-.att-chip.tile .att-x:hover {
-  background: rgba(0, 0, 0, 0.82);
-  color: #fff;
+@media (hover: hover) {
+  .att-chip.tile:hover .att-x {
+    opacity: 1;
+  }
+  .att-chip.tile .att-x:hover {
+    background: rgba(0, 0, 0, 0.82);
+    color: #fff;
+  }
 }
 @media (hover: none) {
   .att-chip.tile .att-x {

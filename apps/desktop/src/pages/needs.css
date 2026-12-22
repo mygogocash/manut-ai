@@ -25,8 +25,10 @@
 /* The desktop's own: the card opens its ask, as the row did. Its button holds the head, the line and the action, and
    reaches over the whole card, so a press anywhere on it opens the chat; Look first sits above it. The edge darkens
    under the pointer (the Hover fade), and the focus ring goes round the card. */
-.mpage .need:hover {
-  border-color: var(--line-strong);
+@media (hover: hover) {
+  .mpage .need:hover {
+    border-color: var(--line-strong);
+  }
 }
 .mpage .need-open {
   display: flex;
@@ -51,6 +53,7 @@
 }
 .mpage .need-h {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
@@ -119,6 +122,16 @@
 .mpage .need-acts > * {
   pointer-events: auto;
 }
+/* Review action buttons keep 44px touch targets and Thai-safe line-height while wrapping cleanly at 200% zoom. */
+.mpage .need-acts .btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  line-height: 1.4;
+  white-space: normal;
+}
+.mpage .need-acts .btn::after {
+  inset: -4px 0;
+}
 
 /* ---- The page's states (item 362; docs/design/redesign/flows/approvals.md, "Needs you") ---------------------------------- */
 
@@ -133,8 +146,10 @@
 .mpage .needs-skel .k-skel-shapes {
   gap: 12px;
 }
-.mpage .need-skel:hover {
-  border-color: var(--line);
+@media (hover: hover) {
+  .mpage .need-skel:hover {
+    border-color: var(--line);
+  }
 }
 .mpage .need-skel > .k-skel:nth-child(1),
 .mpage .need-skel > .k-skel:nth-child(3) {
@@ -172,8 +187,10 @@
   color: var(--ink);
   text-align: left;
 }
-.mpage .need-group-h:hover {
-  border-color: var(--line-strong);
+@media (hover: hover) {
+  .mpage .need-group-h:hover {
+    border-color: var(--line-strong);
+  }
 }
 .mpage .need-group-h:focus-visible {
   outline: 2px solid var(--focus);
@@ -205,4 +222,15 @@
 /* "You answered 5 today", under the empty state's words (it takes the empty state's paragraph style). */
 .mpage .empty .empty-note {
   margin-top: 4px;
+}
+
+@media (forced-colors: active) {
+  .mpage .need:has(.need-open:focus-visible),
+  .mpage .need-group-h:focus-visible,
+  .mpage .need-acts .btn:focus-visible {
+    outline: 2px solid Highlight;
+  }
+  .mpage .need .tag {
+    border: 1px solid CanvasText;
+  }
 }
