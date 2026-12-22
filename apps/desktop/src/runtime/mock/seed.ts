@@ -89,8 +89,8 @@ export const APPROVAL_SEED = {
   command: replyTo(FIRST_WORDS),
   commandOf: replyTo,
   status: "Preparing the reply…",
-  /** What Nam says once the reply went, naming the words that were sent, so a changed reply shows what went out. */
-  done: (choice: string, words: string = FIRST_WORDS) => `Sent the reply "${words}" (approved: ${choice}).`,
+  /** What Nam says once the sample approval settles: clearly labelled Practice, naming the approved words and stating nothing was sent (UX G02 #1111). */
+  done: (choice: string, words: string = FIRST_WORDS) => `Practice: simulated approval (${choice}) for "${words}". Nothing was sent.`,
 } as const;
 
 export const CLARIFY_SEED = {

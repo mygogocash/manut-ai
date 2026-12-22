@@ -2,7 +2,7 @@
 // over the last ten characters, and the chips that Skip leaves unanswered.
 import { describe, expect, it } from "vitest";
 import { EMPTY_SHOP, NAME_LIMIT, type ShopProfile } from "./shop";
-import { firstRunEntry, flowReduce, isFirstRunOpen, nameFrom, namePlace, parseFirstRunAsk, parseFirstRunResume, problemsOf, startFlow, unanswered, type FlowEvent, type FlowState } from "./flow";
+import { canTryPracticeRehearsal, firstRunEntry, flowReduce, isFirstRunOpen, nameFrom, namePlace, parseFirstRunAsk, parseFirstRunResume, problemsOf, startFlow, unanswered, type FlowEvent, type FlowState } from "./flow";
 
 const run = (s: FlowState, ...events: FlowEvent[]) => events.reduce(flowReduce, s);
 const fresh = () => startFlow("welcome", EMPTY_SHOP);
@@ -23,6 +23,12 @@ describe("whether the setup shows", () => {
   it("opens from Settings on the name, holding what was saved", () => {
     const saved: ShopProfile = { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["food"] };
     expect(startFlow("name", saved)).toEqual({ screen: "name", draft: saved, problems: [], making: null });
+  });
+
+  it("offers the offline practice rehearsal only when no Connected API is active", () => {
+    expect(canTryPracticeRehearsal(false)).toBe(true);
+    expect(canTryPracticeRehearsal(undefined)).toBe(true);
+    expect(canTryPracticeRehearsal(true)).toBe(false);
   });
 });
 
