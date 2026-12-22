@@ -155,6 +155,129 @@
   font-size: var(--fs-12);
 }
 
+/* Stable comparison option badges, explicit selection, and unsent handoff preview (UX E10, #1124). */
+.jv-opt,
+.gt-opt,
+.rec-opt {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--rad);
+  border: 1px solid var(--line);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rec-opt {
+  flex: none;
+  margin-right: 4px;
+  padding: 0 5px;
+}
+.rec-opt[data-selected="true"] {
+  border-color: var(--ink);
+  background: var(--aui-surface, var(--main));
+}
+.gt-id {
+  font-size: var(--fs-12);
+}
+.gt-lane[data-selected="true"] {
+  border-color: var(--ink);
+}
+.gt-card-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.gt-nowinner {
+  margin: 0;
+  font-size: var(--fs-12);
+}
+.gt-handoff {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+  font-size: var(--fs-13);
+}
+.gt-handoff-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gt-handoff-id {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gt-handoff-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 8px 16px;
+}
+.gt-handoff-col {
+  min-width: 0;
+}
+.gt-handoff-h {
+  margin: 0 0 4px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--muted);
+}
+.gt-handoff-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-12-5);
+}
+.gt-handoff-draft-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.gt-handoff-pre {
+  margin: 0;
+  max-height: 120px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface, var(--main));
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.gt-handoff-alert {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  font-size: var(--fs-12-5);
+}
+.gt-handoff-status {
+  margin: 0;
+  font-size: var(--fs-12-5);
+  color: var(--aui-ok, var(--ink));
+}
+.gt-handoff-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
 @container jv (max-width: 760px) {
   /* as a tab it fills the view and is the only thing in it */
   .jv-gathered {
