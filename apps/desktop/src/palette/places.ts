@@ -38,7 +38,6 @@ export interface Places {
 type Entry<K extends keyof Places> = { token: object; value: NonNullable<Places[K]> };
 const held: { [K in keyof Places]: Entry<K>[] } = {};
 const subs = new Set<() => void>();
-let version = 0;
 let snapshot: Places = {};
 
 const rebuild = () => {
@@ -49,7 +48,6 @@ const rebuild = () => {
     if (list?.length) (next as Record<string, unknown>)[k] = list[list.length - 1].value;
   }
   snapshot = next;
-  version += 1;
   for (const f of [...subs]) f();
 };
 

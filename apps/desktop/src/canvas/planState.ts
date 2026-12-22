@@ -378,11 +378,9 @@ const inFlightStarts = new Map<string, Promise<PlanStartOutcome>>();
 const jobSourcesByShop = new Map<string, Map<string, JobSourceRecord>>();
 const planStartersByShop = new Map<string, RunPlanStart>();
 const updates = changes();
-let storeVersion = 0;
 let trackedGen = draftGen();
 
 function touch(): void {
-  storeVersion += 1;
   updates.emitSnapshot();
 }
 
@@ -395,7 +393,6 @@ function syncGen(): void {
     jobSourcesByShop.clear();
     planStartersByShop.clear();
     trackedGen = gen;
-    storeVersion += 1;
   }
 }
 
