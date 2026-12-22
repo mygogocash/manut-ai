@@ -182,7 +182,19 @@ function dedupePendingExplicit(entries: readonly PendingExplicitEntry[]): Pendin
     if (idx !== -1) out.splice(idx, 1);
     out.push(entry);
   }
-  return out.slice(-MAX_PENDING_EXPLICIT_SCOPES);
+  if (out.length <= MAX_PENDING_EXPLICIT_SCOPES) return out;
+  // Evict oldest unbound entries first so boundScope retry targets survive past the cap until storage recovers;
+  // only if more than MAX_PENDING_EXPLICIT_SCOPES bound retries exist (saturation), drop oldest bound retries too.
+  let overflow = out.length - MAX_PENDING_EXPLICIT_SCOPES;
+  const kept: PendingExplicitEntry[] = [];
+  for (const entry of out) {
+    if (overflow > 0 && entry.boundScope === undefined) {
+      overflow -= 1;
+      continue;
+    }
+    kept.push(entry);
+  }
+  return kept.length > MAX_PENDING_EXPLICIT_SCOPES ? kept.slice(-MAX_PENDING_EXPLICIT_SCOPES) : kept;
 }
 
 function readPendingExplicit(): PendingExplicitEntry[] {

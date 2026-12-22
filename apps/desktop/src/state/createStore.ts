@@ -636,6 +636,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const MAX_DROPPED_UNKNOWN_LOCALS = 200;
   const localMetaById = new Map<string, { createdMs: number; shop: string | null }>();
   const droppedUnknownLocalIds = new Map<string, { shop: string | null; bot: string; createdMs: number }>();
+  const chatSnapshotSinceMs = new Map<string, number>();
+  const recordChatSnapshotSince = (chatKey: string, sinceMs: number) => {
+    if (chatSnapshotSinceMs.has(chatKey)) chatSnapshotSinceMs.delete(chatKey);
+    chatSnapshotSinceMs.set(chatKey, sinceMs);
+    while (chatSnapshotSinceMs.size > MAX_LOCAL_CREATED_AT) {
+      const oldest = chatSnapshotSinceMs.keys().next().value;
+      if (oldest === undefined) break;
+      chatSnapshotSinceMs.delete(oldest);
+    }
+  };
   const recordLocalMeta = (id: string, createdMs: number, shop?: string | null) => {
     const existing = localMetaById.get(id);
     const origShop = existing ? existing.shop : shop !== undefined ? shop : state.shops.current;
@@ -669,12 +679,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // never end. One that handed its message over keeps its chat's reservation until its send answers (CodeRabbit on #1180).
     if (a.type === "drafts.cleared") {
       held.clear();
+      chatSnapshotSinceMs.clear();
       for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
     }
     const next = reduce(state, a);
     if (next === state) return;
-    if (a.type === "shop.switched") navigation.clear();
-    else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
+    if (a.type === "shop.switched") {
+      navigation.clear();
+      chatSnapshotSinceMs.clear();
+    } else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
     const prev = state;
     state = next;
     // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
@@ -691,7 +704,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const msgs = chat.items
             .filter((i): i is MessageItem => i.kind === "user" && !isEphemeralMessageId(i.id))
             .map((i) => ({ id: i.id, role: "user" as const, text: i.sent ?? i.text, ts: i.ts }));
-          if (msgs.length) reconcilePendingExplicitChatgptOffers(state.shops.current, chatKey, msgs);
+          if (msgs.length) {
+            reconcilePendingExplicitChatgptOffers(state.shops.current, chatKey, msgs, {
+              snapshotSinceMs: chatSnapshotSinceMs.get(chatKey),
+            });
+          }
         }
       }
     }
@@ -802,6 +819,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any
     // delivered copy in `a.res.messages`.
     if (a.type === "chat.opened") {
+      if (a.since !== undefined) recordChatSnapshotSince(a.bot, a.since);
+      else chatSnapshotSinceMs.delete(a.bot);
       const prevItems = prev.chats[a.bot]?.items;
       const matchedLocalIds = new Set<string>();
       if (prevItems?.length) {
@@ -1456,6 +1475,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       r = await bridge.request("shops.list", {});
     } catch (e) {
+      if (seq < listShown) return;
       // A runtime that says the person is signed out holds no shop of theirs: the account row and the switcher stop naming
       // them (a deleted account's shop above all, item 124). Confirmed signed-out or `unknown_op` workspace-less runtimes also
       // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
@@ -1484,14 +1504,24 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (before.loaded && before.current !== state.shops.current) {
       await showShop();
     } else if (lifted) {
-      // If the switch settled back on the same workspace (`showShop()` did not run), re-read whichever visible chat or thread
-      // is still unloaded after `shopMoves += 1` dropped any in-flight `loadChat`/`loadThread` answer.
-      if (state.ui.thread && state.selectedBot) {
-        const tKey = threadRoute(state.selectedBot, state.ui.thread);
-        if (!state.chats[tKey]?.loaded && !state.chats[tKey]?.openError) void loadThread(state.selectedBot, state.ui.thread);
-      } else if (state.selectedBot && !state.chats[state.selectedBot]?.loaded && !state.chats[state.selectedBot]?.openError) {
+      // If the switch settled back on the same workspace (`showShop()` did not run), re-read any online listed or selected
+      // chat, open thread, and unlisted watch peeks whose in-flight reads were dropped by `shopMoves += 1`.
+      const needsRead = (c: Chat | undefined) => (!c?.loaded || Boolean(c.stale)) && !c?.openError;
+      const rereadBots = new Set<string>();
+      for (const b of selectSidebarBots(state)) {
+        if (online(b) && needsRead(state.chats[b.name])) {
+          rereadBots.add(b.name);
+          void loadChat(b.name).catch(fail);
+        }
+      }
+      if (state.selectedBot && !rereadBots.has(state.selectedBot) && needsRead(state.chats[state.selectedBot])) {
         void loadChat(state.selectedBot).catch(fail);
       }
+      if (state.ui.thread && state.selectedBot) {
+        const tKey = threadRoute(state.selectedBot, state.ui.thread);
+        if (needsRead(state.chats[tKey])) void loadThread(state.selectedBot, state.ui.thread);
+      }
+      void Promise.allSettled(peekUnlisted());
     }
   };
 
@@ -1941,8 +1971,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
-        // Clear any active inline ChatGPT auto offer from the previous workspace even if Chat is unmounted.
-        clearChatgptAutoOfferOnScopeChange(shop);
+        // Clear any active inline ChatGPT auto offer from the previous workspace only if this switch is still current.
+        if (switching === mine) clearChatgptAutoOfferOnScopeChange(shop);
       } catch (e) {
         fail(e);
       }

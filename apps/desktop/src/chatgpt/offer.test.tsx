@@ -462,6 +462,74 @@ describe("what is kept and claimed once", () => {
     expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
   });
 
+  it("evicts oldest unbound pendingExplicit entries before boundScope retries and drops oldest bound retry under saturation", () => {
+    const m = new Map<string, string>();
+    let failDismissedWrite = false;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (failDismissedWrite && k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
+        m.set(k, v);
+      },
+      removeItem: (k: string) => {
+        m.delete(k);
+      },
+    });
+
+    // 1. Bound retry at index 0 + 49 unbound entries + 1 new unbound entry (51 total):
+    //    oldest unbound entry (at=1001) is evicted while boundScope retry (msg-bound-0) survives!
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-bound-0"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import ChatGPT bound 0",
+      at: 1000,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+    });
+    failDismissedWrite = true;
+    reconcileExplicitChatgptOfferId("shop-a", "buddy", "local-bound-0", "msg-bound-0");
+    failDismissedWrite = false;
+
+    for (let i = 1; i <= MAX_PENDING_EXPLICIT_SCOPES; i += 1) {
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", `local-u-${i}`), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: `Import ChatGPT unbound ${i}`,
+        at: 1000 + i,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+      });
+    }
+    const after51 = JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]") as { at: number; boundScope?: string }[];
+    expect(after51).toHaveLength(MAX_PENDING_EXPLICIT_SCOPES);
+    expect(after51[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-bound-0"));
+    expect(after51.some((e) => e.at === 1001)).toBe(false);
+    expect(after51[after51.length - 1].at).toBe(1000 + MAX_PENDING_EXPLICIT_SCOPES);
+
+    // 2. Saturation (51 bound retries): oldest bound retry (msg-sat-0) drops to enforce MAX_PENDING_EXPLICIT_SCOPES.
+    m.clear();
+    resetChatgptOfferForTests();
+    failDismissedWrite = true;
+    for (let i = 0; i <= MAX_PENDING_EXPLICIT_SCOPES; i += 1) {
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", `local-sat-${i}`), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: `Import ChatGPT sat ${i}`,
+        at: 2000 + i,
+        afterDurableId: null,
+        occurrenceAfter: 0,
+      });
+      reconcileExplicitChatgptOfferId("shop-a", "buddy", `local-sat-${i}`, `msg-sat-${i}`);
+    }
+    const afterSat = JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]") as { boundScope?: string }[];
+    expect(afterSat).toHaveLength(MAX_PENDING_EXPLICIT_SCOPES);
+    expect(afterSat.some((e) => e.boundScope === explicitOfferScope("shop-a", "buddy", "msg-sat-0"))).toBe(false);
+    expect(afterSat[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-sat-1"));
+    expect(afterSat[afterSat.length - 1].boundScope).toBe(
+      explicitOfferScope("shop-a", "buddy", `msg-sat-${MAX_PENDING_EXPLICIT_SCOPES}`),
+    );
+  });
+
   it("retains pending fingerprint when persisting manut.chatgptOffer.dismissed fails so recovery succeeds after restart", () => {
     const m = new Map<string, string>();
     let failDismissedWrite = false;

@@ -12,6 +12,7 @@ import { Chat } from "../chat/Chat";
 import { Chatgpt } from "../chatgpt/Chatgpt";
 import {
   armChatgptOffer,
+  claimChatgptAutoOffer,
   computePendingAnchor,
   dismissExplicitChatgptOffer,
   explicitOfferScope,
@@ -3608,6 +3609,12 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(pendingAfterStale).toHaveLength(1);
     expect(pendingAfterStale[0].at).toBe(1100);
 
+    // 3b. A same-workspace shops refresh arriving before the fresh snapshot must ALSO respect the cached snapshot's since
+    //     so E2@1100 still does NOT falsely dismiss R1@1001!
+    s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-st-r1"))).toBe(false);
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(1);
+
     // 4. Once R1@1001 is separately dismissed (or out of window) and fresh chat.opened(since=1_200_000, [R1, R2@1101]) arrives,
     //    E2@1100 reconciles R2@1101 cleanly and empties pendingExplicit.
     dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "msg-st-r1"), false);
@@ -3906,6 +3913,149 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     });
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-f2-r2"))).toBe(true);
     expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+  });
+
+  it("ignores a stale signed_out shops.list failure after a newer shops.list already succeeded", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    let rejectList1!: (e: unknown) => void;
+    let listCalls = 0;
+    const shops = [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" as const }];
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "shops.list") {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return new Promise((_, rej) => {
+            rejectList1 = rej;
+          }) as ReturnType<typeof origReq>;
+        }
+        return Promise.resolve({ shops, current: "shop-a", left: [] }) as ReturnType<typeof origReq>;
+      }
+      return origReq(op, params);
+    });
+
+    let onAnyCb!: (ev: unknown) => void;
+    const origOnAny = rt.onAny.bind(rt);
+    vi.spyOn(rt, "onAny").mockImplementation((fn) => {
+      onAnyCb = fn as (ev: unknown) => void;
+      return origOnAny(fn);
+    });
+    const s = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    const initPromise = s.actions.init();
+    await drainMicrotasks();
+    // Trigger a newer shops.list via a shops.update bridge event while read 1 is still in flight.
+    onAnyCb({ event: "shops.update" });
+    await drainMicrotasks();
+    expect(s.getState().shops.current).toBe("shop-a");
+    expect(s.getState().shops.list).toHaveLength(1);
+
+    // Stale read 1 now fails with signed_out -> must NOT wipe the newer shop list or current workspace!
+    rejectList1({ code: "signed_out", message: "signed out" });
+    await initPromise;
+    await drainMicrotasks();
+    expect(s.getState().shops.current).toBe("shop-a");
+    expect(s.getState().shops.list).toHaveLength(1);
+  });
+
+  it("re-reads stale loaded chats and unselected online listed chats when a refused switchShop lifts back on the same workspace", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    const shops = [
+      { id: "shop-a", name: "A", owner: "Fon", role: "owner" as const },
+      { id: "shop-b", name: "B", owner: "Fon", role: "owner" as const },
+    ];
+    const openCounts: Record<string, number> = {};
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "chat.open" && !(params as { existing_only?: boolean })?.existing_only) {
+        const bot = (params as { bot: string }).bot;
+        openCounts[bot] = (openCounts[bot] ?? 0) + 1;
+        return Promise.resolve({
+          session_id: `s-${bot}-${openCounts[bot]}`,
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: `msg-${bot}-${openCounts[bot]}`, role: "user", text: "Hello", ts: 100 }],
+        }) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.switch") return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      if (op === "shops.list") return Promise.resolve({ shops, current: "shop-a", left: [] }) as ReturnType<typeof origReq>;
+      return origReq(op, params);
+    });
+
+    const s = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    s.dispatch({ type: "shops", list: shops, current: "shop-a", left: [] });
+    s.dispatch({
+      type: "bots",
+      bots: [
+        { name: BUDDY, status: "running", model: "", provider: "", skills: [] },
+        { name: "nam", status: "running", model: "", provider: "", skills: [] },
+      ] as never,
+    });
+    s.dispatch({ type: "ui.roster", roster: [BUDDY, "nam"] });
+    // (a) BUDDY is loaded and selected, then marked stale (e.g. reconnect while refused switch runs);
+    // (b) "nam" is an unselected online listed bot whose chat is still unloaded.
+    await s.actions.selectBot(BUDDY);
+    expect(openCounts[BUDDY]).toBe(1);
+    s.dispatch({ type: "conn", status: "open", now: 100_500 });
+    s.dispatch({ type: "conn", status: "closed", now: 101_000 });
+    expect(s.getState().chats[BUDDY]?.stale).toBe(true);
+    expect(Boolean(s.getState().chats.nam?.loaded)).toBe(false);
+
+    // Refused switchShop settles back on shop-a -> lifts hold and recovers BOTH stale BUDDY and unloaded online "nam"!
+    await s.actions.switchShop("shop-b");
+    await drainMicrotasks();
+
+    expect(openCounts[BUDDY]).toBe(2);
+    expect(s.getState().chats[BUDDY]?.stale).toBe(false);
+    expect(openCounts.nam).toBe(1);
+    expect(Boolean(s.getState().chats.nam?.loaded)).toBe(true);
+  });
+
+  it("does not let a superseded switchShop clear a newer workspace's active one-time ChatGPT offer", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    const shops = [
+      { id: "shop-a", name: "A", owner: "Fon", role: "owner" as const },
+      { id: "shop-b", name: "B", owner: "Fon", role: "owner" as const },
+      { id: "shop-c", name: "C", owner: "Fon", role: "owner" as const },
+    ];
+    let resolveSwitchB!: () => void;
+    let currentShop = "shop-a";
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "shops.switch") {
+        const target = (params as { shop?: string })?.shop ?? "";
+        if (target === "shop-b") {
+          return new Promise<unknown>((res) => {
+            resolveSwitchB = () => res({ ok: true });
+          }) as ReturnType<typeof origReq>;
+        }
+        currentShop = target;
+        return Promise.resolve({ ok: true }) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.list") return Promise.resolve({ shops, current: currentShop, left: [] }) as ReturnType<typeof origReq>;
+      return origReq(op, params);
+    });
+
+    const s = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    s.dispatch({ type: "shops", list: shops, current: "shop-a", left: [] });
+
+    // 1. Switch #1 to shop-b hangs in flight.
+    const switchB = s.actions.switchShop("shop-b");
+    await drainMicrotasks();
+
+    // 2. Newer switch #2 to shop-c completes and shop-c claims the one-time inline ChatGPT offer.
+    await s.actions.switchShop("shop-c");
+    expect(s.getState().shops.current).toBe("shop-c");
+    armChatgptOffer();
+    expect(claimChatgptAutoOffer("shop-c", BUDDY)).toBe(true);
+    expect(isActiveChatgptAutoOffer("shop-c", BUDDY)).toBe(true);
+
+    // 3. Stale switch #1 to shop-b resolves late -> MUST NOT clear shop-c's active offer!
+    resolveSwitchB();
+    await switchB;
+    await drainMicrotasks();
+    expect(isActiveChatgptAutoOffer("shop-c", BUDDY)).toBe(true);
   });
 
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
