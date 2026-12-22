@@ -111,6 +111,11 @@ export const mcp = {
   "mcp.app.keptPh": "Kept. Type to replace it.",
   "mcp.app.save": "Save",
   "mcp.app.saving": "Saving",
+  "mcp.app.check": "Check format",
+  "mcp.app.checking": "Checking format",
+  "mcp.app.check.note": "Manut AI checks the fields, compares the name with saved server lists and looks for the program on this Mac. It checks whether saved secrets are in the keychain without reading their values. It does not start the program or contact the address.",
+  "mcp.app.check.passed": "Format looks valid. Nothing was saved.",
+  "mcp.app.check.failed": "Could not check. Nothing was saved.",
   // what the shell refused, by the part of the form it is about and a code (src-tauri/src/mcp_servers.rs; appServersForm.test.ts holds
   // this list to the shell's source). A refusal carries no word the person typed, so none of these says one.
   "mcp.app.why.name.empty": "Give the server a name.",
