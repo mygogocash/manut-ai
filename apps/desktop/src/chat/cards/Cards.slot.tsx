@@ -36,6 +36,8 @@ import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/s
 import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
+import { PhotoReadCard } from "../../computer/PhotoReadCard";
+import { parsePhotoReadAsk, type PhotoReadActor } from "../../computer/photoReadGrant";
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
@@ -427,8 +429,18 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // a computer use card (item 82) is drawn in the person's language from what the shell named (computerCard.ts)
   const comp = computerAsk(item.tool?.computer);
   const said = comp ? computerWords(comp) : null;
+  const photoAsk = parsePhotoReadAsk(item);
   // every character that does not show, or reorders what does, is a visible mark there too (item 121)
-  const detail = [shop, said ? said.title : item.command ? maskCommand(item.command) : revealHidden(maskSecrets(item.title))].filter(Boolean).join(" · ");
+  const detail = [
+    shop,
+    photoAsk
+      ? `${t("folderPerm.photo.operationValue")} · ${photoAsk.folderName}`
+      : said
+        ? said.title
+        : item.command
+          ? maskCommand(item.command)
+          : revealHidden(maskSecrets(item.title)),
+  ].filter(Boolean).join(" · ");
   // a coding session's ask, read as one of Kit's steps (src/code/): its words, and Always allow in this project
   const kit = useKitCard(bot, item);
   const plain = plainAsk(item);
@@ -607,6 +619,37 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     return (
       <>
         <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={resolvedLine} />
+        {reviewDialog}
+        {liveRegion}
+      </>
+    );
+  }
+
+  // Scoped single-use photo-read approval (item #1161, UX I01): renders PhotoReadCard with member, purpose,
+  // exact folder, operation, duration/expiry, unsupported-platform disabled Allow, and approval-core + Rust boundary.
+  if (photoAsk) {
+    const shopRow = item.shop ? state.shops.list.find((r) => r.id === item.shop?.id) : null;
+    const shopLeft = item.shop ? state.shops.left.some((l) => l.id === item.shop?.id) : false;
+    const photoActor: PhotoReadActor = item.shop
+      ? state.shops.loaded && (!shopRow || shopLeft)
+        ? { id: "removed", role: "helper", authorized: false }
+        : {
+            id: shopRow?.role === "owner" || item.shop.role === "owner" ? "owner" : "helper",
+            role: (shopRow?.role ?? item.shop.role) === "owner" ? "owner" : "helper",
+            authorized: !kept && !outdated && !elsewhere && (shopRow?.role ?? item.shop.role) === "owner",
+          }
+      : { id: "owner", role: "owner", authorized: !kept && !outdated && !elsewhere };
+    return (
+      <>
+        <PhotoReadCard
+          ask={photoAsk}
+          actor={photoActor}
+          onSettled={(res) => {
+            if (res.ok) {
+              void settleApproval(getStore(), bot, item, res.kind === "read_once" ? "once" : "deny", undefined, { from: "card" });
+            }
+          }}
+        />
         {reviewDialog}
         {liveRegion}
       </>

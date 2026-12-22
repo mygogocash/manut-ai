@@ -39,15 +39,26 @@ impl Outcome {
     }
 }
 
+/// True when the OS error is a permission refusal (`EPERM` / `EACCES` / `PermissionDenied`).
+/// Shared with `photo_read_grant.rs` so both folder boundaries classify OS refusals identically without leaking paths.
+pub(crate) fn is_permission_refused(e: &std::io::Error) -> bool {
+    // 1 is EPERM and 13 is EACCES on macOS and Linux.
+    e.kind() == ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(1) | Some(13))
+}
+
+/// True when the OS error means the path does not exist or is not a directory (`ENOENT` / `ENOTDIR`).
+pub(crate) fn is_missing(e: &std::io::Error) -> bool {
+    // 2 is ENOENT and 20 is ENOTDIR.
+    e.kind() == ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(20))
+}
+
 /// An error's outcome. `PermissionDenied` covers `EACCES` and `EPERM` alike in Rust; the raw codes are checked too, since
 /// some paths (a sandboxed read of a protected folder) arrive as a bare code of an `Other` kind.
 fn of_error(e: &std::io::Error) -> Outcome {
-    // 1 is EPERM and 13 is EACCES on macOS and Linux.
-    if e.kind() == ErrorKind::PermissionDenied || matches!(e.raw_os_error(), Some(1) | Some(13)) {
+    if is_permission_refused(e) {
         return Outcome::Refused;
     }
-    // 2 is ENOENT and 20 is ENOTDIR.
-    if e.kind() == ErrorKind::NotFound || matches!(e.raw_os_error(), Some(2) | Some(20)) {
+    if is_missing(e) {
         return Outcome::Missing;
     }
     Outcome::Failed

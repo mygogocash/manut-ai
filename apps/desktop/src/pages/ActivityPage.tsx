@@ -6,7 +6,7 @@
 // A customer's message text stays hidden until the owner shows it for that event, is never searched, and is left out of an
 // export unless that export ticks "Include customer message text". Saving is the shell's own save dialog (saveFile.ts, item
 // 237b): the page sends a name and the text, never a path. A host with no save command says "not yet", a failed save says so.
-import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import "./mission.css";
 import { hhmm, monthDay } from "../app/time";
 import { memberName } from "../lib/lead";
@@ -54,6 +54,12 @@ import { OwnersOnly } from "./OwnersOnly";
 import { saveCsv, type SaveResult } from "./saveFile";
 import { ShowOlder } from "./ShowOlder";
 import { Icon } from "../ui/icons";
+import {
+  listPhotoReadHistory,
+  photoReadHistoryToActivityEvents,
+  photoReadHistoryVersion,
+  subscribePhotoReadHistory,
+} from "../computer/photoReadGrant";
 
 interface Person {
   id: string;
@@ -727,9 +733,26 @@ export function ActivityPage() {
   const owner = [s.ui.shop.person, s.ui.shop.shop].filter(Boolean).join(", ");
   const people: Person[] = [...listed.map((b) => ({ id: b.name, label: b.display_name })), { id: OWNER, label: t("act.you") }];
 
+  // Merge minimal-metadata single-use photo-read history for owners (zero raw images, zero full paths, item #1161).
+  useSyncExternalStore(subscribePhotoReadHistory, photoReadHistoryVersion, () => 0);
+  const photoEvents = !helped ? photoReadHistoryToActivityEvents(listPhotoReadHistory(shopId)) : [];
+  const viewLoad: Load<Log> =
+    state.kind === "ready" && photoEvents.length > 0
+      ? {
+          kind: "ready",
+          value: {
+            ...state.value,
+            events: [
+              ...photoEvents,
+              ...state.value.events.filter((ev) => !photoEvents.some((p) => p.id === ev.id)),
+            ].sort((a, b) => b.at - a.at),
+          },
+        }
+      : state;
+
   return (
     <ActivityView
-      load={state}
+      load={viewLoad}
       nowMs={Date.now()}
       filters={filters}
       onFilter={onFilter}
