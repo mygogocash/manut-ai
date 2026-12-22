@@ -33,6 +33,8 @@ let revSeq = 0;
  *  any replaced or retyped text. */
 const MAX_LINEAGE = 20;
 const lineage = new Map<string, Map<number, string>>();
+/** Refcounts for draft revisions pinned by in-flight pending sends so `MAX_LINEAGE` cap eviction skips them until settled. */
+const pinnedRevs = new Map<number, number>();
 const fns = changes();
 
 export function getDraft(key: string, shop?: string): string {
@@ -91,17 +93,44 @@ export function leftOfReopened(sent: string, now: string): string {
   return /\s$/.test(sent) || /^\s/.test(after) ? after.replace(/^\s+/, "") : now;
 }
 
-/** What a draft or box holds once a send (or Set aside) started before first-workspace adoption settles after adoption prepended `own`.
- *  Removes only the unchanged portion of `sent` that fit after `own\n\n`, preserving `own` and any words typed after `sent`. */
-export function leftOfAdopted(own: string, sent: string, now: string, reopened = false): string {
-  if (!sent.trim()) return now;
-  const prefix = `${own}\n\n`;
-  const fit = cutDraft(`${prefix}${sent}`);
-  if (!fit.startsWith(prefix) || !now.startsWith(prefix)) return now;
+/** Derives the cut prefix and surviving submitted tail when first-workspace adoption prepends `own` ahead of `sent`.
+ *  Returns null if `sent` is blank or none of it survived `cutDraft`. */
+export function adoptedFit(own: string, sent: string): { prefix: string; sentInBox: string; fit: string } | null {
+  if (!sent.trim()) return null;
+  const fullPrefix = `${own}\n\n`;
+  const fit = cutDraft(`${fullPrefix}${sent}`);
+  // When `own` is pure whitespace up to DRAFT_CAP, `cutDraft` caps the leading whitespace of `own\n\n` at DRAFT_CAP
+  // while still keeping `sent` right after it. Otherwise `sent` only fits if the full `own\n\n` separator survived.
+  const prefix = own.trim() === "" ? fullPrefix.slice(0, Math.min(fullPrefix.length, DRAFT_CAP)) : fullPrefix;
+  if (!fit.startsWith(prefix)) return null;
   const sentInBox = fit.slice(prefix.length);
-  const tail = now.slice(prefix.length);
-  const left = reopened ? leftOfReopened(sentInBox, tail) : leftOfDraft(sentInBox, tail);
-  return left ? `${prefix}${left}` : own;
+  if (!sentInBox) return null;
+  return { prefix, sentInBox, fit };
+}
+
+/** What a draft or box holds once a send (or Set aside) started before first-workspace adoption settles after adoption prepended `own`.
+ *  Uses `adoptedFit` to remove only the unchanged portion of `sent` that fit after `own`, preserving `own` and any words typed after `sent`. */
+export function leftOfAdopted(own: string, sent: string, now: string, reopened = false): string {
+  const match = adoptedFit(own, sent);
+  if (!match || !now.startsWith(match.prefix)) return now;
+  const tail = now.slice(match.prefix.length);
+  const left = reopened ? leftOfReopened(match.sentInBox, tail) : leftOfDraft(match.sentInBox, tail);
+  return left ? `${match.prefix}${left}` : own;
+}
+
+/** Pins `rev` against `MAX_LINEAGE` cap eviction while an in-flight send depends on it. Returns an idempotent release function.
+ *  Pinning protects only against cap eviction; a clear or replacement still removes `rev` from `live` and `lineage`. */
+export function pinDraftRev(rev: number): () => void {
+  if (rev <= 0) return () => undefined;
+  pinnedRevs.set(rev, (pinnedRevs.get(rev) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const n = (pinnedRevs.get(rev) ?? 0) - 1;
+    if (n > 0) pinnedRevs.set(rev, n);
+    else pinnedRevs.delete(rev);
+  };
 }
 
 /** Surviving revision-to-prefix map for `key` (defensive clone), falling back to the current revision and draft text. */
@@ -135,7 +164,7 @@ export function syncDraftLineage(key: string, live: ReadonlyMap<number, string>,
   }
   if (!next.has(curRev)) next.set(curRev, curText);
   while (next.size > MAX_LINEAGE) {
-    const drop = [...next.keys()].find((r) => r !== curRev);
+    const drop = [...next.keys()].find((r) => r !== curRev && !pinnedRevs.has(r));
     if (drop === undefined) break;
     next.delete(drop);
   }
@@ -488,14 +517,15 @@ onAdopt((shop) => {
 });
 
 /** A deliberate sign-out (item 377, app/signOutClear.ts): every draft kept on this computer goes, in every workspace, under none and in the
- *  coding chats, with the marks that one came back short, the revisions, the prefix lineage (`lineage`), the pre-adoption snapshot (`adopted`)
- *  and the words of files made by Attach as file. Drafts are kept by workspace and chat, not by account, so they cannot be told apart by whose
- *  they are. The open workspace stays as it is, and so does `revSeq`, so a revision a box took before this never matches a draft written after
- *  it (`settleSent`). Every reader is told. */
+ *  coding chats, with the marks that one came back short, the revisions, the prefix lineage (`lineage`), the pinned revisions (`pinnedRevs`),
+ *  the pre-adoption snapshot (`adopted`) and the words of files made by Attach as file. Drafts are kept by workspace and chat, not by
+ *  account, so they cannot be told apart by whose they are. The open workspace stays as it is, and so does `revSeq`, so a revision a box
+ *  took before this never matches a draft written after it (`settleSent`). Every reader is told. */
 export function forgetDrafts(): void {
   drafts.clear();
   revs.clear();
   lineage.clear();
+  pinnedRevs.clear();
   leftOut.clear();
   unsent.clear();
   adopted.clear();
@@ -507,6 +537,7 @@ export function clearDrafts(): void {
   drafts.clear();
   revs.clear();
   lineage.clear();
+  pinnedRevs.clear();
   leftOut.clear();
   unsent.clear();
   adopted.clear();

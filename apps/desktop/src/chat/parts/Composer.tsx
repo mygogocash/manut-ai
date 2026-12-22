@@ -13,7 +13,7 @@ import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } 
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { adoptedDraft, draftLeftOut, draftLineage, draftRev, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage } from "../../app/drafts";
+import { adoptedDraft, adoptedFit, draftLeftOut, draftLineage, draftRev, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, pinDraftRev, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage } from "../../app/drafts";
 import { draftEpoch, draftGen, draftShop, isCodingKey, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -409,6 +409,43 @@ function ComposerBox({
     }
     return changed;
   };
+  // Per-operation ownership tracker for pending sends and Set aside started in this box: tracks whether the box still owns
+  // the submitted prefix across first-workspace adoption, invalidates ownership on replacement (including identical edits),
+  // and pins the departure revision against `MAX_LINEAGE` eviction until the operation settles or finishes.
+  interface PendingOp {
+    readonly taken: string;
+    owned: boolean;
+    adoptedOwn: string | null;
+    leftRev: number | null;
+    unpin: () => void;
+  }
+  const pendingOps = useRef(new Set<PendingOp>());
+  const ownedPrefixOf = (op: PendingOp): string => {
+    if (!op.owned || !op.taken.trim()) return "";
+    if (op.adoptedOwn !== null) return adoptedFit(op.adoptedOwn, op.taken)?.fit ?? "";
+    return op.taken;
+  };
+  const maxOwnedOpLen = () => {
+    let max = 0;
+    for (const op of pendingOps.current) {
+      const len = ownedPrefixOf(op).length;
+      if (len > max) max = len;
+    }
+    return max;
+  };
+  const beginOp = (taken: string) => {
+    const op: PendingOp = { taken, owned: true, adoptedOwn: null, leftRev: null, unpin: () => undefined };
+    pendingOps.current.add(op);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      pendingOps.current.delete(op);
+      op.unpin();
+      op.unpin = () => undefined;
+    };
+    return { op, finish };
+  };
   const pendingCut = useRef<{ kind: "at"; at: number } | { kind: "backward"; start: number; len: number } | null>(null);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
@@ -422,6 +459,10 @@ function ComposerBox({
         else inheritedRevs.current.set(r, next.slice(0, i));
       }
     }
+    for (const op of pendingOps.current) {
+      const owned = ownedPrefixOf(op);
+      if (owned && !next.startsWith(owned)) op.owned = false;
+    }
     recall.current = null;
     setForced(false);
     setAside(false);
@@ -434,8 +475,7 @@ function ComposerBox({
   };
   // The first workspace learnt adopts unfiled drafts without remounting an already-open box (draftScope.ts). Reconcile
   // its words and truncation notice once here so the box keeps any unflushed edits and never loses a pre-existing workspace draft.
-  // `adoptedOwn` remembers the workspace draft prepended to this box so a send or Set aside started beforehand still settles its tail.
-  const adoptedOwn = useRef<string | null>(null);
+  // Any pending send or Set aside already in flight records `info.own` on its `PendingOp` so it settles its submitted tail.
   const reconciledAdopt = useRef(false);
   const reconcileAdopted = useCommittedRef(() => {
     if (reconciledAdopt.current || home !== "" || isCodingKey(bot.name) || cleared() || draftShop() === "") return;
@@ -449,7 +489,11 @@ function ComposerBox({
       }
       return;
     }
-    adoptedOwn.current = info.own;
+    for (const op of pendingOps.current) {
+      if (!op.owned || op.adoptedOwn !== null) continue;
+      op.adoptedOwn = info.own;
+      if (op.taken.trim() && !adoptedFit(info.own, op.taken)) op.owned = false;
+    }
     const held = recall.current ? recall.current.draft : nowText.current;
     const joined = held ? `${info.own}\n\n${held}` : info.own;
     const kept = cutDraft(joined);
@@ -537,7 +581,7 @@ function ComposerBox({
       if (e.defaultPrevented) return;
       const start = el.selectionStart ?? 0;
       const end = el.selectionEnd ?? start;
-      const pref = maxInheritedLen();
+      const pref = Math.max(maxInheritedLen(), maxOwnedOpLen());
       if (pref === 0) return;
       if (e.inputType === "insertReplacementText") {
         if (start <= pref) pendingCut.current = { kind: "at", at: 0 };
@@ -567,7 +611,15 @@ function ComposerBox({
         if (removed <= 0) return;
         at = Math.max(0, cut.start - removed);
       }
-      if (cutInheritedAt(at)) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
+      const cutInherited = cutInheritedAt(at);
+      let cutOp = false;
+      for (const op of pendingOps.current) {
+        if (ownedPrefixOf(op).length > at) {
+          op.owned = false;
+          cutOp = true;
+        }
+      }
+      if (cutInherited || cutOp) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
     };
     el.addEventListener("beforeinput", onBeforeInput);
     el.addEventListener("input", onNativeInput);
@@ -907,7 +959,14 @@ function ComposerBox({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
     takenDrafts.add(draft);
-    if (inheritedRevs.current.size > 0) {
+    let hadOwned = false;
+    for (const op of pendingOps.current) {
+      if (op.owned) {
+        op.owned = false;
+        hadOwned = true;
+      }
+    }
+    if (inheritedRevs.current.size > 0 || hadOwned) {
       inheritedRevs.current.clear();
       if (!cleared()) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
     }
@@ -952,6 +1011,7 @@ function ComposerBox({
     const held = recall.current ? recall.current.draft : nowText.current;
     front.current = frontAfter(front.current, held, put);
     inheritedRevs.current.clear();
+    for (const op of pendingOps.current) op.owned = false;
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
   });
   // This box listens as the one opened in `home`, here and for the spent words below: boxWords.ts reaches only the boxes of the workspace
@@ -968,30 +1028,30 @@ function ComposerBox({
     const held = recall.current ? recall.current.draft : nowText.current;
     let left: string;
     if (prependedOwn) {
-      const prefix = `${prependedOwn}\n\n`;
-      const fit = cutDraft(`${prefix}${taken}`);
-      if (!fit.startsWith(prefix) || !surviving.startsWith(fit)) return;
+      const match = adoptedFit(prependedOwn, taken);
+      if (!match || !surviving.startsWith(match.fit)) return;
       left = leftOfAdopted(prependedOwn, taken, held, true);
     } else {
-      if (!surviving.startsWith(taken)) return;
-      left = leftOfReopened(taken, held);
+      const sent = cutDraft(taken);
+      if (!surviving.startsWith(sent)) return;
+      left = leftOfReopened(sent, held);
     }
     if (left !== held) edit(left);
   });
   useEffect(() => listenForSpent(bot.name, (taken, rev, prependedOwn) => takeSpent.current(taken, rev, prependedOwn), home), [bot.name, home, takeSpent]);
-  /** A send, or a Set aside, went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if
+  /** A send, or a Set aside, went and took `op.taken`: out of this box if it is still open, else out of the box open for this chat now, if
    *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which takes them out by their
-   *  surviving prefix for `leftRev` (`takeSpent`; item 324), else out of the draft this box left, which is then all that holds the words.
+   *  surviving prefix for `op.leftRev` (`takeSpent`; item 324), else out of the draft this box left, which is then all that holds the words.
    *  That last only while the draft is still the write this box left (`draftRev`): one written since, even to the very words or to words that
-   *  begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). When `prependedOwn` is set, adoption
-   *  prepended that workspace's draft after the send or Set aside began. After a deliberate sign-out nothing is left of the draft it went
-   *  from, and a box opened since holds none of its words: nothing changes. */
-  const wentFrom = (taken: string, prependedOwn?: string) => {
-    if (cleared()) return;
-    if (mounted.current) return spend(taken, prependedOwn);
-    const rev = leftRev.current;
-    if (handSpent(bot.name, taken, home, rev ?? undefined, prependedOwn)) return;
-    if (rev !== null) settleSent(bot.name, taken, rev, home, prependedOwn);
+   *  begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). When `op.adoptedOwn` is set, adoption
+   *  prepended that workspace's draft after the send or Set aside began. If the box replaced the submitted text before settling (`!op.owned`)
+   *  or a deliberate sign-out ran, nothing changes. */
+  const wentFrom = (op: PendingOp) => {
+    if (cleared() || !op.owned) return;
+    if (mounted.current) return spend(op.taken, op.adoptedOwn ?? undefined);
+    const rev = op.leftRev;
+    if (handSpent(bot.name, op.taken, home, rev ?? undefined, op.adoptedOwn ?? undefined)) return;
+    if (rev !== null) settleSent(bot.name, op.taken, rev, home, op.adoptedOwn ?? undefined);
   };
   const add = useCallback(
     (files: File[], focus = true) => {
@@ -1090,8 +1150,8 @@ function ComposerBox({
     }
     // what this save takes from the box, to tell it from what is put in meanwhile
     const taken = text;
-    const preAdopt = home === "" && !isCodingKey(bot.name) && adoptedOwn.current === null;
     const saved = good;
+    const { op, finish } = beginOp(taken);
     setSending(true);
     setErr(null);
     try {
@@ -1101,7 +1161,8 @@ function ComposerBox({
       // draft is left to take out or to say was set aside (item 377).
       if (cleared()) return;
       // the box may have gone while the files were saved: what the draft took then leaves the draft the box left, or the box open for the chat
-      wentFrom(taken, preAdopt ? adoptedOwn.current ?? undefined : undefined);
+      wentFrom(op);
+      finish();
       setFolders([]);
       sentCarried();
       // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
@@ -1114,6 +1175,7 @@ function ComposerBox({
     } catch (e) {
       setErr(t("stash.failed", { error: e instanceof Error ? e.message : String(e) }));
     } finally {
+      finish();
       setSending(false);
     }
   };
@@ -1123,10 +1185,6 @@ function ComposerBox({
   // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
   const handedOver = useRef(new Set<string>());
   const mounted = useRef(false);
-  /** The write the draft of this chat is as the box left it (the leave below writes last; app/drafts.ts `draftRev`), for a send that ends
-   *  after the box has gone to take its words out of, while nothing has written the draft since (`wentFrom`). None while the box has not
-   *  been left. */
-  const leftRev = useRef<number | null>(null);
   /** Whether a switch of workspace is what took this box away (the leave below), and not the person leaving its chat: a send that ends after
    *  that and does not go gives its files back for this chat in this workspace (`send`), as a box that stayed open keeps its chips. */
   const leftBySwitch = useRef(false);
@@ -1195,7 +1253,12 @@ function ComposerBox({
         if (walkShort.current) markLeftOut(bot.name, home);
       }
       // which write the draft is now, to tell a draft written later (by another box, or by the person typing it again) from this one (`wentFrom`)
-      leftRev.current = draftRev(bot.name, home);
+      const rev = draftRev(bot.name, home);
+      for (const op of pendingOps.current) {
+        if (!op.owned) continue;
+        op.leftRev = rev;
+        if (op.taken.trim()) op.unpin = pinDraftRev(rev);
+      }
     },
     [bot.name, owner, home, bornEpoch, bornGen],
   );
@@ -1236,7 +1299,7 @@ function ComposerBox({
     const body = full();
     // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
     const taken = text;
-    const preAdopt = home === "" && !isCodingKey(bot.name) && adoptedOwn.current === null;
+    const { op, finish } = beginOp(taken);
     // What the send took leaves the box once, at the moment the send has gone, whether the caller says so (`settle`, for one that must have it
     // done before the page can leave) or the box does when the send returns: a second settling would take a repeat of the same words that the
     // person typed since.
@@ -1244,40 +1307,51 @@ function ComposerBox({
     const settle = () => {
       if (settled) return;
       settled = true;
-      if (cleared()) return;
-      wentFrom(taken, preAdopt ? adoptedOwn.current ?? undefined : undefined);
-      setFolders([]);
-      sentCarried();
-      // Home can fail to open the chat after reporting the send. Its files belong to the bubble
-      // from this point, including their preview URLs. Files added since belong to the next message.
-      if (good.length && onSendFiles) {
-        const took = new Set(good.map((c) => c.id));
-        releaseWords(asWords.current, took);
-        latest.current = leftAfter(latest.current, took);
-        setChips((cur) => leftAfter(cur, took));
-        for (const id of took) {
-          given.current.delete(id);
-          handedOver.current.delete(id);
+      try {
+        if (cleared()) return;
+        wentFrom(op);
+        setFolders([]);
+        sentCarried();
+        // Home can fail to open the chat after reporting the send. Its files belong to the bubble
+        // from this point, including their preview URLs. Files added since belong to the next message.
+        if (good.length && onSendFiles) {
+          const took = new Set(good.map((c) => c.id));
+          releaseWords(asWords.current, took);
+          latest.current = leftAfter(latest.current, took);
+          setChips((cur) => leftAfter(cur, took));
+          for (const id of took) {
+            given.current.delete(id);
+            handedOver.current.delete(id);
+          }
         }
+      } finally {
+        finish();
       }
     };
     if (!good.length || !onSendFiles) {
-      let took = onSend(body, how, key, home, settle);
-      if (took instanceof Promise) {
-        // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
-        setSending(true);
-        setErr(null);
-        try {
-          took = await took;
-        } catch (e) {
-          setErr(e instanceof Error ? e.message : String(e));
-          return;
-        } finally {
-          setSending(false);
+      let took: void | boolean | Promise<boolean | void>;
+      try {
+        took = onSend(body, how, key, home, settle);
+        if (took instanceof Promise) {
+          // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
+          setSending(true);
+          setErr(null);
+          try {
+            took = await took;
+          } finally {
+            setSending(false);
+          }
         }
+      } catch (e) {
+        finish();
+        setErr(e instanceof Error ? e.message : String(e));
+        return;
       }
       // a deliberate sign-out while it was on its way cleared the box and its chips: nothing is left of them to take out (item 377)
-      if (took === false || cleared()) return;
+      if (took === false || cleared()) {
+        finish();
+        return;
+      }
       settle();
       return;
     }
@@ -1378,6 +1452,7 @@ function ComposerBox({
       releaseFailed(lost);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
+      finish();
       setSending(false);
       onSendingFiles?.(false);
     }

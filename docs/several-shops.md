@@ -248,11 +248,11 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   shop's draft and that warning in place without remounting or overwriting newer edits (when colliding with an existing
   shop draft past 20,000 characters, the combined text in the open box is capped to 20,000 characters with the warning;
   when the shop had no draft of its own, a paste past the cap stays whole). A send or Set aside started before that
-  adoption still removes its submitted tail after the shop's draft is prepended, keeping the shop's words and anything
-  typed after, for a box that was open when the first shop was learnt (whether it stays open, closes afterwards, or
-  reopens); if the sending box already closed before the first shop was learnt and its unfiled draft then joined an
-  existing shop draft under a new revision, the late send leaves that joined draft unchanged rather than risking the
-  shop's own words. The restart snapshot (`manut.resume`) names the shop it closed on and also
+  adoption still removes its submitted tail after the shop's draft is prepended (including when the shop's draft is pure
+  whitespace up to 20,000 characters), keeping the shop's words and anything typed after, for a box that was open when the
+  first shop was learnt (whether it stays open, closes afterwards, or reopens) unless the box replaced that text afterwards;
+  if the sending box already closed before the first shop was learnt and its unfiled draft then joined an existing shop
+  draft under a new revision, the late send leaves that joined draft unchanged rather than risking the shop's own words. The restart snapshot (`manut.resume`) names the shop it closed on and also
   holds the words of the other shops, at most 50 drafts and as many files' words in all, the newest kept. After a restart
   each shop's drafts keep their order and
   the shops go by their newest draft, and how two shops' drafts were written between each other is not kept, so at the limit
@@ -271,9 +271,10 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   prefix. Clearing the box and typing "Hi" or "Hi again" anew, replacing "Hi" in one edit with "Hi", "Hi again" or "High
   priority" (even a full or partial replacement that leaves the exact same text), or inserting ahead of "Hi" all keep the
   new message whole, while appending after "Hi" still takes out "Hi" and leaves what was added. Reopening once more carries
-  surviving per-revision prefixes in memory (up to 20 revisions per chat in each workspace), so appending and reopening a
-  third box still strips "Hi" while any replaced or retyped text stays whole both in a third box and when closed
-  (`settleSent`); when no box is open, `settleSent` still requires the exact revision left by the sending box, so if
+  surviving per-revision prefixes in memory (up to 20 unpinned revisions per chat in each workspace, with in-flight
+  pending-send revisions pinned until settled), so appending and reopening further boxes (or settling a send longer than
+  20,000 characters) still strips the sent prefix while any replaced or retyped text stays whole both in further boxes and
+  when closed (`settleSent`); when no box is open, `settleSent` still requires the exact revision left by the sending box, so if
   another box wrote more (including appending) and closed before the send ended, that closed draft stays unchanged and
   the sent words stay in it so a later Enter can send them again. A box that is still
   open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft

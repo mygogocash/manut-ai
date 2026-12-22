@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft, DRAFT_CAP, MAX_OTHER_DRAFTS } from "./draftCut";
 import { draftShop, setDraftShop } from "./draftScope";
-import { adoptedDraft, allDrafts, allUnsentWords, clearDrafts, draftLeftOut, draftLineage, draftRev, dropUnsentWords, forgetDrafts, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage, unsentWordsOf, wordsBack } from "./drafts";
+import { adoptedDraft, adoptedFit, allDrafts, allUnsentWords, clearDrafts, draftLeftOut, draftLineage, draftRev, dropUnsentWords, forgetDrafts, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, pinDraftRev, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -95,6 +95,18 @@ describe("leftOfAdopted", () => {
     expect(leftOfAdopted(near, "xy", `${near}\n\nx`)).toBe(near);
     const full = "a".repeat(DRAFT_CAP);
     expect(leftOfAdopted(full, "xy", full)).toBe(full);
+    expect(adoptedFit(full, "xy")).toBeNull();
+  });
+
+  it("settles the adopted tail when the workspace draft is pure whitespace up to DRAFT_CAP", () => {
+    const fullSpaces = " ".repeat(DRAFT_CAP);
+    expect(adoptedFit(fullSpaces, "Hi")).toEqual({ prefix: fullSpaces, sentInBox: "Hi", fit: `${fullSpaces}Hi` });
+    expect(leftOfAdopted(fullSpaces, "Hi", `${fullSpaces}Hi`)).toBe(fullSpaces);
+    expect(leftOfAdopted(fullSpaces, "Hi", `${fullSpaces}Hi there`)).toBe(`${fullSpaces}there`);
+
+    const almostSpaces = " ".repeat(DRAFT_CAP - 1);
+    expect(leftOfAdopted(almostSpaces, "Hi", `${almostSpaces}\nHi`)).toBe(almostSpaces);
+    expect(leftOfAdopted(almostSpaces, "Hi", `${almostSpaces}\nHi there`)).toBe(`${almostSpaces}\nthere`);
   });
 });
 
@@ -147,6 +159,46 @@ describe("draftLineage and syncDraftLineage", () => {
     expect(kept.has(1000)).toBe(false);
     expect(kept.get(curRev)).toBe("a".repeat(25));
     for (let i = 1; i < 20; i += 1) expect(kept.get(1000 + i)).toBe("a".repeat(i + 1));
+  });
+
+  it("protects a pinned revision from MAX_LINEAGE eviction until unpinned, and clears pins on forgetDrafts and clearDrafts", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "a".repeat(25));
+    const curRev = draftRev("buddy");
+    const unpin = pinDraftRev(1000);
+    const live = new Map<number, string>();
+    for (let i = 0; i < 20; i += 1) live.set(1000 + i, "a".repeat(i + 1));
+    live.set(curRev, "a".repeat(25));
+    syncDraftLineage("buddy", live, "shop-a", false);
+    const whilePinned = draftLineage("buddy");
+    expect(whilePinned.size).toBe(20);
+    expect(whilePinned.has(1000)).toBe(true);
+    expect(whilePinned.has(1001)).toBe(false);
+    expect(whilePinned.get(curRev)).toBe("a".repeat(25));
+    // Unpinning allows the next cap eviction to drop 1000 (and a second unpin call is a no-op).
+    unpin();
+    unpin();
+    const live2 = new Map<number, string>([[1000, "a"], ...Array.from({ length: 19 }, (_, i) => [2000 + i, "a".repeat(i + 2)] as const), [curRev, "a".repeat(25)]]);
+    syncDraftLineage("buddy", live2, "shop-a", false);
+    expect(draftLineage("buddy").has(1000)).toBe(false);
+
+    // forgetDrafts and clearDrafts clear pinned revisions too.
+    pinDraftRev(3000);
+    forgetDrafts();
+    setDraft("buddy", "a".repeat(25));
+    const rAfterForget = draftRev("buddy");
+    const live3 = new Map<number, string>([[3000, "a"], ...Array.from({ length: 19 }, (_, i) => [3001 + i, "a".repeat(i + 2)] as const), [rAfterForget, "a".repeat(25)]]);
+    syncDraftLineage("buddy", live3, "shop-a", false);
+    expect(draftLineage("buddy").has(3000)).toBe(false);
+
+    pinDraftRev(4000);
+    clearDrafts();
+    setDraftShop("shop-a");
+    setDraft("buddy", "a".repeat(25));
+    const rAfterClear = draftRev("buddy");
+    const live4 = new Map<number, string>([[4000, "a"], ...Array.from({ length: 19 }, (_, i) => [4001 + i, "a".repeat(i + 2)] as const), [rAfterClear, "a".repeat(25)]]);
+    syncDraftLineage("buddy", live4, "shop-a", false);
+    expect(draftLineage("buddy").has(4000)).toBe(false);
   });
 });
 
