@@ -2627,6 +2627,89 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       res: { session_id: "s-inf-u", model: "", provider: "", reasoning: "", running: false, messages: [] },
     });
     expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+
+    // 4. queue.resend keeps in-memory dismissal and pending entry intact across chat.opened while row is still queued,
+    //    then pairs cleanly onto its durable copy once handed off.
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    s1.dispatch({ type: "local.user", bot: BUDDY, id: "local-rs2", text: "Import my ChatGPT chats", now: clockMs + 40_000, held: true });
+    s1.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-rs2", ok: false, now: clockMs + 41_000, unknown: true });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-rs2"), true, {
+      shop: "shop-a",
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: (clockMs + 40_000) / 1000,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+    });
+    s1.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-rs2" });
+    // Post-send chat.opened with no durable copy while local-rs2 is still queued -> must NOT wipe dismissal or pendingExplicit!
+    s1.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: clockMs + 50_000,
+      since: clockMs + 45_000,
+      res: { session_id: "s-inf-u", model: "", provider: "", reasoning: "", running: false, messages: [] },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "local-rs2"))).toBe(true);
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(1);
+    // Hand off and pair onto durable copy on the next chat.opened.
+    s1.dispatch({ type: "queue.take", bot: BUDDY, id: "local-rs2", now: clockMs + 55_000, leaving: true });
+    s1.dispatch({ type: "local.handoff", bot: BUDDY, id: "local-rs2", now: clockMs + 56_000, sent: "Import my ChatGPT chats" });
+    s1.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: clockMs + 60_000,
+      since: clockMs + 58_000,
+      res: {
+        session_id: "s-inf-u",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-rs2", role: "user", text: "Import my ChatGPT chats", ts: (clockMs + 56_000) / 1000 }],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-rs2"))).toBe(true);
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+
+    // 5. MAX_DROPPED_UNKNOWN_LOCALS (200) cap: recording 201 dropped unknown rows evicts the oldest entry (leaving 200 tracked).
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const sCap = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    sCap.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    sCap.dispatch({ type: "chat.opened", bot: BUDDY, now: 90_000, res: { session_id: "s-cap", model: "", provider: "", reasoning: "", running: true, messages: [] } });
+    for (let i = 0; i < 201; i += 1) {
+      const id = `local-cap-${i}`;
+      const tsMs = 100_000 + i * 1_000;
+      const text = `Import my ChatGPT chats #${i}`;
+      sCap.dispatch({ type: "local.user", bot: BUDDY, id, text, now: tsMs, held: true });
+      sCap.dispatch({ type: "queue.steered", bot: BUDDY, id, ok: false, now: tsMs + 100, unknown: true });
+      if (i === 0 || i === 1 || i === 200) {
+        dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, id), true, {
+          shop: "shop-a",
+          chat: BUDDY,
+          text,
+          at: tsMs / 1000,
+          afterDurableId: "",
+          occurrenceAfter: 0,
+        });
+      }
+      sCap.dispatch({ type: "queue.drop", bot: BUDDY, id });
+    }
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(3);
+    sCap.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 500_000,
+      since: 400_000,
+      res: { session_id: "s-cap", model: "", provider: "", reasoning: "", running: false, messages: [] },
+    });
+    const afterCap = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(afterCap).toHaveLength(1);
+    expect(afterCap[0].at).toBe(100);
   });
 
   it("passes handoff timestamp and final wire text through real sendHeld when draining a held message with an attached file", async () => {

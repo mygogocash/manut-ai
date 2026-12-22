@@ -830,6 +830,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       for (const [id, rec] of [...droppedUnknownLocalIds.entries()]) {
         if (rec.bot !== a.bot || rec.shop !== state.shops.current) continue;
+        if (prevItems?.some((i) => i.kind === "user" && i.id === id)) continue;
         if (isLocalPendingMatchedOrBound(id, matchedPendingKeys)) {
           confirmLocalSendDelivered(id);
           droppedUnknownLocalIds.delete(id);
