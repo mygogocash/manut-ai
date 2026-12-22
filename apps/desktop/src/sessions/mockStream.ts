@@ -72,9 +72,11 @@ interface Block {
   end: number;
 }
 
-/** A private key block's body line, as the terminal reads one (`term_daemon/mask_stream.rs` `block_body`): base64, a PEM header or
- *  blank, with spaces or tabs before and after it, as most PEM readers ignore blanks at a line's end (CodeRabbit on #1092). */
-const BODY = /^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*\r?\n?$/;
+/** A private key block's body line, as the terminal reads one (`term_daemon/mask_stream.rs` `block_body`, the same pattern): base64,
+ *  a PEM header or blank, with spaces or tabs before and after it, as most PEM readers ignore blanks at a line's end (CodeRabbit on
+ *  #1092). The blanks after are read only after words of at least one character, so no two runs of blanks meet: they did around
+ *  words that could be empty, and a line of 32 Ki blanks and a stray character was tried at every way to split it between them. */
+const BODY = /^[ \t]*(?:(?:[A-Za-z0-9+/=]+|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*)?\r?\n?$/;
 /** Words that are all white space as the shell's `trim` reads it (Unicode's White_Space), which differs from JavaScript's `trim` at
  *  U+0085 and U+FEFF: such a line of a body is left as it is, any other is masked. */
 const BLANK = /^[\t\n\v\f\r \u{85}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}]*$/u;

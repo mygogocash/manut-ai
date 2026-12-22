@@ -596,12 +596,15 @@ pub(super) fn token_char(c: char) -> bool {
 /// Whether a line in a private key block is part of its body: base64, a PEM header (`Proc-Type: 4,ENCRYPTED`) or blank,
 /// as the shared `blocks` patterns read a body, with spaces or tabs before it and after it. Most PEM readers ignore blanks
 /// at a line's end (RFC 7468), so a key line padded with them is still the key's, and refusing it ended the body there and
-/// showed the lines after it until the END came (CodeRabbit on #1092). Prose of more than one word is still no body. A
-/// running turn's words mask such a body a line at a time by it too (`agent_chat/stream.rs`, crpm9a), and the file
-/// preview reads its twin (`preview.rs` `is_key_block_body`).
+/// showed the lines after it until the END came (CodeRabbit on #1092). Prose of more than one word is still no body. The
+/// blanks after the words are read only after words, never beside the blanks before them: the stand-in core's twin runs on
+/// JavaScript's backtracking engine, where two runs of blanks around words that may be empty tried every way to split a
+/// line of blanks between them, and the three copies are kept the same. A running turn's words mask such a body a line at a
+/// time by it too (`agent_chat/stream.rs`, crpm9a), and the lane's dev-server preview reads its twin (`preview.rs`
+/// `is_key_block_body`).
 pub(crate) fn block_body(line: &str) -> bool {
     static BODY: OnceLock<Regex> = OnceLock::new();
-    BODY.get_or_init(|| Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*\r?\n?$").expect("block body"))
+    BODY.get_or_init(|| Regex::new(r"^[ \t]*(?:(?:[A-Za-z0-9+/=]+|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*)?\r?\n?$").expect("block body"))
         .is_match(line)
 }
 

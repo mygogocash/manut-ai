@@ -272,7 +272,8 @@ window reads them with `core_lane_stream` (its own lane and display, read again 
 (500 ms) while a numbered turn runs and the lane is drawn from the core, and puts them in its fold where the core heard them (after the
 turn's `after`-th message, tool call or question), so the message that repeats them takes their place with no blink and no row drawn
 twice. A running turn's row keeps its newest whole lines within the row's 32 KiB, with a mark above them where older ones were left
-out (crpm9a). Since item 221k a terminal-helper lane's turns carry a core id too, `cl-` with sixteen hex
+out, or, when its newest line alone does not fit, that line's newest whole characters with the mark directly before them (crpm9a).
+Since item 221k a terminal-helper lane's turns carry a core id too, `cl-` with sixteen hex
 digits of the lane's record id and the turn's number counted from the lane's history's start, the same live and in every replay, so the
 window draws such a lane's streamed words as it draws the app's own chats' (an older page's turn start counts, for a turn that runs across
 a restart of the app) and keeps its rows only main holds past the meeting point, from the first of the lane's turns the fold names as the

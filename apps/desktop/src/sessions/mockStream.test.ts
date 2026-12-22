@@ -133,6 +133,20 @@ describe("the stand-in core's running-turn masker", () => {
     expect(read).not.toContain("\r");
   });
 
+  // A second review of #1092's fix: blanks read both before and after words that may be empty tried every way to split a line of
+  // blanks between the two runs, about N²/2 steps for N blanks and a stray character on the line after a BEGIN marker. The blanks
+  // after are now read only after words, so no two runs meet and the line is refused in one pass.
+  it("reads a line of blanks and a stray character after a BEGIN marker within its budget, the line no body", () => {
+    const said = `-----BEGIN RSA PRIVATE KEY-----\n${" ".repeat(MOCK_STREAM_HOLD_MAX - 64)}!\n`;
+    expect(said.length).toBeLessThanOrEqual(MOCK_STREAM_HOLD_MAX);
+    text(push("-----BEGIN RSA PRIVATE KEY-----\n  !\n"));
+    const at = performance.now();
+    const read = text(push(said));
+    expect(performance.now() - at).toBeLessThan(READ_BUDGET_MS);
+    // no line of it is a body, so the read is the masker's alone
+    expect(read).toBe(maskSecrets(said));
+  });
+
   it("holds a block a line begins after a whole block on it: the second block's encrypted body is masked as it streams", () => {
     const whole = "-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0B\\n-----END PRIVATE KEY-----";
     const begin = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0123456789ABCDEF0123456789ABCDEF\n\n";
