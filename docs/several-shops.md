@@ -274,7 +274,8 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   surviving per-revision prefixes in memory (up to 20 revisions per chat in each workspace), so appending and reopening a
   third box still strips "Hi" while any replaced or retyped text stays whole both in a third box and when closed
   (`settleSent`); when no box is open, `settleSent` still requires the exact revision left by the sending box, so if
-  another box wrote more (including appending) and closed before the send ended, that closed draft stays unchanged. A box that is still
+  another box wrote more (including appending) and closed before the send ended, that closed draft stays unchanged and
+  the sent words stay in it so a later Enter can send them again. A box that is still
   open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
   once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
   yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not
