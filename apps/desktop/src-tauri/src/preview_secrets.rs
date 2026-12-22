@@ -21,7 +21,6 @@
 //! on 1 Dec 2026); the parts here that decide which item and which value are pure and tested on their own.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
@@ -78,7 +77,9 @@ fn read_names_index(home: &Path) -> BTreeMap<String, Vec<String>> {
 
 /// Writes the names-only index atomically through a `create_new` mode `0o600` temp file beside it, refusing symlinked
 /// parents or targets.
+#[cfg(any(target_os = "macos", test))]
 fn write_names_index(home: &Path, map: &BTreeMap<String, Vec<String>>) -> Result<(), String> {
+    use std::io::Write;
     let dir = home.join(".manut");
     if dir.is_symlink() {
         return Err("bad_store".into());
@@ -118,6 +119,7 @@ fn write_names_index(home: &Path, map: &BTreeMap<String, Vec<String>>) -> Result
 
 /// Records that `project` keeps variable `name` in the keychain (names only, never values), so non-preview shell
 /// commands can resolve which keychain items to inject without enumerating the keychain (item 293c).
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn record_name(home: &Path, project: &Path, name: &str) {
     if check_name(name).is_err() {
         return;
@@ -138,6 +140,7 @@ pub(crate) fn record_name(home: &Path, project: &Path, name: &str) {
 }
 
 /// Removes `name` from `project`'s names-only index once it is removed from the keychain.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn forget_name(home: &Path, project: &Path, name: &str) {
     let mut map = read_names_index(home);
     let key = project_hash(project);
