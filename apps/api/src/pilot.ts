@@ -1493,8 +1493,9 @@ export function newShopTenant(): string {
 /// the hash, id and end of their device's first owner session, whose token only the Worker ever holds.
 /// `device`: the kind of device the first owner session is opened on, for the owner's own devices (item 237u).
 /// `signIn` is the id of the device's sign-in its first owner session keeps (people-store.ts, `OwnerSession.signIn`).
+/// `email` is the owner's verified sign-in email when present, persisted on `OwnerAccount` for self-invite refusal (item 359b).
 export type NewShopOwner = { accountId: string; subject: string; sessionId: string; tokenHash: string; expiresAt: number;
-  device?: DeviceKind; signIn?: string };
+  device?: DeviceKind; signIn?: string; email?: string };
 
 /// Writes a new shop's own records, as the operator's route and the owner's own both make one: the shop with its
 /// `shop.created` entry, the template's setup with its entries (routine-setup.ts, the one way it is applied) and, for a

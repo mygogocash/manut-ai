@@ -150,6 +150,8 @@ describe("a shop its owner made, until an operator counts it in", () => {
 
   it("makes no model call, and sends nothing of the shop to a model, until it is counted in", async () => {
     const shop = await waitingShop();
+    // A shop its owner made starts with no member on (item 237e) and startAttempt refuses members not on the team (item 359b).
+    expect((await asSession(shop.owner, "POST", "/v1/team/add", { member: "pim" })).status).toBe(200);
     const model = recording();
     const request: ChatRequest = { model: WORKER_MODEL, system: "You write posts.", maxOutputTokens: 200,
       messages: [{ role: "user", content: "Draft a post." }] };

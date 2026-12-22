@@ -158,6 +158,7 @@ function decodeAway(v: unknown): ShopAway | null | undefined {
 export function peopleOf(json: unknown, shop: string): ShopPeople | null {
   if (!isObj(json) || !isObj(json.owner) || typeof json.owner.name !== "string" || !Array.isArray(json.helpers) || !Array.isArray(json.invites)) return null;
   const account = isObj(json.owner.account) && typeof json.owner.account.devices === "number" && Number.isInteger(json.owner.account.devices) && json.owner.account.devices >= 0 ? json.owner.account.devices : null;
+  const ownerIdentity = decodeIdentity(json.owner.identity);
   const helpers = json.helpers.map(decodeHelper).filter((h): h is ShopHelper => h !== null);
   const invites = json.invites
     .map(decodeInvite)
@@ -165,7 +166,7 @@ export function peopleOf(json: unknown, shop: string): ShopPeople | null {
     .filter((i): i is ShopInvite => i !== null)
     .sort((a, b) => b.createdAt - a.createdAt);
   const away = decodeAway(json.away === undefined ? null : json.away);
-  return { shop, owner: { name: json.owner.name, devices: account }, helpers, invites, away: away ?? null };
+  return { shop, owner: { name: json.owner.name, devices: account, ...(ownerIdentity ? { identity: ownerIdentity } : {}) }, helpers, invites, away: away ?? null };
 }
 
 /** What the page says when a change was refused, by code: the people routes' own refusals in plain words, and the words of the
@@ -176,6 +177,7 @@ const REFUSED: Record<string, () => string> = {
   not_found: () => t("people.err.notFound"),
   invalid_name: () => t("people.err.name", { max: MAX_HELPER_NAME }),
   bad_identity: () => t("people.err.identity"),
+  is_owner: () => t("people.err.self"),
   invalid_request: () => t("people.err.invite"),
   already_invited: () => t("people.err.alreadyInvited"),
   already_helper: () => t("people.err.alreadyHelper"),

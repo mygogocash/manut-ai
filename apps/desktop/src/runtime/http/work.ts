@@ -16,6 +16,7 @@ import type { ActivityEvent, ActivityKind, Job, JobNextAct, JobRow, JobStage, Jo
 import { isAsk } from "./approvals";
 import { shownTasks } from "./older";
 import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
+import { formatStepOutcome } from "./stepReason";
 import { actionText, attemptLive, memberName, memberOf, taskRunning, TEAM, titleOf } from "./view";
 
 const sec = (ms: number) => ms / 1000;
@@ -128,12 +129,13 @@ export function jobRows(s: ShopSnapshot): JobRow[] {
     .sort((a, b) => b.at - a.at);
 }
 
-/** One run as a step of the trace, for the developers' view: the model it called, how it ended in the API's own codes
- *  (and whom it passed the job to), how long it ran, and what its spend reports said it used and cost. */
+/** One run as a step of the trace: the model it called, how it ended in plain words for failed, lapsed, and cancelled
+ *  runs (item 359b, `formatStepOutcome`) or whom it passed the job to, how long it ran, and what its spend reports said
+ *  it used and cost. */
 function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
   const live = attemptLive(a, nowMs);
   const end = a.finishedAt ?? (live ? nowMs : null);
-  const ended = a.handedTo ? `→ ${a.handedTo}` : [a.outcome || a.status, a.reason].filter(Boolean).join(": ");
+  const ended = formatStepOutcome(a, live, nowMs);
   return {
     tool: [a.executor, a.model].filter(Boolean).join(" · ") || a.id,
     found: ended,

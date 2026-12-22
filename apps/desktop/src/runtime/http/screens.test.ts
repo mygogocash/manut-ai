@@ -6,7 +6,7 @@
 // list must show every screen as the export did, for the same shop. Never write that file again from the list's screens.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import type { Bot, BridgeEvent } from "../../lib/protocol";
 import { jobLane, lanesPresent, threadLane } from "../../pages/history";
 import { HttpHost } from "./host";
@@ -151,8 +151,13 @@ async function screens(rt: HttpRuntime, events: BridgeEvent[]) {
   // Who a job's question goes to, whether it can be done again (item 238g) and what it offers next (item 237o2) say what the page
   // offers, not what the read showed, so they are left out here; redo.test.ts and next.test.ts hold them. The export also predates a
   // job's `draft` (item 325: the words a draft canvas shows), so it is read without it too; owned.test.ts holds that field.
+  // Item 359b translates failed trace steps from raw API codes (`failed: budget`) to plain localized words (`job.reason.budget`);
+  // `screens.export.json` stays frozen as taken, so we assert the plain text here and restore the pre-359b code for snapshot parity.
   for (const job of jobs) {
     const { askTo: _askTo, redo: _redo, draft: _draft, next: _next, ...page } = await req("jobs.get", { job: job.id });
+    if (job.id === "worker-task-ton" && Array.isArray(page.trace) && page.trace[0]?.found === t("job.reason.budget")) {
+      page.trace = [{ ...page.trace[0], found: "failed: budget" }, ...page.trace.slice(1)];
+    }
     pages[job.id] = page;
   }
   // History lists a task that is also a job once, as the job (HistoryPage.tsx `threadsNotJobs`); its chips are the kinds

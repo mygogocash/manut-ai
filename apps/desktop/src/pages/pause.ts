@@ -51,9 +51,28 @@ export const jobsLine = (n: number): string => (n === 0 ? t("pause.jobs0") : n =
  *  jobs does not push the two answers off the screen. */
 export const REMOVE_JOBS_SHOWN = 3;
 
-/** The jobs of one member among the team's running ones: what removing that member does not stop. `bot` is the member's id, which is
- *  what a tile's name is and what a running job carries. */
+/** The jobs of one member among the team's running ones. `bot` is the member's id, which is what a tile's name is and
+ *  what a running job carries. */
 export const jobsOfMember = (running: readonly PausedJob[], bot: string): PausedJob[] => running.filter((j) => j.bot === bot);
+
+/** The words the removal question uses when the leaving member has a job running (item 359b): where the runtime stops
+ *  running jobs on pause and removal (`holds !== "routines"`), it says removing stops them at the next safe point, what
+ *  has already gone out stays out and waiting requests end; on an older API (`holds === "routines"`), it keeps the
+ *  honest words that removing does not stop them and explains how to stop a job first. */
+export function removeBusyWords(holds?: TeamState["holds"]) {
+  if (holds === "routines") {
+    return {
+      lead: (n: number): Key => (n === 1 ? "team.members.removeBusyRoutines1" : "team.members.removeBusyRoutines"),
+      body: "team.members.removeBusyBody" as Key,
+      note: "team.members.removeBusyStop" as Key,
+    };
+  }
+  return {
+    lead: (n: number): Key => (n === 1 ? "team.members.removeBusy1" : "team.members.removeBusy"),
+    body: "team.members.removeBusyBody" as Key,
+    note: "team.members.removeBusySafe" as Key,
+  };
+}
 
 /** The running jobs that send things, with how much of it has already gone out: "What has already gone out stays out". */
 export function goneOut(running: readonly PausedJob[]): { id: string; title: string; sent: number; total: number }[] {

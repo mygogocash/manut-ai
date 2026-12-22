@@ -1,6 +1,7 @@
 // Why a member needs a look (memberWhy.ts; item 359): which job says it, what its steps say, and how the read is kept from drawing on
 // another page. Where the page draws it is MemberPage.test.tsx; where it reads it is MemberPage.why.test.tsx.
 import { describe, expect, it } from "vitest";
+import { t } from "../i18n";
 import type { JobRow, TraceStep } from "../runtime/mission";
 import { failedJobOf, readMemberWhy, stepReason } from "./memberWhy";
 
@@ -58,6 +59,14 @@ describe("what a failed job's steps say", () => {
     const cut = stepReason([step("x".repeat(limit + 1), "fail")])!;
     expect(cut).toBe(`${"x".repeat(limit - 1)}…`);
     expect(cut).toHaveLength(limit);
+  });
+
+  it("turns raw API failure codes into plain words without altering human-readable prose (item 359b)", () => {
+    expect(stepReason([step("failed: budget", "fail")])).toBe(t("job.reason.budget"));
+    expect(stepReason([step("not_connected", "fail")])).toBe(t("job.reason.notConnected"));
+    expect(stepReason([step("task_unavailable", "fail")])).toBe(t("job.reason.unavailable"));
+    expect(stepReason([step("unknown_future_code", "fail")])).toBe(t("job.reason.unknown"));
+    expect(stepReason([step("Not sent: no number", "fail")])).toBe("Not sent: no number");
   });
 });
 

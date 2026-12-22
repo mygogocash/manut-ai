@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import type { PausedJob } from "../runtime/mission";
-import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseWords, REMOVE_JOBS_SHOWN, routinesLine, sinceText } from "./pause";
+import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseWords, REMOVE_JOBS_SHOWN, removeBusyWords, routinesLine, sinceText } from "./pause";
 
 const NOW = new Date(2026, 10, 22, 12, 0).getTime();
 const at = (day: number, h: number, m: number) => new Date(2026, 10, day, h, m).getTime() / 1000;
@@ -123,5 +123,19 @@ describe("what the page says", () => {
   it("says when everyone was paused: the time today, and the day too when it was another", () => {
     expect(sinceText(at(22, 9, 15), NOW)).toBe("09:15");
     expect(sinceText(at(21, 23, 40), NOW)).toBe("Yesterday 23:40");
+  });
+
+  it("picks removal busy-job wording by what the runtime's hold stops (item 359b)", () => {
+    const jobs = removeBusyWords("jobs");
+    expect(jobs.lead(1)).toBe("team.members.removeBusy1");
+    expect(jobs.lead(2)).toBe("team.members.removeBusy");
+    expect(jobs.note).toBe("team.members.removeBusySafe");
+    expect(removeBusyWords("team")).toMatchObject({ body: "team.members.removeBusyBody", note: "team.members.removeBusySafe" });
+    expect(removeBusyWords(undefined)).toMatchObject({ body: "team.members.removeBusyBody", note: "team.members.removeBusySafe" });
+
+    const routines = removeBusyWords("routines");
+    expect(routines.lead(1)).toBe("team.members.removeBusyRoutines1");
+    expect(routines.lead(2)).toBe("team.members.removeBusyRoutines");
+    expect(routines.note).toBe("team.members.removeBusyStop");
   });
 });

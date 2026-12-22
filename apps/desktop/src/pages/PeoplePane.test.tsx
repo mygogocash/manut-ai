@@ -758,6 +758,22 @@ describe("the page, drawn", () => {
     expect([link.props.value, link.props.readOnly]).toEqual(["https://dev.manut.xyz/join/token-beam", true]);
   });
 
+  it("warns live in the Settings People invite form and disables submit when the owner types their own account (item 359b)", () => {
+    const withOwner = people({ owner: { name: "Fon", devices: 1, identity: { kind: "email", address: "fon@example.com" } } });
+    const selfUi = ui({ type: "openInvite" }, { type: "name", text: "Me" }, { type: "contact", text: " FON@example.com " });
+    const selfProps = props({ state: { kind: "ready", value: withOwner }, ui: selfUi });
+    expect(words(view(selfProps))).toContain(t("people.err.self"));
+    expect(byTestId(selfProps, "people-contact-self")).toHaveLength(1);
+    expect(byTestId(selfProps, "people-contact")[0]?.props["aria-invalid"]).toBe(true);
+    expect(byTestId(selfProps, "people-make")[0]?.props.disabled).toBe(true);
+
+    // Another address is accepted normally.
+    const otherUi = ui({ type: "openInvite" }, { type: "name", text: "Tum" }, { type: "contact", text: "tum@example.com" });
+    const otherProps = props({ state: { kind: "ready", value: withOwner }, ui: otherUi });
+    expect(byTestId(otherProps, "people-contact-self")).toHaveLength(0);
+    expect(byTestId(otherProps, "people-make")[0]?.props.disabled).toBe(false);
+  });
+
   it("says what the kind of account typed needs: a LINE ID cannot be opened yet, an email only by an Apple ID that uses it", () => {
     const note = (contact: string) => {
       const p = props({ ui: ui({ type: "openInvite" }, { type: "contact", text: contact }) });

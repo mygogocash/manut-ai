@@ -376,3 +376,106 @@ describe("Pausing one member and a running job", () => {
     expect(await port.outcome(requestId)).toEqual({ ok: false, error: "member_paused", ended: true });
   });
 });
+
+// Item 359b (docs/decisions/359-team-pages.md): removing one member holds that member in `pauseHold` as `member_off`,
+// so a running job of theirs stops at its next safe point (`outcome: "cancelled", reason: "member_off"`), other members
+// and non-roster executors keep running, a pending request waiting for item 373's withdrawal is never overwritten with
+// `attempt_ended`, and an already-approved action before removal finishes its one-use send without stranding.
+describe("Removing one member and a running job (item 359b)", () => {
+  async function remove(s: Shop, name: string) {
+    const ownerAuth = { owner: "owner-session" };
+    const actor = { kind: "owner", id: "owner-session" };
+    const opened = await routineWrite(bindings, s.tenant, "/routines/team/removal",
+      { member: name, shopName: "Pause Shop", ...ownerAuth });
+    expect(opened?.status).toBe(200);
+    const { request: approval } = (await opened!.json()) as { request: { id: string; revision: number } };
+    const decided = await routineWrite(bindings, s.tenant, "/routines/team/removal/decision",
+      { approval: approval.id, seenRevision: approval.revision, approve: true, ...ownerAuth });
+    expect(decided?.status).toBe(200);
+    const response = await routineWrite(bindings, s.tenant, "/routines/team/remove",
+      { member: name, approval: approval.id, ...ownerAuth, actor });
+    expect(response?.status).toBe(200);
+  }
+
+  async function add(s: Shop, name: string) {
+    const response = await routineWrite(bindings, s.tenant, "/routines/team/add",
+      { member: name, actor: { kind: "owner", id: "owner-session" } });
+    expect(response?.status).toBe(200);
+  }
+
+  it("stops the removed member's running job at its next safe point, leaves another member and non-roster executor running, and blocks new starts until re-added", async () => {
+    const s = await shop();
+    const nams = await job(s);
+    const s2 = await shop();
+    const pims = await startAttempt(flowEnv, { tenant: s2.tenant, taskId: s2.taskId, executorId: "pim" }, { flags: on });
+    if (!pims.ok) throw new Error(pims.error);
+    const s3 = await shop();
+    const standIn = await startAttempt(flowEnv, { tenant: s3.tenant, taskId: s3.taskId, executorId: "stand-in" }, { flags: on });
+    if (!standIn.ok) throw new Error(standIn.error);
+
+    await remove(s, "nam");
+    await remove(s2, "nam");
+    await remove(s3, "nam");
+
+    expect(await workerPort(flowEnv, nams, { flags: on }).callModel({ model: STAND_IN_MODEL, system: "s",
+      messages: [{ role: "user", content: "hi" }], maxOutputTokens: 50 })).toEqual({ ok: false, error: "member_off", ended: true });
+    expect((await exported(s)).attempts).toEqual([expect.objectContaining({ id: nams.attemptId, outcome: "cancelled",
+      reason: "member_off" })]);
+    expect(await audit(s)).toContainEqual(expect.objectContaining({ action: "attempt.ended",
+      subject: { taskId: s.taskId, attemptId: nams.attemptId }, outcome: "cancelled", reason: "member_off" }));
+
+    // Pim and a non-roster executor are unaffected by Nam's removal.
+    expect(await workerPort(flowEnv, pims.job, { flags: on }).heartbeat()).toEqual({ ok: true, value: { leaseUntil: expect.any(Number) } });
+    expect(await workerPort(flowEnv, standIn.job, { flags: on }).heartbeat()).toEqual({ ok: true, value: { leaseUntil: expect.any(Number) } });
+
+    // Starting a new attempt for Nam is refused with 409 member_off until Nam is added back.
+    expect(await startAttempt(flowEnv, { tenant: s.tenant, taskId: s.taskId, executorId: "nam" }, { flags: on }))
+      .toEqual({ ok: false, status: 409, error: "member_off" });
+    await add(s, "nam");
+    expect((await startAttempt(flowEnv, { tenant: s.tenant, taskId: s.taskId, executorId: "nam" }, { flags: on })).ok).toBe(true);
+  });
+
+  it("refuses acting steps while a request still waits before withdrawal, and never strands an already-approved action", async () => {
+    const s = await shop();
+    const linear = linearStub();
+    const j = await job(s);
+    const port = workerPort(flowEnv, j, { flags: on, fetchImpl: linear.fetchImpl });
+    const worker = new StandInWorker(port, SCRIPT);
+    expect(await worker.start()).toEqual({ asked: true, requestId: expect.any(String) });
+    const requestId = worker.requestId!;
+
+    // Owner approves the request just before removal, without the dispatch having begun yet.
+    const decided = await task(s).fetch(new Request(`https://task/requests/${requestId}/decision`, { method: "POST",
+      headers: { "x-tenant": s.tenant, "content-type": "application/json" },
+      body: JSON.stringify({ optionId: "approve", seenRevision: 1, decidedBy: "owner-phone-1", role: "owner" }) }));
+    expect(decided.status).toBe(200);
+    expect(linear.calls).toHaveLength(0);
+
+    await remove(s, "nam");
+
+    // Acting steps are refused as member_off without stranding the approved action.
+    expect(await port.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual({ ok: false, error: "member_off" });
+    // Reading outcome completes the already-approved one-use send, then the very next step ends the attempt as member_off.
+    expect(await port.outcome(requestId)).toMatchObject({ ok: true, value: { approved: true, action: "confirmed" } });
+    expect(linear.calls).toHaveLength(1);
+    expect(await port.heartbeat()).toEqual({ ok: false, error: "member_off", ended: true });
+    expect((await exported(s)).attempts).toEqual([expect.objectContaining({ id: j.attemptId, outcome: "cancelled",
+      reason: "member_off" })]);
+  });
+
+  it("refuses acting steps with member_off before item 373's sweep reaches a pending request without overwriting it as attempt_ended", async () => {
+    const s = await shop();
+    const linear = linearStub();
+    const j = await job(s);
+    const port = workerPort(flowEnv, j, { flags: on, fetchImpl: linear.fetchImpl });
+    const worker = new StandInWorker(port, SCRIPT);
+    expect(await worker.start()).toEqual({ asked: true, requestId: expect.any(String) });
+    const requestId = worker.requestId!;
+
+    await remove(s, "nam");
+    // Before withdrawal runs, acting steps are refused as member_off and the request is NOT overwritten as attempt_ended.
+    expect(await port.draft({ member: "nam", job: "reply", text: "a reply" })).toEqual({ ok: false, error: "member_off" });
+    expect((await request(s, requestId)).record.status).toBe("pending");
+    expect((await audit(s)).some((entry) => entry.action === "approval.superseded")).toBe(false);
+  });
+});

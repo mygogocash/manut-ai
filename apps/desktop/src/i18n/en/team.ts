@@ -22,11 +22,15 @@ export const team = {
   "team.members.removeBody": "{name} stops working for you. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
   "team.members.removeYes": "Remove {name}",
   "team.members.keep": "Keep {name}",
-  // The removal's question for a member in the middle of a job (item 359): removing does not end a job that is running, so it says so
-  "team.members.removeBusy1": "{name} has a job running. Removing {name} does not stop it.",
-  "team.members.removeBusy": "{name} has {n} jobs running. Removing {name} does not stop them.",
+  // The removal's question for a member in the middle of a job (item 359b): removing stops running jobs at the next safe point;
+  // on an older API (`holds: "routines"`), it keeps the honest fallback that removing does not stop them.
+  "team.members.removeBusy1": "{name} has a job running. Removing {name} stops it at the next safe point.",
+  "team.members.removeBusy": "{name} has {n} jobs running. Removing {name} stops them at the next safe point.",
   "team.members.removeBusyMore": "and {n} more",
   "team.members.removeBusyBody": "No new work starts for {name}. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
+  "team.members.removeBusySafe": "What has already gone out stays out. Any request waiting for your answer ends.",
+  "team.members.removeBusyRoutines1": "{name} has a job running. Removing {name} does not stop it.",
+  "team.members.removeBusyRoutines": "{name} has {n} jobs running. Removing {name} does not stop them.",
   "team.members.removeBusyStop": "To stop a job first, choose {keep}, open the job and press {stop}.",
   "team.members.removed": "{name} was removed from the team.",
   "team.members.alreadyOn": "This member is already on the team.",

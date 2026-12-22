@@ -120,8 +120,11 @@ export type HelperDevice = { sessionId: string; helperId: string; device: Device
 
 /// The account the shop's owner signs in with, linked by the operator (docs/several-shops.md): the link's id, which the
 /// audit log and the owner's decisions name; the verified provider subject the account signs in as (`apple:<sub>`, the
-/// lifted session's tenant), which only the shop's own export carries out of the backend; and when it was linked.
-export type OwnerAccount = { id: string; subject: string; linkedAt: number };
+/// lifted session's tenant), which only the shop's own export carries out of the backend; when it was linked; and the
+/// owner's verified email when known from an owner session or self-serve creation (item 359b), used only to refuse
+/// self-invites and show the owner's own identity on `GET /v1/people` (never returned on admin views, security/device
+/// views, exports, or audit entries).
+export type OwnerAccount = { id: string; subject: string; linkedAt: number; email?: string };
 
 /// One owner shop session: the linked account it belongs to, when it runs out, and when unlinking ended it. `device`,
 /// `openedAt` and `seenAt` are for the owner's own devices on the Security page (item 237u), as a helper session's are, and
@@ -256,6 +259,31 @@ const key = (tenant: string) => `people:${encodeURIComponent(tenant)}`;
 
 function readRecord(kv: SyncKvStorage, tenant: string): PeopleRecord {
   return kv.get<PeopleRecord>(key(tenant)) ?? { state: rules.emptyPeople(tenant, OWNER_ID), names: {}, sessions: {} };
+}
+
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+
+/// A verified owner email address from the Worker, trimmed and checked against the shape `people-rules` accepts, or
+/// undefined when absent or malformed.
+function keptEmail(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 && trimmed.length <= MAX_FIELD && EMAIL_SHAPE.test(trimmed) ? trimmed : undefined;
+}
+
+/// The owner's linked account without its verified email, for exports and link responses that must not carry PII beyond
+/// the link record itself.
+function publicOwnerAccount(account: OwnerAccount | undefined): Omit<OwnerAccount, "email"> | null {
+  if (!account) return null;
+  const { email: _email, ...rest } = account;
+  return rest;
+}
+
+/// The owner's known email identity for self-invite checks (`rules.invite`), from the linked owner account if stored,
+/// else from the lifted owner session's verified email passed by the Worker.
+function ownerIdentityOf(record: PeopleRecord, body: Record<string, unknown>): Identity | undefined {
+  const email = keptEmail(record.ownerAccount?.email) ?? keptEmail(body.ownerEmail);
+  return email ? { kind: "email", address: email } : undefined;
 }
 
 /// The identity as it will be kept: only the fields its kind has, so nothing else can ride along into the shop's record.
@@ -399,10 +427,10 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
         signIns: listedSignIns(record, nowMs), grants: record.grants ?? {}, hours: record.hours ?? {},
         helperDevices: helperDevicesOf(record, nowMs) } satisfies PeopleView);
     }
-    // The export carries who the people are, the owner's linked account and what helpers passed on, never a session's
-    // hash.
+    // The export carries who the people are, the owner's linked account (without its verified email) and what helpers
+    // passed on, never a session's hash.
     if (route === "GET /people/export") {
-      return json({ state: record.state, names: record.names, ownerAccount: record.ownerAccount ?? null,
+      return json({ state: record.state, names: record.names, ownerAccount: publicOwnerAccount(record.ownerAccount),
         grants: record.grants ?? {}, hours: record.hours ?? {} });
     }
     return json({ error: "not_found" }, 404);
@@ -541,12 +569,12 @@ const granted = (record: PeopleRecord, helperId: string, grant: HelperGrant): bo
   Object.hasOwn(record.grants ?? {}, helperId) && (record.grants?.[helperId] ?? []).includes(grant);
 
 const OPERATIONS: Readonly<Record<string, Operation>> = {
-  /// `{ inviteId, identity, name, actor }`: the owner invites one person (`rules.invite`).
+  /// `{ inviteId, identity, name, actor, ownerEmail? }`: the owner invites one person (`rules.invite`).
   "POST /people/invite": (record, body, nowMs) => {
     const identity = keptIdentity(body.identity);
     const name = keptName(body.name);
     if (!identity || !name || !text(body.inviteId)) return refused(400, "invalid_request");
-    const made = rules.invite(record.state, body.inviteId, identity, nowMs);
+    const made = rules.invite(record.state, body.inviteId, identity, nowMs, ownerIdentityOf(record, body));
     if (!made.ok) return refused(made.refused === "bad_identity" || made.refused === "bad_id" ? 400 : 409, made.refused);
     return {
       answer: { status: 200, body: { invite: made.invite } },
@@ -807,7 +835,7 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     if (!text(body.accountId) || !text(body.subject)) return refused(400, "invalid_request");
     const current = record.ownerAccount;
     if (current) {
-      return current.subject === body.subject ? { answer: { status: 200, body: { ownerAccount: current } } }
+      return current.subject === body.subject ? { answer: { status: 200, body: { ownerAccount: publicOwnerAccount(current) } } }
         : refused(409, "already_linked");
     }
     const ownerAccount: OwnerAccount = { id: body.accountId, subject: body.subject, linkedAt: nowMs };
@@ -898,9 +926,11 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
       .sort(([, a], [, b]) => a.expiresAt - b.expiresAt);
     const ending = new Set(live.slice(0, Math.max(0, live.length + 1 - MAX_OWNER_SESSIONS)).map(([hash]) => hash));
     const kept = Object.fromEntries(Object.entries(record.ownerSessions ?? {}).filter(([hash]) => !ending.has(hash)));
+    const email = keptEmail(body.email);
+    const ownerAccount: OwnerAccount = email && account.email !== email ? { ...account, email } : account;
     return {
       answer: { status: 200, body: { accountId: account.id } },
-      next: { ...record, ownerSessions: { ...kept, [fields.hash]: session } },
+      next: { ...record, ownerAccount, ownerSessions: { ...kept, [fields.hash]: session } },
       audit: entry({ kind: "owner", id: account.id }, SYSTEM, "owner.session_opened", { ownerAccountId: account.id }),
     };
   },
@@ -1162,7 +1192,9 @@ export function ownerMadeRecord(tenant: string, owner: unknown, nowMs: number):
   if (!isRecord(owner) || !isValidTenant(tenant) || !text(owner.accountId) || !isValidTenant(owner.subject)) return null;
   const fields = sessionFields(owner);
   if (!fields) return null;
-  const ownerAccount: OwnerAccount = { id: owner.accountId, subject: owner.subject, linkedAt: nowMs };
+  const email = keptEmail(owner.email);
+  const ownerAccount: OwnerAccount = { id: owner.accountId, subject: owner.subject, linkedAt: nowMs,
+    ...(email ? { email } : {}) };
   const device = deviceOf(owner.device);
   const signIn = signInOf(owner.signIn);
   const session: OwnerSession = { sessionId: fields.sessionId, accountId: ownerAccount.id, expiresAt: fields.expiresAt,
@@ -1272,7 +1304,7 @@ function inviteApprovalStep(kv: SyncKvStorage, route: string, tenant: string, bo
   const identity = keptIdentity(body.identity);
   if (!name || !identity || typeof body.shopName !== "string") return { status: 400, body: { error: "invalid_request" } };
   const record = readRecord(kv, tenant);
-  const preflight = rules.invite(record.state, `preflight-${crypto.randomUUID()}`, identity, nowMs);
+  const preflight = rules.invite(record.state, `preflight-${crypto.randomUUID()}`, identity, nowMs, ownerIdentityOf(record, body));
   if (!preflight.ok) {
     return { status: preflight.refused === "bad_identity" || preflight.refused === "bad_id" ? 400 : 409,
       body: { error: preflight.refused } };

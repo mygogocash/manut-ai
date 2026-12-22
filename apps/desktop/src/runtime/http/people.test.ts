@@ -324,6 +324,21 @@ describe("reading the people", () => {
       expect(peopleOf(json, "pilot:a"), JSON.stringify(json)).toBeNull();
     }
     expect(peopleOf({ owner: { name: "Fon", account: null }, helpers: [], invites: [] }, "pilot:a")).toEqual({ shop: "pilot:a", owner: { name: "Fon", devices: null }, helpers: [], invites: [], away: null });
+    // Item 359b: owner.identity is decoded when valid and omitted when absent or unreadable.
+    expect(peopleOf({ owner: { name: "Fon", account: null, identity: { kind: "email", address: "fon@example.com" } }, helpers: [], invites: [] }, "pilot:a")).toEqual({
+      shop: "pilot:a",
+      owner: { name: "Fon", devices: null, identity: { kind: "email", address: "fon@example.com" } },
+      helpers: [],
+      invites: [],
+      away: null,
+    });
+    expect(peopleOf({ owner: { name: "Fon", account: null, identity: { kind: "phone", number: "081" } }, helpers: [], invites: [] }, "pilot:a")).toEqual({
+      shop: "pilot:a",
+      owner: { name: "Fon", devices: null },
+      helpers: [],
+      invites: [],
+      away: null,
+    });
   });
 
   it("says so when the answer is not a people list, and reads nothing from it", async () => {
@@ -449,6 +464,15 @@ describe("inviting a helper", () => {
     // Beam already has an invite waiting; Mint is already a helper.
     expect(await refusal(ask("people.invite", { shop: a, name: "Beam again", identity: { kind: "line", id: "beam.baanmali" } }))).toEqual({ code: "already_invited", message: t("people.err.alreadyInvited") });
     expect(await refusal(ask("people.invite", { shop: a, name: "Mint again", identity: { kind: "email", address: "MINT@example.com" } }))).toEqual({ code: "already_helper", message: t("people.err.alreadyHelper") });
+  });
+
+  it("maps 409 is_owner from the API into plain self-invite words (item 359b)", async () => {
+    const { api, ask } = await setup({ shops: true });
+    api.on("POST", INVITE_PATH, { status: 409, json: { error: "is_owner" } });
+    expect(await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Fon", identity: { kind: "email", address: "fon@example.com" } }))).toEqual({
+      code: "is_owner",
+      message: t("people.err.self"),
+    });
   });
 
   it("says when the API does not answer (every 5xx, an invite link that cannot be made included) or answers what this build cannot read", async () => {
