@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { correctionReady, groupFacts, keptPrivateReason, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
@@ -107,12 +107,13 @@ export interface MemoryPaneProps {
 }
 
 /** Which list a row is in, which says what it offers (groupFacts in memory.ts): the team's facts (Correct, Forget), what waits
- *  (It's true, Forget), one side of a disagreement (This one), a fact to check (Still true, Correct, Forget), and the side the
- *  owner did not pick (Forget). */
-type RowKind = "known" | "waiting" | "pair" | "check" | "overruled";
+ *  (It's true, Forget), one side of a disagreement (This one, or Forget on a side whose words look private), a fact to check
+ *  (Still true, Correct, Forget), the side the owner did not pick (Forget), and a fact the team keeps but does not use for its
+ *  words (item 378: the reason, and Forget). */
+type RowKind = "known" | "waiting" | "pair" | "check" | "overruled" | "notUsed";
 
 const ROW_TEST_ID: Record<RowKind, string> = {
-  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled",
+  known: "fact", waiting: "fact-waiting", pair: "fact-disputed", check: "fact-check", overruled: "fact-overruled", notUsed: "fact-not-used",
 };
 
 function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind: RowKind }) {
@@ -124,6 +125,10 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
   const cancel = () => dispatch({ type: "cancel" });
   // Escape closes the question; an Enter or Escape that only finishes or cancels a composition does nothing (formKeys.ts).
   const keys = formKeys(cancel);
+  // Why the team does not use the fact (item 378): the API's word, and on a side of a disagreement this build's reading of its
+  // words besides, since a pick of words that look private is refused whatever the API said. Such a side is then drawn as one
+  // the API names, in every part of its row: the reason, Forget naming it, and Forget's question.
+  const effectiveNotUsed = fact.notUsed ?? (kind === "pair" ? keptPrivateReason(fact.text) : null);
 
   // Correct: the fact's own words in a field, in its row. Nothing changes until Save.
   if (ask?.kind === "correct") {
@@ -164,8 +169,10 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <div className="strong">
             <Words text={fact.text} />
           </div>
+          {/* A fact the team does not use (item 378) is not one it stops using, so its question says what Forget changes for it,
+              and says to leave the password or number out only when the reason is one this build knows. */}
           <p className="mut small" data-testid="forget-question">
-            {t("memory.forgetAsk")}
+            {t(effectiveNotUsed === null ? "memory.forgetAsk" : effectiveNotUsed === "other" ? "memory.notUsed.forgetAskOther" : "memory.notUsed.forgetAsk")}
           </p>
         </div>
         <button type="button" className="btn danger solid" disabled={ui.busy} onClick={() => p.onForget(fact.id)} data-testid="forget-yes">
@@ -177,8 +184,11 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
       </div>
     );
 
+  // Why the team does not use the fact (item 378), said beside it in its own row, so the reason and Forget stand together, and
+  // Forget names the reason to a screen reader too.
+  const whyNotUsed = effectiveNotUsed === null ? undefined : `not-used-${fact.id}`;
   const forgetButton = (
-    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} data-testid="fact-forget">
+    <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} aria-describedby={whyNotUsed} data-testid="fact-forget">
       {t("memory.forget")}
     </button>
   );
@@ -191,15 +201,28 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <Words text={fact.text} />
         </div>
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
+        {effectiveNotUsed !== null && (
+          <p className="small" id={whyNotUsed} data-testid="fact-not-used-why">
+            {notUsedText(effectiveNotUsed)}
+          </p>
+        )}
       </div>
       {kind === "pair" ? (
-        <>
+        // Words kept before item 364 that look private are never picked (the package refuses the pick), and one side of a
+        // disagreement cannot be corrected, so such a side offers Forget in place of This one, here, where both sides may look
+        // private. `effectiveNotUsed` holds the API's word and this build's reading alike, so a newer reading than this build's still
+        // offers Forget and no pick that would be refused.
+        effectiveNotUsed === null ? (
           <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
             {t("memory.doubt.pick")}
           </button>
-          {/* Words kept before item 364 that look private are never picked, and one side of a disagreement cannot be corrected,
-              so Forget is the way to remove them, here, where both sides may look private. */}
-          {keptLooksPrivate(fact.text) && forgetButton}
+        ) : (
+          forgetButton
+        )
+      ) : kind === "notUsed" ? (
+        <>
+          <span className="tag">{t("memory.notUsed.tag")}</span>
+          {forgetButton}
         </>
       ) : kind === "check" ? (
         <>
@@ -241,7 +264,7 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
 function MemoryPane(p: MemoryPaneProps) {
   const { state, ui } = p;
   const loading = state.kind === "loading";
-  const { known, pairs, check, waiting, overruled } = groupFacts(state.kind === "ready" ? state.value : []);
+  const { known, pairs, check, waiting, overruled, notUsed } = groupFacts(state.kind === "ready" ? state.value : []);
   return (
     <div className="pane" data-arrive="memory" data-arrive-rows=".rowl.fact" data-testid="memory-pane" aria-busy={loading || undefined}>
       {ui.error && (
@@ -300,6 +323,16 @@ function MemoryPane(p: MemoryPaneProps) {
           <Band left={t("memory.overruled.title")} right={t("memory.overruled.note")} />
           {overruled.map((f) => (
             <FactRow key={f.id} fact={f} p={p} kind="overruled" />
+          ))}
+        </div>
+      )}
+      {/* Facts the team keeps and does not use for their words (item 378), each with the reason and Forget. Nothing here is
+          removed until the owner forgets it. */}
+      {notUsed.length > 0 && (
+        <div className="part" data-testid="memory-not-used">
+          <Band left={t("memory.notUsed.title")} right={t("memory.notUsed.note")} />
+          {notUsed.map((f) => (
+            <FactRow key={f.id} fact={f} p={p} kind="notUsed" />
           ))}
         </div>
       )}
@@ -936,6 +969,10 @@ export function CustomizePage() {
   };
 
   const forgetIntent = useRef<RemovalIntent | null>(null);
+  /** The question whose Forget is on its way, held in a ref as well as in `busy`: two presses in one frame both read `busy` from
+   *  before either, so the second would ask the intent again while the first holds it, and that refusal would clear `busy` while
+   *  the first is still on its way. A press on a newer question (another shop's) is not held up by an older one. */
+  const forgetting = useRef<RemovalIntent | null>(null);
   useEffect(() => () => {
     void forgetIntent.current?.cancel().catch(() => undefined);
     forgetIntent.current = null;
@@ -977,7 +1014,8 @@ export function CustomizePage() {
   };
 
   const forget = async (fact: string) => {
-    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy) return;
+    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy || forgetting.current === forgetIntent.current) return;
+    forgetting.current = forgetIntent.current;
     const intent = forgetIntent.current;
     memoryDispatch({ type: "begin" });
     try {
@@ -988,6 +1026,8 @@ export function CustomizePage() {
       if (forgetIntent.current !== intent) return;
       memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
       focusInFact(fact, "forget-keep");
+    } finally {
+      if (forgetting.current === intent) forgetting.current = null;
     }
   };
 
@@ -1005,7 +1045,9 @@ export function CustomizePage() {
     if (viewingRef.current !== at) return;
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
-    if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
+    // A forget that went has used its question's ask, and one that found the fact gone closed its question (`closed`), so
+    // nothing is left for the ask to answer either.
+    if (todo.what === "forget" && (step.action.type === "done" || step.action.type === "closed")) forgetIntent.current = null;
     // Forget it holds its button while it is on its way: once the row is gone the focus goes beside it, and while its question
     // stays (a refusal), to the question's Keep.
     if (todo.what === "forget") {

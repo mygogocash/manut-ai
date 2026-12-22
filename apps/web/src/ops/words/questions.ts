@@ -12,6 +12,9 @@ export const questionsWords = {
   listLabel: "First-week questions",
   none: "This workspace was not made from a template, so there are no first-week questions.",
   answered: "Answered",
+  /// Beside "Answered" when the team keeps the answer's fact but does not use it (item 378). The console does not hold its words
+  /// (`withoutNotUsedAnswerWords`); the reason is said under it in the Memory page's words.
+  answeredNotUsed: "Kept, not used. Its words are not shown in this console.",
   forgotten: (owner: string) => `Answered, then forgotten at ${owner}'s word. The team no longer knows it.`,
   answerLabel: (owner: string) => `${owner}'s answer`,
   answerHelp: (n: number) =>

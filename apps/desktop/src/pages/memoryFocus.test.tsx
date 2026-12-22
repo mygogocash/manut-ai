@@ -18,7 +18,7 @@ import { ROUTINES_START } from "./routines";
 const NOW = Date.UTC(2026, 10, 22, 3, 0);
 const noop = () => {};
 const fact = (id: string, text: string, status: MemoryFact["status"] = "confirmed", disputes: string | null = null): MemoryFact =>
-  ({ id, text, status, disputes, source: { kind: "owner" }, at: 1, correctedAt: null });
+  ({ id, text, status, disputes, source: { kind: "owner" }, at: 1, correctedAt: null, notUsed: null });
 const memory = (facts: MemoryFact[], ui: Partial<MemoryUi> = {}): MemoryPaneProps => ({
   state: { kind: "ready", value: facts },
   ui: { ...MEMORY_START, ...ui },
@@ -141,5 +141,38 @@ describe("the focus when a Forget question closes or is refused", () => {
     await nextFrame();
     expect(document.activeElement).toBe(other);
     other.remove();
+  });
+});
+
+describe("the focus on a fact the team keeps but does not use (item 378)", () => {
+  // Facts kept before item 364 whose words look private (made-up numbers), beside one the team uses.
+  const notUsed = (id: string, text: string): MemoryFact => ({ ...fact(id, text), notUsed: "looks_like_password" });
+  const LIST = [fact("k1", "Open until 8 pm"), notUsed("n1", "Door PIN 4821"), notUsed("n2", "Wifi password 5555")];
+
+  it("goes back to its Forget after Keep or Escape, a button that names why the fact is not used", async () => {
+    await draw(LIST, { ask: { kind: "forget", fact: "n1" } });
+    expect(focusedTestId()).toBe("forget-keep");
+    expect(document.querySelector('[data-testid="forget-question"]')?.textContent).toBe("Forget this? Your team already doesn't use it, and forgetting removes it for good. If your team still needs the rest, tell it again without the password or number.");
+    await draw(LIST);
+    focusInFact("n1", "fact-forget");
+    await nextFrame();
+    expect(focusedTestId()).toBe("fact-forget");
+    expect(focusedFact()).toBe("n1");
+    const why = document.activeElement?.getAttribute("aria-describedby");
+    expect(why).toBe("not-used-n1");
+    expect(document.getElementById(why!)?.textContent).toMatch(/^That fact looks like it holds a password or a PIN\./);
+  });
+
+  it("goes to the next fact the team does not use once it is forgotten, and else to the row before it on the pane", async () => {
+    await draw(LIST);
+    expect(factNear("n1")).toBe("n2");
+    expect(factNear("n2")).toBe("n1");
+    await draw([LIST[0]!, LIST[2]!]);
+    focusAfterForget("n2");
+    await nextFrame();
+    expect(focusedFact()).toBe("n2");
+    expect(focusedTestId()).toBe("fact-not-used");
+    await draw([LIST[0]!, LIST[2]!]);
+    expect(factNear("n2")).toBe("k1");
   });
 });

@@ -874,12 +874,15 @@ type Fact = {
   id: string;               // "f1", "f2", ...: counted per shop and never reused, not even after Forget
   text: string;             // trimmed, 1 to 280 characters (counted by characters, Thai included); a fact made since
                             // item 364 never holds words that look like a password, a card number or a full ID number
-  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used (below)
+  status: "confirmed" | "waiting" | "disputed" | "stale" | "overruled";   // only confirmed is used, and not every confirmed fact (below)
   createdAt: number;        // epoch milliseconds, as the package keeps them: not the ISO strings used elsewhere here
   updatedAt: number;
   correctedAt?: number;     // set once the owner corrected it
   source: FactSource;       // "Where it came from"
   disputes?: string;        // a disputed fact's other side, which names it back
+  notUsed?: "looks_like_password" | "looks_like_card_number" | "looks_like_id_number";
+                            // in an answer only, never stored (item 378): the team keeps the fact but does not use it,
+                            // because its words, kept before item 364, look like they hold one of these (below)
 };
 
 type FactSource =
@@ -892,7 +895,8 @@ type FactSource =
 ```
 
 **The states (item 237w, Memory's doubts).** A fact's state is one of a closed set, and only `confirmed` is ever used in a
-reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read):
+reply (the package's `usable`, which `usableFacts` and every prompt builder in `@manut/agent-prompts` read), and not even a
+confirmed fact whose words look private ("Facts kept before item 364", below):
 
 - `waiting`: a customer said it. "It's true" makes it confirmed.
 - `disputed`: it and the fact named by `disputes` disagree, and both are held back until the owner picks one
@@ -911,6 +915,29 @@ pick is a route of the owner's session alone, and a confirm, correction or remem
 checked inside the shop's object in the same transaction as the change. "It's true" and Correct on one side of a
 disagreement, and "It's true" on an overruled fact, answer 409 `wrong_state`. Forgetting one side of a disagreement makes
 the other `stale`, not confirmed. The audit log records `memory.picked` and `memory.doubted` by the fact's id.
+
+**Facts kept before item 364 (item 378, the owner, 15 Dec 2026).** Since item 364 no route and no proposal keeps words that
+look like they hold a password or a PIN, a card number or a full ID number (the `looks_like_*` refusals, below), but a fact
+kept before then still holds them. The package's `usable` leaves every such fact out, whatever its state, so `usableFacts`
+never hands one to a worker, Buddy's chat never puts one in a request, and no prompt builder includes one. Which facts these
+are is decided by their words, by the same rule that refuses new ones (`notUsedReason`, from `src/private.ts`), not by a
+date: a fact's words over 280 characters are not read, and every fact a route can make is 280 or fewer. Nothing is deleted
+by itself. Every fact the owner's and the operator's routes answer, on the read and on a change (the fact, and both sides
+of a pick), carries `notUsed` with the kind its words look like when it is such a fact, and has no `notUsed` otherwise.
+The Worker adds it on the way out (`apps/api/src/memory.ts`): the shop's record, the tenant export and the audit log are
+exactly as before, and no fact is stored with it. Each screen shows such a fact as not used, with the reason and Forget
+beside it (the desktop's Customize, the web's `/app/` and the phone's Customize, and the console's Memory page, below,
+which never shows its words). On the desktop a side of a disagreement that is such a fact has Forget in place of "Keep
+this one", which would be refused. A first-week answer made of such a fact carries the same `notUsed` on the console's
+read of the questions ("Shop templates", below), and the console's First week tab says it is answered and kept, not used,
+without its words. It stays until the owner forgets it (Forget, as any fact) or corrects it to words that do not look so,
+which makes it a fact the team uses again (Correct is refused on one side of a disagreement, as on any, and the screens
+offer only Forget); "It's true" and Still true (`POST /v1/memory/confirm`) on such a fact still `waiting` or `stale`, and a
+pick of it, are refused as before with 400 `looks_like_*`, while "It's true" on one already `confirmed` changes nothing and
+answers 200 with the fact and its `notUsed`, as it answers any confirmed fact. The owner's search (`POST /v1/search`, "Search",
+below) reads the shop's record as it is kept, so it still finds such a fact by its words, and its hit carries no `notUsed`
+(a hit has no such field): the owner can find it and forget it. A read whose answer from the shop's object holds no list of
+facts answers 503 `memory_unavailable`.
 
 **What each route does**
 
@@ -932,7 +959,7 @@ Each answers the fact on success (`Fact`, status 200; Forget answers `{ id }`), 
 | Status | `error` | When |
 | --- | --- | --- |
 | 400 | `invalid_text` | The words are missing, not text, blank or over 280 characters |
-| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true", Still true, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so; Correct and Forget still work on it, and one kept confirmed before then is still used until the owner corrects or forgets it |
+| 400 | `looks_like_password`, `looks_like_card_number`, `looks_like_id_number` | The words look like they hold a password (a PIN, a one-time code or a door code included), a card number (13 to 19 digits that start as a card network's numbers do and pass the Luhn check, written whole or in a card's groups) or a full ID number (a Thai ID's 13 digits with their check digit, written whole or in an ID card's groups; no passport number and no other country's ID number is read), which memory makes no new fact of (item 364; the shapes are `packages/shop-memory/src/private.ts`'s). A number written whole straight after a word saying it is an order's, a parcel's, a receipt's or another reference, or after `#`, is kept, and so is a company's tax ID (from 0) after a word naming a tax ID. Words over 280 characters are `invalid_text` first. The answer names only the kind, and the words are neither kept nor logged. "It's true" and Still true on a `waiting` or `stale` fact, a pick, and the same words given again to Remember (or seen again in the owner's data) refuse a fact kept before item 364 whose words look so ("It's true" on one already `confirmed` changes nothing and answers 200 with its `notUsed`); Correct and Forget still work on it, and it is not used in any state until the owner corrects it to words that do not look so (item 378, "Facts kept before item 364", above) |
 | 400 | `invalid_source` | A proposal's source cannot be kept (never from an operator route) |
 | 400 | `invalid_request` | The body is not an object, or `id` (or a proposal's `against`) is missing, not text or over 64 characters |
 | 403 | `owner_only` | The change would settle a doubt and does not come from the owner's own session (item 237w) |
@@ -1010,7 +1037,8 @@ the same transaction, including abandoned asks. The unchanged operator relay, `P
   owner's routes record the linked account by its id, or `owner-session` for the shop's own session. A refusal changes
   nothing and writes nothing, and neither does a confirm of a fact already confirmed.
 - **Export and deletion.** The tenant export carries `memory: { facts, forgottenCount }`, as the package's
-  `exportFacts` gives it: every fact, waiting ones included, and only the number of fingerprints. The tenant deletion
+  `exportFacts` gives it: every fact, waiting ones included and those the team does not use (item 378) as they are kept,
+  with no `notUsed`, and only the number of fingerprints. The tenant deletion
   wipes the shop's memory, the fingerprints included.
 
 **A worker's proposal** is a function, not a route (no operator can make one, and no worker can confirm one):
@@ -1035,7 +1063,8 @@ usableFacts(env, tenant): Promise<{ ok: true; facts: Fact[] } | { ok: false; err
 ```
 
 It answers only the facts a worker may use, as the package's `usable` decides: confirmed ones, oldest first. A fact
-still waiting for the owner is never handed out, so it can never reach a model. A stored fact that is not whole is left
+still waiting for the owner is never handed out, so it can never reach a model, and neither is a fact kept before item 364
+whose words look like they hold a password or a PIN, a card number or a full ID number, confirmed or not (item 378). A stored fact that is not whole is left
 out, and a shop's object that cannot be read is `memory_unavailable`, never an empty memory. Nam, Pim and Ton read it
 for every job ("Workers", below), and Buddy's chat for every message ("Chat", below).
 
@@ -1051,6 +1080,15 @@ and routines" board, newest fact first in each group:
   "Not confirmed", with "It's true" (`confirm`) and Forget. It has no Correct: correct a fact once the team knows it.
   What a customer said waits here too, as a row with no words and no buttons, so an operator cannot relay the owner's
   yes or Forget for it from the console.
+- "Kept, not used", with "Each one says why" on its band, shown only while the API names a fact `notUsed` (item 378),
+  whatever the fact's state. The console never shows such a fact's words: its loader drops them as the read arrives
+  (`withoutNotUsedWords` in `apps/web/src/ops/console/redact.ts`), as it drops what a customer said, since they are the
+  owner's to see on the owner's own screens. The row says a fact is kept there with its words not shown, where it came
+  from, the reason in the kind's words, a "Not used" tag and Forget, which the operator relays by the fact's id and whose
+  question says the team already does not use it. A `notUsed` the console does not know is said as a reason it cannot
+  show, never as used, and its words are dropped too. What a customer said shows here as a row with no words, the reason
+  and no buttons. The words still travel in the read's answer, as a customer's do, until the API offers a read without
+  them.
 - "Tell Buddy something to remember", a box with a "Remember" button that sends `remember`, and a count of the 280
   characters it takes.
 
@@ -3368,9 +3406,17 @@ made from (null for none), and each question with its answer as the team now kno
 type Question = {
   id: string;                    // "q1", "q2", ...
   text: string;
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  answer: { factId: string; text: string | null; answeredAt: string;
+    notUsed?: "looks_like_password" | "looks_like_card_number" | "looks_like_id_number" } | null;
 };
 ```
+
+An answer is read back from what the team knows: `text` is the fact's words, null once the owner had the team forget it.
+`notUsed` is there only when the team keeps that fact but does not use it, because its words, kept before item 364, look
+like they hold one of these (item 378, "Facts kept before item 364" above): the kind, worked out from the words on the
+way out as on the memory routes, never stored. The console's First week tab then says the question is answered and the
+answer kept, not used, with the reason, and never shows the words: its loader drops them
+(`withoutNotUsedAnswerWords`). A new answer never has `notUsed`, since memory refuses such words.
 
 **`POST /v1/admin/questions/answer`** with `{ tenant, questionId, text }`: the owner's answer, relayed by the
 operator. It becomes the owner's own fact through memory's `remember` (confirmed at once, the owner its source), and the
@@ -4905,7 +4951,7 @@ approval flow above.
 **What reaches the model.** Built by `@manut/agent-prompts` (`buildBuddyChat`) for `claude-haiku-5-5` with at most 1,024 output
 tokens: Buddy's short instructions (that it only talks and starts nothing, and that the owner's own messages are the only
 instructions), naming the shop by its name, masked and on one line; the shop's usable facts (`usableFacts`: confirmed ones only,
-so a customer's fact still waiting never goes), fenced between the lines `<<<shop-facts` and `shop-facts>>>`, one fact a line, each marked `[customer]` (a customer's words,
+so a customer's fact still waiting never goes, nor one kept before item 364 whose words look private, item 378), fenced between the lines `<<<shop-facts` and `shop-facts>>>`, one fact a line, each marked `[customer]` (a customer's words,
 which the owner confirmed and which are still only what the customer said) or `[shop]`; the thread's latest turns; and the
 owner's message. The owner's message is the words, then, when `sentOnFrom` is given, a blank line and the mark, then, when `note` is
 given, a blank line and the note. The mark is two lines: `[Manut AI: the words above came from the conversation "<title>"]` and
@@ -5013,7 +5059,10 @@ over the cap 413. Through the web route `shop` is the only extra key, and `tenan
 
 - The owner: the waiting approvals as `GET /v1/approvals?state=open` lists them (each request's detail, its fields of ids
   and hashes left out, and a note a helper passed on with it), the chat's thread titles and messages (a message's words and
-  its file's name), the routines' names, and every remembered fact, waiting ones included.
+  its file's name), the routines' names, and every remembered fact, waiting ones included, and those the team keeps but does
+  not use (item 378), which are found by their words so the owner can find them and forget them. A fact's snippet is masked
+  as every snippet is (below), which hides a key or a `password:` value but not a card or ID number, words the owner's own
+  memory screens show too, and a hit never says whether the team uses the fact.
 - A helper: the waiting approvals alone, as their own `GET /v1/approvals` lists them, so an append of the books carries only
   what a helper may see. The chat, routines and memory are the owner's (`owner_only` on their routes): `scope=chat`,
   `routines` or `memory` from a helper is 403 `owner_only`, and `all` never reads them.
