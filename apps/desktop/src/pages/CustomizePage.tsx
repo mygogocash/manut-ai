@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { correctionReady, groupFacts, keptPrivateReason, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { asksAgain, correctionReady, groupFacts, keptPrivateReason, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
@@ -977,6 +977,11 @@ export function CustomizePage() {
     void forgetIntent.current?.cancel().catch(() => undefined);
     forgetIntent.current = null;
   }, [viewing]);
+  /** Opens the exact request a Forget question asks about: the fact's words as shown, for the shop its list was read for. */
+  const openForget = (shop: string | null, fact: MemoryFact) => new RemovalIntent({
+    open: () => s.memoryRemoval(shop, fact.id, fact.text),
+    decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
+  });
 
   const memoryQuestion = (action: MemoryAction) => {
     if (memoryUi.busy) return;
@@ -985,10 +990,7 @@ export function CustomizePage() {
       const fact = items.find(one => one.id === action.fact);
       if (!fact) return;
       void forgetIntent.current?.cancel().catch(() => undefined);
-      forgetIntent.current = new RemovalIntent({
-        open: () => s.memoryRemoval(shop, fact.id, fact.text),
-        decide: (approval, approve) => s.memoryRemovalDecision(shop, approval, approve).then(() => undefined),
-      });
+      forgetIntent.current = openForget(shop, fact);
     } else if (action.type === "cancel" && forgetIntent.current) {
       const intent = forgetIntent.current;
       // Keep and Escape give the focus back to the Forget that opened the question, and a refused no to the question's Keep,
@@ -1017,6 +1019,9 @@ export function CustomizePage() {
     if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy || forgetting.current === forgetIntent.current) return;
     forgetting.current = forgetIntent.current;
     const intent = forgetIntent.current;
+    // The shop whose list the question was asked on, and the one shown: a fact found gone is taken off that list only.
+    const listed = facts.kind === "ready" ? facts.value.shop : undefined;
+    const at = viewingRef.current;
     memoryDispatch({ type: "begin" });
     try {
       const approval = await intent.approve();
@@ -1024,7 +1029,45 @@ export function CustomizePage() {
       await remember({ what: "forget", fact, approval: approval.id });
     } catch (e) {
       if (forgetIntent.current !== intent) return;
-      memoryDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+      const code = (e as { code?: string })?.code;
+      const message = (e as Error)?.message || t("rt.change.refused");
+      // The question's own request was refused as gone: the fact went before the owner answered (forgotten in another window or
+      // on another device), and the intent keeps that refusal, so another press would only repeat it. The row goes with its
+      // question, as when the forget itself finds the fact gone, in the same words, the focus goes beside it, and the list is
+      // read again (item 364b).
+      if (intent.failedToOpen && code === "not_found") {
+        // Beside the row, read while it is still drawn.
+        const near = factNear(fact);
+        forgetIntent.current = null;
+        // A read begun before the fact went could bring it back, so this counts as a change.
+        changes.current += 1;
+        setFacts((now) => (now.kind === "ready" && now.value.shop === listed
+          ? { kind: "ready", value: { ...now.value, items: withoutFact(now.value.items, fact) } }
+          : now));
+        memoryDispatch({ type: "closed", message: t("memory.refuse.not_found") });
+        focusAfterForget(near);
+        void rereadFacts(at);
+        return;
+      }
+      // Any other refusal of the question's own request is kept by its intent too, and a new request for the same words would be
+      // refused again (they changed since they were shown, or the shop is no longer the owner's). The question closes with the
+      // refusal's words, the focus goes back to the row's Forget, and the list is read again, so a new question asks about the
+      // fact as it is now (item 364b's review).
+      if (intent.failedToOpen && !asksAgain(code)) {
+        forgetIntent.current = null;
+        memoryDispatch({ type: "closed", message });
+        focusInFact(fact, "fact-forget");
+        void rereadFacts(at);
+        return;
+      }
+      // An opening that got no answer the page could read (no connection, none in time) may go through on another try: the
+      // question stays open on a new request and the next press asks again, as Remove on a routine does. A failure after the yes
+      // was sent keeps its intent, so that press consumes the same approval.
+      if (intent.failedToOpen && facts.kind === "ready") {
+        const shown = facts.value.items.find((one) => one.id === fact);
+        if (shown) forgetIntent.current = openForget(facts.value.shop, shown);
+      }
+      memoryDispatch({ type: "failed", message });
       focusInFact(fact, "forget-keep");
     } finally {
       if (forgetting.current === intent) forgetting.current = null;

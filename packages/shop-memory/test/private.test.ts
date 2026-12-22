@@ -130,6 +130,105 @@ const passwords: Case[] = [
   { name: "a PIN after a curly apostrophe and a space inside the quotes, with more words", text: 'PIN: "’ 4821 and more"', kind: "password" },
 ];
 
+// Item 364b: a password of several plain words without quotes, a passphrase, read where one plain word is (after a colon, an
+// equals sign or "is" and the like) when no word of a sentence is among them.
+const phrases: Case[] = [
+  { name: "several plain words after a colon", text: "Wifi password: correct horse battery staple", kind: "password" },
+  { name: "two plain words after a colon", text: "Wifi password: sunflower meadow", kind: "password" },
+  { name: "several plain words after an equals sign", text: "Password = blue sky morning", kind: "password" },
+  { name: "several plain words after 'is'", text: "The wifi password is correct horse battery staple", kind: "password" },
+  { name: "several plain words after a possessive", text: "The password's correct horse battery staple", kind: "password" },
+  { name: "three plain words after 'was'", text: "The old password was purple monkey dishwasher", kind: "password" },
+  { name: "words joined by hyphens after a colon", text: "Wifi password: unsigned-subway-crane", kind: "password" },
+  { name: "words joined by hyphens after 'is'", text: "The wifi password is correct-horse-battery-staple", kind: "password" },
+  { name: "several words in capitals", text: "WIFI PASSWORD: CORRECT HORSE BATTERY STAPLE", kind: "password" },
+  { name: "several words in title case after the word for a passphrase", text: "Passphrase: Correct Horse Battery Staple", kind: "password" },
+  { name: "several words, then a full stop", text: "Wifi password: correct horse battery staple.", kind: "password" },
+  { name: "several words, then an exclamation mark", text: "Admin password: purple monkey dishwasher!", kind: "password" },
+  { name: "several words ending their phrase at a comma", text: "Wifi password: correct horse battery staple, ask staff if it fails", kind: "password" },
+  { name: "several words in brackets", text: "Wifi password: (correct horse battery staple)", kind: "password" },
+  { name: "several words on the next line after a colon", text: "Wifi password:\ncorrect horse battery staple", kind: "password" },
+  { name: "several words after a colon and a blank line", text: "Password:\r\n\r\ncorrect horse battery staple", kind: "password" },
+  { name: "two words, then a new line", text: "Wifi password: correct horse\nbattery staple", kind: "password" },
+  { name: "several words after words saying which, then a colon", text: "The password for the admin page: correct horse battery staple", kind: "password" },
+  { name: "several words after a word in brackets and a colon", text: "Wifi password (guests): sunny day beach", kind: "password" },
+  { name: "a word with an apostrophe among several", text: "Wifi password: Mali's lucky cat", kind: "password" },
+  { name: "several words after a Wi-Fi key word", text: "Wi-Fi key: correct horse battery staple", kind: "password" },
+  { name: "several words after 'pw'", text: "pw: correct horse battery staple", kind: "password" },
+  { name: "Thai: several words after a colon", text: "รหัสไวไฟ: correct horse battery staple", kind: "password" },
+  { name: "Thai: several words after คือ", text: "รหัสผ่านคือ correct horse battery staple", kind: "password" },
+  { name: "Thai: several words after a space and คือ", text: "รหัสไวไฟ คือ purple monkey dishwasher", kind: "password" },
+  { name: "Thai: several words, then a polite word", text: "รหัสไวไฟคือ correct horse battery staple ค่ะ", kind: "password" },
+  { name: "Thai: one plain word, then a polite word", text: "รหัสไวไฟคือ coffeelover ค่ะ", kind: "password" },
+  { name: "Thai: one plain word, then two polite words", text: "รหัสไวไฟคือ coffeelover นะคะ", kind: "password" },
+  { name: "Thai: several words, then the polite words ครับผม", text: "รหัสไวไฟคือ correct horse battery staple ครับผม", kind: "password" },
+  { name: "Thai: one plain word, then the polite words ครับผม", text: "รหัสไวไฟคือ coffeelover ครับผม", kind: "password" },
+  { name: "several words, then a picture", text: "Wifi password: correct horse battery staple 😊", kind: "password" },
+  { name: "several words, then a picture and a full stop", text: "Wifi password: correct horse battery staple 😊.", kind: "password" },
+  { name: "several words, then a picture made of two characters", text: "Wifi password: correct horse battery staple ❤️", kind: "password" },
+  { name: "several words after 'is', then a thumb with a skin tone", text: "The wifi password is correct horse battery staple 👍🏽", kind: "password" },
+  { name: "one plain word, then a picture", text: "Wifi password: coffeelover 😊", kind: "password" },
+  // The comma after the picture is no part of it: the picture is read without the marks that close it (`withoutClosing`).
+  { name: "several words, then a picture with a comma, then more words", text: "Wifi password: correct horse battery staple 😊, ask Mali if it fails", kind: "password" },
+  { name: "Japanese: several words after は, then です", text: "パスワードは correct horse battery staple です", kind: "password" },
+  { name: "Japanese: one plain word after は, then です", text: "パスワードは cafe です", kind: "password" },
+  { name: "Korean: several words after a colon", text: "비밀번호: correct horse battery staple", kind: "password" },
+  { name: "Korean: several words after 는, then 입니다", text: "비밀번호는 correct horse battery 입니다", kind: "password" },
+  { name: "Korean: one plain word, then 예요", text: "비밀번호는 coffeelover예요", kind: "password" },
+  { name: "Chinese: several words after 是", text: "密码是 correct horse battery staple", kind: "password" },
+  { name: "Chinese: several words after a full-width colon", text: "密码：correct horse battery staple", kind: "password" },
+];
+
+// Item 364b: sentences about a password that have several plain words after a colon or "is", which the words among them tell
+// apart from a passphrase.
+const sentences: Case[] = [
+  { name: "who to ask, with no article", text: "Wifi password: ask staff", kind: null },
+  { name: "where it is printed", text: "Wifi password: printed on your receipt", kind: null },
+  { name: "where it is, in two words", text: "Wifi password: front desk", kind: null },
+  { name: "where it is, after 'is'", text: "The wifi password is written on the board", kind: null },
+  { name: "how often it changes", text: "Wifi password: changes every Monday", kind: null },
+  { name: "how often it changes, in two words", text: "Wifi password: changes monthly", kind: null },
+  { name: "that none is needed", text: "Wifi password: not needed", kind: null },
+  { name: "that it is the same as before", text: "Wifi password: same as last year", kind: null },
+  { name: "who may use it", text: "Wifi password: customers only", kind: null },
+  { name: "a rule for passwords after a colon", text: "Password policy: minimum eight characters", kind: null },
+  { name: "what to do about a forgotten password", text: "Forgot password: contact support", kind: null },
+  { name: "who resets a lost one", text: "Lost password: owner resets it", kind: null },
+  { name: "a shortened 'do not' among the words", text: "Wifi password: don't share it", kind: null },
+  { name: "a shortened 'there is' among the words", text: "Wifi password: there's none", kind: null },
+  { name: "a word naming a desk, joined by a hyphen", text: "Wifi password: check-in desk", kind: null },
+  // Each of these four holds no word of a sentence but the one its gate reads, so each fails when that gate is taken out: an
+  // English ending after the apostrophe (`SHORTENED`), a word of a sentence before it, one part of a hyphenated word, and a
+  // curly apostrophe read as a straight one (`listed`).
+  { name: "a shortened 'do not', with no other word of a sentence", text: "Wifi password: don't know", kind: null },
+  { name: "a shortened 'that is', with no other word of a sentence", text: "Wifi password: that's secret", kind: null },
+  { name: "a word of a sentence joined by a hyphen", text: "Wifi password: walk-in customers", kind: null },
+  { name: "a shortened word with a curly apostrophe", text: "Wifi password: don’t know", kind: null },
+  { name: "how often it is looked at, in one word", text: "Password expiry: quarterly review", kind: null },
+  { name: "every two weeks, in one word", text: "Password expiry: biweekly review", kind: null },
+  { name: "every two weeks, in British English", text: "Password expiry: fortnightly review", kind: null },
+  { name: "pictures after who to ask", text: "Wifi password: ask the staff 😊", kind: null },
+  // A flag and a skin tone are four characters of symbols each, which read as a password before item 364b.
+  { name: "a flag after who to ask", text: "Wifi password: ask the staff 🇹🇭", kind: null },
+  { name: "a thumb with a skin tone after who to ask", text: "Wifi password: ask the staff 👍🏽", kind: null },
+  // A family is pictures joined by joiners (U+200D), and England's flag a black flag with tag characters after it that spell
+  // the region and end it (U+E0067 to U+E007F). Each is written here by its code points, as the joiners and the tags are not seen.
+  { name: "a family of pictures joined by joiners after who to ask", text: "Wifi password: ask the staff \u{1F468}\u200D\u{1F469}\u200D\u{1F467}", kind: null },
+  { name: "a region's flag after who to ask", text: "Wifi password: ask the staff \u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}", kind: null },
+  { name: "two words after 'is' saying what it is like", text: "The password is case sensitive", kind: null },
+  { name: "how hard it is to guess", text: "The password is hard to guess", kind: null },
+  { name: "a PIN word, then words", text: "PIN: ask the manager", kind: null },
+  // A PIN or a code is digits, so plain words after one are never one: here a post to pin.
+  { name: "pinning a post, with plain words after a colon", text: "Pin: summer sale banner", kind: null },
+  { name: "a door code word, then how often it changes", text: "Door code: changes weekly", kind: null },
+  { name: "asking the owner to reset a password", text: "Ask owner to reset password", kind: null },
+  { name: "not to share a password", text: "Don't share password", kind: null },
+  { name: "Japanese: an English word the sentence goes on after", text: "パスワードは Settings で変えます", kind: null },
+  { name: "Japanese: an English word after a colon, the sentence going on in Japanese", text: "パスワード: Settings で変えます", kind: null },
+  { name: "Thai: one word, then Thai the sentence goes on in", text: "รหัสไวไฟ: guest ถามพนักงาน", kind: null },
+  { name: "Thai: where it is, then a polite word", text: "รหัสไวไฟ: front desk ค่ะ", kind: null },
+];
+
 const kept: Case[] = [
   { name: "a phone number", text: "Call us on 081-234-5678", kind: null },
   { name: "a phone number with the country code", text: "WhatsApp +66 81 234 5678", kind: null },
@@ -216,6 +315,142 @@ describe("privateKind", () => {
   it.each(ids)("finds an ID number: $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
   it.each(passwords)("finds a password: $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
   it.each(kept)("keeps $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
+  it.each(phrases)("finds a password of several words: $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
+  it.each(sentences)("keeps a sentence of several words: $name", ({ text, kind }) => expect(privateKind(text)).toBe(kind));
+});
+
+describe("privateKind's limits for a password of several words (item 364b)", () => {
+  it("reads two plain words after a colon or an equals sign, and three after 'is' and the like", () => {
+    expect(privateKind("Wifi password: coffee lover")).toBe("password");
+    expect(privateKind("Wifi password = coffee lover")).toBe("password");
+    expect(privateKind("The wifi password is coffee lover")).toBeNull();
+    expect(privateKind("The wifi password is coffee lover forever")).toBe("password");
+    expect(privateKind("The wifi password is coffee-lover")).toBeNull();
+    expect(privateKind("The wifi password is coffee-lover-forever")).toBe("password");
+    expect(privateKind("รหัสไวไฟคือ coffee lover")).toBeNull();
+    expect(privateKind("รหัสไวไฟคือ coffee lover forever")).toBe("password");
+  });
+  it("reads at most eight words, written apart or joined by hyphens", () => {
+    const eight = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel"];
+    expect(privateKind(`Wifi password: ${eight.join(" ")}`)).toBe("password");
+    expect(privateKind(`Wifi password: ${[...eight, "india"].join(" ")}`)).toBeNull();
+    expect(privateKind(`Wifi password: ${eight.join("-")}`)).toBe("password");
+    expect(privateKind(`Wifi password: ${[...eight, "india"].join("-")}`)).toBeNull();
+    expect(privateKind(`Wifi password: ${eight.slice(0, 4).join("-")} ${eight.slice(4).join(" ")}`)).toBe("password");
+    expect(privateKind(`Wifi password: ${eight.slice(0, 4).join("-")} ${[...eight.slice(4), "india"].join(" ")}`)).toBeNull();
+  });
+  it("takes four characters or more in all, as for one word", () => {
+    expect(privateKind("Wifi password: ab c")).toBeNull();
+    expect(privateKind("Wifi password: ab cd")).toBe("password");
+    expect(privateKind("Wifi password: b-c")).toBeNull();
+    expect(privateKind("Wifi password: bc-d")).toBe("password");
+  });
+  it("reads only the first word for what to do or where it is, and every word for one of a sentence", () => {
+    expect(privateKind("Wifi password: ask staff")).toBeNull();
+    expect(privateKind("Wifi password: correct horse ask staple")).toBe("password");
+    expect(privateKind("Wifi password: correct horse the staple")).toBeNull();
+    expect(privateKind("Wifi password: correct horse battery and staple")).toBeNull();
+  });
+  it("ends the words at a Thai, Japanese or Korean word that closes a sentence, and at no other word in those scripts", () => {
+    expect(privateKind("รหัสไวไฟคือ purple monkey dishwasher ค่ะ")).toBe("password");
+    expect(privateKind("รหัสไวไฟคือ purple monkey dishwasher ใช้ได้ทุกชั้น")).toBeNull();
+    expect(privateKind("パスワードは purple monkey dishwasher です")).toBe("password");
+    expect(privateKind("パスワードは purple monkey dishwasher で変えます")).toBeNull();
+  });
+  it("reads words only straight after a colon, an equals sign or a link that joins a value", () => {
+    // Straight after the word they name a kind of password or a thing about one, and after "be" what happens to one.
+    expect(privateKind("Password strength meter turns green")).toBeNull();
+    expect(privateKind("The new password will be correct horse battery staple")).toBeNull();
+  });
+  it("refuses any plain words with no word of a sentence among them, whatever they say, as it refuses one such word", () => {
+    // Two or more after a colon, three or more after a link, none in `SENTENCE_WORDS` and the first not in `LEADING_WORDS`:
+    // these hold no password, and only a list of every such word could tell. Refusing them is the safe side, and the owner can
+    // say the same in other words ("The guest network has its own password"). A fact already kept in one of these shapes is no
+    // longer used once this rule is deployed (item 378).
+    expect(privateKind("Wifi password: guest")).toBe("password");
+    expect(privateKind("Wifi password: guest network")).toBe("password");
+    expect(privateKind("Password hint: favourite")).toBe("password");
+    expect(privateKind("Password hint: favourite colour")).toBe("password");
+    expect(privateKind("Wifi password: Mali knows")).toBe("password");
+    expect(privateKind("Password reset: email support")).toBe("password");
+    expect(privateKind("Wifi password: table tent card")).toBe("password");
+    expect(privateKind("Wifi password: open network")).toBe("password");
+    expect(privateKind("Password rules: sixteen characters minimum")).toBe("password");
+    expect(privateKind("The password's expiry date passed")).toBe("password");
+    expect(privateKind("The guest network has its own password")).toBeNull();
+  });
+  it("refuses pictures in quotes, as it refuses anything in quotes", () => {
+    // In quotes a value is a password whatever it holds (item 364); only pictures without quotes are no value (`PICTURES`).
+    expect(privateKind('Wifi password: "🐱🐶🐭🐹"')).toBe("password");
+    expect(privateKind("Password: “🔥🔥🔥🔥”")).toBe("password");
+  });
+  it("refuses a word with a picture written onto it, as a word with any symbol in it", () => {
+    // Item 364's rule for one word: four characters or more with a symbol among them. A picture with a space before it ends the
+    // words instead (`PICTURES`).
+    expect(privateKind("Wifi password: correct horse battery staple😊")).toBe("password");
+    expect(privateKind("Wifi password: ask the staff😊")).toBe("password");
+  });
+});
+
+// What several plain words cannot tell (item 364b, `docs/decisions/364b-multiword-password.md`): a passphrase holding a word that
+// starts or joins an English sentence reads as one, Thai, Chinese, Japanese and Korean write a sentence's words without spaces,
+// and a run of more words than a passphrase has is read as a sentence. Each is kept, and is pinned here so a change to it is seen.
+describe("privateKind keeps what several words cannot tell apart", () => {
+  it.each([
+    ["a passphrase holding a word of a sentence", "Wifi password: sunny day at the beach"],
+    ["a passphrase holding 'and'", "Wifi password: salt and pepper"],
+    ["a passphrase starting with a word that says what to do", "Wifi password: find purple monkey"],
+    ["two plain words after 'is'", "The wifi password is sunny day"],
+    ["a passphrase in Thai with no quotes", "รหัสผ่าน: แมวน้อยน่ารัก"],
+    ["a passphrase before Thai the sentence goes on in", "รหัสไวไฟคือ purple monkey dishwasher ใช้ได้ทุกชั้น"],
+    ["a passphrase before a dash and more words", "Wifi password: sunny day beach - ask staff if it fails"],
+    ["a passphrase straight after the word", "Password correct horse battery staple"],
+    // After a link only the first word is read as one value, and a passphrase is plain words, so a word with digits in it, or a
+    // number too short to be a value, breaks one.
+    ["a passphrase after 'is' that ends in a word with digits", "The wifi password is correct horse battery staple1"],
+    ["a passphrase holding a short number", "Wifi password: correct horse 42 staple"],
+    // A smiley made of marks is no picture: its colon starts another value, and its bracket is no plain word.
+    ["a passphrase, then a smiley made of marks", "Wifi password: correct horse battery staple :)"],
+    ["a passphrase after a word of a sentence straight after the link", "The wifi password is now correct horse battery staple"],
+    // Only the closing words `CLOSING_WORD` lists end the words.
+    ["Japanese: a passphrase, then a closing word not listed", "パスワードは correct horse battery staple だよ"],
+    ["Korean: a passphrase, then a closing word not listed", "비밀번호는 correct horse battery staple 야"],
+    // Pictures alone without quotes say how the words feel, so a password made only of them is kept; in quotes it is refused.
+    ["pictures alone after a colon, with no quotes", "Wifi password: 🐱🐶🐭🐹"],
+  ])("%s", (_name, text) => expect(privateKind(text)).toBeNull());
+});
+
+describe("how long privateKind reads several words", () => {
+  // A word is matched in one pass, and a passphrase is read for at most eight words. A pattern that backtracked over a word's
+  // letters would take seconds on the 32 before a digit here, and one that went back over the words already read would take
+  // as long on the 100,000, far past the length every write keeps (`MAX_TEXT`, which `textRefusal` checks before anything is
+  // read). Either then overruns the test's time limit, which vitest fails once the call returns.
+  const LONG = 100_000;
+  it.each([
+    ["32 letters, then a digit", `Wifi password: correct ${"a".repeat(32)}1`, "password"],
+    ["plain words past the most a passphrase has", `Wifi password: ${"correct horse ".repeat(LONG)}`, null],
+    ["words joined by hyphens past the most", `Wifi password: ${"ab-".repeat(LONG)}ab`, null],
+    ["a word of letters and hyphens that ends in a mark", `Wifi password: correct ${"ab-".repeat(LONG)}#`, "password"],
+    ["a word of letters that ends in a digit", `Wifi password: correct ${"a".repeat(LONG)}1`, "password"],
+    ["plain words, then a Thai polite word", `Wifi password: ${"aa ".repeat(LONG)}ค่ะ`, null],
+    ["plain words after 'is'", `The wifi password is ${"correct ".repeat(LONG)}`, null],
+  ] as const)("answers at once: %s", (_name, text, kind) => expect(privateKind(text)).toBe(kind));
+});
+
+describe("how long privateKind reads the marks that close a word", () => {
+  // The quotes, brackets and marks at a word's end are read back from its end, each once (`withoutClosing`, `digitsWithin`,
+  // `endsWithPhraseMark`). A pattern anchored at the end ("[.,!?]+$") is tried again from every place in the word, so 100,000
+  // marks before a letter took from 3 to 55 seconds when measured, the square of their number. The limit here is one second:
+  // far above the milliseconds the reading takes, and far below the seconds the square takes, which vitest fails once the call
+  // returns.
+  const LONG = 100_000;
+  const LIMIT_MS = 1_000;
+  it.each([
+    ["full stops, then a letter, after a colon", `Wifi password: correct ${".".repeat(LONG)}a`, "password"],
+    ["marks, then a letter, after 'is'", `The wifi password is ${"!".repeat(LONG)}a`, "password"],
+    ["full stops, then a digit, after a PIN word", `PIN: ${".".repeat(LONG)}1`, null],
+    ["commas and quotes, then a letter, after a colon", `Wifi password: correct ${',"'.repeat(LONG)}a`, "password"],
+  ] as const)("answers at once: %s", (_name, text, kind) => expect(privateKind(text)).toBe(kind), LIMIT_MS);
 });
 
 // Each opening quote with its own closing one, and each quote that closes straight after it, after the words for a password

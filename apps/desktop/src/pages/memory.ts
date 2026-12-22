@@ -315,6 +315,12 @@ export async function memoryDo(calls: MemoryCalls, facts: readonly MemoryFact[],
  *  the answer could not be read. */
 const OUTCOME_UNKNOWN = new Set(["unavailable", "offline", "internal"]);
 
+/** Whether a Forget question whose own request failed with `code` stays open on a new request, so that the next press asks
+ *  again (item 364b): only when that request got no answer the page could read (`OUTCOME_UNKNOWN`), which another try may
+ *  get. A refusal (the fact's words changed since they were shown, the shop is no longer the owner's, words of a shape the
+ *  API takes no request for) would be refused again for the same words, so that question closes instead. */
+export const asksAgain = (code: string | undefined): boolean => code !== undefined && OUTCOME_UNKNOWN.has(code);
+
 /** A pick that did not go (item 237w). Refused, nothing changed: both sides stay in doubt, exactly as they were, with a line
  *  saying so and the two choices still there to try again. Its answer lost: it is not said to be done or undone, the line says
  *  the choice could not be confirmed, and the list is read again to see. A fact that is gone, or a list that moved on, is read

@@ -8,6 +8,7 @@ import { LANGS, setLang, t } from "../i18n";
 import type { MemoryFact, MemorySource } from "../runtime/memory";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import {
+  asksAgain,
   correctionReady,
   groupFacts,
   keptLooksPrivate,
@@ -213,6 +214,26 @@ describe("Correct and Forget ask once more, in place, before anything is done", 
     expect(s).toEqual({ ask: { kind: "forget", fact: "f2" }, add: "", busy: false, error: "Not yet: Connected mode only reads for now." });
     expect(act(s, { type: "begin" }).error).toBeNull();
     expect(act(s, { type: "cancel" }).error).toBeNull();
+  });
+
+  // Item 364b: a fact that went before its question was answered has nothing left to ask about, so the question goes with its
+  // row, unlike a refusal of the yes, which keeps the question to try again.
+  it("closes the question with the words saying why when the fact is gone before its question is answered", () => {
+    const typed = act(start, { type: "add", text: "We ship on weekdays" });
+    const s = act(typed, { type: "forget", fact: "f2" }, { type: "begin" }, { type: "closed", message: t("memory.refuse.not_found") });
+    expect(s).toEqual({ ask: null, add: "We ship on weekdays", busy: false, error: "That fact is gone already." });
+    expect(act(s, { type: "begin" }).error).toBeNull();
+    // Another row's question can be asked at once, since nothing is left on its way.
+    expect(act(s, { type: "forget", fact: "f3" })).toEqual({ ...typed, ask: { kind: "forget", fact: "f3" } });
+  });
+
+  // Item 364b's review: a question's own request that was refused would be refused again for the same words, so only one that got
+  // no answer the page could read is opened again.
+  it("asks again only after a question's own request got no answer the page could read", () => {
+    for (const code of ["offline", "unavailable", "internal"]) expect(asksAgain(code), code).toBe(true);
+    for (const code of ["fact_changed", "owner_only", "no_shop", "invalid_text", "signed_out", "not_found", "approval_required", "removed", undefined]) {
+      expect(asksAgain(code), String(code)).toBe(false);
+    }
   });
 
   it("leaves another row's open question alone when a fact is confirmed with It's true", () => {
