@@ -243,11 +243,11 @@ pub struct ManifestSession {
     /// masker wrote none, so a successor does not replay that stderr (it may hold a credential).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stderr_masked: bool,
-    /// Where a terminal's output stood inside a control sequence when the predecessor handed it over (item 205f), so the
-    /// successor's masker reads the program's next bytes in the state the predecessor read them in and never takes the
-    /// rest of a sequence for text, nor a sequence's parameters for anything but parameters. Left out in text, where
-    /// nearly every handover happens. It holds no text: a CSI's or an escape's parameters only (digits and the few
-    /// marks [`ScannerSnapshot`] keeps of them), and never an OSC's or a device string's payload.
+    /// Where a terminal's output or a lane's stderr stood inside a control sequence when the predecessor handed it over
+    /// (items 205f and 205g), so the successor's masker reads the program's next bytes in the state the predecessor read
+    /// them in and never takes the rest of a sequence for text, nor a sequence's parameters for anything but parameters.
+    /// Left out in text, where nearly every handover happens. It holds no text: a CSI's or an escape's parameters only
+    /// (digits and the few marks [`ScannerSnapshot`] keeps of them), and never an OSC's or a device string's payload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scanning: Option<ScannerSnapshot>,
 }
@@ -375,9 +375,7 @@ impl Manifest {
                     && entry.retained.output_bytes as usize + entry.retained.stderr_bytes as usize
                         > cap)
                 || entry.modes.as_ref().is_some_and(|m| m.bytes.len() > 8192)
-                || entry.scanning.as_ref().is_some_and(|s| {
-                    session.kind != SessionKind::Terminal || !valid_scanning(s)
-                })
+                || entry.scanning.as_ref().is_some_and(|s| !valid_scanning(s))
                 || (entry.retained.complete && entry.retained.dropped != 0)
             {
                 return Err(Error::InvalidRecord);

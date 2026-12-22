@@ -28,6 +28,9 @@ ONE_READ = "term_daemon::mask_screen::tests::a_key_drawn_in_one_read_never_reach
 ORDER = "term_daemon::mask_screen::tests::a_key_drawn_out_of_order_by_cursor_moves_is_never_shown"
 AFTER_HANDOVER = "term_daemon::mask_screen::tests::a_tail_drawn_after_a_handover_beside_its_masked_head_is_masked"
 CUT_SWITCH = "term_daemon::mask_screen::tests::a_switch_cut_at_a_handover_still_switches_the_successor"
+TERMINALS = ROOT / "src/term_daemon/terminals.rs"
+STREAM_HANDOVER = "term_daemon::mask_stream::tests::a_control_sequence_cut_at_a_handover_keeps_masking_and_sequence_bytes_intact"
+LANE_HANDOVER = "term_daemon::terminals::mask_tests::a_lanes_stderr_handover_carries_the_scanner_across_a_cut_sequence"
 B = "\\"
 # The last four characters of a capture group, as a mutant that keeps the key's end shows them.
 END = "[{g}.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..]"
@@ -75,6 +78,10 @@ MUTANTS = [
     ("screen-tail-after-cells-shown", SCREEN, "if text[..start].ends_with(mark) {", "if false {", 1, AFTER_HANDOVER),
     ("screen-cells-at-the-edge-join-nothing", SCREEN, "let end_edge = |r: u16| edge(r, cols - 1) || first(r, cols - 1) == Some(mark);", "let end_edge = |r: u16| edge(r, cols - 1);", 1, AFTER_HANDOVER),
     ("screen-scanner-place-ignored", SCREEN, "if !records::valid_scanning(&s) {", "if true {", 1, CUT_SWITCH),
+    # Item 205g: a lane's stderr scanner place carried across a daemon handover and restored by the stream masker.
+    ("stream-scanner-place-ignored", STREAM, "if !records::valid_scanning(&s) {", "if true {", 1, STREAM_HANDOVER),
+    ("lane-stderr-scanner-not-carried", TERMINALS, "t.stderr_masker.scanning()", "None", 1, LANE_HANDOVER),
+    ("lane-stderr-scanner-not-restored", TERMINALS, "stderr_masker.resume_scanning(s);", "let _ = s;", 1, LANE_HANDOVER),
 ]
 
 
