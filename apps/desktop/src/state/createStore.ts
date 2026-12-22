@@ -9,6 +9,7 @@ import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import { factTextRefusal, type MemoryFact } from "../runtime/memory";
+import { workspaceNameOf } from "../runtime/workspace";
 import type { ActivityEvent, Job, JobNextAct, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineLastRun, RoutineProposal, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
@@ -95,7 +96,7 @@ import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, r
 import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, isChatActiveForFollowUp, queueReady, mustHold } from "./queue";
-import { selectSidebarBots, selectUnlisted } from "./selectors";
+import { selectSidebarBots, selectUnlisted, shopName } from "./selectors";
 import { homeBot } from "../sidebar/menu";
 import { reduce, type Action } from "./reducer";
 import { AddRaced, AddUnsure, settledAdd, settledAddWithId } from "./teamAdd";
@@ -728,6 +729,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // A switch of workspace is the same for the rows it takes (reducer.ts `shop.switched`, item 375): a drain of the workspace left sends
     // nothing after it (`sendHeld` compares `shopSwitches`), so the same member's held message in the workspace shown now does not wait on it.
     if (a.type === "drafts.cleared" || a.type === "shop.switched") {
+      pendingFirstRunRename = null;
       if (a.type === "shop.switched") shopSwitches += 1;
       held.clear();
       chatSnapshotSinceMs.clear();
@@ -1530,6 +1532,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
    *  while the op was out is a move too. */
   let shopMoves = 0;
+  /** Workspace name typed during first-run setup when shops.list had not yet settled (item 371). */
+  let pendingFirstRunRename: string | null = null;
   // A refused switch still invalidates team writes, but the visible chats keep their pending reads until the shop actually changes.
   let shownShopEpoch = 0;
   /** The lists of shops asked for (`loadShops`), counted, and the count of the newest one whose shop was put on the screen: an older list
@@ -1651,6 +1655,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
     const lifted = switching !== null && switching === asked;
     if (lifted) holdSwitch(null);
+    // If first-run onboarding finished before shops.list first arrived, push the typed name once to the owned workspace (item 371).
+    if (pendingFirstRunRename && state.conn === "open" && state.shops.switching === null) {
+      const target = state.shops.list.find((row) => row.id === state.shops.current && row.role === "owner") ?? null;
+      const desired = pendingFirstRunRename;
+      pendingFirstRunRename = null;
+      if (target && target.name !== desired) {
+        const movesAtRename = shopMoves;
+        const targetId = target.id;
+        void bridge
+          .request("workspace.rename", { shop: targetId, name: desired })
+          .then((done) => {
+            if (!shopChangedSince(movesAtRename, targetId)) {
+              dispatch({ type: "shops.renamed", shop: done.shop, name: done.name });
+              void loadShops();
+            }
+          })
+          .catch(() => undefined);
+      }
+    }
     if (before.loaded && before.current !== state.shops.current) {
       await showShop();
     } else if (lifted) {
@@ -2210,12 +2233,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writes.clear();
       // Cancel outgoing pending-delete timers and withdraw Undo toasts while the outgoing shop's session is still active (item 368).
       notifyBeforeShopSwitch();
+      const targetRow = state.shops.list.find((r) => r.id === shop) ?? null;
+      const targetName = targetRow ? shopName(state, targetRow).trim() : "";
       try {
         await bridge.request("shops.switch", { shop });
         // Clear any active inline ChatGPT auto offer from the previous workspace only if this switch is still current.
         if (switching === mine) clearChatgptAutoOfferOnScopeChange(shop);
-      } catch (e) {
-        fail(e);
+      } catch {
+        // Show the flow's plain error ("Couldn't open <name>.") instead of raw transport errors (item 371, flows/account.md).
+        dispatch({
+          type: "error",
+          message: targetName ? tr("shops.switchFailed", { name: targetName }) : tr("shops.switchFailedUnknown"),
+        });
       }
       // Answered or refused, the runtime has had its say, and the list read now says where it is and lets the hold go (`loadShops`). A refusal
       // does not lift it alone: a switch whose reply was lost may have moved the runtime all the same.
@@ -2538,6 +2567,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return;
       }
       removeStored(FIRST_RUN_RESUME_KEY);
+      // Push the workspace name typed during setup to the active owned workspace so the switcher does not keep a default name (item 371).
+      const renameName = workspaceNameOf(shop.shop);
+      const ownedTarget = state.shops.list.find((r) => r.id === state.shops.current && r.role === "owner") ?? null;
+      const movesAtRename = shopMoves;
       dispatch({ type: "ui.shop", shop });
       dispatch({ type: "ui.firstRun", flow: null });
       dispatch({ type: "ui.firstRunAsk", ask: null });
@@ -2549,10 +2582,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
       requestNewChat();
+      if (renameName) {
+        if (ownedTarget && ownedTarget.name !== renameName && state.conn === "open" && state.shops.switching === null) {
+          pendingFirstRunRename = null;
+          try {
+            const done = await bridge.request("workspace.rename", { shop: ownedTarget.id, name: renameName });
+            if (!shopChangedSince(movesAtRename, ownedTarget.id)) {
+              dispatch({ type: "shops.renamed", shop: done.shop, name: done.name });
+              void loadShops();
+            }
+          } catch {
+            // Keep local setup completed even if the runtime does not support workspace.rename or is offline.
+          }
+        } else if (!state.shops.loaded) {
+          pendingFirstRunRename = renameName;
+        }
+      }
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
       if (!cur) return;
+      pendingFirstRunRename = null;
       keepShop(cur.draft);
       writeStored(FIRST_RUN_ASK_KEY, "done");
       writeStored(ONBOARDED_KEY, "1");

@@ -1,12 +1,23 @@
 // The shop switcher's rules (ShopSwitcher.tsx): how its list names each shop and how the keys move through a sidebar menu. The
 // switcher itself is the workspace's name at the top of the menu (WorkspaceMenu.tsx, SideMenus.test.tsx). The notice that a
 // shop's place ended sits in the menu's foot, above the person's name, until dismissed.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
+import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import { setLang } from "../i18n";
 import type { ShopLeft, ShopRow } from "../lib/protocol";
+import { buildGroups, flat } from "../palette/groups";
+import type { PaletteCtx } from "../palette/registry";
+import {
+  activeWorkspaceSwitch,
+  clearWorkspaceSwitchPlaces,
+  registerWorkspaceSwitch,
+  WORKSPACE_SWITCH_ACTION,
+  workspaceSwitchRows,
+} from "../palette/workspaceSwitch";
 import { SideMenu, shopNotice } from "./Sidebar";
 import { moveIn, shopItems, shopLabel } from "./ShopSwitcher";
+import { WorkspaceMenu } from "./WorkspaceMenu";
 
 const A: ShopRow = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 const B: ShopRow = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
@@ -60,6 +71,93 @@ describe("the shop switcher", () => {
     expect(moveIn("Home", 2, 3)).toBe(0);
     expect(moveIn("End", 0, 3)).toBe(2);
     expect(moveIn("a", 0, 3)).toBeNull();
+  });
+
+  it("tells equal workspace names apart by owner and ordinal in the switcher (item 371)", () => {
+    setLang("en");
+    const dupOwnerA: ShopRow = { id: "pilot:1", name: "Baan Mali", owner: "Fon", role: "owner" };
+    const dupHelperB: ShopRow = { id: "pilot:2", name: "Baan Mali", owner: "Noi", role: "helper" };
+    const dupOwnerC: ShopRow = { id: "pilot:3", name: "baan mali", owner: "Fon", role: "owner" };
+    const uniqueD: ShopRow = { id: "pilot:4", name: "Northlight Studio", owner: "Fon", role: "owner" };
+
+    const items = shopItems([dupOwnerA, dupHelperB, dupOwnerC, uniqueD], dupOwnerA.id);
+    expect(items).toEqual([
+      { id: "pilot:1", name: "Baan Mali", role: "Owner · Fon #1", current: true },
+      { id: "pilot:2", name: "Baan Mali", role: "Helper · Noi", current: false },
+      { id: "pilot:3", name: "baan mali", role: "Owner · Fon #2", current: false },
+      { id: "pilot:4", name: "Northlight Studio", role: "Owner", current: false },
+    ]);
+
+    // When two equal-named workspaces have empty owners, ordinals still tell them apart.
+    const ownerless = shopItems(
+      [
+        { id: "s1", name: "Cafe", owner: "", role: "owner" },
+        { id: "s2", name: "Cafe", owner: "", role: "owner" },
+      ],
+      "s1",
+    );
+    expect(ownerless.map((x) => x.role)).toEqual(["Owner #1", "Owner #2"]);
+
+    // WorkspaceMenu renders the disambiguated roles directly in its menu items.
+    const html = renderToString(
+      <WorkspaceMenu name="Baan Mali" list={[dupOwnerA, dupHelperB]} current={dupOwnerA.id} onSwitch={noop} onNew={noop} startOpen />,
+    );
+    expect(html).toContain("Owner · Fon");
+    expect(html).toContain("Helper · Noi");
+  });
+});
+
+describe("command palette workspace switch command (item 371)", () => {
+  const basePaletteCtx = (over: Partial<PaletteCtx> = {}): PaletteCtx => ({
+    lang: "en",
+    bots: [],
+    buddy: null,
+    people: false,
+    places: {},
+    openPage: noop,
+    openHistory: noop,
+    openSettings: noop,
+    newThread: noop,
+    setLanguage: noop,
+    openNewSessionMenu: noop,
+    openKeySheet: noop,
+    openLaneSwitcher: noop,
+    toggleSide: noop,
+    workflows: [],
+    runWorkflow: noop,
+    ...over,
+  });
+
+  it("matches 'switch' in ⌘K, hides the active workspace, tells equal names apart, and calls switchTo", () => {
+    setLang("en");
+    clearWorkspaceSwitchPlaces();
+    const switchTo = vi.fn();
+    const dup1: ShopRow = { id: "ws-a", name: "Baan Mali", owner: "Fon", role: "owner" };
+    const dup2: ShopRow = { id: "ws-b", name: "Baan Mali", owner: "Noi", role: "helper" };
+    const other: ShopRow = { id: "ws-c", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+
+    // Single workspace offers nothing to switch to.
+    expect(workspaceSwitchRows({ list: [dup1], current: dup1.id, switchTo })).toEqual([]);
+
+    const ctx = basePaletteCtx({
+      workspaces: { list: [dup1, dup2, other], current: dup1.id, switchTo },
+    });
+    const rows = flat(buildGroups(ctx, "switch", [])).filter((r) => r.id.startsWith("do:workspace-switch:"));
+    expect(rows.map((r) => ({ id: r.id, label: r.label, hint: r.hint }))).toEqual([
+      { id: "do:workspace-switch:ws-b", label: "Switch workspace: Baan Mali", hint: "Helper · Noi" },
+      { id: "do:workspace-switch:ws-c", label: "Switch workspace: Ran Pa Noi", hint: "Helper" },
+    ]);
+    rows[0]!.run();
+    expect(switchTo).toHaveBeenCalledWith("ws-b");
+
+    // Registered live place is read when ctx.workspaces is omitted and cleared on deliberate sign-out.
+    const unregister = registerWorkspaceSwitch({ list: [dup1, other], current: dup1.id, switchTo });
+    expect(WORKSPACE_SWITCH_ACTION.offer(basePaletteCtx()).map((r) => r.id)).toEqual(["do:workspace-switch:ws-c"]);
+    raiseDraftGen();
+    announceDraftGen();
+    expect(activeWorkspaceSwitch()).toBeNull();
+    expect(WORKSPACE_SWITCH_ACTION.offer(basePaletteCtx())).toEqual([]);
+    unregister();
   });
 });
 
