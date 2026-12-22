@@ -14,12 +14,15 @@ import type { KitLevel } from "@manut/member-grants";
 
 export const CODE_VISIT_KEY = "manut.code.visit";
 export const CODE_PREFS_KEY = "manut.code.preferences";
-/** The cards of the first visit, in the order they are asked. "view" is the fourth (item 251a): what the person wants to see of
- *  Kit's work. A visit kept at "dial" goes on to it, and a finished or skipped visit never comes back for it: the same choice is
- *  always in Settings › Under the hood › Code, as the first three are. */
-export const VISIT_STEPS = ["project", "agent", "dial", "view"] as const;
+/** The cards of the first visit, in the order they are asked. "start" comes first (UX G06 #1114) so a new builder can choose
+ *  Make a page or Open a repository before detailed setup. "view" is last (item 251a): what the person wants to see of Kit's
+ *  work. A visit kept at any earlier step resumes there, and a finished or skipped visit never comes back: detailed choices are
+ *  always in Settings › Under the hood › Code. */
+export const VISIT_STEPS = ["start", "project", "agent", "dial", "view"] as const;
 export type VisitStep = (typeof VISIT_STEPS)[number];
 export type VisitStage = VisitStep | "done";
+/** Entry choice on the first card: describe a page in plain words, or open a repository folder. */
+export type VisitEntry = "page" | "repo";
 interface CodePreferences { project: string | null; agent: AgentId | null }
 type Snapshot = CodePreferences & { stage: VisitStage };
 const listeners = changes();
@@ -49,7 +52,7 @@ export function codePreferences(): Snapshot {
   if (cache) return cache;
   const stage = read(CODE_VISIT_KEY);
   cache = {
-    stage: stage === "done" || VISIT_STEPS.includes(stage as VisitStep) ? stage as VisitStage : "project",
+    stage: stage === "done" || VISIT_STEPS.includes(stage as VisitStep) ? stage as VisitStage : "start",
     ...parseCodePreferences(read(CODE_PREFS_KEY)),
   };
   return cache;

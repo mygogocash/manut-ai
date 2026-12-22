@@ -52,9 +52,21 @@
   flex: none;
 }
 /* the line under the box keeps its chips on one row and lets the folder's name shorten first */
+.next-foot-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .next-ctx {
   flex-wrap: wrap;
   row-gap: 4px;
+}
+.next-loc-details {
+  margin: 0;
+  padding: 0 2px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  line-height: 1.4;
 }
 /* A new lane's draft lists what opens in the lane, each with its key (LaneOpens.tsx), as Paradev's empty workspace does: quiet
    rows under the draft's note, as wide as the chat's box (the thread's own width), the key caps at each row's end. */

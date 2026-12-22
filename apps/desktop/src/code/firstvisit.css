@@ -12,3 +12,28 @@
 .code-choice-agents button[aria-pressed="true"] { border-color: var(--aui-border-strong); background: var(--soft); }
 .code-choice button:focus-visible, .code-choice select:focus-visible { outline: 2px solid var(--aui-border-strong); outline-offset: 2px; }
 .code-choice .dial button:disabled { opacity: .65; cursor: default; }
+
+/* Start choice card: Make a page vs Open a repository (UX G06 #1114) */
+.code-entry-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-top: 12px; }
+.code-entry-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 76px; padding: 14px; border: 1px solid var(--line); border-radius: var(--rad); background: var(--bg); color: var(--ink); text-align: left; cursor: pointer; }
+.code-entry-card:hover { background: var(--soft); }
+.code-entry-card[aria-checked="true"] { border-color: var(--aui-border-strong); background: var(--soft); box-shadow: inset 0 0 0 1px var(--aui-border-strong); }
+.code-entry-title { font-size: var(--fs-14); font-weight: 600; }
+.code-entry-hint { color: var(--aui-muted); font-size: var(--fs-13); line-height: 1.45; }
+
+/* Destination project + machine summary before creation */
+.code-dest { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--rad); background: var(--soft); }
+.code-dest-h { margin: 0; font-size: var(--fs-13); font-weight: 600; color: var(--ink); }
+.code-dest-dl { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.code-dest-dl > div { display: grid; grid-template-columns: minmax(96px, 120px) 1fr; gap: 8px; align-items: baseline; }
+.code-dest-dl dt { color: var(--aui-muted); font-size: var(--fs-13); }
+.code-dest-dl dd { display: flex; flex-direction: column; gap: 2px; margin: 0; font-size: var(--fs-13); color: var(--ink); overflow-wrap: anywhere; }
+.code-dest-path { color: var(--aui-muted); font-size: var(--fs-12); }
+.code-dest-sub { font-size: var(--fs-12); }
+
+/* Progressive initial scope and Ask disclosure */
+.code-perm { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-top: 12px; }
+.code-perm-summary { margin: 0; font-size: var(--fs-13); color: var(--ink); line-height: 1.45; }
+.code-scope-toggle { min-height: 36px; padding: 4px 0; font-size: var(--fs-13); }
+.code-scope-details { display: flex; flex-direction: column; gap: 6px; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--rad); background: var(--bg); }
+.code-scope-details p { margin: 0; font-size: var(--fs-13); color: var(--aui-muted); line-height: 1.45; }
