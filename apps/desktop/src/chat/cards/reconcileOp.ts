@@ -41,14 +41,6 @@ export interface BatchReconcileResult {
   readonly counts: BatchStageCounts;
 }
 
-const STAGE_RANK: Readonly<Record<DeliveryStage, number>> = {
-  unknown: 0,
-  accepted: 1,
-  delivered: 2,
-  read: 3,
-  failed: 2,
-};
-
 /** Maps API action state or desktop delivery status into an explicit stage without inflating accepted -> delivered or delivered -> read. */
 export function deriveDeliveryStage(input: {
   readonly actionState?: string | null;
@@ -72,6 +64,18 @@ export function canReconcileOperation(stage: DeliveryStage): boolean {
   return stage === "unknown" || stage === "accepted";
 }
 
+/** Whether transitioning from `from` to `to` is allowed:
+ *  - Non-terminal stages (`accepted`, `unknown`) may transition between each other (e.g. dispatching -> provider timeout `unknown`)
+ *    and forward to any terminal stage (`delivered`, `read`, `failed`).
+ *  - Terminal stages never regress to `unknown`/`accepted` and never flip between `delivered`/`read` and `failed`. */
+function isAllowedStageTransition(from: DeliveryStage, to: DeliveryStage): boolean {
+  if (from === to) return true;
+  if (from === "unknown" || from === "accepted") return true;
+  if (from === "delivered") return to === "read";
+  // `read` and `failed` are final terminal stages.
+  return false;
+}
+
 /** Reconciles an existing operation against a fresh read-only status lookup. Never invents a new operation ID or regresses terminal receipts. */
 export function reconcileOperation(
   existing: OperationRecord,
@@ -82,10 +86,7 @@ export function reconcileOperation(
     // Offline or unreadable status check preserves exact current state (never fabricates failed or delivered).
     return existing;
   }
-  const existingRank = STAGE_RANK[existing.stage];
-  const fetchedRank = STAGE_RANK[fetched.stage];
-  // Never regress a confirmed receipt (delivered/read) or terminal refusal back to unknown or accepted on a lagging read.
-  if (fetchedRank < existingRank) {
+  if (!isAllowedStageTransition(existing.stage, fetched.stage)) {
     return {
       ...existing,
       ...(existing.providerReceiptId === undefined && fetched.providerReceiptId
@@ -93,16 +94,6 @@ export function reconcileOperation(
         : {}),
       reconciledAt: nowMs,
     };
-  }
-  // Never flip a confirmed delivery to failed, or a terminal refusal to delivered, unless the existing record was non-terminal.
-  if (
-    (existing.stage === "delivered" || existing.stage === "read") &&
-    fetched.stage === "failed"
-  ) {
-    return existing;
-  }
-  if (existing.stage === "failed" && (fetched.stage === "delivered" || fetched.stage === "read")) {
-    return existing;
   }
   return {
     ...existing,
@@ -153,9 +144,22 @@ const STORAGE_PREFIX = "manut.approvalOps.v1:";
 export const MAX_OPERATIONS = 128;
 
 const ledger = new Map<string, OperationRecord>();
+const recordOwners = new Map<string, number | null>();
+const ownerIds = new WeakMap<object, number>();
+let nextOwnerId = 1;
 let hydratedGen: number | null = null;
 let ledgerVersion = 0;
 const listeners = new Set<() => void>();
+
+function ownerIdOf(owner: object): number {
+  let id = ownerIds.get(owner);
+  if (id === undefined) {
+    id = nextOwnerId;
+    nextOwnerId += 1;
+    ownerIds.set(owner, id);
+  }
+  return id;
+}
 
 function storageKey(gen: number): string {
   return `${STORAGE_PREFIX}${gen}`;
@@ -190,6 +194,7 @@ function ensureHydrated(): void {
   if (hydratedGen === gen) return;
   hydratedGen = gen;
   ledger.clear();
+  recordOwners.clear();
   if (typeof sessionStorage === "undefined") return;
   try {
     const raw = sessionStorage.getItem(storageKey(gen));
@@ -213,6 +218,7 @@ function ensureHydrated(): void {
           rec.stage === "unknown")
       ) {
         ledger.set(key, rec as OperationRecord);
+        recordOwners.set(key, null);
       }
     }
   } catch {
@@ -224,30 +230,37 @@ export function ledgerKey(bot: string, requestId: string, shopId?: string): stri
   return `${shopId ?? ""}\0${bot}\0${requestId}`;
 }
 
-/** Records an operation (especially an uncertain / lost-ack approval) with oldest-first eviction at MAX_OPERATIONS. */
-export function recordOperation(record: OperationRecord): OperationRecord {
+/** Records an operation (especially an uncertain / lost-ack approval) with oldest-first eviction at MAX_OPERATIONS.
+ *  When `owner` (e.g. `store.actions`) is supplied, separate in-process store instances never leak uncertain records into one another. */
+export function recordOperation(record: OperationRecord, owner?: object): OperationRecord {
   ensureHydrated();
   const key = ledgerKey(record.bot, record.requestId, record.shopId);
+  const incomingOwner = owner ? ownerIdOf(owner) : null;
+  const prevOwner = recordOwners.get(key) ?? null;
   const prev = ledger.get(key);
-  const merged = prev
-    ? reconcileOperation(
-        prev,
-        {
-          operationId: prev.operationId,
-          stage: record.stage,
-          ...(record.providerReceiptId ? { providerReceiptId: record.providerReceiptId } : {}),
-          ...(record.decidedAt !== undefined ? { decidedAt: record.decidedAt } : {}),
-          ...(record.note !== undefined ? { note: record.note } : {}),
-        },
-        Date.now(),
-      )
-    : record;
+  const sameOwner = incomingOwner === null || prevOwner === null || prevOwner === incomingOwner;
+  const merged =
+    prev && sameOwner && prev.revision === record.revision
+      ? reconcileOperation(
+          prev,
+          {
+            operationId: prev.operationId,
+            stage: record.stage,
+            ...(record.providerReceiptId ? { providerReceiptId: record.providerReceiptId } : {}),
+            ...(record.decidedAt !== undefined ? { decidedAt: record.decidedAt } : {}),
+            ...(record.note !== undefined ? { note: record.note } : {}),
+          },
+          Date.now(),
+        )
+      : record;
   ledger.delete(key);
   ledger.set(key, merged);
+  recordOwners.set(key, incomingOwner);
   while (ledger.size > MAX_OPERATIONS) {
     const oldest = ledger.keys().next().value;
     if (oldest === undefined) break;
     ledger.delete(oldest);
+    recordOwners.delete(oldest);
   }
   persist();
   notify();
@@ -259,9 +272,21 @@ export function getOperationRecord(bot: string, requestId: string, shopId?: stri
   return ledger.get(ledgerKey(bot, requestId, shopId)) ?? null;
 }
 
-export function hasUncertainOperation(bot: string, requestId: string, shopId?: string): boolean {
-  const rec = getOperationRecord(bot, requestId, shopId);
-  return rec !== null && rec.stage === "unknown";
+export function hasUncertainOperation(
+  bot: string,
+  requestId: string,
+  shopId?: string,
+  owner?: object,
+  revision?: number,
+): boolean {
+  ensureHydrated();
+  const key = ledgerKey(bot, requestId, shopId);
+  const rec = ledger.get(key);
+  if (!rec || rec.stage !== "unknown") return false;
+  const recOwner = recordOwners.get(key) ?? null;
+  if (owner !== undefined && recOwner !== null && recOwner !== ownerIdOf(owner)) return false;
+  if (revision !== undefined && rec.revision !== revision) return false;
+  return true;
 }
 
 export function reconcileLedgerOperation(
@@ -297,6 +322,7 @@ export function subscribeOperationLedger(listener: () => void): () => void {
 export function clearOperationLedger(): void {
   const prevGen = hydratedGen ?? draftGen();
   ledger.clear();
+  recordOwners.clear();
   hydratedGen = null;
   if (typeof sessionStorage !== "undefined") {
     try {

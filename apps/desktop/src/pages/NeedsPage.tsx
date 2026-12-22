@@ -21,7 +21,7 @@ import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
-import { askFrom, askText, chatTarget, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
+import { askFrom, askText, chatTarget, getStore, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
 import { ReviewDialog } from "../chat/cards/ReviewDialog";
 import { hasUncertainOperation, operationLedgerVersion, subscribeOperationLedger } from "../chat/cards/reconcileOp";
 import { checkApprovalStatus } from "../chat/cards/respond";
@@ -91,10 +91,14 @@ export interface NeedRow {
   gone?: boolean;
   /** Set when helper access restrictions or an unconfirmed refresh make this approval read-only (#1134). */
   restricted?: string;
+  /** Set when a prior approval attempt lost its acknowledgment and requires read-only Check status (#1153, UX B02). */
+  uncertain?: string;
   /** Opens the focused accessible review dialog directly from Needs you (#1152, UX B01). */
   review?: (trigger: HTMLElement | null) => void;
   /** Reconciles an uncertain lost-ack operation read-only without resending (#1153, UX B02). */
   checkStatus?: () => void;
+  /** True while a Check status lookup is in flight for this row (#1153). */
+  checkingStatus?: boolean;
 }
 
 /** Newest first; asks of the same moment keep their order. The store lists them oldest first, for ⌘J. */
@@ -109,10 +113,13 @@ export function needRows(
   nowMs: number,
   access?: HelperAccessSnapshot | null,
   onReview?: (bot: string, item: ApprovalItem, trigger: HTMLElement | null) => void,
+  onCheckStatus?: (bot: string, item: ApprovalItem) => void,
+  checkMeta?: { readonly checkingKey: string | null; readonly notes: Readonly<Record<string, string>> },
 ): NeedRow[] {
   return newestFirst(selectAsks(s)).map((a) => {
     const { title, action, whole } = askLines(a.item);
     const role = isSessionChat(a.bot) ? "" : (s.bots.find((b) => b.name === chatTarget(a.bot).bot)?.description ?? "");
+    const rowKey = `${a.bot}:${a.item.id}`;
     let restricted: string | undefined;
     if (
       access &&
@@ -125,9 +132,7 @@ export function needRows(
     }
     const uncertain =
       a.item.kind === "approval" && hasUncertainOperation(a.bot, a.item.request_id, a.item.shop?.id);
-    if (uncertain && !restricted) {
-      restricted = t("card.stage.unconfirmed");
-    }
+    const uncertainNote = uncertain ? (checkMeta?.notes[rowKey] ?? t("card.stage.unconfirmed")) : undefined;
     const canOpenReview =
       onReview !== undefined &&
       !restricted &&
@@ -135,8 +140,26 @@ export function needRows(
       a.item.kind === "approval" &&
       !a.item.outdated &&
       a.item.choices.includes("once");
+    const runCheckStatus =
+      uncertain && !restricted && a.item.kind === "approval"
+        ? () => {
+            if (onCheckStatus) {
+              onCheckStatus(a.bot, a.item as ApprovalItem);
+              return;
+            }
+            let liveStore: Pick<ReturnType<typeof getStore>, "getState"> & {
+              actions: Partial<Pick<Actions, "rereadAsks" | "reloadBots">>;
+            };
+            try {
+              liveStore = getStore();
+            } catch {
+              liveStore = { getState: () => s, actions: s };
+            }
+            void checkApprovalStatus(liveStore, a.bot, a.item as ApprovalItem);
+          }
+        : undefined;
     return {
-      key: `${a.bot}:${a.item.id}`,
+      key: rowKey,
       at: a.ts * 1000,
       who: askFrom(s, a.bot),
       kind: a.item.kind,
@@ -151,10 +174,10 @@ export function needRows(
       ...(whole ? { whole: true } : {}),
       asked: whenText(a.ts, nowMs),
       ...(restricted ? { restricted } : {}),
+      ...(uncertainNote && !restricted ? { uncertain: uncertainNote } : {}),
       ...(canOpenReview ? { review: (trigger: HTMLElement | null) => onReview(a.bot, a.item as ApprovalItem, trigger) } : {}),
-      ...(uncertain && a.item.kind === "approval"
-        ? { checkStatus: () => void checkApprovalStatus({ getState: () => s, actions: s }, a.bot, a.item as ApprovalItem) }
-        : {}),
+      ...(runCheckStatus ? { checkStatus: runCheckStatus } : {}),
+      ...(checkMeta?.checkingKey === rowKey ? { checkingStatus: true } : {}),
     };
   });
 }
@@ -270,17 +293,24 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
               {/* The card opens the ask, as the row did: this button reaches over the whole card (needs.css). */}
               <button type="button" className="need-open" onClick={r.open} aria-describedby={id} data-need-stop data-testid="needs-open">
                 {head}
+                {r.uncertain && (
+                  <span className="need-who" role="status" data-testid="needs-uncertain-note">
+                    {r.uncertain}
+                  </span>
+                )}
               </button>
               <div className="need-acts">
                 {r.checkStatus && (
                   <button
                     type="button"
                     className="btn look"
+                    disabled={r.checkingStatus}
+                    aria-busy={r.checkingStatus || undefined}
                     onClick={r.checkStatus}
                     aria-describedby={id}
                     data-testid="needs-check-status"
                   >
-                    {t("card.checkStatus")}
+                    {r.checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
                   </button>
                 )}
                 {r.review && (
@@ -436,6 +466,10 @@ export function NeedsPage() {
   const trackerRef = useRef(createNoticeTracker());
   const accessFocusRef = useRef<HTMLDivElement>(null);
   const accessSeq = useRef(0);
+  const [reviewing, setReviewing] = useState<{ bot: string; item: ApprovalItem; trigger: HTMLElement | null } | null>(null);
+  const [checkingKey, setCheckingKey] = useState<string | null>(null);
+  const [statusNotes, setStatusNotes] = useState<Record<string, string>>({});
+  const checkGen = useRef(0);
   // If a helper is removed from their only workspace, `shops.current` becomes null while `shops.left` records the departure;
   // keep tracking that departed shop id so the removal transition still notifies once instead of resetting.
   const departedOnlyShop = !workspace && prevAccessRef.current ? (s.shops.left.find((l) => l.id === prevAccessRef.current!.shop)?.id ?? "") : "";
@@ -490,9 +524,12 @@ export function NeedsPage() {
   // Reset transition state ONLY on switching to a different workspace (not when the only workspace departs or role changes).
   useEffect(() => {
     accessSeq.current += 1;
+    checkGen.current += 1;
     prevAccessRef.current = null;
     setAccessNotice(null);
     setRetryingAccess(false);
+    setCheckingKey(null);
+    setStatusNotes({});
     setHelperPlace({
       shop: trackedShop,
       place: trackedShop ? cachedHelperPlace(trackedShop) : null,
@@ -574,14 +611,39 @@ export function NeedsPage() {
     focusIfLost(target);
   }, [accessNotice]);
 
-  const [reviewing, setReviewing] = useState<{ bot: string; item: ApprovalItem; trigger: HTMLElement | null } | null>(null);
+  useEffect(() => {
+    const gen = checkGen;
+    return () => {
+      gen.current += 1;
+    };
+  }, []);
+  const handleCheckStatus = useCallback(async (bot: string, item: ApprovalItem) => {
+    const rowKey = `${bot}:${item.id}`;
+    const mine = ++checkGen.current;
+    setCheckingKey(rowKey);
+    try {
+      const res = await checkApprovalStatus(getStore(), bot, item);
+      if (checkGen.current === mine) {
+        setStatusNotes((prev) => ({ ...prev, [rowKey]: res.text }));
+      }
+    } finally {
+      if (checkGen.current === mine) setCheckingKey(null);
+    }
+  }, []);
   // Subscribe to operation ledger changes so lost-ack approvals swap Review for Check status reactively (#1153).
   useSyncExternalStore(subscribeOperationLedger, operationLedgerVersion, () => 0);
   const helperAccess = accessSnap && (accessSnap.role !== "owner" || accessSnap.refreshFailed) ? accessSnap : null;
   const rows = [
     ...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)),
     ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)),
-    ...needRows(s, now, helperAccess, (bot, item, trigger) => setReviewing({ bot, item, trigger })),
+    ...needRows(
+      s,
+      now,
+      helperAccess,
+      (bot, item, trigger) => setReviewing({ bot, item, trigger }),
+      (bot, item) => void handleCheckStatus(bot, item),
+      { checkingKey, notes: statusNotes },
+    ),
   ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   const answered = useAnsweredToday(s.shops);
   const { open, toggle } = useOpenGroups(workspace);

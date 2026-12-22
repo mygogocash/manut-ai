@@ -18,6 +18,9 @@ import { shopAskLines } from "../../lib/shops";
 import { askOpen } from "../../state/selectors";
 import type { AnswerRun, ReviseRun } from "../../state/createStore";
 import { ASK_WORDS_MAX, askWords } from "../../lib/askWords";
+import { maskSecrets, revealHidden } from "../../lib/secrets";
+import { runtimeKind, startedRuntime } from "../../runtime";
+import { sharedHttpHost } from "../../runtime/http";
 import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
@@ -30,6 +33,7 @@ import {
   hasUncertainOperation,
   reconcileLedgerOperation,
   recordOperation,
+  type FetchedOperationStatus,
   type OperationRecord,
 } from "./reconcileOp";
 
@@ -199,7 +203,7 @@ function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revi
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
   // Never re-dispatch an approval whose prior attempt lost its acknowledgment until reconciled via Check status (#1153).
-  if (hasUncertainOperation(bot, now.request_id, now.shop?.id)) {
+  if (hasUncertainOperation(bot, now.request_id, now.shop?.id, store.actions, now.revision ?? 1)) {
     return { kind: "unknown", words: t("card.stage.unconfirmed") };
   }
   return now;
@@ -287,77 +291,151 @@ export async function settleApprovalOutcome(
   const live = canonical(store, bot, item.id).item;
   const shopId = live?.shop?.id ?? item.shop?.id;
   if (settled.kind === "unknown") {
-    recordOperation({
-      operationId: item.request_id,
-      requestId: item.request_id,
-      revision: live?.revision ?? item.revision ?? 1,
-      bot,
-      ...(shopId ? { shopId } : {}),
-      stage: "unknown",
-      note: settled.words,
-    });
+    recordOperation(
+      {
+        operationId: item.request_id,
+        requestId: item.request_id,
+        revision: live?.revision ?? item.revision ?? 1,
+        bot,
+        ...(shopId ? { shopId } : {}),
+        stage: "unknown",
+        note: settled.words,
+      },
+      store.actions,
+    );
   } else if (settled.kind === "accepted" && choice === "once") {
     const stage = deriveDeliveryStage({ delivery: live?.delivery ?? null, actionState: live?.delivery ? undefined : "approved" });
-    recordOperation({
-      operationId: item.request_id,
-      requestId: item.request_id,
-      revision: live?.revision ?? item.revision ?? 1,
-      bot,
-      ...(shopId ? { shopId } : {}),
-      stage,
-      ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
-    });
+    recordOperation(
+      {
+        operationId: item.request_id,
+        requestId: item.request_id,
+        revision: live?.revision ?? item.revision ?? 1,
+        bot,
+        ...(shopId ? { shopId } : {}),
+        stage,
+        ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+      },
+      store.actions,
+    );
   }
   return settled;
 }
 
+/** Maps a reconciled operation stage explicitly to honest user-facing copy (never mislabels failed or accepted as sent once). */
+export function reconcileStatusText(
+  record: Pick<OperationRecord, "stage" | "note">,
+  live?: Pick<ApprovalItem, "resolved" | "sendFailed"> | null,
+): string {
+  switch (record.stage) {
+    case "delivered":
+    case "read":
+      return t("card.reconciledSent");
+    case "accepted":
+      return t("card.stage.waiting");
+    case "failed":
+      if (live?.sendFailed) return revealHidden(maskSecrets(live.sendFailed));
+      if (live?.resolved === "deny") return t(ALLOW_LABEL.deny);
+      return record.note ? revealHidden(maskSecrets(record.note)) : t("card.sendRefused");
+    case "unknown":
+      return t("card.reconciledStillUnknown");
+  }
+}
+
+export interface CheckApprovalStatusOptions {
+  /** Optional read-only refresher for callers or tests; never writes or switches views. */
+  readonly refresh?: () => Promise<FetchedOperationStatus | null | void>;
+}
+
 /** Read-only status reconciliation for an existing approval operation after lost acknowledgment or reopen (item #1153, UX B02).
- *  Refreshes chat state without ever calling respondApproval or reviseApproval, and converges late success cleanly. */
+ *  Forces a fresh read without switching views away from Needs you and without ever calling respondApproval or reviseApproval. */
 export async function checkApprovalStatus(
-  store: Pick<Store, "getState"> & { actions: Partial<Pick<Store["actions"], "selectBot">> },
+  store: Pick<Store, "getState"> & { actions: Partial<Pick<Store["actions"], "rereadAsks" | "reloadBots">> },
   bot: string,
   item: Pick<ApprovalItem, "id" | "request_id" | "revision" | "shop">,
-): Promise<{ readonly record: OperationRecord; readonly reconciled: boolean }> {
-  if (typeof store.actions.selectBot === "function") {
-    try {
-      await store.actions.selectBot(bot);
-    } catch {
-      /* offline or unreachable check preserves unknown state without fabricating a result */
-    }
-  }
-  const live = store.getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
-  const shopId = live?.shop?.id ?? item.shop?.id;
+  opts?: CheckApprovalStatusOptions,
+): Promise<{ readonly record: OperationRecord; readonly reconciled: boolean; readonly text: string }> {
+  const initialLive = store.getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
+  const initialShopId = initialLive?.shop?.id ?? item.shop?.id;
   const existing =
-    getOperationRecord(bot, item.request_id, shopId) ??
+    getOperationRecord(bot, item.request_id, initialShopId) ??
     recordOperation({
       operationId: item.request_id,
       requestId: item.request_id,
-      revision: live?.revision ?? item.revision ?? 1,
+      revision: initialLive?.revision ?? item.revision ?? 1,
       bot,
-      ...(shopId ? { shopId } : {}),
-      stage: deriveDeliveryStage({ delivery: live?.delivery ?? null }),
+      ...(initialShopId ? { shopId: initialShopId } : {}),
+      stage: deriveDeliveryStage({ delivery: initialLive?.delivery ?? null }),
     });
-  if (!live) {
-    return { record: existing, reconciled: false };
+
+  let fetchedFromHost: FetchedOperationStatus | null = null;
+  try {
+    if (opts?.refresh) {
+      const out = await opts.refresh();
+      if (out) fetchedFromHost = { ...out, operationId: existing.operationId };
+    } else if (runtimeKind() === "http") {
+      const setting = startedRuntime();
+      if (setting.mode === "connected") {
+        const out = await sharedHttpHost(setting.origin).checkOperationStatus(existing.operationId);
+        if (out) fetchedFromHost = { ...out, operationId: existing.operationId };
+      }
+    } else if (typeof store.actions.rereadAsks === "function") {
+      await store.actions.rereadAsks();
+    } else if (typeof store.actions.reloadBots === "function") {
+      await store.actions.reloadBots();
+    }
+  } catch {
+    /* offline or unreachable check preserves unknown state without fabricating a result */
   }
-  const nextStage = live.resolved
-    ? deriveDeliveryStage({
-        delivery: live.delivery ?? null,
-        actionState: live.delivery ? undefined : live.resolved === "deny" ? "failed" : "approved",
-      })
-    : "unknown";
-  const updated =
-    reconcileLedgerOperation(
-      bot,
-      item.request_id,
-      {
+
+  const live = store.getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
+  const shopId = live?.shop?.id ?? initialShopId;
+  let fetched: FetchedOperationStatus | null = fetchedFromHost;
+  if (!fetched && live) {
+    if (live.resolved) {
+      if (live.resolved === "deny") {
+        fetched = {
+          operationId: existing.operationId,
+          stage: "failed",
+          note: t(ALLOW_LABEL.deny),
+          ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+        };
+      } else if (live.sendFailed) {
+        fetched = {
+          operationId: existing.operationId,
+          stage: "failed",
+          note: live.sendFailed,
+          ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+        };
+      } else {
+        const stage = deriveDeliveryStage({
+          delivery: live.delivery ?? null,
+          actionState: live.delivery ? undefined : "approved",
+        });
+        fetched = {
+          operationId: existing.operationId,
+          stage,
+          ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+        };
+      }
+    } else if (live.expired) {
+      fetched = {
         operationId: existing.operationId,
-        stage: nextStage,
-        ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
-      },
-      shopId,
-    ) ?? existing;
-  return { record: updated, reconciled: updated.stage !== "unknown" };
+        stage: "failed",
+        note: expiredLabel(live),
+      };
+    } else {
+      fetched = {
+        operationId: existing.operationId,
+        stage: "unknown",
+      };
+    }
+  }
+
+  const updated = fetched
+    ? (reconcileLedgerOperation(bot, item.request_id, fetched, shopId) ?? existing)
+    : existing;
+  const reconciled = updated.stage === "delivered" || updated.stage === "read" || updated.stage === "failed";
+  return { record: updated, reconciled, text: reconcileStatusText(updated, live) };
 }
 
 /** The one reservation every answer to an ask takes, its buttons and its Change alike (item 237n), so two presses at once never both

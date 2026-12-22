@@ -198,11 +198,22 @@ test("lost acknowledgment surfaces Check status with zero auto-retry and reconci
     await shot(page, "settle-once-check-status-dark.png");
 
     // Strictly 1 approval.respond call (zero automatic retry).
+    const firstResponds = await calls("approval.respond");
+    expect(firstResponds).toHaveLength(1);
+    const requestId = String(firstResponds[0]!.params.request_id);
+
+    // Clicking Check status while still unconfirmed reports honestly (never mislabels unknown as sent) with zero extra sends.
+    await checkBtn.click();
+    await expect(tl.getByTestId("card-op-ref")).toHaveText("Still unconfirmed. Nothing was sent again.");
     expect(await calls("approval.respond")).toHaveLength(1);
 
-    // Clicking Check status reconciles read-only (never sends a second approval.respond).
-    await checkBtn.click();
-    await expect(tl.getByTestId("card-op-ref")).toBeVisible();
+    // Late provider delivery confirmation converges the card monotonically to one settled receipt separating Accepted, Delivered, and Read: not reported.
+    await mock("mock.emit", {
+      events: [{ event: "approval.delivery", bot: "kami", request_id: requestId, delivery: "sent", at: Date.now() }],
+    });
+    await expect(tl.getByTestId("card-line")).toContainText("Sent");
+    await expect(tl.getByTestId("card-delivery-stages")).toHaveText("Accepted · Delivered · Read: not reported");
+    await expect(tl.getByTestId("card-check-status")).toHaveCount(0);
     expect(await calls("approval.respond")).toHaveLength(1);
   } finally {
     await ctx.close();

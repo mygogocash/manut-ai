@@ -402,12 +402,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const [reconcileNote, setReconcileNote] = useState<string | null>(null);
   const handleCheckStatus = async () => {
     if (checkingStatus) return;
+    const mine = pickGen.current;
     setCheckingStatus(true);
     try {
       const res = await checkApprovalStatus(getStore(), bot, item);
-      setReconcileNote(res.reconciled ? t("card.reconciledSent") : t("card.reconciledStillUnknown"));
+      if (pickGen.current === mine) setReconcileNote(res.text);
     } finally {
-      setCheckingStatus(false);
+      if (pickGen.current === mine) setCheckingStatus(false);
     }
   };
   const closeChange = () => {

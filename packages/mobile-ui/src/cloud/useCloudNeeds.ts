@@ -407,7 +407,9 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     setNeedsState({ scope: scopeKey, read: effectiveNext });
     setLastSyncedAt(clockRef.current());
     setReadGeneration(seq);
-    // Converge previously unclear or unknown entries once a fresh recent listing reports the authoritative settled decision (#1153).
+    // Converge previously unclear transport attempts once a fresh recent listing reports the recorded approval decision (#1153).
+    // GET /v1/approvals?state=recent returns approval-core record + standing only and carries NO provider delivery state,
+    // so never inflate unclear or unknown approvals into action: "confirmed" from recent listings alone.
     if (effectiveNext.recent.length > 0) {
       const recentByScope = new Map(
         effectiveNext.recent.map((entry) => [requestScopeKey(entry.shop.id, entry.approval.record.request.id), entry] as const),
@@ -416,10 +418,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
         let changed = false;
         const nextMap = new Map(current);
         for (const [key, entry] of current) {
-          const isUncertain =
-            entry.outcome.kind === "unclear" ||
-            (entry.outcome.kind === "decided" && entry.outcome.approved && entry.outcome.action === "unknown");
-          if (!isUncertain) continue;
+          if (entry.outcome.kind !== "unclear") continue;
           const reqScope = requestScopeKey(entry.ask.shop.id, entry.ask.approval.record.request.id);
           const recentEntry = recentByScope.get(reqScope);
           if (!recentEntry || recentEntry.approval.standing.state !== "decided") continue;
@@ -427,9 +426,11 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
           const approved = recentEntry.approval.record.request.options.some(
             (opt) => opt.id === decision.optionId && opt.effect === "approve",
           );
-          const convergedOutcome: Outcome = { kind: "decided", approved, action: "confirmed" };
+          const convergedOutcome: Outcome = approved
+            ? { kind: "decided", approved: true, action: "unknown" }
+            : { kind: "decided", approved: false, action: null };
           const words = outcomeWords(stringsRef.current, convergedOutcome, recentEntry, clockRef.current(), false);
-          nextMap.set(key, { ask: recentEntry, outcome: convergedOutcome, ...words, settled: true });
+          nextMap.set(key, { ask: recentEntry, outcome: convergedOutcome, ...words });
           unclearAt.current.delete(key);
           changed = true;
         }

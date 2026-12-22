@@ -1,7 +1,17 @@
 // @vitest-environment jsdom
-// Operation reconciliation and delivery stage separation unit tests (item #1153, UX B02).
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+// Operation reconciliation, delivery stage separation, Check status refresh, and NeedsPage uncertain-row unit tests (item #1153, UX B02).
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announceDraftGen, raiseDraftGen } from "../../app/draftScope";
+import { setLang } from "../../i18n";
+import { NeedsView, needRows } from "../../pages/NeedsPage";
+import { deliveryStageOf } from "../../runtime/http/answer";
+import type { ShopSnapshot } from "../../runtime/http/shop";
+import { operationStatusOf } from "../../runtime/http/work";
+import { blankState } from "../../state/blank";
+import type { Actions, ApprovalItem, AppState } from "../../state/store";
+import { checkApprovalStatus, reconcileStatusText } from "./respond";
 import {
   canReconcileOperation,
   clearOperationLedger,
@@ -19,6 +29,7 @@ import {
 } from "./reconcileOp";
 
 beforeEach(() => {
+  setLang("en");
   clearOperationLedger();
   sessionStorage.clear();
 });
@@ -155,5 +166,199 @@ describe("reconcileOp (#1153 UX B02)", () => {
     raiseDraftGen();
     announceDraftGen();
     expect(listOperationRecords()).toHaveLength(0);
+  });
+
+  it("allows non-terminal accepted -> unknown timeout transition while still blocking terminal regressions", () => {
+    const accepted: OperationRecord = {
+      operationId: "op-dispatch-1",
+      requestId: "op-dispatch-1",
+      revision: 2,
+      bot: "nam",
+      stage: "accepted",
+    };
+
+    // Valid non-terminal transition: dispatching/approved -> provider timeout ("unknown").
+    const timedOut = reconcileOperation(accepted, { operationId: "op-dispatch-1", stage: "unknown", note: "Provider timed out" }, 1_000);
+    expect(timedOut.stage).toBe("unknown");
+    expect(timedOut.note).toBe("Provider timed out");
+
+    // Late confirmation then advances unknown -> delivered.
+    const delivered = reconcileOperation(timedOut, { operationId: "op-dispatch-1", stage: "delivered", providerReceiptId: "line-42" }, 1_100);
+    expect(delivered.stage).toBe("delivered");
+    expect(delivered.providerReceiptId).toBe("line-42");
+
+    // Terminal regressions remain blocked.
+    expect(reconcileOperation(delivered, { operationId: "op-dispatch-1", stage: "unknown" }, 1_200).stage).toBe("delivered");
+    expect(reconcileOperation(delivered, { operationId: "op-dispatch-1", stage: "accepted" }, 1_300).stage).toBe("delivered");
+    expect(reconcileOperation(delivered, { operationId: "op-dispatch-1", stage: "failed" }, 1_400).stage).toBe("delivered");
+
+    const failed = reconcileOperation(accepted, { operationId: "op-dispatch-1", stage: "failed", note: "LINE refused" }, 1_500);
+    expect(failed.stage).toBe("failed");
+    expect(reconcileOperation(failed, { operationId: "op-dispatch-1", stage: "unknown" }, 1_600).stage).toBe("failed");
+    expect(reconcileOperation(failed, { operationId: "op-dispatch-1", stage: "accepted" }, 1_700).stage).toBe("failed");
+    expect(reconcileOperation(failed, { operationId: "op-dispatch-1", stage: "delivered" }, 1_800).stage).toBe("failed");
+  });
+
+  it("checkApprovalStatus maps every stage honestly without calling selectBot or mislabeling failed/accepted as sent once", async () => {
+    const makeItem = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({
+      kind: "approval",
+      id: "approval-op-1",
+      ts: 1_000,
+      request_id: "op-1",
+      revision: 2,
+      title: "Send reply",
+      command: "",
+      choices: ["once", "deny"],
+      ...over,
+    });
+
+    let currentItem = makeItem();
+    const selectBot = vi.fn();
+    const rereadAsks = vi.fn(async () => {
+      // Simulate refresh mutating live store state (asynchronously observed via store.getState() after await).
+      currentItem = makeItem({ resolved: "once", delivery: "failed", sendFailed: "LINE couldn't send this" });
+      return true;
+    });
+    const fakeStore = {
+      getState: () => ({ chats: { kami: { items: [currentItem] } } }) as unknown as AppState,
+      actions: { rereadAsks, selectBot } as unknown as Partial<Pick<Actions, "rereadAsks" | "reloadBots">>,
+    };
+
+    recordOperation({ operationId: "op-1", requestId: "op-1", revision: 2, bot: "kami", stage: "unknown" });
+    const failedRes = await checkApprovalStatus(fakeStore, "kami", currentItem);
+    expect(selectBot).not.toHaveBeenCalled();
+    expect(rereadAsks).toHaveBeenCalledTimes(1);
+    expect(failedRes.record.stage).toBe("failed");
+    expect(failedRes.text).toBe("LINE couldn't send this");
+    expect(failedRes.text).not.toContain("Sent once");
+
+    // Accepted (delivery waiting) MUST NOT claim "Confirmed on check · Sent once".
+    expect(reconcileStatusText({ stage: "accepted" })).toBe("Delivery waiting");
+    // Declined MUST NOT claim "Confirmed on check · Sent once".
+    expect(reconcileStatusText({ stage: "failed" }, { resolved: "deny" })).toBe("Not approved");
+    // Delivered / read explicitly maps to confirmed sent once.
+    expect(reconcileStatusText({ stage: "delivered" })).toBe("Confirmed on check · Sent once");
+    expect(reconcileStatusText({ stage: "read" })).toBe("Confirmed on check · Sent once");
+    // Unknown stays honest.
+    expect(reconcileStatusText({ stage: "unknown" })).toBe("Still unconfirmed. Nothing was sent again.");
+  });
+
+  it("NeedsPage renders actionable Check status on uncertain rows while blocking Review and not hiding under needs-restricted", () => {
+    const item: ApprovalItem = {
+      kind: "approval",
+      id: "approval-op-uncertain",
+      ts: 1_000,
+      request_id: "op-uncertain",
+      revision: 2,
+      title: "Send reply to คุณเมย์",
+      command: "",
+      choices: ["once", "deny"],
+      words: "รับของได้เวลา 17.30 น.",
+    };
+    recordOperation({ operationId: "op-uncertain", requestId: "op-uncertain", revision: 2, bot: "kami", stage: "unknown" });
+    const base = blankState();
+    const state = {
+      ...base,
+      botsRead: "read" as const,
+      chats: { kami: { items: [item], loaded: true, openError: null } },
+    } as unknown as AppState & Actions;
+    const onReview = vi.fn();
+    const onCheckStatus = vi.fn();
+    const rows = needRows(state, 1_500_000, null, onReview, onCheckStatus);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.restricted).toBeUndefined();
+    expect(rows[0]!.uncertain).toBe("Outcome unconfirmed · Check status before trying again");
+    expect(rows[0]!.review).toBeUndefined();
+    expect(rows[0]!.checkStatus).toBeDefined();
+
+    const html = renderToStaticMarkup(createElement(NeedsView, { rows }));
+    expect(html).toContain('data-testid="needs-check-status"');
+    expect(html).toContain('data-testid="needs-uncertain-note"');
+    expect(html).not.toContain('data-testid="needs-restricted"');
+    expect(html).not.toContain('data-testid="needs-review"');
+
+    rows[0]!.checkStatus!();
+    expect(onCheckStatus).toHaveBeenCalledWith("kami", item);
+    expect(onReview).not.toHaveBeenCalled();
+  });
+
+  it("extracts deliveryStageOf from decide answers and operationStatusOf across raw, askId, and shopAskId scopes", () => {
+    expect(
+      deliveryStageOf({
+        kind: "ok",
+        status: 200,
+        json: { result: { ok: true, decision: { requestId: "act-1" } }, action: "confirmed", receipt: { delivered: true, read: false } },
+      }),
+    ).toEqual({ stage: "delivered", operationId: "act-1" });
+    expect(
+      deliveryStageOf({
+        kind: "ok",
+        status: 200,
+        json: { result: { ok: true, decision: { requestId: "act-1" } }, action: "dispatching" },
+      }),
+    ).toEqual({ stage: "accepted", operationId: "act-1" });
+
+    const snapshot = {
+      viewing: "pilot:shop-a",
+      tasks: [],
+      approvals: [],
+      schedules: [],
+      attention: [],
+      readAt: 1_000,
+      unreadable: [],
+      shops: [
+        {
+          shop: { id: "pilot:shop-a", name: "Shop A", owner: "Fon", role: "owner" },
+          approvals: [],
+          work: {
+            tasks: [
+              {
+                id: "t-1",
+                actions: [
+                  {
+                    id: "act-may",
+                    state: "confirmed",
+                    approvedAt: 900,
+                    dispatchedAt: 950,
+                    raw: { dispatch: { providerOperationId: "line-op-77", receipt: { delivered: true, read: false } } },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+        {
+          shop: { id: "pilot:shop-b", name: "Shop B", owner: "Lek", role: "owner" },
+          approvals: [],
+          work: {
+            tasks: [
+              {
+                id: "t-2",
+                actions: [{ id: "act-may", state: "failed", approvedAt: 800, dispatchedAt: 810, raw: {} }],
+              },
+            ],
+          },
+        },
+      ],
+    } as unknown as ShopSnapshot;
+
+    // Shop-scoped askId matches ONLY its own shop (no cross-shop leakage).
+    expect(operationStatusOf(snapshot, "pilot%3Ashop-a/act-may@2")).toEqual({
+      operationId: "pilot%3Ashop-a/act-may@2",
+      stage: "delivered",
+      providerReceiptId: "line-op-77",
+      decidedAt: 950,
+    });
+    expect(operationStatusOf(snapshot, "pilot%3Ashop-b/act-may@1")).toEqual({
+      operationId: "pilot%3Ashop-b/act-may@1",
+      stage: "failed",
+      decidedAt: 810,
+    });
+    expect(operationStatusOf(snapshot, "act-may@2")).toEqual({
+      operationId: "act-may@2",
+      stage: "delivered",
+      providerReceiptId: "line-op-77",
+      decidedAt: 950,
+    });
   });
 });

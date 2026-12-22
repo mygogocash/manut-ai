@@ -15,7 +15,7 @@ import { deriveDeliveryStage, type FetchedOperationStatus } from "../../chat/car
 import { isObj } from "../../lib/guards";
 import { t } from "../../i18n";
 import type { ActivityEvent, ActivityKind, Job, JobNextAct, JobRow, JobStage, JobStep, TeamState, TraceStep } from "../mission";
-import { isAsk } from "./approvals";
+import { isAsk, parseAskId, parseShopAskId } from "./approvals";
 import { shownTasks } from "./older";
 import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
 import { formatStepOutcome } from "./stepReason";
@@ -357,31 +357,45 @@ export function activityOf(s: ShopSnapshot): ActivityEvent[] {
 
 // ---- the team ------------------------------------------------------------------------------------------------------
 
-/** Read-only status lookup for an existing approval operation ID across the current workspace snapshot (item #1153, UX B02).
+/** Read-only status lookup for an existing approval operation ID (raw actionId, askId, or shopAskId) across the workspace snapshot (item #1153, UX B02).
  *  Separates accepted vs delivered vs read vs failed vs unknown and extracts providerReceiptId when recorded, never resending. */
 export function operationStatusOf(s: ShopSnapshot, operationId: string): FetchedOperationStatus | null {
-  for (const task of shownTasks(s)) {
-    const action = task.actions.find((a) => a.id === operationId);
-    if (!action) continue;
-    const raw = isObj(action.raw) ? action.raw : null;
-    const dispatch = raw && isObj(raw.dispatch) ? raw.dispatch : null;
-    const receipt = dispatch && isObj(dispatch.receipt) ? dispatch.receipt : null;
-    const providerReceiptId =
-      dispatch && typeof dispatch.providerOperationId === "string" && dispatch.providerOperationId
-        ? dispatch.providerOperationId
-        : undefined;
-    const stage = deriveDeliveryStage({
-      actionState: action.state,
-      ...(typeof receipt?.delivered === "boolean" ? { providerDelivered: receipt.delivered } : {}),
-      ...(typeof receipt?.read === "boolean" ? { providerRead: receipt.read } : {}),
-    });
-    const decidedAt = action.dispatchedAt ?? action.approvedAt ?? undefined;
-    return {
-      operationId,
-      stage,
-      ...(providerReceiptId ? { providerReceiptId } : {}),
-      ...(decidedAt !== undefined ? { decidedAt } : {}),
-    };
+  const shopRef = parseShopAskId(operationId);
+  const plainRef = shopRef ? null : parseAskId(operationId);
+  const targetId = shopRef?.id ?? plainRef?.id ?? operationId;
+  const taskLists: readonly ShopTask[][] = shopRef && s.shops
+    ? [s.shops.find((p) => p.shop.id === shopRef.shop)?.work?.tasks ?? []]
+    : s.shops
+      ? [
+          shownTasks(s),
+          ...(s.viewing ? [s.shops.find((p) => p.shop.id === s.viewing)?.work?.tasks ?? []] : []),
+          ...s.shops.filter((p) => p.shop.id !== s.viewing).map((p) => p.work?.tasks ?? []),
+        ]
+      : [shownTasks(s)];
+  for (const tasks of taskLists) {
+    for (const task of tasks) {
+      const action = task.actions.find((a) => a.id === targetId || a.id === operationId);
+      if (!action) continue;
+      const raw = isObj(action.raw) ? action.raw : null;
+      const dispatch = raw && isObj(raw.dispatch) ? raw.dispatch : null;
+      const receipt = dispatch && isObj(dispatch.receipt) ? dispatch.receipt : null;
+      const providerReceiptId =
+        dispatch && typeof dispatch.providerOperationId === "string" && dispatch.providerOperationId
+          ? dispatch.providerOperationId
+          : undefined;
+      const stage = deriveDeliveryStage({
+        actionState: action.state,
+        ...(typeof receipt?.delivered === "boolean" ? { providerDelivered: receipt.delivered } : {}),
+        ...(typeof receipt?.read === "boolean" ? { providerRead: receipt.read } : {}),
+      });
+      const decidedAt = action.dispatchedAt ?? action.approvedAt ?? undefined;
+      return {
+        operationId,
+        stage,
+        ...(providerReceiptId ? { providerReceiptId } : {}),
+        ...(decidedAt !== undefined ? { decidedAt } : {}),
+      };
+    }
   }
   return null;
 }
