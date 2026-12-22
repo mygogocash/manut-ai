@@ -538,9 +538,11 @@ function RoutineDetails({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
         </div>
       )}
       {runs === undefined ? (
-        <p className="small last bad" data-testid="routine-runs-unknown">
-          {t("routines.runs.unknown")}
-        </p>
+        row.lastRun === "unknown" ? (
+          <p className="small last bad" data-testid="routine-runs-unknown">
+            {t("routines.runs.unknown")}
+          </p>
+        ) : null
       ) : runs.length === 0 ? (
         <p className="mut small" data-testid="routine-runs-empty">
           {t("routines.runs.empty")}
@@ -560,7 +562,13 @@ function RoutineDetails({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
                   {line.job && p.run && (
                     <>
                       {" "}
-                      <button type="button" className="lk" onClick={() => p.run!.onSee(line.job!)} data-testid="routine-run-see">
+                      <button
+                        type="button"
+                        className="lk"
+                        aria-label={`${t("routines.last.see")}: ${line.text}`}
+                        onClick={() => p.run!.onSee(line.job!)}
+                        data-testid="routine-run-see"
+                      >
                         {t("routines.last.see")}
                       </button>
                     </>
@@ -580,7 +588,8 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
   const offReason = offReasonLine(row, p.memberNames);
   const busy = p.ui.saving || p.ui.switching !== null || p.ui.removing !== null;
   const switching = p.ui.switching === row.id;
-  const open = p.ui.open === row.id;
+  const canOpen = row.lastRun !== undefined || row.recentRuns !== undefined || routineMemberName(row.member, p.memberNames) !== null;
+  const open = canOpen && p.ui.open === row.id;
   const keep = () => p.dispatch({ type: "keep" });
   // Remove: a question in its row, with the routine still shown and the safe answer holding the focus. Nothing is removed until
   // the owner says so. The two rows are keyed apart, so the question is a new row: React would otherwise reuse the row's buttons for
@@ -606,18 +615,25 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
   return (
     <div key="row" className={rowCls} data-testid="routine" data-routine={row.id}>
       <div className="grow">
-        <button
-          type="button"
-          className="routine-open"
-          aria-expanded={open}
-          aria-controls={open ? `routine-runs-${row.id}` : undefined}
-          title={open ? t("routines.runs.hide") : t("routines.runs.show")}
-          onClick={() => p.dispatch({ type: "toggleOpen", routine: row.id })}
-          data-testid="routine-open"
-        >
-          <span className="mut small">{whenLine(row, p.nowMs)}</span>
-          <span className="strong">{nameLine(row)}</span>
-        </button>
+        {canOpen ? (
+          <button
+            type="button"
+            className="routine-open"
+            aria-expanded={open}
+            aria-controls={open ? `routine-runs-${row.id}` : undefined}
+            title={open ? t("routines.runs.hide") : t("routines.runs.show")}
+            onClick={() => p.dispatch({ type: "toggleOpen", routine: row.id })}
+            data-testid="routine-open"
+          >
+            <span className="mut small">{whenLine(row, p.nowMs)}</span>
+            <span className="strong">{nameLine(row)}</span>
+          </button>
+        ) : (
+          <>
+            <div className="mut small">{whenLine(row, p.nowMs)}</div>
+            <div className="strong">{nameLine(row)}</div>
+          </>
+        )}
         {row.waitingForYou && (
           <div className="chips">
             <span className="tag wait" data-testid="routine-waiting">

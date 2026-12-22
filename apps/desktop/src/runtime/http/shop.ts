@@ -542,7 +542,8 @@ export function decodeRun(v: unknown): TeamRun | null | "unknown" {
   return { status, instant, reason, taskId, ...(progress ? { progress } : {}) };
 }
 
-/** Up to `RECENT_RUNS_LIMIT` (10) recent runs as the API lists them, newest first; undefined when the API did not send a list. */
+/** Up to `RECENT_RUNS_LIMIT` (10) recent runs as the API lists them, newest first; undefined when the API did not send a list
+ *  or sent only entries this build cannot read. */
 function decodeRecentRuns(v: unknown): TeamRun[] | undefined {
   if (!Array.isArray(v)) return undefined;
   const runs: TeamRun[] = [];
@@ -551,6 +552,7 @@ function decodeRecentRuns(v: unknown): TeamRun[] | undefined {
     const decoded = decodeRun(item);
     if (decoded !== null && decoded !== "unknown") runs.push(decoded);
   }
+  if (v.length > 0 && runs.length === 0) return undefined;
   return runs;
 }
 

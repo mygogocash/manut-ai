@@ -7,7 +7,7 @@ import { createRoutine, type ActionKind } from "@manut/routine-rules";
 import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import type { RoutineRow } from "../runtime/routines";
+import { mergeRecentRuns, type RoutineRow } from "../runtime/routines";
 import {
   FORM_ACTIONS,
   FORM_START,
@@ -773,6 +773,15 @@ describe("item 365: opening a routine, paused with everyone, and off reason", ()
 
   it("maps member_off refusal to the localized member-off explanation", () => {
     expect(refusalText("member_off", "raw")).toBe(t("routines.err.memberOff"));
+  });
+
+  it("preserves distinct jobs in mergeRecentRuns when they land in the same second", () => {
+    const first = { status: "done" as const, at: 1_000, reason: null, job: "job-a" };
+    const second = { status: "done" as const, at: 1_000, reason: null, job: "job-b" };
+    expect(mergeRecentRuns([first], second).map((r) => r.job)).toEqual(["job-b", "job-a"]);
+    // Same job still dedupes, and a null-job run at the same instant still dedupes.
+    expect(mergeRecentRuns([first], { ...first, status: "failed" })).toHaveLength(1);
+    expect(mergeRecentRuns([{ status: "running", at: 1_000, reason: null, job: null }], first)).toHaveLength(1);
   });
 });
 

@@ -1231,12 +1231,20 @@ describe("item 237t: the card, the last run and Run it again, as drawn", () => {
     expect(words(between(html, "routine-runs-list"))).toContain("2 of 3 sent, 22 Nov, 10:00");
     expect(words(between(html, "routine-runs-list"))).toContain("Failed 22 Nov, 09:00: the messages could not be read");
     expect(count(between(html, "routine-runs-list"), 'data-testid="routine-run-see"')).toBe(10);
+    expect(html).toContain('aria-label="See the run: 2 of 3 sent, 22 Nov, 10:00"');
+    expect(html).toContain('aria-label="See the run: Failed 22 Nov, 09:00: the messages could not be read"');
 
     // Empty and unknown run histories are shown honestly and distinctly.
     const empty = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: null, recentRuns: [] })]), { run: RUN }, { open: r.id }));
     expect(words(between(empty, "routine-runs-empty"))).toContain("No runs yet.");
     const unknown = draw(memoryPane(ready([])), routinesPane(ready([await row({ lastRun: "unknown", recentRuns: undefined })]), { run: RUN }, { open: r.id }));
     expect(words(between(unknown, "routine-runs-unknown"))).toContain("Could not read past runs.");
+
+    // A shop schedule tracks no run history and must not open to a false red error.
+    const schedule = await row({ id: "sched-1", removable: false, member: undefined, lastRun: undefined, recentRuns: undefined });
+    const schedHtml = draw(memoryPane(ready([])), routinesPane(ready([schedule]), { run: RUN }, { open: schedule.id }));
+    expect(schedHtml).not.toContain('data-testid="routine-open"');
+    expect(schedHtml).not.toContain('data-testid="routine-runs-unknown"');
   });
 
   it("draws honest routine states: Waiting for you, Paused with everyone, member-removed off reason, and switch mid-save ring (item 365)", async () => {

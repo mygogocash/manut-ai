@@ -393,18 +393,8 @@ async function listRoutineRuns(env: RoutineEnv, tenant: string, routineId: strin
   const state = await readRoutines(env, tenant);
   if (!state) return answer({ error: "routines_unavailable" }, 503);
   if (!state.routines.some((routine) => routine.id === routineId)) return answer({ error: "not_found" }, 404);
-  try {
-    const response = await tenantCall(env, tenant,
-      `/routines/runs?tenant=${enc(tenant)}&routineId=${enc(routineId)}&limit=${RECENT_RUNS_LIMIT}`);
-    if (!response.ok) {
-      await response.body?.cancel();
-      return answer({ error: "routines_unavailable" }, 503);
-    }
-    const { runs } = (await response.json()) as { runs?: RoutineRun[] };
-    return answer({ routineId, runs: Array.isArray(runs) ? runs.slice(0, RECENT_RUNS_LIMIT) : [] });
-  } catch {
-    return answer({ error: "routines_unavailable" }, 503);
-  }
+  const runs = state.recentRuns?.[routineId];
+  return answer({ routineId, runs: Array.isArray(runs) ? runs.slice(0, RECENT_RUNS_LIMIT) : [] });
 }
 
 /// The shop's routines and team. For the shop's own session (`withQuestions`) the read also lists what Buddy has still to

@@ -351,7 +351,7 @@ function teamRoutineOf(r: TeamRoutine, ctx?: RoutineRowContext): Routine {
   // rather than dropping it; a run never made, or one this build cannot read, says nothing there. Only a run that ended done or failed
   // goes over: those pages read any status but a done one as a failure, and a skipped, missed or running run is neither.
   const run = r.lastRun && r.lastRun !== "unknown" && (r.lastRun.status === "done" || r.lastRun.status === "failed") ? r.lastRun : null;
-  const pausedWithEveryone = !r.paused && (r.pausedWithEveryone === true || ctx?.teamPaused === true);
+  const pausedWithEveryone = !r.paused && (ctx?.teamPaused !== undefined ? ctx.teamPaused : r.pausedWithEveryone === true);
   const waitingForYou = routineWaitingForYou(r, ctx?.waitingTasks);
   const lastProgress = r.lastRun && r.lastRun !== "unknown" ? runProgressOf(r.lastRun, ctx?.tasks) : null;
   const recentRuns: RoutineLastRun[] | undefined =
