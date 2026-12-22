@@ -11,6 +11,7 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.tag.done": "완료",
   "canvas.tag.stopped": "멈춤",
   "canvas.tag.look": "확인 필요",
+  "canvas.tag.unconfirmed": "확인 안 됨",
   "canvas.tag.paused": "일시 정지됨",
   "canvas.tag.draft": "초안",
   "canvas.steps": "단계",
@@ -57,4 +58,5 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.copied": "복사했어요",
   "canvas.copyFailed": "텍스트를 선택해서 복사하세요",
   "canvas.card.open": "{who}의 초안을 채팅 옆에 열기",
+  "canvas.next.unconfirmed": "보내졌는지 확인하지 못했어요. 다시 시도하기 전에 확인해 주세요.",
 };

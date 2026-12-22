@@ -1676,26 +1676,29 @@ went, once, and answers `{ step: { stepId, state: "done" | "failed" } }`.
   with no text); the other kinds carry no text.
 - `outcome: "failed"` with `code`, one of `origin_not_allowed` (a page was, or went, off the step's origins, and the
   outpost stopped there), `page_unavailable`, `selector_not_found`, `sign_in_refused` (the site refused the saved
-  password), `grant_refused` (the redeem was refused), `submit_refused` (a write step's site refused what was submitted
-  and kept the form), `not_run` (the outpost did not do what the step asks: a kind it does not know, a step missing what
-  its kind needs, or a stop before the step began or, for a write, before anything was typed), `navigation_refused` (a
-  write step, before it pressed anything: the page or one of its frames tried to go off the step's origins, and the
-  outpost refused it and stopped), `sign_in_interrupted` (a sign-in step: the site asked for more than the saved
-  sign-in, such as a check that you are a person or a code, and the outpost stopped; the sign-in is not broken),
-  `timed_out`, `browser_error`; and no text.
+  password), `grant_refused` (the redeem was refused), `submit_refused` (a write step's site would not let the form be
+  submitted as typed before anything was pressed, or an older desktop's refusal), `not_run` (the outpost did not do what
+  the step asks: a kind it does not know, a step missing what its kind needs, or a stop before the step began or, for a
+  write, before anything was typed), `navigation_refused` (a write step, before it pressed anything: the page or one of
+  its frames tried to go off the step's origins, and the outpost refused it and stopped), `sign_in_interrupted` (a
+  sign-in step: the site asked for more than the saved sign-in, such as a check that you are a person or a code, and the
+  outpost stopped; the sign-in is not broken), `timed_out`, `browser_error`, `submit_refused_after_press` (a write
+  step's site kept the form with an error after the submit or button was pressed, so nobody can state that nothing went
+  through); and no text.
 
 This Mac's outpost runs a write step as `docs/browser-control.md` says ("The outpost running write steps"): it types
-nothing until the form and every field are found, presses once, and reports `done` or `submit_refused` from what the
-page shows, or `not_run` for a step it did nothing for. A site that keeps the form as typed and says nothing (a settings
-page) is loaded anew and read back: `done` only when it shows every approved value; otherwise a code that settles not
-known. No new code or field: the outcomes are the ones above.
+nothing until the form and every field are found, presses once, and reports `done` or `submit_refused_after_press` from
+what the page shows after the press (`submit_refused` stays for a refusal before the press, and `not_run` for a step it
+did nothing for). A site that keeps the form as typed and says nothing (a settings page) is loaded anew and read back:
+`done` only when it shows every approved value; otherwise a code that settles not known.
 
 A write step's report also settles its write, first, once the vault holds the report: `done` is `confirmed` (the step's
 id is its `providerOperationId`), a failure the outpost reports only before it submits (`page_unavailable`,
 `selector_not_found`, `sign_in_refused`, `grant_refused`, `submit_refused`, `not_run`, `navigation_refused`) is
-`failed`, and any other is `unknown`, since the site may have taken it (`origin_not_allowed` on a write step means the
-page or a frame went elsewhere once it was pressed). The write stands as the outpost said even when its outcome can no longer land in the
-attempt (the step then reads refused, as below). A write step brings back no text.
+`failed`, and any other (`origin_not_allowed`, `timed_out`, `browser_error`, `submit_refused_after_press`) is `unknown`,
+since the site may have taken it (`origin_not_allowed` on a write step means the page or a frame went elsewhere once it
+was pressed). The write stands as the outpost said even when its outcome can no longer land in the attempt (the step
+then reads refused, as below). A write step brings back no text.
 
 The outcome lands in the attempt's events as two agent events, a tool call in the agent event contract:
 `{ type: "toolStarted", id: stepId, call: { kind: "web", title, output: "", status: "running", edits: [], startedAt } }`
@@ -3079,8 +3082,10 @@ The owner tries a failed step again, skips it, or starts a stopped job again (it
 `act` is `retry`, `skip` or `restart`. `pressId` is the press's own id, made once on the screen (8 to 64 characters of
 `A-Z a-z 0-9 _ -`; the desktop sends a UUID), and `attemptId` the task's newest attempt as the screen read it.
 
-- **What each job offers.** A member's job whose newest attempt failed (or is past its lease or deadline, so it can no longer
-  act) and was not skipped offers `retry` and `skip`. One the owner stopped (`cancelled`) offers `restart` unless an action of the task is `dispatching`
+- **What each job offers.** An `unknown` action blocks retry, skip and restart even after a failure or stop. A new press
+  for an unavailable choice returns 409 `not_offered` without a claim. Otherwise a member's job whose newest attempt
+  failed (or is past its lease or deadline, so it can no longer act) and was not skipped offers `retry` and `skip`.
+  One the owner stopped (`cancelled`) offers `restart` unless an action of the task is `dispatching`
   (a send the owner approved, which a stop does not stop, may still go); one that asked and whose every request was since
   declined or ran out offers `restart`. A request past its time without a decision counts as ran out, though its action is
   still stored `proposed` (`effectiveActionState`). The newest attempt is the last claimed in the task's log; one whose claim

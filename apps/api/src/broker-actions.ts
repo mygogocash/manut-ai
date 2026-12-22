@@ -101,12 +101,33 @@ async function createLinearIssue(
   } catch {
     throw new ProviderFault("provider_bad_json", false);
   }
-  const result = (payload as { data?: { issueCreate?: { success?: boolean; issue?: LinearIssueReceipt } } })
-    .data?.issueCreate;
-  if (!result?.success || !result.issue?.id) {
+  const result =
+    payload !== null && typeof payload === "object" && !Array.isArray(payload)
+      ? (payload as { data?: { issueCreate?: unknown } }).data?.issueCreate
+      : undefined;
+  const issueCreate =
+    result !== null && typeof result === "object" && !Array.isArray(result)
+      ? (result as { success?: unknown; issue?: unknown })
+      : undefined;
+  // Only an explicit `success: false` proves Linear refused to create the issue (permanent failure).
+  // Any other answer without `success: true` and a non-empty string issue id may mean the issue was
+  // created and its receipt was lost or malformed, so it settles `unknown` rather than `failed`.
+  if (issueCreate?.success === false) {
     throw new ProviderFault("provider_rejected", true);
   }
-  return result.issue;
+  const issue =
+    issueCreate?.issue !== null && typeof issueCreate?.issue === "object" && !Array.isArray(issueCreate?.issue)
+      ? (issueCreate.issue as Partial<LinearIssueReceipt>)
+      : undefined;
+  if (issueCreate?.success === true && typeof issue?.id === "string" && issue.id.trim().length > 0) {
+    return {
+      id: issue.id,
+      identifier: typeof issue.identifier === "string" ? issue.identifier : "",
+      title: typeof issue.title === "string" ? issue.title : "",
+      url: typeof issue.url === "string" ? issue.url : "",
+    };
+  }
+  throw new ProviderFault("provider_unconfirmed", false);
 }
 
 export type DispatchOptions = {

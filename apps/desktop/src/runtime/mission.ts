@@ -25,8 +25,9 @@ export const OWNER = "you";
 
 /** Where a job stands, and each step of its timeline. `proposed` waits for the owner; `paused` is what Pause everyone
  *  does to a job that was running; `drafted` is a job that wrote a draft for the owner to read and sent nothing (the
- *  connected runtime's members draft and never send). */
-export type JobStage = "proposed" | "approved" | "working" | "paused" | "sent" | "checked" | "failed" | "cancelled" | "partly" | "drafted";
+ *  connected runtime's members draft and never send); `unconfirmed` means an approved action was handed to its provider
+ *  and its outcome could not be confirmed, so it is neither failed nor done and must not be retried blindly. */
+export type JobStage = "proposed" | "approved" | "working" | "paused" | "sent" | "checked" | "failed" | "unconfirmed" | "cancelled" | "partly" | "drafted";
 
 export interface JobStep {
   stage: JobStage;

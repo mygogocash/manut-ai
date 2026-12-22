@@ -31,12 +31,16 @@ const MONTH = 30 * 86_400_000;
 export const MAX_ZONE_FORMATTERS = 64;
 const zoneFormatters = new Map<string, Intl.DateTimeFormat | null>();
 
-function getZoneFormatter(zone: string, timeZoneName: "longOffset" | "shortOffset"): Intl.DateTimeFormat | null {
-  const key = `${timeZoneName}\0${zone}`;
+function getZoneFormatter(zone: string, format: "longOffset" | "shortOffset" | "dateTime"): Intl.DateTimeFormat | null {
+  const key = `${format}\0${zone}`;
   if (zoneFormatters.has(key)) return zoneFormatters.get(key) ?? null;
   let fmt: Intl.DateTimeFormat | null;
   try {
-    fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName });
+    fmt = format === "dateTime"
+      ? new Intl.DateTimeFormat("en-GB", {
+          timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+        })
+      : new Intl.DateTimeFormat("en-US", { timeZone: zone, timeZoneName: format });
   } catch {
     fmt = null;
   }
@@ -46,6 +50,16 @@ function getZoneFormatter(zone: string, timeZoneName: "longOffset" | "shortOffse
   }
   zoneFormatters.set(key, fmt);
   return fmt;
+}
+
+/** Use the same bounded cache to validate a saved zone and to format the calendar and clock in that zone. */
+export function validTimeZone(zone: string | null | undefined): string | null {
+  const name = zone?.trim();
+  return name && getZoneFormatter(name, "dateTime") ? name : null;
+}
+
+export function dateTimeFormatter(zone: string): Intl.DateTimeFormat | null {
+  return getZoneFormatter(zone.trim(), "dateTime") ?? getZoneFormatter(computerZone() ?? "UTC", "dateTime");
 }
 
 /** The zone's offset from UTC at an instant as the platform spells it ("GMT+07:00"), or null for a name it does not know. */

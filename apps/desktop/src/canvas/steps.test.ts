@@ -30,7 +30,7 @@ describe("a job's steps on the canvas", () => {
   });
 
   it("strikes the step a stop or a pause cut short, keeps finished steps ticked, and reds a failed one", () => {
-    for (const stage of ["cancelled", "paused", "partly"] as JobStage[]) {
+    for (const stage of ["cancelled", "paused", "unconfirmed", "partly"] as JobStage[]) {
       expect(canvasSteps({ stage, trace: [step("read"), step("sending", { result: "running" })] }).map((s) => s.state)).toEqual(["done", "stopped"]);
     }
     expect(canvasSteps({ stage: "failed", trace: [step("read"), step("budget", { result: "fail" })] }).map((s) => s.state)).toEqual(["done", "failed"]);
@@ -85,17 +85,18 @@ describe("what a screen reader hears, and what is announced", () => {
 });
 
 describe("the header", () => {
-  it("says Working, Waiting for you, Done, Stopped or Needs a look, in the kit's tones", () => {
+  it("says Working, Waiting for you, Done, Stopped, Not confirmed or Needs a look, in the kit's tones", () => {
     expect(canvasTag("working")).toEqual({ word: "canvas.tag.working", tone: "work" });
     expect(canvasTag("proposed")).toEqual({ word: "canvas.tag.waiting", tone: "wait" });
     for (const s of ["sent", "checked", "drafted"] as JobStage[]) expect(canvasTag(s).word).toBe("canvas.tag.done");
     expect(canvasTag("cancelled").word).toBe("canvas.tag.stopped");
     expect(canvasTag("failed")).toEqual({ word: "canvas.tag.look", tone: "bad" });
+    expect(canvasTag("unconfirmed")).toEqual({ word: "canvas.tag.unconfirmed", tone: "wait" });
   });
 
   it("treats a job as ended once it no longer works, waits or is paused", () => {
     expect((["proposed", "approved", "working", "paused"] as JobStage[]).map(jobEnded)).toEqual([false, false, false, false]);
-    expect((["sent", "checked", "drafted", "cancelled", "failed", "partly"] as JobStage[]).map(jobEnded)).toEqual([true, true, true, true, true, true]);
+    expect((["sent", "checked", "drafted", "cancelled", "failed", "unconfirmed", "partly"] as JobStage[]).map(jobEnded)).toEqual([true, true, true, true, true, true, true]);
   });
 });
 

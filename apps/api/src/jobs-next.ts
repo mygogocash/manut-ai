@@ -63,12 +63,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /// What the job offers now, as the desktop draws it (apps/desktop/src/runtime/http/work.ts `nextOf`): Try again and Skip for a
 /// newest attempt that failed (or can no longer act: its lease or deadline lapsed) and was not skipped; Start it again for one
 /// the owner stopped, or one that asked and whose every request was declined or ran out, so nothing went or is on its way;
-/// nothing for a job still running, done, skipped, waiting for the owner, or whose send went or may have gone.
+/// nothing for a job still running, done, skipped or waiting. Any unknown action blocks all three choices, even after
+/// a failure or a stop, because the send may have gone out.
 export function nextOffers(found: Pick<JobToRedo, "newest" | "actions">, nowMs: number): JobNextAct[] {
   const { newest, actions } = found;
   const nowS = nowMs / 1000;
   if (newest.status === "active" && newest.leaseUntil > nowS && newest.deadline > nowS) return [];
   if (newest.skippedAt !== undefined) return [];
+  if (actions.includes("unknown")) return [];
   if (newest.outcome === "failed" || newest.status === "active") return ["retry", "skip"];
   // A stop does not stop a send the owner approved that is dispatching, which may still go, so no restart while one is.
   if (newest.outcome === "cancelled") return actions.includes("dispatching") ? [] : ["restart"];

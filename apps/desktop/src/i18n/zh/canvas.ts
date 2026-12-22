@@ -11,6 +11,7 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.tag.done": "已完成",
   "canvas.tag.stopped": "已停止",
   "canvas.tag.look": "需要查看",
+  "canvas.tag.unconfirmed": "未确认",
   "canvas.tag.paused": "已暂停",
   "canvas.tag.draft": "草稿",
   "canvas.steps": "步骤",
@@ -57,4 +58,5 @@ export const canvas: Record<keyof typeof en, string> = {
   "canvas.copied": "已复制",
   "canvas.copyFailed": "请选中文字再复制",
   "canvas.card.open": "在聊天旁边打开 {who} 的草稿",
+  "canvas.next.unconfirmed": "无法确认是否已发出。再试之前请先检查。",
 };

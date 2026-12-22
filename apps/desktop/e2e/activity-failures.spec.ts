@@ -214,14 +214,17 @@ test.describe("failures in the activity log (item 360)", () => {
   });
 
   // A failure says what did not happen, so its title is longer than a line of the log has been. It must wrap inside its row and leave
-  // the tag where a person can see it. Checked at the window's default width and at a narrower one: the window's smallest, 900
-  // (src-tauri/tauri.conf.json), can leave the inspector standing over the list's right edge, which hides every line's tag there,
-  // the unchanged "Sent" line's too, so it is not a width this test can hold the new lines to.
-  for (const width of [1280, 1024]) {
+  // the tag where a person can see it across desktop widths down to the window's smallest, 900px (src-tauri/tauri.conf.json).
+  for (const width of [1280, 1024, 900]) {
     test(`keeps every line's words and its tag where a person can see them at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
       await stubShop(page);
       await openActivity(page);
+      if (width === 900) {
+        // The inspector only opens in a member chat or session. Recheck the layout if Activity ever gains it.
+        await expect(page.getByTestId("window")).not.toHaveClass(/\bpanel-open\b/);
+        await expect(page.getByTestId("details")).toHaveJSProperty("inert", true);
+      }
       const list = page.locator('[data-arrive="activity"]');
       expect(await list.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       for (const id of [UNSURE, ALLOWED, FAILED, LONG]) {

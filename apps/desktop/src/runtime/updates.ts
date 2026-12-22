@@ -71,6 +71,8 @@ export interface SummarySwitch {
   hour: number;
   minute: number;
   timeZone: string;
+  /** Absent or null until there is a saved setting whose zone can be used for exports. */
+  updatedAt?: string | null;
   language: SummaryLanguage;
   maxDailySatang: number | null;
 }

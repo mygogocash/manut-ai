@@ -511,7 +511,8 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   sign_in_refused: "The site refused the saved password.",
   sign_in_interrupted: "The site asked for more than the saved sign-in, such as a check that you are a person or a code, so the outpost stopped there.",
   grant_refused: "There was no sign-in to type.",
-  submit_refused: "The site refused what was submitted and kept the form.",
+  submit_refused: "The site would not take the form as it was typed.",
+  submit_refused_after_press: "The site kept the form with an error after it was pressed.",
   not_run: "The outpost did not run the step, so nothing was submitted.",
   navigation_refused: "The page or one of its frames tried to go to a site the step may not use before anything was pressed, so the outpost stopped and nothing was submitted.",
   timed_out: "The step took too long.",
@@ -544,10 +545,9 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
 };
 
 /// What a failed write step's report means for the form, in place of the general words. The API settles a write from the code
-/// (`NOTHING_SUBMITTED` in apps/api/src/browser-writes.ts): after these codes the outpost had typed and sent nothing, so the
-/// write failed; after any other it cannot be said that the site did not take it, so the write is not known. `submit_refused`,
-/// `not_run` and `navigation_refused` are about writes already, and their general words say so. Since the outpost tells
-/// the page's frames from the page, `origin_not_allowed` on a write means the page or a frame went elsewhere once it was
+/// (`NOTHING_SUBMITTED` in apps/api/src/browser-writes.ts). Older outposts could report `submit_refused` after pressing,
+/// so its general words describe only the refusal. `not_run` and `navigation_refused` also keep their general words.
+/// Since the outpost tells the page's frames from the page, `origin_not_allowed` on a write means the page or a frame went elsewhere once it was
 /// pressed (before it, the outpost says `navigation_refused`).
 const WRITE_REPORT_REASONS: Readonly<Record<string, string>> = {
   page_unavailable: "The page did not load, so nothing was submitted.",
@@ -557,6 +557,7 @@ const WRITE_REPORT_REASONS: Readonly<Record<string, string>> = {
   origin_not_allowed: "The page or one of its frames went off the page's site. It is not known whether the site took the form.",
   timed_out: "The step took too long. It is not known whether the site took the form.",
   browser_error: "The browser stopped part way. It is not known whether the site took the form.",
+  submit_refused_after_press: "The site kept the form with an error after it was pressed. It is not known whether the site took the form.",
 };
 
 /// The refusals of a write step's report that come after the write was settled from it: the switches, the owner's consent, and

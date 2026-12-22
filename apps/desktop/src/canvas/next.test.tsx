@@ -42,6 +42,13 @@ describe("the offers by the job's state", () => {
     }
   });
 
+  it("offers nothing for an unconfirmed job and warns the person to check before trying again (item 360b)", () => {
+    expect(jobOffers(of("unconfirmed"))).toEqual([]);
+    expect(noOfferLine(of("unconfirmed", []))).toBe("canvas.next.unconfirmed");
+    expect(noOfferLine({ stage: "unconfirmed" })).toBe("canvas.next.unconfirmed");
+    expect(noOfferLine({ stage: "unconfirmed", redo: true })).toBe("canvas.next.unconfirmed");
+  });
+
   it("offers only what the runtime has a road for, and says so when it has none rather than draw a button", () => {
     expect(jobOffers(of("failed", ["skip"]))).toEqual(["skip"]);
     expect(noOfferLine(of("failed", ["skip"]))).toBeNull();
@@ -124,6 +131,14 @@ describe("the job canvas, mounted, with its offers", () => {
     await mount(failed);
     expect(q("job-next-retry")).toBeNull();
     expect(q("job-next-none")?.textContent).toBe("This step can't be tried again from here yet.");
+  });
+
+  it("warns to check first and draws no retry buttons when the job's outcome is unconfirmed", async () => {
+    await mount({ ...(await demoJob("deposit-reminder")), stage: "unconfirmed", next: [] });
+    expect(q("job-next-retry")).toBeNull();
+    expect(q("job-next-skip")).toBeNull();
+    expect(q("job-next-restart")).toBeNull();
+    expect(q("job-next-none")?.textContent).toBe("We could not confirm whether this went out. Check before you try it again.");
   });
 
   it("sends a press once: a second press while the first is on its way does nothing", async () => {
