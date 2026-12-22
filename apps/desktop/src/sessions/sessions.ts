@@ -3001,9 +3001,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /**
-   * Switch a chat session between its chat and its agent's terminal. Claude Code's and Codex's terminal continue the
-   * same conversation (`--resume`, `codex resume`), and coming back continues it in the chat; every other agent's terminal
-   * starts its TUI fresh while its chat stays as it was (item 258).
+   * Switch a chat session between its chat and its agent's terminal. Claude Code, Codex, OpenCode, Grok and Gemini CLI
+   * continue the same conversation in terminal view (`--resume`, `codex resume`, `--session`), and coming back continues
+   * it in the chat; every other agent's terminal starts its TUI fresh while its chat stays as it was (items 258, 258d).
    */
   const switching = new Set<string>();
   const setView = async (id: string, view: "chat" | "terminal") => {
@@ -3035,6 +3035,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         note(id, null);
         patchRec(id, { view });
       } else {
+        // If the chat never stopped (the switch to Terminal happened before the conversation id arrived, so the terminal
+        // started fresh), return to the already-running chat instead of spawning a duplicate writer on the same id.
+        if (procs.has(id)) {
+          patchRec(id, { view });
+          return;
+        }
         // The terminal's program must be closed before the chat resumes its conversation, or both write to it. A refused close keeps
         // the view on the terminal, as the chat's refused close keeps it on the chat (CodeRabbit on #526).
         if (!(await closeTermChecked(id))) {

@@ -2395,6 +2395,8 @@ class MockChat {
     this.session = resume ?? `${agent}-mock-${Math.random().toString(16).slice(2, 10)}-0000-0000-000000000000`;
     if (agent === "claude" && !resume) this.session = "11111111-2222-4333-8444-555555555555";
     if (agent === "opencode" && !resume) this.session = "ses_e34e28c01ffeKlpLA61p3XV1cy";
+    if (agent === "grok" && !resume) this.session = "01a218bc-0000-7000-8000-000000000003";
+    if (agent === "gemini" && !resume) this.session = "22222222-3333-4444-8555-666666666666";
     // the id a real OmO 5.1.56 session reported (its subagents' records are keyed by it; mock.sessionRun agent omo)
     if (agent === "omo" && !resume) this.session = "01a1ce7b-1c30-7e45-8913-aa00b3b32296";
     if (how.fork) this.session = crypto.randomUUID();
