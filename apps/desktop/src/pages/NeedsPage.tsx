@@ -21,7 +21,8 @@ import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
-import { askFrom, askText, chatTarget, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
+import { askFrom, askText, chatTarget, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
+import { ReviewDialog } from "../chat/cards/ReviewDialog";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { MenuIcon } from "../sidebar/menuIcons";
@@ -88,6 +89,8 @@ export interface NeedRow {
   gone?: boolean;
   /** Set when helper access restrictions or an unconfirmed refresh make this approval read-only (#1134). */
   restricted?: string;
+  /** Opens the focused accessible review dialog directly from Needs you (#1152, UX B01). */
+  review?: (trigger: HTMLElement | null) => void;
 }
 
 /** Newest first; asks of the same moment keep their order. The store lists them oldest first, for ⌘J. */
@@ -97,7 +100,12 @@ export function newestFirst(asks: readonly Ask[]): Ask[] {
 
 /** The rows for every open ask in the store, newest first, each opening its chat on the ask.
  *  When `access` is provided for a helper workspace (or failed access refresh), approval actions are recomputed fail-closed (#1134). */
-export function needRows(s: AppState & Actions, nowMs: number, access?: HelperAccessSnapshot | null): NeedRow[] {
+export function needRows(
+  s: AppState & Actions,
+  nowMs: number,
+  access?: HelperAccessSnapshot | null,
+  onReview?: (bot: string, item: ApprovalItem, trigger: HTMLElement | null) => void,
+): NeedRow[] {
   return newestFirst(selectAsks(s)).map((a) => {
     const { title, action, whole } = askLines(a.item);
     const role = isSessionChat(a.bot) ? "" : (s.bots.find((b) => b.name === chatTarget(a.bot).bot)?.description ?? "");
@@ -111,6 +119,12 @@ export function needRows(s: AppState & Actions, nowMs: number, access?: HelperAc
       const decision = canActOnApproval(access, a.item);
       if (!decision.allowed) restricted = denialMessage(decision.reason, access);
     }
+    const canOpenReview =
+      onReview !== undefined &&
+      !restricted &&
+      a.item.kind === "approval" &&
+      !a.item.outdated &&
+      a.item.choices.includes("once");
     return {
       key: `${a.bot}:${a.item.id}`,
       at: a.ts * 1000,
@@ -127,6 +141,7 @@ export function needRows(s: AppState & Actions, nowMs: number, access?: HelperAc
       ...(whole ? { whole: true } : {}),
       asked: whenText(a.ts, nowMs),
       ...(restricted ? { restricted } : {}),
+      ...(canOpenReview ? { review: (trigger: HTMLElement | null) => onReview(a.bot, a.item as ApprovalItem, trigger) } : {}),
     };
   });
 }
@@ -244,6 +259,17 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
                 {head}
               </button>
               <div className="need-acts">
+                {r.review && (
+                  <button
+                    type="button"
+                    className="btn look"
+                    onClick={(e) => r.review?.(e.currentTarget)}
+                    aria-describedby={id}
+                    data-testid="needs-review"
+                  >
+                    {t("card.review")}
+                  </button>
+                )}
                 <button type="button" className="btn look" onClick={r.open} aria-describedby={id} data-testid="needs-look">
                   {t("home.look")}
                 </button>
@@ -524,8 +550,13 @@ export function NeedsPage() {
     focusIfLost(target);
   }, [accessNotice]);
 
+  const [reviewing, setReviewing] = useState<{ bot: string; item: ApprovalItem; trigger: HTMLElement | null } | null>(null);
   const helperAccess = accessSnap && (accessSnap.role !== "owner" || accessSnap.refreshFailed) ? accessSnap : null;
-  const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)), ...needRows(s, now, helperAccess)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  const rows = [
+    ...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)),
+    ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)),
+    ...needRows(s, now, helperAccess, (bot, item, trigger) => setReviewing({ bot, item, trigger })),
+  ].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   const answered = useAnsweredToday(s.shops);
   const { open, toggle } = useOpenGroups(workspace);
   const col = useRef<HTMLDivElement>(null);
@@ -560,5 +591,17 @@ export function NeedsPage() {
           }
         : undefined;
 
-  return <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} open={open} onToggle={toggle} listRef={col} focus={focus} access={accessProps} />;
+  return (
+    <>
+      <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} open={open} onToggle={toggle} listRef={col} focus={focus} access={accessProps} />
+      {reviewing && (
+        <ReviewDialog
+          bot={reviewing.bot}
+          item={reviewing.item}
+          returnFocusTo={reviewing.trigger}
+          onClose={() => setReviewing(null)}
+        />
+      )}
+    </>
+  );
 }

@@ -5,8 +5,8 @@
 // function.
 import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
 import { whenText } from "@manut/format";
-import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse } from "@manut/ui-kit";
-import type { ReactNode } from "react";
+import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, TwoStepConfirm } from "@manut/ui-kit";
+import { useState, type ReactNode } from "react";
 import type { AppStrings } from "../strings/app";
 import { answerable, detailOf, optionFor, outcomeSettles, type Outcome } from "./asks";
 import { whoDecided, type Ask, type NeedsRead } from "./needs";
@@ -23,6 +23,63 @@ function CheckIcon() {
     <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">
       <path d="M3.5 8.5l3 3 6-7" />
     </svg>
+  );
+}
+
+/** Disclosure holding the shared TwoStepConfirm control so `AskCard` itself stays hook-free (item #1152, UX B01). */
+function AccessibleConfirmDisclosure({
+  s,
+  confirmKey,
+  disabled,
+  busy,
+  describedBy,
+  onConfirm,
+}: {
+  s: AppStrings;
+  confirmKey: string;
+  disabled: boolean;
+  busy: boolean;
+  describedBy: string;
+  onConfirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details open={open} data-testid="ask-two-step-disclosure">
+      <summary
+        className="mut"
+        style={{ minHeight: 44, display: "flex", alignItems: "center", cursor: "pointer", fontSize: 13 }}
+        data-testid="ask-two-step-summary"
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen((was) => !was);
+        }}
+      >
+        {s.confirm.twoStepConfirm}
+      </summary>
+      {open && (
+        <div style={{ paddingTop: 8 }}>
+          <TwoStepConfirm
+            confirmKey={confirmKey}
+            onConfirm={onConfirm}
+            disabled={disabled}
+            busy={busy}
+            busyLabel={s.approving}
+            holdLabel={s.confirm.holdToConfirm}
+            holdingLabel={s.confirm.holdingLabel}
+            releaseLabel={s.confirm.releaseLabel}
+            stepOneLabel={s.confirm.twoStepConfirm}
+            stepTwoLabel={s.confirm.confirmSend}
+            cancelLabel={s.confirm.cancelConfirm}
+            cancelledLabel={s.confirm.confirmCancelled}
+            disarmedLabel={s.confirm.confirmDisarmed}
+            armedAnnouncement={s.confirm.armedAnnouncement}
+            describedBy={describedBy}
+            testId="ask-confirm"
+            minTouch
+          />
+        </div>
+      )}
+    </details>
   );
 }
 
@@ -162,9 +219,14 @@ export function AskCard({
       </p>
       <div style={{ padding: "12px 14px", borderRadius: "var(--rad)", background: "var(--soft)" }}>
         {parts.recipient && (
-          <div id={toId} className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
-            {s.recipientLine(parts.recipient)}
-          </div>
+          <>
+            <div className="mut" style={{ fontSize: 12, fontWeight: 500 }} data-testid="ask-check-recipient">
+              {s.confirm.checkRecipient}
+            </div>
+            <div id={toId} className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
+              {s.recipientLine(parts.recipient)}
+            </div>
+          </>
         )}
         {parts.label && (
           <div className="mut" style={{ fontSize: 12.5, fontWeight: 500 }}>
@@ -252,6 +314,16 @@ export function AskCard({
             </button>
           )}
         </div>
+      )}
+      {offers && hasApprove && (
+        <AccessibleConfirmDisclosure
+          s={s}
+          confirmKey={`${ask.shop.id}/${request.id}@${request.revision}:${parts.words}`}
+          disabled={busy !== null || waiting}
+          busy={busy === "approve"}
+          describedBy={named}
+          onConfirm={() => onAnswer("approve")}
+        />
       )}
       {!settled && extra}
       {!settled && request.expiresAt !== undefined && (

@@ -178,6 +178,19 @@ export type AppStrings = {
   approving: string;
   decline: string;
   declining: string;
+  /// Accessible confirmation and recipient check labels (item #1152, UX B01).
+  confirm: {
+    checkRecipient: string;
+    twoStepConfirm: string;
+    holdToConfirm: string;
+    holdingLabel: string;
+    releaseLabel: string;
+    confirmSend: string;
+    cancelConfirm: string;
+    confirmCancelled: string;
+    confirmDisarmed: string;
+    armedAnnouncement: string;
+  };
   /// Who may decide what, as approval-core's `mayDecide` says: a helper sees why a request waits for the owner.
   ownerOnly: (kind: string) => string;
   waitsFor: (owner: string) => string;
@@ -737,6 +750,18 @@ export const en: AppStrings = {
   approving: "Approving",
   decline: "Decline",
   declining: "Declining",
+  confirm: {
+    checkRecipient: "Check recipient before sending",
+    twoStepConfirm: "Two-step confirm",
+    holdToConfirm: "Hold to approve",
+    holdingLabel: "Keep holding…",
+    releaseLabel: "Release to approve",
+    confirmSend: "Confirm and send",
+    cancelConfirm: "Cancel",
+    confirmCancelled: "Confirmation cancelled. Nothing was sent.",
+    confirmDisarmed: "The request changed. Review and confirm again.",
+    armedAnnouncement: "Step 2 ready. Confirm and send, or press Escape to cancel.",
+  },
   ownerOnly: (kind) => OWNER_ONLY[kind] ?? "Only the owner can decide this.",
   waitsFor: (owner) => `It waits for ${owner}.`,
   outdated: "This needs a newer Manut AI to answer. Open Manut AI on the Mac.",

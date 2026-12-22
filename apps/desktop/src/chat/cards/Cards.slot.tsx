@@ -39,6 +39,7 @@ import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
+import { ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
 
 export { STILL_SENDING_MS };
@@ -387,6 +388,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const [changing, setChanging] = useState(false);
   const [draft, setDraft] = useState("");
   const changeBtn = useRef<HTMLButtonElement>(null);
+  // Focused review dialog with accessible hold + two-step confirmation (item #1152, UX B01)
+  const [reviewing, setReviewing] = useState(false);
+  const reviewBtn = useRef<HTMLButtonElement>(null);
   const closeChange = () => {
     setChanging(false);
     // the editor is gone after this render; its Change button is back and takes the focus
@@ -460,7 +464,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     const hadCardFocus = inCardRef.current || answeredHereRef.current || (resolved && changing);
     inCardRef.current = false;
     answeredHereRef.current = false;
-    if (!hadCardFocus || !focusLost()) return;
+    if (reviewing || !hadCardFocus || !focusLost()) return;
 
     if (item.resolved && item.sendFailed) {
       focusIfLost(failedCardRef.current);
@@ -483,7 +487,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       return;
     }
     focusIfLost(resolvedLine.current);
-  }, [isOpen, item, bot, resolved, changing, safeRecipient]);
+  }, [isOpen, item, bot, resolved, changing, reviewing, safeRecipient]);
 
   const liveRegion = (
     <span ref={liveRef} className="card-vh" role="status" aria-live="polite" aria-atomic="true" data-testid="card-live">
@@ -491,11 +495,26 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     </span>
   );
 
+  const reviewDialog = reviewing ? (
+    <ReviewDialog
+      bot={bot}
+      item={item}
+      returnFocusTo={reviewBtn.current}
+      onClose={() => {
+        setReviewing(false);
+        if (!reviewBtn.current?.isConnected) {
+          (resolvedLine.current ?? failedCardRef.current)?.focus();
+        }
+      }}
+    />
+  ) : null;
+
   if (item.resolved) {
     if (item.sendFailed) {
       return (
         <>
           <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} />
+          {reviewDialog}
           {liveRegion}
         </>
       );
@@ -504,6 +523,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     return (
       <>
         <Line icon={denied ? "✕" : "✓"} text={settledText(bot, item)} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />
+        {reviewDialog}
         {liveRegion}
       </>
     );
@@ -519,6 +539,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         <>
           <Line icon="–" text={expText} detail={detail} testid="card-line" lineRef={resolvedLine} />
           <ChangeEditor bot={bot} item={item} draft={draft} setDraft={setDraft} ended onClose={closeChange} />
+          {reviewDialog}
           {liveRegion}
         </>
       );
@@ -528,11 +549,13 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       <>
         {line}
         <AskAgain bot={bot} item={item} />
+        {reviewDialog}
         {liveRegion}
       </>
     ) : (
       <>
         {line}
+        {reviewDialog}
         {liveRegion}
       </>
     );
@@ -541,6 +564,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     return (
       <>
         <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={resolvedLine} />
+        {reviewDialog}
         {liveRegion}
       </>
     );
@@ -583,7 +607,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     if (e === null) setNote(null);
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (elsewhere || changing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    if (elsewhere || changing || reviewing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const b = shown.find((x) => x.key === e.key);
     if (!b) return;
     e.preventDefault();
@@ -756,6 +780,19 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             </button>
           );
         })}
+        {/* Focused review before sending (item #1152): placed after answer choices and before Change */}
+        {item.choices.includes("once") && !elsewhere && !kept && !outdated && (
+          <button
+            ref={reviewBtn}
+            type="button"
+            className="card-btn soft"
+            disabled={!!busy}
+            onClick={() => setReviewing(true)}
+            data-testid="card-review"
+          >
+            {t("card.review")}
+          </button>
+        )}
         {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
         {canChange(item) && !elsewhere && !kept && (
           <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => {
@@ -797,6 +834,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
       {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
       </div>
+      {reviewDialog}
       {liveRegion}
     </>
   );

@@ -1,0 +1,487 @@
+// Focused approval review dialog shared by chat cards and Needs you (item #1152, UX B01):
+// displays the initiating member, workspace, recipient, channel/source, exact message text, revision, and effect
+// before any irreversible confirmation. Pairs cancelable hold-to-confirm with an equivalent two-step button
+// (@manut/ui-kit TwoStepConfirm), bumps revision via reviseOnly on edit (synchronously disarming prior confirmations),
+// keeps decline/defer/back non-sending, and fails closed on stale, expired, removed, wrong-workspace, or unauthorized states.
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { Banner, Button, Tag, TwoStepConfirm } from "@manut/ui-kit";
+import { useNow } from "../../elsewhere/useNow";
+import { t } from "../../i18n";
+import { ASK_WORDS_MAX } from "../../lib/askWords";
+import { composing } from "../../lib/ime";
+import { maskCommand, maskSecrets, revealHidden } from "../../lib/secrets";
+import { AccessChangedNotice } from "../../pages/AccessChangedNotice";
+import {
+  canActOnApproval,
+  denialMessage,
+  deriveStoreAccessSnapshot,
+  useCachedHelperPlace,
+  type AccessTransition,
+  type ActionDenialReason,
+  type HelperAccessSnapshot,
+} from "../../pages/helperAccess";
+import { getStore, shopName, useStore, type ApprovalItem } from "../../state/store";
+import { Icon } from "../../ui/icons";
+import { canChange } from "./AskChange";
+import { ALLOW_LABEL, expiredLabel, reviseOnly, settleApprovalOutcome } from "./respond";
+import { useStillSending } from "./stillSending";
+
+const THAI_RE = /[\u0E00-\u0E7F]/;
+
+function langOf(text: string): "th" | undefined {
+  return THAI_RE.test(text) ? "th" : undefined;
+}
+
+function sourceLabel(item: ApprovalItem): string {
+  switch (item.approvalKind) {
+    case "reply":
+    case "message":
+      return t("card.review.sourceReply");
+    case "money":
+    case "payment_confirmation":
+      return t("card.review.sourceMoney");
+    case "public_post":
+      return t("card.review.sourcePost");
+    default:
+      return item.words !== undefined ? t("card.review.sourceReply") : t("card.review.sourceAction");
+  }
+}
+
+function effectLabel(item: ApprovalItem): string {
+  const isReply = item.approvalKind === "reply" || item.approvalKind === "message" || item.words !== undefined;
+  if (isReply) {
+    return item.recipient ? t("card.review.effectReplyTo", { recipient: item.recipient }) : t("card.review.effectReply");
+  }
+  return t("card.review.effectAction");
+}
+
+function blockedTransition(reason: ActionDenialReason, snap: HelperAccessSnapshot | null): AccessTransition {
+  const shop = snap?.shop ?? "";
+  const workspace = snap?.shopName ?? "";
+  const owner = snap?.owner ?? "";
+  if (reason === "removed") {
+    return {
+      key: `${shop}:removed:review`,
+      shop,
+      shopName: workspace,
+      owner,
+      kind: "removed",
+      lostSees: [],
+      hours: null,
+      left: snap?.left ?? null,
+      mustDismissReview: true,
+    };
+  }
+  if (reason === "outside_hours") {
+    return {
+      key: `${shop}:hours_outside:review`,
+      shop,
+      shopName: workspace,
+      owner,
+      kind: "hours_outside",
+      lostSees: [],
+      hours: snap?.hours ?? null,
+      left: null,
+      mustDismissReview: true,
+    };
+  }
+  return {
+    key: `${shop}:role:review`,
+    shop,
+    shopName: workspace,
+    owner,
+    kind: "role_reduced",
+    lostSees: [],
+    hours: null,
+    left: null,
+    mustDismissReview: true,
+  };
+}
+
+export interface ReviewDialogProps {
+  readonly bot: string;
+  readonly item: ApprovalItem;
+  /** Element to restore keyboard focus to when the dialog closes. */
+  readonly returnFocusTo?: HTMLElement | null;
+  readonly onClose: () => void;
+}
+
+export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialogProps) {
+  const store = useStore();
+  const titleId = useId();
+  const summaryId = useId();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const editBoxRef = useRef<HTMLTextAreaElement>(null);
+  const genRef = useRef(0);
+
+  // Capture the workspace this review opened under so switching workspaces mid-review fails closed.
+  const [openedShop] = useState<string | null>(() => item.shop?.id ?? store.shops?.current ?? null);
+  const canonical =
+    store.chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
+  const shown = canonical ?? item;
+
+  const shopId = shown.shop?.id ?? openedShop;
+  const cachedPlace = useCachedHelperPlace(shopId);
+  const nowMs = useNow(cachedPlace?.hours != null, 5_000);
+  const accessSnap =
+    shown.shop && store.shops
+      ? deriveStoreAccessSnapshot(store.shops, shown.shop.id, {
+          place: cachedPlace,
+          nowMs,
+          fallbackShop: { name: shown.shop.name, owner: shown.shop.owner, role: shown.shop.role },
+        })
+      : null;
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(() => shown.words ?? "");
+  const [busy, setBusy] = useState<"approve" | "decline" | "revise" | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const stillSending = useStillSending(busy === "approve");
+
+  useEffect(() => {
+    const g = genRef;
+    return () => {
+      g.current += 1;
+    };
+  }, []);
+
+  // Place initial focus on the heading (never on confirm controls) so an accidental Enter can never approve.
+  useLayoutEffect(() => {
+    headingRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    if (editing) editBoxRef.current?.focus();
+  }, [editing]);
+
+  const closeAndRestoreFocus = useCallback(() => {
+    if (busy !== null) return;
+    genRef.current += 1;
+    if (returnFocusTo && returnFocusTo.isConnected) {
+      returnFocusTo.focus();
+    }
+    onClose();
+  }, [busy, onClose, returnFocusTo]);
+
+  const botInfo = store.bots.find((b) => b.name === bot);
+  const memberName = shown.member || botInfo?.display_name || bot;
+  const workspaceLabel = shown.shop ? shopName(store, shown.shop) : (store.shops?.list.find((r) => r.id === openedShop)?.name ?? "");
+  const exactText = shown.words ?? shown.command ?? shown.title;
+  const displayedText =
+    shown.words !== undefined
+      ? revealHidden(maskSecrets(shown.words))
+      : shown.command
+        ? shown.whole
+          ? revealHidden(maskSecrets(shown.command))
+          : maskCommand(shown.command)
+        : revealHidden(maskSecrets(shown.title));
+  const wrongShop = openedShop !== null && store.shops?.current !== undefined && store.shops.current !== openedShop;
+  const gone = canonical === null;
+  const isResolved = Boolean(canonical?.resolved);
+  const isExpired = Boolean(canonical?.expired);
+  const isEnded = gone || isResolved || isExpired;
+
+  const accessDecision = canonical ? canActOnApproval(accessSnap, canonical) : ({ allowed: false, reason: "not_offered" } as const);
+  const accessBlocked = !isEnded && !wrongShop && !accessDecision.allowed;
+  const canEditNow = !isEnded && !wrongShop && !accessBlocked && canonical !== null && canChange(canonical, accessSnap);
+  const canApproveNow = !isEnded && !wrongShop && !accessBlocked && !editing && canonical !== null && canonical.choices.includes("once");
+  const canDeclineNow = !isEnded && !wrongShop && !accessBlocked && !editing && canonical !== null && canonical.choices.includes("deny");
+
+  // Dismiss inline edit if access is revoked or the request ends while editing.
+  useEffect(() => {
+    if (editing && (isEnded || wrongShop || accessBlocked)) {
+      setEditing(false);
+      setDraft("");
+    }
+  }, [editing, isEnded, wrongShop, accessBlocked]);
+
+  const seenRevision = shown.revision ?? 1;
+  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${exactText}:${editing ? "edit" : "review"}`;
+
+  const handleSaveEdit = async () => {
+    if (!canonical || busy !== null || !canEditNow) return;
+    const mine = ++genRef.current;
+    setBusy("revise");
+    setErr(null);
+    try {
+      const outcome = await reviseOnly(
+        getStore(),
+        bot,
+        { id: canonical.id, request_id: canonical.request_id, ask_gen: canonical.ask_gen, revision: canonical.revision ?? 1, shop: canonical.shop },
+        draft,
+        { from: "card", ...(openedShop !== null ? { shop: openedShop } : {}) },
+      );
+      if (genRef.current !== mine) return;
+      if (outcome.kind === "revised") {
+        setEditing(false);
+        setDraft(outcome.words);
+        headingRef.current?.focus();
+      } else {
+        setErr(outcome.words);
+      }
+    } finally {
+      if (genRef.current === mine) setBusy(null);
+    }
+  };
+
+  const handleSettle = async (choice: "once" | "deny") => {
+    if (!canonical || busy !== null || isEnded || wrongShop) return;
+    if (choice === "once" && !canApproveNow) return;
+    if (choice === "deny" && !canDeclineNow) return;
+    const mine = ++genRef.current;
+    const expectedRev = canonical.revision;
+    const expectedWords = canonical.words;
+    setBusy(choice === "once" ? "approve" : "decline");
+    setErr(null);
+    try {
+      const settled = await settleApprovalOutcome(getStore(), bot, canonical, choice, undefined, {
+        from: "card",
+        ...(openedShop !== null ? { shop: openedShop } : {}),
+        seen: (live) => {
+          if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
+          if (expectedWords !== undefined && live.words !== expectedWords) return "changed";
+          return null;
+        },
+      });
+      if (genRef.current !== mine) return;
+      if (settled.kind !== "accepted") {
+        setErr(settled.words);
+      } else {
+        headingRef.current?.focus();
+      }
+    } finally {
+      if (genRef.current === mine) setBusy(null);
+    }
+  };
+
+  const onDialogKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      if (composing(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (editing) {
+        if (busy === null) setEditing(false);
+        return;
+      }
+      closeAndRestoreFocus();
+      return;
+    }
+    if (e.key === "Tab" && dialogRef.current) {
+      const focusables = [...dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), textarea:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      )];
+      if (focusables.length === 0) return;
+      const first = focusables[0]!;
+      const last = focusables[focusables.length - 1]!;
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === headingRef.current)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  };
+
+  const settledSummary = canonical?.resolved
+    ? canonical.decidedVia === "phone"
+      ? t("card.answeredOnPhone")
+      : canonical.decidedVia === "link"
+        ? t("card.answeredFromLink")
+        : t(ALLOW_LABEL[canonical.resolved])
+    : canonical?.expired
+      ? expiredLabel(canonical)
+      : t("card.review.gone");
+
+  const overlay = (
+    <div
+      className="rv-backdrop"
+      data-testid="review-backdrop"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) closeAndRestoreFocus();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        className="rv-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={summaryId}
+        data-testid="review-dialog"
+        onKeyDown={onDialogKeyDown}
+      >
+        <div className="rv-head">
+          <div className="rv-head-text">
+            <h2 ref={headingRef} id={titleId} tabIndex={-1} className="rv-title">
+              {t("card.review.title")}
+            </h2>
+            <p className="rv-cue" data-testid="review-check-recipient">
+              {t("card.review.checkRecipient")}
+            </p>
+          </div>
+          {shown.revision !== undefined && (
+            <Tag tone="wait" testId="review-revision">
+              {t("card.review.revision", { n: shown.revision })}
+            </Tag>
+          )}
+        </div>
+
+        <dl className="rv-meta" id={summaryId}>
+          <div className="rv-row">
+            <dt>{t("card.review.member")}</dt>
+            <dd data-testid="review-member">{memberName}</dd>
+          </div>
+          {workspaceLabel && (
+            <div className="rv-row">
+              <dt>{t("card.review.workspace")}</dt>
+              <dd data-testid="review-workspace">{workspaceLabel}</dd>
+            </div>
+          )}
+          {shown.recipient && (
+            <div className="rv-row">
+              <dt>{t("card.review.recipient")}</dt>
+              <dd data-testid="review-recipient">{shown.recipient}</dd>
+            </div>
+          )}
+          <div className="rv-row">
+            <dt>{t("card.review.source")}</dt>
+            <dd data-testid="review-source">{sourceLabel(shown)}</dd>
+          </div>
+          <div className="rv-row">
+            <dt>{t("card.review.effect")}</dt>
+            <dd data-testid="review-effect">{effectLabel(shown)}</dd>
+          </div>
+        </dl>
+
+        {editing ? (
+          <form
+            className="rv-edit-form"
+            data-testid="review-edit-form"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSaveEdit();
+            }}
+          >
+            <label htmlFor="review-edit-textarea" className="rv-label">
+              {t("card.change.label")}
+            </label>
+            <textarea
+              id="review-edit-textarea"
+              ref={editBoxRef}
+              className="card-in card-pass-in"
+              rows={4}
+              maxLength={ASK_WORDS_MAX}
+              value={draft}
+              disabled={busy !== null}
+              onChange={(e) => setDraft(e.target.value)}
+              data-testid="review-edit-words"
+            />
+            <div className="rv-edit-acts">
+              <Button kind="primary" type="submit" disabled={busy !== null || !draft.trim()} busy={busy === "revise"} testId="review-edit-save">
+                {t("card.review.saveEdit")}
+              </Button>
+              <Button kind="secondary" disabled={busy !== null} onClick={() => setEditing(false)} testId="review-edit-cancel">
+                {t("card.review.cancelEdit")}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="rv-body">
+            <div className="rv-label">{t("card.review.message")}</div>
+            <p className="rv-words" lang={langOf(exactText)} data-testid="review-words">
+              {displayedText}
+            </p>
+          </div>
+        )}
+
+        {isEnded && (
+          <Banner tone={canonical?.resolved === "once" || canonical?.resolved === "session" ? "ok" : "info"} icon={<Icon name="circle-alert" />} testId="review-ended">
+            {settledSummary}
+          </Banner>
+        )}
+
+        {!isEnded && wrongShop && (
+          <Banner tone="warn" icon={<Icon name="circle-alert" />} testId="review-blocked">
+            {t("card.review.wrongWorkspace", { workspace: workspaceLabel || t("card.review.workspace") })}
+          </Banner>
+        )}
+
+        {accessBlocked && (
+          <div data-testid="review-blocked">
+            {accessDecision.reason === "refresh_failed" ? (
+              <AccessChangedNotice transition={null} refreshFailed />
+            ) : (
+              <AccessChangedNotice transition={blockedTransition(accessDecision.reason, accessSnap)} />
+            )}
+            <p className="rv-note">{denialMessage(accessDecision.reason, accessSnap)}</p>
+          </div>
+        )}
+
+        {err && (
+          <Banner tone="bad" icon={<Icon name="circle-alert" />} testId="review-error">
+            {t("card.notSent", { error: err })}
+          </Banner>
+        )}
+
+        {stillSending && (
+          <p className="rv-note" role="status" data-testid="review-still-sending">
+            {t("card.stillSending")}
+          </p>
+        )}
+
+        {canApproveNow && (
+          <div className="rv-confirm">
+            <TwoStepConfirm
+              confirmKey={confirmKey}
+              onConfirm={() => handleSettle("once")}
+              disabled={busy !== null}
+              busy={busy === "approve"}
+              busyLabel={t("card.sending")}
+              holdLabel={t("card.review.hold")}
+              holdingLabel={t("card.review.holding")}
+              releaseLabel={t("card.review.release")}
+              stepOneLabel={t("card.review.twoStep")}
+              stepTwoLabel={t("card.review.confirmSend")}
+              cancelLabel={t("card.review.cancelConfirm")}
+              cancelledLabel={t("card.review.cancelled")}
+              disarmedLabel={t("card.review.disarmed")}
+              armedAnnouncement={t("card.review.armed")}
+              describedBy={summaryId}
+              testId="review-confirm"
+            />
+          </div>
+        )}
+
+        <div className="rv-foot">
+          {canEditNow && !editing && (
+            <Button
+              kind="secondary"
+              disabled={busy !== null}
+              onClick={() => {
+                setDraft(canonical?.words ?? "");
+                setErr(null);
+                setEditing(true);
+              }}
+              testId="review-edit"
+            >
+              {t("card.review.edit")}
+            </Button>
+          )}
+          {canDeclineNow && (
+            <Button kind="secondary" disabled={busy !== null} busy={busy === "decline"} onClick={() => void handleSettle("deny")} testId="review-decline">
+              {t("card.review.decline")}
+            </Button>
+          )}
+          <Button kind="quiet" disabled={busy !== null} onClick={closeAndRestoreFocus} testId="review-back">
+            {isEnded ? t("card.review.close") : t("card.review.back")}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+
+  return typeof document !== "undefined" && document.body ? createPortal(overlay, document.body) : overlay;
+}

@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import "@manut/ui-kit/controls.css";
+import { TwoStepConfirm } from "@manut/ui-kit";
 import { ApiError, isSending, useApiSetup, type ApprovalState, type ApprovalView } from "../api";
 import { formatClock, langOf } from "../format";
 import { Face, type FaceState } from "../ui/Face";
@@ -500,10 +502,16 @@ function AskCard({
 }) {
   const id = useId();
   const offlineId = `${id}-offline`;
+  const checkId = `${id}-check`;
   const working = ask.busy !== null;
+  const [twoStepOpen, setTwoStepOpen] = useState(false);
+  const confirmKey = `${view.shopName}:${view.customerName}:${view.replyText}:${view.state}`;
   return (
     <LinkCard title={s.consequence(view.customerName)} shop={view.shopName} tag={<span className="tag">{s.kindLineReply}</span>}>
       <Asker s={s} view={view} face="ask" />
+      <p id={checkId} className="hint" style={{ margin: 0 }} data-testid="approve-check-recipient">
+        {`${s.checkRecipient}: ${view.customerName} (${s.kindLineReply})`}
+      </p>
       <CustomerQuote s={s} view={view} />
       <ReplyQuote label={s.replyLabel(view.memberName)} text={view.replyText} />
       {ask.error && (
@@ -537,6 +545,42 @@ function AskCard({
           {s.no}
         </ActionButton>
       </LinkActions>
+      <details open={twoStepOpen} style={{ marginTop: 4 }} data-testid="approve-two-step-disclosure">
+        <summary
+          className="mut"
+          style={{ minHeight: 44, display: "flex", alignItems: "center", cursor: "pointer", fontSize: 13 }}
+          data-testid="approve-two-step-summary"
+          onClick={(e) => {
+            e.preventDefault();
+            setTwoStepOpen((open) => !open);
+          }}
+        >
+          {s.twoStepConfirm}
+        </summary>
+        {twoStepOpen && (
+          <div style={{ paddingTop: 8 }}>
+            <TwoStepConfirm
+              confirmKey={confirmKey}
+              onConfirm={() => onAnswer(true)}
+              disabled={working || ask.offline}
+              busy={ask.busy === "approve"}
+              busyLabel={s.approving}
+              holdLabel={s.holdToConfirm}
+              holdingLabel={s.holdingLabel}
+              releaseLabel={s.releaseLabel}
+              stepOneLabel={s.twoStepConfirm}
+              stepTwoLabel={s.confirmSend}
+              cancelLabel={s.cancelConfirm}
+              cancelledLabel={s.confirmCancelled}
+              disarmedLabel={s.confirmDisarmed}
+              armedAnnouncement={s.armedAnnouncement}
+              describedBy={ask.offline ? offlineId : checkId}
+              testId="approve-confirm"
+              minTouch
+            />
+          </div>
+        )}
+      </details>
       <p className="hint">{s.expiresHint(whenText(s, view.expiresAt))}</p>
     </LinkCard>
   );

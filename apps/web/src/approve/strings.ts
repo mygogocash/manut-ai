@@ -109,6 +109,17 @@ export type OwnerStrings = {
   loadErrorTitle: string;
   loadErrorBody: string;
   tryAgain: string;
+  /// Accessible confirmation and recipient verification cues (item #1152, UX B01).
+  checkRecipient: string;
+  twoStepConfirm: string;
+  holdToConfirm: string;
+  holdingLabel: string;
+  releaseLabel: string;
+  confirmSend: string;
+  cancelConfirm: string;
+  confirmCancelled: string;
+  confirmDisarmed: string;
+  armedAnnouncement: string;
 };
 
 /// "a customer" opens a sentence as "A customer". Thai has no capitals, so only the English table uses it.
@@ -206,6 +217,16 @@ export const en: OwnerStrings = {
   loadErrorTitle: "Could not load this request",
   loadErrorBody: "Check your internet connection and try again.",
   tryAgain: "Try again",
+  checkRecipient: "Check recipient before sending",
+  twoStepConfirm: "Two-step confirm",
+  holdToConfirm: "Hold to approve",
+  holdingLabel: "Keep holding…",
+  releaseLabel: "Release to approve",
+  confirmSend: "Confirm and send",
+  cancelConfirm: "Cancel",
+  confirmCancelled: "Confirmation cancelled. Nothing was sent.",
+  confirmDisarmed: "This reply changed. Review and confirm again.",
+  armedAnnouncement: "Step 2 ready. Confirm and send, or press Escape to cancel.",
 };
 
 const TABLES: Record<LinkLocale, OwnerStrings> = { en, th, ja, ko, zh };

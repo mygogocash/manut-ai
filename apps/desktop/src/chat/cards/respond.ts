@@ -322,6 +322,56 @@ const CHANGE_REFUSED: Record<string, Key> = {
   bad_request: "card.change.bad",
 };
 
+export type ReviseOutcome =
+  | { readonly kind: "revised"; readonly revision: number; readonly words: string }
+  | Exclude<Settlement, { readonly kind: "accepted" }>;
+
+/** Revises a waiting approval's words through `approval.revise` (`reviseTransition`) WITHOUT settling or sending it
+ *  (item #1152, UX B01). Takes the same `oneAtATime` reservation as `settleApprovalOutcome` so a concurrent button press
+ *  cannot settle the prior revision; returning a stale-view refusal to any waiter forces it to re-judge against the new revision. */
+export async function reviseOnly(
+  store: Store2,
+  bot: string,
+  item: Asked & { readonly revision: number },
+  raw: string,
+  opts: SettleOptions = {},
+): Promise<ReviseOutcome> {
+  const words = askWords(raw);
+  if (!words.ok) return { kind: "refused", why: "not_taken", words: t(words.why === "empty" ? "card.change.empty" : "card.change.tooLong", { max: ASK_WORDS_MAX }) };
+  const check = (at: Asked): ApprovalItem | Settlement => {
+    const now = judge(store, bot, at, "once", opts);
+    if (now.kind !== "approval") return now.kind === "refused" && now.why === "stale_view" ? { ...now, words: t("card.change.changed") } : now;
+    if (now.revision === undefined || now.words === undefined) return { kind: "refused", why: "not_offered", words: t("card.notTaken") };
+    return now;
+  };
+  let revised: { readonly revision: number; readonly words: string } | null = null;
+  const outcome = await oneAtATime(store, bot, item, () => check(item), async () => {
+    let run: ReviseRun;
+    try {
+      run = await store.actions.reviseApproval(item.request_id, words.words, item.revision, bot, item.ask_gen);
+    } catch (e) {
+      return { kind: "unknown", words: errText(e) };
+    }
+    if (!run.ok) {
+      if (run.code === "unknown" || run.code === undefined) return { kind: "unknown", words: t("card.change.unknown") };
+      const { item: now } = canonical(store, bot, item.id);
+      if (!now) return elsewhere("gone", t("card.notAnswered"));
+      if (now.resolved || now.expired) return closed(now);
+      const said = CHANGE_REFUSED[run.code];
+      if (said) return { kind: "refused", why: run.code === "changed" ? "stale_view" : "not_taken", words: t(said) };
+      if (DECIDED.has(run.code)) return elsewhere("decided", t("card.answeredElsewhere"));
+      if (ENDED.has(run.code)) return elsewhere("ended", t("card.notAnswered"));
+      return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+    }
+    revised = { revision: run.revision, words: words.words };
+    // Signal waiters to re-judge against the bumped revision rather than settling the previous words.
+    return { kind: "refused", why: "stale_view", words: t("card.change.changed") };
+  });
+  if (revised !== null) return { kind: "revised", ...(revised as { readonly revision: number; readonly words: string }) };
+  if (outcome.kind === "accepted") return { kind: "refused", why: "stale_view", words: t("card.change.changed") };
+  return outcome;
+}
+
 /** Change on an approval card, then Save and send (item 237n). The ask's words become `raw` through the runtime's revise
  *  (`approval.revise`, approval-core's `reviseTransition`), from `item.revision`, the revision the person opened Change on; only once
  *  that is taken is the ask answered Allow once at the new revision, through the same request every button sends. So nothing is
