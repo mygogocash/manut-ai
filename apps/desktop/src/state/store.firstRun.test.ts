@@ -519,4 +519,56 @@ describe("the first run in the store", () => {
     expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
     expect(store.getState().ui.firstRunAsk).toBeNull();
   });
+
+  it("sends the first-run workspace name to the active owned workspace via workspace.rename so the switcher updates (item 371)", async () => {
+    memoryStorage();
+    const rt = new MockRuntime(new MockHost());
+    const renames: { shop: string; name: string }[] = [];
+    const origRequest = rt.request.bind(rt);
+    rt.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "shops.list") {
+        const res = await origRequest("shops.list", {});
+        // Simulate a connected workspace whose default server-side name is "My workspace".
+        return {
+          ...res,
+          shops: res.shops.map((s) => (s.id === OWN_SHOP && !s.name ? { ...s, name: "My workspace" } : s)),
+        };
+      }
+      if (op === "workspace.rename") {
+        renames.push(params as { shop: string; name: string });
+      }
+      return origRequest(op as never, params as never);
+    }) as typeof rt.request;
+
+    const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    expect(store.getState().shops.list.find((s) => s.id === OWN_SHOP)?.name).toBe("My workspace");
+
+    toChips(store, "Baan Mali");
+    await store.actions.firstRunMake();
+
+    expect(renames).toEqual([{ shop: OWN_SHOP, name: "Baan Mali" }]);
+    expect(store.getState().shops.list.find((s) => s.id === OWN_SHOP)?.name).toBe("Baan Mali");
+  });
+
+  it("shows 'Couldn't open <name>.' instead of raw transport errors when switching workspaces fails (item 371)", async () => {
+    memoryStorage({ "manut.onboarded": "1" });
+    const rt = new MockRuntime(new MockHost());
+    const origRequest = rt.request.bind(rt);
+    rt.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "shops.switch") {
+        throw new Error("ECONNREFUSED 127.0.0.1:8787 internal gateway error");
+      }
+      return origRequest(op as never, params as never);
+    }) as typeof rt.request;
+
+    const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    expect(store.getState().shops.current).toBe(OWN_SHOP);
+
+    await store.actions.switchShop(HELPED_SHOP);
+
+    expect(store.getState().shops.current).toBe(OWN_SHOP);
+    expect(store.getState().lastError).toBe("Couldn't open Noi Photography.");
+  });
 });

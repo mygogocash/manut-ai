@@ -4015,7 +4015,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(openCounts.nam).toBe(1);
     expect(Boolean(s.getState().chats.nam?.loaded)).toBe(true);
     expect(openCounts.pim).toBe(1);
-    expect(s.getState().lastError).toBe("switch refused");
+    expect(s.getState().lastError).toBe("Couldn't open B.");
   });
 
   it("does not let a superseded switchShop clear a newer workspace's active one-time ChatGPT offer", async () => {

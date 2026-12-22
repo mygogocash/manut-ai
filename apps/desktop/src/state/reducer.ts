@@ -184,6 +184,7 @@ export type Action =
   /** The runtime took a Change (item 237n): the ask waits at `revision` in these words. */
   | { type: "approval.revised"; bot: string; request_id: string; ask_gen?: number; revision: number; words: string; command: string }
   | { type: "shops"; list: ShopRow[]; current: string | null; left: ShopLeft[] }
+  | { type: "shops.renamed"; shop: string; name: string }
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
@@ -1263,6 +1264,14 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         : { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: "chat", thread: null } };
     case "shops":
       return { ...state, shops: { ...state.shops, list: a.list, current: a.current, left: a.left, loaded: true } };
+    case "shops.renamed":
+      return {
+        ...state,
+        shops: {
+          ...state.shops,
+          list: state.shops.list.map((s) => (s.id === a.shop ? { ...s, name: a.name } : s)),
+        },
+      };
     case "shops.dismiss":
       return state.shops.dismissed.includes(a.id) ? state : { ...state, shops: { ...state.shops, dismissed: [...state.shops.dismissed, a.id] } };
     case "shops.switching":

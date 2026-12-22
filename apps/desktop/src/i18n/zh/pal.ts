@@ -45,4 +45,5 @@ export const pal: Record<keyof typeof en, string> = {
   // the bottom terminal panel's row, worded by its state (item 354)
   "pal.terminalsShow": "显示终端",
   "pal.terminalsHide": "隐藏终端",
+  "pal.switchWorkspace": "切换工作区：{name}",
 };
