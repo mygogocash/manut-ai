@@ -21,6 +21,7 @@ import { draftGen, setDraftShop, shopOf } from "../app/draftScope";
 import {
   armChatgptOffer,
   clearChatgptAutoOfferOnScopeChange,
+  clearLocalPendingExplicitDismissal,
   computePendingAnchor,
   confirmLocalSendDelivered,
   demotePendingExplicitToHeld,
@@ -28,12 +29,10 @@ import {
   hasCompletedChatResult,
   isEphemeralMessageId,
   isLocalPendingMatchedOrBound,
-  noteLocalSendAfterPendingExplicit,
   promoteHeldExplicitDismissalToPending,
   reconcileExplicitChatgptOfferId,
   reconcilePendingExplicitChatgptOffers,
   recordLiveChatResult,
-  undoLocalSendAfterPendingExplicit,
 } from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
@@ -696,12 +695,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       }
     }
-    // Track local sends that arrive after an unanchored (chatLoaded === false) pending explicit dismissal so tail-relative
-    // reconciliation survives earlier unloaded messages, promote held dismissals only at handoff/steer start, and clear
-    // confirmed unsent/dropped rows immediately. `send.failed`, `steerUnknown`, and in-flight steers wait for delivery outcome.
+    // Track local send metadata, promote held explicit dismissals into `pendingExplicit` at handoff/steer start (when chat
+    // history is loaded), and clear confirmed unsent/dropped rows immediately. `send.failed`, `steerUnknown`, and in-flight
+    // steers wait for delivery outcome.
     if (a.type === "local.user" && !a.replay) {
       recordLocalMeta(a.id, a.now, state.shops.current);
-      if (!a.held) noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text, a.now / 1000);
     } else if ((a.type === "local.handoff" || a.type === "queue.steering") && a.id) {
       const handoffId = a.id;
       const chat = state.chats[a.bot];
@@ -715,15 +713,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const droppedRec = droppedUnknownLocalIds.get(handoffId);
         const isResendOfUnknown = droppedRec !== undefined;
         if (droppedRec) recordDroppedUnknown(handoffId, droppedRec.shop, droppedRec.bot, handoffAtMs);
-        // Increment earlier unanchored/uncertain pending entries BEFORE promoting/appending this row so it never increments its own afterCount.
-        noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, handoffId, wireText, handoffAtSec, {
-          preserveExisting: isResendOfUnknown,
-        });
         const anchor = computePendingAnchor(
           chat.items,
           handoffId,
           Boolean(chat.loaded),
-          isSteering ? { asAppended: true, at: handoffAtSec } : undefined,
+          isSteering ? { asAppended: true } : undefined,
         );
         if (anchor) {
           promoteHeldExplicitDismissalToPending(
@@ -747,7 +741,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         } else if (stillInChat) {
           demotePendingExplicitToHeld(a.id);
         } else {
-          undoLocalSendAfterPendingExplicit(a.id);
+          clearLocalPendingExplicitDismissal(a.id);
           localMetaById.delete(a.id);
         }
       } else if (!a.ok && a.unknown && !stillInChat) {
@@ -772,12 +766,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : (dropped?.ts ?? 0) * 1000);
         }
       } else if (!isUnknownSteer && prevChat?.steering !== a.id) {
-        undoLocalSendAfterPendingExplicit(a.id);
+        clearLocalPendingExplicitDismissal(a.id);
         localMetaById.delete(a.id);
       }
     } else if (a.type === "queue.unsent") {
       if (!droppedUnknownLocalIds.has(a.id)) {
-        undoLocalSendAfterPendingExplicit(a.id);
+        clearLocalPendingExplicitDismissal(a.id);
         localMetaById.delete(a.id);
       }
     } else if (a.type === "drafts.cleared" || a.type === "shop.switched") {
@@ -791,24 +785,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               recordDroppedUnknown(item.id, meta ? meta.shop : prev.shops.current, botKey, meta ? meta.createdMs : item.ts * 1000);
             }
           } else if (item.held || item.leaving) {
-            undoLocalSendAfterPendingExplicit(item.id);
+            clearLocalPendingExplicitDismissal(item.id);
             localMetaById.delete(item.id);
           }
         }
       }
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
-    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Errored local rows
-    // with no server twin (when the snapshot postdates the send) are confirmed non-delivered so their pending fingerprints and
-    // afterCount bumps are cleared here while keeping their in-memory dismissal so the errored bubble stays suppressed on screen.
-    // Unmatched `steerUnknown` rows (visible or dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had
-    // a chance to promote or bind any delivered copy in `a.res.messages`.
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Skip snapshot
+    // pairing for rows handed off at or after `a.since` so a stale snapshot cannot pair a resent row against an earlier
+    // server copy and wipe the newer attempt's pending entry. Errored local rows with no server twin (when the snapshot
+    // postdates the send) are confirmed non-delivered so their pending fingerprints are cleared here while keeping their
+    // in-memory dismissal so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or
+    // dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any
+    // delivered copy in `a.res.messages`.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       const matchedLocalIds = new Set<string>();
       if (prevItems?.length) {
         const pairs = hydratedLocalPairs(prevItems, a.res.messages);
         for (const [localId, durableId] of pairs) {
+          const pairedMs = localMetaById.get(localId)?.createdMs;
+          if (a.since !== undefined && pairedMs !== undefined && pairedMs >= a.since) continue;
           matchedLocalIds.add(localId);
           localMetaById.delete(localId);
           droppedUnknownLocalIds.delete(localId);
@@ -822,7 +820,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               // Keep any unknown earlier steer entry intact until reconcilePendingExplicitChatgptOffers runs below.
               discardLatestPendingAttempt(item.id, { keepInMemoryDismissal: true });
             } else {
-              undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
+              clearLocalPendingExplicitDismissal(item.id, { keepInMemoryDismissal: true });
               localMetaById.delete(item.id);
             }
           }
@@ -843,7 +841,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             }
             const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
             if (a.since !== undefined && createdMs >= a.since) continue;
-            undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
+            clearLocalPendingExplicitDismissal(item.id, { keepInMemoryDismissal: true });
             droppedUnknownLocalIds.delete(item.id);
             localMetaById.delete(item.id);
           }
@@ -860,7 +858,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           continue;
         }
         if (a.since !== undefined && rec.createdMs >= a.since) continue;
-        undoLocalSendAfterPendingExplicit(id);
+        clearLocalPendingExplicitDismissal(id);
         droppedUnknownLocalIds.delete(id);
         localMetaById.delete(id);
       }
@@ -1783,7 +1781,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (droppedUnknownLocalIds.has(id)) {
             discardLatestPendingAttempt(id);
           } else {
-            undoLocalSendAfterPendingExplicit(id);
+            clearLocalPendingExplicitDismissal(id);
             localMetaById.delete(id);
           }
         } else if (!ok && unknown && isEphemeralMessageId(id)) {
@@ -1797,7 +1795,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           if (droppedUnknownLocalIds.has(id)) {
             discardLatestPendingAttempt(id);
           } else {
-            undoLocalSendAfterPendingExplicit(id);
+            clearLocalPendingExplicitDismissal(id);
             localMetaById.delete(id);
           }
         } else if (!ok && unknown && isEphemeralMessageId(id)) {

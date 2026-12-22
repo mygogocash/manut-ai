@@ -933,7 +933,7 @@ export function ChatgptInlineOffer({
   const dismissCurrentExplicit = () => {
     if (!showExplicit || !explicitScope || !latest) return;
     const dismissAt = isMidSteer ? Date.now() / 1000 : latest.ts;
-    const steerAnchor = isMidSteer ? computePendingAnchor(items, latest.id, chatLoaded, { asAppended: true, at: dismissAt }) : null;
+    const steerAnchor = isMidSteer ? computePendingAnchor(items, latest.id, chatLoaded, { asAppended: true }) : null;
     dismissExplicitChatgptOffer(explicitScope, isEphemeralMessageId(latest.id), {
       shop: shopKey,
       chat: chatKey,
