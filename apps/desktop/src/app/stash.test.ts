@@ -544,6 +544,16 @@ describe("Drafts by workspace (item 361)", () => {
       expect(takeLoose("chat1").map((f) => f.name)).toEqual(["f1.txt"]);
     });
 
+    it("retains the newest files by per-file hand-off order when adoption merges unfiled and workspace queues", () => {
+      world();
+      handLoose("buddy", [new File(["x"], "f1.txt")]);
+      const shopFiles = Array.from({ length: MAX_FILES }, (_, i) => new File(["x"], `a${i + 1}.txt`));
+      handLoose("buddy", shopFiles, "shop-a");
+      handLoose("buddy", [new File(["x"], "f2.txt")]);
+      setDraftShop("shop-a");
+      expect(takeLoose("buddy", "shop-a").map((f) => f.name)).toEqual([...shopFiles.slice(1).map((f) => f.name), "f2.txt"]);
+    });
+
     const wait = (n: number) => handLoose(`chat${n}`, [new File(["x"], `f${n}.txt`)], "shop-a");
 
     it("keep the files of the most boxes there may be, all of them", () => {

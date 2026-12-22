@@ -93,10 +93,16 @@ export type CardInput = {
   approvalUrl: string;
 };
 
+/// The plain notification text LINE shows on lock screens and in the chat list
+/// for an approval card: never names a customer, message or amount
+/// (docs/design/redesign/flows/weblinks.md, "Approve from a link").
+const APPROVAL_CARD_ALT_TEXT = "Something needs you";
+
 /// One reply waiting for the owner: who wrote what, what Nam would answer, and
 /// one button that opens the signed approval page. The decision happens on that
 /// page, which shows the exact action and settles once; the card itself can
-/// decide nothing.
+/// decide nothing. Its `altText` stays plain ("Something needs you") so lock
+/// screens and chat list previews never reveal a customer's name or amount.
 export function ownerCardMessage(input: CardInput): FlexMessage {
   const message = input.customerMessage ? clip(input.customerMessage, CARD_TEXT_MAX) : null;
   const reply = clip(input.replyText, CARD_TEXT_MAX);
@@ -110,7 +116,7 @@ export function ownerCardMessage(input: CardInput): FlexMessage {
   if (message?.clipped || reply.clipped) body.push(quiet("The page shows the full text."));
   return {
     type: "flex",
-    altText: altText(`${input.shopName}: ${MEMBER_NAME} drafted a reply to ${input.customerName}. It waits for your OK.`),
+    altText: APPROVAL_CARD_ALT_TEXT,
     contents: {
       type: "bubble",
       header: { type: "box", layout: "vertical", contents: [quiet(input.shopName), bold(`${MEMBER_NAME} drafted a reply for you to check`)] },

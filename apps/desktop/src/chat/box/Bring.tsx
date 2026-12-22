@@ -52,7 +52,7 @@ export const bringInto = (key: string, scope: Scope, ref: ThreadRef): Promise<st
   const epoch = draftEpoch();
   return bringContext(ref, { key, scope }, appReader({ store: getStore(), sessions: getSessions(), host: getHost() }), (k, chip) =>
     draftGen() === gen && draftEpoch() === epoch ? carry(k, chip) : null,
-  );
+  ).then((line) => (draftGen() === gen && draftEpoch() === epoch ? line : null));
 };
 
 /** The list over the box. `rows` reads the chats for what is typed. */

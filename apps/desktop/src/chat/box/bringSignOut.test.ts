@@ -8,7 +8,11 @@ const read = vi.hoisted(() => ({ wait: Promise.resolve() as Promise<void> }));
 vi.mock("./threadContext", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./threadContext")>()),
   bringContext: async (_ref: unknown, to: { key: string }, _reader: unknown, put: (key: string, chip: Carried) => string | null) => {
-    await read.wait;
+    try {
+      await read.wait;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
     const chip: Carried = { kind: "thread", id: "t-kami", ref: "kami:t1", title: "Chat with kami", text: "what kami and the person said", scope: {} };
     return put(to.key, chip) ? "refused" : null;
   },
@@ -54,5 +58,32 @@ describe("bringing another chat's context into a box", () => {
     open();
     await bringing;
     expect(getCarried("buddy")).toEqual([]);
+  });
+
+  it("drops a failed read's error after a workspace switch", async () => {
+    setDraftShop("a");
+    let fail: (e: Error) => void = () => undefined;
+    read.wait = new Promise<void>((_resolve, reject) => (fail = reject));
+    const bringing = bringInto("buddy", {}, ref);
+    setDraftShop("b");
+    fail(new Error("offline"));
+    expect(await bringing).toBeNull();
+    expect(getCarried("buddy")).toEqual([]);
+  });
+
+  it("drops a failed read's error after a deliberate sign-out", async () => {
+    let fail: (e: Error) => void = () => undefined;
+    read.wait = new Promise<void>((_resolve, reject) => (fail = reject));
+    const bringing = bringInto("buddy", {}, ref);
+    raiseDraftGen();
+    fail(new Error("offline"));
+    expect(await bringing).toBeNull();
+    expect(getCarried("buddy")).toEqual([]);
+  });
+
+  it("returns the read error when neither workspace nor session changed", async () => {
+    setDraftShop("a");
+    read.wait = Promise.reject(new Error("offline"));
+    expect(await bringInto("buddy", {}, ref)).toBe("offline");
   });
 });

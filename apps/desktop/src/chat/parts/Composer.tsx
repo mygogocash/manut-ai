@@ -15,7 +15,7 @@ import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } 
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
+import { adoptedDraft, adoptedFit, draftLeftOut, draftLineage, draftRev, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, pinDraftRev, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage } from "../../app/drafts";
 import { draftEpoch, draftGen, draftShop, isCodingKey, shopOf, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -259,6 +259,8 @@ function ComposerBox({
   // and the box is made again once it has (`Composer`), so from then on this one writes nothing: not its text as it draws or is left, not a
   // file's words, and not what a send, a Set aside or a draft's file read that ends later would give back (CodeRabbit standard, rule 1).
   const [bornGen] = useState(draftGen);
+  // Fallback revision read on mount for a `handSpent` caller that omits `rev`; normal sends look up their `rev` in `inheritedRevs`.
+  const [bornRev] = useState(() => draftRev(bot.name, home));
   const cleared = () => draftGen() !== bornGen;
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat and its workspace)
   const [text, setText] = useState(() => getDraft(bot.name, home));
@@ -273,8 +275,10 @@ function ComposerBox({
     (shown: string) => {
       if (draftGen() !== bornGen) return;
       const typed = typedAfter(front.current, shown);
-      if (typed === null) setDraft(bot.name, shown, home);
-      else putWordsBack(bot.name, [front.current], typed, home);
+      if (typed === null) {
+        setDraft(bot.name, shown, home);
+        syncDraftLineage(bot.name, inheritedRevs.current, home, false);
+      } else putWordsBack(bot.name, [front.current], typed, home);
     },
     [bot.name, home, bornGen],
   );
@@ -337,6 +341,7 @@ function ComposerBox({
   /** Words put back into a draft or joined to it on adoption did not all fit (app/drafts.ts):
    *  one line says so, from the moment the person comes back until they change the draft. */
   const [leftOut, setLeftOut] = useState(() => draftLeftOut(bot.name, home));
+  const leftOutRef = useCommittedRef(leftOut);
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -389,31 +394,155 @@ function ComposerBox({
   useLayoutEffect(() => {
     nowText.current = text;
   }, [text]);
-  // Only the prefix that survived each edit can still belong to a send from an earlier box. Clearing and
-  // retyping the same words is observable even though the final value alone cannot tell those edits apart.
-  const inherited = useRef(text);
+  // Per-revision prefixes that survived each edit in this box (loaded from `draftLineage` so appends across multiple reopens
+  // still carry an earlier send's prefix while clearing or retyping drops it). `pendingCut` records how an accepted `beforeinput`
+  // touched any surviving prefix (an index cut for replacements, transposes, and inserts, or the pre-edit caret and length for
+  // collapsed backward deletes) so native `input` trims `inheritedRevs` and advances the stored revision even when React suppresses
+  // `onChange` on an identical replacement.
+  const [initLineage] = useState(() => draftLineage(bot.name, home));
+  const inheritedRevs = useRef(initLineage);
+  const maxInheritedLen = () => {
+    let max = 0;
+    for (const p of inheritedRevs.current.values()) if (p.length > max) max = p.length;
+    return max;
+  };
+  const cutInheritedAt = (at: number): boolean => {
+    let changed = false;
+    for (const [r, p] of [...inheritedRevs.current]) {
+      if (p.length <= at) continue;
+      changed = true;
+      if (at === 0) inheritedRevs.current.delete(r);
+      else inheritedRevs.current.set(r, p.slice(0, at));
+    }
+    return changed;
+  };
+  // Per-operation ownership tracker for pending sends and Set aside started in this box: tracks whether the box still owns
+  // the submitted prefix across first-workspace adoption, invalidates ownership on replacement (including identical edits),
+  // and pins the departure revision against `MAX_LINEAGE` eviction until the operation settles or finishes.
+  interface PendingOp {
+    readonly taken: string;
+    owned: boolean;
+    adoptedOwn: string | null;
+    leftRev: number | null;
+    unpin: () => void;
+  }
+  const pendingOps = useRef(new Set<PendingOp>());
+  const ownedPrefixOf = (op: PendingOp): string => {
+    if (!op.owned || !op.taken.trim()) return "";
+    if (op.adoptedOwn !== null) return adoptedFit(op.adoptedOwn, op.taken)?.fit ?? "";
+    return op.taken;
+  };
+  const maxOwnedOpLen = () => {
+    let max = 0;
+    for (const op of pendingOps.current) {
+      const len = ownedPrefixOf(op).length;
+      if (len > max) max = len;
+    }
+    return max;
+  };
+  const beginOp = (taken: string) => {
+    const op: PendingOp = { taken, owned: true, adoptedOwn: null, leftRev: null, unpin: () => undefined };
+    pendingOps.current.add(op);
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      pendingOps.current.delete(op);
+      op.unpin();
+      op.unpin = () => undefined;
+    };
+    return { op, finish };
+  };
+  const pendingCut = useRef<{ kind: "at"; at: number } | { kind: "backward"; start: number; len: number } | null>(null);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
-    if (!next.startsWith(inherited.current)) {
-      let i = 0;
-      while (i < next.length && next[i] === inherited.current[i]) i++;
-      inherited.current = next.slice(0, i);
+    pendingCut.current = null;
+    for (const [r, p] of [...inheritedRevs.current]) {
+      if (!next.startsWith(p)) {
+        let i = 0;
+        while (i < next.length && next[i] === p[i]) i++;
+        if (i === 0) inheritedRevs.current.delete(r);
+        else inheritedRevs.current.set(r, next.slice(0, i));
+      }
+    }
+    for (const op of pendingOps.current) {
+      const owned = ownedPrefixOf(op);
+      if (owned && !next.startsWith(owned)) op.owned = false;
     }
     recall.current = null;
     setForced(false);
     setAside(false);
     // the draft is no longer the one that came back short (the store forgets it as the text is written)
+    leftOutRef.current = false;
     setLeftOut(false);
     walkShort.current = false;
     nowText.current = next;
     setText(next);
   };
+  // The first workspace learnt adopts unfiled drafts without remounting an already-open box (draftScope.ts). Reconcile
+  // its words and truncation notice once here so the box keeps any unflushed edits and never loses a pre-existing workspace draft.
+  // Any pending send or Set aside already in flight records `info.own` on its `PendingOp` so it settles its submitted tail.
+  const reconciledAdopt = useRef(false);
+  const reconcileAdopted = useCommittedRef(() => {
+    if (reconciledAdopt.current || home !== "" || isCodingKey(bot.name) || cleared() || draftShop() === "") return;
+    reconciledAdopt.current = true;
+    const info = adoptedDraft(bot.name);
+    if (!info || !info.own) {
+      if (!recall.current && nowText.current === getDraft(bot.name, home)) {
+        const short = draftLeftOut(bot.name, home);
+        leftOutRef.current = short;
+        setLeftOut(short);
+      }
+      return;
+    }
+    for (const op of pendingOps.current) {
+      if (!op.owned || op.adoptedOwn !== null) continue;
+      op.adoptedOwn = info.own;
+      if (op.taken.trim() && !adoptedFit(info.own, op.taken)) op.owned = false;
+    }
+    const held = recall.current ? recall.current.draft : nowText.current;
+    const joined = held ? `${info.own}\n\n${held}` : info.own;
+    const kept = cutDraft(joined);
+    const wasShort = recall.current ? walkShort.current : held === info.unfiled ? info.unfiledLeftOut : leftOutRef.current;
+    const short = info.ownLeftOut || wasShort || kept !== joined;
+    if (held !== info.unfiled || recall.current) {
+      setDraft(bot.name, kept, home);
+      setDraftLeftOut(bot.name, short, home);
+    }
+    front.current = "";
+    recall.current = null;
+    walkShort.current = false;
+    inheritedRevs.current.clear();
+    pendingCut.current = null;
+    nowText.current = kept;
+    leftOutRef.current = short;
+    setForced(false);
+    setAside(false);
+    setText(kept);
+    setLeftOut(short);
+  });
+  useLayoutEffect(() => {
+    if (home !== "" || isCodingKey(bot.name)) return;
+    let live = true;
+    if (draftShop() !== "") {
+      reconcileAdopted.current();
+      return;
+    }
+    const off = onDraftAdopt(() => {
+      if (live) reconcileAdopted.current();
+    });
+    return () => {
+      live = false;
+      off();
+    };
+  }, [bot.name, home, reconcileAdopted]);
   /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
    *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
-   *  does not come back with them. */
-  const spend = (taken: string) => {
-    const left = leftOfDraft(taken, nowText.current);
+   *  does not come back with them. When `prependedOwn` is set, adoption prepended a workspace draft after Send was pressed. */
+  const spend = (taken: string, prependedOwn?: string) => {
+    const left = prependedOwn ? leftOfAdopted(prependedOwn, taken, nowText.current) : leftOfDraft(taken, nowText.current);
+    if (prependedOwn && left === nowText.current) return;
     edit(left);
     // Written now, and not as the box next draws: a send that ends in the task that leaves the page (Home's opens the chat it started) takes
     // the box away before it draws, and the draft must not be left holding the words that went, which Home's Drafts would then keep.
@@ -449,13 +578,63 @@ function ComposerBox({
   });
   useEffect(() => {
     const el = ref.current;
-    if (!el || !maxChars) return;
-    const refuse = (e: InputEvent) => {
-      if (refusesInsert(fullNow.current, e, el.selectionStart === el.selectionEnd)) e.preventDefault();
+    if (!el) return;
+    const onBeforeInput = (e: InputEvent) => {
+      pendingCut.current = null;
+      if (maxChars && refusesInsert(fullNow.current, e, el.selectionStart === el.selectionEnd)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.defaultPrevented) return;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? start;
+      const pref = Math.max(maxInheritedLen(), maxOwnedOpLen());
+      if (pref === 0) return;
+      if (e.inputType === "insertReplacementText") {
+        if (start <= pref) pendingCut.current = { kind: "at", at: 0 };
+        return;
+      }
+      if (e.inputType === "insertTranspose") {
+        if (start === end && start > 0 && start - 2 < pref) pendingCut.current = { kind: "at", at: Math.max(0, start - 2) };
+        else if (start < pref) pendingCut.current = { kind: "at", at: start };
+        return;
+      }
+      if (start === end && /^delete\w*Backward$/.test(e.inputType)) {
+        if (start > 0) pendingCut.current = { kind: "backward", start, len: el.value.length };
+        return;
+      }
+      if (start < pref) pendingCut.current = { kind: "at", at: start };
     };
-    el.addEventListener("beforeinput", refuse);
-    return () => el.removeEventListener("beforeinput", refuse);
-  }, [maxChars]);
+    const onNativeInput = () => {
+      const cut = pendingCut.current;
+      if (!cut) return;
+      pendingCut.current = null;
+      if (draftGen() !== bornGen) return;
+      let at: number;
+      if (cut.kind === "at") {
+        at = cut.at;
+      } else {
+        const removed = cut.len - el.value.length;
+        if (removed <= 0) return;
+        at = Math.max(0, cut.start - removed);
+      }
+      const cutInherited = cutInheritedAt(at);
+      let cutOp = false;
+      for (const op of pendingOps.current) {
+        if (ownedPrefixOf(op).length > at) {
+          op.owned = false;
+          cutOp = true;
+        }
+      }
+      if (cutInherited || cutOp) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
+    };
+    el.addEventListener("beforeinput", onBeforeInput);
+    el.addEventListener("input", onNativeInput);
+    return () => {
+      el.removeEventListener("beforeinput", onBeforeInput);
+      el.removeEventListener("input", onNativeInput);
+    };
+  }, [maxChars, bot.name, home, bornGen]);
   const countId = useId();
 
   const listPlugins = store.pluginsList;
@@ -786,6 +965,17 @@ function ComposerBox({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
     takenDrafts.add(draft);
+    let hadOwned = false;
+    for (const op of pendingOps.current) {
+      if (op.owned) {
+        op.owned = false;
+        hadOwned = true;
+      }
+    }
+    if (inheritedRevs.current.size > 0 || hadOwned) {
+      inheritedRevs.current.clear();
+      if (!cleared()) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
+    }
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
@@ -826,6 +1016,8 @@ function ComposerBox({
     if (!put.trim() || cleared()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     front.current = frontAfter(front.current, held, put);
+    inheritedRevs.current.clear();
+    for (const op of pendingOps.current) op.owned = false;
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
   });
   // This box listens as the one opened in `home`, here and for the spent words below: boxWords.ts reaches only the boxes of the workspace
@@ -836,25 +1028,36 @@ function ComposerBox({
   // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Only as whole
   // words at the start (`leftOfReopened`): a message written over them that begins with the same letters is not cut. Mid-walk through
   // earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
-  const takeSpent = useCommittedRef((taken: string) => {
-    if (cleared() || !inherited.current.startsWith(taken)) return;
+  const takeSpent = useCommittedRef((taken: string, rev?: number, prependedOwn?: string) => {
+    if (cleared()) return;
+    const surviving = rev !== undefined ? (inheritedRevs.current.get(rev) ?? "") : (inheritedRevs.current.get(bornRev) ?? "");
     const held = recall.current ? recall.current.draft : nowText.current;
-    const left = leftOfReopened(taken, held);
+    let left: string;
+    if (prependedOwn) {
+      const match = adoptedFit(prependedOwn, taken);
+      if (!match || !surviving.startsWith(match.fit)) return;
+      left = leftOfAdopted(prependedOwn, taken, held, true);
+    } else {
+      const sent = cutDraft(taken);
+      if (!surviving.startsWith(sent)) return;
+      left = leftOfReopened(sent, held);
+    }
     if (left !== held) edit(left);
   });
-  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken), home), [bot.name, home, takeSpent]);
-  /** A send, or a Set aside, went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if
-   *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which read the draft with
-   *  the words in it and takes them out by their text (`takeSpent`; item 324), else out of the draft this box left, which is then all
-   *  that holds the words. That last only while the draft is still the write this box left (`draftRev`): one written since, even to the
-   *  very words or to words that begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). After a
-   *  deliberate sign-out nothing is left of the draft it went from, and a box opened since holds none of its words: nothing changes. */
-  const wentFrom = (taken: string) => {
-    if (cleared()) return;
-    if (mounted.current) return spend(taken);
-    if (handSpent(bot.name, taken, home)) return;
-    const rev = leftRev.current;
-    if (rev !== null) settleSent(bot.name, taken, rev, home);
+  useEffect(() => listenForSpent(bot.name, (taken, rev, prependedOwn) => takeSpent.current(taken, rev, prependedOwn), home), [bot.name, home, takeSpent]);
+  /** A send, or a Set aside, went and took `op.taken`: out of this box if it is still open, else out of the box open for this chat now, if
+   *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which takes them out by their
+   *  surviving prefix for `op.leftRev` (`takeSpent`; item 324), else out of the draft this box left, which is then all that holds the words.
+   *  That last only while the draft is still the write this box left (`draftRev`): one written since, even to the very words or to words that
+   *  begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). When `op.adoptedOwn` is set, adoption
+   *  prepended that workspace's draft after the send or Set aside began. If the box replaced the submitted text before settling (`!op.owned`)
+   *  or a deliberate sign-out ran, nothing changes. */
+  const wentFrom = (op: PendingOp) => {
+    if (cleared() || !op.owned) return;
+    if (mounted.current) return spend(op.taken, op.adoptedOwn ?? undefined);
+    const rev = op.leftRev;
+    if (handSpent(bot.name, op.taken, home, rev ?? undefined, op.adoptedOwn ?? undefined)) return;
+    if (rev !== null) settleSent(bot.name, op.taken, rev, home, op.adoptedOwn ?? undefined);
   };
   const add = useCallback(
     (files: File[], focus = true) => {
@@ -933,10 +1136,10 @@ function ComposerBox({
     if (draftGen() !== bornGen) return;
     // a snapshot's picture of a window (item 104), handed as it is
     const own = takeLoose(bot.name, home);
-    if (own.length) add(own);
+    if (own.length) add(own, autoFocus);
     const h = takeHanded(bot.name, home);
     if (h) takeDraftFiles.current(h);
-  }, [bot.name, home, draftN, add, bornGen, takeDraftFiles]);
+  }, [bot.name, home, draftN, add, autoFocus, bornGen, takeDraftFiles]);
 
   /** Cmd+S: the draft leaves the box for Drafts on Home, with its folders and files. Nothing is sent. A file that cannot
    *  be saved keeps the whole draft in the box, with the reason. The box stays open while a file is copied, so only what the save took
@@ -955,6 +1158,7 @@ function ComposerBox({
     const taken = text;
     const saved = good;
     const savedDest = activeReplyDest;
+    const { op, finish } = beginOp(taken);
     setSending(true);
     setErr(null);
     try {
@@ -964,7 +1168,8 @@ function ComposerBox({
       // draft is left to take out or to say was set aside (item 377).
       if (cleared()) return;
       // the box may have gone while the files were saved: what the draft took then leaves the draft the box left, or the box open for the chat
-      wentFrom(taken);
+      wentFrom(op);
+      finish();
       setFolders([]);
       sentCarried();
       if (savedDest) consumeReplyDestination(bot.name, home, savedDest.id);
@@ -978,6 +1183,7 @@ function ComposerBox({
     } catch (e) {
       setErr(t("stash.failed", { error: e instanceof Error ? e.message : String(e) }));
     } finally {
+      finish();
       setSending(false);
     }
   };
@@ -987,10 +1193,6 @@ function ComposerBox({
   // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
   const handedOver = useRef(new Set<string>());
   const mounted = useRef(false);
-  /** The write the draft of this chat is as the box left it (the leave below writes last; app/drafts.ts `draftRev`), for a send that ends
-   *  after the box has gone to take its words out of, while nothing has written the draft since (`wentFrom`). None while the box has not
-   *  been left. */
-  const leftRev = useRef<number | null>(null);
   /** Whether a switch of workspace is what took this box away (the leave below), and not the person leaving its chat: a send that ends after
    *  that and does not go gives its files back for this chat in this workspace (`send`), as a box that stayed open keeps its chips. */
   const leftBySwitch = useRef(false);
@@ -1055,10 +1257,19 @@ function ComposerBox({
       if (words.length) putWordsBack(bot.name, words, typed, home);
       else if (recall.current) {
         setDraft(bot.name, typed, home);
+        syncDraftLineage(bot.name, inheritedRevs.current, home, false);
         if (walkShort.current) markLeftOut(bot.name, home);
       }
       // which write the draft is now, to tell a draft written later (by another box, or by the person typing it again) from this one (`wentFrom`)
-      leftRev.current = draftRev(bot.name, home);
+      const rev = draftRev(bot.name, home);
+      for (const op of pendingOps.current) {
+        if (!op.owned) continue;
+        op.leftRev = rev;
+        if (op.taken.trim()) {
+          op.unpin();
+          op.unpin = pinDraftRev(rev);
+        }
+      }
     },
     [bot.name, owner, home, bornEpoch, bornGen],
   );
@@ -1069,7 +1280,9 @@ function ComposerBox({
   const bring = async (r: ThreadRef) => {
     setBringing(false);
     setErr(null);
+    const epoch = draftEpoch();
     const line = await bringInto(bot.name, scope, r);
+    if (cleared() || !mounted.current || draftEpoch() !== epoch) return;
     if (line) setErr(line);
     ref.current?.focus();
   };
@@ -1098,6 +1311,7 @@ function ComposerBox({
     // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
     const taken = text;
     const sentDest = activeReplyDest;
+    const { op, finish } = beginOp(taken);
     // What the send took leaves the box once, at the moment the send has gone, whether the caller says so (`settle`, for one that must have it
     // done before the page can leave) or the box does when the send returns: a second settling would take a repeat of the same words that the
     // person typed since.
@@ -1105,48 +1319,58 @@ function ComposerBox({
     const settle = () => {
       if (settled) return;
       settled = true;
-      if (cleared()) return;
-      wentFrom(taken);
-      setFolders([]);
-      sentCarried();
-      if (sentDest) consumeReplyDestination(bot.name, home, sentDest.id);
-      // Home can fail to open the chat after reporting the send. Its files belong to the bubble
-      // from this point, including their preview URLs. Files added since belong to the next message.
-      if (good.length && onSendFiles) {
-        const took = new Set(good.map((c) => c.id));
-        releaseWords(asWords.current, took);
-        latest.current = leftAfter(latest.current, took);
-        setChips((cur) => leftAfter(cur, took));
-        for (const id of took) {
-          given.current.delete(id);
-          handedOver.current.delete(id);
+      try {
+        if (cleared()) return;
+        wentFrom(op);
+        setFolders([]);
+        sentCarried();
+        if (sentDest) consumeReplyDestination(bot.name, home, sentDest.id);
+        // Home can fail to open the chat after reporting the send. Its files belong to the bubble
+        // from this point, including their preview URLs. Files added since belong to the next message.
+        if (good.length && onSendFiles) {
+          const took = new Set(good.map((c) => c.id));
+          releaseWords(asWords.current, took);
+          latest.current = leftAfter(latest.current, took);
+          setChips((cur) => leftAfter(cur, took));
+          for (const id of took) {
+            given.current.delete(id);
+            handedOver.current.delete(id);
+          }
         }
+      } finally {
+        finish();
       }
     };
     if (!good.length || !onSendFiles) {
-      let took = onSend(body, how, key, home, settle);
-      if (took instanceof Promise) {
-        // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
-        setSending(true);
-        setErr(null);
-        try {
-          took = await took;
-        } catch (e) {
-          setErr(e instanceof Error ? e.message : String(e));
-          return;
-        } finally {
-          setSending(false);
+      let took: void | boolean | Promise<boolean | void>;
+      try {
+        took = onSend(body, how, key, home, settle);
+        if (took instanceof Promise) {
+          // a send that takes a while (Home makes a thread first) holds the box until it says whether it went
+          setSending(true);
+          setErr(null);
+          try {
+            took = await took;
+          } finally {
+            setSending(false);
+          }
         }
+      } catch (e) {
+        finish();
+        setErr(e instanceof Error ? e.message : String(e));
+        return;
       }
       // a deliberate sign-out while it was on its way cleared the box and its chips: nothing is left of them to take out (item 377)
-      if (took === false || cleared()) return;
+      if (took === false || cleared()) {
+        finish();
+        return;
+      }
       settle();
       return;
     }
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
-    onSendingFiles?.(true);
     // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
     // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
     const made = [...asWords.current].filter(([id]) => good.some((c) => c.id === id));
@@ -1191,7 +1415,10 @@ function ComposerBox({
       if (!handWords(bot.name, madeWords, home)) putWordsBack(bot.name, madeWords, getDraft(bot.name, home), home);
     };
     const lost = new Set<string>();
+    let notified = false;
     try {
+      onSendingFiles?.(true);
+      notified = true;
       // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own
       // chip red and the message waits for it to be removed, as the flow says. Nothing is sent, and no file is held whole to find out.
       await Promise.all(
@@ -1240,8 +1467,9 @@ function ComposerBox({
       releaseFailed(lost);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
+      finish();
       setSending(false);
-      onSendingFiles?.(false);
+      if (notified) onSendingFiles?.(false);
     }
   };
 
@@ -1333,10 +1561,16 @@ function ComposerBox({
           edit(e.target.value);
           trackCaret(e.target);
         }}
-        onSelect={(e) => trackCaret(e.currentTarget)}
+        onSelect={(e) => {
+          pendingCut.current = null;
+          trackCaret(e.currentTarget);
+        }}
         onScroll={syncMirror}
         onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          pendingCut.current = null;
+          setFocused(false);
+        }}
         onPaste={(e) => {
           const files = [...e.clipboardData.files];
           if (!files.length || !onSendFiles) return;

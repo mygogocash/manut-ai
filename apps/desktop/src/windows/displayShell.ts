@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { laneClearing } from "../sessions/windowHeld";
 import { registration, type Registration } from "./bridge";
 import { decodeTarget, type Target } from "./protocol";
 
@@ -53,10 +54,43 @@ export function displayView(input: unknown): DisplayView | null {
   return Object.freeze({ target: target.value, lifecycle: r.lifecycle, displayGeneration: generation, viewed: r.viewed, focused: r.focused });
 }
 
+/** How long main waits, at most, for the shell to answer the deliberate sign-outs' words about lane windows before it asks for a lane's
+ *  window (`open`, item 377). The shell answers at once, so a wait this long means it will not: the open fails then, with no window asked
+ *  for, rather than a window made where the shell's fence could still fall on it, or the display left on its way for good. */
+export const LANE_CLEAR_WAIT_MS = 5_000;
+
+/** Runs `ask` once the shell has answered every deliberate sign-out's word about lane windows said so far (`laneClearing`), one said while
+ *  this waited included, with nothing awaited between the last look and `ask`. When they are not all answered within `LANE_CLEAR_WAIT_MS`,
+ *  or the newest was not confirmed, it fails and `ask` never runs (CodeRabbit on #1180). */
+async function afterLaneClearing<T>(ask: () => Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), LANE_CLEAR_WAIT_MS);
+  });
+  try {
+    for (let word = laneClearing(); ; word = laneClearing()) {
+      const answered = await Promise.race([word, late]);
+      if (answered === "late") throw new Error("lane_clear_late");
+      // a word said while this waited decides instead
+      if (laneClearing() !== word) continue;
+      // The newest word was not confirmed: the lane window open then may not be fenced, so no window is asked for until a later sign-out's
+      // word is, or main's page loads again. Nothing retries the word (`laneCleared`).
+      if (!answered) throw new Error("lane_clear_failed");
+      return ask();
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const shellDisplay: DisplayShell = {
   // the target is the whole of what a page says: no address, label, size or script of its own choosing makes a window
   open: async (target) => {
-    const made = registration(await invoke<unknown>("windows_open_secondary", { target }));
+    const ask = () => invoke<unknown>("windows_open_secondary", { target });
+    // A lane's window only after a deliberate sign-out's word about lane windows is answered and confirmed, so the shell fences the window
+    // open then, never this one. A terminal's window does not wait: that fence governs no terminal's window (windows.rs `shown_lane`), so
+    // a word refused or still on its way holds none of them up (CodeRabbit on #1180).
+    const made = registration(await (target.kind === "lane" ? afterLaneClearing(ask) : ask()));
     if (made.role !== "secondary") throw new Error("window_registration_invalid");
     return made;
   },

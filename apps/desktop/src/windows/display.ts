@@ -239,6 +239,20 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle("open_failed", laneId);
       return { ok: false, reason: "not_available" };
     }
+    // The scope may have moved while the shell made the window (a deliberate sign-out, or a switch of shop or connection): the window is
+    // closed again before the owner binds the lane to it or publishes anything to it, and the lane never left main. `watch` keeps its own
+    // look for a move after the bind (CodeRabbit on #1180). A scope that cannot be read is taken as moved.
+    let still = false;
+    try {
+      still = deps.access.scope() === scope;
+    } catch {
+      /* unreadable: moved */
+    }
+    if (!still) {
+      await deps.shell.close().catch(() => {});
+      settle("scope", laneId);
+      return { ok: false, reason: "not_available" };
+    }
     // The scope it was moved under, for a page of main that loads again while the lane is in the window (item 221, `adopt`). It is kept
     // before the bind starts, since a bind publishes the first snapshot and the window may read it, and main may load again, before the
     // bind returns: the page after it must then find the scope and keep the window. A failed bind clears it again (`settle`).
