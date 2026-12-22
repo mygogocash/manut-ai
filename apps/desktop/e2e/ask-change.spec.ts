@@ -39,6 +39,11 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
+// Clear the final test's unanswered Ask-again card from the shared mock bridge so subsequent specs on the same shard worker start clean.
+test.afterAll(async () => {
+  await mock("mock.reset");
+});
+
 test("Change edits the words, Save and send sends the edited words once, and the first words are never sent", async ({ page }) => {
   await open(page);
   await mock("mock.ask", { bot: "kami", kind: "reply" });
