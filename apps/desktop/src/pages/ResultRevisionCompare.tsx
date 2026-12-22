@@ -133,7 +133,7 @@ export function ResultRevisionCompare({
   return (
     <section className="rev-panel" aria-label={t("made.rev.panel")} data-testid="made-revisions" data-accepted-rev={thread.acceptedRev ?? ""}>
       <div className="rev-head">
-        <h3 className="rev-title">{t("made.rev.heading")}</h3>
+        <p className="rev-title">{t("made.rev.heading")}</p>
         <div className="rev-pills" role="group" aria-label={t("made.rev.heading")}>
           {thread.revisions.map((rev) => {
             const on = activeEntry?.rev === rev.rev;

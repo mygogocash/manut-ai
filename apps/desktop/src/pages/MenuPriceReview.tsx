@@ -91,7 +91,7 @@ export function MenuPriceReview({ state, authorized, onVerifiedChange }: MenuPri
       data-source-version={summary.sourceVersion}
     >
       <div className="mpr-head">
-        <h4 className="mpr-title">{t("made.mpr.heading")}</h4>
+        <p className="mpr-title">{t("made.mpr.heading")}</p>
         <Tag tone="idle" testId="mpr-source-ver">
           {t("made.mpr.sourceVer", { v: summary.sourceVersion })}
         </Tag>
