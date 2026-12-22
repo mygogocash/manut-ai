@@ -3271,6 +3271,307 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       expect(afterRefused[0].at).toBe(90);
       expect(afterRefused[0].afterCount).toBe(1);
     }
+
+    // (c) Loaded-chat stale snapshot (snapshotSinceMs): R steered unknown at 1000 (R1@1001) -> resent & steered unknown at 1300 ->
+    //     chat.opened(since=1_250_000, [R1]) dismisses R1 AND keeps E2(1300) pending -> chat.opened(since=1_400_000, [R1, R2@1301]) dismisses R2.
+    {
+      localStorage.removeItem("manut.chatgptOffer.dismissed");
+      localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+      resetChatgptOfferForTests();
+      let clockMs = 1_000_000;
+      const s = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+        firstRoster: "all",
+        hiddenBots: () => [],
+        resume: () => null,
+        now: () => clockMs,
+      });
+      s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+      s.dispatch({ type: "chat.opened", bot: BUDDY, now: clockMs, res: { session_id: "s-stale-l", model: "", provider: "", reasoning: "", running: true, messages: [] } });
+      s.dispatch({ type: "local.user", bot: BUDDY, id: "local-sl", text: prompt, now: clockMs, held: true });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-sl"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: clockMs / 1000,
+        held: true,
+      });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-sl" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-sl", ok: false, now: clockMs + 1_000, unknown: true });
+
+      clockMs = 1_300_000;
+      s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-sl" });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-sl" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-sl", ok: false, now: clockMs + 1_000, unknown: true });
+
+      // Stale snapshot (since=1_250_000 < 1_300_000) delivers R1 only: R1 is dismissed while E2(1300) stays pending.
+      s.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 1_305_000,
+        since: 1_250_000,
+        res: {
+          session_id: "s-stale-l",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "msg-sl-r1", role: "user", text: prompt, ts: 1001 }],
+        },
+      });
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-sl-r1"))).toBe(true);
+      const pendingAfterStale = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(pendingAfterStale).toHaveLength(1);
+      expect(pendingAfterStale[0].at).toBe(1300);
+
+      // Fresh snapshot (since=1_400_000) delivers [R1, R2@1301]: R2 is also dismissed and pendingExplicit empties.
+      s.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 1_405_000,
+        since: 1_400_000,
+        res: {
+          session_id: "s-stale-l",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [
+            { id: "msg-sl-r1", role: "user", text: prompt, ts: 1001 },
+            { id: "msg-sl-r2", role: "user", text: prompt, ts: 1301 },
+          ],
+        },
+      });
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-sl-r2"))).toBe(true);
+      expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+    }
+
+    // (d) Unloaded-chat stale snapshot + attempt-1 pruning:
+    //     1) E2 must NOT re-consume already-dismissed R1 on stale snapshot [B, R1], so R2@131 reconciles on next snapshot.
+    //     2) When R2 never lands on next snapshot, retiring E2 reverses ONLY attempt 2 (not already-delivered attempt 1).
+    {
+      // Sub-case 1: [B, R1] at since=120_000 keeps E2(130) pending; [B, R1, R2@131] at since=140_000 dismisses R2.
+      localStorage.removeItem("manut.chatgptOffer.dismissed");
+      localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+      resetChatgptOfferForTests();
+      let clockMs = 90_000;
+      const s = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+        firstRoster: "all",
+        hiddenBots: () => [],
+        resume: () => null,
+        now: () => clockMs,
+      });
+      s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-b-ul"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 90,
+        afterDurableId: null,
+        occurrenceAfter: 0,
+      });
+
+      clockMs = 100_000;
+      s.dispatch({ type: "local.user", bot: BUDDY, id: "local-r-ul", text: prompt, now: clockMs, held: true });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-r-ul"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 100,
+        held: true,
+      });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-ul" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-ul", ok: false, now: clockMs + 1_000, unknown: true });
+
+      clockMs = 130_000;
+      s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-r-ul" });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-ul" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-ul", ok: false, now: clockMs + 1_000, unknown: true });
+
+      // Stale snapshot (since=120_000) delivers [B, R1]: B and R1 are dismissed, E2(130) MUST stay pending (NOT re-consume R1!).
+      s.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 135_000,
+        since: 120_000,
+        res: {
+          session_id: "s-stale-ul",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [
+            { id: "msg-ul-b", role: "user", text: prompt, ts: 90 },
+            { id: "msg-ul-r1", role: "user", text: prompt, ts: 101 },
+          ],
+        },
+      });
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-ul-b"))).toBe(true);
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-ul-r1"))).toBe(true);
+      const stillPending = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(stillPending).toHaveLength(1);
+      expect(stillPending[0].at).toBe(130);
+
+      // Fresh snapshot (since=140_000) delivers [B, R1, R2@131]: R2 is dismissed too.
+      s.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 145_000,
+        since: 140_000,
+        res: {
+          session_id: "s-stale-ul",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [
+            { id: "msg-ul-b", role: "user", text: prompt, ts: 90 },
+            { id: "msg-ul-r1", role: "user", text: prompt, ts: 101 },
+            { id: "msg-ul-r2", role: "user", text: prompt, ts: 131 },
+          ],
+        },
+      });
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-ul-r2"))).toBe(true);
+      expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+
+      // Sub-case 2: R2 never lands -> retiring E2 at since=240_000 reverses ONLY attempt 2, preserving attempt 1's bump on B(10).
+      localStorage.removeItem("manut.chatgptOffer.dismissed");
+      localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+      resetChatgptOfferForTests();
+      clockMs = 200_000;
+      const s2 = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+        firstRoster: "all",
+        hiddenBots: () => [],
+        resume: () => null,
+        now: () => clockMs,
+      });
+      s2.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-b-p"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 10,
+        afterDurableId: null,
+        occurrenceAfter: 0,
+      });
+      s2.dispatch({ type: "local.user", bot: BUDDY, id: "local-r-p", text: prompt, now: clockMs, held: true });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-r-p"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 200,
+        held: true,
+      });
+      s2.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-p" });
+      s2.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-p", ok: false, now: clockMs + 1_000, unknown: true });
+
+      clockMs = 230_000;
+      s2.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-r-p" });
+      s2.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-p" });
+      s2.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-p", ok: false, now: clockMs + 1_000, unknown: true });
+      expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit")!)[0].afterCount).toBe(2);
+
+      // Stale snapshot (since=220_000) delivers [R1@201] (B@10 stays pending): E1 matched, attempt 1 pruned, E2(230) stays pending.
+      s2.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 235_000,
+        since: 220_000,
+        res: {
+          session_id: "s-stale-p",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "msg-p-r1", role: "user", text: prompt, ts: 201 }],
+        },
+      });
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-p-r1"))).toBe(true);
+
+      // Fresh snapshot (since=240_000) still has only [R1@201] (R2 never arrived): retiring E2 reverses ONLY attempt 2 -> B.afterCount=1!
+      s2.dispatch({
+        type: "chat.opened",
+        bot: BUDDY,
+        now: 245_000,
+        since: 240_000,
+        res: {
+          session_id: "s-stale-p",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "msg-p-r1", role: "user", text: prompt, ts: 201 }],
+        },
+      });
+      const afterRetireE2 = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(afterRetireE2).toHaveLength(1);
+      expect(afterRetireE2[0].at).toBe(10);
+      expect(afterRetireE2[0].afterCount).toBe(1);
+    }
+
+    // (e) Bound-only entry (storage fails on chat.opened with no newer resend) resolves tracking immediately so a second
+    //     chat.opened while storage still fails does not re-pop earlier tracking.
+    {
+      localStorage.removeItem("manut.chatgptOffer.dismissed");
+      localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+      resetChatgptOfferForTests();
+      let clockMs = 200_000;
+      const s = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+        firstRoster: "all",
+        hiddenBots: () => [],
+        resume: () => null,
+        now: () => clockMs,
+      });
+      s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-b-bo"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 10,
+        afterDurableId: null,
+        occurrenceAfter: 0,
+      });
+      s.dispatch({ type: "local.user", bot: BUDDY, id: "local-r-bo", text: prompt, now: clockMs, held: true });
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-r-bo"), true, {
+        shop: "shop-a",
+        chat: BUDDY,
+        text: prompt,
+        at: 200,
+        held: true,
+      });
+      s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-r-bo" });
+      s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-r-bo", ok: false, now: clockMs + 1_000, unknown: true });
+
+      const origSetItem = Storage.prototype.setItem;
+      const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, k: string, v: string) {
+        if (k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
+        origSetItem.call(this, k, v);
+      });
+      try {
+        for (const tOpen of [210_000, 220_000]) {
+          s.dispatch({
+            type: "chat.opened",
+            bot: BUDDY,
+            now: tOpen,
+            since: tOpen - 5_000,
+            res: {
+              session_id: "s-bo",
+              model: "",
+              provider: "",
+              reasoning: "",
+              running: false,
+              messages: [{ id: "msg-bo-r1", role: "user", text: prompt, ts: 201 }],
+            },
+          });
+        }
+      } finally {
+        spy.mockRestore();
+      }
+      const pending = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(pending).toHaveLength(2);
+      expect(pending[0].at).toBe(10);
+      expect(pending[0].afterCount).toBe(1);
+      expect(pending[1].boundScope).toBe(explicitOfferScope("shop-a", BUDDY, "msg-bo-r1"));
+    }
   });
 
   it("passes handoff timestamp and final wire text through real sendHeld when draining a held message with an attached file", async () => {

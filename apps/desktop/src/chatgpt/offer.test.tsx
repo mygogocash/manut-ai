@@ -1152,6 +1152,104 @@ describe("what is kept and claimed once", () => {
     expect(afterDiscardC2[0].afterCount).toBe(1);
     expect(afterDiscardC2[0].afterInWindowCount).toBe(1);
   });
+
+  it("protects boundScope entries across cap eviction, reconcileExplicitChatgptOfferId failure, undo, and demote", async () => {
+    const { promoteHeldExplicitDismissalToPending, demotePendingExplicitToHeld, undoLocalSendAfterPendingExplicit } =
+      await import("./offer");
+    const prompt = "Import my ChatGPT chats";
+
+    const stubFailingDismissed = () => {
+      const m = new Map<string, string>();
+      let failDismissed = false;
+      vi.stubGlobal("localStorage", {
+        getItem: (k: string) => m.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          if (failDismissed && k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
+          m.set(k, v);
+        },
+        removeItem: (k: string) => {
+          m.delete(k);
+        },
+      });
+      return { m, setFail: (v: boolean) => (failDismissed = v) };
+    };
+
+    // 1. MAX_PENDING_ATTEMPTS_PER_LOCAL (10) cap eviction skips bound entries and evicts oldest unbound entry instead.
+    {
+      const { m, setFail } = stubFailingDismissed();
+      resetChatgptOfferForTests();
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-cap-b"), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: prompt,
+        at: 100,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+      });
+      setFail(true);
+      reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [{ id: "msg-cap-bound", role: "user", text: prompt, ts: 101 }]);
+      for (let i = 1; i <= 10; i += 1) {
+        promoteHeldExplicitDismissalToPending(
+          "local-cap-b",
+          { afterDurableId: "msg-cap-bound", occurrenceAfter: 0, uncertainBefore: 0, at: 100 + i * 200, text: prompt },
+          { preserveExisting: true },
+        );
+      }
+      const saved = JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(saved).toHaveLength(10);
+      expect(saved[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-cap-bound"));
+      // Attempt i=1 (at=300, oldest unbound) was evicted; attempt i=2 (at=500) is now the oldest unbound kept.
+      expect(saved[1].at).toBe(500);
+      expect(saved[9].at).toBe(2100);
+    }
+
+    // 2. reconcileExplicitChatgptOfferId storage-failure path keeps older bound entry intact while binding latest entry.
+    {
+      const { m, setFail } = stubFailingDismissed();
+      resetChatgptOfferForTests();
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-rec-b"), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: prompt,
+        at: 100,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+      });
+      setFail(true);
+      reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [{ id: "msg-rec-1", role: "user", text: prompt, ts: 101 }]);
+      promoteHeldExplicitDismissalToPending(
+        "local-rec-b",
+        { afterDurableId: "msg-rec-1", occurrenceAfter: 0, uncertainBefore: 0, at: 300, text: prompt },
+        { preserveExisting: true },
+      );
+      reconcileExplicitChatgptOfferId("shop-a", "buddy", "local-rec-b", "msg-rec-2");
+      const saved = JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(saved).toHaveLength(2);
+      expect(saved[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-rec-1"));
+      expect(saved[1].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-rec-2"));
+    }
+
+    // 3. undoLocalSendAfterPendingExplicit and demotePendingExplicitToHeld both keep boundScope entries intact.
+    for (const op of ["undo", "demote"] as const) {
+      const { m, setFail } = stubFailingDismissed();
+      resetChatgptOfferForTests();
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", `local-${op}-b`), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: prompt,
+        at: 100,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+      });
+      setFail(true);
+      reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [{ id: `msg-${op}-1`, role: "user", text: prompt, ts: 101 }]);
+      if (op === "undo") undoLocalSendAfterPendingExplicit(`local-${op}-b`);
+      else demotePendingExplicitToHeld(`local-${op}-b`);
+      const saved = JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+      expect(saved, op).toHaveLength(1);
+      expect(saved[0].boundScope, op).toBe(explicitOfferScope("shop-a", "buddy", `msg-${op}-1`));
+    }
+  });
 });
 
 describe("first result and explicit request detection", () => {

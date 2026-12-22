@@ -852,7 +852,9 @@ export function isLocalPendingMatchedOrBound(localId: string, matchedKeys?: Read
 /** Releases in-memory tracking for a local send confirmed delivered during `chat.opened` without decrementing `afterCount`
  *  on earlier unanchored pending entries, removes any other unbound & unmatched attempt entries whose send time predates
  *  `opts.snapshotSinceMs`, and preserves any active `boundScope` retry target or newer resend attempt. Returns `true` iff
- *  every attempt for `localId` is fully resolved (`stillPendingEntries.length === 0`). */
+ *  no unresolved unbound resend attempt remains (`stillPendingUnboundEntries.length === 0`); when a newer resend attempt
+ *  remains pending past `opts.snapshotSinceMs`, prunes older tracked attempts predating `opts.snapshotSinceMs` so a later
+ *  undo of the newer attempt never reverses the already-delivered earlier attempt's `afterCount` bump. */
 export function confirmLocalSendDelivered(
   localId: string,
   matchedKeys?: ReadonlySet<string>,
@@ -870,17 +872,18 @@ export function confirmLocalSendDelivered(
     return true;
   }
   const cur = readPendingExplicit();
-  const stillPendingEntries: PendingExplicitEntry[] = [];
+  const stillBoundEntries: PendingExplicitEntry[] = [];
+  const stillPendingUnboundEntries: PendingExplicitEntry[] = [];
   const unusedEntries: PendingExplicitEntry[] = [];
   for (const entry of dismissedSelf.entries) {
     const key = pendingEntryKey(entry);
     if (isEntryBound(entry, cur)) {
-      stillPendingEntries.push(entry);
+      stillBoundEntries.push(entry);
     } else if (matchedKeys?.has(key)) {
       // Matched and persisted to durable storage.
     } else if (opts?.snapshotSinceMs !== undefined && entry.at * 1000 >= opts.snapshotSinceMs) {
       // Stale snapshot predating a newer resend attempt: keep this attempt pending.
-      stillPendingEntries.push(entry);
+      stillPendingUnboundEntries.push(entry);
     } else {
       unusedEntries.push(entry);
     }
@@ -895,15 +898,35 @@ export function confirmLocalSendDelivered(
       emit();
     }
   }
-  const fullyResolved = stillPendingEntries.length === 0;
+  const keptEntries = [...stillBoundEntries, ...stillPendingUnboundEntries];
+  const fullyResolved = stillPendingUnboundEntries.length === 0;
   if (fullyResolved) {
     trackedLocalSendsAfterPending.delete(localId);
+  } else if (opts?.snapshotSinceMs !== undefined) {
+    const tracked = trackedLocalSendsAfterPending.get(localId);
+    if (tracked) {
+      const remainingAttempts = tracked.attempts.filter(
+        (attempt) => !(Number.isFinite(attempt.at) && attempt.at * 1000 < opts.snapshotSinceMs!),
+      );
+      if (remainingAttempts.length === 0) {
+        trackedLocalSendsAfterPending.delete(localId);
+      } else if (remainingAttempts.length !== tracked.attempts.length) {
+        setBoundedMap(
+          trackedLocalSendsAfterPending,
+          localId,
+          { ...tracked, attempts: remainingAttempts },
+          MAX_DISMISSED_EXPLICIT_SCOPES,
+        );
+      }
+    }
+  }
+  if (keptEntries.length === 0) {
     dismissedLocalPendingEntries.delete(localId);
   } else {
     setBoundedMap(
       dismissedLocalPendingEntries,
       localId,
-      { ...dismissedSelf, entries: stillPendingEntries },
+      { ...dismissedSelf, entries: keptEntries },
       MAX_DISMISSED_EXPLICIT_SCOPES,
     );
   }
@@ -1130,7 +1153,11 @@ export function reconcilePendingExplicitChatgptOffers(
       const matches = durableUsers.filter((m) => m.hash === p.hash);
       const idx = matches.length - 1 - p.afterCount;
       const candidate = idx >= 0 ? matches[idx] : undefined;
-      if (candidate !== undefined && Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S) {
+      if (
+        candidate !== undefined &&
+        Math.abs(candidate.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S &&
+        !isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, candidate.id))
+      ) {
         target = candidate;
       } else {
         target = findClosestUndismissed(durableUsers, shop, chat, p);
