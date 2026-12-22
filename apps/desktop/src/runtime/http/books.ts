@@ -13,6 +13,8 @@
 // - Nothing else of the detail stays: not the rows themselves, which the detail carries for the owner's app to show and this app
 //   does not (the request says how many), and not the payload's hash. What is kept is what the words use, in the API's own shape,
 //   so reading it again, after the offline cache has kept it, reads the same.
+import { DEFAULT_TIME_ZONE, MAX_SPLIT_SATANG } from "@manut/format";
+import { CHANNELS, type Channel, type SalesReceiptInput } from "../../../../../packages/books/src/index";
 import { t } from "../../i18n";
 import { dayText } from "../../app/time";
 import { monthLabel, MONTH, rowsText } from "../google";
@@ -143,4 +145,82 @@ export function booksText(books: BooksDetail, nowMs: number = Date.now()): strin
  *  Sheets. The same for a helper, whose card says in its text that the books are the owner's. */
 export function booksTitle(books: BooksDetail): string {
   return t("rt.books.title", { month: monthLabel(books.month) });
+}
+
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function bangkokNoonMs(date: string): number | null {
+  const match = ISO_DAY.exec(date);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12) return null;
+  const maxDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  if (day < 1 || day > maxDay) return null;
+  // 12:00 Asia/Bangkok (UTC+7) is 05:00 UTC, keeping the calendar day stable in Asia/Bangkok.
+  return Date.UTC(year, month - 1, day, 5, 0, 0);
+}
+
+/** Decode validated integer-satang sales receipt lines from an API books payload (`BooksDetail.lines`) without
+ *  persisting raw lines into approval caches. Non-sale rows (refunds, expenses) are skipped; malformed or
+ *  floating-point sale rows are rejected and counted in `invalidCount` so the total is explicitly qualified. */
+export function decodeSalesReceiptLines(
+  rawLines: unknown,
+  sourceByChannel: Readonly<Record<Channel, { readonly id: string; readonly name: string }>>,
+  options: { readonly timeZone?: string } = {},
+): { readonly receipts: SalesReceiptInput[]; readonly invalidCount: number; readonly timeZone: string } {
+  const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
+  if (!Array.isArray(rawLines)) {
+    return { receipts: [], invalidCount: rawLines === undefined || rawLines === null ? 0 : 1, timeZone };
+  }
+  const receipts: SalesReceiptInput[] = [];
+  let invalidCount = 0;
+
+  for (const row of rawLines) {
+    if (!isObj(row)) {
+      invalidCount += 1;
+      continue;
+    }
+    if (row.kind === "refund" || row.kind === "expense") continue;
+    if (row.kind !== "sale") {
+      invalidCount += 1;
+      continue;
+    }
+    const ref = typeof row.ref === "string" ? row.ref.trim() : "";
+    const channelRaw = typeof row.channelOrCategory === "string" ? row.channelOrCategory : row.channel;
+    const channelOk = typeof channelRaw === "string" && (CHANNELS as readonly string[]).includes(channelRaw);
+    const amountOk =
+      typeof row.amountSatang === "number" &&
+      Number.isSafeInteger(row.amountSatang) &&
+      row.amountSatang > 0 &&
+      row.amountSatang <= MAX_SPLIT_SATANG;
+    const explicitAt =
+      typeof row.at === "number" && Number.isFinite(row.at) && Math.abs(row.at) <= 8.64e15 ? row.at : null;
+    const dateStr = typeof row.date === "string" ? row.date : "";
+    const dateAt = dateStr ? bangkokNoonMs(dateStr) : null;
+    const at = explicitAt ?? dateAt;
+
+    if (!plain(ref, 128) || !channelOk || !amountOk || at === null) {
+      invalidCount += 1;
+      continue;
+    }
+    const channel = channelRaw as Channel;
+    const source = sourceByChannel[channel];
+    receipts.push({
+      id: ref,
+      channel,
+      amountSatang: row.amountSatang as number,
+      at,
+      sourceId: source.id,
+      sourceName: source.name,
+      summary: typeof row.summary === "string" && plain(row.summary, 200) ? row.summary : `${source.name} ${ref}`,
+      sourceExcerpt:
+        typeof row.sourceExcerpt === "string" && plain(row.sourceExcerpt, 280)
+          ? row.sourceExcerpt
+          : `${dateStr} · ${ref} · ${source.name}`,
+    });
+  }
+
+  return { receipts, invalidCount, timeZone };
 }
