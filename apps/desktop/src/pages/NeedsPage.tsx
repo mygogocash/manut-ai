@@ -22,7 +22,7 @@ import { focusIfLost } from "../lib/focusLost";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
 import { askFrom, askText, chatTarget, getStore, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
-import { ReviewDialog } from "../chat/cards/ReviewDialog";
+import { canOpenReviewDialog, ReviewDialog } from "../chat/cards/ReviewDialog";
 import { hasUncertainOperation, operationLedgerVersion, subscribeOperationLedger } from "../chat/cards/reconcileOp";
 import { checkApprovalStatus } from "../chat/cards/respond";
 import { useNow } from "../elsewhere/useNow";
@@ -138,8 +138,7 @@ export function needRows(
       !restricted &&
       !uncertain &&
       a.item.kind === "approval" &&
-      !a.item.outdated &&
-      a.item.choices.includes("once");
+      canOpenReviewDialog(a.item);
     const runCheckStatus =
       uncertain && !restricted && a.item.kind === "approval"
         ? () => {

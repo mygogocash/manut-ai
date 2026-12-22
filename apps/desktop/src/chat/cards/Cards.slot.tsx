@@ -40,7 +40,7 @@ import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
-import { ReviewDialog } from "./ReviewDialog";
+import { canOpenReviewDialog, ReviewDialog } from "./ReviewDialog";
 import { STILL_SENDING_MS, useStillSending } from "./stillSending";
 
 export { STILL_SENDING_MS };
@@ -823,8 +823,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
             </button>
           );
         })}
-        {/* Focused review before sending (item #1152): placed after answer choices and before Change */}
-        {item.choices.includes("once") && !elsewhere && !kept && !outdated && !uncertainOp && (
+        {/* Focused review before sending (item #1152): scoped to customer/external/workspace approvals, placed after answer choices and before Change */}
+        {canOpenReviewDialog(item) && !elsewhere && !kept && !uncertainOp && (
           <button
             ref={reviewBtn}
             type="button"
