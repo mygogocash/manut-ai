@@ -103,9 +103,9 @@ export interface CoreReader {
   read(session: string, before: number | undefined): Promise<Read>;
   answer(session: string, display: number, command: CoreAnswer): Promise<CoreReceipt>;
   /** A message to the lane, held for main's page (items 221d and 221e, `core_lane_send`), and a Stop of the turn the window names
-   *  (`core_lane_stop`). */
+   *  (`core_lane_stop`: a numeric `turn` for an app-owned chat, or a `cl-` `turn_id` for a kept daemon lane, item 221l). */
   send(session: string, display: number, commandId: string, text: string): Promise<LaneReceipt>;
-  stop(session: string, display: number, turn: number): Promise<LaneReceipt>;
+  stop(session: string, display: number, turn: number | string): Promise<LaneReceipt>;
   /** Where the window's held messages are, and taking one back before main took it (item 221e, `core_lane_held`, `core_lane_unsend`). */
   held(session: string, display: number): Promise<HeldView[]>;
   unsend(session: string, display: number, commandId: string): Promise<HeldView | null>;
@@ -123,7 +123,8 @@ export const shellCore: CoreReader = {
   read: (session, before) => invoke<Read>("journal_read", { session, ...(before === undefined ? {} : { before }) }),
   answer: (session, display, command) => invoke<CoreReceipt>("core_lane_answer", { session, display, command }),
   send: (session, display, commandId, text) => invoke<LaneReceipt>("core_lane_send", { session, display, commandId, text }),
-  stop: (session, display, turn) => invoke<LaneReceipt>("core_lane_stop", { session, display, turn }),
+  stop: (session, display, turn) =>
+    invoke<LaneReceipt>("core_lane_stop", typeof turn === "number" ? { session, display, turn } : { session, display, turnId: turn }),
   held: (session, display) => invoke<HeldView[]>("core_lane_held", { session, display }),
   unsend: (session, display, commandId) => invoke<HeldView | null>("core_lane_unsend", { session, display, commandId }),
   stream: (session, display) => invoke<Streamed | null>("core_lane_stream", { session, display }),
@@ -247,6 +248,33 @@ export function runningTurn(entries: readonly Entry[]): number | null {
   for (let i = entries.length - 1; i >= 0; i--) {
     const ev = entries[i]!.event as { event?: unknown; turn?: unknown } | null;
     if (ev?.event === "turn.start") return typeof ev.turn === "number" ? ev.turn : null;
+    if (ev?.event === "turn.end" || ev?.event === "exit") return null;
+  }
+  return null;
+}
+
+/** What a window's Stop names to the core (items 221e and 221l): this run's numeric `turn` for a chat the app runs itself, or the `cl-`
+ *  `turn_id` for a lane the terminal helper keeps (`turns::lane_row_id`). A kept lane's turn can outlive a restart of the app, so its
+ *  `turn.start` may sit in `older` (the journal pages from before this run); a local chat never outlives a restart, so an older page's
+ *  numeric `turn` is ignored. Null when no stoppable turn is shown running. */
+export function runningStopTarget(entries: readonly Entry[], older: readonly Entry[] = []): number | string | null {
+  const first = entries[0]?.seq ?? Infinity;
+  const before = older.filter((e) => e.seq < first);
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const ev = entries[i]!.event as { event?: unknown; turn?: unknown; turn_id?: unknown } | null;
+    if (ev?.event === "turn.start") {
+      if (typeof ev.turn === "number" && Number.isSafeInteger(ev.turn) && ev.turn > 0) return ev.turn;
+      const row = coreRowId(ev.turn_id);
+      return row?.startsWith("cl-") ? row : null;
+    }
+    if (ev?.event === "turn.end" || ev?.event === "exit") return null;
+  }
+  for (let i = before.length - 1; i >= 0; i--) {
+    const ev = before[i]!.event as { event?: unknown; turn_id?: unknown } | null;
+    if (ev?.event === "turn.start") {
+      const row = coreRowId(ev.turn_id);
+      return row?.startsWith("cl-") ? row : null;
+    }
     if (ev?.event === "turn.end" || ev?.event === "exit") return null;
   }
   return null;
@@ -809,11 +837,11 @@ export function createCoreFeed(session: string, reader: CoreReader = shellCore, 
     },
     async stopTurn() {
       if (stopped || display === undefined) return "unavailable";
-      // the turn this window is shown running, read from what it holds at the press: the core stops that turn and no other (item 221e)
-      const turn = runningTurn(entries);
-      if (turn === null) return "nothing_to_stop";
+      // the turn this window is shown running, read from what it holds at the press: the core stops that turn and no other (items 221e and 221l)
+      const target = runningStopTarget(entries, older);
+      if (target === null) return "nothing_to_stop";
       try {
-        const r = await reader.stop(session, display, turn);
+        const r = await reader.stop(session, display, target);
         if (r.status === "stopped") return "stopped";
         if (r.status === "refused" && r.code === "not_running") return "nothing_to_stop";
         return r.status === "refused" && r.code === "ended" ? "ended" : "not_stopped";

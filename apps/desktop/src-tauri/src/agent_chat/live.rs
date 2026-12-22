@@ -856,6 +856,37 @@ impl ChatSessions {
         self.stop_turn(id, turn, shows)
     }
 
+    /// Stop the turn a lane's own window names (items 221d, 221e and 221l, `core_lane_stop`): either an app-owned chat's
+    /// process-wide `turn` number (`Turns`) or a kept daemon lane's `cl-` row id (`turn_id`, `turns::lane_row_id`).
+    /// Exactly one must be supplied and well formed; anything else is refused `invalid`.
+    pub fn lane_stop_target(
+        &self,
+        session: &str,
+        turn: Option<u64>,
+        turn_id: Option<&str>,
+        shows: &dyn Fn() -> bool,
+    ) -> crate::session_core::lane_commands::LaneReceipt {
+        use crate::session_core::lane_commands::LaneReceipt;
+        match (turn, turn_id) {
+            (Some(turn), None) => self.lane_stop(session, turn, shows),
+            (None, Some(id)) => {
+                if !is_lane_turn_id(id) {
+                    return LaneReceipt::refused("invalid");
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    self.remote_lane_stop(session, id, shows)
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = (session, shows);
+                    LaneReceipt::refused("gone")
+                }
+            }
+            _ => LaneReceipt::refused("invalid"),
+        }
+    }
+
     /// Stop turn `turn` of chat `id` and no other (items 221e and 221f): the one turn-bound stop, which a lane's own window's Stop takes
     /// through the core ([`ChatSessions::lane_stop`]) and through main (`chat_stop_turn`, main's handling of the window's Stop names the
     /// turn the window was shown). The turn and `shows` are read right before the interrupt, under the stop gate, which every message
@@ -1996,6 +2027,27 @@ impl ChatSessions {
         let count = count + self.remote.lock().unwrap().len();
         count
     }
+}
+
+/// Whether `id` has the exact shape of a kept lane's turn row id (`turns::lane_row_id`, items 221k and 221l):
+/// `cl-`, sixteen lowercase ASCII hex digits, `-`, and a positive `u64` with no leading zero, within `ROW_ID_MAX`.
+pub(super) fn is_lane_turn_id(id: &str) -> bool {
+    if id.len() > crate::session_core::turns::ROW_ID_MAX {
+        return false;
+    }
+    let Some(rest) = id.strip_prefix("cl-") else {
+        return false;
+    };
+    let Some((mark, num)) = rest.split_once('-') else {
+        return false;
+    };
+    if mark.len() != 16 || !mark.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return false;
+    }
+    if num.is_empty() || num.starts_with('0') || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    num.parse::<u64>().is_ok_and(|n| n > 0)
 }
 
 fn stop(s: ChatLive, grace: Duration) {
@@ -4729,5 +4781,37 @@ mod tests {
         }
         // the fixed chat arguments are untouched: the setting adds, never replaces
         assert!(!chat_args("claude").unwrap().contains(&"--prompt-suggestions"));
+    }
+
+    #[test]
+    fn item_221l_lane_turn_id_validation_and_target_refusals() {
+        use crate::session_core::lane_commands::LaneReceipt;
+        use crate::session_core::turns::{lane_row_id, ROW_ID_MAX};
+        let valid = lane_row_id("lane-s153-0123456789abcdef", 1);
+        assert!(is_lane_turn_id(&valid));
+        assert!(is_lane_turn_id(&lane_row_id("lane-s153-0123456789abcdef", u64::MAX)));
+        let max_plus_one = format!("cl-0123456789abcdef-{}", u64::MAX as u128 + 1);
+        let too_long = format!("cl-0123456789abcdef-{}", "9".repeat(ROW_ID_MAX));
+        for bad in [
+            "",
+            "cl-0123456789abcdef-0",
+            "cl-0123456789abcdef-01",
+            "cl-0123456789abcdef-+1",
+            "cl-0123456789abcdef-1-a",
+            "cl-0123456789ABCDEF-1",
+            "cl-0123456789abcde-1",
+            "cl-0123456789abcdef0-1",
+            "ct-0123456789abcdef-1",
+            "cl-0123456789abcdef-1\n",
+            &max_plus_one,
+            &too_long,
+        ] {
+            assert!(!is_lane_turn_id(bad), "should reject {bad:?}");
+        }
+        let c = ChatSessions::default();
+        assert_eq!(c.lane_stop_target("s1", None, None, &|| true), LaneReceipt::refused("invalid"));
+        assert_eq!(c.lane_stop_target("s1", Some(1), Some(&valid), &|| true), LaneReceipt::refused("invalid"));
+        assert_eq!(c.lane_stop_target("s1", None, Some("ct-0123456789abcdef-1"), &|| true), LaneReceipt::refused("invalid"));
+        assert_eq!(c.lane_stop_target("s1", None, Some(&valid), &|| true), LaneReceipt::refused("gone"));
     }
 }
