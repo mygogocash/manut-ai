@@ -18,6 +18,7 @@ export const look: Record<keyof typeof en, string> = {
   "look.small": "小",
   "look.medium": "中",
   "look.large": "大",
+  "look.largest": "特大",
   "look.pvAsk": "能帮我看看那些 502 吗？",
   "look.pvAnswer": "找到了：{path} 上的 keep-alive 连接过期了。详情见{link}。",
   "look.pvLink": "运维手册",

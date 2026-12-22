@@ -2,7 +2,7 @@
 // copy was written, so that a row of Settings that tells the person "Saved" can tell a choice that held from one that the storage
 // refused (CodeRabbit on #478); the choice itself is in force for the run either way, as it always was.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getStore, savedLook } from "./store";
+import { getStore, parseLook, savedLook } from "./store";
 
 describe("setTheme and setLook say whether the copy on this computer was written", () => {
   const store = getStore();
@@ -61,5 +61,20 @@ describe("setTheme and setLook say whether the copy on this computer was written
     const kept = JSON.parse(disk.get("manut.look")!) as Record<string, unknown>;
     expect(kept.width).toBe("wide");
     expect(kept.bubbles).toBe("solid");
+  });
+
+  it("persists and parses the fourth text size (largest, 125%) and rejects unknown text sizes to medium", () => {
+    expect(store.actions.setLook({ text: "largest" })).toBe(true);
+    expect(store.getState().ui.look.text).toBe("largest");
+    const raw = disk.get("manut.look")!;
+    expect(parseLook(raw).text).toBe("largest");
+    // Unknown values still fall back to medium, and legacy pre-v2 small still migrates to medium while largest stays.
+    expect(parseLook(JSON.stringify({ text: "huge", v: 2 })).text).toBe("medium");
+    expect(parseLook(JSON.stringify({ text: "small" })).text).toBe("medium");
+    expect(parseLook(JSON.stringify({ text: "largest" })).text).toBe("largest");
+    // When storage refuses, setLook reports false and does not overwrite the stored look.
+    shut = true;
+    expect(store.actions.setLook({ text: "small" })).toBe(false);
+    expect(disk.get("manut.look")).toBe(raw);
   });
 });

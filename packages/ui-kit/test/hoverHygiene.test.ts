@@ -60,11 +60,12 @@ describe("shared motion.css and type-scale.css exports", () => {
     expect(pkg.exports["./type-scale.css"]).toBe("./type-scale.css");
   });
 
-  it("defines the shared --fs-11 through --fs-17 type scale and small/large --ui-scale steps", () => {
+  it("defines the shared --fs-11 through --fs-17 type scale and small/large/largest --ui-scale steps", () => {
     const scale = read("type-scale.css");
     expect(scale).toMatch(/:root \{\s*--ui-scale: 1;/);
     expect(scale).toMatch(/:root\[data-text="small"\] \{\s*--ui-scale: 0\.9333;/);
     expect(scale).toMatch(/:root\[data-text="large"\] \{\s*--ui-scale: 1\.1333;/);
+    expect(scale).toMatch(/:root\[data-text="largest"\] \{\s*--ui-scale: 1\.25;/);
     for (const [name, px] of [
       ["--fs-11", "11px"],
       ["--fs-11-5", "11.5px"],

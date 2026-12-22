@@ -96,12 +96,15 @@ describe("Settings visual polish in settings.css", () => {
     expect(oledSwitch.classList.contains("k-switch")).toBe(true);
     expect(oledSwitch.closest(".pm-row")).not.toBeNull();
 
-    for (const testId of ["settings-theme", "settings-text-size"]) {
+    for (const [testId, count] of [
+      ["settings-theme", 3],
+      ["settings-text-size", 4],
+    ] as const) {
       const track = screen.getByTestId(testId);
       expect(track.classList.contains("ui-modes")).toBe(true);
       expect(track.closest(".pm-stack")).not.toBeNull();
       const choices = track.querySelectorAll(".ui-mode");
-      expect(choices.length).toBe(3);
+      expect(choices.length).toBe(count);
     }
 
     const workspaces = screen.getByTestId("settings-workspaces");
