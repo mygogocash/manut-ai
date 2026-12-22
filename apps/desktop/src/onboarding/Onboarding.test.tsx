@@ -47,14 +47,15 @@ describe("Welcome", () => {
     expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-connected"><h2 id="frun-way-connected">Connected<\/h2><p>Your real account, or your business&#x27;s\. What your team does shows here, and nothing is sent, posted or paid until you approve it\.<\/p>/);
     expect(html).toMatch(/<section class="way"[^>]*data-testid="frun-way-practice"><h2 id="frun-way-practice">Practice<\/h2><p>A sample workspace to try the app on this computer\. Nothing in it reaches anyone real\.<\/p>/);
     expect(text).not.toContain("Signing in comes later");
-    // Practice's button is the one that goes on, inside Practice's own card, with what stays where
-    expect(html).toMatch(/data-testid="frun-way-practice">.*<button type="button" class="btn dark big"[^>]*data-testid="frun-continue"[^>]*>Continue on this computer<\/button><p class="fnote">Everything you set up here stays on this computer\.<\/p><\/section>/s);
+    // Practice's button is the one that goes on, inside Practice's own card, with what stays where and the offline sample rehearsal entry
+    expect(html).toMatch(/data-testid="frun-way-practice">.*<button type="button" class="btn dark big"[^>]*data-testid="frun-continue"[^>]*>Continue on this computer<\/button>.*data-testid="frun-practice-rehearsal".*<p class="fnote">Everything you set up here stays on this computer\.<\/p><\/section>/s);
     expect(count(html, 'data-testid="frun-continue"')).toBe(1);
+    expect(count(html, 'data-testid="frun-practice-rehearsal"')).toBe(1);
     expect(text).toContain("Nothing is sent, posted or paid until you approve it.");
     // the canvas's other sign-in buttons would do nothing, so none is drawn
     for (const w of ["Continue with LINE", "Continue with Google", "Use email"]) expect(text, w).not.toContain(w);
-    // nothing else to press but the languages, and no steps yet
-    expect(count(html, "<button")).toBe(5);
+    // nothing else to press besides Continue, Try a sample reply, and the four languages
+    expect(count(html, "<button")).toBe(6);
     expect(html).not.toContain('class="stepper"');
     expect(text).not.toContain("Skip for now");
   });
