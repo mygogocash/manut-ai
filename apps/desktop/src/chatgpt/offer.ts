@@ -44,6 +44,7 @@ interface PendingExplicitEntry {
   afterDurableId: string | null;
   occurrenceAfter: number;
   afterCount: number;
+  afterInWindowCount: number;
   boundScope?: string;
 }
 
@@ -69,7 +70,7 @@ let dismissedExplicit: string[] | null = null;
 let dismissedExplicitPersisted = true;
 let dismissedEphemeralExplicit: string[] = [];
 let pendingExplicit: PendingExplicitEntry[] | null = null;
-const trackedLocalSendsAfterPending = new Map<string, { shop: string; chat: string; hash: string }>();
+const trackedLocalSendsAfterPending = new Map<string, { shop: string; chat: string; hash: string; at: number }>();
 const dismissedLocalPendingEntries = new Map<string, DismissedLocalRecord>();
 const heldDismissedExplicit = new Map<string, HeldDismissedEntry>();
 const pendingRetryTarget = new Map<string, string>();
@@ -154,6 +155,7 @@ function samePendingExplicitEntry(a: PendingExplicitEntry, b: PendingExplicitEnt
     a.afterDurableId === b.afterDurableId &&
     a.occurrenceAfter === b.occurrenceAfter &&
     a.afterCount === b.afterCount &&
+    a.afterInWindowCount === b.afterInWindowCount &&
     (a.boundScope ?? "") === (b.boundScope ?? "")
   );
 }
@@ -207,6 +209,12 @@ function readPendingExplicit(): PendingExplicitEntry[] {
             Number.isInteger(r.afterCount) &&
             r.afterCount >= 0
           ) {
+            const rawInWin = r.afterInWindowCount;
+            const validInWin =
+              rawInWin === undefined ||
+              (typeof rawInWin === "number" && Number.isInteger(rawInWin) && rawInWin >= 0 && rawInWin <= r.afterCount);
+            if (!validInWin) continue;
+            const afterInWindowCount = rawInWin === undefined ? r.afterCount : (rawInWin as number);
             const expectedPrefix = `${r.shop}:${r.chat}:`;
             const rawBound = typeof r.boundScope === "string" ? r.boundScope : "";
             const boundId = rawBound.startsWith(expectedPrefix) ? rawBound.slice(expectedPrefix.length) : "";
@@ -219,6 +227,7 @@ function readPendingExplicit(): PendingExplicitEntry[] {
               afterDurableId: r.afterDurableId as string | null,
               occurrenceAfter: r.occurrenceAfter,
               afterCount: r.afterCount,
+              afterInWindowCount,
               ...(boundScope ? { boundScope } : {}),
             });
           }
@@ -343,6 +352,7 @@ export function dismissExplicitChatgptOffer(
         afterDurableId,
         occurrenceAfter,
         afterCount: 0,
+        afterInWindowCount: 0,
       };
       writePendingExplicit(dedupePendingExplicit([...readPendingExplicit(), entry]));
       savedEntry = entry;
@@ -363,10 +373,11 @@ export function dismissExplicitChatgptOffer(
 }
 
 /** Promotes an in-memory dismissal of a held local row into `manut.chatgptOffer.pendingExplicit` at the moment the row is
- *  handed off (`local.handoff`) or starts steering (`queue.steering`), anchored against live chat state. */
+ *  handed off (`local.handoff`) or starts steering (`queue.steering`), anchored against live chat state and refreshed with
+ *  the final wire text hash when supplied. */
 export function promoteHeldExplicitDismissalToPending(
   localId: string,
-  anchor: { afterDurableId: string | null; occurrenceAfter: number; at?: number },
+  anchor: { afterDurableId: string | null; occurrenceAfter: number; at?: number; text?: string },
 ): void {
   const heldEntry = heldDismissedExplicit.get(localId);
   if (!heldEntry) return;
@@ -379,26 +390,48 @@ export function promoteHeldExplicitDismissalToPending(
     typeof anchor.occurrenceAfter === "number" && Number.isInteger(anchor.occurrenceAfter) && anchor.occurrenceAfter >= 0
       ? anchor.occurrenceAfter
       : 0;
+  const hash = typeof anchor.text === "string" && anchor.text.trim() ? hashPromptText(anchor.text) : heldEntry.hash;
   const entry: PendingExplicitEntry = {
     shop: heldEntry.shop ?? "",
     chat: heldEntry.chat,
-    hash: heldEntry.hash,
+    hash,
     at: anchor.at !== undefined && Number.isFinite(anchor.at) ? anchor.at : heldEntry.at,
     afterDurableId,
     occurrenceAfter,
     afterCount: 0,
+    afterInWindowCount: 0,
   };
   writePendingExplicit(dedupePendingExplicit([...readPendingExplicit(), entry]));
   setBoundedMap(
     dismissedLocalPendingEntries,
     localId,
-    { scope: heldEntry.scope, shop: heldEntry.shop, chat: heldEntry.chat, hash: heldEntry.hash, entry },
+    { scope: heldEntry.scope, shop: heldEntry.shop, chat: heldEntry.chat, hash, entry },
     MAX_DISMISSED_EXPLICIT_SCOPES,
   );
 }
 
+function reverseTrackedLocalSend(localId: string): void {
+  const tracked = trackedLocalSendsAfterPending.get(localId);
+  if (!tracked) return;
+  trackedLocalSendsAfterPending.delete(localId);
+  const cur = readPendingExplicit();
+  if (cur.length === 0) return;
+  let changed = false;
+  const next = cur.map((e) => {
+    if (e.afterDurableId === null && e.shop === tracked.shop && e.chat === tracked.chat && e.hash === tracked.hash && e.afterCount > 0) {
+      changed = true;
+      const nextAfterCount = Math.max(0, e.afterCount - 1);
+      const inWin = !Number.isFinite(tracked.at) || Math.abs(tracked.at - e.at) <= PENDING_EXPLICIT_WINDOW_S;
+      const nextInWin = Math.min(nextAfterCount, Math.max(0, e.afterInWindowCount - (inWin ? 1 : 0)));
+      return { ...e, afterCount: nextAfterCount, afterInWindowCount: nextInWin };
+    }
+    return e;
+  });
+  if (changed) writePendingExplicit(next);
+}
+
 /** Demotes a rejected steer's pending explicit entry back into in-memory `heldDismissedExplicit` when the row stays queued,
- *  and reverses any `afterCount` bump it caused so restarting while re-queued leaves no orphan. */
+ *  and reverses any `afterCount` / `afterInWindowCount` bump it caused so restarting while re-queued leaves no orphan. */
 export function demotePendingExplicitToHeld(localId: string): void {
   const dismissedSelf = dismissedLocalPendingEntries.get(localId);
   if (dismissedSelf) {
@@ -425,51 +458,48 @@ export function demotePendingExplicitToHeld(localId: string): void {
       );
     }
   }
-  const tracked = trackedLocalSendsAfterPending.get(localId);
-  if (tracked) {
-    trackedLocalSendsAfterPending.delete(localId);
-    const cur = readPendingExplicit();
-    if (cur.length > 0) {
-      let changed = false;
-      const next = cur.map((e) => {
-        if (e.afterDurableId === null && e.shop === tracked.shop && e.chat === tracked.chat && e.hash === tracked.hash && e.afterCount > 0) {
-          changed = true;
-          return { ...e, afterCount: Math.max(0, e.afterCount - 1) };
-        }
-        return e;
-      });
-      if (changed) writePendingExplicit(next);
-    }
-  }
+  reverseTrackedLocalSend(localId);
 }
 
 /** Tracks a subsequent identical local send dispatched after an unanchored (`chatLoaded === false`) pending explicit
- *  dismissal in the same `{ shop, chat }`, incrementing `afterCount` so tail-relative reconciliation stays exact regardless
- *  of how many earlier unloaded messages precede the chat. */
-export function noteLocalSendAfterPendingExplicit(shop: string | null, chat: string, localId: string, text: string): void {
+ *  dismissal in the same `{ shop, chat }`, incrementing `afterCount` (and `afterInWindowCount` only when within
+ *  `±PENDING_EXPLICIT_WINDOW_S`) so tail-relative reconciliation and the unloaded ambiguity guard stay exact. */
+export function noteLocalSendAfterPendingExplicit(
+  shop: string | null,
+  chat: string,
+  localId: string,
+  text: string,
+  atSec?: number,
+): void {
   if (!chat || !localId || typeof text !== "string" || !text.trim()) return;
   if (trackedLocalSendsAfterPending.has(localId)) return;
   const cur = readPendingExplicit();
   if (cur.length === 0) return;
   const shopKey = shop ?? "";
   const hash = hashPromptText(text);
+  const sendAt = typeof atSec === "number" && Number.isFinite(atSec) ? atSec : Number.NaN;
   let matched = false;
   const next = cur.map((e) => {
     if (e.afterDurableId === null && e.shop === shopKey && e.chat === chat && e.hash === hash) {
       matched = true;
-      return { ...e, afterCount: e.afterCount + 1 };
+      const inWin = !Number.isFinite(sendAt) || Math.abs(sendAt - e.at) <= PENDING_EXPLICIT_WINDOW_S;
+      return {
+        ...e,
+        afterCount: e.afterCount + 1,
+        afterInWindowCount: e.afterInWindowCount + (inWin ? 1 : 0),
+      };
     }
     return e;
   });
   if (!matched) return;
-  setBoundedMap(trackedLocalSendsAfterPending, localId, { shop: shopKey, chat, hash }, MAX_DISMISSED_EXPLICIT_SCOPES);
+  setBoundedMap(trackedLocalSendsAfterPending, localId, { shop: shopKey, chat, hash, at: sendAt }, MAX_DISMISSED_EXPLICIT_SCOPES);
   writePendingExplicit(next);
 }
 
 /** Reverses `noteLocalSendAfterPendingExplicit` when a tracked local send is confirmed not delivered (dropped held row,
- *  `queue.unsent`, `drafts.cleared`, `shop.switched`, or unmatched errored row on `chat.opened`), and removes the persisted
- *  pending fingerprint for a dismissed `local-N` row itself (keeping its in-memory dismissal when `keepInMemoryDismissal` is
- *  true so a visible errored bubble does not re-open a dismissed card). */
+ *  `queue.unsent`, `drafts.cleared`, `shop.switched`, or unmatched errored/steerUnknown row on `chat.opened`), and removes
+ *  the persisted pending fingerprint for a dismissed `local-N` row itself (keeping its in-memory dismissal when
+ *  `keepInMemoryDismissal` is true so a visible bubble does not re-open a dismissed card). */
 export function undoLocalSendAfterPendingExplicit(localId: string, opts?: { keepInMemoryDismissal?: boolean }): void {
   let emitted = false;
   const heldSelf = heldDismissedExplicit.get(localId);
@@ -498,22 +528,7 @@ export function undoLocalSendAfterPendingExplicit(localId: string, opts?: { keep
       }
     }
   }
-  const tracked = trackedLocalSendsAfterPending.get(localId);
-  if (tracked) {
-    trackedLocalSendsAfterPending.delete(localId);
-    const cur = readPendingExplicit();
-    if (cur.length > 0) {
-      let changed = false;
-      const next = cur.map((e) => {
-        if (e.afterDurableId === null && e.shop === tracked.shop && e.chat === tracked.chat && e.hash === tracked.hash && e.afterCount > 0) {
-          changed = true;
-          return { ...e, afterCount: Math.max(0, e.afterCount - 1) };
-        }
-        return e;
-      });
-      if (changed) writePendingExplicit(next);
-    }
-  }
+  reverseTrackedLocalSend(localId);
   if (emitted) emit();
 }
 
@@ -646,7 +661,7 @@ export function reconcilePendingExplicitChatgptOffers(
         target = findClosestUndismissed(durableUsers, shop, chat, p);
       }
     } else {
-      // Unanchored (chatLoaded was false): reject and retire the entry if more than 1 + afterCount + occurrenceAfter
+      // Unanchored (chatLoaded was false): reject and retire the entry if more than 1 + afterInWindowCount + occurrenceAfter
       // undismissed matching messages exist within ±120s (ambiguous extra message not accounted for by this device).
       const inWindow = durableUsers.filter(
         (m) =>
@@ -654,7 +669,7 @@ export function reconcilePendingExplicitChatgptOffers(
           Math.abs(m.ts - p.at) <= PENDING_EXPLICIT_WINDOW_S &&
           !isExplicitChatgptOfferDismissed(explicitOfferScope(shop, chat, m.id)),
       );
-      if (inWindow.length > 1 + p.afterCount + p.occurrenceAfter) {
+      if (inWindow.length > 1 + p.afterInWindowCount + p.occurrenceAfter) {
         mutated = true;
         continue;
       }
@@ -921,7 +936,7 @@ export function computePendingAnchor(
   const start = opts?.asAppended ? items.length - 1 : idx - 1;
   for (let j = start; j >= 0; j -= 1) {
     const prev = items[j];
-    if (!isEligibleUserMessage(prev) || prev.id === targetId || prev.held) continue;
+    if (!isEligibleUserMessage(prev) || prev.id === targetId || (prev.held && !prev.steerUnknown)) continue;
     if (!isEphemeralMessageId(prev.id)) {
       foundDurableId = prev.id;
       break;

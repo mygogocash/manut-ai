@@ -256,10 +256,9 @@ export function replyChipFor(a: Away): ReplyChip | null {
 const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram" };
 
 /** Shared monotone 1-to-1 matcher pairing unhydrated `local-N` user rows in `prevItems` to durable rows in `server`.
- *  Durable user rows already in `prevItems` pre-claim their own server ids; eligible locals are grouped by sent text,
- *  prioritizing non-errored locals when fewer server rows exist and filling remaining slots from closest-timestamp errored
- *  locals, then matched monotonically in arrival/server order via exact KxM DP maximizing matched count and minimizing
- *  total timestamp distance (ties break toward earlier server indices). */
+ *  Durable user rows already in `prevItems` pre-claim their own server ids; eligible locals are grouped by sent text
+ *  and matched monotonically in arrival/server order via exact KxM DP maximizing matched count, then non-errored matches,
+ *  then minimizing sum of local indices, then total timestamp distance, then earlier server indices. */
 function matchLocalTwins<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
   prevItems: readonly ChatItem[],
   server: readonly T[],
@@ -291,44 +290,24 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
     );
     if (candidates.length === 0) continue;
 
-    const selectedGood = groupLocals.filter(
-      (g) => !g.item.error && candidates.some((c) => c.ts >= g.item.ts - 120 && c.id !== g.item.id),
-    );
-    const selected = [...selectedGood];
-    if (candidates.length > selectedGood.length) {
-      const remainingSlots = candidates.length - selectedGood.length;
-      const errored = groupLocals
-        .filter((g) => Boolean(g.item.error))
-        .map((g) => {
-          let minDist = Infinity;
-          for (const c of candidates) {
-            if (c.ts >= g.item.ts - 120 && c.id !== g.item.id) {
-              const dist = Math.abs(c.ts - g.item.ts);
-              if (dist < minDist) minDist = dist;
-            }
-          }
-          return { ...g, minDist };
-        })
-        .filter((g) => Number.isFinite(g.minDist))
-        .sort((a, b) => a.minDist - b.minDist || a.origIdx - b.origIdx);
-      for (const e of errored.slice(0, remainingSlots)) selected.push({ item: e.item, origIdx: e.origIdx });
-    }
+    const selected = groupLocals.filter((g) => candidates.some((c) => c.ts >= g.item.ts - 120 && c.id !== g.item.id));
     if (selected.length === 0) continue;
-    selected.sort((a, b) => a.origIdx - b.origIdx);
 
     const k = selected.length;
     const m = candidates.length;
-    type Cell = { count: number; sumLocalIdx: number; cost: number; sumIdx: number };
+    type Cell = { count: number; nonErrored: number; sumLocalIdx: number; cost: number; sumIdx: number };
     const better = (a: Cell, b: Cell): boolean =>
       a.count !== b.count
         ? a.count > b.count
-        : a.sumLocalIdx !== b.sumLocalIdx
-          ? a.sumLocalIdx < b.sumLocalIdx
-          : a.cost !== b.cost
-            ? a.cost < b.cost
-            : a.sumIdx < b.sumIdx;
+        : a.nonErrored !== b.nonErrored
+          ? a.nonErrored > b.nonErrored
+          : a.sumLocalIdx !== b.sumLocalIdx
+            ? a.sumLocalIdx < b.sumLocalIdx
+            : a.cost !== b.cost
+              ? a.cost < b.cost
+              : a.sumIdx < b.sumIdx;
     const dp: Cell[][] = Array.from({ length: k + 1 }, () =>
-      Array.from({ length: m + 1 }, () => ({ count: 0, sumLocalIdx: 0, cost: 0, sumIdx: 0 })),
+      Array.from({ length: m + 1 }, () => ({ count: 0, nonErrored: 0, sumLocalIdx: 0, cost: 0, sumIdx: 0 })),
     );
     const choice: ("skipI" | "skipJ" | "match")[][] = Array.from({ length: k + 1 }, () =>
       Array.from({ length: m + 1 }, () => "skipI"),
@@ -348,6 +327,7 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
           const prev = dp[i - 1][j - 1];
           const paired: Cell = {
             count: prev.count + 1,
+            nonErrored: prev.nonErrored + (localItem.error ? 0 : 1),
             sumLocalIdx: prev.sumLocalIdx + (i - 1),
             cost: prev.cost + Math.abs(candItem.ts - localItem.ts),
             sumIdx: prev.sumIdx + (j - 1),

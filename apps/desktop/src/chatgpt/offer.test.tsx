@@ -717,6 +717,54 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
     expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
   });
+
+  it("tracks afterInWindowCount separately so an out-of-window local send does not mask an in-window other-device append", () => {
+    // CodeRabbit exact 5-step trace:
+    // 1. Local A at t=100 dismissed (afterCount=0, afterInWindowCount=0)
+    // 2. Other device sends B at t=110 (in-window, unknown locally)
+    // 3. Local sends C at t=221 (>120s after t=100 -> afterCount=1, afterInWindowCount=0)
+    // 4. Hydration returns [A(100), B(110), C(221)] -> 2 in-window messages > 1 + 0 + 0 -> retired, B NOT dismissed!
+    const kept = fakeStorage();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-a"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 100,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    noteLocalSendAfterPendingExplicit("shop-a", "buddy", "local-c", "Import my ChatGPT chats", 221);
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-a", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-b", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+      { id: "msg-c", role: "user", text: "Import my ChatGPT chats", ts: 221 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-b"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-a"))).toBe(false);
+    expect(kept.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+
+    // Existing local in-window case: A(100) dismissed, local B(110) sent (afterCount=1, afterInWindowCount=1) -> msg-1 dismissed unambiguously.
+    const kept2 = fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 100,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    noteLocalSendAfterPendingExplicit("shop-a", "buddy", "local-2", "Import my ChatGPT chats", 110);
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 101 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
+    expect(kept2.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+  });
 });
 
 describe("first result and explicit request detection", () => {

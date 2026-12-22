@@ -597,7 +597,7 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 }
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
-  const now = opts.now ?? Date.now;
+  const now = opts.now ?? (() => Date.now());
   // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
   const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
     if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
@@ -632,6 +632,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const interrupting = new Set<string>();
   const MAX_LOCAL_CREATED_AT = 200;
   const localCreatedAtMs = new Map<string, number>();
+  const droppedUnknownLocalIds = new Map<string, { shop: string | null; bot: string; createdMs: number }>();
   const recordLocalCreatedAt = (id: string, ms: number) => {
     if (localCreatedAtMs.has(id)) localCreatedAtMs.delete(id);
     localCreatedAtMs.set(id, ms);
@@ -639,6 +640,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const oldest = localCreatedAtMs.keys().next().value;
       if (oldest === undefined) break;
       localCreatedAtMs.delete(oldest);
+    }
+  };
+  const recordDroppedUnknown = (id: string, shop: string | null, bot: string, createdMs: number) => {
+    if (droppedUnknownLocalIds.has(id)) droppedUnknownLocalIds.delete(id);
+    droppedUnknownLocalIds.set(id, { shop, bot, createdMs });
+    while (droppedUnknownLocalIds.size > MAX_LOCAL_CREATED_AT) {
+      const oldest = droppedUnknownLocalIds.keys().next().value;
+      if (oldest === undefined) break;
+      droppedUnknownLocalIds.delete(oldest);
     }
   };
   const dispatch = (a: Action, remember = true) => {
@@ -685,18 +695,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // confirmed unsent/dropped rows immediately. `send.failed`, `steerUnknown`, and in-flight steers wait for delivery outcome.
     if (a.type === "local.user" && !a.replay) {
       recordLocalCreatedAt(a.id, a.now);
-      if (!a.held) noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text);
+      if (!a.held) noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text, a.now / 1000);
     } else if ((a.type === "local.handoff" || a.type === "queue.steering") && a.id) {
       const handoffId = a.id;
       const chat = state.chats[a.bot];
       const item = chat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === handoffId);
       if (chat && item) {
-        const handoffAtMs = now();
+        const handoffAtMs = a.type === "local.handoff" ? (a.now ?? now()) : now();
         const isSteering = a.type === "queue.steering";
-        const handoffAtSec = isSteering ? handoffAtMs / 1000 : item.ts;
+        const handoffAtSec = handoffAtMs / 1000;
+        const wireText = item.sent ?? item.text;
         recordLocalCreatedAt(handoffId, handoffAtMs);
         // Increment earlier unanchored pending entries BEFORE promoting this row so it never increments its own afterCount.
-        noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, handoffId, item.sent ?? item.text);
+        noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, handoffId, wireText, handoffAtSec);
         const anchor = computePendingAnchor(
           chat.items,
           handoffId,
@@ -708,6 +719,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             afterDurableId: anchor.afterDurableId,
             occurrenceAfter: anchor.occurrenceAfter,
             at: handoffAtSec,
+            text: wireText,
           });
         }
       }
@@ -719,22 +731,33 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         } else {
           undoLocalSendAfterPendingExplicit(a.id);
           localCreatedAtMs.delete(a.id);
+          droppedUnknownLocalIds.delete(a.id);
         }
       }
     } else if (a.type === "queue.drop") {
       const prevChat = prev.chats[a.bot];
       const dropped = prevChat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
-      if (!dropped?.steerUnknown && prevChat?.steering !== a.id) {
+      if (dropped?.steerUnknown && prevChat?.steering !== a.id) {
+        if (isEphemeralMessageId(a.id)) {
+          recordDroppedUnknown(a.id, state.shops.current, a.bot, localCreatedAtMs.get(a.id) ?? dropped.ts * 1000);
+        }
+      } else if (!dropped?.steerUnknown && prevChat?.steering !== a.id) {
         undoLocalSendAfterPendingExplicit(a.id);
         localCreatedAtMs.delete(a.id);
       }
     } else if (a.type === "queue.unsent") {
       undoLocalSendAfterPendingExplicit(a.id);
       localCreatedAtMs.delete(a.id);
+      droppedUnknownLocalIds.delete(a.id);
     } else if (a.type === "drafts.cleared" || a.type === "shop.switched") {
-      for (const chat of Object.values(prev.chats)) {
+      for (const [botKey, chat] of Object.entries(prev.chats)) {
         for (const item of chat.items) {
-          if (item.kind === "user" && (item.held || item.leaving) && !item.steerUnknown && chat.steering !== item.id) {
+          if (item.kind !== "user" || chat.steering === item.id) continue;
+          if (item.steerUnknown) {
+            if (isEphemeralMessageId(item.id)) {
+              recordDroppedUnknown(item.id, prev.shops.current, botKey, localCreatedAtMs.get(item.id) ?? item.ts * 1000);
+            }
+          } else if (item.held || item.leaving) {
             undoLocalSendAfterPendingExplicit(item.id);
             localCreatedAtMs.delete(item.id);
           }
@@ -745,14 +768,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Errored local rows
     // with no server twin (when the snapshot postdates the send) are confirmed non-delivered so their pending fingerprints and
     // afterCount bumps are cleared here while keeping their in-memory dismissal so the errored bubble stays suppressed on screen.
+    // Unmatched `steerUnknown` rows (visible or dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had
+    // a chance to promote any delivered copy in `a.res.messages`.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
+      const matchedLocalIds = new Set<string>();
       if (prevItems?.length) {
         const pairs = hydratedLocalPairs(prevItems, a.res.messages);
-        const matchedLocalIds = new Set<string>();
         for (const [localId, durableId] of pairs) {
           matchedLocalIds.add(localId);
           localCreatedAtMs.delete(localId);
+          droppedUnknownLocalIds.delete(localId);
           reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId);
         }
         for (const item of prevItems) {
@@ -765,6 +791,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         }
       }
       reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages);
+      if (prevItems?.length) {
+        for (const item of prevItems) {
+          if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.steerUnknown) && !matchedLocalIds.has(item.id)) {
+            const createdMs = localCreatedAtMs.get(item.id) ?? item.ts * 1000;
+            if (a.since !== undefined && createdMs >= a.since) continue;
+            undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
+            localCreatedAtMs.delete(item.id);
+          }
+        }
+      }
+      for (const [id, rec] of [...droppedUnknownLocalIds.entries()]) {
+        if (rec.bot !== a.bot || rec.shop !== state.shops.current) continue;
+        if (a.since !== undefined && rec.createdMs >= a.since) continue;
+        undoLocalSendAfterPendingExplicit(id);
+        droppedUnknownLocalIds.delete(id);
+        localCreatedAtMs.delete(id);
+      }
     }
     // Record completed live (non-hydrated, non-replay) assistant results so restored history or replayed events never burn the pending ChatGPT offer.
     if (a.type === "event" && a.ev.replay !== true && ((a.ev.event === "message" && !a.ev.watch) || (a.ev.event === "turn.end" && a.ev.outcome === "done"))) {
@@ -856,7 +899,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row and this
         // drain's reservation (`mine.handed`, whether the hand-over began: from then on the message may have reached Hermes).
         mine.handed = true;
-        dispatch({ type: "local.handoff", bot, id });
+        dispatch({ type: "local.handoff", bot, id, now: now(), sent: wire });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
