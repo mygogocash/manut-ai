@@ -55,7 +55,7 @@ import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
 import { SkillFiles } from "./SkillFiles";
-import { getStore, useStore } from "../state/store";
+import { getStore, useStore, viewedShopName } from "../state/store";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { intentAfterFailure, reloadThenReport } from "../settings/SharingPage";
 import { blockedReason, kindText, madeText, ownSkillKey, ownSkills, planFromFile, planFromReads, sizeText, type ArtifactsState, type OwnSkill } from "./artifacts";
@@ -73,6 +73,14 @@ import {
   type MadeLinksState,
 } from "./madeLinks";
 import { Empty, MenuPageFrame } from "./MenuPage";
+import {
+  applySalesRefreshResult,
+  createSyntheticSalesSnapshot,
+  isSalesSummaryItem,
+  readSalesSnapshot,
+  rememberSalesSnapshot,
+  type SalesReportSnapshot,
+} from "./salesExplain";
 import "./artifacts.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
@@ -442,8 +450,9 @@ export function ArtifactsPage() {
   askRef.current = ask;
   const linkStopRef = useRef<LinkStopState | null>(null);
   linkStopRef.current = linkStop;
-  const bots = useStore().bots;
-  const shops = useStore().shops;
+  const storeState = useStore();
+  const bots = storeState.bots;
+  const shops = storeState.shops;
   const revisionAuthorized = shops?.list ? !helpedShop(shops) : true;
   const reviewerName = shops?.list?.find((s) => s.id === viewing)?.owner ?? "";
   // What the team made (item 237q): read for the workspace shown, again when it changes; a read for the one before is dropped.
@@ -455,6 +464,7 @@ export function ArtifactsPage() {
   const [revThreads, setRevThreads] = useState<Record<string, ResultRevisionThread>>({});
   const [revNotice, setRevNotice] = useState<ResultRevisionNotice | null>(null);
   const [revCompare, setRevCompare] = useState<{ readonly itemId: string; readonly leftRev: number; readonly rightRev: number } | null>(null);
+  const [salesSnapshots, setSalesSnapshots] = useState<Record<string, SalesReportSnapshot>>({});
   const loader = useRef<MadeLoader | null>(null);
   // The newest Copy: its feedback is applied only while it is still the one, and a new selection, a filter, a reload or leaving the page
   // makes it stale, so "Copied" is never shown on an item the clipboard does not hold (CodeRabbit on #863). A reload the list starts by
@@ -618,6 +628,7 @@ export function ArtifactsPage() {
     setRevThreads({});
     setRevNotice(null);
     setRevCompare(null);
+    setSalesSnapshots({});
     if (blocked !== null) {
       if (blocked === "signed_out" || blocked === "switched_off" || blocked === "practice") {
         linksByShop.current.clear();
@@ -1099,6 +1110,42 @@ export function ArtifactsPage() {
     openChatForItem(item);
   };
 
+  const activeShopName =
+    (shops?.list && storeState.ui?.shop ? viewedShopName(storeState).trim() : "") || t("shops.aShop");
+
+  const salesReportForItem = (item: MadeItem): SalesReportSnapshot | null => {
+    if (!isSalesSummaryItem(item)) return null;
+    const cached = salesSnapshots[item.id] ?? readSalesSnapshot(unreadShopId, item.id);
+    if (cached && cached.shopId === unreadShopId) {
+      return { ...cached, authorized: revisionAuthorized, offline: cached.offline || offline };
+    }
+    const seeded = createSyntheticSalesSnapshot(unreadShopId, activeShopName, item.id, {
+      authorized: revisionAuthorized,
+      offline,
+    });
+    return seeded;
+  };
+
+  const refreshSalesReport = (item: MadeItem) => {
+    if (!isSalesSummaryItem(item)) return;
+    const prev = salesSnapshots[item.id] ?? readSalesSnapshot(unreadShopId, item.id) ?? salesReportForItem(item);
+    const base = createSyntheticSalesSnapshot(unreadShopId, activeShopName, item.id, {
+      authorized: revisionAuthorized,
+    });
+    const isOfflineNow = offline || (typeof navigator !== "undefined" && navigator.onLine === false);
+    const next = isOfflineNow
+      ? applySalesRefreshResult(prev, base, { ok: false, offline: true, reason: "offline" })
+      : applySalesRefreshResult(prev, base, {
+          ok: true,
+          sources: base.sources,
+          receipts: base.receipts,
+          at: Date.now(),
+          authorized: revisionAuthorized,
+        });
+    rememberSalesSnapshot(next);
+    setSalesSnapshots((cur) => ({ ...cur, [item.id]: next }));
+  };
+
   return (
     <>
       <input
@@ -1221,6 +1268,10 @@ export function ArtifactsPage() {
               onCompare: (item, leftRev, rightRev) => setRevCompare({ itemId: item.id, leftRev, rightRev }),
               onCloseCompare: () => setRevCompare(null),
               onReturnSource: returnSourceForItem,
+            }}
+            salesReport={{
+              reportFor: salesReportForItem,
+              onRefresh: refreshSalesReport,
             }}
             onCopy={copyMade}
             onShare={(item) => void shareMade(item)}
