@@ -1,13 +1,18 @@
-// The find bar of a chat (item 150), modelled on the terminal's (sessions/term/find-bar.tsx): a field, "3 of 12",
-// Match case (Aa, Alt+C), Previous, Next and Close, at the top right of the chat's column only while it is open, so a
-// closed bar covers nothing. Enter and Shift+Enter move between the matches; Esc closes it and gives the keyboard back to
-// the chat box. It finds across the chat's messages and its steps, folded groups included (finder.ts, read.ts), paints
-// each match without touching the messages (paint.ts) and keeps nothing: what was typed goes with the bar, and nothing
-// is sent anywhere.
+// The find bar of a chat (item 150, extended for UX U03 / #1131), modelled on the terminal's (sessions/term/find-bar.tsx):
+// a field, "3 of 12", Match case (Aa, Alt+C), Previous, Next, Reply (for the active match) and Close, at the top right of
+// the chat's column only while it is open, so a closed bar covers nothing. Enter and Shift+Enter move between the matches;
+// Esc closes it and gives the keyboard back to the chat box. It finds across the chat's messages and its steps, folded
+// groups included (finder.ts, read.ts), paints each match without touching the messages (paint.ts) and keeps nothing: what
+// was typed goes with the bar, and opening, navigating or closing a match never posts text or alters another thread's draft.
+//
+// For paged conversations (`Chat.older`), the bar shows when older history has not been searched yet and loads prior pages
+// on demand in bounded batches (`olderSearch.ts`), with honest inline error recovery and a stale-response guard across chat
+// switches, workspace switches, query changes, sign-out and close.
 //
 // `FindBarView` draws from props alone, so a test draws each state; `ChatFind` is what a timeline mounts.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKey, type RefObject } from "react";
 import { flushSync } from "react-dom";
+import { Button } from "@manut/ui-kit";
 import "../../sessions/term/find.css";
 import "./find.css";
 import { ChevronDown, CloseIcon } from "../../ui";
@@ -17,9 +22,21 @@ import { findCountText } from "../../sessions/term/find-bar";
 import { findOptionKey, isFindKey } from "../../sessions/term/engine-input";
 import { isMacPlatform } from "../../sessions/term/engine-links";
 import type { FindResults } from "../../sessions/term/engine-find";
+import { useConnection } from "../../app/connection";
+import { draftGen, shopOf, useDraftEpoch, useDraftGen } from "../../app/draftScope";
+import { askFrom, chatTarget } from "../../state/chatRoutes";
+import { getStore, useStore } from "../../state/store";
+import { setReplyDestination, truncateSurrogateSafe } from "../box/replyDestination";
 import { makeChatFinder, type ChatFinder } from "./finder";
 import { forceOpen, setFinding } from "./folds";
 import { registerFindHost, usedFindHost, type FindHost } from "./host";
+import {
+  FIND_OLDER_PAGE_BATCH,
+  makeOlderSearchController,
+  OLDER_SEARCH_IDLE,
+  type OlderSearchController,
+  type OlderSearchState,
+} from "./olderSearch";
 import { bringIntoView, makePainter, rangeOf, topBlock } from "./paint";
 import { readBlocks, type ElLike } from "./read";
 import { FIND_PLAIN, type FindOptions } from "./text";
@@ -27,10 +44,36 @@ import { FIND_PLAIN, type FindOptions } from "./text";
 /** What Match case shows: the letters themselves, the same in every language, as the terminal's bar has it. */
 const CASE_GLYPH = "Aa";
 
+/** Status text for the incomplete-history / older-page search row, or null when the chat has no older history to mention. */
+export function olderStatusText(
+  older: OlderSearchState,
+  hasOlder: boolean,
+  text: string,
+  results: FindResults,
+): string | null {
+  if (older.status === "loading") return t("find.olderSearching");
+  if (older.status === "error") return older.error ?? t("find.olderFailed");
+  if (!hasOlder) {
+    return older.status === "complete" || older.searchedAny ? t("find.olderAllLoaded") : null;
+  }
+  if (older.batchCapped) return t("find.olderBatchDone", { n: older.loadedPages || FIND_OLDER_PAGE_BATCH });
+  if (!text) return t("find.olderNotLoaded");
+  return results.count > 0 ? t("find.olderMayExist") : t("find.olderIncomplete");
+}
+
 export interface FindBarViewProps {
   text: string;
   options: FindOptions;
   results: FindResults;
+  /** True when the conversation still has unloaded older pages before the first shown message. */
+  hasOlder?: boolean;
+  /** Current state of on-demand older-page search. */
+  older?: OlderSearchState;
+  /** Trigger bounded on-demand loading of older pages (or retry after a failure). */
+  onSearchOlder?: () => void;
+  /** Carry the currently highlighted match's conversation into the composer as a removable destination chip. */
+  onReply?: () => void;
+  barRef?: RefObject<HTMLDivElement | null>;
   inputRef?: RefObject<HTMLInputElement | null>;
   layerRef?: RefObject<HTMLDivElement | null>;
   onText: (text: string) => void;
@@ -41,9 +84,16 @@ export interface FindBarViewProps {
 
 export function FindBarView(p: FindBarViewProps) {
   const none = !p.text || p.results.count === 0;
+  const hasOlder = Boolean(p.hasOlder);
+  const older = p.older ?? OLDER_SEARCH_IDLE;
+  const countText = findCountText(p.results, p.text);
+  const olderLine = olderStatusText(older, hasOlder, p.text, p.results);
+  const canReply = Boolean(p.onReply && p.text && p.results.count > 0 && p.results.index >= 0);
+  const liveMessage = [countText, olderLine].filter(Boolean).join(". ");
   return (
     <>
       <div
+        ref={p.barRef}
         className="tfind cfind"
         role="search"
         aria-label={t("find.chatLabel")}
@@ -63,56 +113,126 @@ export function FindBarView(p: FindBarViewProps) {
           }
         }}
       >
-        <input
-          ref={p.inputRef}
-          type="text"
-          className="tfind-q"
-          spellCheck={false}
-          autoCapitalize="off"
-          autoCorrect="off"
-          placeholder={t("find.placeholder")}
-          aria-label={t("find.chatLabel")}
-          value={p.text}
-          data-testid="chat-find-input"
-          onChange={(e) => p.onText(e.target.value)}
-          onKeyDown={(e: ReactKey<HTMLInputElement>) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              if (!composing(e) && p.text) p.onStep(e.shiftKey ? -1 : 1);
-            } else if (isFindKey(e.nativeEvent, isMacPlatform(), false)) {
-              // find again while the bar is open: back to its field, with what is in it selected
-              e.preventDefault();
-              e.currentTarget.select();
-            }
-          }}
-        />
-        <span className="tfind-n" aria-live="polite" data-testid="chat-find-count">
-          {findCountText(p.results, p.text)}
-        </span>
-        <button
-          type="button"
-          className="tfind-b tfind-opt"
-          aria-label={t("find.matchCase")}
-          title={t("find.matchCaseTip")}
-          aria-pressed={p.options.caseSensitive}
-          // a click leaves the keyboard in the field, so Enter goes on to the next match
-          onMouseDown={(e) => e.preventDefault()}
-          onClick={p.onCase}
-          data-testid="chat-find-case"
-        >
-          {CASE_GLYPH}
-        </button>
-        <button type="button" className="tfind-b" aria-label={t("find.prev")} title={t("find.prev")} disabled={none} onClick={() => p.onStep(-1)} data-testid="chat-find-prev">
-          <span className="tfind-up">
-            <ChevronDown />
+        <div className="cfind-main">
+          <input
+            ref={p.inputRef}
+            type="text"
+            className="tfind-q"
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+            placeholder={t("find.placeholder")}
+            aria-label={t("find.chatLabel")}
+            value={p.text}
+            data-testid="chat-find-input"
+            onChange={(e) => p.onText(e.target.value)}
+            onKeyDown={(e: ReactKey<HTMLInputElement>) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                if (!composing(e) && p.text) {
+                  if (p.results.count === 0 && hasOlder && p.onSearchOlder) p.onSearchOlder();
+                  else p.onStep(e.shiftKey ? -1 : 1);
+                }
+              } else if (isFindKey(e.nativeEvent, isMacPlatform(), false)) {
+                // find again while the bar is open: back to its field, with what is in it selected
+                e.preventDefault();
+                e.currentTarget.select();
+              }
+            }}
+          />
+          <span className="tfind-n" data-testid="chat-find-count">
+            {countText}
           </span>
-        </button>
-        <button type="button" className="tfind-b" aria-label={t("find.next")} title={t("find.next")} disabled={none} onClick={() => p.onStep(1)} data-testid="chat-find-next">
-          <ChevronDown />
-        </button>
-        <button type="button" className="tfind-b" aria-label={t("find.close")} title={t("find.close")} onClick={p.onClose} data-testid="chat-find-close">
-          <CloseIcon />
-        </button>
+          <button
+            type="button"
+            className="tfind-b tfind-opt"
+            aria-label={t("find.matchCase")}
+            title={t("find.matchCaseTip")}
+            aria-pressed={p.options.caseSensitive}
+            // a click leaves the keyboard in the field, so Enter goes on to the next match
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={p.onCase}
+            data-testid="chat-find-case"
+          >
+            {CASE_GLYPH}
+          </button>
+          <button
+            type="button"
+            className="tfind-b"
+            aria-label={t("find.prev")}
+            title={t("find.prev")}
+            disabled={none}
+            onClick={() => p.onStep(-1)}
+            data-testid="chat-find-prev"
+          >
+            <span className="tfind-up">
+              <ChevronDown />
+            </span>
+          </button>
+          <button
+            type="button"
+            className="tfind-b"
+            aria-label={t("find.next")}
+            title={t("find.next")}
+            disabled={none}
+            onClick={() => p.onStep(1)}
+            data-testid="chat-find-next"
+          >
+            <ChevronDown />
+          </button>
+          {canReply && (
+            <Button
+              kind="quiet"
+              className="cfind-act"
+              title={t("find.replyTip")}
+              onClick={p.onReply}
+              testId="chat-find-reply"
+            >
+              {t("find.reply")}
+            </Button>
+          )}
+          <button
+            type="button"
+            className="tfind-b"
+            aria-label={t("find.close")}
+            title={t("find.close")}
+            onClick={p.onClose}
+            data-testid="chat-find-close"
+          >
+            <CloseIcon />
+          </button>
+        </div>
+        {olderLine && (
+          <div
+            className={`cfind-older${older.status === "error" ? " is-error" : ""}`}
+            data-testid="chat-find-older"
+            data-state={older.status}
+            data-incomplete={hasOlder ? "true" : "false"}
+          >
+            <span className="cfind-older-text" data-testid="chat-find-older-text">
+              {olderLine}
+            </span>
+            {older.status === "error" && p.onSearchOlder ? (
+              <Button kind="secondary" className="cfind-act" onClick={p.onSearchOlder} testId="chat-find-retry">
+                {t("find.olderRetry")}
+              </Button>
+            ) : hasOlder && p.onSearchOlder ? (
+              <Button
+                kind="quiet"
+                className="cfind-act"
+                busy={older.status === "loading"}
+                onClick={p.onSearchOlder}
+                testId="chat-find-older-btn"
+              >
+                {p.text ? t("find.searchOlder") : t("find.loadOlder")}
+              </Button>
+            ) : null}
+          </div>
+        )}
+        {/* Single polite live region for the whole find bar: announces match counts, incomplete history, loading and errors. */}
+        <span className="vh" role="status" aria-live="polite" aria-atomic="true" data-testid="chat-find-status">
+          {liveMessage}
+        </span>
       </div>
       {/* the boxes of a web view with no highlights (paint.ts); empty, and out of everyone's way, where it has them */}
       <div className="cf-layer" ref={p.layerRef} aria-hidden="true" />
@@ -133,18 +253,77 @@ const look = (el: ElLike) => {
   return { display: s.display, visibility: s.visibility };
 };
 
-function FindBar({ chat, scroller, hold, onClose, again }: { chat: string; scroller: RefObject<HTMLDivElement | null>; hold: RefObject<(() => void) | undefined>; onClose: () => void; again: RefObject<(() => void) | null> }) {
+/** Wait one paint frame so prepended older messages commit to the timeline DOM before Find re-reads blocks. */
+const afterPaint = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => resolve());
+    } else {
+      setTimeout(resolve, 0);
+    }
+  });
+
+/** Human-readable name for the conversation `chat` (thread title when in a thread, else route label or member display name). */
+function destinationLabelFor(chat: string): string {
+  const st = getStore().getState();
+  const target = chatTarget(chat);
+  if (target.session) {
+    const row = (st.threads[target.bot] ?? []).find((r) => r.thread === target.session);
+    if (row) return row.title.trim() || t("thread.untitled");
+  }
+  return askFrom(st, chat);
+}
+
+function FindBar({
+  chat,
+  epoch,
+  scroller,
+  hold,
+  onClose,
+  again,
+}: {
+  chat: string;
+  epoch: number;
+  scroller: RefObject<HTMLDivElement | null>;
+  hold: RefObject<(() => void) | undefined>;
+  onClose: () => void;
+  again: RefObject<(() => void) | null>;
+}) {
+  const s = useStore();
+  const conn = useConnection();
+  const barRef = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const layer = useRef<HTMLDivElement>(null);
   const finder = useRef<ChatFinder | null>(null);
+  const olderCtrl = useRef<OlderSearchController | null>(null);
   const [text, setText] = useState(() => selected(scroller.current));
   const [options, setOptions] = useState<FindOptions>(FIND_PLAIN);
   const [results, setResults] = useState<FindResults>({ index: -1, count: 0, capped: false });
+  const [olderState, setOlderState] = useState<OlderSearchState>(OLDER_SEARCH_IDLE);
+  const [hasComposer, setHasComposer] = useState(false);
+
+  const chatRec = s.chats[chat];
+  const hasOlder = Boolean(chatRec?.older);
+  const target = chatTarget(chat);
+  const canLoadOlder = Boolean(target.session);
+
+  // Refs read by the async older-page controller so closures always observe the latest committed values.
+  const textRef = useRef(text);
+  const optsRef = useRef(options);
+  const offlineRef = useRef(conn.offline);
+  const prevBlockKeys = useRef<Set<string>>(new Set());
+  useLayoutEffect(() => {
+    textRef.current = text;
+    optsRef.current = options;
+    offlineRef.current = conn.offline;
+  }, [text, options, conn.offline]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
     let gone = false;
+    // Offer Reply only when this timeline's pane actually has a composer (never in read-only SideBySide LaneChat).
+    setHasComposer(Boolean(el.parentElement?.querySelector("[data-testid=composer]")));
     const painter = makePainter(el, layer.current);
     const f = makeChatFinder({
       read: () => readBlocks(el as unknown as ElLike, { look }),
@@ -164,6 +343,47 @@ function FindBar({ chat, scroller, hold, onClose, again }: { chat: string; scrol
     });
     finder.current = f;
     const off = f.onResults(setResults);
+
+    const ctrl = makeOlderSearchController({
+      scope: () => ({
+        chat,
+        shop: shopOf(),
+        signOutGen: draftGen(),
+        query: textRef.current,
+        caseSensitive: optsRef.current.caseSensitive,
+      }),
+      cursor: () => getStore().getState().chats[chat]?.older,
+      isOffline: () => offlineRef.current || (typeof navigator !== "undefined" && navigator.onLine === false),
+      loadPage: async (signal) => {
+        if (signal.aborted || !target.session) return;
+        // Refresh first so any recently arrived bottom message is already in prevBlockKeys before prepending older rows.
+        f.refresh();
+        prevBlockKeys.current = f.blockKeys();
+        await getStore().actions.threadOlder(target.bot, target.session);
+      },
+      afterPage: () => afterPaint(),
+      focusNewMatch: () => {
+        if (gone) return false;
+        f.refresh();
+        return textRef.current ? f.focusNewMatch(prevBlockKeys.current) : false;
+      },
+      onState: (next) => {
+        if (gone) return;
+        // Move focus back to the search input BEFORE unmounting a focused Retry or Load older button.
+        const activeEl = typeof document === "undefined" ? null : document.activeElement;
+        if (activeEl instanceof HTMLElement && barRef.current?.contains(activeEl)) {
+          const testId = activeEl.getAttribute("data-testid");
+          const retryGoing = testId === "chat-find-retry" && next.status !== "error";
+          const loadGoing = testId === "chat-find-older-btn" && (!getStore().getState().chats[chat]?.older || next.status === "complete" || next.status === "error");
+          if (retryGoing || loadGoing) input.current?.focus();
+        }
+        setOlderState(next);
+      },
+      offlineMessage: () => t("find.olderOffline"),
+      fallbackError: () => t("find.olderFailed"),
+    });
+    olderCtrl.current = ctrl;
+
     again.current = () => {
       input.current?.focus();
       input.current?.select();
@@ -205,6 +425,8 @@ function FindBar({ chat, scroller, hold, onClose, again }: { chat: string; scrol
 
     return () => {
       gone = true;
+      ctrl.dispose();
+      olderCtrl.current = null;
       if (timer) clearTimeout(timer);
       if (frame) cancelAnimationFrame(frame);
       mo?.disconnect();
@@ -217,20 +439,53 @@ function FindBar({ chat, scroller, hold, onClose, again }: { chat: string; scrol
       again.current = null;
       setFinding(chat, false);
     };
-    // the bar is made once for its chat; what is typed after goes through the handlers below
+    // the bar is made once for its chat and workspace epoch; what is typed after goes through the handlers below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chat]);
+  }, [chat, epoch]);
 
-  const close = () => {
+  const focusAfterClose = () => {
     const pane = scroller.current?.parentElement;
-    onClose();
-    // the keyboard goes back to the chat box, or to the timeline itself in a view with no box (a job's side by side)
+    // Focus moves before the bar unmounts so focus never drops to document.body (CodeRabbit UI rule).
     (pane?.querySelector<HTMLElement>("[data-testid=composer]:not(:disabled)") ?? scroller.current)?.focus();
   };
+
+  const close = () => {
+    olderCtrl.current?.invalidate(true);
+    focusAfterClose();
+    onClose();
+  };
+
   const flip = () => {
     const next = { caseSensitive: !options.caseSensitive };
+    optsRef.current = next;
+    olderCtrl.current?.invalidate();
     setOptions(next);
     finder.current?.search(text, next);
+  };
+
+  const handleReply = () => {
+    const activeMatch = finder.current?.currentMatch();
+    if (!activeMatch) return;
+    const st = getStore().getState();
+    // Use shopOf() with no argument so an away sign-out (shops.current === null) stays in the open workspace (item 361).
+    const currentShop = shopOf();
+    const previousReply = st.replyTo[chat] ?? null;
+    const rowId = activeMatch.block.key.split(":")[0] || undefined;
+    const excerpt = truncateSurrogateSafe(activeMatch.block.text, 96);
+    setReplyDestination(
+      chat,
+      {
+        destination: destinationLabelFor(chat),
+        targetChat: chat,
+        excerpt,
+        rowId,
+        previousReply,
+      },
+      currentShop,
+    );
+    // Suspend any prior external "Reply there" target so the next send stays in this conversation; clearing the chip restores it.
+    if (previousReply) getStore().actions.setReplyTo(null, chat);
+    close();
   };
 
   return (
@@ -238,9 +493,16 @@ function FindBar({ chat, scroller, hold, onClose, again }: { chat: string; scrol
       text={text}
       options={options}
       results={results}
+      hasOlder={canLoadOlder && hasOlder}
+      older={olderState}
+      onSearchOlder={canLoadOlder ? () => void olderCtrl.current?.searchOlder() : undefined}
+      onReply={hasComposer ? handleReply : undefined}
+      barRef={barRef}
       inputRef={input}
       layerRef={layer}
       onText={(v) => {
+        textRef.current = v;
+        olderCtrl.current?.invalidate();
         setText(v);
         finder.current?.search(v, options);
       }}
@@ -254,9 +516,12 @@ function FindBar({ chat, scroller, hold, onClose, again }: { chat: string; scrol
 /** Mounted by every timeline (chat/parts/Timeline.tsx). It registers the chat as a place ⌘F can open a bar in (host.ts),
  *  and draws the bar while it is open. `hold` tells the timeline to stop following new messages. */
 export function ChatFind({ chat, scroller, hold }: { chat: string; scroller: RefObject<HTMLDivElement | null>; hold?: () => void }) {
-  // the chat the bar was opened for: another chat in the same timeline has no bar, and the old one goes with its chat
+  const epoch = useDraftEpoch();
+  const signOutGen = useDraftGen();
+  const scopeKey = `${chat}:${epoch}:${signOutGen}`;
+  // The chat + workspace epoch + session generation the bar was opened for: switching chat, switching workspace or signing out closes it.
   const [openFor, setOpenFor] = useState<string | null>(null);
-  const open = openFor === chat;
+  const open = openFor === scopeKey;
   const isOpen = useRef(false);
   isOpen.current = open;
   const again = useRef<(() => void) | null>(null);
@@ -272,7 +537,7 @@ export function ChatFind({ chat, scroller, hold }: { chat: string; scroller: Ref
         // the bar and the activity lines' hidden steps are drawn in one pass, so the bar finds them the moment it reads
         flushSync(() => {
           setFinding(chat, true);
-          setOpenFor(chat);
+          setOpenFor(scopeKey);
         });
       },
       close: () => setOpenFor(null),
@@ -288,7 +553,7 @@ export function ChatFind({ chat, scroller, hold }: { chat: string; scroller: Ref
       el?.removeEventListener("pointerdown", used, true);
       el?.removeEventListener("focusin", used, true);
     };
-  }, [chat, scroller]);
+  }, [chat, scopeKey, scroller]);
   if (!open) return null;
-  return <FindBar key={chat} chat={chat} scroller={scroller} hold={holdRef} onClose={() => setOpenFor(null)} again={again} />;
+  return <FindBar key={scopeKey} chat={chat} epoch={epoch} scroller={scroller} hold={holdRef} onClose={() => setOpenFor(null)} again={again} />;
 }

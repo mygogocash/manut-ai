@@ -30,6 +30,12 @@ export interface ChatFinder {
   step(dir: 1 | -1): void;
   /** The chat changed (a message came, an answer grew): read it again and keep the current match where it still is. */
   refresh(): void;
+  /** After an older page was loaded on demand, move focus to the first match inside newly prepended blocks (`prevKeys` absent). */
+  focusNewMatch(prevKeys: ReadonlySet<string>): boolean;
+  /** Snapshot the keys of all currently read blocks (used before loading an older page to identify newly prepended matches). */
+  blockKeys(): Set<string>;
+  /** Read-only snapshot of the currently highlighted match and its block, or null when none is selected. */
+  currentMatch(): { block: Block; match: Match } | null;
   /** The page moved (it scrolled, it was resized): draw the matches again where they are now, without reading anything. */
   repaint(): void;
   /** The query went: no highlight, no folded group held open. */
@@ -151,6 +157,29 @@ export function makeChatFinder(deps: FindDeps): ChatFinder {
       place(index);
       deps.paint(blocks, matches, index);
       emit();
+    },
+    focusNewMatch(prevKeys) {
+      if (!query || !matches.length) return false;
+      // Only blocks prepended strictly above the first previously known row count as newly loaded older messages;
+      // skip leading loose `top+*` dividers (e.g. "Today") when locating that anchor, and ignore bottom-appended rows.
+      const firstOldIdx =
+        prevKeys.size > 0 ? blocks.findIndex((b) => !b.key.startsWith("top+") && prevKeys.has(b.key)) : blocks.length;
+      const upperBound = firstOldIdx >= 0 ? firstOldIdx : blocks.length;
+      const foundIdx = matches.findIndex((m) => {
+        const b = blocks[m.block];
+        return !!b && m.block < upperBound && !prevKeys.has(b.key);
+      });
+      if (foundIdx < 0) return false;
+      settle(foundIdx, true);
+      return true;
+    },
+    blockKeys() {
+      return new Set(blocks.map((b) => b.key));
+    },
+    currentMatch() {
+      const m = matches[index];
+      const b = m ? blocks[m.block] : undefined;
+      return m && b ? { block: b, match: m } : null;
     },
     repaint() {
       deps.paint(blocks, matches, index);
