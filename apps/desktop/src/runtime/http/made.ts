@@ -12,10 +12,27 @@
 // page merges the API's next page with the drafts after the cursor, newest first, and stops at the API page's last item while
 // the API has more, so an item of either source is listed once and none is skipped. An API older than item 237q2 answers its list
 // 404: then pages and sheets are named as kept nowhere, as before.
+import { mayDecide } from "@manut/approval-core";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
-import { MADE_KINDS, MADE_PAGE, madeNameRefusal, madeOrder, type MadeBody, type MadeItem, type MadeKind, type MadeOps,
-  type MadeStatus } from "../made";
+import {
+  MADE_KINDS,
+  MADE_PAGE,
+  madeNameRefusal,
+  madeOrder,
+  PROMO_AUDIENCES,
+  PROMO_CHANNELS,
+  type MadeBody,
+  type MadeItem,
+  type MadeKind,
+  type MadeOps,
+  type MadeStatus,
+  type PromoAudience,
+  type PromoChannel,
+  type PromoPublishApproval,
+  type PromoPublishExecution,
+  type PromoPublishStatus,
+} from "../made";
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import { shownTasks } from "./older";
@@ -138,13 +155,53 @@ export async function madePage(s: ShopSnapshot, nowMs: number, link: OwnerLink |
 /** What the page says when a change to an item was refused, by its code. Any other refusal is "did not make this change". */
 const REFUSED: Record<string, () => string> = {
   owner_only: () => t("made.err.ownerOnly"),
+  not_permitted: () => t("made.promo.ownerOnly"),
   not_found: () => t("made.err.gone"),
   made_changed: () => t("made.err.changed"),
+  changed: () => t("made.promo.invalidated"),
   invalid_name: () => t("made.err.name"),
   not_settled: () => t("art.err.notSettled"),
   approval_expired: () => t("made.err.expired"),
+  approval_consumed: () => t("made.promo.alreadyPublished"),
 };
 const refusal = (code: string): OpError => new OpError(code, (REFUSED[code] ?? (() => t("rt.change.refused")))());
+
+const PUBLISH_OP_ID = /^pubop-[a-zA-Z0-9._-]{1,64}$/;
+
+function parsePublishApproval(json: unknown): PromoPublishApproval | null {
+  if (!isObj(json) || !isObj(json.request)) return null;
+  const req = json.request;
+  if (typeof req.id !== "string" || req.kind !== "public_post" || typeof req.revision !== "number" || !isObj(req.detail)) return null;
+  const d = req.detail;
+  if (
+    d.action !== "made.publish" ||
+    typeof d.madeId !== "string" ||
+    typeof d.text !== "string" ||
+    typeof d.channel !== "string" ||
+    !(PROMO_CHANNELS as readonly string[]).includes(d.channel) ||
+    typeof d.audience !== "string" ||
+    !(PROMO_AUDIENCES as readonly string[]).includes(d.audience) ||
+    typeof d.imageVersion !== "string" ||
+    typeof d.draftRevision !== "number"
+  ) {
+    return null;
+  }
+  return {
+    id: req.id,
+    kind: "public_post",
+    revision: req.revision,
+    ...(typeof req.expiresAt === "number" ? { expiresAt: req.expiresAt } : {}),
+    detail: {
+      action: "made.publish",
+      madeId: d.madeId,
+      text: d.text,
+      channel: d.channel as PromoChannel,
+      audience: d.audience as PromoAudience,
+      imageVersion: d.imageVersion,
+      draftRevision: d.draftRevision,
+    },
+  };
+}
 
 /** The JSON of an answer that did what it said, or the failure to throw, in words. */
 function madeAnswer(answer: ShopAnswer, link: OwnerLink, shop: string, changing: boolean): unknown {
@@ -156,18 +213,34 @@ function madeAnswer(answer: ShopAnswer, link: OwnerLink, shop: string, changing:
   throw new OpError("unavailable", changing ? t("rt.change.noReply") : t("made.err.read"));
 }
 
-type Changes = Pick<MadeOps, "made.rename" | "made.removal" | "made.removalDecision" | "made.remove">;
+type Changes = Pick<
+  MadeOps,
+  | "made.rename"
+  | "made.removal"
+  | "made.removalDecision"
+  | "made.remove"
+  | "made.draftAccept"
+  | "made.publishOpen"
+  | "made.publishRevise"
+  | "made.publishDecision"
+  | "made.publishExecute"
+  | "made.publishStatus"
+>;
 type Handlers = { [K in keyof Changes]: (p: Changes[K]["params"]) => Promise<Changes[K]["result"]> };
 
-/** Rename and the removal's three steps over `link`. Each names its workspace, which must be one the person owns now. */
+/** Rename, removal, private promotional draft acceptance, and the separate owner-only `public_post` publish workflow over `link`. */
 export function madeHandlers(link: OwnerLink): Handlers {
   const removals = new RemovalRequests();
   /** The workspace a change names, checked with nothing sent: one of the person's, which they own. */
-  const target = (shop: unknown): string => {
+  const target = (shop: unknown, forPublish = false): string => {
     link.live();
     const role = typeof shop === "string" ? link.roleAt(shop) : undefined;
     if (!role) throw new OpError("not_found", t("rt.notFound"));
-    if (role !== "owner") throw refusal("owner_only");
+    if (forPublish) {
+      if (!mayDecide(role, "public_post")) throw refusal("not_permitted");
+    } else if (role !== "owner") {
+      throw refusal("owner_only");
+    }
     return shop as string;
   };
   const id = (value: unknown): string => {
@@ -216,6 +289,114 @@ export function madeHandlers(link: OwnerLink): Handlers {
       // Spent: a second press finds nothing approved and is refused here, before anything is sent.
       removals.consumed(p.ask);
       return { id: held.target };
+    },
+    "made.draftAccept": async (p) => {
+      const shop = target(p.shop);
+      const item = id(p.id);
+      const json = madeAnswer(
+        await link.write(shop, `${MADE_PATH}/draft/accept`, {
+          id: item,
+          text: p.text,
+          imageVersion: p.imageVersion,
+          draftRevision: p.draftRevision,
+        }),
+        link,
+        shop,
+        true,
+      );
+      if (!isObj(json) || json.id !== item || typeof json.draftRevision !== "number" || typeof json.acceptedAt !== "number") {
+        throw new OpError("unavailable", t("rt.change.unreadable"));
+      }
+      const revised = isObj(json.revisedApproval) && typeof json.revisedApproval.id === "string" && typeof json.revisedApproval.revision === "number"
+        ? { id: json.revisedApproval.id, revision: json.revisedApproval.revision }
+        : undefined;
+      return { id: item, draftRevision: json.draftRevision, acceptedAt: json.acceptedAt, dispatchCount: 0, ...(revised ? { revisedApproval: revised } : {}) };
+    },
+    "made.publishOpen": async (p) => {
+      const shop = target(p.shop, true);
+      const item = id(p.id);
+      const json = madeAnswer(
+        await link.write(shop, `${MADE_PATH}/publish/open`, {
+          id: item,
+          text: p.text,
+          channel: p.channel,
+          audience: p.audience,
+          imageVersion: p.imageVersion,
+          draftRevision: p.draftRevision,
+        }),
+        link,
+        shop,
+        true,
+      );
+      const approval = parsePublishApproval(json);
+      if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return approval;
+    },
+    "made.publishRevise": async (p) => {
+      const shop = target(p.shop, true);
+      const json = madeAnswer(
+        await link.write(shop, `${MADE_PATH}/publish/revise`, {
+          approval: p.approval,
+          text: p.text,
+          imageVersion: p.imageVersion,
+          draftRevision: p.draftRevision,
+        }),
+        link,
+        shop,
+        true,
+      );
+      const approval = parsePublishApproval(json);
+      if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return approval;
+    },
+    "made.publishDecision": async (p) => {
+      const shop = target(p.shop, true);
+      const answer = await link.write(shop, `${MADE_PATH}/publish/decision`, {
+        approval: p.approval,
+        seenRevision: p.seenRevision,
+        approve: p.approve,
+      });
+      if (p.approve && answer.kind === "refused" && answer.code === "already_decided" && isObj(answer.json) && isObj(answer.json.decision)) {
+        const dec = answer.json.decision as { requestId: string; optionId: string; seenRevision: number; decidedBy: string; role: string; decidedAt: number };
+        if (dec.optionId === "publish" && typeof answer.json.opId === "string") {
+          return { decision: dec, opId: answer.json.opId };
+        }
+      }
+      const json = madeAnswer(answer, link, shop, true);
+      if (!isObj(json) || !isObj(json.decision)) throw new OpError("unavailable", t("rt.change.unreadable"));
+      return {
+        decision: json.decision as { requestId: string; optionId: string; seenRevision: number; decidedBy: string; role: string; decidedAt: number },
+        ...(typeof json.opId === "string" ? { opId: json.opId } : {}),
+      };
+    },
+    "made.publishExecute": async (p) => {
+      const shop = target(p.shop, true);
+      const item = id(p.id);
+      if (!PUBLISH_OP_ID.test(p.opId)) throw refusal("not_settled");
+      const json = madeAnswer(
+        await link.write(shop, `${MADE_PATH}/publish/execute`, {
+          id: item,
+          approval: p.approval,
+          seenRevision: p.seenRevision,
+          opId: p.opId,
+        }),
+        link,
+        shop,
+        true,
+      );
+      if (!isObj(json) || json.opId !== p.opId || json.status !== "published_simulated" || typeof json.publishedAt !== "number") {
+        throw new OpError("unavailable", t("rt.change.unreadable"));
+      }
+      return json as unknown as PromoPublishExecution;
+    },
+    "made.publishStatus": async (p) => {
+      const shop = target(p.shop, true);
+      if (!PUBLISH_OP_ID.test(p.opId)) throw refusal("not_found");
+      const json = madeAnswer(await link.read(shop, `${MADE_PATH}/publish/status?opId=${encodeURIComponent(p.opId)}`), link, shop, false);
+      if (!isObj(json) || json.opId !== p.opId || typeof json.status !== "string") {
+        throw new OpError("unavailable", t("made.err.read"));
+      }
+      return json as unknown as PromoPublishStatus;
     },
   };
 }

@@ -13,10 +13,23 @@
 ///
 /// Nothing here logs, so no name or word of an item can reach a log from here.
 
+import { mayDecide } from "@manut/approval-core";
 import { maskSecrets } from "@manut/mask-secrets";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
-import { isMadeName, MADE_ID, type MadeBody, type MadeKind, type MadeView } from "./made-store";
+import {
+  isImageVersion,
+  isMadeName,
+  isPromoAudience,
+  isPromoChannel,
+  isPromoText,
+  isPublishOpId,
+  MADE_CURSOR_ID,
+  MADE_ID,
+  type MadeBody,
+  type MadeKind,
+  type MadeView,
+} from "./made-store";
 import { OWNER_SESSION } from "./owner-session";
 import { bearer, callerOf, callerSees, hasExactly, ownerActor, queryNamesSession, readShop, type PeopleEnv } from "./people";
 import { tenantCall } from "./tenant-data";
@@ -26,9 +39,30 @@ const RENAME_PATH = "/v1/made/rename";
 const REMOVAL_PATH = "/v1/made/removal";
 const DECISION_PATH = "/v1/made/removal/decision";
 const REMOVE_PATH = "/v1/made/remove";
-const PATHS: ReadonlySet<string> = new Set([MADE_PATH, RENAME_PATH, REMOVAL_PATH, DECISION_PATH, REMOVE_PATH]);
-/// The most an owner's request may be: a name and two ids. Nothing the owner sends carries an item's body.
-const MAX_BODY_BYTES = 4 * 1024;
+const DRAFT_ACCEPT_PATH = "/v1/made/draft/accept";
+const PUBLISH_OPEN_PATH = "/v1/made/publish/open";
+const PUBLISH_REVISE_PATH = "/v1/made/publish/revise";
+const PUBLISH_DECISION_PATH = "/v1/made/publish/decision";
+const PUBLISH_EXECUTE_PATH = "/v1/made/publish/execute";
+const PUBLISH_STATUS_PATH = "/v1/made/publish/status";
+const PUBLISH_PATHS: ReadonlySet<string> = new Set([
+  PUBLISH_OPEN_PATH,
+  PUBLISH_REVISE_PATH,
+  PUBLISH_DECISION_PATH,
+  PUBLISH_EXECUTE_PATH,
+  PUBLISH_STATUS_PATH,
+]);
+const PATHS: ReadonlySet<string> = new Set([
+  MADE_PATH,
+  RENAME_PATH,
+  REMOVAL_PATH,
+  DECISION_PATH,
+  REMOVE_PATH,
+  DRAFT_ACCEPT_PATH,
+  ...PUBLISH_PATHS,
+]);
+/// The most an owner's request may be: promotional copy (up to 4 KB), channel/audience metadata and ids.
+const MAX_BODY_BYTES = 16 * 1024;
 const NO_STORE = { "cache-control": "no-store" };
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
@@ -45,12 +79,54 @@ const FIELDS: Readonly<Record<string, readonly string[]>> = {
   [REMOVAL_PATH]: ["id", "name"],
   [DECISION_PATH]: ["approval", "seenRevision", "approve"],
   [REMOVE_PATH]: ["id", "approval"],
+  [DRAFT_ACCEPT_PATH]: ["id", "text", "imageVersion", "draftRevision"],
+  [PUBLISH_OPEN_PATH]: ["id", "text", "channel", "audience", "imageVersion", "draftRevision"],
+  [PUBLISH_REVISE_PATH]: ["approval", "text", "imageVersion", "draftRevision"],
+  [PUBLISH_DECISION_PATH]: ["approval", "seenRevision", "approve"],
+  [PUBLISH_EXECUTE_PATH]: ["id", "approval", "seenRevision", "opId"],
 };
 
 const APPROVAL_ID = /^[a-zA-Z0-9._-]{1,64}$/;
 
 /// Why a write's fields cannot be taken, or null. Checked before anything is read or written.
 function fieldsRefusal(path: string, body: Record<string, unknown>): string | null {
+  if (path === DRAFT_ACCEPT_PATH) {
+    if (typeof body.id !== "string" || !MADE_CURSOR_ID.test(body.id) || !isPromoText(body.text) ||
+        !isImageVersion(body.imageVersion) || !Number.isSafeInteger(body.draftRevision) || Number(body.draftRevision) < 1) {
+      return "invalid_request";
+    }
+    return null;
+  }
+  if (path === PUBLISH_OPEN_PATH) {
+    if (typeof body.id !== "string" || !MADE_CURSOR_ID.test(body.id) || !isPromoText(body.text) ||
+        !isPromoChannel(body.channel) || !isPromoAudience(body.audience) || !isImageVersion(body.imageVersion) ||
+        !Number.isSafeInteger(body.draftRevision) || Number(body.draftRevision) < 1) {
+      return "invalid_request";
+    }
+    return null;
+  }
+  if (path === PUBLISH_REVISE_PATH) {
+    if (typeof body.approval !== "string" || !APPROVAL_ID.test(body.approval) || !isPromoText(body.text) ||
+        !isImageVersion(body.imageVersion) || !Number.isSafeInteger(body.draftRevision) || Number(body.draftRevision) < 1) {
+      return "invalid_request";
+    }
+    return null;
+  }
+  if (path === PUBLISH_DECISION_PATH) {
+    if (typeof body.approval !== "string" || !APPROVAL_ID.test(body.approval) || typeof body.approve !== "boolean" ||
+        !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1) {
+      return "invalid_request";
+    }
+    return null;
+  }
+  if (path === PUBLISH_EXECUTE_PATH) {
+    if (typeof body.id !== "string" || !MADE_CURSOR_ID.test(body.id) || typeof body.approval !== "string" ||
+        !APPROVAL_ID.test(body.approval) || !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1 ||
+        !isPublishOpId(body.opId)) {
+      return "invalid_request";
+    }
+    return null;
+  }
   if (path !== DECISION_PATH && (typeof body.id !== "string" || !MADE_ID.test(body.id))) return "invalid_request";
   if (path === RENAME_PATH) {
     if (!isMadeName(body.name)) return "invalid_name";
@@ -65,7 +141,8 @@ function fieldsRefusal(path: string, body: Record<string, unknown>): string | nu
   return null;
 }
 
-/// The list, the rename and the three removal steps. Answers null for any other path. In the order every owner's route keeps:
+/// The list, the rename, the three removal steps, private promotional draft acceptance, and the separate owner-only
+/// `public_post` publication workflow. Answers null for any other path. In the order every owner's route keeps:
 /// who is asking (401 or 503), the role (403), the method (405), the query and the body (400 or 413), and only then the
 /// workspace's record, so nothing is read or written for a request any of those refuse.
 export async function madeRoute(request: Request, url: URL, env: PeopleEnv): Promise<Response | null> {
@@ -73,21 +150,29 @@ export async function madeRoute(request: Request, url: URL, env: PeopleEnv): Pro
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
   const listing = url.pathname === MADE_PATH;
-  if (listing ? !callerSees(caller, "chats") : caller.role !== "owner") return json({ error: "owner_only" }, 403);
-  if (request.method !== (listing ? "GET" : "POST")) return json({ error: "method_not_allowed" }, 405);
+  const statusRead = url.pathname === PUBLISH_STATUS_PATH;
+  const isPublish = PUBLISH_PATHS.has(url.pathname);
+  if (isPublish) {
+    if (!mayDecide(caller.role, "public_post")) return json({ error: "not_permitted" }, 403);
+  } else if (listing ? !callerSees(caller, "chats") : caller.role !== "owner") {
+    return json({ error: "owner_only" }, 403);
+  }
+  const wantMethod = listing || statusRead ? "GET" : "POST";
+  if (request.method !== wantMethod) return json({ error: "method_not_allowed" }, 405);
   if (queryNamesSession(url)) return json({ error: "invalid_request" }, 400);
   const shop = caller.shop;
   if (listing) return list(env, shop, url);
-  // `listing` is false here, so the role check above left only the owner.
-  if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
+  if (statusRead) return readPublishStatus(env, shop, url);
+  // Every mutating route below belongs strictly to the workspace owner.
+  if (caller.role !== "owner") return json({ error: isPublish ? "not_permitted" : "owner_only" }, 403);
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   let body = parsed.value;
   if (!isRecord(body) || !hasExactly(body, FIELDS[url.pathname]!)) return json({ error: "invalid_request" }, 400);
   const refused = fieldsRefusal(url.pathname, body);
   if (refused) return json({ error: refused }, 400);
-  if (url.pathname === REMOVAL_PATH) {
-    // The ask names the workspace it removes from. A person's own sign-in has no shop record, and its ask names none.
+  if (url.pathname === REMOVAL_PATH || url.pathname === PUBLISH_OPEN_PATH) {
+    // The ask names the workspace it acts on. A person's own sign-in has no shop record, and its ask names none.
     try {
       const record = await readShop(env, shop);
       body = { ...body, shopName: record ? maskSecrets(record.name) : "" };
@@ -96,17 +181,33 @@ export async function madeRoute(request: Request, url: URL, env: PeopleEnv): Pro
     }
   }
   const path = url.pathname.slice("/v1".length);
-  const authority = { owner: caller.accountId ?? OWNER_SESSION,
-    ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}) };
+  const authority = {
+    owner: caller.accountId ?? OWNER_SESSION,
+    role: caller.role,
+    ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+  };
   const answer = await tenantCall(env, shop, path, { method: "POST", headers: { "content-type": "application/json", "x-made": "1" },
     body: JSON.stringify({ tenant: shop, ...(body as Record<string, unknown>), ...authority, actor: ownerActor(caller) }) })
     .catch(() => null);
   if (!answer) return json({ error: "made_unavailable" }, 503);
   const read = (await answer.json().catch(() => null)) as Record<string, unknown> | null;
   if (answer.ok && read) return json(read, 200, NO_STORE);
-  // The object's own refusals: an item that is not there, a name that changed, an approval it would not take.
+  // The object's own refusals: an item that is not there, a draft that changed, an approval it would not take.
   if (read && [400, 403, 404, 409, 410].includes(answer.status)) return json(read, answer.status);
   return json({ error: "made_unavailable" }, 503);
+}
+
+/// Read-only reconciliation lookup for a `public_post` publish operation id (`GET /v1/made/publish/status?opId=...`).
+async function readPublishStatus(env: PeopleEnv, shop: string, url: URL): Promise<Response> {
+  const opId = url.searchParams.get("opId");
+  if (!isPublishOpId(opId) || [...url.searchParams.keys()].some((name) => name !== "opId")) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const query = new URLSearchParams({ tenant: shop, opId });
+  const answer = await tenantCall(env, shop, `/made/publish/status?${query.toString()}`, { headers: { "x-made": "1" } }).catch(() => null);
+  const read = answer?.ok ? ((await answer.json().catch(() => null)) as Record<string, unknown> | null) : null;
+  if (!read) return json({ error: "made_unavailable" }, 503);
+  return json(read, 200, NO_STORE);
 }
 
 /// A page of the workspace's items after the cursor the query names (`at` and `id`, both or neither).

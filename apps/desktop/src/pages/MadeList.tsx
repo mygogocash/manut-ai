@@ -10,11 +10,12 @@
 // the row: a row is an option of a listbox, which holds no button of its own. Rename and Delete… are offered only for an item the
 // person may change (`changeable`); Delete… shows the removal ask in the canvas (madeChanges.ts does the work).
 import { Button, Tag, TextLink } from "@manut/ui-kit";
+import type { Role } from "@manut/approval-core";
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { dayText } from "../app/time";
 import { t, type Key } from "../i18n";
 import type { ArtifactLink } from "../runtime/artifacts";
-import { MADE_HELD_MAX, MADE_KINDS, type MadeItem } from "../runtime/made";
+import { MADE_HELD_MAX, MADE_KINDS, type MadeItem, type PromoAudience, type PromoChannel } from "../runtime/made";
 import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import { sizeText } from "./artifacts";
@@ -26,6 +27,8 @@ import type { MenuPriceReviewState } from "./menuPriceCheck";
 import { versionLabelOf, type ResultRevisionThread } from "./resultRevisions";
 import { buildSalesReportViewModel, type SalesReportSnapshot } from "./salesExplain";
 import { SalesReportView } from "./SalesReportView";
+import type { PromoDraftState } from "./promoPublish";
+import { PromoPublishReview } from "./PromoPublishReview";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
 /** How many rows keep the list's shape while it is read (the board's "Five skeleton rows"). */
@@ -65,6 +68,27 @@ export interface MadeViewProps {
   revisions?: MadeRevisionsProps;
   /** Sales total receipt breakdown wiring for sales summary artifacts (UX D03, #1160); absent draws no report panel. */
   salesReport?: MadeSalesReportProps;
+  /** Private promotional draft acceptance and separate `public_post` publish review wiring (UX B03, #1154). */
+  promo?: MadePromoProps;
+}
+
+export interface MadePromoProps {
+  readonly role: Role;
+  readonly authorized: boolean;
+  readonly busy?: boolean;
+  readonly stateFor: (item: MadeItem) => PromoDraftState | null;
+  readonly onAcceptPrivate: (item: MadeItem) => void;
+  readonly onReviseDraft: (item: MadeItem, text: string, imageVersion: string) => void;
+  readonly onOpenPublish: (item: MadeItem, channel: PromoChannel, audience: PromoAudience) => void;
+  readonly onConfirmPublish: (
+    item: MadeItem,
+    seen: { readonly seenRevision: number; readonly seenDraftRevision: number; readonly seenText: string; readonly seenImageVersion: string },
+  ) => void | Promise<void>;
+  readonly onDeclinePublish: (
+    item: MadeItem,
+    seen: { readonly seenRevision: number; readonly seenDraftRevision: number; readonly seenText: string; readonly seenImageVersion: string },
+  ) => void;
+  readonly onReconcileUncertain?: (item: MadeItem, opId: string) => void;
 }
 
 export interface MadeSalesReportProps {
@@ -640,6 +664,24 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
         <button type="button" className="btn ghost" onClick={close} data-testid="made-close">{t("made.close")}</button>
       </div>
       {p.note && <p className="art-msg err" data-testid="made-note">{p.note}</p>}
+      {p.promo && (() => {
+        const promoState = p.promo.stateFor(item);
+        if (!promoState) return null;
+        return (
+          <PromoPublishReview
+            state={promoState}
+            role={p.promo.role}
+            authorized={p.promo.authorized}
+            busy={p.promo.busy}
+            onAcceptPrivate={() => p.promo?.onAcceptPrivate(item)}
+            onReviseDraft={(text, imageVersion) => p.promo?.onReviseDraft(item, text, imageVersion)}
+            onOpenPublish={(channel, audience) => p.promo?.onOpenPublish(item, channel, audience)}
+            onConfirmPublish={(seen) => p.promo?.onConfirmPublish(item, seen)}
+            onDeclinePublish={(seen) => p.promo?.onDeclinePublish(item, seen)}
+            onReconcileUncertain={p.promo.onReconcileUncertain ? (opId) => p.promo?.onReconcileUncertain?.(item, opId) : undefined}
+          />
+        );
+      })()}
       {p.revisions && (() => {
         const thread = p.revisions.threadFor(item);
         if (!thread) return null;

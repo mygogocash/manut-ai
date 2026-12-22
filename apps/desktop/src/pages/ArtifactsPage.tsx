@@ -31,7 +31,7 @@ import { askToShareSkills, reviewOf } from "../runtime/artifactAsks";
 import type { FileReview } from "../runtime/fileReview";
 import { bundleWords, refusal } from "../runtime/http/artifacts";
 import { memberName } from "../runtime/http/view";
-import { copyText, sharePlanOf, type MadeItem } from "../runtime/made";
+import { copyText, sharePlanOf, type MadeItem, type PromoAudience, type PromoChannel } from "../runtime/made";
 import { shareRefusal } from "../runtime/artifacts";
 import { MadeLoader, type MadeChip, type MadeState } from "./made";
 import { focusIfLost } from "../lib/focusLost";
@@ -81,6 +81,18 @@ import {
   rememberSalesSnapshot,
   type SalesReportSnapshot,
 } from "./salesExplain";
+import {
+  acceptPrivateDraft,
+  createInitialPromoState,
+  decidePublishReview,
+  isPromoCopyItem,
+  openPublishReview,
+  readPromoState,
+  reconcilePublishOutcome,
+  rememberPromoState,
+  revisePrivateDraft,
+  type PromoDraftState,
+} from "./promoPublish";
 import "./artifacts.css";
 
 /** The ask on screen: to publish a page, or to remove a link. */
@@ -465,6 +477,7 @@ export function ArtifactsPage() {
   const [revNotice, setRevNotice] = useState<ResultRevisionNotice | null>(null);
   const [revCompare, setRevCompare] = useState<{ readonly itemId: string; readonly leftRev: number; readonly rightRev: number } | null>(null);
   const [salesSnapshots, setSalesSnapshots] = useState<Record<string, SalesReportSnapshot>>({});
+  const [promoStates, setPromoStates] = useState<Record<string, PromoDraftState>>({});
   const loader = useRef<MadeLoader | null>(null);
   // The newest Copy: its feedback is applied only while it is still the one, and a new selection, a filter, a reload or leaving the page
   // makes it stale, so "Copied" is never shown on an item the clipboard does not hold (CodeRabbit on #863). A reload the list starts by
@@ -1146,6 +1159,118 @@ export function ArtifactsPage() {
     setSalesSnapshots((cur) => ({ ...cur, [item.id]: next }));
   };
 
+  const promoRole = shops?.list && helpedShop(shops) ? ("helper" as const) : ("owner" as const);
+  const promoAuthorized = !offline;
+
+  const promoStateForItem = (item: MadeItem): PromoDraftState | null => {
+    if (!isPromoCopyItem(item)) return null;
+    const cached = promoStates[item.id] ?? readPromoState(unreadShopId, item.id);
+    if (cached && cached.shopId === unreadShopId) return cached;
+    return createInitialPromoState(unreadShopId, item);
+  };
+
+  const commitPromoState = (next: PromoDraftState) => {
+    rememberPromoState(next);
+    setPromoStates((cur) => ({ ...cur, [next.madeId]: next }));
+  };
+
+  const livePromoAuthority = () => {
+    const liveShops = getStore().getState().shops;
+    const liveShopId = liveShops?.current ?? "local";
+    const roleNow = liveShops?.list && helpedShop(liveShops) ? ("helper" as const) : ("owner" as const);
+    const isOfflineNow = offline || (typeof navigator !== "undefined" && navigator.onLine === false);
+    return { liveShopId, role: roleNow, authorized: !isOfflineNow && liveShopId === unreadShopId };
+  };
+
+  const acceptPromoDraft = (item: MadeItem) => {
+    const cur = promoStateForItem(item);
+    if (!cur) return;
+    const { role, authorized } = livePromoAuthority();
+    const out = acceptPrivateDraft(cur, { authorized: authorized && role === "owner", now: Date.now() });
+    commitPromoState(out.state);
+  };
+
+  const revisePromoDraft = (item: MadeItem, text: string, imageVersion: string) => {
+    const cur = promoStateForItem(item);
+    if (!cur) return;
+    const { role, authorized } = livePromoAuthority();
+    const out = revisePrivateDraft(cur, { authorized: authorized && role === "owner", text, imageVersion, now: Date.now() });
+    commitPromoState(out.state);
+    if (out.ok && made.kind === "ready" && made.shop !== null) {
+      loader.current?.updatedDraftText(made.shop, item.id, out.state.text);
+    }
+  };
+
+  const openPromoPublish = (item: MadeItem, channel: PromoChannel, audience: PromoAudience) => {
+    const cur = promoStateForItem(item);
+    if (!cur) return;
+    const { role, authorized } = livePromoAuthority();
+    const out = openPublishReview(cur, { role, authorized, channel, audience, now: Date.now() });
+    commitPromoState(out.state);
+  };
+
+  const confirmPromoPublish = (
+    item: MadeItem,
+    seen: { readonly seenRevision: number; readonly seenDraftRevision: number; readonly seenText: string; readonly seenImageVersion: string },
+  ) => {
+    const cur = promoStateForItem(item);
+    if (!cur) return;
+    const { role, authorized } = livePromoAuthority();
+    const out = decidePublishReview(cur, {
+      role,
+      authorized,
+      approve: true,
+      seenRevision: seen.seenRevision,
+      seenDraftRevision: seen.seenDraftRevision,
+      seenText: seen.seenText,
+      seenImageVersion: seen.seenImageVersion,
+      decidedBy: reviewerName || "owner",
+      now: Date.now(),
+    });
+    commitPromoState(out.state);
+  };
+
+  const declinePromoPublish = (
+    item: MadeItem,
+    seen: { readonly seenRevision: number; readonly seenDraftRevision: number; readonly seenText: string; readonly seenImageVersion: string },
+  ) => {
+    const cur = promoStateForItem(item);
+    if (!cur) return;
+    const { role, authorized } = livePromoAuthority();
+    const out = decidePublishReview(cur, {
+      role,
+      authorized,
+      approve: false,
+      seenRevision: seen.seenRevision,
+      seenDraftRevision: seen.seenDraftRevision,
+      seenText: seen.seenText,
+      seenImageVersion: seen.seenImageVersion,
+      decidedBy: reviewerName || "owner",
+      now: Date.now(),
+    });
+    commitPromoState(out.state);
+  };
+
+  const reconcilePromoPublish = (item: MadeItem, opId: string) => {
+    const cur = promoStateForItem(item);
+    if (!cur || !cur.review || cur.review.opId !== opId) return;
+    const out = reconcilePublishOutcome(cur, {
+      opId,
+      approval: cur.review.approvalId,
+      madeId: item.id,
+      revision: cur.review.revision,
+      draftRevision: cur.review.draftRevision,
+      channel: cur.review.channel,
+      audience: cur.review.audience,
+      imageVersion: cur.review.imageVersion,
+      status: cur.dispatchCount > 0 ? "published_simulated" : "pending",
+      publishedAt: cur.review.publishedAt,
+      dispatchCount: cur.dispatchCount,
+      standingGrant: false,
+    });
+    commitPromoState(out.state);
+  };
+
   return (
     <>
       <input
@@ -1272,6 +1397,17 @@ export function ArtifactsPage() {
             salesReport={{
               reportFor: salesReportForItem,
               onRefresh: refreshSalesReport,
+            }}
+            promo={{
+              role: promoRole,
+              authorized: promoAuthorized,
+              stateFor: promoStateForItem,
+              onAcceptPrivate: acceptPromoDraft,
+              onReviseDraft: revisePromoDraft,
+              onOpenPublish: openPromoPublish,
+              onConfirmPublish: confirmPromoPublish,
+              onDeclinePublish: declinePromoPublish,
+              onReconcileUncertain: reconcilePromoPublish,
             }}
             onCopy={copyMade}
             onShare={(item) => void shareMade(item)}
