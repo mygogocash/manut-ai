@@ -18,7 +18,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
-import { notifyBeforeShopSwitch, notifyThreadGone } from "../threads/pendingDelete";
+import { isThreadPendingDelete, notifyBeforeShopSwitch, notifyThreadGone } from "../threads/pendingDelete";
 import {
   armChatgptOffer,
   clearChatgptAutoOfferOnScopeChange,
@@ -1654,6 +1654,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (before.loaded && before.current !== state.shops.current) {
       await showShop();
     } else if (lifted) {
+      // Restore any hidden pending-delete threads cancelled by notifyBeforeShopSwitch() that are no longer pending,
+      // so a refused workspace switch never orphans undeleted chats (item 368).
+      for (const entry of Object.values(state.hiddenThreads ?? {})) {
+        if (!isThreadPendingDelete(entry.bot, entry.row.thread)) {
+          dispatch({ type: "thread.restore", bot: entry.bot, thread: entry.row.thread });
+        }
+      }
       // If the switch settled back on the same workspace (`showShop()` did not run), re-read any online listed or selected
       // chat, open thread, and unlisted watch peeks whose in-flight reads were dropped by `shopMoves += 1`.
       const needsRead = (c: Chat | undefined) => (!c?.loaded || Boolean(c.stale)) && !c?.openError;

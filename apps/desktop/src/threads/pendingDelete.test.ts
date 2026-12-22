@@ -380,4 +380,72 @@ describe("reducer thread.hide / thread.restore and store stopThread", () => {
     );
     await expect(failingStore.actions.stopThread("buddy", "t1")).rejects.toThrow("stop refused");
   });
+
+  it("restores cancelled hiddenThreads when switchShop is refused and settles back on the same workspace", async () => {
+    const shopA = { id: "shop-a", name: "Northlight Studio", role: "owner" as const };
+    const shopB = { id: "shop-b", name: "Harbor Bakery", role: "owner" as const };
+    const row1 = makeRow(C1.thread, C1.title);
+    const row2 = makeRow(C2.thread, C2.title);
+    const decided: Array<[string, boolean]> = [];
+
+    const store = createStore(
+      {
+        connect: async () => {},
+        onAny: () => () => {},
+        onStatus: () => () => {},
+        request: async (op, params) => {
+          const opName = op as string;
+          if (opName === "hello") return { version: "1", bots: [] } as never;
+          if (opName === "bots.list") return { bots: [{ name: "buddy", display_name: "Manut", status: "ready" }] } as never;
+          if (opName === "shops.list") return { shops: [shopA, shopB], current: shopA.id, left: [] } as never;
+          if (opName === "shops.switch") throw new Error("switch refused");
+          if (opName === "thread.list") return { threads: [row1, row2] } as never;
+          if (opName === "chat.open") return { messages: [], running: false, model: "", provider: "", reasoning: "" } as never;
+          if (opName === "thread.removal.decide") {
+            const p = params as unknown as { approval: RemovalApproval; approve: boolean };
+            decided.push([p.approval.id, p.approve]);
+            return { settled: true } as never;
+          }
+          return {} as never;
+        },
+      },
+      { firstRoster: "all", hiddenBots: () => [], resume: () => null },
+    );
+
+    await store.actions.init();
+    await store.actions.loadThreads("buddy");
+    expect(store.getState().threads.buddy.map((r) => r.thread)).toEqual([C1.thread, C2.thread]);
+
+    const manager = new PendingDeleteManager({
+      hide: (c) => store.actions.hideThread(c.bot, c.thread),
+      restore: (c) => store.actions.restoreThread(c.bot, c.thread),
+      decide: (c, approval, approve) => store.actions.decideThreadRemoval(c.bot, c.thread, approval, approve),
+      remove: (c, approval) => store.actions.removeThread(c.bot, c.thread, approval?.id),
+    });
+    registerAppPendingDelete(manager);
+    const detach = manager.attachScopeListeners();
+
+    try {
+      manager.schedule(C1, A1);
+      expect(store.getState().threads.buddy.map((r) => r.thread)).toEqual([C2.thread]);
+      expect(Object.keys(store.getState().hiddenThreads ?? {})).toHaveLength(1);
+
+      // Refused workspace switch stays on shop-a: cancelled pending delete must be restored, never permanently orphaned.
+      await store.actions.switchShop(shopB.id);
+      await Promise.resolve();
+
+      expect(decided).toEqual([[A1.id, false]]);
+      expect(manager.isPending(C1.bot, C1.thread)).toBe(false);
+      expect(toastNotes()).toEqual([]);
+      expect(store.getState().hiddenThreads).toEqual({});
+      expect(store.getState().threads.buddy.map((r) => r.thread)).toEqual([C1.thread, C2.thread]);
+
+      // Subsequent thread.list refreshes must continue showing C1 as well.
+      await store.actions.loadThreads("buddy");
+      expect(store.getState().threads.buddy.map((r) => r.thread)).toEqual([C1.thread, C2.thread]);
+    } finally {
+      detach();
+      manager.dispose();
+    }
+  });
 });
