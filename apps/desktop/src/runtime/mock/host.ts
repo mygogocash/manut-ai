@@ -901,6 +901,7 @@ export class MockHost {
     if (!job) throw new OpError("not_found", `no job ${id}`);
     const done = this.nextDone.get(press);
     if (done !== undefined) return { job: done, already: true };
+    if (!this.bots[job.bot]) throw new OpError("member_off", t("job.redo.memberOff"));
     this.refusePaused(job.bot);
     if (p.at !== this.jobView(job).at) throw new OpError("moved", t("job.practice.moved"));
     if (!this.nextFor(job).includes(p.act)) throw new OpError("not_offered", t("job.practice.notOffered"));
@@ -946,10 +947,11 @@ export class MockHost {
     return { job: shown, already: false };
   }
 
-  /** A job reaches `stage` at `at`, as its timeline says. */
+  /** A job reaches `stage` at `at`, as its timeline says, advancing `rev` monotonically. */
   private moveJob(job: Job, stage: JobStage, at: number): void {
     job.stage = stage;
     job.at = at;
+    job.rev = (job.rev ?? 1) + 1;
     job.steps.push({ stage, at });
   }
 
@@ -991,6 +993,22 @@ export class MockHost {
       job.trace.push({ tool: asked.tool, found: t("job.practice.sent"), ms: 0, costSatang: null, tokens: null, result: "pass" });
       for (const r of job.recipients) if (r.status === "failed") r.status = "delivered";
       this.moveJob(job, "sent", at);
+      const who = this.bots[job.bot]?.display_name ?? job.bot;
+      this.activity.unshift({
+        id: `retry-${request}`,
+        at,
+        who: job.bot,
+        kind: /post/i.test(asked.tool) ? "post" : "msg",
+        title: `${who} sent ${job.title}`,
+        item: job.title,
+        job: job.id,
+        approval: t("rt.ev.youApproved"),
+        status: /post/i.test(asked.tool) ? "posted" : "sent",
+        where: /post/i.test(asked.tool) ? "Instagram" : "Studio email",
+        undo: "No. Sent messages can't be taken back.",
+        note: "",
+        text: null,
+      });
     } else {
       job.trace.push({ tool: asked.tool, found: t("job.practice.notSent"), ms: 0, costSatang: null, tokens: null, result: "fail" });
       const before = [...job.steps].reverse().find((s) => s.stage === "failed" || s.stage === "partly")?.stage ?? "failed";
@@ -2170,7 +2188,7 @@ export class MockHost {
     "jobs.list": () => ({
       jobs: this.jobs
         .map((j) => this.jobView(j))
-        .map(({ id, title, bot, stage, at }) => ({ id, title, bot, stage, at }))
+        .map(({ id, title, bot, stage, at, rev }) => ({ id, title, bot, stage, at, ...(rev !== undefined ? { rev } : {}) }))
         .sort((x, y) => y.at - x.at),
     }),
     "jobs.get": (p) => {
@@ -2225,6 +2243,7 @@ export class MockHost {
       job.stage = "cancelled";
       delete job.plannedSteps;
       job.at = at;
+      job.rev = (job.rev ?? 1) + 1;
       job.steps.push({ stage: "cancelled", at });
       job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
       return { job: id, already: false };

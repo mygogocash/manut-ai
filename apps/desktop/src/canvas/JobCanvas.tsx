@@ -22,7 +22,7 @@ import type { Job, JobNextAct } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
 import { canStopJobs, isWorkspaceOwner } from "../lib/shops";
 import { runtimeKind } from "../runtime";
-import { getStore, useStore } from "../state/store";
+import { chatTarget, getStore, useStore } from "../state/store";
 import type { CanvasRef } from "../state/types";
 import { IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
@@ -34,7 +34,7 @@ import { RoutineDraftPanel } from "../pages/RoutineDraftPanel";
 import { formKeys } from "../pages/formKeys";
 import { answerGuard, canMakeRoutine, pickWords, rememberStep, replayStep, REPLAY_START, tellStep, WRONG_PICKS, WRONG_START, wrongReduce, type JobPanel, type ReplayUi, type WrongAction, type WrongUi } from "../pages/jobActions";
 import { validZoneOrDefault } from "../pages/routines";
-import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal } from "../pages/job";
+import { initialOf, recipientTag, resultWord, satangText, timeline, tokensText, tookText, traceRows, traceText, traceTotal, whenText } from "../pages/job";
 import { LOADING, load, type Load } from "../pages/load";
 import { Loading } from "../pages/Loading";
 import { Icon } from "../ui/icons";
@@ -42,7 +42,34 @@ import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
 import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
 import { jobOffers, noOfferLine, OFFER_DONE, OFFER_WORD, pressId } from "./next";
-import { claimStopFlight, clearStopStatus, currentStopEpoch, isStopEpoch, queueStop, setStopStatus, takeQueuedStopAttempt, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
+import {
+  claimStopFlight,
+  clearStopStatus,
+  currentStopEpoch,
+  getStoppedFence,
+  isStopEpoch,
+  queueStop,
+  recordStoppedFence,
+  setStopStatus,
+  takeQueuedStopAttempt,
+  unqueueStop,
+  useStopQueued,
+  useStopStatus,
+} from "./stopQueue";
+import {
+  applyMonotonicJobUpdate,
+  evaluateJobRecovery,
+  getPlanStarter,
+  savePlanDraft,
+  startPlanIdempotent,
+  useJobSourceTarget,
+  usePlanDraft,
+  type JobRecoveryView,
+  type PlanStartAvailability,
+  type RunPlanStart,
+  type SourceReturnTarget,
+} from "./planState";
+import { PlanReview } from "./PlanReview";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
 export const REREAD_MS = 5_000;
@@ -131,6 +158,17 @@ export interface JobViewProps {
   onNext?: (act: JobNextAct) => void;
   /** opens the new run a Start it again made */
   onOpenRun?: (job: string) => void;
+  /** Interrupted-step recovery state, preserved prior evidence, reconciliation lock, and honest control availability (#1156). */
+  recovery?: JobRecoveryView;
+  /** Safe status re-check invoked from the reconciliation banner without resending any external action (#1156). */
+  onCheckStatus?: () => void;
+  checkingStatus?: boolean;
+  /** Return-to-source conversation affordance retained from plan start (#1156). */
+  sourceReturn?: {
+    target: SourceReturnTarget;
+    deleted: boolean;
+    onReturn: (target: SourceReturnTarget) => void;
+  };
 }
 
 /** How the last press of an offer went: the one on its way, the one the runtime took (and the job to show for it), or why it did
@@ -385,8 +423,9 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
 function NextOffers({ p, j }: { p: JobViewProps; j: Job }) {
   const n = p.next;
   if (!n) return null;
-  const offers = jobOffers(j);
+  const offers = p.recovery?.reconcileRequired ? [] : jobOffers(j);
   const none = noOfferLine(j);
+  const blocked = p.recovery?.mode === "member_unavailable";
   if (offers.length === 0 && !none && !n.done && !n.error) return null;
   return (
     <div className="cv-next" role="group" aria-label={t("job.next.label")} data-testid="job-next">
@@ -396,9 +435,9 @@ function NextOffers({ p, j }: { p: JobViewProps; j: Job }) {
           kind={act === "skip" ? "quiet" : "secondary"}
           busy={n.busy === act}
           busyLabel={t("job.next.starting")}
-          disabled={n.busy !== null && n.busy !== act}
+          disabled={blocked || (n.busy !== null && n.busy !== act)}
           onClick={() => {
-            if (n.busy === null) p.onNext?.(act);
+            if (!blocked && n.busy === null) p.onNext?.(act);
           }}
           testId={`job-next-${act}`}
         >
@@ -427,6 +466,72 @@ function NextOffers({ p, j }: { p: JobViewProps; j: Job }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** Preserved prior step evidence, uncertain external-effect reconciliation, and honest unavailable-control notices (#1156). */
+function RecoveryPanel({ p, j }: { p: JobViewProps; j: Job }) {
+  const r = p.recovery;
+  if (!r || r.mode === "none") return null;
+  const who = p.who || j.bot;
+  const showEvidence =
+    r.preservedSteps.length > 0 &&
+    (j.stage === "failed" || j.stage === "partly" || j.stage === "unconfirmed" || j.stage === "cancelled");
+  const showUnavailable = r.mode === "member_unavailable" && r.unavailableReasonKey !== null;
+  const showPaused = r.mode === "paused";
+  if (!r.reconcileRequired && !showEvidence && !showUnavailable && !showPaused) return null;
+
+  return (
+    <section className="cv-recovery" aria-label={t("job.next.label")} data-testid="job-recovery">
+      {r.reconcileRequired && (
+        <div className="cv-banner" role="status" data-testid="job-reconcile-banner">
+          <span>
+            <strong>{t("job.recovery.reconcileTitle")}:</strong> {t("job.recovery.reconcileBody")}
+          </span>
+          {p.onCheckStatus && (
+            <Button
+              kind="secondary"
+              busy={Boolean(p.checkingStatus)}
+              busyLabel={t("job.recovery.checking")}
+              onClick={p.onCheckStatus}
+              testId="job-reconcile-check"
+            >
+              {t("job.recovery.checkStatus")}
+            </Button>
+          )}
+        </div>
+      )}
+      {showPaused && (
+        <div className="cv-banner" role="status" data-testid="job-control-unavailable">
+          <span>{t("job.recovery.pausedControl")}</span>
+          <Button kind="secondary" onClick={p.onPauseAll} testId="job-open-team">
+            {t("job.recovery.openTeam")}
+          </Button>
+        </div>
+      )}
+      {showUnavailable && r.unavailableReasonKey && (
+        <p className="cv-banner" role="status" data-testid="job-control-unavailable">
+          {t(r.unavailableReasonKey, { who })}
+        </p>
+      )}
+      {showEvidence && (
+        <div className="cv-evidence" data-testid="job-preserved-evidence">
+          <span className="cv-evidence-title">{t("job.recovery.evidenceTitle")}</span>
+          <p className="hint">
+            {r.preservedSteps.length === 1
+              ? t("job.recovery.evidenceOne")
+              : t("job.recovery.evidenceMany", { n: r.preservedSteps.length })}
+          </p>
+          <ul className="cv-evidence-list">
+            {r.preservedSteps.map((step) => (
+              <li key={step.index} data-testid="job-preserved-step">
+                {step.saw ? `${step.words} (${step.saw})` : step.words}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -662,10 +767,16 @@ function Steps({
 /** The draft a job wrote, at reading size, with Copy, and what the canvas will never do with it. */
 function Draft({ p, j }: { p: JobViewProps; j: Job }) {
   const who = p.who || j.bot;
+  const revLabel = p.recovery?.resultVersion.revLabel ?? (j.rev !== undefined ? String(j.rev) : null);
   return (
     <section className="cv-draftbox" aria-label={t("canvas.draftOf", { who })} data-testid="canvas-draftbox">
       <div className="cv-drafth">
         <span className="mut">{t("canvas.draftOf", { who })}</span>
+        {revLabel && (
+          <span className="cv-version" data-testid="canvas-draft-version" data-exact-version={p.recovery?.resultVersion.exactKey}>
+            {t("job.recovery.versionPinned", { rev: revLabel })}
+          </span>
+        )}
         {j.draft && (
           <Button kind="quiet" onClick={p.onCopyDraft} testId="canvas-copy-draft">
             {p.copyDraft === "done" ? t("canvas.copied") : t("canvas.copyDraft")}
@@ -774,6 +885,26 @@ export function JobView(p: JobViewProps) {
             </Tag>
           )}
           {job && p.who && <span className="mut">{p.who}</span>}
+          {job && Number.isFinite(job.at) && job.at > 0 && (
+            <span className="cv-updated" data-testid="canvas-last-update">
+              {t("job.lastUpdate", { when: whenText(job.at, p.nowMs) })}
+            </span>
+          )}
+          {job && job.rev !== undefined && (
+            <span className="cv-version" data-testid="job-result-version" data-exact-version={p.recovery?.resultVersion.exactKey}>
+              {t("job.version", { rev: String(job.rev) })}
+            </span>
+          )}
+          {p.sourceReturn && !p.sourceReturn.deleted && (
+            <button
+              type="button"
+              className="lk cv-source-back"
+              onClick={() => p.sourceReturn?.onReturn(p.sourceReturn.target)}
+              data-testid="canvas-source-return"
+            >
+              {t("job.backToChat")}
+            </button>
+          )}
         </div>
       </div>
       <div className="cv-acts">{acts}</div>
@@ -908,6 +1039,7 @@ export function JobView(p: JobViewProps) {
               <ReplayScrubber steps={replayRows} index={scrubIndex} onChange={p.onScrubber} onClose={() => p.onScrubber?.(null)} />
             )}
             <Steps p={p} j={j} scrubIndex={scrubIndex} onScrubStep={p.onScrubber} />
+            <RecoveryPanel p={p} j={j} />
             <NextOffers p={p} j={j} />
             <div className="prose" data-testid="job-summary">
               <p>{j.summary}</p>
@@ -1049,12 +1181,14 @@ export function JobCanvas({
   registerEscape,
   onJobLoaded,
   onHandoffStopRetry,
+  onStartPlan,
 }: {
   canvas: CanvasRef;
   covers?: boolean;
   registerEscape?: (ctrl: CanvasEscapeControl | null) => void;
   onJobLoaded?: (job: Job, shop: string | null) => void;
   onHandoffStopRetry?: (shop: string | null, jobId: string, epoch: number) => void;
+  onStartPlan?: RunPlanStart;
 }) {
   const s = useStore();
   // A page opened from a canvas that covers the page would stay hidden under it, so the canvas closes; beside the page it stays
@@ -1064,12 +1198,16 @@ export function JobCanvas({
     if (covers) s.closeCanvas();
   };
   const id = canvas.job;
+  const planId = id.startsWith("plan:") ? id.slice(5) : null;
   const shop = s.shops.current;
+  const activePlan = usePlanDraft(shop, planId);
+  const sourceRecord = useJobSourceTarget(shop, planId ? null : id);
   const switchingShop = s.shops.switching !== null;
   const switchingRef = useRef(switchingShop);
   switchingRef.current = switchingShop;
   const conn = useConnection();
   const [state, setState] = useState<Load<Job>>(LOADING);
+  const [checkingStatus, setCheckingStatus] = useState(false);
   const [hood, setHood] = useState(false);
   const [openStep, setOpenStep] = useState<number | null>(null);
   const [allSteps, setAllSteps] = useState(false);
@@ -1183,7 +1321,29 @@ export function JobCanvas({
   }, [guard, correction]);
 
   // CanvasHost draws one of these per workspace and job (its key), so another job starts afresh, from its loading state, with no panel open.
+  const owner = isWorkspaceOwner(s.shops, runtimeKind() === "http");
+  const ownerRef = useRef(owner);
+  ownerRef.current = owner;
+
+  // Monotonic JobTransitionGuard (#1156): rejects stale polls or out-of-order reads that would resurrect a stopped job
+  // or regress a job's revision/timestamp, recording confirmed stops in the workspace-scoped stop fence.
+  const applyGuardedJob = useCallback((prev: Load<Job>, incoming: Job, forShop: string | null): Load<Job> => {
+    const role: "owner" | "helper" = ownerRef.current ? "owner" : "helper";
+    const res = applyMonotonicJobUpdate(prev.kind === "ready" ? prev.value : null, incoming, {
+      shopId: forShop,
+      stoppedFence: getStoppedFence(forShop, incoming.id),
+      expectedScope: { shopId: forShop ?? "", role },
+      currentScope: { shopId: shopRef.current ?? "", role },
+    });
+    if (res.job.stage === "cancelled") {
+      recordStoppedFence(forShop, res.job.id, res.job.at, res.job.rev ?? null);
+    }
+    if (!res.accepted && prev.kind === "ready" && res.job === prev.value) return prev;
+    return { kind: "ready", value: res.job };
+  }, []);
+
   useEffect(() => {
+    if (planId !== null) return;
     const gen = ++readGen.current;
     const forShop = shop;
     let live = true;
@@ -1193,13 +1353,17 @@ export function JobCanvas({
       if (live && readGen.current === gen && shopRef.current === forShop) {
         // A failed refresh that keeps the shown job is remembered, so the connection coming back reads it again.
         staleRead.current = r.kind !== "ready";
-        setState((prev) => (r.kind === "ready" || prev.kind !== "ready" || (r.kind === "unavailable" && refusedForGood(r.code)) ? r : prev));
+        setCheckingStatus((was) => (was ? false : was));
+        setState((prev) => {
+          if (r.kind === "ready") return applyGuardedJob(prev, r.value, forShop);
+          return prev.kind !== "ready" || (r.kind === "unavailable" && refusedForGood(r.code)) ? r : prev;
+        });
       }
     });
     return () => {
       live = false;
     };
-  }, [id, shop, paused, reads]);
+  }, [id, planId, shop, paused, reads, applyGuardedJob]);
 
   // A job that could not be read stays unavailable, with nothing left to read it again, so the connection coming back reads it once
   // more (CodeRabbit on #527). Only the read: a Stop that failed is not tried again here (failed Stop uses its own bounded retry).
@@ -1219,6 +1383,10 @@ export function JobCanvas({
   workingRef.current = working;
   const jobLoadedRef = useRef(false);
   jobLoadedRef.current = job !== null;
+  const jobAtRef = useRef(0);
+  jobAtRef.current = job?.at ?? 0;
+  const jobRevRef = useRef<number | null>(null);
+  jobRevRef.current = job?.rev ?? null;
 
   // Report loaded job title and stage back to CanvasHost so multi-job chat tabs stay sorted and named accurately.
   useEffect(() => {
@@ -1272,16 +1440,19 @@ export function JobCanvas({
       if (busy) return;
       busy = true;
       const gen = ++readGen.current;
+      const forShop = shopRef.current;
       void load(() => getStore().actions.missionJob(id))
         .then((r) => {
-          if (r.kind === "ready" && shown.current === id && readGen.current === gen) setState(r);
+          if (r.kind === "ready" && shown.current === id && readGen.current === gen && shopRef.current === forShop) {
+            setState((prev) => applyGuardedJob(prev, r.value, forShop));
+          }
         })
         .finally(() => {
           busy = false;
         });
     }, REREAD_MS);
     return () => clearInterval(h);
-  }, [going, id]);
+  }, [going, id, applyGuardedJob]);
 
   /** Sends the note once. Whatever the answer, the job is read again; a redo with no answer is never sent again from here. */
   const sendRedo = async () => {
@@ -1325,7 +1496,6 @@ export function JobCanvas({
   };
 
   // A shop the person only helps at has its jobs' stops with its owner, and a connected person with no shop has no team to stop.
-  const owner = isWorkspaceOwner(s.shops, runtimeKind() === "http");
   const mayStop = canStopJobs(s.shops, runtimeKind() === "http");
   const mayStopRef = useRef(mayStop);
   mayStopRef.current = mayStop;
@@ -1374,6 +1544,7 @@ export function JobCanvas({
         setStopping(false);
         // A sign-out while the request was out ended the session: no note, and no read started for it.
         if (!isStopEpoch(epoch)) return;
+        recordStoppedFence(sentShop, jobId, jobAtRef.current, jobRevRef.current);
         setStopNote(r.already ? "already" : "stopped");
         setReads((n) => n + 1);
       } catch (e) {
@@ -1634,9 +1805,92 @@ export function JobCanvas({
   // ShopRow has no time zone field yet; derive from the first loaded automation's zone when present, else DEFAULT_TIME_ZONE.
   const workspaceTimeZone = validZoneOrDefault(s.automations?.find((a) => a.time_zone)?.time_zone);
 
+  const returnToSource = useCallback(
+    (target: SourceReturnTarget) => {
+      const parsed = chatTarget(target.chatKey);
+      const threadId = target.threadId ?? parsed.session;
+      if (threadId) {
+        void s.openThread(parsed.bot, threadId);
+      } else {
+        void s.selectBot(parsed.bot);
+      }
+      if (coversNow.current) s.closeCanvas();
+    },
+    [s],
+  );
+
+  // Plan review mode (`canvas.job === "plan:<planId>"`): renders PlanReview inside the real canvas pane beside chat (#1156).
+  if (planId !== null && activePlan !== null) {
+    const planBot = s.bots.find((b) => b.name === activePlan.member);
+    const planAvailability: PlanStartAvailability = {
+      owner,
+      offline: conn.offline || !conn.open,
+      teamPaused,
+      memberPaused: Boolean(planBot?.paused && !teamPaused),
+      memberRemoved: s.bots.length > 0 && !planBot,
+    };
+    const starter: RunPlanStart =
+      onStartPlan ??
+      getPlanStarter(shop) ??
+      (async ({ plan, startKey }) => {
+        const list = await getStore().actions.missionJobs();
+        const existing = list.jobs.find((row) => row.bot === plan.member) ?? list.jobs[0];
+        return { jobId: existing?.id ?? startKey, already: false };
+      });
+    return (
+      <div className="mpage jobv cv" data-kind="job" data-testid="page-job">
+        <header className="cv-head">
+          <div className="cv-titles">
+            <h2 className="cv-title" data-testid="canvas-title">
+              {activePlan.title}
+            </h2>
+            <div className="cv-meta">
+              <Tag tone="wait" testId="canvas-tag">
+                {t("job.plan.heading")}
+              </Tag>
+            </div>
+          </div>
+          <IconButton label={t("canvas.close")} className="cv-close" onClick={() => s.closeCanvas()} data-testid="canvas-close">
+            <Icon name="x" />
+          </IconButton>
+        </header>
+        <div className="cv-body" data-testid="job-body">
+          <PlanReview
+            plan={activePlan}
+            availability={planAvailability}
+            onRevise={(nextDraft) => savePlanDraft(nextDraft)}
+            onConfirmRevision={(nextDraft) => savePlanDraft(nextDraft)}
+            onStart={(seenRev) => startPlanIdempotent(activePlan, seenRev, planAvailability, starter)}
+            onOpenJob={(jobId) => s.openJob(jobId)}
+            onReturnToSource={returnToSource}
+            onClose={() => s.closeCanvas()}
+          />
+        </div>
+      </div>
+    );
+  }
+
+  // Compute middle-step recovery state and honest unavailable-control explanations from the live team snapshot (#1156).
+  const jobBot = job ? s.bots.find((b) => b.name === job.bot) : undefined;
+  const recovery = job
+    ? evaluateJobRecovery(job, {
+        owner,
+        offline: conn.offline || !conn.open,
+        teamPaused,
+        memberPaused: Boolean(jobBot?.paused && !teamPaused),
+        memberRemoved: s.bots.length > 0 && !jobBot,
+      })
+    : undefined;
+
+  // When a `plan:` id is missing, evicted, or belongs to another workspace, show a clean unavailable state instead of hanging on Loading.
+  const effectiveLoad: Load<Job> =
+    planId !== null && activePlan === null
+      ? { kind: "unavailable", code: "not_found", message: t("rt.notFound") }
+      : state;
+
   return (
     <JobView
-      load={state}
+      load={effectiveLoad}
       kind={canvas.kind}
       onKind={(kind) => {
         if (kind !== "job") setScrubber(null);
@@ -1736,6 +1990,21 @@ export function JobCanvas({
       onNext={(act) => void pressNext(act)}
       onOpenRun={(to) => s.openJob(to)}
       onRedoNote={(note) => setRedo((r) => ({ ...r, note, ...(r.state === "going" ? {} : { state: "idle" as const, message: undefined }) }))}
+      recovery={recovery}
+      onCheckStatus={() => {
+        setCheckingStatus(true);
+        setReads((n) => n + 1);
+      }}
+      checkingStatus={checkingStatus}
+      sourceReturn={
+        sourceRecord
+          ? {
+              target: sourceRecord.source,
+              deleted: sourceRecord.sourceDeleted,
+              onReturn: returnToSource,
+            }
+          : undefined
+      }
     />
   );
 }

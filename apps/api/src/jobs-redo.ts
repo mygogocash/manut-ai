@@ -82,10 +82,13 @@ export async function jobsRedoRoute(request: Request, url: URL, env: JobsRedoEnv
   const found = await jobToRedo(env, tenant, taskId, Date.now());
   if (found === undefined) return json({ error: "task_unavailable" }, 503);
   if (found === null) return json({ error: "not_found" }, 404);
-  const { entry, job, day } = found;
-  // A job still at work, or waiting on the owner's answer to what it asked, is not done again over itself: the owner stops it,
-  // or answers it, first. Only Ton's append waits on the owner today, and it is refused below in any case.
-  if (entry.ending.state === "running" || entry.ending.state === "awaiting_owner") {
+  const { entry, job, day, actions } = found;
+  // An unconfirmed external action may already have gone out, so redo is blocked until reconciled to prevent duplicates (#1156).
+  if (actions.includes("unknown")) {
+    return json({ error: "unconfirmed" }, 409);
+  }
+  // A job still at work, waiting on the owner's answer, or with an approved send still dispatching is not done again over itself.
+  if (entry.ending.state === "running" || entry.ending.state === "awaiting_owner" || actions.includes("dispatching")) {
     return json({ error: "running" }, 409);
   }
   // Ton's append calls no model and its rows are the shop's own, so a note has nothing to change: the owner asks for the month

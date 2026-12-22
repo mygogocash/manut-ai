@@ -139,6 +139,40 @@ const TAG: Record<JobStage, { word: Key; tone: "work" | "wait" | "ok" | "bad" | 
 
 export const canvasTag = (stage: JobStage): { word: Key; tone: "work" | "wait" | "ok" | "bad" | "idle" } => TAG[stage];
 
+/** Whether a trace step tool represents an external write (send, post, pay, submit, append, delete) whose side effects must
+ *  never be blindly repeated without confirmation or reconciliation (#1156). */
+export const isExternalStepTool = (tool: string): boolean => /(^|[._-])(send|post|pay|submit|publish|append|delete)\b/i.test(tool);
+
+/** Completed prior steps before the first interrupted (failed, stopped, or waiting) step, preserving earlier step evidence
+ *  during recovery so the canvas proves finished work is kept (#1156). */
+export interface PreservedStepEvidence {
+  readonly index: number;
+  readonly tool: string;
+  readonly words: string;
+  readonly saw: string | null;
+  readonly time: string | null;
+  readonly cost: string | null;
+}
+
+export function preservedStepEvidence(job: Pick<Job, "stage" | "trace">): PreservedStepEvidence[] {
+  const out: PreservedStepEvidence[] = [];
+  for (let i = 0; i < job.trace.length; i++) {
+    const s = job.trace[i];
+    const state = traceStepState(job.stage, s.result);
+    if (state === "failed" || state === "stopped" || state === "current") break;
+    if (state !== "done") continue;
+    out.push({
+      index: i,
+      tool: s.tool,
+      words: s.found,
+      saw: s.saw?.trim() ? s.saw.trim() : null,
+      time: stepTime(s.ms),
+      cost: s.costSatang === null ? null : satangText(s.costSatang),
+    });
+  }
+  return out;
+}
+
 /** A long job's list: the finished steps before the first that is not finished fold into a count, unless shown. Only a job of
  *  more than FOLD_OVER steps folds, and never its last step, so there is always a step to read. */
 export function foldSteps(steps: readonly CanvasStep[], shown: boolean): { folded: number; rest: readonly CanvasStep[] } {
