@@ -33,8 +33,12 @@
   min-width: 0;
 }
 .omhp-go {
+  position: relative;
   flex: none;
-  padding: 1px 4px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 6px;
   margin-left: -4px;
   border: 0;
   border-radius: 4px;
@@ -46,15 +50,17 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.omhp-go:hover,
-.omhp-x:hover {
-  background: var(--hover);
+.omhp-go::after {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
 }
 .omhp-x {
+  position: relative;
   flex: none;
   margin-left: auto;
-  width: 20px;
-  height: 20px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   border: 0;
@@ -63,6 +69,17 @@
   color: var(--muted);
   cursor: pointer;
 }
-.omhp-x:hover {
-  color: var(--ink);
+.omhp-x::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+@media (hover: hover) {
+  .omhp-go:hover,
+  .omhp-x:hover {
+    background: var(--hover);
+  }
+  .omhp-x:hover {
+    color: var(--ink);
+  }
 }

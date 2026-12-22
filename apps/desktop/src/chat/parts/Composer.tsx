@@ -1091,6 +1091,17 @@ function ComposerBox({
   );
 
   const remove = (id: string) => {
+    // Move focus to a neighbouring chip or back to the composer before unmounting the focused remove button.
+    const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    if (active && wrap.current?.contains(active)) {
+      const chipEl = active.closest<HTMLElement>(`[data-chip="${id}"]`);
+      if (chipEl) {
+        const nextChip = (chipEl.nextElementSibling ?? chipEl.previousElementSibling) as HTMLElement | null;
+        const nextBtn = nextChip?.querySelector<HTMLElement>(".att-x");
+        if (nextBtn) nextBtn.focus();
+        else ref.current?.focus();
+      }
+    }
     // a file the person took out is not one whose words come back when they leave
     asWords.current.delete(id);
     setChips((cur) => {
@@ -1098,6 +1109,20 @@ function ComposerBox({
       if (gone?.url) URL.revokeObjectURL(gone.url);
       return cur.filter((c) => c.id !== id);
     });
+  };
+  const removeFolder = (f: string) => {
+    // Move focus to a neighbouring folder chip or back to the composer before unmounting the focused remove button.
+    const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+    if (active && wrap.current?.contains(active)) {
+      const chipEl = active.closest<HTMLElement>('[data-testid="folder-chip"]');
+      if (chipEl && chipEl.dataset.path === f) {
+        const nextChip = (chipEl.nextElementSibling ?? chipEl.previousElementSibling) as HTMLElement | null;
+        const nextBtn = nextChip?.querySelector<HTMLElement>('[data-testid="folder-remove"]');
+        if (nextBtn) nextBtn.focus();
+        else ref.current?.focus();
+      }
+    }
+    setFolders((cur) => cur.filter((x) => x !== f));
   };
 
   // A draft taken from Home's Drafts into this chat (app/stash.ts): its files join the box, read back from their saved
@@ -1872,7 +1897,7 @@ function ComposerBox({
           </div>
         )}
         <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
-        <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
+        <FolderChips folders={folders} onRemove={removeFolder} />
         {refused && <FolderPermission folder={folderLabel(refused)} />}
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
         {runtimeKind() === "http" && holdsPictureOrPdf(chips) && (

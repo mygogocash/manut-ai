@@ -23,8 +23,9 @@
    The same rules under the kit's own colour names, which the desktop's screen names point at (tokens.css, layer 2), so
    nothing the desktop draws with them changed. */
 
-/* The icon-only button (IconButton.tsx): a 26px ghost square. */
+/* The icon-only button (IconButton.tsx): a 26px ghost square with a 44px press area. */
 .ui-ib {
+  position: relative;
   width: 26px;
   height: 26px;
   border-radius: var(--rad-sm);
@@ -32,6 +33,11 @@
   place-items: center;
   color: var(--aui-muted);
   flex: none;
+}
+.ui-ib::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
 }
 @media (hover: hover) {
   .ui-ib:hover {
@@ -158,6 +164,7 @@
    segmented control's choices included: each choice is a stop for Tab, so the ring shows which one has the focus,
    where the board rings the whole group. */
 .k-btn:focus-visible,
+.ui-ib:focus-visible,
 .ui-ib.k-icon:focus-visible,
 .ui-ib.k-send:focus-visible,
 .k-chip:focus-visible,
@@ -214,7 +221,7 @@
   justify-content: center;
   gap: 6px;
   min-height: 34px;
-  padding: 0 12px;
+  padding: 6px 12px;
   border-radius: var(--rad);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
@@ -222,17 +229,21 @@
   font-family: inherit;
   font-size: var(--fs-13);
   font-weight: 500;
-  line-height: 1;
+  line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
 }
-/* the press area reaches the board's 44px past the 34px face */
-.k-btn::after,
+/* The press area reaches 44px past the 34px button face; square icon buttons expand on all four sides to 44x44px. */
+.k-btn::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
 .ui-ib.k-icon::after,
 .ui-ib.k-send::after {
   content: "";
   position: absolute;
-  inset: -5px 0;
+  inset: -5px;
 }
 @media (hover: hover) {
   .k-btn:hover {
@@ -564,21 +575,22 @@ textarea.k-in {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 28px;
-  padding: 0 10px;
+  min-height: 36px;
+  padding: 6px 12px;
   border-radius: var(--rad-pill);
   border: 1px solid var(--aui-border);
   background: var(--aui-surface);
   color: var(--aui-ink);
   font-family: inherit;
   font-size: var(--fs-12-5);
+  line-height: 1.4;
   white-space: nowrap;
   cursor: pointer;
 }
 .k-chip::after {
   content: "";
   position: absolute;
-  inset: -8px 0;
+  inset: -4px 0;
 }
 @media (hover: hover) {
   .k-chip:hover {
@@ -772,6 +784,11 @@ textarea.k-in {
   text-decoration: underline;
   cursor: pointer;
 }
+.k-toast-act::after {
+  content: "";
+  position: absolute;
+  inset: -5px 0;
+}
 @media (hover: hover) {
   .k-toast-act:hover {
     background: color-mix(in srgb, var(--aui-on-primary) 14%, transparent);
@@ -878,13 +895,22 @@ textarea.k-in {
 }
 .k-tab {
   position: relative;
-  padding: 8px 2px;
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 6px 2px;
   margin-bottom: -1px;
   border-bottom: 2px solid transparent;
   color: var(--aui-muted);
   font-family: inherit;
   font-size: var(--fs-13);
+  line-height: 1.4;
   cursor: pointer;
+}
+.k-tab::after {
+  content: "";
+  position: absolute;
+  inset: -5px -6px;
 }
 @media (hover: hover) {
   .k-tab:hover:not(:disabled) {
@@ -921,5 +947,29 @@ textarea.k-in {
   /* the skeleton stands as plain blocks */
   .k-skel {
     background: var(--aui-subtle);
+  }
+}
+
+/* ---- Forced colours: keep selected controls, primary buttons and focus rings unmistakable when fills are stripped --- */
+@media (forced-colors: active) {
+  .k-btn.k-primary,
+  .k-chip[aria-pressed="true"],
+  .ui-mode[aria-pressed="true"],
+  .ui-mode[aria-checked="true"],
+  .k-switch[aria-checked="true"] {
+    border: 2px solid Highlight;
+  }
+  .k-btn:focus-visible,
+  .ui-ib:focus-visible,
+  .k-chip:focus-visible,
+  .k-switch:focus-visible,
+  .k-check:focus-visible,
+  .k-seg .ui-mode:focus-visible,
+  .k-tab:focus-visible,
+  .k-link:focus-visible,
+  .k-in:focus-visible,
+  .k-mi:focus-visible,
+  .k-toast-act:focus-visible {
+    outline: 2px solid Highlight;
   }
 }
