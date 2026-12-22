@@ -6,56 +6,36 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 9, ready to build 26, waiting on another item 6, waiting on the owner 26, later 23, parked 4.
+In flight 2, ready to build 13, waiting on another item 6, waiting on the owner 26, later 21, parked 4.
 
-## In flight (9)
+## In flight (2)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 362 | `fix/needs-you-states` | Needs you's states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`): a skeleton, "Couldn't load what's waiting" with Try again, grouping over 20 ... | Sonnet |
-| 365 | `feat/routines-states` | Routines as `flows/more.md` draws them (`docs/decisions/2026-12-10-redesign-audit.md`): an opened routine's last 10 runs (the API keeps 30); Waiting for you, Paused with ... | Sonnet |
-| 366 | `feat/rename-chat` | Rename a chat (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`, the chat row): Rename in place and F2 where the menu greys "Not available yet", and a ... | Sonnet |
-| 367 | `feat/diff-file-column` | The diff as an editor's (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/code.md`, Read the diff): a file column with M, A and D marks in the Diff tab, and added ... | Sonnet |
-| 369 | `fix/weblinks-truth` | Web links say what is true (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/weblinks.md`): the delete page's 24 hours and "The Manut AI team asked" where the link ... | Sonnet |
-| 372 | `feat/simple-owner-preview` | An owner's preview in the Simple view (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/code.md`, Ready for you): the Simple view draws no preview, so an owner can ... | Sonnet |
 | 376 | `chore/lead-tools-376` | The lead's own tools after 14 Dec: the opening of `.claude/skills/lead-merge/SKILL.md` still says alpha goes to main when the owner decides, where the Promote alpha ... | Sonnet |
-| 377 | `fix/signout-clears-drafts` | Signing out on purpose clears what is half done on that computer (the owner, 15 Dec 2026, `docs/decisions/2026-12-15-owner-answers.md`; CodeRabbit's major point on ... | Opus |
 | 379 | `docs/align-offline-approvals` | Two documents corrected to what the product does (the owner, 15 Dec 2026, `docs/decisions/2026-12-15-owner-answers.md`; both found by the cross-check of the UX roadmap's ... | Sonnet |
 
-## Ready to build (26)
+## Ready to build (13)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 109d | Webhook leftovers from row 109: a webhook-only mode and handling redelivery more than a day after a pull request opened, with signature and replay tests. Lane C. Size S | Opus |
-| 163q | Second-window Look first focus (left by 163e): clicking Look first focuses the window holding the waiting question or ask. Lane G. Size S | Sonnet |
 | 203b | Restore missing escape text in `secrets.test.ts` comment and `docs/decisions/203-*.md` (left by 203). Lane G. Size S | Sonnet |
 | 205g | Carry a lane's stderr secret-masking scanner across a terminal daemon handover (left by 205f; the >8 ms tail rule stays with the owner). Lane C. Size M | Opus |
 | 221l | What 221k left (`docs/decisions/221k-window-helper-turns.md`): the window's Stop for a kept lane's running turn, which has no turn number to stop it by, so Stop there ... | Opus |
 | 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 247c | One trace row per model call on a lane's trace (left by 247b; baht display for coding agent tokens waits on the owner). Lane G. Size S | Sonnet |
 | 258d | Preserve session context when switching OpenCode, Grok and Gemini between chat and terminal instead of starting a fresh terminal view (left by 258). Lane G. Size M | Sonnet |
-| 263c | Card for ACP registry entries needing environment variables, stored through item 293's keychain vault (left by 263b). Lane C. Size M | Opus |
-| 265b | Multi-pick questions and multi-question interviews in the second window (left by 265). Lane G. Size S | Sonnet |
-| 272c | Distinguish harmless asks from risky ones by Kit's verdict in workflow runs (left by 272b). Lane C. Size M | Opus |
-| 287b | Command option allow-lists for `grep`, `rg`, `ag`, `sort`, `jq`, `yq` and higher-level commands (left by 287). Lane C. Size M | Opus |
 | 293c | Extend "Move it out" to Go, `.env` and JSON files (and multiple keys at once), and pass kept secrets to non-preview commands (left by 293b). Lane C. Size M | Opus |
 | 300e | Clean up remaining old sample ids (`shop_baanmali`, `pilot:baan-mali`), git-host test URLs, API/packages tests and Rust fixtures (left by 300d). Lane G. Size M | Sonnet |
 | 359b | What 359 left (`docs/decisions/359-team-pages.md`): the connected app's invite field refuses the owner's own address, which needs the API to keep the owner's verified ... | Opus |
-| 360b | What 360 left (`docs/decisions/360-activity-story.md`): the job's stage reads an action whose outcome is not known as failed (`actionStage`), where Activity now says ... | Opus |
-| 361b | What 361 left (`docs/decisions/361-drafts-by-workspace.md`): the limits that file lists, what the lead found at the merge gate, and the five minor points of CodeRabbit's ... | Sonnet |
 | 363 | The approval card's honest states (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Answer and Ends): Sending… and Still sending after 10 seconds; a ... | Opus |
-| 364b | What 364 left (`docs/decisions/364-memory-no-secrets.md`): a password of several plain words written without quotes is kept, because it reads as a sentence ("Wifi ... | Opus |
 | 368 | Delete a chat with Undo (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/chat.md`): an 8-second Undo, and a running turn asked to stop first. Size M | Opus |
-| 370 | Sign out and sign in as `flows/account.md` draws them (`docs/decisions/2026-12-10-redesign-audit.md`): Sign out asks "Sign out, or Stay" and says Kit's builds on this ... | Sonnet |
 | 371 | The workspace's name and switcher (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/account.md`): the name typed at first run reaches the workspace, not this Mac ... | Sonnet |
-| 373 | A removed member's asks end (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/approvals.md`, Ends): the API leaves a removed member's pending asks open ... | Opus |
 | 374 | Night replies (`docs/decisions/2026-12-10-redesign-audit.md`; `flows/more.md:345-365`): a window across midnight may be up to 23 hours 59 where the spec allows 12 ... | Opus |
-| 375 | A send during a workspace switch (found at the merge gate of #1096, 15 Dec): a message with files goes out after its files are checked, which is later than Send was ... | Opus |
-| 378 | The team stops using a fact kept before item 364 that looks like it holds a password or PIN, a card number or a full Thai ID number (the owner, 15 Dec 2026 ... | Opus |
 
 ## Waiting on another item (6)
 
@@ -99,7 +79,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (23)
+## Later (21)
 
 | Item | What |
 | --- | --- |
@@ -123,9 +103,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 289 | The outpost's supervised trial on a real site (`officeExternalWrites`; `docs/browser-control.md`, "Next slices" 1). The owner, 6 Dec: not now, after the pilot ... |
 | 294 | (the owner, 4 Dec 2026: Windows and Android are not a priority yet, so this waits until the owner asks for Windows) A Windows machine, or a Windows runner in CI, for the ... |
 | 304g | The model menu 304d left (`docs/decisions/304d-buddy-stream-shell.md`, its first row; CodeRabbit on #1030): a menu of the allowance's models in Settings, built only once ... |
-| 326c | The fourth text size, Largest at 125% (#547): decision 326 chose three sizes and made the fourth its own item. Size S |
 | 334 | The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). |
-| 339c | Remove on a chat in More (339b, `docs/decisions/339b-drawer-chat-remove.md`): 339b shipped removal in the mobile drawer only, because More has no chat list. Draw the ... |
 
 ## Parked by the owner (4)
 
