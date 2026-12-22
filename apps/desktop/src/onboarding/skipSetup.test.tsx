@@ -12,6 +12,7 @@ import { Chat } from "../chat/Chat";
 import { Chatgpt } from "../chatgpt/Chatgpt";
 import {
   armChatgptOffer,
+  dismissExplicitChatgptOffer,
   explicitOfferScope,
   isActiveChatgptAutoOffer,
   isExplicitChatgptOfferDismissed,
@@ -24,19 +25,50 @@ import { DICT, LANGS, setLang } from "../i18n";
 import { BUDDY } from "../lib/lead";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
-import { createStore, getStore } from "../state/store";
+import { applyOpened, emptyChat, hydratedLocalPairs } from "../state/helpers";
+import { createStore, getStore, type MessageItem } from "../state/store";
 import { FIRST_RUN_ASK_KEY, ONBOARDED_KEY, startFlow } from "./flow";
 import { EMPTY_SHOP, SHOP_KEY } from "./shop";
 import { ShopSettings } from "./ShopSettings";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-async function flush(turns = 4) {
-  for (let i = 0; i < turns; i += 1) {
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 0));
+/** Drains pending microtasks and React passive effects deterministically without timers. */
+async function drainMicrotasks(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+/** Waits deterministically for a store or DOM predicate via store subscription and MutationObserver (no fixed timer sleep loops). */
+async function waitForState(check: () => boolean, label: string): Promise<void> {
+  await drainMicrotasks();
+  if (check()) return;
+  const store = getStore();
+  await act(async () => {
+    await new Promise<void>((resolve, reject) => {
+      let done = false;
+      const tryFinish = () => {
+        if (done || !check()) return;
+        done = true;
+        unsub();
+        obs.disconnect();
+        clearTimeout(deadline);
+        resolve();
+      };
+      const unsub = store.subscribe(tryFinish);
+      const obs = new MutationObserver(tryFinish);
+      obs.observe(document.body, { childList: true, subtree: true, attributes: true });
+      const deadline = setTimeout(() => {
+        if (done) return;
+        done = true;
+        unsub();
+        obs.disconnect();
+        reject(new Error(`Timed out waiting for: ${label}`));
+      }, 2000);
+      queueMicrotask(tryFinish);
     });
-  }
+  });
 }
 
 describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT import", () => {
@@ -80,7 +112,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<App />);
     });
-    await flush();
+    await waitForState(() => host.querySelector('[data-testid="frun-continue"]') !== null, "first-run welcome screen");
 
     // Welcome -> Name (required workspace setup) -> About (optional chips) -> Skip.
     act(() => {
@@ -100,7 +132,13 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-testid="frun-skip"]')!.click();
     });
-    await flush();
+    await waitForState(
+      () =>
+        host.querySelector('[data-testid="first-run"]') === null &&
+        host.querySelector('[data-testid="composer"]') !== null &&
+        document.activeElement === host.querySelector('[data-testid="composer"]'),
+      "Home composer focused after Skip",
+    );
 
     // Lands directly on Home with the composer focused, zero modal dialogs, unobstructed, and no repeated prompt.
     expect(host.querySelector('[data-testid="first-run"]')).toBeNull();
@@ -135,7 +173,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<App />);
     });
-    await flush();
+    await waitForState(() => host.querySelector('[data-testid="frun-continue"]') !== null, "first-run welcome screen");
 
     act(() => {
       store.actions.firstRunDo({ type: "next" });
@@ -151,7 +189,12 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       skip.focus();
       skip.click();
     });
-    await flush();
+    await waitForState(
+      () =>
+        host.querySelector('[data-testid="frun-make-err"]') !== null &&
+        document.activeElement === host.querySelector('[data-testid="frun-skip"]'),
+      "storage error announced and focus restored to Skip",
+    );
 
     // Error is announced, setup stays open, nothing was half-saved, and focus returns to Skip for keyboard retry.
     expect(host.querySelector('[data-testid="frun-make-err"]')?.textContent).toBe(DICT.en["onb.makeErr"]);
@@ -162,7 +205,13 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-testid="frun-skip"]')!.click();
     });
-    await flush();
+    await waitForState(
+      () =>
+        host.querySelector('[data-testid="first-run"]') === null &&
+        host.querySelector('[data-testid="composer"]') !== null &&
+        document.activeElement === host.querySelector('[data-testid="composer"]'),
+      "Home composer focused after Skip",
+    );
     expect(host.querySelector('[data-testid="first-run"]')).toBeNull();
     expect(document.activeElement).toBe(host.querySelector('[data-testid="composer"]'));
   });
@@ -189,7 +238,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         </>,
       );
     });
-    await flush();
+    await drainMicrotasks();
 
     // Before a user message + completed result, Buddy's seeded welcome alone never triggers the inline offer.
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
@@ -204,7 +253,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         now: Date.now(),
       });
     });
-    await flush();
+    await drainMicrotasks();
 
     const inline = host.querySelector('[data-testid="gpt-inline-offer"]');
     expect(inline).not.toBeNull();
@@ -233,7 +282,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       store.dispatch({ type: "local.user", bot: BUDDY, id: "u-explicit", text: "Import my ChatGPT chats", now: Date.now() });
     });
-    await flush();
+    await drainMicrotasks();
     const explicit = host.querySelector('[data-testid="gpt-inline-offer"]');
     expect(explicit).not.toBeNull();
     expect(explicit?.getAttribute("data-trigger")).toBe("explicit");
@@ -243,14 +292,14 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-yes"]')!.click();
     });
-    await flush();
+    await drainMicrotasks();
     expect(document.querySelector('[data-testid="gpt-import"]')?.getAttribute("data-step")).toBe("start");
     expect(storeSpy).not.toHaveBeenCalled();
 
     act(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     });
-    await flush();
+    await drainMicrotasks();
     expect(document.querySelector('[data-testid="gpt-import"]')).toBeNull();
     expect(document.activeElement).toBe(host.querySelector('[data-testid="composer"]'));
   });
@@ -270,7 +319,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       store.dispatch({ type: "local.user", bot: BUDDY, id: "u-ws1", text: "Hello", now: Date.now() });
       store.dispatch({ type: "event", ev: { event: "message", bot: BUDDY, id: "a-ws1", text: "Hi there." }, now: Date.now() });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).not.toBeNull();
 
     // Switch to workspace 2 and back: the auto offer clears and never reappears.
@@ -298,7 +347,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       store.dispatch({ type: "local.user", bot: BUDDY, id: "u-exp-persist", text: "Import my ChatGPT chats", now: Date.now() });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
 
     act(() => {
@@ -315,7 +364,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<Chat />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
 
     // Switch workspaces A -> B -> A: dismissed explicit offer must not resurrect.
@@ -323,7 +372,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       await store.actions.switchShop(HELPED_SHOP);
       await store.actions.switchShop(OWN_SHOP);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
   });
 
@@ -342,7 +391,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       store.dispatch({ type: "local.user", bot: BUDDY, id: "u-unmount", text: "Hello", now: Date.now() });
       store.dispatch({ type: "event", ev: { event: "message", bot: BUDDY, id: "a-unmount", text: "Hi there." }, now: Date.now() });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("first-result");
     expect(isActiveChatgptAutoOffer(OWN_SHOP, BUDDY)).toBe(true);
 
@@ -362,7 +411,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       store.dispatch({ type: "event", ev: { event: "message", bot: BUDDY, id: "a-unmount-2", text: "Hi again." }, now: Date.now() });
       root.render(<Chat />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
   });
 
@@ -380,7 +429,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       store.dispatch({ type: "local.user", bot: BUDDY, id: "u-focus-hide", text: "Import my ChatGPT chats", now: Date.now() });
     });
-    await flush();
+    await drainMicrotasks();
 
     const noBtn = host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!;
     expect(noBtn).not.toBeNull();
@@ -393,7 +442,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       store.dispatch({ type: "local.user", bot: BUDDY, id: "u-next-msg", text: "Actually tell me a joke", now: Date.now() });
     });
-    await flush();
+    await drainMicrotasks();
 
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
     expect(document.activeElement).toBe(host.querySelector('[data-testid="composer"]'));
@@ -430,7 +479,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       armChatgptOffer();
       recordLiveChatResult(OWN_SHOP, BUDDY);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).not.toBeNull();
     expect(timeline.scrollTop).toBe(960);
 
@@ -508,7 +557,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       store.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: nowMs });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
     act(() => {
       host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
@@ -533,7 +582,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         },
       });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
     expect(localStorage.getItem("manut.chatgptOffer.dismissed") ?? "").toContain("srv-42");
 
@@ -548,7 +597,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       store.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: nowMs + 2000 });
       root.render(<Chat />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
   });
 
@@ -584,7 +633,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         },
       });
     });
-    await flush();
+    await drainMicrotasks();
 
     // Restored history must NOT claim or burn the pending offer.
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
@@ -599,7 +648,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         now: Date.now(),
       });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("first-result");
     expect(localStorage.getItem("manut.chatgptOffer")).toBe("1");
   });
@@ -653,7 +702,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={BUDDY} items={hydratedItems} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
 
     // 5. A brand-new real send after restart (reusing localSeq = 0 -> local-1) must NOT collide and MUST show the offer.
@@ -664,7 +713,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={BUDDY} items={afterRestartItems} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
   });
 
@@ -722,7 +771,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={BUDDY} items={store.getState().chats[BUDDY]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
   });
 
@@ -782,7 +831,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={BUDDY} items={store.getState().chats[BUDDY]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
 
     // (b) Fresh state: dismiss ONLY local-1, then user sends local-2 without dismissing, then reload -> msg-1 dismissed, msg-2 STILL shows offer.
@@ -835,7 +884,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={BUDDY} items={store.getState().chats[BUDDY]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
   });
 
@@ -900,7 +949,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={BUDDY} items={hydratedItems} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
 
     // 2. Unloaded chat (chatLoaded = false) with an older unloaded durable message plus two unhydrated sends >120s apart.
@@ -960,7 +1009,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={unloadedKey} items={sharedStore.getState().chats[unloadedKey]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
 
     // 3. After a durable anchor msg-0, two unhydrated identical sends >120s apart: dismissing the second dismisses msg-2 only.
@@ -1032,7 +1081,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={anchoredKey} items={sharedStore.getState().chats[anchoredKey]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
   });
 
@@ -1093,7 +1142,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={key1} items={sharedStore.getState().chats[key1]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
 
     // 2. Dismiss local-1 (t=105), then send local-2 (t=110) via store dispatch without dismissing -> msg-1 dismissed, msg-2 STILL shows offer.
@@ -1143,7 +1192,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     act(() => {
       root.render(<ChatgptInlineOffer chatKey={key2} items={sharedStore.getState().chats[key2]?.items} running={false} />);
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
 
     // 3. All three share identical timestamp t=100 (dismiss local-1, then send local-2 -> msg-1 dismissed, msg-2 shows offer).
@@ -1267,6 +1316,219 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     root = createRoot(host);
   });
 
+  it("waits for shops.loaded before showing an explicit offer so dismissed workspace offers never flash on startup", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "msg-d1"), false);
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    const items = [{ kind: "user" as const, id: "msg-d1", ts: 100, text: "Import my ChatGPT chats" }];
+    const realSnap = store.getSnapshot();
+    let cachedSnap = { ...realSnap, shops: { ...realSnap.shops, list: [], current: null as string | null, loaded: false } };
+    const snapSpy = vi.spyOn(store, "getSnapshot").mockImplementation(() => cachedSnap);
+
+    try {
+      // 1. Before shops.list finishes (shops.loaded === false, current === null): must NOT flash.
+      act(() => {
+        root.render(<ChatgptInlineOffer chatKey={BUDDY} items={items} running={false} />);
+      });
+      expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+
+      // 2. Confirmed workspace-less runtime (shops.loaded === true, current === null): undismissed offer shows.
+      cachedSnap = { ...realSnap, shops: { ...realSnap.shops, list: [], current: null, loaded: true } };
+      act(() => {
+        root.render(<ChatgptInlineOffer chatKey={BUDDY} items={[...items]} running={false} />);
+      });
+      expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+
+      // 3. Workspace-backed runtime (shops.loaded === true, current === "shop-a"): dismissed offer stays hidden.
+      cachedSnap = { ...realSnap, shops: { ...realSnap.shops, list: [], current: "shop-a", loaded: true } };
+      act(() => {
+        root.render(<ChatgptInlineOffer chatKey={BUDDY} items={[...items]} running={false} />);
+      });
+      expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
+    } finally {
+      snapSpy.mockRestore();
+    }
+
+    // 4. loadShops() marks shops.loaded = true on a confirmed workspace-less runtime ({ shops: [], current: null }) and on signed_out.
+    for (const mode of ["empty", "signed_out"] as const) {
+      const rt = new MockRuntime(new MockHost());
+      const origRequest = rt.request.bind(rt);
+      vi.spyOn(rt, "request").mockImplementation((op, params) => {
+        if (op === "shops.list") {
+          if (mode === "signed_out") return Promise.reject(Object.assign(new Error("signed out"), { code: "signed_out" }));
+          return Promise.resolve({ shops: [], current: null, left: [] }) as ReturnType<typeof origRequest>;
+        }
+        return origRequest(op, params);
+      });
+      const bareStore = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+      await bareStore.actions.init();
+      expect(bareStore.getState().shops.loaded, mode).toBe(true);
+      expect(bareStore.getState().shops.current, mode).toBeNull();
+    }
+  });
+
+  it("does not reconcile workspace B's pending dismissal against workspace A's chats on workspace switch A -> B", () => {
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    const shopA = { id: "shop-a", name: "Shop A", owner: "Fon", role: "owner" as const };
+    const shopB = { id: "shop-b", name: "Shop B", owner: "Fon", role: "owner" as const };
+
+    // Workspace A is loaded with a durable message matching the text of workspace B's pending dismissal.
+    store.dispatch({ type: "shops", list: [shopA, shopB], current: "shop-a", left: [] });
+    store.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 100_000,
+      res: {
+        session_id: "s-a",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-a1", role: "user", text: "Import my ChatGPT chats", ts: 100 }],
+      },
+    });
+
+    // Pending dismissal belongs to workspace B (not A).
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-b", BUDDY, "local-1"), true, {
+      shop: "shop-b",
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: 100,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+    });
+
+    // Workspace switches A -> B while state.chats still holds workspace A's chats (before showShop clears them).
+    store.dispatch({ type: "shops", list: [shopA, shopB], current: "shop-b", left: [] });
+
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-b", BUDDY, "msg-a1"))).toBe(false);
+    expect(JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit")!)).toHaveLength(1);
+
+    // Once workspace B's own chat hydrates, workspace B's pending dismissal reconciles onto msg-b1 cleanly.
+    store.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 105_000,
+      res: {
+        session_id: "s-b",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-b1", role: "user", text: "Import my ChatGPT chats", ts: 100 }],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-b", BUDDY, "msg-b1"))).toBe(true);
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+  });
+
+  it("pairs two identical local sends <120s apart 1-to-1 with server rows so dismissing local-2 dismisses only msg-2", () => {
+    const prevItems = [
+      { kind: "user" as const, id: "local-1", ts: 105, text: "Import my ChatGPT chats", readAt: 105_000 },
+      { kind: "user" as const, id: "local-2", ts: 110, text: "Import my ChatGPT chats", readAt: 110_000 },
+    ];
+    const serverMsgs = [
+      { id: "msg-1", role: "user" as const, text: "Import my ChatGPT chats", ts: 105 },
+      { id: "msg-2", role: "user" as const, text: "Import my ChatGPT chats", ts: 110 },
+    ];
+    expect(hydratedLocalPairs(prevItems, serverMsgs)).toEqual([
+      ["local-1", "msg-1"],
+      ["local-2", "msg-2"],
+    ]);
+
+    const opened = applyOpened(
+      { ...emptyChat(), items: prevItems },
+      { session_id: "s-1to1", model: "", provider: "", reasoning: "", running: false, messages: serverMsgs },
+      120_000,
+      BUDDY,
+    );
+    const users = opened.items.filter((i): i is MessageItem => i.kind === "user");
+    expect(users.map((u) => [u.id, u.readAt])).toEqual([
+      ["msg-1", 105_000],
+      ["msg-2", 110_000],
+    ]);
+
+    // End-to-end store check: dismiss local-2 only, then hydrate [msg-1, msg-2] -> msg-2 dismissed, msg-1 undismissed.
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    store.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    store.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: 105_000 });
+    store.dispatch({ type: "local.user", bot: BUDDY, id: "local-2", text: "Import my ChatGPT chats", now: 110_000 });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-2"), true, {
+      shop: "shop-a",
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: 110,
+      afterDurableId: "",
+      occurrenceAfter: 1,
+    });
+    store.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 120_000,
+      res: { session_id: "s-1to1", model: "", provider: "", reasoning: "", running: false, messages: serverMsgs },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-2"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-1"))).toBe(false);
+  });
+
+  it("removes both in-memory and persisted pending dismissal when a dismissed held local row is dropped via queue.drop", async () => {
+    const store = getStore();
+    localStorage.setItem(ONBOARDED_KEY, "1");
+    localStorage.setItem(FIRST_RUN_ASK_KEY, "done");
+    localStorage.setItem("manut.chatgptOffer", "1");
+    store.dispatch({ type: "ui.firstRun", flow: null });
+    const { ChatgptInlineOffer } = await import("../chatgpt/Chatgpt");
+
+    const dropKey = "held-drop-chat";
+    act(() => {
+      store.dispatch({ type: "chat.opened", bot: dropKey, now: 90_000, res: { session_id: "s-drop", model: "", provider: "", reasoning: "", running: false, messages: [] } });
+      store.dispatch({ type: "local.user", bot: dropKey, id: "local-1", text: "Import my ChatGPT chats", now: 100_000, held: true });
+    });
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={dropKey} items={store.getState().chats[dropKey]?.items} running={false} />);
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+
+    // Dismiss offer on held local-1, then drop local-1 via queue.drop.
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="gpt-inline-no"]')!.click();
+    });
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).not.toBeNull();
+    act(() => {
+      store.dispatch({ type: "queue.drop", bot: dropKey, id: "local-1" });
+    });
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+
+    // Send identical text as local-2 and hydrate as msg-2 -> msg-2's offer must NOT be suppressed.
+    act(() => {
+      store.dispatch({ type: "local.user", bot: dropKey, id: "local-2", text: "Import my ChatGPT chats", now: 105_000 });
+      store.dispatch({
+        type: "chat.opened",
+        bot: dropKey,
+        now: 110_000,
+        res: {
+          session_id: "s-drop",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 105 }],
+        },
+      });
+    });
+    const shopKey = store.getState().shops.current;
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope(shopKey, dropKey, "msg-2"))).toBe(false);
+    act(() => {
+      root.render(<ChatgptInlineOffer chatKey={dropKey} items={store.getState().chats[dropKey]?.items} running={false} />);
+    });
+    expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("explicit");
+  });
+
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
     const store = getStore();
     localStorage.setItem(ONBOARDED_KEY, "1");
@@ -1301,7 +1563,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         now: Date.now(),
       });
     });
-    await flush();
+    await drainMicrotasks();
 
     // Replayed message event must NOT mark history as live or burn the pending offer.
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')).toBeNull();
@@ -1316,7 +1578,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
         now: Date.now(),
       });
     });
-    await flush();
+    await drainMicrotasks();
     expect(host.querySelector('[data-testid="gpt-inline-offer"]')?.getAttribute("data-trigger")).toBe("first-result");
     expect(localStorage.getItem("manut.chatgptOffer")).toBe("1");
   });

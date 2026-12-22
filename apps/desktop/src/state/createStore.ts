@@ -653,8 +653,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (a.type === "shops") {
       setDraftShop(state.shops.current);
       clearChatgptAutoOfferOnScopeChange(state.shops.current);
-      if (state.shops.current !== null) {
-        // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup.
+      if (state.shops.current !== null && (!prev.shops.loaded || prev.shops.current === state.shops.current)) {
+        // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup
+        // (or on a same-workspace refresh). On an actual workspace switch, state.chats still holds the previous workspace's chats
+        // until showShop() clears and hydrates the new workspace; wait for the new workspace's chat.opened instead.
         for (const [chatKey, chat] of Object.entries(state.chats)) {
           if (!chat.loaded) continue;
           const msgs = chat.items
@@ -1260,8 +1262,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       r = await bridge.request("shops.list", {});
     } catch (e) {
       // A runtime that says the person is signed out holds no shop of theirs: the account row and the switcher stop naming
-      // them (a deleted account's shop above all, item 124). Any other refusal keeps the list as it was.
-      if ((e as { code?: unknown } | null)?.code === "signed_out" && state.shops.list.length > 0) {
+      // them (a deleted account's shop above all, item 124). Confirmed signed-out or op-less workspace-less runtimes also mark
+      // shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list as it was.
+      const code = (e as { code?: unknown } | null)?.code;
+      if (
+        (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
+        ((code === "unknown_op" || code === "method_not_found" || code === "not_found") && !state.shops.loaded)
+      ) {
         dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
       }
       return;

@@ -14,10 +14,10 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
   show it again (unreadable storage counts as done so it does not nag; a write-only storage failure holds done in memory
   for the current run). Anytime the person explicitly asks in chat to import from ChatGPT (`matchChatgptImportRequest`,
   capped at 500 characters across EN, TH, JA, KO, and ZH with negation checks and history-context qualification for generic
-  verbs), the same inline card appears for that message and remembers dismissals per `shop:chat:messageId` (durable runtime
+  verbs), the same inline card appears once workspace discovery settles (`shops.loaded`) and remembers dismissals per `shop:chat:messageId` (durable runtime
   ids persisted up to 200 entries in `manut.chatgptOffer.dismissed`, dropping the oldest past the cap; unhydrated `local-N`
   ids stay in memory for the current run and persist a hashed, positionally anchored `{ shop, chat, hash, at, afterDurableId, occurrenceAfter, afterCount }` entry in
-  `manut.chatgptOffer.pendingExplicit`, capped at 50 entries and never keyed by `local-N`, so reloading before `chat.opened`
+  `manut.chatgptOffer.pendingExplicit`, capped at 50 entries and never keyed by `local-N`, removed if that held/failed local row is dropped via `queue.drop` or `send.failed`, and retained if writing `manut.chatgptOffer.dismissed` fails during hydration so recovery succeeds on restart; reloading before `chat.opened`
   reconciles the exact hydrated runtime id (across loaded chats, unloaded chats with earlier messages, and repeated identical prompts) without colliding with fresh sends after restart; known limit: if another device concurrently appends an identical prompt within 120 seconds before local hydration finishes, client-side reconciliation cannot distinguish the two without a server-echoed client nonce or durable `message_id` from `chat.send`). Before a file is chosen, nothing is
   read from disk or `chatStore`; choosing an export `.zip` starts a local scan of that file (`scanExport`) and a local read
   of the History index (`reloadHeads`) to preview what was found, clicking *Import* confirms writing to the local store, and

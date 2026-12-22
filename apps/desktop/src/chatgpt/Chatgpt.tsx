@@ -878,7 +878,7 @@ export function ChatgptInlineOffer({
   const latest = latestChatUserMessage(items, chatLoaded);
   const explicitScope = latest ? explicitOfferScope(shopKey, chatKey, latest.id) : null;
   const explicitDismissed = useExplicitChatgptOfferDismissed(explicitScope);
-  const showExplicit = !firstRun && latest !== null && explicitScope !== null && !explicitDismissed && matchChatgptImportRequest(latest.text);
+  const showExplicit = !firstRun && s.shops.loaded && latest !== null && explicitScope !== null && !explicitDismissed && matchChatgptImportRequest(latest.text);
   const showAuto = !helped && !firstRun && activeAuto && hasResult;
   const visible = showExplicit || showAuto;
 

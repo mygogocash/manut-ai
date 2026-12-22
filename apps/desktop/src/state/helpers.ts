@@ -255,22 +255,34 @@ export function replyChipFor(a: Away): ReplyChip | null {
 }
 const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram" };
 
-/** Matches a hydrated runtime user row to an earlier unhydrated local row (`local-N`) using `applyOpened`'s exact rule. */
+/** Matches a hydrated runtime user row to an earlier unhydrated local row (`local-N`) using `applyOpened`'s exact rule,
+ *  skipping any durable server row id already claimed by an earlier local or durable row. */
 function findLocalTwin<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
   localItem: MessageItem,
   server: readonly T[],
+  claimed?: ReadonlySet<string>,
 ): T | undefined {
   const sent = localItem.sent ?? localItem.text;
-  return server.find((s) => (s.role === "user" || s.kind === "user") && s.text === sent && s.ts >= localItem.ts - 120);
+  return server.find(
+    (s) => (s.role === "user" || s.kind === "user") && !claimed?.has(s.id) && s.text === sent && s.ts >= localItem.ts - 120,
+  );
 }
 
-/** Returns `[localId, durableId]` pairs for every unhydrated `local-N` user row in `prevItems` that `res.messages` replaces. */
+/** Returns 1-to-1 `[localId, durableId]` pairs in creation order for every unhydrated `local-N` user row in `prevItems`
+ *  that `res.messages` replaces, claiming each durable row at most once. */
 export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
   const pairs: [string, string][] = [];
+  const claimed = new Set<string>();
+  for (const item of prevItems) {
+    if (item.kind === "user" && !item.id.startsWith("local-")) claimed.add(item.id);
+  }
   for (const item of prevItems) {
     if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
-    const twin = findLocalTwin(item, messages);
-    if (twin && twin.id !== item.id) pairs.push([item.id, twin.id]);
+    const twin = findLocalTwin(item, messages, claimed);
+    if (twin && twin.id !== item.id) {
+      claimed.add(twin.id);
+      pairs.push([item.id, twin.id]);
+    }
   }
   return pairs;
 }
@@ -300,6 +312,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   const lastUser = [...server].reverse().find((m) => m.kind === "user");
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
   const ids = new Set(server.map((m) => m.id));
+  const claimed = new Set<string>();
   const lastServerTs = server.length ? server[server.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
     if (i.kind !== "user" && i.kind !== "assistant") return true;
@@ -309,6 +322,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     // over (`local.handoff` clears the mark) it is matched as before.
     if (i.kind === "user" && i.leaving) return true;
     if (ids.has(i.id)) {
+      claimed.add(i.id);
       const twin = server.find((s) => s.id === i.id);
       if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       return false;
@@ -321,7 +335,8 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     }
     if (i.kind === "user" && i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;
-      const twin = findLocalTwin(i, server);
+      const twin = findLocalTwin(i, server, claimed);
+      if (twin) claimed.add(twin.id);
       // what this app already saw (the send went through) stays read until the history says when
       if (twin && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
