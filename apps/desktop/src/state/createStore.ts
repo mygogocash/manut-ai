@@ -27,6 +27,7 @@ import {
   demotePendingExplicitToHeld,
   discardLatestPendingAttempt,
   hasCompletedChatResult,
+  hasPendingExplicitForLocal,
   isEphemeralMessageId,
   isLocalPendingMatchedOrBound,
   promoteHeldExplicitDismissalToPending,
@@ -793,13 +794,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
     // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Dismissal
-    // reconciliation skips pairing a resent unknown-steer row (`droppedUnknownLocalIds`) whose handoff timestamp is at or
-    // after `a.since` (while the timeline reducer `applyOpened` still pairs rows without checking `since`) so a stale
-    // snapshot cannot pair a resent row against an earlier server copy and wipe the newer attempt's pending entry. Errored
-    // local rows with no server twin (when the snapshot postdates the send) are confirmed non-delivered so their pending
-    // fingerprints are cleared here while keeping their in-memory dismissal so the errored bubble stays suppressed on
-    // screen. Unmatched `steerUnknown` rows (visible or dropped) are cleaned up AFTER
-    // `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any delivered copy in `a.res.messages`.
+    // reconciliation skips pairing a loaded-chat resent unknown-steer row (`droppedUnknownLocalIds` +
+    // `hasPendingExplicitForLocal`) whose handoff timestamp is at or after `a.since` (while the timeline reducer
+    // `applyOpened` still pairs rows without checking `since`) so a stale snapshot cannot pair a resent row against an
+    // earlier server copy and wipe the newer attempt's pending entry, while unloaded-chat resends (which have no pending
+    // entry) still transfer on hydration. Errored local rows with no server twin (when the snapshot postdates the send)
+    // are confirmed non-delivered so their pending fingerprints are cleared here while keeping their in-memory dismissal
+    // so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or dropped) are cleaned up
+    // AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any delivered copy in `a.res.messages`.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       const matchedLocalIds = new Set<string>();
@@ -807,7 +809,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const pairs = hydratedLocalPairs(prevItems, a.res.messages);
         for (const [localId, durableId] of pairs) {
           const pairedMs = localMetaById.get(localId)?.createdMs;
-          if (droppedUnknownLocalIds.has(localId) && a.since !== undefined && pairedMs !== undefined && pairedMs >= a.since) continue;
+          if (
+            droppedUnknownLocalIds.has(localId) &&
+            hasPendingExplicitForLocal(localId) &&
+            a.since !== undefined &&
+            pairedMs !== undefined &&
+            pairedMs >= a.since
+          ) {
+            continue;
+          }
           matchedLocalIds.add(localId);
           localMetaById.delete(localId);
           droppedUnknownLocalIds.delete(localId);
@@ -827,7 +837,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           }
         }
       }
-      const matchedPendingKeys = reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages);
+      const matchedPendingKeys = reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages, {
+        snapshotSinceMs: a.since,
+      });
       if (prevItems?.length) {
         for (const item of prevItems) {
           if (item.kind !== "user") continue;
@@ -1117,16 +1129,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "watch.missed", bot, count: rows.length });
     opts.onWatchMissed?.(bot, rows, state);
   };
+  const shopChangedSince = (movesAtSend: number, shopAtSend: string | null) =>
+    shopMoves !== movesAtSend || (shopAtSend !== null && state.shops.current !== shopAtSend);
   const loadChat = async (bot: string) => {
     let res: ChatOpenResult;
     const since = now();
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
+      if (shopChangedSince(movesAtSend, shopAtSend)) return;
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
       dispatch({ type: "chat.failed", bot, message: errText(e) });
       throw e;
     }
+    if (shopChangedSince(movesAtSend, shopAtSend)) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
   };
@@ -1138,8 +1156,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const peekAsks = async (bot: string) => {
     if (peeking.has(bot)) return;
     peeking.add(bot);
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
+      if (shopChangedSince(movesAtSend, shopAtSend)) return;
       catchUpWatch(bot, res.messages ?? []);
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */
@@ -1542,14 +1563,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       const res = await threadReq("thread.open", { bot, thread });
+      if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
+      if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
       const gone = (e as { code?: unknown }).code === "thread_not_found";
       if (gone) missingThreads.add(key);

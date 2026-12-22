@@ -418,6 +418,50 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-legacy"))).toBe(false);
   });
 
+  it("retains a boundScope retry entry when persisting manut.chatgptOffer.dismissed fails during same-run hydration of an unloaded-chat dismissal", () => {
+    const m = new Map<string, string>();
+    let failDismissedWrite = false;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (failDismissedWrite && k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
+        m.set(k, v);
+      },
+      removeItem: (k: string) => {
+        m.delete(k);
+      },
+    });
+
+    // Unloaded-chat dismissal writes nothing to pendingExplicit before hydration.
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-ul1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 300,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+
+    // Same-run hydration pairs local-ul1 -> msg-ul1 while ONLY manut.chatgptOffer.dismissed throws:
+    // a boundScope retry record must be written so recovery succeeds after restart without matching msg-ul2.
+    failDismissedWrite = true;
+    reconcileExplicitChatgptOfferId("shop-a", "buddy", "local-ul1", "msg-ul1");
+    const saved = JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(saved).toHaveLength(1);
+    expect(saved[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-ul1"));
+
+    resetChatgptOfferForTests();
+    failDismissedWrite = false;
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-ul1", role: "user", text: "Import my ChatGPT chats", ts: 300 },
+      { id: "msg-ul2", role: "user", text: "Import my ChatGPT chats", ts: 310 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-ul1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-ul2"))).toBe(false);
+    expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+  });
+
   it("retains pending fingerprint when persisting manut.chatgptOffer.dismissed fails so recovery succeeds after restart", () => {
     const m = new Map<string, string>();
     let failDismissedWrite = false;

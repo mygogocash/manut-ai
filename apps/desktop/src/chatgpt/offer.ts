@@ -718,6 +718,11 @@ export function discardLatestPendingAttempt(
   }
 }
 
+/** Whether `localId` currently tracks at least one persisted pre-hydration pending entry (loaded-chat dismissal). */
+export function hasPendingExplicitForLocal(localId: string): boolean {
+  return (dismissedLocalPendingEntries.get(localId)?.entries.length ?? 0) > 0;
+}
+
 /** Whether any pending explicit dismissal attempt for `localId` was just matched/bound during
  *  `reconcilePendingExplicitChatgptOffers` or already carries a persisted/in-memory `boundScope` retry target. */
 export function isLocalPendingMatchedOrBound(localId: string, matchedKeys?: ReadonlySet<string>): boolean {
@@ -805,7 +810,22 @@ export function reconcileExplicitChatgptOfferId(shop: string | null, chat: strin
     return;
   }
   const persisted = persistDismissedExplicit(durableScope);
-  if (!dismissedSelf || dismissedSelf.entries.length === 0) return;
+  if (!dismissedSelf || dismissedSelf.entries.length === 0) {
+    if (!persisted && chat.length > 0) {
+      const retryEntry: PendingExplicitEntry = {
+        shop: shop ?? "",
+        chat,
+        hash: dismissedSelf?.hash || hashPromptText(durableId),
+        at: dismissedSelf && Number.isFinite(dismissedSelf.at) ? dismissedSelf.at : 0,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+        boundScope: durableScope,
+      };
+      setBoundedMap(pendingRetryTarget, pendingEntryKey(retryEntry), durableScope, MAX_PENDING_EXPLICIT_SCOPES);
+      writePendingExplicit(dedupePendingExplicit([...readPendingExplicit(), retryEntry]));
+    }
+    return;
+  }
   const entries = dismissedSelf.entries;
   const cur = readPendingExplicit();
   if (persisted) {
@@ -910,12 +930,16 @@ function findAnchoredTarget(
 /** Matches hydrated durable runtime user messages on `chat.opened` against pending pre-hydration dismissals persisted before
  *  a reload for loaded chats using positional `(afterDurableId, occurrenceAfter, uncertainBefore?)` anchoring, promoting
  *  each matched durable runtime id into `manut.chatgptOffer.dismissed` and consuming the pending entry. Never matches
- *  ephemeral `local-N` sends so a fresh send after restart never collides. Returns the set of `pendingEntryKey` values that
- *  were matched to a real durable message (consumed or bound with `boundScope`, not retired as ambiguous). */
+ *  ephemeral `local-N` sends so a fresh send after restart never collides. Unbound entries whose send time is at or after
+ *  `opts.snapshotSinceMs` stay pending so a stale snapshot never consumes a newer retry's dismissal against an earlier copy
+ *  (already-bound `boundScope` entries always retry persisting their known durable target). Returns the set of
+ *  `pendingEntryKey` values that were matched to a real durable message (consumed or bound with `boundScope`, not retired
+ *  as ambiguous). */
 export function reconcilePendingExplicitChatgptOffers(
   shop: string | null,
   chat: string,
   messages: readonly { id: string; role: string; text: string; ts: number }[],
+  opts?: { snapshotSinceMs?: number },
 ): Set<string> {
   const matchedKeys = new Set<string>();
   const cur = readPendingExplicit();
@@ -960,6 +984,10 @@ export function reconcilePendingExplicitChatgptOffers(
         setBoundedMap(pendingRetryTarget, pKey, boundScope, MAX_PENDING_EXPLICIT_SCOPES);
         nextRemaining.push(p.boundScope === boundScope ? p : { ...p, boundScope });
       }
+      continue;
+    }
+    if (opts?.snapshotSinceMs !== undefined && p.at * 1000 >= opts.snapshotSinceMs) {
+      nextRemaining.push(p);
       continue;
     }
     let target: { id: string; hash: string; ts: number } | undefined;
