@@ -29,6 +29,14 @@ import { openExternal } from "../lib/openExternal";
 import { setSourceSettings, sourceSettings, startMethod } from "../lib/sourceControl";
 import { dropPull, notePulls, usePullRequests, type LanePull } from "../tasks/pulls";
 import { answerReviewAsk, openReviewAsk, withdrawReviewAsk } from "./reviewAsk";
+import {
+  beginDraftSubmission,
+  getLaneGateState,
+  isLostResponseMessage,
+  savePreservedDraft,
+  settleDraftSubmission,
+  type InvalidationReason,
+} from "./draftReviewGate";
 import { MERGE_METHODS, type MergeMark, type MergeMethod, type ReviewAsk, type ReviewDone, type ReviewDraft } from "./source";
 
 /** Where the panel is. `why` is a code (the shell's, or approval-core's) said in words by `whyWords`. */
@@ -85,6 +93,9 @@ const WHY_CODES = [
 const CANNOT = ["closed", "draft", "conflicts", "behind", "blocked", "checking", "unstable", "checks_failed", "checks_pending", "changes_requested", "review_required", "unknown"] as const;
 
 export function whyWords(code: string): string {
+  if (code === "duplicate_submission") return t("draftGate.duplicateRefused");
+  if (code === "lookup_required") return t("draftGate.blocker.lookup_required");
+  if (code === "invalidated") return t("draftGate.blocker.invalidated");
   if (code.startsWith("cannot_merge:")) {
     const why = code.slice("cannot_merge:".length);
     return (CANNOT as readonly string[]).includes(why) ? t(`review.why.cannot.${why}` as Key) : maskSecrets(code);
@@ -383,6 +394,11 @@ export class ReviewFlow {
   /** The read (`readAt`) whose mark the shell refused as `changed` at the ask: the owner's view offers no Merge from it again and
    *  waits for a later read. */
   refusedRead: number | null = null;
+  /** Optional lane key tying this flow to the issue-to-draft review gate (UX E11, #1162) for duplicate-submit guards,
+   *  external invalidation, and lost-response lookup-before-retry. */
+  gateKey: string | null = null;
+  /** Draft title and body preserved across failures and external invalidations so the person never loses edited review text. */
+  preservedDraft: { title: string; body: string } | null = null;
 
   /** `root` is the lane's project, whose own source-control choices (Settings › Source control › For one project, item 99) the merge
    *  starts from; without one, every project's are. */
@@ -421,8 +437,16 @@ export class ReviewFlow {
     if (id) void withdrawReviewAsk(this.host, id);
   };
 
-  /** Put up for review: the draft, its words from the lane's commits and its title, both the person's to change. Only reads. */
-  start = async (): Promise<void> => {
+  /** Put up for review: the draft, its words from the lane's commits and its title (or any preserved draft kept across a
+   *  failure/invalidation), both the person's to change. Only reads. */
+  start = async (seed?: { title: string; body: string }): Promise<void> => {
+    const kept = seed ?? this.preservedDraft ?? (this.gateKey ? getLaneGateState(this.gateKey).preservedDraft : null);
+    if (kept) {
+      this.preservedDraft = { title: kept.title, body: kept.body };
+      if (this.gateKey) savePreservedDraft(this.gateKey, this.preservedDraft);
+      this.set({ at: "draft", title: kept.title, body: kept.body, busy: false, why: null });
+      return;
+    }
     this.set({ at: "draft", ...draftOf(null, this.title), busy: true, why: null });
     const draft = await this.host.reviewDraft?.(this.worktree).catch(() => null);
     this.set((s) => (s.at === "draft" && s.busy ? { ...s, ...draftOf(draft ?? null, this.title), busy: false } : s));
@@ -467,6 +491,19 @@ export class ReviewFlow {
     const host = this.host;
     if (s.at !== "draft" || !host.reviewAsk) return;
     const { title, body } = s;
+    this.preservedDraft = { title, body };
+    if (this.gateKey) {
+      savePreservedDraft(this.gateKey, this.preservedDraft);
+      const gate = getLaneGateState(this.gateKey);
+      if (gate.lookupRequired) {
+        this.set({ ...s, why: "lookup_required" });
+        return;
+      }
+      if (gate.invalidated) {
+        this.set({ ...s, why: "invalidated" });
+        return;
+      }
+    }
     this.set({ ...s, busy: true, why: null });
     // called on the host, as its own method: a host's asks read its own state
     await this.asking(() => host.reviewAsk!(this.worktree, title, body), { at: "draft", title, body, busy: false, why: null });
@@ -509,20 +546,83 @@ export class ReviewFlow {
     const s = this.step;
     if (s.at !== "ask" || s.busy) return;
     const a = s.ask;
+    let claimedKey: string | null = null;
+    if (a.kind === "open" && yes) {
+      this.preservedDraft = { title: a.title, body: a.body };
+      if (this.gateKey) {
+        const claimed = beginDraftSubmission(this.gateKey, {
+          worktree: this.worktree,
+          branch: a.branch,
+          head: a.head,
+          title: a.title,
+          body: a.body,
+        });
+        if (!claimed.ok) {
+          this.drop();
+          this.set({
+            at: "closed",
+            kind: a.kind,
+            done: { outcome: "failed", pushed: false, url: "", number: 0, step: "settle", error: whyWords(claimed.refused) },
+          });
+          return;
+        }
+        claimedKey = claimed.key;
+      }
+    }
     this.set({ ...s, busy: true, why: null });
     const got = await answerReviewAsk(this.host, a.id, yes);
     this.asked = null;
     if (!got.ok) {
+      if (a.kind === "open" && yes && this.gateKey) {
+        if (got.lostResponse) {
+          settleDraftSubmission(this.gateKey, { kind: "lost_response", branch: a.branch, head: a.head, repo: a.repo, reason: got.refused });
+        } else {
+          settleDraftSubmission(this.gateKey, { kind: "failed", error: got.refused });
+        }
+      }
       this.set({ at: "closed", kind: a.kind, done: { outcome: "failed", pushed: false, url: "", number: 0, step: "settle", error: whyWords(got.refused) } });
       return;
     }
     // an opened pull request shows on the lane's row at once, as Tasks would list it, until the next read of the list; a merged
     // one leaves it
-    if (got.done.outcome === "opened" && got.done.number > 0) {
-      notePulls(a.source, a.repo, [{ number: got.done.number, title: a.title, state: "open", url: got.done.url, labels: [], author: "", created: 0, updated: 0, checks: null, head: a.branch, same: true }], Date.now());
+    if (got.done.outcome === "opened") {
+      this.preservedDraft = null;
+      if (this.gateKey && claimedKey) settleDraftSubmission(this.gateKey, { kind: "opened", key: claimedKey });
+      if (got.done.number > 0) {
+        notePulls(a.source, a.repo, [{ number: got.done.number, title: a.title, state: "open", url: got.done.url, labels: [], author: "", created: 0, updated: 0, checks: null, head: a.branch, same: true }], Date.now());
+      }
+    } else if (a.kind === "open" && this.gateKey) {
+      if (got.done.outcome === "declined") {
+        settleDraftSubmission(this.gateKey, { kind: "declined" });
+      } else if (got.done.outcome === "failed") {
+        this.preservedDraft = { title: a.title, body: a.body };
+        if (isLostResponseMessage(got.done.error)) {
+          settleDraftSubmission(this.gateKey, { kind: "lost_response", branch: a.branch, head: a.head, repo: a.repo, reason: got.done.error });
+        } else {
+          settleDraftSubmission(this.gateKey, { kind: "failed", error: got.done.error });
+        }
+      }
     }
     if (got.done.outcome === "merged") dropPull(a.source, a.repo, a.number);
     this.set({ at: "closed", kind: a.kind, done: got.done.outcome === "declined" ? null : got.done });
+  };
+
+  /** Immediately invalidate an active draft or waiting open-review ask when another session edits or reverts the lane,
+   *  withdrawing any waiting ask in approval-core and preserving the person's draft text. */
+  invalidate = (_reason: InvalidationReason, _nextHead?: string | null): void => {
+    const s = this.step;
+    if (s.at === "draft") {
+      this.preservedDraft = { title: s.title, body: s.body };
+      if (this.gateKey) savePreservedDraft(this.gateKey, this.preservedDraft);
+      this.set({ ...s, busy: false, why: "invalidated" });
+      return;
+    }
+    if (s.at === "ask" && s.ask.kind === "open") {
+      this.preservedDraft = { title: s.ask.title, body: s.ask.body };
+      if (this.gateKey) savePreservedDraft(this.gateKey, this.preservedDraft);
+      this.drop();
+      this.set({ at: "closed", kind: "open", done: null });
+    }
   };
 
   close = (): void => {
@@ -530,7 +630,14 @@ export class ReviewFlow {
     this.set({ at: "closed" });
   };
 
-  edit = (patch: { title?: string; body?: string }): void => this.set((s) => (s.at === "draft" ? { ...s, ...patch, why: null } : s));
+  edit = (patch: { title?: string; body?: string }): void =>
+    this.set((s) => {
+      if (s.at !== "draft") return s;
+      const next = { ...s, ...patch, why: null };
+      this.preservedDraft = { title: next.title, body: next.body };
+      if (this.gateKey) savePreservedDraft(this.gateKey, this.preservedDraft);
+      return next;
+    });
 
   method = (method: MergeMethod): void => this.set((s) => (s.at === "method" ? { ...s, method, why: null } : s));
 

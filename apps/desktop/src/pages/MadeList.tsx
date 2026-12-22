@@ -21,6 +21,9 @@ import { sizeText } from "./artifacts";
 import { filterMade, latestEvent, type MadeChip, type MadeState } from "./made";
 import type { ChangeNote, ChangeState } from "./madeChanges";
 import { changedSince, linksOf, linkWhenText, markText, unsourcedLinks, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
+import { ResultRevisionCompare, type ResultRevisionNotice } from "./ResultRevisionCompare";
+import type { MenuPriceReviewState } from "./menuPriceCheck";
+import { versionLabelOf, type ResultRevisionThread } from "./resultRevisions";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
 /** How many rows keep the list's shape while it is read (the board's "Five skeleton rows"). */
@@ -56,6 +59,21 @@ export interface MadeViewProps {
   links?: MadeLinksProps;
   /** Keyed unread result ids for the current workspace (UX C01, #1155); opening a result clears its unread state only. */
   unreadIds?: ReadonlySet<string>;
+  /** Revision comparison and acceptance wiring for Artifacts items (UX D01, #1158); absent draws no revisions panel. */
+  revisions?: MadeRevisionsProps;
+}
+
+export interface MadeRevisionsProps {
+  threadFor: (item: MadeItem) => ResultRevisionThread | null;
+  notice: ResultRevisionNotice | null;
+  comparePair: { readonly itemId: string; readonly leftRev: number; readonly rightRev: number } | null;
+  authorized: boolean;
+  menuPriceStateFor?: (item: MadeItem) => MenuPriceReviewState | null;
+  onRequestChange: (item: MadeItem, note: string) => void;
+  onAccept: (item: MadeItem, targetRev: number, seenLatestRev: number) => void;
+  onCompare: (item: MadeItem, leftRev: number, rightRev: number) => void;
+  onCloseCompare: () => void;
+  onReturnSource: (item: MadeItem) => void;
 }
 
 export interface MadeLinksProps {
@@ -612,6 +630,28 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
         <button type="button" className="btn ghost" onClick={close} data-testid="made-close">{t("made.close")}</button>
       </div>
       {p.note && <p className="art-msg err" data-testid="made-note">{p.note}</p>}
+      {p.revisions && (() => {
+        const thread = p.revisions.threadFor(item);
+        if (!thread) return null;
+        const pair = p.revisions.comparePair?.itemId === item.id
+          ? { leftRev: p.revisions.comparePair.leftRev, rightRev: p.revisions.comparePair.rightRev }
+          : null;
+        return (
+          <ResultRevisionCompare
+            thread={thread}
+            nowMs={p.nowMs}
+            authorized={p.revisions.authorized}
+            notice={p.revisions.notice}
+            comparePair={pair}
+            menuPriceState={p.revisions.menuPriceStateFor?.(item) ?? null}
+            onRequestChange={(note) => p.revisions?.onRequestChange(item, note)}
+            onAccept={(targetRev, seenLatestRev) => p.revisions?.onAccept(item, targetRev, seenLatestRev)}
+            onOpenCompare={(leftRev, rightRev) => p.revisions?.onCompare(item, leftRev, rightRev)}
+            onCloseCompare={() => p.revisions?.onCloseCompare()}
+            onReturnSource={() => p.revisions?.onReturnSource(item)}
+          />
+        );
+      })()}
       {p.links && <SharedSection item={item} nowMs={p.nowMs} links={p.links} readyLinks={p.readyLinks} />}
     </section>
   );
@@ -655,6 +695,17 @@ function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; r
                   </Tag>
                 </span>
               )}
+              {(() => {
+                const revThread = p.revisions?.threadFor(item);
+                if (!revThread || revThread.acceptedRev === null || revThread.revisions.length < 2) return null;
+                return (
+                  <span className="made-link-mark-wrap">
+                    <Tag tone="ok" testId="made-accepted-ver">
+                      {t("made.rev.acceptedShort", { v: versionLabelOf(revThread.acceptedRev) })}
+                    </Tag>
+                  </span>
+                );
+              })()}
             </span>
             {p.unreadIds?.has(item.id) && (
               <span className="tag run" data-testid="made-unread">

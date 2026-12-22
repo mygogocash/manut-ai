@@ -37,6 +37,20 @@ import { MadeLoader, type MadeChip, type MadeState } from "./made";
 import { focusIfLost } from "../lib/focusLost";
 import { madeFocusAfterDelete, madeFocusFallback, MadeView } from "./MadeList";
 import { isResultUnread, markResultRead, useUnreadVersion } from "./unreadResults";
+import { helpedShop } from "../lib/shops";
+import type { ResultRevisionNotice } from "./ResultRevisionCompare";
+import {
+  acceptRevision,
+  applyRevisionResponse,
+  formatMadePreview,
+  hydrateRevisionThreadForItem,
+  rememberRevisionThread,
+  requestRevisionChange,
+  resolveSourceEvidence,
+  syncThreadAcceptanceToLinks,
+  versionLabelOf,
+  type ResultRevisionThread,
+} from "./resultRevisions";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
@@ -429,12 +443,18 @@ export function ArtifactsPage() {
   const linkStopRef = useRef<LinkStopState | null>(null);
   linkStopRef.current = linkStop;
   const bots = useStore().bots;
+  const shops = useStore().shops;
+  const revisionAuthorized = shops?.list ? !helpedShop(shops) : true;
+  const reviewerName = shops?.list?.find((s) => s.id === viewing)?.owner ?? "";
   // What the team made (item 237q): read for the workspace shown, again when it changes; a read for the one before is dropped.
   const [made, setMade] = useState<MadeState>({ kind: "reading" });
   const [chip, setChip] = useState<MadeChip>("all");
   const [openItem, setOpenItem] = useState<string | null>(null);
   const [madeCopied, setMadeCopied] = useState(false);
   const [madeNote, setMadeNote] = useState<string | null>(null);
+  const [revThreads, setRevThreads] = useState<Record<string, ResultRevisionThread>>({});
+  const [revNotice, setRevNotice] = useState<ResultRevisionNotice | null>(null);
+  const [revCompare, setRevCompare] = useState<{ readonly itemId: string; readonly leftRev: number; readonly rightRev: number } | null>(null);
   const loader = useRef<MadeLoader | null>(null);
   // The newest Copy: its feedback is applied only while it is still the one, and a new selection, a filter, a reload or leaving the page
   // makes it stale, so "Copied" is never shown on an item the clipboard does not hold (CodeRabbit on #863). A reload the list starts by
@@ -595,6 +615,9 @@ export function ArtifactsPage() {
     setPicking(null);
     setError(null);
     setNotice(null);
+    setRevThreads({});
+    setRevNotice(null);
+    setRevCompare(null);
     if (blocked !== null) {
       if (blocked === "signed_out" || blocked === "switched_off" || blocked === "practice") {
         linksByShop.current.clear();
@@ -968,6 +991,114 @@ export function ArtifactsPage() {
     await load();
   };
 
+  const memberLabel = useCallback(
+    (bot: string) => bots.find((b) => b.name === bot)?.display_name || memberName(bot),
+    [bots],
+  );
+
+  // Hydrate workspace-scoped revision metadata for loaded items and sync accepted versions back to result links.
+  useEffect(() => {
+    if (made.kind !== "ready") return;
+    const next: Record<string, ResultRevisionThread> = {};
+    for (const item of made.items) {
+      const hydrated = hydrateRevisionThreadForItem(unreadShopId, item, memberLabel(item.who), {
+        authorized: revisionAuthorized,
+      });
+      next[item.id] = hydrated;
+      if (hydrated.acceptedRev !== null && hydrated.revisions.length > 1) {
+        syncThreadAcceptanceToLinks(hydrated);
+      }
+    }
+    setRevThreads(next);
+  }, [made, unreadShopId, memberLabel, revisionAuthorized]);
+
+  const threadForItem = (item: MadeItem): ResultRevisionThread =>
+    revThreads[item.id] ??
+    hydrateRevisionThreadForItem(unreadShopId, item, memberLabel(item.who), { authorized: revisionAuthorized });
+
+  const openChatForItem = (item: MadeItem) => {
+    const c = item.chat;
+    if (!c) return;
+    const store = getStore();
+    const at = store.getState().shops.current;
+    // The job opens beside the chat only if the workspace it belongs to is still the one shown once the chat loaded.
+    const chat = store.actions.selectBot(c.bot);
+    // selectBot changes the view before it awaits its reads. What the canvas and the chat show right after that is this press's
+    // own view; if the person opened another job or chat while the reads waited, this one no longer applies and opens nothing
+    // over it (CodeRabbit on #863).
+    const own = store.getState();
+    void chat.then(() => {
+      const now = store.getState();
+      if (c.job && now.shops.current === at && now.selectedBot === own.selectedBot && now.ui.canvas === own.ui.canvas) store.actions.openJob(c.job);
+    });
+  };
+
+  const requestItemRevision = (item: MadeItem, note: string) => {
+    if (!revisionAuthorized) return;
+    const now = Date.now();
+    const cur = threadForItem(item);
+    const req = requestRevisionChange(cur, { note, actor: reviewerName, at: now });
+    if (!req.ok) return;
+    const baseText = cur.revisions[cur.revisions.length - 1]?.previewText ?? formatMadePreview(item.body) ?? item.title;
+    const applied = applyRevisionResponse(req.state, {
+      shopId: unreadShopId,
+      rev: req.nextRev,
+      summary: req.cleanNote,
+      previewText: baseText ? `${baseText}\n\n${req.cleanNote}` : req.cleanNote,
+      author: memberLabel(item.who),
+      requestNote: req.cleanNote,
+      at: now + 1,
+    });
+    const updated = applied.state;
+    rememberRevisionThread(unreadShopId, updated);
+    setRevThreads((prev) => ({ ...prev, [item.id]: updated }));
+    if (applied.applied) {
+      setRevCompare({ itemId: item.id, leftRev: cur.acceptedRev ?? cur.latestUsableRev, rightRev: applied.revision.rev });
+      setRevNotice({ itemId: item.id, kind: "ok", text: t("made.rev.notice.created", { v: applied.revision.label }) });
+    }
+  };
+
+  const acceptItemRevision = (item: MadeItem, targetRev: number, seenLatestRev: number) => {
+    if (!revisionAuthorized) return;
+    const cur = threadForItem(item);
+    const outcome = acceptRevision(cur, {
+      shopId: unreadShopId,
+      targetRev,
+      seenLatestRev,
+      reviewer: reviewerName,
+      at: Date.now(),
+    });
+    rememberRevisionThread(unreadShopId, outcome.state);
+    setRevThreads((prev) => ({ ...prev, [item.id]: outcome.state }));
+    if (outcome.ok) {
+      syncThreadAcceptanceToLinks(outcome.state);
+      const label = versionLabelOf(outcome.acceptedRev);
+      setRevNotice({
+        itemId: item.id,
+        kind: "ok",
+        text: outcome.status === "already_accepted"
+          ? t("made.rev.notice.alreadyAccepted", { v: label })
+          : t("made.rev.notice.accepted", { v: label }),
+      });
+      return;
+    }
+    if (outcome.status === "stale_decision") {
+      setRevCompare({ itemId: item.id, ...outcome.openCompare });
+      setRevNotice({
+        itemId: item.id,
+        kind: "warn",
+        text: t("made.rev.notice.staleDecision", { latest: versionLabelOf(outcome.state.latestRev) }),
+      });
+    }
+  };
+
+  const returnSourceForItem = (item: MadeItem) => {
+    const cur = threadForItem(item);
+    const ev = resolveSourceEvidence(cur, { shopId: unreadShopId, authorized: revisionAuthorized });
+    if (!ev.canReturn) return;
+    openChatForItem(item);
+  };
+
   return (
     <>
       <input
@@ -1079,21 +1210,17 @@ export function ArtifactsPage() {
             }
             onRetry={() => void loader.current?.reload()}
             onMore={() => void loader.current?.more()}
-            onChat={(item) => {
-              const c = item.chat;
-              if (!c) return;
-              const store = getStore();
-              const at = store.getState().shops.current;
-              // The job opens beside the chat only if the workspace it belongs to is still the one shown once the chat loaded.
-              const chat = store.actions.selectBot(c.bot);
-              // selectBot changes the view before it awaits its reads. What the canvas and the chat show right after that is this press's
-              // own view; if the person opened another job or chat while the reads waited, this one no longer applies and opens nothing
-              // over it (CodeRabbit on #863).
-              const own = store.getState();
-              void chat.then(() => {
-                const now = store.getState();
-                if (c.job && now.shops.current === at && now.selectedBot === own.selectedBot && now.ui.canvas === own.ui.canvas) store.actions.openJob(c.job);
-              });
+            onChat={openChatForItem}
+            revisions={{
+              threadFor: threadForItem,
+              notice: revNotice,
+              comparePair: revCompare,
+              authorized: revisionAuthorized,
+              onRequestChange: requestItemRevision,
+              onAccept: acceptItemRevision,
+              onCompare: (item, leftRev, rightRev) => setRevCompare({ itemId: item.id, leftRev, rightRev }),
+              onCloseCompare: () => setRevCompare(null),
+              onReturnSource: returnSourceForItem,
             }}
             onCopy={copyMade}
             onShare={(item) => void shareMade(item)}
