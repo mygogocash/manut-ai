@@ -3,6 +3,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
+import type { CoreFeed, FeedState } from "../windows/coreFeed";
+import { LaneView } from "../windows/LaneView";
+import type { LaneActions, LaneState } from "../windows/laneActions";
 import type { SessionRec } from "./agents";
 import { RecoveryBanner } from "./RecoveryBanner";
 import { classifyRecoveryState, clearAllRecoveryDrafts } from "./recoveryState";
@@ -153,5 +156,86 @@ describe("RecoveryBanner (UX E07, #1121)", () => {
       seen.add(text);
     }
     expect(seen.size).toBe(4);
+  });
+
+  it("renders Reconnecting (not History truncated) in detached LaneView when core feed is reading with waiting=false", () => {
+    const idleLaneState: LaneState = {
+      text: "",
+      sending: false,
+      stopping: false,
+      returning: false,
+      note: null,
+      answering: [],
+      askNotes: {},
+      locked: false,
+    };
+    const stubActions: LaneActions = {
+      getState: () => idleLaneState,
+      subscribe: () => () => {},
+      type() {},
+      append: () => false,
+      putBack: async () => false,
+      send: async () => ({ kind: "unavailable" }),
+      stop: async () => ({ kind: "unavailable" }),
+      answer: async () => ({ kind: "unavailable" }),
+      giveBack: async () => ({ kind: "unavailable" }),
+      dispose() {},
+    };
+    const readingCore = {
+      state: {
+        status: "reading",
+        rows: [],
+        cut: false,
+        older: "none",
+        asks: new Set<string>(),
+        answers: { answering: [], notes: {} },
+        olderRead: "idle",
+        canOlder: false,
+      } as FeedState,
+      answer: (async () => "unavailable") as CoreFeed["answer"],
+      showOlder: async () => {},
+    };
+
+    act(() => {
+      root.render(
+        createElement(LaneView, {
+          view: { kind: "lane", title: "Fix checkout", draft: "", offset: 0, hasMore: false, items: [] },
+          state: idleLaneState,
+          waiting: false,
+          actions: stubActions,
+          codeView: "owner",
+          core: readingCore,
+        }),
+      );
+    });
+
+    expect(byTest("second-recovery")?.getAttribute("data-recovery")).toBe("reconnecting");
+    expect(byTest("second-recovery")?.getAttribute("data-history")).toBe("complete");
+    expect(byTest("second-recovery-banner")?.getAttribute("data-tone")).toBe("info");
+    expect(byTest("second-recovery-tag")?.getAttribute("data-tone")).toBe("work");
+    expect(byTest("second-recovery-tag")?.textContent).toBe("Reconnecting");
+    expect(byTest("second-recovery-banner")?.textContent).toContain("Reconnecting to main window");
+    expect(byTest("second-recovery-banner")?.textContent).not.toContain("History truncated");
+
+    const truncatedCore = {
+      ...readingCore,
+      state: { ...readingCore.state, status: "live", cut: true } as FeedState,
+    };
+    act(() => {
+      root.render(
+        createElement(LaneView, {
+          view: { kind: "lane", title: "Fix checkout", draft: "", offset: 0, hasMore: false, items: [] },
+          state: idleLaneState,
+          waiting: false,
+          actions: stubActions,
+          codeView: "owner",
+          core: truncatedCore,
+        }),
+      );
+    });
+    expect(byTest("second-recovery")?.getAttribute("data-recovery")).toBe("live");
+    expect(byTest("second-recovery")?.getAttribute("data-history")).toBe("truncated");
+    expect(byTest("second-recovery-tag")?.textContent).toBe("History truncated");
+    expect(byTest("second-recovery-banner")?.textContent).toContain("Showing recent history only");
   });
 });

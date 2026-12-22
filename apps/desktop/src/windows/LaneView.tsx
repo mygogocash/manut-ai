@@ -705,19 +705,29 @@ export function LaneView({ view, state, waiting, actions, pane, scope = "lane", 
       )}
       {recovery.showNotice && !waiting && (
         <div className="lane-recovery" data-testid="second-recovery" data-recovery={recovery.kind} data-history={recovery.history}>
-          <Banner tone={recovery.kind === "interrupted" ? "bad" : "warn"} testId="second-recovery-banner">
-            <Tag tone={recovery.kind === "queued" ? "wait" : recovery.kind === "interrupted" ? "bad" : "work"} testId="second-recovery-tag">
-              {recovery.kind === "queued"
-                ? `${t("resume.state.queued")} #1/${recovery.queuedCount}`
-                : recovery.kind === "interrupted"
-                  ? t("resume.state.interrupted")
-                  : t("resume.history.truncated")}
+          <Banner
+            tone={recovery.kind === "interrupted" ? "bad" : recovery.kind === "reconnecting" ? "info" : "warn"}
+            testId="second-recovery-banner"
+          >
+            <Tag
+              tone={recovery.kind === "queued" ? "wait" : recovery.kind === "interrupted" ? "bad" : recovery.kind === "reconnecting" ? "work" : "wait"}
+              testId="second-recovery-tag"
+            >
+              {recovery.kind === "reconnecting"
+                ? t("resume.state.reconnecting")
+                : recovery.kind === "queued"
+                  ? `${t("resume.state.queued")} #1/${recovery.queuedCount}`
+                  : recovery.kind === "interrupted"
+                    ? t("resume.state.interrupted")
+                    : t("resume.history.truncated")}
             </Tag>{" "}
-            {recovery.kind === "queued"
-              ? t("resume.second.queued", { pos: 1, total: recovery.queuedCount })
-              : recovery.kind === "interrupted"
-                ? t("resume.detail.interrupted")
-                : t("resume.second.truncated")}
+            {recovery.kind === "reconnecting"
+              ? t("resume.second.reconnecting")
+              : recovery.kind === "queued"
+                ? t("resume.second.queued", { pos: 1, total: recovery.queuedCount })
+                : recovery.kind === "interrupted"
+                  ? t("resume.detail.interrupted")
+                  : t("resume.second.truncated")}
           </Banner>
         </div>
       )}
