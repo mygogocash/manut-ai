@@ -124,6 +124,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
     small: w["phone.set.textSmall"],
     medium: w["phone.set.textNormal"],
     large: w["phone.set.textLarge"],
+    largest: w["phone.set.textLargest"],
   };
   const person = host.person;
   const budget = host.budget;

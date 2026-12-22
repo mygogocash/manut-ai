@@ -29,7 +29,7 @@ import {
 import { allowanceOffer, tallyOf } from "@manut/member-grants";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
 import { sortableId } from "./storage-ids";
-import { activeAllowance, heldFor, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
+import { activeAllowance, heldFor, RECENT_RUNS_LIMIT, type RoutinePausedReason, type RoutineRun, type RoutineState, type StoredRoutine, type Team } from "./routine-store";
 import { scheduleStub, tenantCall, type TenantDataEnv } from "./tenant-data";
 import type { WorkerMember } from "./workers";
 
@@ -56,6 +56,11 @@ export type RoutineView = {
   /// The trigger in words, as `@manut/routine-rules` says it ("Every day at 08:00").
   when: string;
   paused: boolean;
+  /// Why the routine was turned off automatically (item 365: `"member_removed"` when its team member left). Omitted when
+  /// the routine is on or paused by hand.
+  pausedReason?: RoutinePausedReason;
+  /// True when the routine itself is switched on but held by Pause everyone on the team (item 365).
+  pausedWithEveryone: boolean;
   /// When it next runs, or null: paused, the team paused, its member off, or waiting for an event.
   next: string | null;
   /// A stock routine waits for a stock feed, which Manut AI does not have yet.
@@ -63,6 +68,8 @@ export type RoutineView = {
   template?: string;
   createdAt: string;
   lastRun: RoutineRun | null;
+  /// Up to the newest `RECENT_RUNS_LIMIT` (10) runs of this routine, newest first (item 365; storage keeps up to 30).
+  recentRuns: RoutineRun[];
   /// The owner's standing allowance for night order-status replies while it holds, with the window it covers as granted
   /// (item 237j); null when none is on, or it was turned off.
   allowance: AllowanceView | null;
@@ -168,10 +175,12 @@ export function teamView(team: Team): TeamView {
     ...(hasLimit ? { memberLimit: team.memberLimit } : {}) };
 }
 
-export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number): RoutineView {
+export function routineView(routine: StoredRoutine, team: Team, lastRun: RoutineRun | null, nowMs: number,
+  recentRuns?: readonly RoutineRun[]): RoutineView {
   const rules = rulesOf(routine);
   const runs = !routine.paused && heldFor(team, routine.member) === null;
   const next = runs ? nextRun(rules, nowMs) : null;
+  const recent = (recentRuns ? [...recentRuns] : lastRun ? [lastRun] : []).slice(0, RECENT_RUNS_LIMIT);
   return {
     id: routine.id,
     name: routine.name,
@@ -182,11 +191,14 @@ export function routineView(routine: StoredRoutine, team: Team, lastRun: Routine
     member: routine.member,
     when: describeTrigger(rules),
     paused: routine.paused,
+    ...(routine.paused && routine.pausedReason ? { pausedReason: routine.pausedReason } : {}),
+    pausedWithEveryone: !routine.paused && team.paused,
     next: next === null ? null : iso(next),
     ...(routine.trigger.kind === "stockBelow" ? { waitsFor: "stock_feed" as const } : {}),
     ...(routine.template !== undefined ? { template: routine.template } : {}),
     createdAt: routine.createdAt,
-    lastRun,
+    lastRun: recent[0] ?? lastRun,
+    recentRuns: recent,
     allowance: allowanceView(routine),
     allowable: allowable(routine),
     allowanceOffer: allowanceOffer({ role: "owner", routine, ...(routine.allowance ? { allowance: routine.allowance } : {}),
@@ -201,10 +213,12 @@ function allowanceView(routine: StoredRoutine): AllowanceView | null {
   return { id: allowance.id, scope: allowance.scope, from, to, timeZone, grantedAt: iso(allowance.grantedAt) };
 }
 
-export function routinesView(tenant: string, state: RoutineState & { lastRuns: RoutineRun[] }, nowMs: number): RoutinesView {
+export function routinesView(tenant: string,
+  state: RoutineState & { lastRuns: RoutineRun[]; recentRuns?: Record<string, RoutineRun[]> }, nowMs: number): RoutinesView {
   const lastRun = (id: string) => state.lastRuns.find((run) => run.routineId === id) ?? null;
   return { tenant, team: teamView(state.team),
-    routines: state.routines.map((routine) => routineView(routine, state.team, lastRun(routine.id), nowMs)) };
+    routines: state.routines.map((routine) => routineView(routine, state.team, lastRun(routine.id), nowMs,
+      state.recentRuns?.[routine.id])) };
 }
 
 // ---------------------------------------------------------------------------
@@ -222,16 +236,17 @@ export async function routineWrite(env: Pick<TenantDataEnv, "TENANT">, tenant: s
   }
 }
 
-/// The shop's routines, team, questions and each routine's latest run; null when they cannot be read.
+/// The shop's routines, team, questions, each routine's latest run and up to `RECENT_RUNS_LIMIT` recent runs; null when
+/// they cannot be read.
 export async function readRoutines(env: Pick<TenantDataEnv, "TENANT">, tenant: string):
-  Promise<(RoutineState & { lastRuns: RoutineRun[] }) | null> {
+  Promise<(RoutineState & { lastRuns: RoutineRun[]; recentRuns?: Record<string, RoutineRun[]> }) | null> {
   try {
     const response = await tenantCall(env, tenant, `/routines?tenant=${encodeURIComponent(tenant)}`);
     if (!response.ok) {
       await response.body?.cancel();
       return null;
     }
-    return (await response.json()) as RoutineState & { lastRuns: RoutineRun[] };
+    return (await response.json()) as RoutineState & { lastRuns: RoutineRun[]; recentRuns?: Record<string, RoutineRun[]> };
   } catch {
     return null;
   }

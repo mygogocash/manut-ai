@@ -14,6 +14,7 @@
 // T3 Code (pingdotgg/t3code, commit e75534b3e5658002b9a47c7881fa1efef9797fbd, MIT) keeps a stash of prompts with their
 // pictures (`promptStashStore.ts`); its idea is reimplemented here against the app's own files and boxes.
 import { useSyncExternalStore } from "react";
+import { MAX_FILES } from "../chat/parts/attachFiles";
 import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
@@ -355,8 +356,10 @@ export function takeHanded(key: string, shop?: string): Stashed | null {
 }
 
 /** Files handed to chat `key`'s box as they are, with nothing saved on disk: a snapshot's picture of a window (item 104,
- *  computer/snapshot.ts). The box takes them once, as it takes a draft's files. */
-const loose = new Map<string, File[]>();
+ *  computer/snapshot.ts). Each file carries a monotonic hand-off sequence number so merging unfiled and workspace queues on
+ *  adoption keeps the newest `MAX_FILES` files in actual hand-off order. The box takes them once, as it takes a draft's files. */
+let looseSeq = 0;
+const loose = new Map<string, { file: File; seq: number }[]>();
 
 // Files handed to a box while none was known go to the first workspace learnt with the rest of what was filed under none (draftScope.ts):
 // the box that takes them opens after, and names that workspace. One handed since to the same chat in that workspace is newer, so it stays.
@@ -375,11 +378,12 @@ onAdopt((shop) => {
     const to = slotOf(slot, shop);
     if (!newest.has(to)) newest.set(to, id);
   }
-  for (const [slot, files] of [...loose]) {
-    if (!isUnfiled(slot)) continue;
-    loose.delete(slot);
-    const to = slotOf(slot, shop);
-    loose.set(to, [...files, ...(loose.get(to) ?? [])]);
+  // Replay in waiting order so moving a box does not make it the newest. Two slots merging into one sort by per-file `seq`.
+  const waiting = [...loose];
+  loose.clear();
+  for (const [slot, items] of waiting) {
+    const to = isUnfiled(slot) ? slotOf(slot, shop) : slot;
+    queueFiles(to, items);
   }
 });
 
@@ -391,10 +395,16 @@ export const MAX_LOOSE_BOXES = 20;
 
 /** Hands `files` to chat `key`'s box in `shop` (the open workspace when none is named: a caller that waited before it hands them names the
  *  workspace it began in). At most `MAX_LOOSE_BOXES` boxes wait: a box with no files waiting that would be one more takes the place of the
- *  box that has waited longest. */
+ *  box that has waited longest. Each box keeps its newest MAX_FILES files in hand-off order. */
 export function handLoose(key: string, files: readonly File[], shop?: string): void {
   if (!files.length) return;
-  const slot = slotOf(key, shop);
+  queueFiles(
+    slotOf(key, shop),
+    files.map((file) => ({ file, seq: ++looseSeq })),
+  );
+}
+
+function queueFiles(slot: string, items: readonly { file: File; seq: number }[]): void {
   const waiting = loose.get(slot);
   if (!waiting) {
     for (const [oldest] of loose) {
@@ -402,7 +412,8 @@ export function handLoose(key: string, files: readonly File[], shop?: string): v
       loose.delete(oldest);
     }
   }
-  loose.set(slot, [...(waiting ?? []), ...files]);
+  const merged = [...(waiting ?? []), ...items].sort((a, b) => a.seq - b.seq);
+  loose.set(slot, merged.slice(-MAX_FILES));
 }
 
 /** The files handed to chat `key`'s box as they are, once. */
@@ -410,7 +421,7 @@ export function takeLoose(key: string, shop?: string): File[] {
   const slot = slotOf(key, shop);
   const f = loose.get(slot) ?? [];
   loose.delete(slot);
-  return f;
+  return f.map((e) => e.file);
 }
 
 /** A taken draft's files as files a box can hold, read back from their saved copies. A file that cannot be read is named in `missing`.

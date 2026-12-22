@@ -661,3 +661,23 @@
   font-size: var(--fs-12);
   color: var(--muted);
 }
+
+/* At the largest text size (125%, item 326c; account.md: "At Largest, sidebar rows wrap to two lines rather than cut"),
+   nav, chat, account and popover rows wrap cleanly to two lines instead of clipping on the first line. */
+[data-text="largest"] .sb .nav,
+[data-text="largest"] .sb .acct,
+[data-text="largest"] .sb .sb-mi {
+  padding-block: 4px;
+}
+[data-text="largest"] .sb .nav-t,
+[data-text="largest"] .sb .rec .rec-t,
+[data-text="largest"] .sb .acct-n,
+[data-text="largest"] .sb .sb-mi-n {
+  white-space: normal;
+  overflow-wrap: break-word;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}

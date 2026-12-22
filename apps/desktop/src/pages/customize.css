@@ -599,6 +599,53 @@
 .brain .last.bad {
   color: var(--aui-danger);
 }
+/* Item 365: clickable routine heading to open details and last 10 runs, honest muted look for off/paused routines,
+   waiting-for-you tag, and switch mid-save ring. */
+.brain .routine-open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.brain .routine-open:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--rad);
+}
+.brain .tr.off .strong {
+  color: var(--aui-muted);
+}
+.brain .tag.wait {
+  background: var(--warnbg);
+  color: var(--ink);
+}
+.brain .sw.busy::before {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.brain .routine-history {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brain .routine-history p {
+  margin: 0;
+}
+.brain .runs-list {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
 /* The card Manut answers the owner's words with: what it read, laid out as two short label and value pairs. */
 .brain [data-testid="routine-card"] {
   margin-top: 10px;

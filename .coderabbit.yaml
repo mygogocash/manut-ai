@@ -1,8 +1,9 @@
 # CodeRabbit is the reviewer of helpers' pull requests (the owner, 4 Dec 2026: "for code reviewer please use coderabbit
 # to do it so we can focus on building"). Helpers open drafts into alpha, which CodeRabbit by default neither reviews
 # (drafts) nor reviews automatically (only the default branch, main). Asking by comment instead ran into CodeRabbit's
-# hourly limit of chat messages on 4 Dec, and an ask past the limit is dropped, so drafts into alpha are reviewed on
-# their own, each push included.
+# hourly limit of chat messages on 4 Dec, and an ask past the limit is dropped, so drafts into alpha were configured
+# for automatic review. Automatic reviews are paused below during turbo waves (22 Dec 2026) and re-enabled on owner
+# request.
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 reviews:
   # docs/backlog.md is written by backlog.py from docs/plan.md and changes on almost every merge, so a review of it
@@ -10,7 +11,9 @@ reviews:
   path_filters:
     - "!docs/backlog.md"
   auto_review:
-    enabled: true
+    # Paused during turbo waves so pull requests land on green CI without waiting on CodeRabbit's hourly limit
+    # (22 Dec 2026; docs/decisions/2026-12-22-turbo-pipeline.md). Re-enable on owner request.
+    enabled: false
     drafts: true
     # Off, CodeRabbit does not review again on each push, which kept the hourly allowance for real changes (item 299g,
     # 7 Dec 2026). A pull request is still reviewed when it opens, and when someone asks it, the way

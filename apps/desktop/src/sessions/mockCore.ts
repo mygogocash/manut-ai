@@ -7,6 +7,7 @@
 // `docs/decisions/218c-mock-core.md`; every number here is a named limit, with its behaviour at it.
 import { maskSecrets } from "../lib/secrets";
 import type { ChatEvent, HeldChat } from "./host";
+import { emptyStream, pushStream, readStream, type MockStream } from "./mockStream";
 import type { Entry } from "./journalProtocol.gen";
 import type { Effect, Kind } from "./outbox.gen";
 import type { TurnNotice } from "./turnNotice";
@@ -19,9 +20,8 @@ export const CORE_HELD_KEY = "__manutMockLaneHeld";
 /** Where the mock keeps each session's running turn's words as a lane's window reads them (item 221j, `agent_chat/stream.rs`), masked: the
  *  stood-in shell of the window's page answers `core_lane_stream` from it, as the Rust shell answers from the app's process. */
 export const CORE_STREAM_KEY = "__manutMockCoreStream";
-/** The most of a running turn's words kept, in UTF-16 units (the Rust core's `STREAM_MAX` is 64 KiB of UTF-8): past it the newest stay and
- *  the read says it was cut. */
-export const MOCK_STREAM_MAX = 64 * 1024;
+// The running turn's words are held and settled as the shell's `agent_chat/stream.rs` does them, by its twin (crpm9a).
+export { MOCK_STREAM_HOLD, MOCK_STREAM_HOLD_MAX, MOCK_STREAM_MAX } from "./mockStream";
 
 /** One session's running turn's words as `core_lane_stream` gives them. */
 export interface MockStreamed {
@@ -120,9 +120,9 @@ interface ChatRec {
   turn?: number;
   /** Whether that turn runs now (item 221f, `Turns::running`). */
   running?: boolean;
-  /** Item 221j: the running turn's words as the agent sent them (the masker's state, as `stream.rs` holds it: never read out unmasked),
-   *  the turn's row id, and how many points of the turn started its answer again before them. */
-  stream?: { turn_id: string; after: number; raw: string } | null;
+  /** Item 221j: the running turn's words (the newest as the agent sent them, the masker's state, as `stream.rs` holds it: never read out
+   *  unmasked; the older settled, masked, crpm9a), the turn's row id, and how many points of the turn started its answer again before them. */
+  stream?: MockStream | null;
 }
 
 interface Held {
@@ -402,21 +402,22 @@ export class MockCore {
 
   /** The running turn's words (item 221j), heard before the journal, as `Stream::observe` hears them: a numbered turn's start begins them,
    *  a message, a tool call or a question starts them again and is counted, a delta adds to them, the turn's end or the chat's drops them.
-   *  What the window reads is written masked, the newest `MOCK_STREAM_MAX`. */
+   *  The words are held and settled as `stream.rs` does them (`mockStream.ts`), so what the process state keeps is bounded, and what the
+   *  window reads is written masked, the newest `MOCK_STREAM_MAX`. */
   private keepStream(c: ChatRec, e: ChatEvent): void {
     const kind = e.event;
-    if (kind === "turn.start") c.stream = typeof e.turn_id === "string" ? { turn_id: e.turn_id, after: 0, raw: "" } : null;
+    if (kind === "turn.start") c.stream = typeof e.turn_id === "string" ? emptyStream(e.turn_id, 0) : null;
     else if (kind === "turn.end" || kind === "exit") c.stream = null;
     else if (!c.stream) return;
-    else if (kind === "message" || kind === "tool.start" || kind === "clarify.request") c.stream = { ...c.stream, after: c.stream.after + 1, raw: "" };
-    else if (kind === "delta" && typeof e.text === "string") c.stream = { ...c.stream, raw: c.stream.raw + e.text };
+    else if (kind === "message" || kind === "tool.start" || kind === "clarify.request") c.stream = emptyStream(c.stream.turn_id, c.stream.after + 1);
+    else if (kind === "delta" && typeof e.text === "string") c.stream = pushStream(c.stream, e.text);
     else return;
     this.writeStream(c.session, c.stream ?? null);
   }
-  private writeStream(session: string, stream: { turn_id: string; after: number; raw: string } | null): void {
+  private writeStream(session: string, stream: MockStream | null): void {
     const all = readStreams(this.disk);
-    const text = stream ? maskSecrets(stream.raw) : "";
-    if (stream && text) all[session] = { turn_id: stream.turn_id, after: stream.after, text: text.slice(-MOCK_STREAM_MAX), cut: text.length > MOCK_STREAM_MAX };
+    const read = stream ? readStream(stream) : null;
+    if (stream && read) all[session] = { turn_id: stream.turn_id, after: stream.after, text: read.text, cut: read.cut };
     else delete all[session];
     try {
       this.disk.setItem(CORE_STREAM_KEY, JSON.stringify(all));

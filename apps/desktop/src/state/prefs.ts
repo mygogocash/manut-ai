@@ -8,7 +8,7 @@ import type { Bot } from "../lib/protocol";
 import { isThemeId } from "../theme/themes";
 import { parsePick, type FacePick } from "@manut/faces";
 import { blankState, DEFAULT_LOOK } from "./blank";
-import { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, type Theme, type Palette, type BubbleStyle, type ChatWidth, type FontChoice, FONT_CHOICES, type Look, type AppState } from "./types";
+import { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, TEXT_SIZES, type Theme, type Palette, type BubbleStyle, type ChatWidth, type FontChoice, FONT_CHOICES, type Look, type TextSize, type AppState } from "./types";
 
 // The default look moved to `blank.ts` (item 221b), which builds the first state without reading storage; it is exported here as before.
 export { DEFAULT_LOOK };
@@ -27,7 +27,7 @@ export function parseLook(raw: string | null): Look {
     const v = raw ? (JSON.parse(raw) as Partial<Look> & { v?: unknown }) : {};
     const before = v.v !== LOOK_VERSION;
     const bubbles = BUBBLE_STYLES.includes(v.bubbles as BubbleStyle) && !(before && v.bubbles === "soft") ? (v.bubbles as BubbleStyle) : DEFAULT_LOOK.bubbles;
-    const text = v.text === "small" || v.text === "medium" || v.text === "large" ? (before && v.text === "small" ? DEFAULT_LOOK.text : v.text) : DEFAULT_LOOK.text;
+    const text = TEXT_SIZES.includes(v.text as TextSize) ? (before && v.text === "small" ? DEFAULT_LOOK.text : (v.text as TextSize)) : DEFAULT_LOOK.text;
     return {
       palette: PALETTES.includes(v.palette as Palette) || isThemeId(v.palette) ? (v.palette as Palette) : DEFAULT_LOOK.palette,
       bubbles,

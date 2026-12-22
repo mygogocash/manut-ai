@@ -197,7 +197,7 @@ describe("the team's routines", () => {
     // the list says the shop it was read for, which every change names
     expect(shop).toBe(SHOP_A.id);
     expect(routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "rt-0002-post", "rt-0003-books", "sched-own"]);
-    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, allowanceOffer: false });
+    expect(routines[0]).toEqual({ id: "rt-0001-brief", name: "Morning brief", when: "Every day at 08:00", action: "brief", asksFirst: false, enabled: true, next: (T0 + 7 * 3600_000) / 1000, timeZone: "Asia/Bangkok", removable: true, nightReplies: null, nightRepliesAllowable: false, nightWindow: null, lastRun: null, recentRuns: [], member: "ton", pausedReason: null, pausedWithEveryone: false, waitingForYou: false, allowanceOffer: false });
     expect(routines[2]).toMatchObject({ id: "rt-0003-books", enabled: false, next: null, asksFirst: true, action: "send", removable: true });
     // the shop's own schedule says nothing about the work, as before, and is shown and never changed
     expect(routines[3]).toMatchObject({ id: "sched-own", action: null, asksFirst: null, removable: false });
@@ -1036,5 +1036,192 @@ describe("a change names the shop its list was read for", () => {
     await req("routine.pause", { shop: SHOP_A.id, routine: "rt-0001-brief" });
     await vi.advanceTimersByTimeAsync(5);
     expect(heard).toEqual(["routines.update"]);
+  });
+});
+
+describe("item 365: last 10 runs, honest states, and disabling routines on member removal", () => {
+  it("caps recentRuns at 10 newest runs, decodes run progress, and derives partial progress from task actions", async () => {
+    const runs = Array.from({ length: 12 }, (_, i) => ({
+      routineId: "rt-0001-brief",
+      instant: new Date(T0 - i * 60_000).toISOString(),
+      status: "done",
+      member: "ton",
+      at: new Date(T0 - i * 60_000).toISOString(),
+      taskId: `task-${i + 1}`,
+      ...(i === 0 ? { progress: { sent: 2, total: 3 } } : {}),
+    }));
+    const derivedRun = {
+      routineId: "rt-0002-post",
+      instant: new Date(T0).toISOString(),
+      status: "done",
+      member: "pim",
+      at: new Date(T0).toISOString(),
+      taskId: "task-partial",
+    };
+    const partialTask = {
+      task: { id: "task-partial", title: "Reminders", objective: "Send reminders", state: "completed", updatedAt: new Date(T0).toISOString() },
+      events: [],
+      actions: [
+        { id: "a1", operationType: "line.message.push", targetResourceId: "c1", recipients: [], payload: {}, state: "confirmed" },
+        { id: "a2", operationType: "line.message.push", targetResourceId: "c2", recipients: [], payload: {}, state: "confirmed" },
+        { id: "a3", operationType: "line.message.push", targetResourceId: "c3", recipients: [], payload: {}, state: "failed" },
+      ],
+      attempts: [],
+      drafts: [],
+    };
+    const { req } = await opened({
+      routines: [
+        routineJson({ lastRun: runs[0], recentRuns: runs }),
+        routineJson({ id: "rt-0002-post", name: "Reminders", member: "pim", lastRun: derivedRun, recentRuns: [derivedRun] }),
+      ],
+      tasks: [partialTask],
+      schedules: [],
+    });
+    const { routines } = await req("routine.list", {});
+    expect(routines[0].recentRuns).toHaveLength(10);
+    expect(routines[0].lastRun).toMatchObject({ job: "task-1", progress: { sent: 2, total: 3 } });
+    expect(routines[1].lastRun).toMatchObject({ job: "task-partial", progress: { sent: 2, total: 3 } });
+  });
+
+  it("marks Waiting for you from live open approvals and Paused with everyone from team pause", async () => {
+    // `opened` seeds an open approval on `taskId: "task-reply"` for SHOP_A.
+    const waitingRun = {
+      routineId: "rt-0001-brief",
+      instant: new Date(T0).toISOString(),
+      status: "done",
+      member: "ton",
+      at: new Date(T0).toISOString(),
+      taskId: "task-reply",
+    };
+    const { req } = await opened({
+      team: { paused: true, since: new Date(T0).toISOString(), members: ["nam", "pim", "ton"] },
+      routines: [routineJson({ lastRun: waitingRun, recentRuns: [waitingRun], next: null }), routineJson({ id: "rt-0003-books", paused: true, next: null })],
+      schedules: [],
+    });
+    const { routines } = await req("routine.list", {});
+    expect(routines[0]).toMatchObject({ enabled: true, pausedWithEveryone: true, waitingForYou: true, next: null });
+    expect(routines[1]).toMatchObject({ enabled: false, pausedWithEveryone: false, waitingForYou: false, next: null });
+  });
+
+  it("disables a removed member's routines immediately with member_removed reason and refuses resume with localized member_off", async () => {
+    const { api, req } = await opened({
+      routines: [
+        routineJson({ id: "rt-ton-on", member: "ton", paused: false }),
+        routineJson({ id: "rt-ton-off", member: "ton", paused: true, next: null }),
+        routineJson({ id: "rt-pim-on", member: "pim", paused: false }),
+      ],
+      schedules: [],
+    });
+    // Keep follow-up GET /v1/routines reflecting the API's disabled state.
+    api.on("POST", "/v1/team/removal", {
+      status: 200,
+      json: {
+        request: {
+          id: "rem-ton-1",
+          kind: "command",
+          revision: 1,
+          createdAt: NOW,
+          expiresAt: NOW + 600_000,
+          detail: { action: "team.member.remove", tenant: SHOP_A.id, shopName: SHOP_A.name, memberId: "ton", name: "Ton" },
+          options: [{ id: "remove", label: "Remove", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+        },
+      },
+    });
+    api.on("POST", "/v1/team/removal/decision", {
+      status: 200,
+      json: { decision: { requestId: "rem-ton-1", seenRevision: 1, optionId: "remove", decidedBy: "owner-1", role: "owner", decidedAt: NOW } },
+    });
+    api.on("POST", "/v1/team/remove", {
+      status: 200,
+      json: { team: { paused: false, since: null, members: ["nam", "pim"] } },
+    });
+    api.on("GET", "/v1/routines", {
+      status: 200,
+      json: {
+        tenant: SHOP_A.id,
+        team: { paused: false, since: null, members: ["nam", "pim"] },
+        routines: [
+          routineJson({ id: "rt-ton-on", member: "ton", paused: true, pausedReason: "member_removed", next: null }),
+          routineJson({ id: "rt-ton-off", member: "ton", paused: true, next: null }),
+          routineJson({ id: "rt-pim-on", member: "pim", paused: false }),
+        ],
+        questions: [],
+      },
+    });
+    const approval = await req("team.removal", { member: "ton", shop: SHOP_A.id });
+    await req("team.removalDecision", { approval, approve: true, shop: SHOP_A.id });
+    await req("team.remove", { member: "ton", approval: approval.id, shop: SHOP_A.id });
+    const listed = (await req("routine.list", {})).routines;
+    expect(listed.find((r: { id: string }) => r.id === "rt-ton-on")).toMatchObject({ enabled: false, pausedReason: "member_removed", next: null });
+    expect(listed.find((r: { id: string }) => r.id === "rt-ton-off")).toMatchObject({ enabled: false, pausedReason: null, next: null });
+    expect(listed.find((r: { id: string }) => r.id === "rt-pim-on")).toMatchObject({ enabled: true, pausedReason: null });
+
+    api.on("POST", "/v1/routines/resume", { status: 409, json: { error: "member_off" } });
+    expect(await refusal(req("routine.resume", { shop: SHOP_A.id, routine: "rt-ton-on" })))
+      .toEqual({ code: "member_off", message: t("routines.err.memberOff") });
+  });
+
+  it("clears pausedWithEveryone and emits routines.update immediately on team.resume even before the next poll", async () => {
+    const { api, rt, req } = await opened({
+      team: { paused: true, since: new Date(T0).toISOString(), members: ["nam", "pim", "ton"] },
+      routines: [routineJson({ id: "rt-1", paused: false, pausedWithEveryone: true, next: null })],
+      schedules: [],
+    });
+    const heard: string[] = [];
+    rt.on("routines.update", () => heard.push("routines.update"));
+    api.on("POST", "/v1/team/resume", { status: 200, json: { team: { paused: false, since: null, members: ["nam", "pim", "ton"] } } });
+    const poll = api.hold("GET", "/v1/routines");
+    await req("team.resume", { shop: SHOP_A.id });
+    expect(heard).toContain("routines.update");
+    expect((await req("routine.list", {})).routines[0]).toMatchObject({ id: "rt-1", enabled: true, pausedWithEveryone: false });
+    expect((await req("automations.list", {})).automations[0].paused_with_everyone).toBeUndefined();
+    poll.release();
+  });
+
+  it("uses live post-await team state when building a RoutineRow after a routine write", async () => {
+    const { api, req } = await opened({
+      team: { paused: false, since: null, members: ["nam", "pim", "ton"] },
+      routines: [routineJson({ id: "rt-1", paused: true, next: null })],
+      schedules: [],
+    });
+    api.on("POST", "/v1/routines/resume", {
+      status: 200,
+      json: { routine: routineJson({ id: "rt-1", paused: false, next: new Date(T0 + 3_600_000).toISOString() }) },
+    });
+    api.on("POST", "/v1/team/pause", {
+      status: 200,
+      json: { team: { paused: true, since: new Date(NOW).toISOString(), members: ["nam", "pim", "ton"] } },
+    });
+    const resumeHold = api.hold("POST", "/v1/routines/resume");
+    const resuming = req("routine.resume", { shop: SHOP_A.id, routine: "rt-1" });
+    await req("team.pause", { shop: SHOP_A.id });
+    resumeHold.release();
+    const { routine } = await resuming;
+    expect(routine).toMatchObject({ id: "rt-1", enabled: true, pausedWithEveryone: true, next: null });
+  });
+
+  it("treats an all-unreadable recentRuns array as unknown rather than empty", async () => {
+    const { req } = await opened({
+      routines: [routineJson({ id: "rt-bad", lastRun: { status: "exploded" }, recentRuns: [{ status: "exploded" }] })],
+      schedules: [],
+    });
+    const row = (await req("routine.list", {})).routines[0];
+    expect(row.lastRun).toBe("unknown");
+    expect(row.recentRuns).toBeUndefined();
+  });
+
+  it("keeps distinct routine.run jobs that land in the same second", async () => {
+    const first = { routineId: "rt-1", instant: iso(T0), status: "done", member: "ton", at: iso(T0), taskId: "task-a" };
+    const second = { routineId: "rt-1", instant: iso(T0), status: "done", member: "ton", at: iso(T0), taskId: "task-b" };
+    const { api, req } = await opened({
+      routines: [routineJson({ id: "rt-1", lastRun: first, recentRuns: [first] })],
+      schedules: [],
+    });
+    const poll = api.hold("GET", "/v1/routines");
+    api.on("POST", "/v1/routines/run", { status: 200, json: { run: second } });
+    await req("routine.run", { shop: SHOP_A.id, routine: "rt-1", press: "11111111-1111-4111-8111-111111111111", pressedAt: NOW });
+    const runs = (await req("routine.list", {})).routines[0].recentRuns;
+    expect(runs.map((r: { job: string }) => r.job)).toEqual(["task-b", "task-a"]);
+    poll.release();
   });
 });

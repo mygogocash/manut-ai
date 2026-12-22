@@ -9,7 +9,7 @@
 import { pickLaneFile } from "../code/fileStore";
 import { useLimitOffer, WaitingRow } from "../chat/box/LaterRows";
 import { sourceName } from "../code/laneBranch";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { getStore, asksIn, useStore, type Chat, type OutFile } from "../state/store";
 import { useResolvedTheme } from "../app/theme";
 import { Timeline } from "../chat/parts/Timeline";
@@ -70,6 +70,9 @@ import { LaneHeadTags } from "../code/LaneStep";
 import { LaneSplitTop } from "../code/LaneSplitTop";
 import { useCodeView, type CodeView } from "../code/codeView";
 import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
+import { OwnerHeaderPreview, OwnerPreviewPane, OwnerPreviewToggle } from "../code/OwnerPreviewPane";
+import { isOwnerPreviewOpen, setOwnerPreviewOpen, useOwnerPreviewState } from "../code/ownerPreviewState";
+import { previewDisplayRun, usePreviewRecord } from "../code/previewStore";
 import { showsCode } from "../code/viewChoice";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
@@ -311,12 +314,31 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
 }
 
 /** A lane: a coding session's chat with, in the developer's view, the pane beside it that says what to look at (code/LanePane.tsx), as
- *  the design canvas's Code board draws it. The owner's view draws the chat alone (code/ownerLane.tsx, item 251b). The pane goes under
- *  the chat when the column is too narrow for both (code/lanepane.css). Only the chat is `session-chat`; the pane is its own. A lane
- *  with a folder of its own has its next step (code/LaneStep.tsx, item 167e): the button in the header's `slot`, and the step's panel
- *  over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back an ask that waits. */
-function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKey: string; chat: Chat | undefined; slot: Element | null; view: CodeView }) {
+ *  the design canvas's Code board draws it. The Simple view draws the chat alone until the owner opens the preview (code/OwnerPreviewPane.tsx,
+ *  item 372). The pane goes under the chat when the column is too narrow for both (code/lanepane.css). Only the chat is `session-chat`;
+ *  the pane is its own. A lane with a folder of its own has its next step (code/LaneStep.tsx, item 167e): the button in the header's
+ *  `slot`, and the step's panel over the chat and the pane. The step is drawn in both views, so that a switch of view never takes back
+ *  an ask that waits. */
+function LaneSplit({
+  rec,
+  chatKey,
+  chat,
+  slot,
+  view,
+  onRestorePreviewFocus,
+  onAwayPreviewFocus,
+}: {
+  rec: SessionRec;
+  chatKey: string;
+  chat: Chat | undefined;
+  slot: Element | null;
+  view: CodeView;
+  onRestorePreviewFocus?: () => void;
+  onAwayPreviewFocus?: () => void;
+}) {
   const pane = usePane();
+  useOwnerPreviewState();
+  const previewRec = usePreviewRecord(chatKey);
   // the pane's width is this workspace and project's own (item 351, code/workspaceSizes.ts), else the Mac-wide one
   const scope: SizeScope = { workspace: useStore().shops.current ?? "", project: rec.cwd ?? "" };
   useWorkspaceSizes();
@@ -328,19 +350,49 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
   const away = useLaneAway(rec.id);
   // the branch the lane's folder is on now, which the main-moved box reads with the lane's own (as its row does)
   const live = useSessions().live[rec.id];
+  const title = pickTitle(rec, folderName(rec.cwd)).title;
+  const laneDir = rec.lane?.dir || null;
+  const ownerPreviewOpen = !showsCode(view) && !!laneDir && !away && isOwnerPreviewOpen(chatKey, previewDisplayRun(previewRec).phase !== "idle");
+  // When the lane moves to another window while focus is inside the owner preview pane, move focus to an enabled header control.
+  const focusInOwnerPreview = useRef(false);
+  useLayoutEffect(() => {
+    if (!away) return;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (focusInOwnerPreview.current && lost) onAwayPreviewFocus?.();
+    focusInOwnerPreview.current = false;
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only the turn to `away` moves focus, not a new callback
+  }, [away]);
+  const closeOwnerPreview = () => {
+    // Restore focus to the header toggle before unmounting the owner preview pane so keyboard focus is never dropped.
+    onRestorePreviewFocus?.();
+    setOwnerPreviewOpen(chatKey, false);
+  };
   return (
-    <LaneSplitView
-      view={view}
-      paneOff={pane.hidden || away}
-      // the lane's next step, for a lane with a folder of its own, and the full main-moved box, once, in the open lane (item 353), for any
-      // lane with a branch of its own, a restored one with no folder included (code/LaneSplitTop.tsx)
-      top={<LaneSplitTop rec={rec} chatKey={chatKey} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} branchNow={live?.branch} />}
-      chat={<ChatPane rec={rec} chatKey={chatKey} />}
-      edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
-      // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
-      // developer's folder: its Diff is read there with git, by when it began (item 249).
-      pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={rec.lane?.dir || null} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? kept} />}
-    />
+    <div
+      className="ss-lane-wrap"
+      onFocus={(e) => {
+        focusInOwnerPreview.current = !!(e.target as Element).closest('[data-testid="owner-preview-pane"]');
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget instanceof Node && !(e.relatedTarget instanceof Element && e.relatedTarget.closest('[data-testid="owner-preview-pane"]'))) {
+          focusInOwnerPreview.current = false;
+        }
+      }}
+    >
+      <LaneSplitView
+        view={view}
+        paneOff={pane.hidden || away}
+        // the lane's next step, for a lane with a folder of its own, and the full main-moved box, once, in the open lane (item 353), for any
+        // lane with a branch of its own, a restored one with no folder included (code/LaneSplitTop.tsx)
+        top={<LaneSplitTop rec={rec} chatKey={chatKey} title={title} slot={slot} view={view} branchNow={live?.branch} />}
+        chat={<ChatPane rec={rec} chatKey={chatKey} />}
+        edge={<PaneEdge width={drag ?? kept} onDrag={setDrag} scope={scope} />}
+        // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
+        // developer's folder: its Diff is read there with git, by when it began (item 249).
+        pane={<LanePane key={chatKey} chatKey={chatKey} chat={chat} laneDir={laneDir} worktree={rec.lane?.worktree || null} own={ownFolderOf(rec)} width={drag ?? kept} />}
+        ownerPreview={ownerPreviewOpen ? <OwnerPreviewPane key={chatKey} chatKey={chatKey} laneDir={laneDir} title={title} onClose={closeOwnerPreview} /> : false}
+      />
+    </div>
   );
 }
 
@@ -917,7 +969,7 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
   );
 }
 
-/** Move focus to an enabled header control when the terminal moves away, or to its moved-terminal placeholder. */
+/** Move focus to an enabled header control when a terminal or lane moves away, or to its moved placeholder. */
 export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): void {
   const headerBtn = toggle?.parentElement?.querySelector<HTMLElement>("button:not(:disabled)");
   if (headerBtn) {
@@ -926,7 +978,7 @@ export function focusTerminalAwayFallback(toggle: HTMLButtonElement | null): voi
   }
   toggle
     ?.closest("header")
-    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-terminal-moved"] button:not(:disabled)')
+    ?.parentElement?.querySelector<HTMLElement>('[data-testid="session-moved"] button:not(:disabled), [data-testid="session-terminal-moved"] button:not(:disabled)')
     ?.focus();
 }
 
@@ -943,12 +995,15 @@ export function SessionView() {
   const [stepSlot, setStepSlot] = useState<HTMLSpanElement | null>(null);
   // Header toggle ref for restoring focus when closing the preview pane beside a lane running in its own terminal.
   const termPreviewToggleRef = useRef<HTMLButtonElement | null>(null);
+  // Header toggle ref for restoring focus when closing the owner's preview pane in the Simple view (item 372).
+  const ownerPreviewToggleRef = useRef<HTMLButtonElement | null>(null);
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
   const unseen = shown ? ss.unseen[shown] : undefined;
   // while the terminal is in the second window main shows a placeholder, which sees nothing; the effect runs again when it comes back
   const termAway = useSessionAway(shown ?? "");
+  const laneAway = useLaneAway(shown ?? "");
   useEffect(() => {
     if (!shown) return;
     const see = () => {
@@ -1134,8 +1189,19 @@ export function SessionView() {
         {/* the branch is the code's and goes in the owner's view; the lane's state, which is Kit's, stays */}
         {lane && <LaneHeadTags rec={rec} agent={label} chatKey={chatKey!} live={ss.live[rec.id]} turn={c?.turn ? { status: c.turn.status, startedAt: c.turn.startedAt } : null} needs={needs} showBranch={!ownerHead} />}
         {lane && <span className="ss-step-slot" ref={setStepSlot} />}
-        {/* the owner has no pane, so a running preview's state and its Stop are said here, in one line */}
-        {ownerHead && <OwnerPreview chatKey={chatKey!} />}
+        {/* when the owner's preview pane is hidden or unavailable, a live preview's state and Stop still show in the header */}
+        {ownerHead && (
+          <OwnerHeaderPreview
+            chatKey={chatKey!}
+            dir={rec.lane?.dir || null}
+            away={laneAway}
+            onStopFocus={() => {
+              const toggle = ownerPreviewToggleRef.current;
+              if (toggle && !toggle.disabled) toggle.focus();
+              else focusTerminalAwayFallback(toggle);
+            }}
+          />
+        )}
         {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
         {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">
@@ -1143,6 +1209,15 @@ export function SessionView() {
             {/* only while the switch is on and the lane is here (item 163n) */}
             {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}
             {lane && showChat && !ownerHead && <PaneToggle />}
+            {ownerHead && rec.lane?.dir && (
+              <OwnerPreviewToggle
+                chatKey={chatKey!}
+                away={laneAway}
+                buttonRef={(el) => {
+                  ownerPreviewToggleRef.current = el;
+                }}
+              />
+            )}
             {termPreview && (
               <TerminalPreviewToggle
                 previewKey={termPreview.key}
@@ -1176,7 +1251,19 @@ export function SessionView() {
             // a TERMINALS session in a split: every pane shows, each as its session is (running, paused, ended)
             <SplitView main={rec} pane={(r) => <SplitPane rec={r} />} />
           ) : showChat ? (
-            lane ? <LaneSplit rec={rec} chatKey={chatKey!} chat={c} slot={stepSlot} view={codeView} /> : <ChatPane rec={rec} chatKey={chatKey!} />
+            lane ? (
+              <LaneSplit
+                rec={rec}
+                chatKey={chatKey!}
+                chat={c}
+                slot={stepSlot}
+                view={codeView}
+                onRestorePreviewFocus={() => ownerPreviewToggleRef.current?.focus()}
+                onAwayPreviewFocus={() => focusTerminalAwayFallback(ownerPreviewToggleRef.current)}
+              />
+            ) : (
+              <ChatPane rec={rec} chatKey={chatKey!} />
+            )
           ) : rec.paused || ((rec.status === "exited" || rec.status === "failed") && !getSessions().hasTerm(rec.id)) ? (
             <TerminalIdle rec={rec} />
           ) : rec.view === "chat" && mode !== "terminal" ? (

@@ -63,8 +63,9 @@ describe("open-pr.sh", () => {
     const gh = standInGh(join(home, "gh"));
     const body = join(home, "body.md");
     writeFileSync(body, "Lane diff: what is done and what is left.\n\nNeeds the owner: nothing.\n");
-    const open = (...args) => run(join(scripts, "open-pr.sh"), args, { cwd: work, env: { ...env, PATH: `${gh}:${process.env.PATH}` } });
-    return { env, home, work, head, gh, body, open, calls: () => ghCalls(gh) };
+    const openWith = (extra, ...args) => run(join(scripts, "open-pr.sh"), args, { cwd: work, env: { ...env, PATH: `${gh}:${process.env.PATH}`, ...extra } });
+    const open = (...args) => openWith({}, ...args);
+    return { env, home, work, head, gh, body, open, openWith, calls: () => ghCalls(gh) };
   }
   const LIST = `repos/${REPO}/pulls?head=mygogocash:feat/x&state=open&per_page=100`;
   /** The read of CI's runs of feat/x at <head>, and the request that starts one (item 299b). */
@@ -238,6 +239,57 @@ describe("open-pr.sh", () => {
     assert.equal(s.status, 1);
     assert.match(s.out, /could not ask CodeRabbit; ask it by hand/);
     assert.match(s.out, /#41 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41/);
+  });
+
+  it("skips asking CodeRabbit when OPEN_PR_SKIP_CR=1 while still dispatching CI, and stays opt-in", () => {
+    const w = world("open-skip-cr");
+    // Even if commenting would fail, OPEN_PR_SKIP_CR=1 never posts the @coderabbitai review comment.
+    writeFileSync(join(w.gh, "comment.fail"), "");
+    const { status, out } = w.openWith({ OPEN_PR_SKIP_CR: "1" }, "feat/x", "34", "[71] Lane diff", w.body);
+    assert.equal(status, 0, out);
+    const calls = w.calls();
+    assert.equal(calls.length, 4);
+    assert.ok(!calls.some((c) => c[3]?.endsWith("/comments")), JSON.stringify(calls));
+    assert.deepEqual(calls.slice(2), [["api", RUNS(w.head), "--jq", calls[2][3]], DISPATCH]);
+    assert.match(out, /skipped asking CodeRabbit to review \(OPEN_PR_SKIP_CR=1\)\nstarted CI on [0-9a-f]{8}: /);
+    assert.match(out, /#41 https:\/\/github\.com\/mygogocash\/manut-ai\/pull\/41\n$/);
+    // Any value other than 1 keeps the CodeRabbit ask active.
+    const optIn = world("open-skip-cr-zero");
+    const zero = optIn.openWith({ OPEN_PR_SKIP_CR: "0" }, "feat/x", "34", "[71] Lane diff", optIn.body);
+    assert.equal(zero.status, 0, zero.out);
+    assert.ok(optIn.calls().some((c) => c[3]?.endsWith("/issues/41/comments")));
+  });
+
+  it("skips CI dispatch on new and existing pull requests when OPEN_PR_SKIP_CI=1, and stays opt-in", () => {
+    // New pull request with OPEN_PR_SKIP_CI=1 still asks CodeRabbit unless OPEN_PR_SKIP_CR=1 is also set.
+    const fresh = world("open-skip-ci-new");
+    writeFileSync(join(fresh.gh, "dispatch.fail"), "");
+    const f = fresh.openWith({ OPEN_PR_SKIP_CI: "1" }, "feat/x", "34", "[71] Lane diff", fresh.body);
+    assert.equal(f.status, 0, f.out);
+    assert.equal(fresh.calls().length, 3);
+    assert.ok(!fresh.calls().some((c) => c.some((arg) => arg.includes("/actions/workflows/ci.yml/"))), JSON.stringify(fresh.calls()));
+    assert.match(f.out, /asked CodeRabbit to review it\nskipped CI dispatch \(OPEN_PR_SKIP_CI=1\): train-only CI will check this branch\n#41 /);
+    // Existing pull request with OPEN_PR_SKIP_CI=1 skips start_ci as well.
+    const existing = world("open-skip-ci-existing");
+    setOpen(existing.gh, [pullRequest({ number: 12, sha: existing.head, draft: true })]);
+    setPull(existing.gh, 12, { body: "Lane diff.\n\nCloses #34" });
+    writeFileSync(join(existing.gh, "dispatch.fail"), "");
+    const e = existing.openWith({ OPEN_PR_SKIP_CI: "1" }, "feat/x", "34", "[71] Lane diff", existing.body);
+    assert.equal(e.status, 0, e.out);
+    assert.equal(existing.calls().length, 2);
+    assert.ok(!existing.calls().some((c) => c.some((arg) => arg.includes("/actions/workflows/ci.yml/"))), JSON.stringify(existing.calls()));
+    assert.match(e.out, /skipped CI dispatch \(OPEN_PR_SKIP_CI=1\): train-only CI will check this branch\n$/);
+    // Both flags together open the draft with neither a CodeRabbit comment nor a CI dispatch.
+    const both = world("open-skip-both");
+    const b = both.openWith({ OPEN_PR_SKIP_CR: "1", OPEN_PR_SKIP_CI: "1" }, "feat/x", "34", "[71] Lane diff", both.body);
+    assert.equal(b.status, 0, b.out);
+    assert.equal(both.calls().length, 2);
+    assert.match(b.out, /skipped asking CodeRabbit to review \(OPEN_PR_SKIP_CR=1\)\nskipped CI dispatch \(OPEN_PR_SKIP_CI=1\): train-only CI will check this branch\n#41 /);
+    // Any value other than 1 still dispatches CI.
+    const optIn = world("open-skip-ci-zero");
+    const zero = optIn.openWith({ OPEN_PR_SKIP_CI: "0" }, "feat/x", "34", "[71] Lane diff", optIn.body);
+    assert.equal(zero.status, 0, zero.out);
+    assert.deepEqual(optIn.calls().at(-1), DISPATCH);
   });
 });
 

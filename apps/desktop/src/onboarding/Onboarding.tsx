@@ -156,10 +156,25 @@ function NameStep({ flow, offline, onEvent }: { flow: FlowState; offline?: boole
   );
 }
 
-/** The two rows of chips, each a group of checkboxes, then Continue and Skip: both make the workspace, and skipping leaves the
- *  questions for Manut to ask once in chat. Pressed again after an error, Continue tries again with what was typed. */
+/** The two rows of chips, each a group of checkboxes, then Continue and Skip: both make the workspace, and skipping lands
+ *  directly on the first task with the composer focused while keeping optional setup reachable from Settings (UX G01, #1110).
+ *  Pressed again after an error, Skip or Continue tries again with what was typed. */
 function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offline?: boolean; onEvent: (e: FlowEvent) => void; onMake: () => void }) {
+  const skipBtn = useRef<HTMLButtonElement>(null);
+  const nextBtn = useRef<HTMLButtonElement>(null);
+  const lastAction = useRef<"skip" | "continue">("continue");
+  const prevMaking = useRef(flow.making);
+  useEffect(() => {
+    // When a save attempt disables the pressed button and then fails, restore focus to that button if focus dropped to body.
+    if (prevMaking.current === "making" && flow.making === "failed") {
+      if (typeof document !== "undefined" && (document.activeElement === document.body || !document.activeElement)) {
+        (lastAction.current === "skip" ? skipBtn.current : nextBtn.current)?.focus();
+      }
+    }
+    prevMaking.current = flow.making;
+  }, [flow.making]);
   const skip = () => {
+    lastAction.current = "skip";
     onEvent({ type: "skip" });
     onMake();
   };
@@ -207,10 +222,21 @@ function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offlin
         </button>
         <span className="sp" />
         {/* Skip leaves both rows unanswered, whatever was picked, and makes the workspace. */}
-        <button type="button" className="lk" disabled={busy || offline} onClick={skip} data-testid="frun-skip">
+        <button ref={skipBtn} type="button" className="lk" disabled={busy || offline} onClick={skip} data-testid="frun-skip">
           {t("onb.skip")}
         </button>
-        <button type="submit" className="btn dark" disabled={busy || offline} aria-busy={busy || undefined} aria-describedby={offline ? "frun-offline" : undefined} data-testid="frun-next">
+        <button
+          ref={nextBtn}
+          type="submit"
+          className="btn dark"
+          disabled={busy || offline}
+          aria-busy={busy || undefined}
+          aria-describedby={offline ? "frun-offline" : undefined}
+          onClick={() => {
+            lastAction.current = "continue";
+          }}
+          data-testid="frun-next"
+        >
           {busy ? (
             <>
               <Spinner tone="current" /> {t("onb.making")}

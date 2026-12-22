@@ -33,6 +33,7 @@ const SIZES: { value: TextSize; label: Key }[] = [
   { value: "small", label: "look.small" },
   { value: "medium", label: "look.medium" },
   { value: "large", label: "look.large" },
+  { value: "largest", label: "look.largest" },
 ];
 const WIDTH_NAME: Record<ChatWidth, Key> = { narrow: "look.narrow", medium: "look.medium", wide: "look.wide" };
 const FONT_NAME: { value: FontChoice; label: Key }[] = [
@@ -207,6 +208,7 @@ export function Appearance() {
             value={look.text}
             options={opts(SIZES)}
             onChange={(v) => setLook({ text: v as TextSize }, { text: look.text })}
+            arrows
             testId="text-seg"
           />
         </SavedRow>

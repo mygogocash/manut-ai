@@ -23,6 +23,7 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -91,6 +92,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
               </div>
             )
           }
+          after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
         <Composer

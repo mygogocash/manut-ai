@@ -16,7 +16,7 @@
 // Connections and People ops do, so a change never lands on another shop because the switcher moved meanwhile. A runtime refuses
 // a shop the person only helps at (`owner_only`) with nothing sent, and a shop that is not theirs (`not_found`).
 import type { RemovalApproval } from "./removalIntent";
-import { textRefusal, type FactStatus, type TextRefusal } from "@manut/shop-memory";
+import { textRefusal, type FactStatus, type NotUsedReason, type TextRefusal } from "@manut/shop-memory";
 
 /** The longest fact id the API takes (`MAX_ID` in apps/api/src/memory-store.ts). The ids it makes ("f1", "f2", ...) are far
  *  shorter; the limit only keeps a body the API would refuse from being sent. */
@@ -56,12 +56,20 @@ export type MemorySource =
  *  A runtime reads a state it does not know as `stale`: in doubt, never used. */
 type MemoryStatus = FactStatus;
 
+/** Why the team does not use a fact it keeps, whatever its state (item 378): its words look like they hold a password or a PIN,
+ *  a card number or a full ID number (the package's `NotUsedReason`), or, as `other`, a reason this build does not know, which
+ *  is still never shown as used. The connected runtime reads it from the API's `notUsed`, and Practice asks the package. */
+export type MemoryNotUsed = NotUsedReason | "other";
+
 export interface MemoryFact {
   id: string;
   text: string;
   status: MemoryStatus;
   /** The fact this one disagrees with, for a `disputed` fact; null otherwise. */
   disputes: string | null;
+  /** Why the team does not use this fact although it keeps it (item 378); null when nothing in its words holds it back. Its state
+   *  can hold it back as well: only a confirmed fact with none is used. */
+  notUsed: MemoryNotUsed | null;
   source: MemorySource;
   /** when it was last changed */
   at: number;
@@ -71,8 +79,8 @@ export interface MemoryFact {
 
 export interface MemoryOps {
   /** Every fact the owner can see, the waiting ones included, oldest first, and the shop they were read for (null while the
-   *  person is in no shop). The words of a forgotten fact are never in it. Refused `owner_only` for a shop the person only
-   *  helps at. */
+   *  person is in no shop). The words of a forgotten fact are never in it, and a fact the team does not use for its words (item
+   *  378) is in it, as kept, with `notUsed`. Refused `owner_only` for a shop the person only helps at. */
   "memory.list": { params: Record<string, never>; result: { shop: string | null; facts: MemoryFact[] } };
   /** The owner's own fact, confirmed at once, in `shop` (as `memory.list` named it). Words the team already holds are refused
    *  (`already_known`), except a waiting fact, which this confirms instead of adding it twice. */

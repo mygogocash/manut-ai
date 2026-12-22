@@ -62,9 +62,9 @@ describe("before anything is typed", () => {
     expect(calls).toEqual(["chat1()"]);
   });
 
-  it("leaves Recent out with no chat yet, and once something is typed, when the chats are ranked with the rest", () => {
+  it("leaves Recent out with no chat yet, and once something is typed, groups chats under Chats", () => {
     expect(keys(buildGroups(ctx(), "", []))).toEqual(["go", "do"]);
-    expect(keys(buildGroups(ctx(), "refund", [chat(1)]))).toEqual(["results", "history"]);
+    expect(keys(buildGroups(ctx(), "refund", [chat(1)]))).toEqual(["chats", "history"]);
   });
 
   it("lists no member and no way forward: the team is My team's list, and nothing has been missed yet", () => {
@@ -116,10 +116,10 @@ describe("typed", () => {
     expect(memberRows(ctx()).every((r) => !r.keywords?.includes("Team member"))).toBe(true);
   });
 
-  it("keeps a page before a member of the same name", () => {
-    const found = ids(buildGroups(ctx({ bots: [{ name: "code", displayName: "Code" }] }), "code", []));
-    expect(found).toContain("member:code");
-    expect(found.indexOf("go:code")).toBeLessThan(found.indexOf("member:code"));
+  it("keeps a member and a page of the same name separated in their own source groups", () => {
+    const groups = buildGroups(ctx({ bots: [{ name: "code", displayName: "Code" }] }), "code", []);
+    expect(groups.find((g) => g.key === "members")?.rows.map((r) => r.id)).toContain("member:code");
+    expect(groups.find((g) => g.key === "actions")?.rows.map((r) => r.id)).toContain("go:code");
   });
 
   it("finds Activity and Automations by their names and by their pages' own titles, and opens them", () => {
@@ -227,18 +227,17 @@ describe("the field's words", () => {
   const field = (mode: "commands" | "files") =>
     renderToString(<PaletteView mode={mode} query="" onQuery={noop} groups={[]} cursor={0} onPick={noop} onHover={noop} onKeyDown={noop} onBackdrop={noop} />).match(/placeholder="([^"]*)"/)?.[1];
 
-  it("name what Search looks in, and not files, which only the file finder looks in", () => {
-    expect(field("commands")).toBe("Search chats, team members and actions");
-    expect(field("commands")).not.toMatch(/file/i);
+  it("name every source Search looks in, distinct from the file finder", () => {
+    expect(field("commands")).toBe("Search chats, files, drafts, members and actions");
     expect(field("files")).not.toBe(field("commands"));
   });
 
-  it("say it in the person's language, with the word each uses for a team member", () => {
+  it("say it in the person's language", () => {
     setLang("ja");
-    expect(field("commands")).toBe("チャット、チームのメンバー、操作を検索");
+    expect(field("commands")).toBe("チャット、ファイル・下書き、メンバー、操作を検索");
     setLang("ko");
-    expect(field("commands")).toBe("채팅, 팀원, 작업 검색");
+    expect(field("commands")).toBe("채팅, 파일 및 초안, 팀원, 작업 검색");
     setLang("zh");
-    expect(field("commands")).toBe("搜索聊天、团队成员和操作");
+    expect(field("commands")).toBe("搜索聊天、文件与草稿、成员和操作");
   });
 });

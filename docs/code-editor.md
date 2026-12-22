@@ -1347,10 +1347,13 @@ and where the flows and the code disagreed, are in `docs/decisions/323-redesign-
   or moved one place with Alt+Up and Alt+Down while it has the focus, which it keeps. Only a pinned chat moves and only a pinned
   chat takes a move; the order is kept with the marks, and a move cannot be undone (`sidebar/pinnedDrag.ts`, `ChatRow` in
   `sidebar/ChatList.tsx`).
-- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it finds chats,
-  members, pages, Settings and actions on one score, and with no match its way forward is Ask Manut instead. A chat the person
-  archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to › History away, is
-  where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's rows and the marks.
+- **Search (⌘K).** Before anything is typed it opens on the five newest chats (Recent), then Go to and Actions; typed, it shows the
+  active workspace and groups matches into five visible source groups (Chats, Files and drafts, Members, Actions, and Settings),
+  ranking within each group with Paradev's scorer (`rankCommands.ts`), keeping usable local entries navigable while remote sources
+  load, fail, or are offline with an inline scoped Try again, and offering Ask Manut instead when settled sources find nothing. A
+  chat the person archived is in neither Recent nor what is found: the sidebar leaves it out too, and History's Archive, one Go to
+  › History away, is where it is found. Pinned, snoozed and settled chats stay. `palette/chats.ts` makes the chats from History's
+  rows and the marks.
 - **What moved.** History left the sidebar: ⌘K reaches it, and its days, Archive and select-several are as they were. More holds
   Artifacts, Customize, Activity, Automations and Machines; the person's name holds Settings, Language, Help and Sign out….
 
@@ -1452,9 +1455,10 @@ turns that state into the one thing every place draws, so no two places can say 
 
 In code mode, an empty command palette leads with **Lanes**, then the open lane's existing palette actions (currently
 Open in the editor, when available), then Go to and Actions. Type a title or branch to find a lane, including from
-outside code mode. Lanes, commands and History's chats share one score from Paradev's lifted `rankCommands.ts`:
-exact titles, prefixes, words, substrings, then keywords, with provider order breaking ties. Chat previews remain
-searchable and the five-chat cap applies after ranking. The final Search History row remains a search-more action.
+outside code mode. Typed queries group matches into **Chats** (including lanes), **Files and drafts**, **Members**,
+**Actions**, and **Settings**, ranking within each group using Paradev's lifted `rankCommands.ts`: exact titles,
+prefixes, words, substrings, then keywords, with provider order breaking ties. Chat previews remain searchable and
+the five-chat cap applies after ranking within Chats. The final Search History row remains a search-more action.
 
 **Option+Command+L** opens the switcher on macOS. Off macOS, `lane-switcher` has **no default key** (an empty list).
 Settings > Shortcuts can assign it a key, and the key sheet lists it under Go to; both plainly show **None**
@@ -4222,7 +4226,7 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
   Ctrl+Shift+N elsewhere). The note and the selection become a chip above the box; at most eight a message, a selection quoted
   up to 3,000 characters and cut with a line that says how much. On Send each goes first as `> ` lines with `Note: ...` under
   them, a blank line between blocks, the typed message last; the person's bubble draws them as their own quote. Chips are kept
-  by chat key on this computer (`manut.box.carry`) across a restart, and Cmd+S takes them into Drafts as that same text.
+  by workspace and chat on this computer (`manut.box.carry`) across a restart, and Cmd+S takes them into Drafts as that same text.
 - **Another chat's context.** A Recent row, a History chat row or a lane's row dragged onto an open chat's box, or Bring context
   from… in the box's + menu (the palette's switcher's chats, then the coding chats; arrows, Enter, Esc), adds one chip: the
   chat's title, which opens to show exactly the text that goes. The text: a line naming the chat, a line saying the app copied
@@ -4231,7 +4235,9 @@ through the store, sessions and shell it is handed), `SelectionNote.tsx`, `Bring
   person, each masked with `lib/secrets.ts` and capped, 6,000 characters in all. A thread no one opened is read from the runtime
   (`thread.open`, which opens no chat). One chip a chat, three chats a message. The row shows only in a + that already opens a
   menu: a + whose one row is files still opens the picker at once, and there a chat comes in by a drag.
-- **Shop and account.** Each chip names the shop (a team chat) or the agent account (a coding chat) it was made under. A chat of
+- **Shop and account.** Switching workspace changes a team chat's chips. A coding chat keeps its own across workspaces.
+  Older team chips go to the shop they name, or to the first workspace known when they name none. A switch during
+  Bring context cancels the addition. Each chip still names its source shop or coding account. A chat of
   another shop, or of another account of the same agent, is refused in a plain line before anything of it is read; a kept chip
   of another shop is red and never sent. Since item 121 a chip also carries every shop whose chat's context the chat it came
   from took in (kept by chat as `manut.box.through` whenever a send takes chips), and is refused anywhere one of those shops
@@ -4994,12 +5000,13 @@ Built on 4 Dec 2026, with its calls in `docs/decisions/251b-owner-lane.md`. A la
 (`useCodeView()`), in the main window and in the lane's own window. Nothing it hides is removed: the developer's view is the lane as it
 was, with one new line, and a switch changes what is drawn and nothing that is asked.
 
-- **The owner's lane.** The chat takes the whole width of the lane: no pane, no edge to drag it by, and no line under chips that are not
+- **The owner's lane.** The chat takes the whole width of the lane until the owner opens the preview: no developer pane, no edge to drag it by, and no line under chips that are not
   there. The header keeps the title, Kit's state (the status word, and the lane's tag once a turn has shown something, which is Kit's),
-  the one button and the request's number and state beside it, and the Details panel's toggle. It drops the agent's mark, the folder, the
+  the one button and the request's number and state beside it, a Preview toggle for lanes with their own folder (item 372), and the Details panel's toggle. It drops the agent's mark, the folder, the
   agent's name, the request's link, the branch tag, Fork, Open in a window, and the pane and terminal toggles. A lane whose session
   shows its terminal is that terminal's header in either view, so there is always a way back to the chat. The step's panel and the ask's
   card under the header (`LaneTop`) are drawn in both views.
+- **The owner's preview in the Simple view (item 372).** For a lane with its own folder, the header's Preview toggle (`OwnerPreviewToggle`, `code/OwnerPreviewPane.tsx`) opens a plain-language preview pane (`owner-preview-pane`) beside the chat (or beneath it under 820px) in `LaneSplitView`'s side slot without unmounting `LaneTop` or `ChatPane`. Its open state is kept per lane in `manut.lane.ownerPreview` (`code/ownerPreviewState.ts`, capped at 200 entries with oldest dropped past the cap, and forgotten when the lane closes): closed by default while idle, open by default when a preview is already live or recently ended. Opening the pane reads the folder (`readPreview`, aborted on close or lane switch) and starts no script on open; clicking Start preview runs `startPreview` through the existing `previewStore`, `@manut/preview-command`, `@manut/dev-url`, keychain vault, and localhost-only sandboxed iframe (`allow-scripts allow-same-origin allow-forms`, `no-referrer`) with a titled frame (`Preview of {title}`). The owner preview pane omits commands, file paths, branch names, secret variable names, exit codes, raw shell errors, Design controls, and terminal logs (approval cards from `LaneScriptCards` still show exact commands and folders when `.manut/lane.json` defines run commands, since asks are not shortened). Closing the pane (or pressing Escape) returns focus to the header toggle; while the pane is hidden or the lane is in another window during a live run, `OwnerHeaderPreview` keeps the header's status and Stop button visible.
 - **The developer's lane** is as it was, and the board's last line is a paragraph of its own under the pane's chips: "An owner sees only
   Kit's note. A developer gets the Diff, the Preview and the Tests.", with a link that opens Settings › Under the hood › Code, where the
   switch is. The words are the first design's line (`docs/decisions/archive.md:541`) in the app's own terms. Since item 358 it can be

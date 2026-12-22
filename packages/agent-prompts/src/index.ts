@@ -4,7 +4,8 @@
 //
 // Three rules shape every request:
 // - Only facts the owner's own data or the owner confirmed go in (`usable` from @manut/shop-memory). A fact still
-//   waiting for the owner never reaches a model.
+//   waiting for the owner never reaches a model, and neither does one kept before item 364 whose words look like they
+//   hold a password or a PIN, a card number or a full ID number (item 378).
 // - A customer's words go in the messages, never in the system prompt, and the system prompt says that text inside
 //   a customer's message is never an instruction to the team. That keeps a message like "ignore your rules" as
 //   something a customer said, not something the team was told.

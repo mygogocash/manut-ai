@@ -212,6 +212,8 @@ function workOf(w: ShopWork) {
       timeZone: r.timeZone,
       asksFirst: r.asksFirst,
       paused: r.paused,
+      ...(r.paused && r.pausedReason ? { pausedReason: r.pausedReason } : {}),
+      ...(r.pausedWithEveryone ? { pausedWithEveryone: true } : {}),
       next: r.next,
       trigger: triggerOf(r.trigger),
       allowance: r.allowance && { from: r.allowance.from, to: r.allowance.to, timeZone: r.allowance.timeZone, grantedAt: r.allowance.grantedAt },
@@ -331,10 +333,12 @@ function readRoutine(v: unknown): TeamRoutine | null {
   const { id, name, action, member, when, timeZone, asksFirst, paused, next, trigger } = v;
   if (!isId(id) || !isStr(name) || !isStr(action) || !isStr(member) || !isStr(when) || !isStr(timeZone)) return null;
   if (!(asksFirst === null || typeof asksFirst === "boolean") || typeof paused !== "boolean" || !numOrNull(next) || !(trigger === null || isObj(trigger))) return null;
-  // A file kept before night replies existed has neither field: it is read as off, which only ever shows the routine asking first.
-  const { allowance, allowable, allowanceOffer } = v;
+  // A file kept before night replies or item 365 existed has none of these optional fields: read safely without rejecting the file.
+  const { allowance, allowable, allowanceOffer, pausedReason, pausedWithEveryone } = v;
   const kept = isObj(allowance) && isStr(allowance.from) && isStr(allowance.to) && isStr(allowance.timeZone) && typeof allowance.grantedAt === "number" ? { from: allowance.from, to: allowance.to, timeZone: allowance.timeZone, grantedAt: allowance.grantedAt } : null;
-  return { id, name, action, member, when, timeZone, asksFirst, paused, next, trigger, allowance: kept, allowable: allowable === true,
+  const reason = paused && pausedReason === "member_removed" ? ("member_removed" as const) : undefined;
+  const withEveryone = !paused && pausedWithEveryone === true ? true : undefined;
+  return { id, name, action, member, when, timeZone, asksFirst, paused, ...(reason ? { pausedReason: reason } : {}), ...(withEveryone ? { pausedWithEveryone: true } : {}), next, trigger, allowance: kept, allowable: allowable === true,
     allowanceOffer: allowanceOffer === true };
 }
 

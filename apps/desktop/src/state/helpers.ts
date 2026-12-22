@@ -255,6 +255,130 @@ export function replyChipFor(a: Away): ReplyChip | null {
 }
 const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram" };
 
+/** Shared monotone 1-to-1 matcher pairing unhydrated `local-N` user rows in `prevItems` to durable rows in `server`.
+ *  Durable user rows already in `prevItems` pre-claim their own server ids; eligible locals are grouped by sent text
+ *  and matched monotonically in arrival/server order via exact KxM DP maximizing matched count, then non-errored matches,
+ *  then minimizing sum of local indices, then total timestamp distance, then earlier server indices. */
+function matchLocalTwins<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
+  prevItems: readonly ChatItem[],
+  server: readonly T[],
+): Map<string, T> {
+  const matched = new Map<string, T>();
+  const serverIds = new Set(server.map((s) => s.id));
+  const claimed = new Set<string>();
+  for (const item of prevItems) {
+    if (item.kind === "user" && !item.leaving && !item.id.startsWith("local-") && serverIds.has(item.id)) {
+      claimed.add(item.id);
+    }
+  }
+  const groups = new Map<string, { item: MessageItem; origIdx: number }[]>();
+  for (let origIdx = 0; origIdx < prevItems.length; origIdx += 1) {
+    const item = prevItems[origIdx];
+    if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
+    const sent = item.sent ?? item.text;
+    let list = groups.get(sent);
+    if (!list) {
+      list = [];
+      groups.set(sent, list);
+    }
+    list.push({ item, origIdx });
+  }
+
+  for (const [sent, groupLocals] of groups) {
+    const candidates = server.filter(
+      (s) => (s.role === "user" || s.kind === "user") && !claimed.has(s.id) && s.text === sent,
+    );
+    if (candidates.length === 0) continue;
+
+    const selected = groupLocals.filter((g) => candidates.some((c) => c.ts >= g.item.ts - 120 && c.id !== g.item.id));
+    if (selected.length === 0) continue;
+
+    const k = selected.length;
+    const m = candidates.length;
+    type Cell = { count: number; nonErrored: number; sumLocalIdx: number; cost: number; sumIdx: number };
+    const better = (a: Cell, b: Cell): boolean =>
+      a.count !== b.count
+        ? a.count > b.count
+        : a.nonErrored !== b.nonErrored
+          ? a.nonErrored > b.nonErrored
+          : a.sumLocalIdx !== b.sumLocalIdx
+            ? a.sumLocalIdx < b.sumLocalIdx
+            : a.cost !== b.cost
+              ? a.cost < b.cost
+              : a.sumIdx < b.sumIdx;
+    const dp: Cell[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: m + 1 }, () => ({ count: 0, nonErrored: 0, sumLocalIdx: 0, cost: 0, sumIdx: 0 })),
+    );
+    const choice: ("skipI" | "skipJ" | "match")[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: m + 1 }, () => "skipI"),
+    );
+
+    for (let i = 1; i <= k; i += 1) {
+      const localItem = selected[i - 1].item;
+      for (let j = 1; j <= m; j += 1) {
+        const candItem = candidates[j - 1];
+        let best = dp[i - 1][j];
+        let dir: "skipI" | "skipJ" | "match" = "skipI";
+        if (better(dp[i][j - 1], best)) {
+          best = dp[i][j - 1];
+          dir = "skipJ";
+        }
+        if (candItem.ts >= localItem.ts - 120 && candItem.id !== localItem.id) {
+          const prev = dp[i - 1][j - 1];
+          const paired: Cell = {
+            count: prev.count + 1,
+            nonErrored: prev.nonErrored + (localItem.error ? 0 : 1),
+            sumLocalIdx: prev.sumLocalIdx + (localItem.error ? 0 : i - 1),
+            cost: prev.cost + Math.abs(candItem.ts - localItem.ts),
+            sumIdx: prev.sumIdx + (j - 1),
+          };
+          if (better(paired, best)) {
+            best = paired;
+            dir = "match";
+          }
+        }
+        dp[i][j] = best;
+        choice[i][j] = dir;
+      }
+    }
+
+    const groupPairs: [string, T][] = [];
+    let i = k;
+    let j = m;
+    while (i > 0 && j > 0) {
+      const dir = choice[i][j];
+      if (dir === "match") {
+        groupPairs.push([selected[i - 1].item.id, candidates[j - 1]]);
+        i -= 1;
+        j -= 1;
+      } else if (dir === "skipI") {
+        i -= 1;
+      } else {
+        j -= 1;
+      }
+    }
+    groupPairs.reverse();
+    for (const [localId, twin] of groupPairs) {
+      claimed.add(twin.id);
+      matched.set(localId, twin);
+    }
+  }
+  return matched;
+}
+
+/** Returns 1-to-1 `[localId, durableId]` pairs in arrival order for every unhydrated `local-N` user row in `prevItems`
+ *  that `res.messages` replaces, matching monotonically by timestamp and claiming each durable row at most once. */
+export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
+  const matched = matchLocalTwins(prevItems, messages);
+  const pairs: [string, string][] = [];
+  for (const item of prevItems) {
+    if (item.kind !== "user") continue;
+    const twin = matched.get(item.id);
+    if (twin) pairs.push([item.id, twin.id]);
+  }
+  return pairs;
+}
+
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
 export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
@@ -280,6 +404,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   const lastUser = [...server].reverse().find((m) => m.kind === "user");
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
   const ids = new Set(server.map((m) => m.id));
+  const localTwins = matchLocalTwins(chat.items, server);
   const lastServerTs = server.length ? server[server.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
     if (i.kind !== "user" && i.kind !== "assistant") return true;
@@ -299,9 +424,9 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
       const said = i.text.trim();
       return !server.some((s) => s.kind === "assistant" && s.text.trim() === said);
     }
-    if (i.id.startsWith("local-")) {
+    if (i.kind === "user" && i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;
-      const twin = server.find((s) => s.kind === "user" && s.text === sent && s.ts >= i.ts - 120);
+      const twin = localTwins.get(i.id);
       // what this app already saw (the send went through) stays read until the history says when
       if (twin && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
