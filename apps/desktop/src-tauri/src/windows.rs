@@ -1528,7 +1528,7 @@ impl Windows {
 /// for any other session) and an answer to one of its asks (`core_lane_answer`), which checks the lane and its display before and
 /// right before the answer, and goes through the core's one answer path. Item 221d: a message to that lane and a Stop of its turn
 /// (`core_lane_send`, `core_lane_stop`), each checked as the answer is. Item 221e: a send is held for main's page, which sends it through its own
-/// send, a Stop names the turn it was shown, and the window reads where its held messages are and takes one back before main took it
+/// send, a Stop names the turn it was shown (or a kept lane's `cl-` `turn_id` since item 221l), and the window reads where its held messages are and takes one back before main took it
 /// (`core_lane_held`, `core_lane_unsend`), each narrowed to that lane and its display. Taking held messages and settling them
 /// (`core_lane_take`, `core_lane_settle`) is main's alone. Item 221j: the running turn's streamed words of that lane, which the journal
 /// never keeps (`core_lane_stream`), checked as `core_lane_held` is. Nothing else of the

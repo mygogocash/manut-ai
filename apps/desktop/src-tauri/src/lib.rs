@@ -2789,11 +2789,19 @@ async fn core_lane_send(webview: tauri::Webview, shell: State<'_, Shell>, window
 /// The event main's page hears when a lane's own window held a message for it (item 221e). Its payload is the session's id alone.
 pub(crate) const LANE_HELD_EVENT: &str = "lane-held";
 
-/// Stop turn `turn` of the lane a second window shows (items 221d and 221e), from that window, checked as `core_lane_send` is. The
-/// window names the turn it was shown; one that has ended is not stopped, nor is the turn after it, and the window is told so
-/// ([`agent_chat::ChatSessions::lane_stop`]).
+/// Stop turn `turn` (or kept lane turn `turn_id`, item 221l) of the lane a second window shows (items 221d, 221e and 221l), from that
+/// window, checked as `core_lane_send` is. The window names the turn it was shown; one that has ended is not stopped, nor is the turn
+/// after it, and the window is told so ([`agent_chat::ChatSessions::lane_stop_target`]).
 #[tauri::command]
-async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, windows: State<'_, windows::Windows>, session: String, display: u64, turn: u64) -> Result<session_core::lane_commands::LaneReceipt, String> {
+async fn core_lane_stop(
+    webview: tauri::Webview,
+    shell: State<'_, Shell>,
+    windows: State<'_, windows::Windows>,
+    session: String,
+    display: u64,
+    turn: Option<u64>,
+    turn_id: Option<String>,
+) -> Result<session_core::lane_commands::LaneReceipt, String> {
     let wanted = (session.clone(), display);
     if windows.shown_lane(webview.label()).as_ref() != Some(&wanted) {
         return Err(NOT_SHOWN.into());
@@ -2801,7 +2809,7 @@ async fn core_lane_stop(webview: tauri::Webview, shell: State<'_, Shell>, window
     let chats = shell.chats.clone();
     let app = webview.app_handle().clone();
     let label = webview.label().to_string();
-    tauri::async_runtime::spawn_blocking(move || chats.lane_stop(&session, turn, &|| still_shows(&app, &label, &wanted)))
+    tauri::async_runtime::spawn_blocking(move || chats.lane_stop_target(&session, turn, turn_id.as_deref(), &|| still_shows(&app, &label, &wanted)))
         .await
         .map_err(|e| e.to_string())
 }

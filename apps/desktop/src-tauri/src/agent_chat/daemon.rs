@@ -627,6 +627,7 @@ fn blobs(bytes: &[u8]) -> Result<Vec<&[u8]>, String> {
 
 #[derive(Clone)]
 pub(super) struct Remote {
+    key: String,
     record: SessionRecord,
     client: Arc<Client>,
     state: Arc<Mutex<State>>,
@@ -819,6 +820,50 @@ fn write_bound(agent: &str, input: &Input) -> usize {
         _ => 0,
     };
     body.saturating_add(ROOM)
+}
+
+/// Write one input to a kept lane's adapter and daemon while holding its state lock (used by both `remote_input` and
+/// `remote_lane_stop` so every kept-lane write obeys the exact same bounds, tape entry, and history-missing rules).
+fn send_remote_input(remote: &Remote, state: &mut State, input: Input) -> Result<(), String> {
+    if state.exited {
+        return Err("the agent has ended".into());
+    }
+    if state.replaying {
+        return Err("lane is still being handed back".into());
+    }
+    // Without a whole history this adapter's turn, asks and request numbers are unknown, so nothing is written
+    // through it, a Stop included: only the page's own Stop and Resume buttons, which close the process, act here.
+    if state.history_missing {
+        return Err("lane is running without history; Stop or Resume first".into());
+    }
+    let saved = SavedInput::new(input.clone());
+    let tape = serde_json::to_vec(&Entry::Input {
+        offset: state.offset,
+        saved,
+    })
+    .map_err(|e| e.to_string())?;
+    // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was: its entry, and
+    // what its write to the agent can hold at most (153h review), against the limits `lane_input` checks.
+    if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX
+        || write_bound(&remote.record.label, &input).saturating_add(tape.len())
+            > crate::term_daemon::client::LANE_INPUT_MAX
+    {
+        return Err("lane input is too large for the terminal helper".into());
+    }
+    let step = state.adapter.on_input(input)?;
+    let result = remote
+        .client
+        .lane_input(&remote.record.id, &bytes(&step.write), &tape);
+    if result.is_err() {
+        // The adapter now expects a reply the agent may never have been sent. It stops being live, and nothing is
+        // retried by itself: the page offers Stop and Resume, and a later attach rebuilds from the daemon's tape.
+        state.history_missing = true;
+        without_history(&remote.sink);
+        return result;
+    }
+    let events = state.stamp(step.events);
+    emit(&remote.sink, events);
+    result
 }
 
 /// The refusal of a start for a session whose lane the helper may keep, when the helper cannot be asked: the page keeps the
@@ -1030,6 +1075,7 @@ impl ChatSessions {
         remotes.insert(
             id,
             Remote {
+                key: old.key.clone(),
                 record,
                 client: client.clone(),
                 state,
@@ -1140,7 +1186,7 @@ impl ChatSessions {
             return Some(Err(e));
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.publish(id, Remote { record, client, state, sink });
+        self.publish(id, Remote { key: key.to_string(), record, client, state, sink });
         Some(Ok(id))
     }
 
@@ -1206,7 +1252,8 @@ impl ChatSessions {
             .unwrap()
             .1
             .to_owned();
-        let daemon_id = format!("lane-{}-{suffix}", seed.key);
+        let key = seed.key.clone();
+        let daemon_id = format!("lane-{key}-{suffix}");
         state.id = daemon_id.clone();
         let first_events = state.stamp(first.events);
         let state = Arc::new(Mutex::new(state));
@@ -1248,58 +1295,75 @@ impl ChatSessions {
         emit(&sink, first_events);
         emit(&sink, vec![ev("session.live", json!({}))]);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.publish(id, Remote { record, client, state, sink });
+        self.publish(id, Remote { key, record, client, state, sink });
         Ok(id)
     }
 
     pub(super) fn remote_input(&self, id: u32, input: Input) -> Option<Result<(), String>> {
         let remote = self.remote.lock().unwrap().get(&id).cloned()?;
         let mut state = remote.state.lock().unwrap();
+        Some(send_remote_input(&remote, &mut state, input))
+    }
+
+    /// The newest kept lane open for SESSIONS row `session` (item 221l), or None when none is attached here.
+    fn remote_lane_chat(&self, session: &str) -> Option<u32> {
+        self.remote
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(_, remote)| remote.key == session)
+            .map(|(id, _)| *id)
+            .max()
+    }
+
+    /// Stop turn `turn_id` (`cl-<16hex>-<n>`, `turns::lane_row_id`) of SESSIONS row `session`'s kept lane and no other (item 221l).
+    /// Takes the chat's stop gate so no concurrent send or steer can start a turn between the check and the interrupt, and keeps the
+    /// lane's state locked from checking its adapter through writing `Input::Interrupt` so no output or exit from the helper can
+    /// land in between either. Re-checks `shows` right before writing (rule 4). Refuses a lane that is replaying or missing its
+    /// history without touching it (`not_taken`), an idle or exited lane (`not_running`), and a running turn whose row id differs
+    /// (`ended`).
+    pub(super) fn remote_lane_stop(
+        &self,
+        session: &str,
+        turn_id: &str,
+        shows: &dyn Fn() -> bool,
+    ) -> crate::session_core::lane_commands::LaneReceipt {
+        use crate::session_core::lane_commands::LaneReceipt;
+        let Some(id) = self.remote_lane_chat(session) else {
+            return LaneReceipt::refused("gone");
+        };
+        // Same lock order as `ChatSessions::input`: per-chat stop gate -> `self.remote` -> `remote.state`.
+        let gate = self.gate(id);
+        let _gate = gate.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(remote) = self.remote.lock().unwrap().get(&id).cloned() else {
+            return LaneReceipt::refused("gone");
+        };
+        if remote.key != session {
+            return LaneReceipt::refused("gone");
+        }
+        let mut state = remote.state.lock().unwrap();
         if state.exited {
-            return Some(Err("the agent has ended".into()));
+            return LaneReceipt::refused("not_running");
         }
-        if state.replaying {
-            return Some(Err("lane is still being handed back".into()));
+        if state.replaying || state.history_missing {
+            return LaneReceipt::refused("not_taken");
         }
-        // Without a whole history this adapter's turn, asks and request numbers are unknown, so nothing is written
-        // through it, a Stop included: only the page's own Stop and Resume buttons, which close the process, act here.
-        if state.history_missing {
-            return Some(Err(
-                "lane is running without history; Stop or Resume first".into()
-            ));
+        if !state.adapter.in_turn() {
+            return LaneReceipt::refused("not_running");
         }
-        let saved = SavedInput::new(input.clone());
-        let tape = match serde_json::to_vec(&Entry::Input {
-            offset: state.offset,
-            saved,
-        }) {
-            Ok(b) => b,
-            Err(e) => return Some(Err(e.to_string())),
-        };
-        // Refused before the adapter changes, so a message that cannot travel leaves the lane exactly as it was: its entry, and
-        // what its write to the agent can hold at most (153h review), against the limits `lane_input` checks.
-        if tape.len() > crate::term_daemon::client::LANE_TAPE_MAX
-            || write_bound(&remote.record.label, &input).saturating_add(tape.len()) > crate::term_daemon::client::LANE_INPUT_MAX
+        if state.turns == 0
+            || state.id.is_empty()
+            || crate::session_core::turns::lane_row_id(&state.id, state.turns) != turn_id
         {
-            return Some(Err("lane input is too large for the terminal helper".into()));
+            return LaneReceipt::refused("ended");
         }
-        let step = match state.adapter.on_input(input) {
-            Ok(s) => s,
-            Err(e) => return Some(Err(e)),
-        };
-        let result = remote
-            .client
-            .lane_input(&remote.record.id, &bytes(&step.write), &tape);
-        if result.is_err() {
-            // The adapter now expects a reply the agent may never have been sent. It stops being live, and nothing is
-            // retried by itself: the page offers Stop and Resume, and a later attach rebuilds from the daemon's tape.
-            state.history_missing = true;
-            without_history(&remote.sink);
-            return Some(result);
+        if !shows() {
+            return LaneReceipt::refused("not_shown");
         }
-        let events = state.stamp(step.events);
-        emit(&remote.sink, events);
-        Some(result)
+        match send_remote_input(&remote, &mut state, Input::Interrupt) {
+            Ok(()) => LaneReceipt::Stopped,
+            Err(_) => LaneReceipt::refused("not_taken"),
+        }
     }
 
     /// A note the app adds beside the agent's own events. It is no part of the agent's stream, so a replay never repeats it.
