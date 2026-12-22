@@ -23,7 +23,7 @@ vi.mock("../sessions/sessions", () => ({
 }));
 vi.mock("../state/store", () => ({ getStore: () => ({ actions: { openSession: (id: string) => void world.opened.push(id) } }) }));
 
-const { holdNote, heldNotes, dropHeld, resetHeld, pullKey, settleHeld } = await import("./pullNotes");
+const { holdNote, heldNotes, dropHeld, removeHeldNote, resetHeld, pullKey, settleHeld } = await import("./pullNotes");
 const { getCarried, noteChip, setCarryStorage, NOTES_MAX } = await import("../chat/box/carry");
 
 const row: BoardRow = { source: "github", repo: "o/r", folder: "/code/shop", pull: { number: 12, title: "T", url: "u", head: "fix/x", base: "main", state: "open", labels: [], author: "noi", created: 1, updated: 2, checks: null, review: "changes", conflict: false, same: false } };
@@ -83,5 +83,18 @@ describe("notes held for a request's lane", () => {
     expect(getCarried("agent:s1:chat")).toHaveLength(1);
     expect(heldNotes(pullKey(row))).toHaveLength(0);
     expect(heldNotes("github:o/r:13")).toHaveLength(1);
+  });
+
+  it("preserves revision anchors on held notes and lets the reviewer remove an individual note before settling", () => {
+    const first = noteChip("+const x = 1;", "Note 1", {}, "h-1", { file: "src/a.ts", range: { from: 1, to: 1, side: "new" } }, { anchorRev: "pr-sha-1", anchorStatus: "valid" })!;
+    const second = noteChip("+const y = 2;", "Note 2", {}, "h-2", { file: "src/b.ts", range: { from: 2, to: 2, side: "new" } }, { anchorRev: "pr-sha-1", anchorStatus: "valid" })!;
+    expect(holdNote(row, first)).toBeNull();
+    expect(holdNote(row, second)).toBeNull();
+    removeHeldNote(pullKey(row), "h-1");
+    const left = heldNotes(pullKey(row));
+    expect(left).toHaveLength(1);
+    expect(left[0].id).toBe("h-2");
+    expect(left[0].anchorRev).toBe("pr-sha-1");
+    expect(left[0].anchorStatus).toBe("valid");
   });
 });

@@ -1,0 +1,177 @@
+/* Unsent review batch and revision-bound anchor status (UX E04, #1118).
+   Uses shared theme tokens, 44px touch targets, hover-media gating, and forced-colors borders. */
+
+.rnb {
+  flex: none;
+  max-height: 44%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--aui-ink);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+
+.rnb:focus {
+  outline: none;
+}
+
+.rnb-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.rnb-title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--aui-ink);
+}
+
+.rnb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+
+.rnb-rev {
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  padding: 1px 6px;
+  border-radius: var(--rad-sm);
+  background: var(--aui-subtle);
+  color: var(--aui-ink);
+}
+
+.rnb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.rnb-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+}
+
+.rnb-item[data-status="moved"] {
+  border-color: var(--aui-warning);
+  background: var(--warnbg);
+}
+
+.rnb-item[data-status="missing"] {
+  border-color: var(--aui-danger);
+  background: var(--errbg);
+}
+
+.rnb-item[data-refused="true"] {
+  border-color: var(--aui-danger);
+  background: var(--errbg);
+}
+
+.rnb-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.rnb-anchor {
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--aui-ink);
+  overflow-wrap: anywhere;
+}
+
+.rnb-note {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  color: var(--aui-ink);
+  overflow-wrap: anywhere;
+}
+
+.rnb-quote {
+  margin: 0;
+  padding: 4px 8px;
+  border-left: 2px solid var(--aui-border-strong);
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+  color: var(--aui-muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 64px;
+  overflow-y: auto;
+}
+
+.rnb-shift {
+  margin: 0;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  color: var(--aui-ink);
+}
+
+.rnb-item-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rnb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--aui-border);
+}
+
+.rnb-local {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+
+.rnb-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+@media (forced-colors: active) {
+  .rnb,
+  .rnb-item {
+    border: 1px solid CanvasText;
+  }
+  .rnb-item[data-status="moved"],
+  .rnb-item[data-status="missing"] {
+    border: 2px solid Highlight;
+  }
+}

@@ -54,6 +54,24 @@ export interface Scope {
 /** Every shop a chip's content has passed through: the shop it was made under and the shops its chat took in. */
 const shopsOf = (s: Scope): string[] => [...(s.shop !== undefined ? [s.shop] : []), ...(s.through ?? [])];
 
+/** Anchor validity for a revision-bound code or visual review note (UX E04, #1118). */
+export type AnchorStatus = "valid" | "moved" | "missing";
+
+/** Visual element anchor captured from a preview pick so later revisions can detect moved or missing targets. */
+export interface VisualAnchor {
+  tag: string;
+  component: string | null;
+  selector?: string;
+  text?: string;
+}
+
+/** Optional revision metadata attached to a note chip. */
+export interface NoteAnchorMeta {
+  anchorRev?: string;
+  anchorStatus?: AnchorStatus;
+  visualAnchor?: VisualAnchor;
+}
+
 /** A note on a selection. `more`: characters of the selection left out past QUOTE_MAX (0: none). */
 export interface NoteChip {
   kind: "note";
@@ -64,6 +82,12 @@ export interface NoteChip {
   scope: Scope;
   /** Where the quote is, for lines selected in a diff (item 146); none for a note on any other text. */
   at?: NoteAt;
+  /** Revision or preview generation that this note was anchored to (UX E04, #1118). */
+  anchorRev?: string;
+  /** Whether the anchor still matches the current revision without silently jumping. */
+  anchorStatus?: AnchorStatus;
+  /** Visual selector and component metadata for preview picks. */
+  visualAnchor?: VisualAnchor;
 }
 
 /** Another chat's context: `ref` names that chat (so the same one is not brought twice), `text` is exactly what goes. */
@@ -96,11 +120,25 @@ let seq = 0;
 const newId = () => `c${Date.now().toString(36)}${(seq += 1)}`;
 
 /** A note chip for `selection` with the person's `note` (one line, at most NOTE_MAX), or null for an empty selection. `at` is where
- *  the selection is, when it was lines of a diff. */
-export function noteChip(selection: string, note: string, scope: Scope, id: string = newId(), at?: NoteAt): NoteChip | null {
+ *  the selection is, when it was lines of a diff. `meta` optionally attaches a revision-bound anchor (UX E04, #1118). */
+export function noteChip(selection: string, note: string, scope: Scope, id: string = newId(), at?: NoteAt, meta?: NoteAnchorMeta): NoteChip | null {
   const { quote, more } = cutQuote(selection);
   if (!quote.trim()) return null;
-  return { kind: "note", id, quote, more, note: note.replace(/\s+/g, " ").trim().slice(0, NOTE_MAX), scope, ...(at ? { at } : {}) };
+  const anchorRev = meta?.anchorRev?.trim().slice(0, 120) || undefined;
+  const anchorStatus = meta?.anchorStatus && ANCHOR_STATUSES.includes(meta.anchorStatus) ? meta.anchorStatus : undefined;
+  const visualAnchor = meta?.visualAnchor ? readVisualAnchor(meta.visualAnchor) : undefined;
+  return {
+    kind: "note",
+    id,
+    quote,
+    more,
+    note: note.replace(/\s+/g, " ").trim().slice(0, NOTE_MAX),
+    scope,
+    ...(at ? { at } : {}),
+    ...(anchorRev ? { anchorRev } : {}),
+    ...(anchorStatus ? { anchorStatus } : {}),
+    ...(visualAnchor ? { visualAnchor } : {}),
+  };
 }
 
 /** Where a note's lines are, as it says it: `src/a.ts:L12-L18`, `src/a.ts:L12` for one line, the file alone when no hunk header
@@ -230,7 +268,20 @@ const isScope = (v: unknown): v is Scope => {
 };
 
 const SIDES: readonly RangeSide[] = ["new", "old", "mixed"];
+const ANCHOR_STATUSES: readonly AnchorStatus[] = ["valid", "moved", "missing"];
 const FILE_MAX = 500;
+const REV_MAX = 120;
+
+function readVisualAnchor(v: unknown): VisualAnchor | undefined {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.tag !== "string" || !o.tag.trim()) return undefined;
+  const tag = o.tag.trim().slice(0, 64);
+  const component = typeof o.component === "string" ? o.component.slice(0, 120) : o.component === null ? null : null;
+  const selector = typeof o.selector === "string" && o.selector.trim() ? o.selector.trim().slice(0, 200) : undefined;
+  const text = typeof o.text === "string" && o.text.trim() ? o.text.trim().slice(0, 200) : undefined;
+  return { tag, component, ...(selector ? { selector } : {}), ...(text ? { text } : {}) };
+}
 
 /** A saved note's place, or undefined when it is not one: a file name, and a range only when both numbers are whole and above zero
  *  with the first not past the last, and a side that is known. */
@@ -260,7 +311,23 @@ function readChip(v: unknown): Carried | null {
   if (c.kind === "note" && quote?.trim() && note !== null) {
     const more = typeof c.more === "number" && Number.isInteger(c.more) && c.more > 0 ? c.more : 0;
     const at = readAt(c.at);
-    return { kind: "note", id, quote: quote.slice(0, QUOTE_MAX), more, note: note.slice(0, NOTE_MAX), scope: c.scope, ...(at ? { at } : {}) };
+    const revRaw = str("anchorRev")?.trim();
+    const anchorRev = revRaw ? revRaw.slice(0, REV_MAX) : undefined;
+    const statusRaw = str("anchorStatus");
+    const anchorStatus = statusRaw && ANCHOR_STATUSES.includes(statusRaw as AnchorStatus) ? (statusRaw as AnchorStatus) : undefined;
+    const visualAnchor = readVisualAnchor(c.visualAnchor);
+    return {
+      kind: "note",
+      id,
+      quote: quote.slice(0, QUOTE_MAX),
+      more,
+      note: note.slice(0, NOTE_MAX),
+      scope: c.scope,
+      ...(at ? { at } : {}),
+      ...(anchorRev ? { anchorRev } : {}),
+      ...(anchorStatus ? { anchorStatus } : {}),
+      ...(visualAnchor ? { visualAnchor } : {}),
+    };
   }
   const ref = str("ref");
   const title = str("title");

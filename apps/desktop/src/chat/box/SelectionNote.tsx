@@ -11,6 +11,7 @@ import { isMac } from "../../app/shortcuts";
 import { composing } from "../../lib/ime";
 import { Popover } from "../../ui";
 import { pickedFromRange, type NoteAt } from "../activity/diffNote";
+import { recordReviewNote } from "../../code/reviewNotes";
 import { atText, carry, noteChip, QUOTE_MAX, type NoteChip, type Scope } from "./carry";
 import "../cards/cards.css";
 import "./carry.css";
@@ -57,6 +58,8 @@ export interface NoteTarget {
   within: RefObject<HTMLElement | null>;
   into: (chip: NoteChip) => "notes" | "threads" | "same" | null;
   hint?: string;
+  /** Revision identifier attached to notes created in this review target (UX E04, #1118). */
+  revision?: string;
 }
 
 export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey: string; scope: Scope; box: RefObject<HTMLElement | null>; target?: NoteTarget; onDone?: () => void }) {
@@ -103,9 +106,13 @@ export function SelectionNote({ chatKey, scope, box, target, onDone }: { chatKey
   };
   const add = () => {
     if (!open) return;
-    const chip = noteChip(open.text, note, scope, undefined, open.at);
+    const revEl = rootRef.current()?.querySelector<HTMLElement>("[data-revision]") ?? rootRef.current()?.closest<HTMLElement>("[data-revision]");
+    const anchorRev = target?.revision ?? revEl?.dataset.revision ?? undefined;
+    const meta = anchorRev || open.at ? { anchorRev: anchorRev ?? "local", anchorStatus: "valid" as const } : undefined;
+    const chip = noteChip(open.text, note, scope, undefined, open.at, meta);
     if (!chip) return close(true);
     if ((target ? target.into(chip) : carry(chatKey, chip)) === "notes") return setFull(true);
+    if (!target && open.at) recordReviewNote(chatKey, chip, { kind: "code", rev: meta?.anchorRev });
     document.getSelection()?.removeAllRanges();
     setSel(null);
     close(true);

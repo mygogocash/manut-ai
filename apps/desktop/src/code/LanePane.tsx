@@ -57,6 +57,11 @@ import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
 import { isLive, previewSecrets } from "./previewRun";
 import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
+import { chatScope } from "../chat/box/scope";
+import { withThrough } from "../chat/box/carry";
+import { getSessions } from "../sessions/sessions";
+import { applyRevision, revisionSnapshotFromDiffFiles } from "./reviewNotes";
+import { ReviewNotesBatch } from "./ReviewNotesBatch";
 
 
 const VIEWS: readonly PaneView[] = ["diff", "preview", "tests", "files"];
@@ -121,6 +126,10 @@ export interface LanePaneProps {
   /** What the line's close does, given the button that was pressed so focus can leave it first. Without it the line is drawn with no close,
    *  as it has no link without `onSettings`. */
   onHintClose?: (opener: HTMLElement) => void;
+  /** Current diff/preview revision identifier used to anchor new notes (UX E04, #1118). */
+  revision?: string;
+  /** Unsent review batch and stale-anchor resolution tray rendered above the active view when notes exist. */
+  reviewBatch?: ReactNode;
 }
 
 function PreviewPane({ needs, asked, onAdd, preview, samples }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples">) {
@@ -216,11 +225,11 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose, revision, reviewBatch }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
-    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...((view === "diff" && prefs.layout === "split") || view === "files" ? { "data-wide": "" } : {})}>
+    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-revision={revision} data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...((view === "diff" && prefs.layout === "split") || view === "files" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
           // the kit's chip (item 328: the Developer view is drawn by the approved controls); each carries the key that does the same
@@ -260,6 +269,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         {view === "files" && filePane}
         {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} />}
       </div>
+      {reviewBatch}
     </aside>
   );
 }
@@ -398,6 +408,17 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     onReload: () => setReloads((n) => n + 1),
     design,
   };
+  const currentRev = useMemo(() => {
+    const fileSig = files.map((f) => `${f.path}:${f.diffHash ?? `${f.kind}:${f.added}:${f.removed}`}`).join("|");
+    return `rev:${mark || "0"}:${reloads}:${fileSig ? fileSig.slice(0, 24) : "clean"}`;
+  }, [files, mark, reloads]);
+  useEffect(() => {
+    if (!files.length) return;
+    applyRevision(chatKey, revisionSnapshotFromDiffFiles(currentRev, files));
+  }, [chatKey, currentRev, files]);
+  const sessionRec = getSessions().byKey(chatKey);
+  const targetScope = withThrough(chatKey, chatScope(chatKey, null, sessionRec, null));
+  const targetLabel = sessionRec?.lane?.name ?? chatKey;
   return (
     <LanePaneView
       view={view}
@@ -433,6 +454,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       onSettings={openCodeSettings}
       hintShown={hint.shown}
       onHintClose={hint.close}
+      revision={currentRev}
+      reviewBatch={<ReviewNotesBatch chatKey={chatKey} targetLabel={targetLabel} targetScope={targetScope} currentRev={currentRev} />}
     />
   );
 }
