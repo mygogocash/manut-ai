@@ -303,7 +303,7 @@ export function WorkProjectionView(p: WorkProjectionViewProps) {
                     onClick={() => p.onOpenJob(job.id, openFocusId)}
                     data-testid={openFocusId}
                   >
-                    {t("hchat.tasks.openJob")}
+                    {job.resultIds.length > 0 ? t("history.res.reopen") : t("hchat.tasks.openJob")}
                   </button>
                 </div>
               </li>
