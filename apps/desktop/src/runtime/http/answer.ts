@@ -18,6 +18,7 @@ import { MEMBER_TEMPLATES } from "../mission";
 import { memberRemovedOf } from "./approvals";
 import type { Answer } from "./session";
 import { isObj } from "../../lib/guards";
+import { deriveDeliveryStage, type DeliveryStage } from "../../chat/cards/reconcileOp";
 
 const OWNER_LINK = "owner-link";
 
@@ -30,6 +31,24 @@ export interface Closing {
 }
 
 export type Outcome = { ok: true; delivery?: "failed" | "unknown" } | { ok: false; code: string; words: string; closing?: Closing };
+
+/** Reads the explicit delivery stage (separating accepted vs delivered vs read vs failed vs unknown)
+ *  and existing operation ID from a decide response without altering `outcomeOf`'s contract (item #1153, UX B02). */
+export function deliveryStageOf(answer: Answer): { readonly stage: DeliveryStage; readonly operationId?: string } | null {
+  if (answer.kind !== "ok" || !isObj(answer.json)) return null;
+  const result = answer.json.result;
+  if (!isObj(result) || result.ok !== true) return null;
+  const action = typeof answer.json.action === "string" ? answer.json.action : undefined;
+  const decision = isObj(result.decision) ? result.decision : undefined;
+  const operationId = typeof decision?.requestId === "string" && decision.requestId ? decision.requestId : undefined;
+  const receipt = isObj(answer.json.receipt) ? answer.json.receipt : undefined;
+  const stage = deriveDeliveryStage({
+    actionState: action,
+    ...(typeof receipt?.delivered === "boolean" ? { providerDelivered: receipt.delivered } : {}),
+    ...(typeof receipt?.read === "boolean" ? { providerRead: receipt.read } : {}),
+  });
+  return { stage, ...(operationId ? { operationId } : {}) };
+}
 
 export interface AnswerContext {
   /** the kind of what was answered, which says who may decide it */

@@ -150,4 +150,16 @@ export const card: Record<keyof typeof en, string> = {
   "card.review.armed": "2단계가 준비되었어요. 확인 후 보내기를 누르거나 Escape로 취소하세요.",
   "card.review.wrongWorkspace": "워크스페이스가 바뀌었어요. 확인하기 전에 {workspace}로 돌아가세요.",
   "card.review.gone": "이 요청은 더 이상 대기 중이 아니에요. 아무것도 보내지 않았어요.",
+  // item #1153 (UX B02): lost-ack reconciliation and delivery stage separation
+  "card.checkStatus": "상태 확인",
+  "card.checkingStatus": "확인 중…",
+  "card.opRef": "작업 {id}",
+  "card.stage.accepted": "접수됨",
+  "card.stage.delivered": "전달됨",
+  "card.stage.readNotReported": "읽음: 보고되지 않음",
+  "card.stage.read": "읽음",
+  "card.stage.waiting": "전달 대기 중",
+  "card.stage.unconfirmed": "결과 미확인 · 다시 시도하기 전에 상태를 확인하세요",
+  "card.reconciledSent": "상태 확인됨 · 한 번만 전송되었어요",
+  "card.reconciledStillUnknown": "아직 확인되지 않았어요. 다시 보내지 않았어요.",
 };

@@ -103,4 +103,8 @@ export const ja: OwnerStrings = {
   confirmCancelled: "確認を取り消しました。何も送信されていません。",
   confirmDisarmed: "内容が変わりました。もう一度確認してください。",
   armedAnnouncement: "ステップ 2 の準備ができました。確認して送信するか、Escape キーで取り消してください。",
+  checkStatus: "状況を確認",
+  checkingStatus: "状況を確認中…",
+  stageAccepted: "受付済み・送信確認待ち・既読：未報告",
+  stageDelivered: "受付済み・送信済み・既読：未報告",
 };

@@ -18,12 +18,24 @@ import { shopAskLines } from "../../lib/shops";
 import { askOpen } from "../../state/selectors";
 import type { AnswerRun, ReviseRun } from "../../state/createStore";
 import { ASK_WORDS_MAX, askWords } from "../../lib/askWords";
+import { maskSecrets, revealHidden } from "../../lib/secrets";
+import { runtimeKind, startedRuntime } from "../../runtime";
+import { sharedHttpHost } from "../../runtime/http";
 import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { personAnswered } from "../../measures/dial";
 import { answerTicket, recordAnswer } from "../../app/answers";
 import { ALLOW_LABEL } from "./answerButtons";
+import {
+  deriveDeliveryStage,
+  getOperationRecord,
+  hasUncertainOperation,
+  reconcileLedgerOperation,
+  recordOperation,
+  type FetchedOperationStatus,
+  type OperationRecord,
+} from "./reconcileOp";
 
 // The card's buttons and the words of its settled line are data a lane's own window draws too, which must not reach this module (item
 // 221c): they live in answerButtons.ts and are named here as before.
@@ -103,6 +115,8 @@ export interface SettleOptions {
   /** Runs once the ask is reserved and before anything is sent. A second window publishes "pending" here, so every view shows the
    *  answer on its way before it goes. The ask is judged again after it. If it throws, nothing is sent. */
   readonly beforeSend?: () => Promise<void>;
+  /** True only for a single second-window retry after `laneOwner` held the prior lost answer for `RECONCILE_MS` and verified the ask still waits. */
+  readonly afterWindowReconcile?: boolean;
 }
 
 /** The runtime's words for a request that is over because someone decided it first, and for one that is over with no one's decision. */
@@ -190,6 +204,11 @@ function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revi
   // a stand-in store with no shops has no shop to be current
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
+  // Never re-dispatch an approval whose prior attempt lost its acknowledgment until reconciled via Check status (#1153),
+  // except a single explicit second-window retry after `laneOwner` completed its `RECONCILE_MS` wait while still open.
+  if (!(opts.from === "window" && opts.afterWindowReconcile) && hasUncertainOperation(bot, now.request_id, now.shop?.id, store.actions, now.revision ?? 1)) {
+    return { kind: "unknown", words: t("card.stage.unconfirmed") };
+  }
   return now;
 }
 
@@ -271,7 +290,171 @@ export async function settleApprovalOutcome(
   if (settled.kind === "accepted" && opts.from !== undefined) personAnswered(bot, item.request_id);
   // item 362: the same answer, counted for Needs you's "You answered N today" (app/answers.ts), once for the ask
   if (settled.kind === "accepted") countAnswer(began, askKey(bot, item.request_id, item.ask_gen), opts.from);
+  // item #1153: record uncertain / approved operations in the bounded reconciliation ledger so reload or duplicate tap never resends.
+  const live = canonical(store, bot, item.id).item;
+  const shopId = live?.shop?.id ?? item.shop?.id;
+  if (settled.kind === "unknown") {
+    recordOperation(
+      {
+        operationId: item.request_id,
+        requestId: item.request_id,
+        revision: live?.revision ?? item.revision ?? 1,
+        bot,
+        ...(shopId ? { shopId } : {}),
+        stage: "unknown",
+        note: settled.words,
+      },
+      store.actions,
+    );
+  } else if (settled.kind === "accepted" && choice === "once") {
+    const stage = deriveDeliveryStage({ delivery: live?.delivery ?? null, actionState: live?.delivery ? undefined : "approved" });
+    recordOperation(
+      {
+        operationId: item.request_id,
+        requestId: item.request_id,
+        revision: live?.revision ?? item.revision ?? 1,
+        bot,
+        ...(shopId ? { shopId } : {}),
+        stage,
+        ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+      },
+      store.actions,
+    );
+  } else if (settled.kind === "accepted") {
+    const stage =
+      choice === "deny"
+        ? "failed"
+        : deriveDeliveryStage({ delivery: live?.delivery ?? null, actionState: live?.delivery ? undefined : "approved" });
+    reconcileLedgerOperation(
+      bot,
+      item.request_id,
+      {
+        operationId: item.request_id,
+        stage,
+        ...(choice === "deny" ? { note: t(ALLOW_LABEL.deny) } : {}),
+        ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+      },
+      shopId,
+    );
+  }
   return settled;
+}
+
+/** Maps a reconciled operation stage explicitly to honest user-facing copy (never mislabels failed or accepted as sent once). */
+export function reconcileStatusText(
+  record: Pick<OperationRecord, "stage" | "note">,
+  live?: Pick<ApprovalItem, "resolved" | "sendFailed"> | null,
+): string {
+  switch (record.stage) {
+    case "delivered":
+    case "read":
+      return t("card.reconciledSent");
+    case "accepted":
+      return t("card.stage.waiting");
+    case "failed":
+      if (live?.sendFailed) return revealHidden(maskSecrets(live.sendFailed));
+      if (live?.resolved === "deny") return t(ALLOW_LABEL.deny);
+      return record.note ? revealHidden(maskSecrets(record.note)) : t("card.sendRefused");
+    case "unknown":
+      return t("card.reconciledStillUnknown");
+  }
+}
+
+export interface CheckApprovalStatusOptions {
+  /** Optional read-only refresher for callers or tests; never writes or switches views. */
+  readonly refresh?: () => Promise<FetchedOperationStatus | null | void>;
+}
+
+/** Read-only status reconciliation for an existing approval operation after lost acknowledgment or reopen (item #1153, UX B02).
+ *  Forces a fresh read without switching views away from Needs you and without ever calling respondApproval or reviseApproval. */
+export async function checkApprovalStatus(
+  store: Pick<Store, "getState"> & { actions: Partial<Pick<Store["actions"], "rereadAsks" | "reloadBots">> },
+  bot: string,
+  item: Pick<ApprovalItem, "id" | "request_id" | "revision" | "shop">,
+  opts?: CheckApprovalStatusOptions,
+): Promise<{ readonly record: OperationRecord; readonly reconciled: boolean; readonly text: string }> {
+  const initialLive = store.getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
+  const initialShopId = initialLive?.shop?.id ?? item.shop?.id;
+  const existing =
+    getOperationRecord(bot, item.request_id, initialShopId) ??
+    recordOperation({
+      operationId: item.request_id,
+      requestId: item.request_id,
+      revision: initialLive?.revision ?? item.revision ?? 1,
+      bot,
+      ...(initialShopId ? { shopId: initialShopId } : {}),
+      stage: deriveDeliveryStage({ delivery: initialLive?.delivery ?? null }),
+    });
+
+  let fetchedFromHost: FetchedOperationStatus | null = null;
+  try {
+    if (opts?.refresh) {
+      const out = await opts.refresh();
+      if (out) fetchedFromHost = { ...out, operationId: existing.operationId };
+    } else if (runtimeKind() === "http") {
+      const setting = startedRuntime();
+      if (setting.mode === "connected") {
+        const out = await sharedHttpHost(setting.origin).checkOperationStatus(existing.operationId);
+        if (out) fetchedFromHost = { ...out, operationId: existing.operationId };
+      }
+    } else if (typeof store.actions.rereadAsks === "function") {
+      await store.actions.rereadAsks();
+    } else if (typeof store.actions.reloadBots === "function") {
+      await store.actions.reloadBots();
+    }
+  } catch {
+    /* offline or unreachable check preserves unknown state without fabricating a result */
+  }
+
+  const live = store.getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
+  const shopId = live?.shop?.id ?? initialShopId;
+  let fetched: FetchedOperationStatus | null = fetchedFromHost;
+  if (!fetched && live) {
+    if (live.resolved) {
+      if (live.resolved === "deny") {
+        fetched = {
+          operationId: existing.operationId,
+          stage: "failed",
+          note: t(ALLOW_LABEL.deny),
+          ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+        };
+      } else if (live.sendFailed) {
+        fetched = {
+          operationId: existing.operationId,
+          stage: "failed",
+          note: live.sendFailed,
+          ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+        };
+      } else {
+        const stage = deriveDeliveryStage({
+          delivery: live.delivery ?? null,
+          actionState: live.delivery ? undefined : "approved",
+        });
+        fetched = {
+          operationId: existing.operationId,
+          stage,
+          ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+        };
+      }
+    } else if (live.expired) {
+      fetched = {
+        operationId: existing.operationId,
+        stage: "failed",
+        note: expiredLabel(live),
+      };
+    } else {
+      fetched = {
+        operationId: existing.operationId,
+        stage: "unknown",
+      };
+    }
+  }
+
+  const updated = fetched
+    ? (reconcileLedgerOperation(bot, item.request_id, fetched, shopId) ?? existing)
+    : existing;
+  const reconciled = updated.stage === "delivered" || updated.stage === "read" || updated.stage === "failed";
+  return { record: updated, reconciled, text: reconcileStatusText(updated, live) };
 }
 
 /** The one reservation every answer to an ask takes, its buttons and its Change alike (item 237n), so two presses at once never both

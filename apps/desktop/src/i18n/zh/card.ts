@@ -150,4 +150,16 @@ export const card: Record<keyof typeof en, string> = {
   "card.review.armed": "第 2 步已就绪。请点击确认并发送，或按 Escape 取消。",
   "card.review.wrongWorkspace": "你已切换工作区。请先返回 {workspace} 再确认。",
   "card.review.gone": "此请求已不再等待处理，没有发送任何内容。",
+  // item #1153 (UX B02): lost-ack reconciliation and delivery stage separation
+  "card.checkStatus": "检查状态",
+  "card.checkingStatus": "正在检查状态…",
+  "card.opRef": "操作 {id}",
+  "card.stage.accepted": "已受理",
+  "card.stage.delivered": "已送达",
+  "card.stage.readNotReported": "已读：未报告",
+  "card.stage.read": "已读",
+  "card.stage.waiting": "等待送达确认",
+  "card.stage.unconfirmed": "结果未确认 · 重试前请先检查状态",
+  "card.reconciledSent": "已核对确认 · 仅发送一次",
+  "card.reconciledStillUnknown": "仍未确认，未重复发送。",
 };

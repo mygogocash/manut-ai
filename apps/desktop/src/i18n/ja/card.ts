@@ -150,4 +150,16 @@ export const card: Record<keyof typeof en, string> = {
   "card.review.armed": "ステップ 2 の準備ができました。確認して送信するか、Escape キーで取り消してください。",
   "card.review.wrongWorkspace": "ワークスペースが切り替わりました。承認する前に {workspace} に戻ってください。",
   "card.review.gone": "このリクエストはすでに終了しています。何も送信されていません。",
+  // item #1153 (UX B02): lost-ack reconciliation and delivery stage separation
+  "card.checkStatus": "状況を確認",
+  "card.checkingStatus": "確認中…",
+  "card.opRef": "操作 {id}",
+  "card.stage.accepted": "受付済み",
+  "card.stage.delivered": "送信済み",
+  "card.stage.readNotReported": "既読：未報告",
+  "card.stage.read": "既読",
+  "card.stage.waiting": "送信確認待ち",
+  "card.stage.unconfirmed": "結果未確認・再送前に状況を確認してください",
+  "card.reconciledSent": "確認済み・1回だけ送信されました",
+  "card.reconciledStillUnknown": "まだ確認できません。再送信は行っていません。",
 };

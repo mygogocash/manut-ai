@@ -190,6 +190,10 @@ export type AppStrings = {
     confirmCancelled: string;
     confirmDisarmed: string;
     armedAnnouncement: string;
+    checkStatus: string;
+    checkingStatus: string;
+    stageAccepted: string;
+    stageDelivered: string;
   };
   /// Who may decide what, as approval-core's `mayDecide` says: a helper sees why a request waits for the owner.
   ownerOnly: (kind: string) => string;
@@ -761,6 +765,10 @@ export const en: AppStrings = {
     confirmCancelled: "Confirmation cancelled. Nothing was sent.",
     confirmDisarmed: "The request changed. Review and confirm again.",
     armedAnnouncement: "Step 2 ready. Confirm and send, or press Escape to cancel.",
+    checkStatus: "Check status",
+    checkingStatus: "Checking status…",
+    stageAccepted: "Accepted · Waiting for delivery · Read: not reported",
+    stageDelivered: "Accepted · Delivered · Read: not reported",
   },
   ownerOnly: (kind) => OWNER_ONLY[kind] ?? "Only the owner can decide this.",
   waitsFor: (owner) => `It waits for ${owner}.`,

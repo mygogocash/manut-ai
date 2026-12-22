@@ -203,4 +203,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ev.checkFirst": "もう一度試す前に確かめてください。二重に送られないようにするためです。",
   "rt.ev.approvedTried": "実行を試みる前に承認されました",
   "rt.ev.undoFailedOther": "送られたことは確認されていません。",
+  "rt.ev.stageLine": "受付済み・送信済み・既読：未報告",
+  "rt.ev.stageAccepted": "受付済み・送信確認待ち",
+  "rt.ev.checkStatus": "もう一度試す前に操作 {id} の状況を確認してください。自動再送は行っていません。",
 };
