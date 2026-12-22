@@ -168,21 +168,6 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
           <span className={`grow l1${row.notLooked ? " unread" : ""}`} title={row.title} data-testid="lane-title">
             {row.title}
           </span>
-          {attention && attention.duplicateTitle && attention.scopeLabel && (
-            <span className="lane-attention-scope mut" title={attention.scopeLabel} data-testid="lane-attention-scope">
-              {attention.scopeLabel}
-            </span>
-          )}
-          {attention && attention.needsAttention && attention.reasonText && (
-            <span
-              className="lane-attention-reason"
-              data-stale={attention.staleLocal ? "true" : undefined}
-              title={attention.reasonText}
-              data-testid="lane-attention-reason"
-            >
-              {attention.reasonText}
-            </span>
-          )}
           {/* Bypass or Full access in force (item 355b): the header's mark, with its words and its tooltip; information only */}
           {row.skipMode && (
             <span className="ss-head-skip lane-skip" data-testid="lane-skip-mark" data-mode={row.skipMode} title={modeHint(row.skipMode, row.agentId)}>
@@ -221,6 +206,21 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
             </span>
           )}
         </button>
+        {attention && attention.duplicateTitle && attention.scopeLabel && (
+          <span className="lane-attention-scope mut" title={attention.scopeLabel} data-testid="lane-attention-scope">
+            {attention.scopeLabel}
+          </span>
+        )}
+        {attention && attention.needsAttention && attention.reasonText && (
+          <span
+            className="lane-attention-reason"
+            data-stale={attention.staleLocal ? "true" : undefined}
+            title={attention.reasonText}
+            data-testid="lane-attention-reason"
+          >
+            {attention.reasonText}
+          </span>
+        )}
         {parts.needsYou && (
           <button type="button" className="lane-next" onClick={() => onOpen(row.id)} data-testid="lane-next-step">
             {t("lane.answer")}

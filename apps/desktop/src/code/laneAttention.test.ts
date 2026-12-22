@@ -218,8 +218,10 @@ describe("lane attention classification and filtering (UX E05, #1119)", () => {
     expect(pRows).toHaveLength(2);
     expect(pRows[0]!.keywords).toContain("waiting");
     expect(pRows[0]!.hint).toContain("alpha");
+    expect(pRows[0]!.keywords).toContain(pRows[0]!.hint);
     expect(pRows[1]!.keywords).toContain("failed");
     expect(pRows[1]!.hint).toContain("beta");
+    expect(pRows[1]!.keywords).toContain(pRows[1]!.hint);
 
     const nextDef = LANE_ATTENTION_ACTIONS.find((a) => a.id === "lane-attention-next")!;
     const retDef = LANE_ATTENTION_ACTIONS.find((a) => a.id === "lane-attention-return")!;

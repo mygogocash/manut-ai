@@ -56,8 +56,11 @@ export function attentionLaneRows(c: PaletteCtx): Row[] {
       projectRoot: r.folder ?? r.dir ?? null,
       duplicateTitle: (titleCounts.get(r.title.trim().toLowerCase()) ?? 0) > 1,
     });
-    const hintParts = [hit.reasonText, hit.duplicateTitle ? hit.scopeLabel : r.branch?.name, hit.lastUpdatedAgo].filter(Boolean);
+    const hintParts = [hit.reasonText, hit.duplicateTitle ? hit.scopeLabel : r.branch?.name].filter(Boolean);
+    const hint = hintParts.length ? hintParts.join(" · ") : r.branch?.name;
     const keywords = [
+      ...(hint ? [hint] : []),
+      ...(hit.reasonText ? [hit.reasonText] : []),
       ...(r.branch ? [r.branch.name] : []),
       ...(hit.scopeLabel ? [hit.scopeLabel] : []),
       ...(hit.needsAttention ? ["attention", "blocked"] : []),
@@ -68,7 +71,7 @@ export function attentionLaneRows(c: PaletteCtx): Row[] {
     return {
       id: `lane:${r.id}`,
       label: r.title,
-      hint: hintParts.length ? hintParts.join(" · ") : r.branch?.name,
+      hint,
       keywords,
       lane: laneMarkOf(r.status, r.notLooked, null, r.passed),
       run: () => {
