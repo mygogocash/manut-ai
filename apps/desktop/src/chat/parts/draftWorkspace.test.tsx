@@ -188,7 +188,7 @@ describe("a draft in the box stays with its workspace", () => {
     expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
   });
 
-    it("clears a stale left-out mark when an unflushed shrink fits exactly on adoption, even after remounting", async () => {
+  it("clears a stale left-out mark when an unflushed shrink fits exactly on adoption, even after remounting", async () => {
     const own = "a".repeat(DRAFT_CAP - 3);
     setDraft("buddy", own, "shop-a");
     setDraft("buddy", "xy");
@@ -274,6 +274,59 @@ describe("a draft in the box stays with its workspace", () => {
       });
       await vi.waitFor(() => expect(box().value).toBe("own"));
       expect(getDraft("buddy", "shop-a")).toBe("own");
+    });
+
+    it("settles a pending pre-adoption send in a reopened box after adoption, preserves appended words, and keeps retyped text whole", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      // Plain reopen after adoption: settles to "own"
+      setDraft("buddy", "own", "shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      await inShop("shop-a");
+      expect(box().value).toBe("own\n\nHi");
+      await inShop("shop-b");
+      await inShop("shop-a");
+      expect(box().value).toBe("own\n\nHi");
+      await act(async () => {
+        end(true);
+      });
+      expect(box().value).toBe("own");
+      expect(getDraft("buddy", "shop-a")).toBe("own");
+
+      // Reopened box with appended words: removes "Hi " and keeps "own\n\nthere"
+      clearDrafts();
+      setDraft("buddy", "own", "shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      await inShop("shop-a");
+      await inShop("shop-b");
+      await inShop("shop-a");
+      await type("own\n\nHi there");
+      await act(async () => {
+        end(true);
+      });
+      expect(box().value).toBe("own\n\nthere");
+      expect(getDraft("buddy", "shop-a")).toBe("own\n\nthere");
+
+      // Reopened box cleared and retyped to "own\n\nHi": keeps new text whole
+      clearDrafts();
+      setDraft("buddy", "own", "shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      await inShop("shop-a");
+      await inShop("shop-b");
+      await inShop("shop-a");
+      await type("");
+      await type("own\n\nHi");
+      await act(async () => {
+        end(true);
+      });
+      expect(box().value).toBe("own\n\nHi");
+      expect(getDraft("buddy", "shop-a")).toBe("own\n\nHi");
     });
   });
 
@@ -971,6 +1024,33 @@ describe("a draft in the box stays with its workspace", () => {
         });
         expect(box().value).toBe("again");
         expect(getDraft("buddy", "shop-a")).toBe("again");
+      });
+
+      it("keeps identical text put back via ui.draft whole across another reopen and when settling a closed box", async () => {
+        await sentAndBack();
+        await act(async () => {
+          getStore().dispatch({ type: "ui.draft", bot: "buddy", text: "Hi" });
+        });
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
+
+        // Staying in shop-b after ui.draft sets identical "Hi" also leaves the closed draft whole via settleSent.
+        clearDrafts();
+        await sentAndBack();
+        await act(async () => {
+          getStore().dispatch({ type: "ui.draft", bot: "buddy", text: "Hi" });
+        });
+        await inShop("shop-b");
+        await act(async () => {
+          end(true);
+        });
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
       });
 
       it("leaves a message written over the words that went in the box that opened again, though it begins with the same letters", async () => {

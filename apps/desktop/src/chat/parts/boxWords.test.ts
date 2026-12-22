@@ -18,13 +18,18 @@ describe("what a send took, told to a chat's box that opened again while it was 
     expect(kami).toEqual(["Translate a message"]);
   });
 
-  it("carries the optional draft revision to listening boxes", () => {
-    const seen: [string, number | undefined][] = [];
-    const off = listenForSpent("kami", (taken, rev) => seen.push([taken, rev]));
+  it("carries the optional draft revision and adoptedOwn prefix to listening boxes", () => {
+    const seen: [string, number | undefined, string | undefined][] = [];
+    const off = listenForSpent("kami", (taken, rev, adoptedOwn) => seen.push([taken, rev, adoptedOwn]));
     try {
-      expect(handSpent("kami", "first", undefined, 7)).toBe(true);
-      expect(handSpent("kami", "second")).toBe(true);
-      expect(seen).toEqual([["first", 7], ["second", undefined]]);
+      expect(handSpent("kami", "first", undefined, 7, "own draft")).toBe(true);
+      expect(handSpent("kami", "second", undefined, 8)).toBe(true);
+      expect(handSpent("kami", "third")).toBe(true);
+      expect(seen).toEqual([
+        ["first", 7, "own draft"],
+        ["second", 8, undefined],
+        ["third", undefined, undefined],
+      ]);
     } finally {
       off();
     }

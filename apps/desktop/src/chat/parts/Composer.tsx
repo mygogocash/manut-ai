@@ -256,7 +256,7 @@ function ComposerBox({
   // and the box is made again once it has (`Composer`), so from then on this one writes nothing: not its text as it draws or is left, not a
   // file's words, and not what a send, a Set aside or a draft's file read that ends later would give back (CodeRabbit standard, rule 1).
   const [bornGen] = useState(draftGen);
-  // Which draft revision this box read on mount: a late send from an earlier box only settles this box when it matches the write that box left.
+  // Fallback revision read on mount for a `handSpent` caller that omits `rev`; normal sends look up their `rev` in `inheritedRevs`.
   const [bornRev] = useState(() => draftRev(bot.name, home));
   const cleared = () => draftGen() !== bornGen;
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat and its workspace)
@@ -907,7 +907,10 @@ function ComposerBox({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
     takenDrafts.add(draft);
-    inheritedRevs.current.clear();
+    if (inheritedRevs.current.size > 0) {
+      inheritedRevs.current.clear();
+      if (!cleared()) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
+    }
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);

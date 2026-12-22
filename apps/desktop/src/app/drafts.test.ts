@@ -131,6 +131,23 @@ describe("draftLineage and syncDraftLineage", () => {
     forgetDrafts();
     expect(draftLineage("buddy")).toEqual(new Map());
   });
+
+  it("caps lineage at 20 revisions per slot (limit plus one), evicting the oldest non-current revision", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "a".repeat(25));
+    const curRev = draftRev("buddy");
+    // Build 21 valid prefix entries including curRev: oldest synthetic rev (1000) should be evicted.
+    const live = new Map<number, string>();
+    for (let i = 0; i < 20; i += 1) live.set(1000 + i, "a".repeat(i + 1));
+    live.set(curRev, "a".repeat(25));
+    expect(live.size).toBe(21);
+    syncDraftLineage("buddy", live, "shop-a", false);
+    const kept = draftLineage("buddy");
+    expect(kept.size).toBe(20);
+    expect(kept.has(1000)).toBe(false);
+    expect(kept.get(curRev)).toBe("a".repeat(25));
+    for (let i = 1; i < 20; i += 1) expect(kept.get(1000 + i)).toBe("a".repeat(i + 1));
+  });
 });
 
 // A draft's revision says whether anything has written it since (item 361, CodeRabbit on #1096): a send that ends after its box has gone settles the

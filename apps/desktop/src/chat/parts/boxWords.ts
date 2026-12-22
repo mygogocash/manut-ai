@@ -61,9 +61,10 @@ export function handWords(key: string, put: readonly string[], shop?: string): b
 // A send that went after the box that began it had gone (Home opens the chat it starts, and the person may come back to Home before
 // the send ends). A box for that chat that opened again meanwhile read its draft while the words were still in it, and does not read it
 // again, so it would show the sent words, write them back as the draft at its next edit, and send them again at the next Enter. The
-// send tells that box what it took (and the draft revision its box left, so a box opened after a later write leaves the new draft whole),
-// and the box takes those words out as the box that began the send would have (Composer `spend`): words typed after them stay. It takes
-// them as whole words at the start only (app/drafts.ts `leftOfReopened`), so a message that merely begins with the same letters is not cut.
+// send tells that box what it took and the draft revision its box left, and the reopened box strips the sent prefix across appends via
+// draft lineage while keeping cleared, replaced, or identically retyped drafts whole (`Composer` `takeSpent`, `spend`): words typed after
+// them stay. It takes them as whole words at the start only (app/drafts.ts `leftOfReopened`), so a message that merely begins with the
+// same letters is not cut.
 type SpentPayload = { readonly taken: string; readonly rev?: number; readonly adoptedOwn?: string };
 type Spent = (taken: string, rev?: number, adoptedOwn?: string) => void;
 const spent = channel<(payload: SpentPayload) => void>();
