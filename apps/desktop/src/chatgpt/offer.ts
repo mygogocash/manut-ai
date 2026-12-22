@@ -718,11 +718,6 @@ export function discardLatestPendingAttempt(
   }
 }
 
-/** Whether `localId` currently tracks at least one persisted pre-hydration pending entry (loaded-chat dismissal). */
-export function hasPendingExplicitForLocal(localId: string): boolean {
-  return (dismissedLocalPendingEntries.get(localId)?.entries.length ?? 0) > 0;
-}
-
 /** Whether any pending explicit dismissal attempt for `localId` was just matched/bound during
  *  `reconcilePendingExplicitChatgptOffers` or already carries a persisted/in-memory `boundScope` retry target. */
 export function isLocalPendingMatchedOrBound(localId: string, matchedKeys?: ReadonlySet<string>): boolean {
@@ -794,23 +789,35 @@ export function confirmLocalSendDelivered(
 
 /** Reconciles an in-memory dismissal of an unhydrated `local-N` message onto its durable runtime id when history hydration
  *  replaces the local row (`applyOpened`), persisting the durable scope so dismissal survives reloads and workspace switches.
- *  Immediately retires unbound (or same-scope) `pendingExplicit` entries for `localId` on success while keeping entries bound
- *  to a different durable scope intact for `reconcilePendingExplicitChatgptOffers`, or persists `boundScope` onto the latest
- *  entry and removes older unbound ones if durable storage fails. */
-export function reconcileExplicitChatgptOfferId(shop: string | null, chat: string, localId: string, durableId: string): void {
+ *  Immediately retires older unbound (or same-scope) `pendingExplicit` entries for `localId` on success while keeping entries
+ *  bound to a different durable scope — and, when `opts.preserveNewerAttempts` is set, newer unbound resend attempts with
+ *  `at * 1000 >= opts.snapshotSinceMs` — intact for `reconcilePendingExplicitChatgptOffers`. When durable storage fails,
+ *  binds the newest older entry (or writes a single bound retry record when none exists) to `durableScope` without touching
+ *  other-bound or newer-attempt entries. Returns `true` iff no newer unbound resend attempt remains pending. */
+export function reconcileExplicitChatgptOfferId(
+  shop: string | null,
+  chat: string,
+  localId: string,
+  durableId: string,
+  opts?: { snapshotSinceMs?: number; preserveNewerAttempts?: boolean },
+): boolean {
   const dismissedSelf = dismissedLocalPendingEntries.get(localId);
-  dismissedLocalPendingEntries.delete(localId);
   heldDismissedExplicit.delete(localId);
   const oldScope = explicitOfferScope(shop, chat, localId);
-  if (!dismissedEphemeralExplicit.includes(oldScope)) return;
+  if (!dismissedEphemeralExplicit.includes(oldScope)) {
+    dismissedLocalPendingEntries.delete(localId);
+    return true;
+  }
   dismissedEphemeralExplicit = dismissedEphemeralExplicit.filter((s) => s !== oldScope);
   const durableScope = explicitOfferScope(shop, chat, durableId);
   if (isEphemeralMessageId(durableId)) {
+    dismissedLocalPendingEntries.delete(localId);
     dismissExplicitChatgptOffer(durableScope, true);
-    return;
+    return true;
   }
   const persisted = persistDismissedExplicit(durableScope);
   if (!dismissedSelf || dismissedSelf.entries.length === 0) {
+    dismissedLocalPendingEntries.delete(localId);
     if (!persisted && chat.length > 0) {
       const retryEntry: PendingExplicitEntry = {
         shop: shop ?? "",
@@ -824,53 +831,110 @@ export function reconcileExplicitChatgptOfferId(shop: string | null, chat: strin
       setBoundedMap(pendingRetryTarget, pendingEntryKey(retryEntry), durableScope, MAX_PENDING_EXPLICIT_SCOPES);
       writePendingExplicit(dedupePendingExplicit([...readPendingExplicit(), retryEntry]));
     }
-    return;
+    return true;
   }
   const entries = dismissedSelf.entries;
   const cur = readPendingExplicit();
+  const isBoundOther = (entry: PendingExplicitEntry): boolean => {
+    const k = pendingEntryKey(entry);
+    const retryScope = pendingRetryTarget.get(k);
+    if (retryScope !== undefined && retryScope !== durableScope) return true;
+    return cur.some(
+      (e) => matchesPendingEntryIdentity(e, entry) && e.boundScope !== undefined && e.boundScope !== durableScope,
+    );
+  };
+  const boundOtherEntries: PendingExplicitEntry[] = [];
+  const newerUnboundEntries: PendingExplicitEntry[] = [];
+  const olderEntries: PendingExplicitEntry[] = [];
+  for (const d of entries) {
+    if (isBoundOther(d)) {
+      boundOtherEntries.push(d);
+    } else if (
+      Boolean(opts?.preserveNewerAttempts) &&
+      opts?.snapshotSinceMs !== undefined &&
+      !isEntryBound(d, cur) &&
+      d.at * 1000 >= opts.snapshotSinceMs
+    ) {
+      newerUnboundEntries.push(d);
+    } else {
+      olderEntries.push(d);
+    }
+  }
   if (persisted) {
-    const keepKeys = new Set<string>();
-    for (const e of cur) {
-      const k = pendingEntryKey(e);
-      const retryScope = pendingRetryTarget.get(k);
-      if (
-        (e.boundScope !== undefined && e.boundScope !== durableScope) ||
-        (retryScope !== undefined && retryScope !== durableScope)
-      ) {
-        keepKeys.add(k);
-      }
-    }
-    for (const d of entries) {
-      const k = pendingEntryKey(d);
-      if (!keepKeys.has(k)) pendingRetryTarget.delete(k);
-    }
+    for (const d of olderEntries) pendingRetryTarget.delete(pendingEntryKey(d));
     const filtered = cur.filter(
-      (e) => keepKeys.has(pendingEntryKey(e)) || !entries.some((d) => matchesPendingEntryIdentity(e, d)),
+      (e) =>
+        boundOtherEntries.some((b) => matchesPendingEntryIdentity(e, b)) ||
+        newerUnboundEntries.some((n) => matchesPendingEntryIdentity(e, n)) ||
+        !olderEntries.some((o) => matchesPendingEntryIdentity(e, o)),
     );
     if (filtered.length !== cur.length) writePendingExplicit(filtered);
-  } else {
-    const latest = entries[entries.length - 1]!;
-    const older = entries.slice(0, -1);
-    for (const d of older) {
+  } else if (olderEntries.length > 0) {
+    const latestOlder = olderEntries[olderEntries.length - 1]!;
+    const dropOlder = olderEntries.slice(0, -1);
+    for (const d of dropOlder) {
       if (!isEntryBound(d, cur)) pendingRetryTarget.delete(pendingEntryKey(d));
     }
     let mutated = false;
+    let boundLatest = false;
     const updated: PendingExplicitEntry[] = [];
     for (const e of cur) {
-      if (older.some((d) => matchesPendingEntryIdentity(e, d)) && e.boundScope === undefined && !pendingRetryTarget.has(pendingEntryKey(e))) {
+      if (
+        dropOlder.some((d) => matchesPendingEntryIdentity(e, d)) &&
+        e.boundScope === undefined &&
+        !pendingRetryTarget.has(pendingEntryKey(e))
+      ) {
         mutated = true;
         continue;
       }
-      if (matchesPendingEntryIdentity(e, latest)) {
+      if (matchesPendingEntryIdentity(e, latestOlder)) {
         mutated = true;
+        boundLatest = true;
         setBoundedMap(pendingRetryTarget, pendingEntryKey(e), durableScope, MAX_PENDING_EXPLICIT_SCOPES);
         updated.push({ ...e, boundScope: durableScope });
         continue;
       }
       updated.push(e);
     }
-    if (mutated) writePendingExplicit(updated);
+    if (!boundLatest && chat.length > 0) {
+      const retryEntry: PendingExplicitEntry = {
+        shop: shop ?? "",
+        chat,
+        hash: dismissedSelf.hash || hashPromptText(durableId),
+        at: Number.isFinite(dismissedSelf.at) ? dismissedSelf.at : 0,
+        afterDurableId: "",
+        occurrenceAfter: 0,
+        boundScope: durableScope,
+      };
+      setBoundedMap(pendingRetryTarget, pendingEntryKey(retryEntry), durableScope, MAX_PENDING_EXPLICIT_SCOPES);
+      updated.push(retryEntry);
+      mutated = true;
+    }
+    if (mutated) writePendingExplicit(dedupePendingExplicit(updated));
+  } else if (chat.length > 0) {
+    const retryEntry: PendingExplicitEntry = {
+      shop: shop ?? "",
+      chat,
+      hash: dismissedSelf.hash || hashPromptText(durableId),
+      at: Number.isFinite(dismissedSelf.at) ? dismissedSelf.at : 0,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+      boundScope: durableScope,
+    };
+    setBoundedMap(pendingRetryTarget, pendingEntryKey(retryEntry), durableScope, MAX_PENDING_EXPLICIT_SCOPES);
+    writePendingExplicit(dedupePendingExplicit([...cur, retryEntry]));
   }
+  if (newerUnboundEntries.length > 0) {
+    setBoundedMap(
+      dismissedLocalPendingEntries,
+      localId,
+      { ...dismissedSelf, entries: [...boundOtherEntries, ...newerUnboundEntries] },
+      MAX_DISMISSED_EXPLICIT_SCOPES,
+    );
+    return false;
+  }
+  dismissedLocalPendingEntries.delete(localId);
+  return true;
 }
 
 function findClosestUndismissed(

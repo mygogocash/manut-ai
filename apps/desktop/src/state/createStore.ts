@@ -27,7 +27,6 @@ import {
   demotePendingExplicitToHeld,
   discardLatestPendingAttempt,
   hasCompletedChatResult,
-  hasPendingExplicitForLocal,
   isEphemeralMessageId,
   isLocalPendingMatchedOrBound,
   promoteHeldExplicitDismissalToPending,
@@ -793,35 +792,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
-    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Dismissal
-    // reconciliation skips pairing a loaded-chat resent unknown-steer row (`droppedUnknownLocalIds` +
-    // `hasPendingExplicitForLocal`) whose handoff timestamp is at or after `a.since` (while the timeline reducer
-    // `applyOpened` still pairs rows without checking `since`) so a stale snapshot cannot pair a resent row against an
-    // earlier server copy and wipe the newer attempt's pending entry, while unloaded-chat resends (which have no pending
-    // entry) still transfer on hydration. Errored local rows with no server twin (when the snapshot postdates the send)
-    // are confirmed non-delivered so their pending fingerprints are cleared here while keeping their in-memory dismissal
-    // so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or dropped) are cleaned up
-    // AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any delivered copy in `a.res.messages`.
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Always pass
+    // every `hydratedLocalPairs` match to `reconcileExplicitChatgptOfferId` so dismissals stay in sync with `applyOpened`,
+    // while passing `{ snapshotSinceMs: a.since, preserveNewerAttempts: droppedUnknownLocalIds.has(localId) }` so a stale
+    // snapshot still promotes the paired durable copy while retaining any newer resend attempt (`at * 1000 >= a.since`)
+    // and keeping its tracking maps intact until resolved. Errored local rows with no server twin (when the snapshot
+    // postdates the send) are confirmed non-delivered so their pending fingerprints are cleared here while keeping their
+    // in-memory dismissal so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or
+    // dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any
+    // delivered copy in `a.res.messages`.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       const matchedLocalIds = new Set<string>();
       if (prevItems?.length) {
         const pairs = hydratedLocalPairs(prevItems, a.res.messages);
         for (const [localId, durableId] of pairs) {
-          const pairedMs = localMetaById.get(localId)?.createdMs;
-          if (
-            droppedUnknownLocalIds.has(localId) &&
-            hasPendingExplicitForLocal(localId) &&
-            a.since !== undefined &&
-            pairedMs !== undefined &&
-            pairedMs >= a.since
-          ) {
-            continue;
-          }
           matchedLocalIds.add(localId);
-          localMetaById.delete(localId);
-          droppedUnknownLocalIds.delete(localId);
-          reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId);
+          const resolved = reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId, {
+            snapshotSinceMs: a.since,
+            preserveNewerAttempts: droppedUnknownLocalIds.has(localId),
+          });
+          if (resolved) {
+            localMetaById.delete(localId);
+            droppedUnknownLocalIds.delete(localId);
+          }
         }
         for (const item of prevItems) {
           if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
@@ -1929,6 +1923,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       holdSwitch(mine);
       await writesDone();
       if (switching !== mine) return;
+      const prevShop = state.shops.current;
       shopMoves += 1;
       // The shop moves here, so every write still out is one `whileShown` will refuse the answer of, and none is this shop's to wait for: a
       // write that never answers would otherwise hold every later switch for `TEAM_WRITE_WAIT_MS` again (CodeRabbit, 5 Dec 2026).
@@ -1945,6 +1940,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       mine.answered = true;
       await loadShops();
       clearChatgptAutoOfferOnScopeChange(state.shops.current);
+      // If the switch settled back on the same workspace (`showShop()` did not run), re-read whichever visible chat or thread
+      // is still unloaded after `shopMoves += 1` dropped any in-flight `loadChat`/`loadThread` answer.
+      if (state.shops.current === prevShop) {
+        if (state.ui.thread && state.selectedBot) {
+          const tKey = threadRoute(state.selectedBot, state.ui.thread);
+          if (!state.chats[tKey]?.loaded && !state.chats[tKey]?.openError) void loadThread(state.selectedBot, state.ui.thread);
+        } else if (state.selectedBot && !state.chats[state.selectedBot]?.loaded && !state.chats[state.selectedBot]?.openError) {
+          void loadChat(state.selectedBot).catch(fail);
+        }
+      }
     },
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });

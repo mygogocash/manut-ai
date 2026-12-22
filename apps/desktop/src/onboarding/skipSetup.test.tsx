@@ -3631,6 +3631,159 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
   });
 
+  it("re-reads the visible unloaded chat when a refused switchShop settles back on the same workspace after dropping an in-flight chat.open", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    let resolveFirstOpen!: (v: {
+      session_id: string;
+      model: string;
+      provider: string;
+      reasoning: string;
+      running: boolean;
+      messages: { id: string; role: string; text: string; ts: number }[];
+    }) => void;
+    let chatOpenCalls = 0;
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "chat.open" && (params as { bot?: string; existing_only?: boolean })?.bot === BUDDY && !(params as { existing_only?: boolean })?.existing_only) {
+        chatOpenCalls += 1;
+        if (chatOpenCalls === 1) {
+          return new Promise((res) => {
+            resolveFirstOpen = res as unknown as typeof resolveFirstOpen;
+          }) as ReturnType<typeof origReq>;
+        }
+        return Promise.resolve({
+          session_id: "s-reloaded-a",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "msg-reloaded-a", role: "user", text: "Hello", ts: 100 }],
+        }) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.switch") {
+        return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.list") {
+        return Promise.resolve({
+          shops: [
+            { id: "shop-a", name: "A", owner: "Fon", role: "owner" },
+            { id: "shop-b", name: "B", owner: "Fon", role: "owner" },
+          ],
+          current: "shop-a",
+          left: [],
+        }) as ReturnType<typeof origReq>;
+      }
+      return origReq(op, params);
+    });
+
+    const s = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    s.dispatch({
+      type: "shops",
+      list: [
+        { id: "shop-a", name: "A", owner: "Fon", role: "owner" },
+        { id: "shop-b", name: "B", owner: "Fon", role: "owner" },
+      ],
+      current: "shop-a",
+      left: [],
+    });
+
+    // 1. Start loading shop-a's selected bot chat (chat.open #1 is in flight).
+    const firstSelect = s.actions.selectBot(BUDDY);
+    expect(chatOpenCalls).toBe(1);
+    expect(Boolean(s.getState().chats[BUDDY]?.loaded)).toBe(false);
+
+    // 2. Attempt switchShop("shop-b") while chat.open #1 is in flight -> switch is refused, shops.list still returns "shop-a".
+    await s.actions.switchShop("shop-b");
+
+    // 3. Original chat.open #1 resolves late (dropped because shopMoves incremented), while switchShop's recovery re-read loads shop-a cleanly!
+    resolveFirstOpen({
+      session_id: "s-stale-a",
+      model: "",
+      provider: "",
+      reasoning: "",
+      running: false,
+      messages: [{ id: "msg-stale-a", role: "user", text: "Stale", ts: 99 }],
+    });
+    await firstSelect;
+    await drainMicrotasks();
+
+    expect(chatOpenCalls).toBe(2);
+    expect(Boolean(s.getState().chats[BUDDY]?.loaded)).toBe(true);
+    expect(s.getState().chats[BUDDY]?.items.some((i) => i.id === "msg-reloaded-a")).toBe(true);
+  });
+
+  it("dismisses paired durable copy AND retains newer post-queue.resend pending entry when a stale chat.opened arrives after handoff", () => {
+    const prompt = "Import my ChatGPT chats";
+    let clockMs = 1_000_000;
+    const s = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+      firstRoster: "all",
+      hiddenBots: () => [],
+      resume: () => null,
+      now: () => clockMs,
+    });
+    s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    s.dispatch({ type: "chat.opened", bot: BUDDY, now: clockMs, res: { session_id: "s-f2", model: "", provider: "", reasoning: "", running: true, messages: [] } });
+
+    // 1. Undismissed steer at t=1000 answers unknown (Hermes saved R1@1001).
+    s.dispatch({ type: "local.user", bot: BUDDY, id: "local-f2", text: prompt, now: clockMs, held: true });
+    s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-f2" });
+    s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-f2", ok: false, now: clockMs + 1_000, unknown: true });
+
+    // 2. Resend -> user dismisses held retry -> hands off at t=1100 (E2@1100, ub=1).
+    clockMs = 1_100_000;
+    s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-f2" });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-f2"), true, {
+      shop: "shop-a",
+      chat: BUDDY,
+      text: prompt,
+      at: 1100,
+      held: true,
+    });
+    s.dispatch({ type: "queue.take", bot: BUDDY, id: "local-f2", now: clockMs, leaving: true });
+    s.dispatch({ type: "local.handoff", bot: BUDDY, id: "local-f2", now: clockMs, sent: prompt });
+
+    // 3. Stale chat.opened(since=1_080_000, [R1@1001]) swaps local-f2 -> R1: R1 MUST be dismissed AND E2@1100 MUST stay pending!
+    s.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 1_105_000,
+      since: 1_080_000,
+      res: {
+        session_id: "s-f2",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-f2-r1", role: "user", text: prompt, ts: 1001 }],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-f2-r1"))).toBe(true);
+    const pendingAfterStale = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(pendingAfterStale).toHaveLength(1);
+    expect(pendingAfterStale[0].at).toBe(1100);
+
+    // 4. Fresh chat.opened(since=1_200_000, [R1@1001, R2@1101]) reconciles E2 onto R2 and empties pendingExplicit!
+    s.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 1_205_000,
+      since: 1_200_000,
+      res: {
+        session_id: "s-f2",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [
+          { id: "msg-f2-r1", role: "user", text: prompt, ts: 1001 },
+          { id: "msg-f2-r2", role: "user", text: prompt, ts: 1101 },
+        ],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-f2-r2"))).toBe(true);
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+  });
+
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
     const store = getStore();
     localStorage.setItem(ONBOARDED_KEY, "1");
