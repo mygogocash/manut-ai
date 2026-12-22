@@ -35,7 +35,7 @@ import { CustomizePage, DataPage, ScheduledPage, SitesPage } from "../controls";
 import { isCompanion } from "../chat/model";
 import { MobileHostProvider, useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
-import { MoreAction, MoreHub, MorePill, usePrefs, type MoreTile } from "../more";
+import { MoreAction, MoreHub, MorePill, usePrefs, type MoreCloudChats, type MoreTile } from "../more";
 import { SearchOverlay } from "../settings/SearchOverlay";
 import { SettingsSheet } from "../settings/SettingsSheet";
 import { useSettingsPrefs } from "../settings/useLook";
@@ -359,13 +359,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     () => (showReads && reads.owner && sessionClient && workspaceId !== null ? cloudChatShare(sessionClient, workspaceId) : null),
     [showReads, reads.owner, sessionClient, workspaceId],
   );
-  const [sharing, setSharing] = useState<{ workspace: string; chat: { readonly id: string; readonly title: string } } | null>(null);
-  const [removing, setRemoving] = useState<{ workspace: string; person: string | null; chat: RemovalChat } | null>(null);
+  const [sharing, setSharing] = useState<{ workspace: string; chat: { readonly id: string; readonly title: string }; from: "drawer" | "more" } | null>(null);
+  const [removing, setRemoving] = useState<{ workspace: string; person: string | null; chat: RemovalChat; from: "drawer" | "more" } | null>(null);
   const removingNow = useRef<typeof removing>(null);
   removingNow.current = removing;
   const accessNow = useRef({ session: session !== null, sessionOver, knownWorkspaces });
   accessNow.current = { session: session !== null, sessionOver, knownWorkspaces };
-  const removeReturnChat = useRef<string | null>(null);
+  const removeReturn = useRef<{ from: "drawer" | "more"; chatId: string } | null>(null);
+  const shareReturn = useRef<{ from: "drawer" | "more"; chatId: string } | null>(null);
   const frameMounted = useRef(true);
   useEffect(() => {
     frameMounted.current = true;
@@ -536,20 +537,34 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [showReads]);
   useEffect(() => {
     if (removing && (!showReads || !reads.owner || workspaceId !== removing.workspace)) {
-      removeReturnChat.current = null;
+      removeReturn.current = null;
       // Schedule focus on a surviving control in the current layout once the sheet is gone, never the old workspace's row.
-      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+      refocus.current =
+        removing.from === "more" && pageNow.current?.kind === "more"
+          ? { more: null }
+          : wideNow.current
+            ? { sidebar: null }
+            : "menu";
       setRemoving(null);
     }
   }, [removing, showReads, reads.owner, workspaceId]);
   // Sign-out, losing the owner's place or a workspace switch closes the share sheet; its own generation drops any late answer.
   useEffect(() => {
     if (sharing && (!showReads || !reads.owner || workspaceId !== sharing.workspace)) {
-      refocus.current = wideNow.current ? { sidebar: null } : "menu";
+      shareReturn.current = null;
+      refocus.current =
+        sharing.from === "more" && pageNow.current?.kind === "more"
+          ? { more: null }
+          : wideNow.current
+            ? { sidebar: null }
+            : "menu";
       setSharing(null);
     }
   }, [sharing, showReads, reads.owner, workspaceId]);
   const [stack, setStack] = useState<Stack<Page> | null>(null);
+  // Mirrors `stack` synchronously so an explicit tap before the initial `opening` effect runs is never overwritten by it.
+  const stackNow = useRef(stack);
+  stackNow.current = stack;
   const [menu, setMenu] = useState(false);
   const menuOpen = useRef(false);
   menuOpen.current = menu;
@@ -897,8 +912,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   };
   const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   // Where the focus goes after the next render: the page's title when a page was opened or a control page was removed (so
-  // a screen reader says where it is), the menu button when the drawer was closed without going anywhere, or a sidebar row after a tablet sheet closes.
-  const refocus = useRef<"title" | "menu" | { sidebar: string | null } | null>(null);
+  // a screen reader says where it is), the menu button when the drawer was closed without going anywhere, a More cloud row
+  // (or tile fallback) after a More sheet closes, or a sidebar row after a tablet drawer sheet closes.
+  const refocus = useRef<"title" | "menu" | { sidebar: string | null } | { more: string | null } | null>(null);
   const frameRef = useCallback((root: HTMLDivElement | null) => {
     frame.current = root;
     if (!root) return;
@@ -958,18 +974,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const opensOn = opening && startChat === null ? firstChat(chats) : null;
   const opensHost = opensOn?.host, opensChat = opensOn?.row.chat;
   useEffect(() => {
-    if (!opening) return;
+    if (!opening || stackNow.current !== null) return;
     if (startHost !== null && startChat !== null) {
       const at: ChatPlace = { host: startHost, chat: startChat };
       setShown((was) => forgetSheets(was, at));
-      setStack(pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
+      setStack((was) => was ?? pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
       return;
     }
     if (entries.length === 0 && !cloudOn && controls.hasPendingDeletion) {
-      setStack(rootOf<Page>({ kind: "more" }));
+      setStack((was) => was ?? rootOf<Page>({ kind: "more" }));
       return;
     }
-    setStack(rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
+    setStack((was) => was ?? rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
   }, [opening, opensHost, opensChat, startHost, startChat, entries.length, cloudOn, controls.hasPendingDeletion]);
 
   // The chat on screen is the one its Mac has open: ask for it when the page is a chat, and again if the Mac comes up late.
@@ -1022,7 +1038,19 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (to === "title") title.current?.focus();
     // A page with Back has no menu button, so the focus falls back to Back, then the page title so it never drops to body.
     else if (to === "menu") (frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]") ?? title.current)?.focus();
-    else if (to && typeof to === "object") {
+    else if (to && typeof to === "object" && "more" in to) {
+      const moreChats = frame.current?.querySelector<HTMLElement>("[data-testid=more-cloud-chats]");
+      const same = to.more
+        ? [...(moreChats?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.more)
+        : undefined;
+      const target =
+        same ??
+        moreChats?.querySelector<HTMLElement>("[data-cloud]:not(:disabled)") ??
+        moreChats?.querySelector<HTMLElement>("[data-testid=more-cloud-chats-retry]:not(:disabled)") ??
+        frame.current?.querySelector<HTMLElement>("[data-testid=more-grid] button:not(:disabled)") ??
+        title.current;
+      target?.focus();
+    } else if (to && typeof to === "object") {
       const side = frame.current?.querySelector<HTMLElement>(".pf-drawer.side");
       const same = to.sidebar ? [...(side?.querySelectorAll<HTMLElement>("[data-cloud]") ?? [])].find((el) => el.getAttribute("data-cloud") === to.sidebar) : undefined;
       const target =
@@ -1051,6 +1079,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setCalling(false);
     setSheet(null);
     if (!keepRemoving) setRemoving(null);
+    stackNow.current = next;
     setStack(next);
     setMenu(false);
     putTop(null);
@@ -1225,50 +1254,80 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // Mac's chat says which Mac it is on even when there is only one.
   // A failed read of the chats says so in the drawer and offers to read again, and is not shown as no chats.
   const threadsFailed = reads.threads.state === "failed" ? reads.threads : null;
-  const requestRemoveChat = (chat: RemovalChat) => {
+  const requestRemoveChat = (chat: RemovalChat, from: "drawer" | "more" = "drawer") => {
     if (!online) {
       toasts.say(removeChatEn.offline);
       return;
     }
     if (!workspaceId || !reads.owner || !removalApi) return;
-    removeReturnChat.current = chat.id;
-    setMenu(false);
-    setRemoving({ workspace: workspaceId, person: workspace?.you ?? null, chat });
+    removeReturn.current = { from, chatId: chat.id };
+    if (from === "drawer") setMenu(false);
+    setRemoving({ workspace: workspaceId, person: workspace?.you ?? null, chat, from });
   };
-  const requestShareChat = (chat: { readonly id: string; readonly title: string }) => {
+  const requestShareChat = (chat: { readonly id: string; readonly title: string }, from: "drawer" | "more" = "drawer") => {
     if (!online) {
       toasts.say(shareChatEn.offline);
       return;
     }
     if (!workspaceId || !reads.owner || !shareApi) return;
-    setMenu(false);
-    setSharing({ workspace: workspaceId, chat });
+    shareReturn.current = { from, chatId: chat.id };
+    if (from === "drawer") setMenu(false);
+    setSharing({ workspace: workspaceId, chat, from });
   };
-  const closeShare = () => setSharing(null);
+  const closeShare = () => {
+    const backTo = shareReturn.current;
+    shareReturn.current = null;
+    setSharing(null);
+    if (backTo?.from === "more" && pageNow.current?.kind === "more") {
+      refocus.current = { more: backTo.chatId };
+    }
+  };
   const closeRemove = () => {
-    const targetId = removeReturnChat.current;
-    removeReturnChat.current = null;
+    const backTo = removeReturn.current;
+    removeReturn.current = null;
     setRemoving(null);
-    // Choose the post-close focus target from the current layout (wide vs modal) so resizing while the sheet is open never drops focus.
-    refocus.current = wide ? { sidebar: targetId } : "menu";
+    if (backTo?.from === "more" && pageNow.current?.kind === "more") {
+      refocus.current = { more: backTo.chatId };
+    } else {
+      // Choose the post-close focus target from the current layout (wide vs modal) so resizing while the sheet is open never drops focus.
+      refocus.current = wideNow.current ? { sidebar: backTo?.chatId ?? null } : "menu";
+    }
   };
   // Before clearing the Retry button or unmounting `gone` rows, move focus off either vanishing target onto a surviving
-  // row in the same drawer (leaving focus alone when it is already on a surviving control).
+  // row in the same drawer or More section (leaving focus alone when it is already on a surviving control).
   const evacuateFocus = (gone: ReadonlySet<string>, clearRetry: boolean) => {
     const active = document.activeElement;
     if (!(active instanceof Element)) return;
-    const retry = frame.current?.querySelector<HTMLElement>("[data-testid=phone-cloud-chats-retry]") ?? null;
-    const onRetry = clearRetry && retry !== null && retry.contains(active);
+    const retry = active.closest<HTMLElement>("[data-testid=phone-cloud-chats-retry], [data-testid=more-cloud-chats-retry]");
+    const onRetry = clearRetry && retry !== null && (frame.current?.contains(retry) ?? false);
     const activeLi = active.closest<HTMLElement>(".pf-swipe");
     const activeCloudId = activeLi?.querySelector("[data-cloud]")?.getAttribute("data-cloud") ?? null;
     const onGoneRow = activeCloudId !== null && gone.has(activeCloudId);
     if (!onRetry && !onGoneRow) return;
-    const drawer = (onRetry ? retry : activeLi)?.closest<HTMLElement>(".pf-drawer") ?? null;
+    const origin = onRetry ? retry : activeLi;
     const isSurvivor = (el: Element) => {
       const li = el.closest(".pf-swipe");
       const id = li?.querySelector("[data-cloud]")?.getAttribute("data-cloud");
       return (!id || !gone.has(id)) && (!retry || !retry.contains(el));
     };
+    const moreSection = origin?.closest<HTMLElement>("[data-testid=more-cloud-chats]") ?? null;
+    if (moreSection) {
+      const cloudSurvivor = [...moreSection.querySelectorAll<HTMLElement>("[data-cloud]:not(:disabled)")].find(isSurvivor);
+      const survivor =
+        cloudSurvivor ??
+        frame.current?.querySelector<HTMLElement>("[data-testid=more-grid] button:not(:disabled)") ??
+        title.current;
+      if (survivor && !moreSection.closest("[inert]")) {
+        survivor.focus();
+        // When Retry starts a reload before rows mount, focus lands on a More tile immediately and `{ more: null }`
+        // re-applies on commit (landing on a surviving cloud row if committed in that pass, or staying on the tile while loading).
+        if (!cloudSurvivor) refocus.current = { more: null };
+      } else {
+        refocus.current = { more: null };
+      }
+      return;
+    }
+    const drawer = origin?.closest<HTMLElement>(".pf-drawer") ?? null;
     const cloudSurvivor = drawer
       ? [...drawer.querySelectorAll<HTMLElement>("[data-cloud]:not(:disabled)")].find(isSurvivor)
       : undefined;
@@ -1434,9 +1493,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   };
   reconcileRef.current = reconcileUncertain;
   const handleChatRemoved = (id: string) => {
-    const shop = removing?.workspace ?? workspaceId;
-    const person = removing?.person ?? (shop !== null ? knownWorkspaces?.find((w) => w.id === shop)?.you : undefined) ?? workspace?.you ?? null;
-    removeReturnChat.current = null;
+    const currentRemoving = removingNow.current;
+    const currentPage = pageNow.current;
+    const shop = currentRemoving?.workspace ?? workspaceNow.current;
+    const from = currentRemoving?.from ?? removeReturn.current?.from ?? "drawer";
+    const person =
+      currentRemoving?.person ??
+      (shop !== null ? accessNow.current.knownWorkspaces?.find((w) => w.id === shop)?.you : undefined) ??
+      workspace?.you ??
+      null;
+    removeReturn.current = null;
     setRemoving(null);
     if (shop !== null) {
       setRemovedThreads((was) => {
@@ -1460,8 +1526,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     }
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);
-    if (page?.kind === "cloud" && page.thread === id) {
+    if (currentPage?.kind === "cloud" && currentPage.thread === id) {
       moveTo(rootOf<Page>({ kind: "manut" }));
+    } else if (from === "more" && currentPage?.kind === "more") {
+      refocus.current = { more: null };
     } else {
       refocus.current = wideNow.current ? { sidebar: null } : "menu";
     }
@@ -1481,6 +1549,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     const { session: hasSession, sessionOver: isOver, knownWorkspaces: workspacesNow } = accessNow.current;
     const ownerStillValid = workspacesNow === null || workspacesNow.some((w) => w.id === shop && w.role === "owner");
     if (!hasSession || isOver || !ownerStillValid) return;
+    if (workspaceNow.current === shop) evacuateFocus(new Set([id]), false);
     setRemovedThreads((was) => {
       const next = new Map(was);
       const set = new Set(next.get(shop) ?? []);
@@ -1530,6 +1599,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     syncPendingShops();
     void persistPendingRemovals();
   };
+  const hasPendingShop = (id: string | null) =>
+    id !== null && [...(pendingMap.get(id)?.ids.values() ?? [])].some((v) => v.stage === "pending");
   const retryCloudThreads = (confirm?: { shop: string; id: string }) => {
     const shop = confirm?.shop ?? workspaceId;
     if (!pendingHydratedRef.current) {
@@ -1539,7 +1610,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         const activeShop = workspaceNow.current;
         if (startedShop !== activeShop) return;
         if (!ok) {
-          if (!confirm) void retryThreadsRef.current();
+          if (!confirm) {
+            if (!hasPendingShop(activeShop)) evacuateFocus(new Set(), true);
+            void retryThreadsRef.current();
+          }
           return;
         }
         if (retireDirtyRef.current) void flushPendingRetire();
@@ -1557,6 +1631,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             return;
           }
         }
+        if (!hasPendingShop(activeShop)) evacuateFocus(new Set(), true);
         void retryThreadsRef.current();
       });
       return;
@@ -1576,6 +1651,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return;
       }
     }
+    if (!hasPendingShop(shop)) evacuateFocus(new Set(), true);
     void reads.retryThreads();
   };
   const pendingHere = workspaceId !== null && pendingShops.has(workspaceId);
@@ -1728,7 +1804,20 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         : []),
       { id: "machines", title: f["phone.yourMac"], hue: "kit", icon: <MacIcon />, open: () => go({ kind: "mac" }, true) },
     ];
-    content = <MoreHub words={moreWordsOf(f)} tiles={tiles} />;
+    const moreCloud: MoreCloudChats | null = cloudList
+      ? {
+          ...cloudList,
+          heading: f["phone.chats"],
+          actionsLabel: f["phone.chatActions"],
+          ...(workspaceId !== null ? { workspace: workspaceId } : {}),
+          open: (id) => go({ kind: "cloud", thread: id }, true),
+          ...(reads.owner && removalApi ? { remove: (chat) => requestRemoveChat(chat, "more") } : {}),
+          ...(reads.owner && shareApi ? { share: (chat) => requestShareChat(chat, "more") } : {}),
+          // On tablet the sidebar Drawer is already visible beside More and announces failed/pending status once.
+          announceStatus: !wide,
+        }
+      : null;
+    content = <MoreHub words={moreWordsOf(f)} tiles={tiles} cloud={moreCloud} />;
   } else if (page.kind === "scheduled" && controls.bundle?.scheduled && s.controls) {
     content = (
       <div className="pf-scroll">
@@ -1874,7 +1963,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               onUncertain={() => retryCloudThreads({ shop: removing.workspace, id: removing.chat.id })}
               onBackgroundUncertain={(id, shop) => handleBackgroundUncertain(id, shop, removing.person)}
               onSessionEnded={(reason) => void ended(reason === "signed_out" ? "signed_out" : "session_ended")}
-              fallbackFocus={() => frame.current?.querySelector<HTMLElement>(wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]") ?? title.current}
+              fallbackFocus={() =>
+                removing.from === "more" && pageNow.current?.kind === "more"
+                  ? (frame.current?.querySelector<HTMLElement>(
+                      "[data-testid=more-cloud-chats] [data-cloud]:not(:disabled), [data-testid=more-cloud-chats-retry]:not(:disabled), [data-testid=more-grid] button:not(:disabled)",
+                    ) ?? title.current)
+                  : (frame.current?.querySelector<HTMLElement>(
+                      wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]",
+                    ) ?? title.current)
+              }
               close={closeRemove}
             />
           )}
@@ -1886,7 +1983,15 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
               api={shareApi}
               online={online}
               onSessionEnded={(reason) => void ended(reason)}
-              fallbackFocus={() => frame.current?.querySelector<HTMLElement>(wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]") ?? title.current}
+              fallbackFocus={() =>
+                sharing.from === "more" && pageNow.current?.kind === "more"
+                  ? (frame.current?.querySelector<HTMLElement>(
+                      "[data-testid=more-cloud-chats] [data-cloud]:not(:disabled), [data-testid=more-cloud-chats-retry]:not(:disabled), [data-testid=more-grid] button:not(:disabled)",
+                    ) ?? title.current)
+                  : (frame.current?.querySelector<HTMLElement>(
+                      wideNow.current ? ".pf-drawer.side .pf-row:not(:disabled)" : "[data-menu], [data-testid=shell-back]",
+                    ) ?? title.current)
+              }
               close={closeShare}
             />
           )}

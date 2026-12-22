@@ -221,6 +221,45 @@
   overflow-wrap: anywhere;
 }
 
+/* ---- the workspace's cloud chats under More (item 339c) ------------------------------------------------------------- */
+.mh-chats {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.mh-chats-title {
+  margin: 0;
+  padding: 4px 4px 0;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.mh-chats-card {
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-overlay);
+}
+.mh-chats .pf-swipe[data-open] .pf-swipe-row {
+  background: var(--aui-overlay);
+}
+.mh-chats-note {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-overlay);
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.mh-chats-note p {
+  margin: 0;
+}
+
 /* ---- the dialog that asks which pin to replace ---------------------------------------------------------------------- */
 /* Over the page and its tab bar, below an approval's sheet (frame.css, z-index 50) and above the drawer's. */
 .mh-scrim {
