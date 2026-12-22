@@ -5,6 +5,31 @@
 // (CodeRabbit on #476).
 import { t } from "../i18n";
 import { folderName, parentPath } from "../sessions/agents";
+import { pathKey } from "../sessions/folders";
+import { scratchWhen } from "../sessions/scratch";
+
+/** Matches the app's default scratch folder (`<home>/.manut/scratch`) on POSIX or Windows paths. */
+const DEFAULT_SCRATCH_RE = /(?:^|[\\/])\.manut[\\/]scratch$/;
+
+/** Whether `path` is an internal Manut scratch folder (either the default `~/.manut/scratch` folder or a dated
+ *  `manut-scratch/chat-...` folder), so Simple view can show a plain workspace explanation instead of `"scratch"`. */
+export function isAppScratchFolder(path: string, scratch?: string | null): boolean {
+  if (!path) return false;
+  const key = pathKey(path);
+  if (scratch && key === pathKey(scratch)) return true;
+  return DEFAULT_SCRATCH_RE.test(key) || scratchWhen(path) !== null;
+}
+
+/** The Simple-view label for `path`: replaces internal scratch folder names with a plain workspace label, and falls
+ *  back to `folderLabels` disambiguation or the folder's basename without ever showing a raw file path. */
+export function simpleFolderLabel(path: string, labels: ReadonlyMap<string, string> | null, scratch?: string | null): string {
+  if (!path) return "";
+  if (isAppScratchFolder(path, scratch)) {
+    const when = scratchWhen(path);
+    return when ? t("sessions.simpleScratchDated", { when }) : t("sessions.simpleScratch");
+  }
+  return labels?.get(path) ?? folderName(path);
+}
 
 /** The names of the folders that hold `path`, nearest first (`/a/b/c` -> b, a), up to and not including the disk's own top, which is
  *  no folder's name to go by. */

@@ -2,7 +2,7 @@
 // name of the folder each is in, which is a name and never a path.
 import { afterEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
-import { folderLabels } from "./folderLabels";
+import { folderLabels, isAppScratchFolder, simpleFolderLabel } from "./folderLabels";
 
 afterEach(() => setLang("en"));
 
@@ -119,5 +119,29 @@ describe("a folder's name where the room shows no path", () => {
       expect(said, lang).toContain("work");
       expect(said, lang).not.toContain("{");
     }
+  });
+});
+
+describe("Simple-view workspace labels for internal scratch folders (UX G06 #1114)", () => {
+  it("recognizes both the app default scratch folder and dated scratch folders, and never a normal project", () => {
+    expect(isAppScratchFolder("/home/you/.manut/scratch", "/home/you/.manut/scratch")).toBe(true);
+    expect(isAppScratchFolder("/Users/k/.manut/scratch/", null)).toBe(true);
+    expect(isAppScratchFolder("C:\\Users\\k\\.manut\\scratch", null)).toBe(true);
+    expect(isAppScratchFolder("/home/you/manut-scratch/chat-2026-12-05-0930", null)).toBe(true);
+    expect(isAppScratchFolder("/home/you/code/northlight-portal", "/home/you/.manut/scratch")).toBe(false);
+    expect(isAppScratchFolder("/home/you/code/scratch", "/home/you/.manut/scratch")).toBe(false);
+  });
+
+  it("replaces internal scratch folder names with plain workspace labels in Simple view without leaking paths", () => {
+    const labels = folderLabels(["/home/you/.manut/scratch", "/home/you/code/site"]);
+    const workspace = simpleFolderLabel("/home/you/.manut/scratch", labels, "/home/you/.manut/scratch");
+    expect(workspace).toBe(t("sessions.simpleScratch"));
+    expect(workspace.toLowerCase()).not.toContain("scratch");
+    expect(workspace).not.toContain("/");
+    const dated = simpleFolderLabel("/home/you/manut-scratch/chat-2026-12-05-0930", labels, "/home/you/.manut/scratch");
+    expect(dated).toBe(t("sessions.simpleScratchDated", { when: "2026-12-05 09:30" }));
+    expect(dated.toLowerCase()).not.toContain("scratch");
+    expect(dated).not.toContain("/");
+    expect(simpleFolderLabel("/home/you/code/site", labels, "/home/you/.manut/scratch")).toBe("site");
   });
 });

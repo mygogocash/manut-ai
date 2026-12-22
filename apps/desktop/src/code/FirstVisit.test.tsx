@@ -51,7 +51,7 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(elements);
   if (!isValidElement(node)) return [];
   const el = node as ReactElement<Record<string, unknown>>;
-  return [el, ...elements(el.props.children as ReactNode)];
+  return [el, ...elements(el.props.action as ReactNode), ...elements(el.props.children as ReactNode)];
 }
 const choiceProps = (over: Partial<Parameters<typeof CodeChoiceView>[0]> = {}): Parameters<typeof CodeChoiceView>[0] => ({
   step: "dial", project: ROOT, projects: [ROOT], agent: null, providers: { views: visitAgents(providers), signins: {} },
@@ -60,19 +60,21 @@ const choiceProps = (over: Partial<Parameters<typeof CodeChoiceView>[0]> = {}): 
   onBring: vi.fn(), onLevel: (level) => chooseCodeLevel(ROOT, level), onView: setCodeView, onRetry: vi.fn(), ...over,
 });
 const press = (p: Parameters<typeof CodeChoiceView>[0], id: string) => {
-  const button = elements(CodeChoiceView(p)).find((e) => e.props["data-testid"] === id)!;
+  const button = elements(CodeChoiceView(p)).find((e) => e.props["data-testid"] === id || e.props.testId === id)!;
   (button.props.onClick as () => void)();
 };
 
-it("offers the project card instead of the build box on the first Code visit", () => {
+it("offers the start choice card (Make a page or Open a repository) instead of the build box on the first Code visit", () => {
   const html = renderToString(<CodePage />);
   expect(html).toContain('data-testid="code-first-visit"');
-  expect(html).toContain('data-step="project"');
+  expect(html).toContain('data-step="start"');
+  expect(html).toContain('data-testid="code-visit-entry-page"');
+  expect(html).toContain('data-testid="code-visit-entry-repo"');
   expect(html).not.toContain('data-testid="next-step"');
 });
 
-/** The cards in the order they are asked: the view is the fourth (item 251a), after the three that set Code up. */
-const ORDER = ["project", "agent", "dial", "view"] as const;
+/** The cards in the order they are asked: start entry first (UX G06 #1114), then project, agent, dial and view (item 251a). */
+const ORDER = ["start", "project", "agent", "dial", "view"] as const;
 
 describe("the visit", () => {
   it("asks one thing at a time, in order; Next or Skip advances and the last step ends it for good", async () => {
@@ -99,7 +101,7 @@ describe("the visit", () => {
     expect(saved.get(CODE_VISIT_KEY)).toBe("done");
   });
 
-  it.each([0, 1, 2, 3])("Skip all at step %s survives a quit, and repeated advances never reopen it", (n) => {
+  it.each([0, 1, 2, 3, 4])("Skip all at step %s survives a quit, and repeated advances never reopen it", (n) => {
     for (let i = 0; i < n; i++) advanceCodeVisit();
     advanceCodeVisit(true);
     resetCodeVisit();
@@ -109,11 +111,12 @@ describe("the visit", () => {
     expect(written.every((k) => k === CODE_VISIT_KEY)).toBe(true);
   });
 
-  it("Settings keeps the three choices as cards, and the fourth as its row, without reopening the visit", () => {
+  it("Settings keeps the three choices as cards, and the fourth as its row, without reopening the visit or showing the start entry", () => {
     advanceCodeVisit(true);
     const html = renderToString(<CodePreferences />);
     for (const step of ["project", "agent", "dial"]) expect(html).toContain(`data-testid="code-choice-${step}"`);
-    // the same choice is one row there and never also a card beside it
+    // neither the start entry card nor the view card appears beside the row in Settings
+    expect(html).not.toContain('data-testid="code-choice-start"');
     expect(html).not.toContain('data-testid="code-choice-view"');
     expect(html).toContain('data-testid="code-view-row"');
     expect(html).toContain("Show the code");
@@ -148,11 +151,74 @@ describe("the visit", () => {
   it("tolerates a broken record and unavailable storage, keeping Skip all for this run", () => {
     saved.set(CODE_VISIT_KEY, "unknown");
     saved.set(CODE_PREFS_KEY, "{");
-    expect(codePreferences()).toEqual({ stage: "project", project: null, agent: null });
+    expect(codePreferences()).toEqual({ stage: "start", project: null, agent: null });
     vi.stubGlobal("localStorage", { getItem: () => { throw Error("denied"); }, setItem: () => { throw Error("full"); } });
     resetCodeVisit();
     advanceCodeVisit(true);
     expect(codePreferences().stage).toBe("done");
+  });
+});
+
+describe("the start choice card: Make a page or Open a repository (UX G06 #1114)", () => {
+  it("shows Make a page and Open a repository with destination project, machine and Ask explanation before detailed setup", () => {
+    const pageHtml = renderToString(<CodeChoiceView {...choiceProps({ step: "start", project: "", projects: [], entry: "page", machine: "This Mac", simple: true })} />);
+    expect(pageHtml).toContain('data-testid="code-choice-start"');
+    expect(pageHtml).toContain('role="radiogroup"');
+    expect(pageHtml).toMatch(/role="radio"[^>]*aria-checked="true"[^>]*data-testid="code-visit-entry-page"/);
+    expect(pageHtml).toMatch(/role="radio"[^>]*aria-checked="false"[^>]*data-testid="code-visit-entry-repo"/);
+    expect(pageHtml).toContain('data-testid="code-visit-destination"');
+    expect(pageHtml).toContain('data-testid="code-visit-machine"');
+    expect(pageHtml).toContain("This Mac");
+    expect(pageHtml).toContain(t("codevisit.destWorkspace"));
+    expect(pageHtml).toContain(t("codevisit.permissionsSummary"));
+    expect(pageHtml).toContain('data-testid="code-visit-scope-toggle"');
+    expect(pageHtml.toLowerCase()).not.toContain("scratch");
+
+    const repoHtml = renderToString(<CodeChoiceView {...choiceProps({ step: "start", project: ROOT, projects: [ROOT], entry: "repo", machine: "This Mac" })} />);
+    expect(repoHtml).toMatch(/role="radio"[^>]*aria-checked="true"[^>]*data-testid="code-visit-entry-repo"/);
+    expect(repoHtml).toContain("project");
+    expect(repoHtml).toContain("This Mac");
+  });
+
+  it("shows an unavailable location banner and a way to change it, without writing or launching anything", () => {
+    const onFolder = vi.fn();
+    const html = renderToString(<CodeChoiceView {...choiceProps({ step: "start", project: ROOT, projects: [ROOT], entry: "page", machine: "This Mac", locationUnavailable: true, unavailableKind: "gone", onFolder })} />);
+    expect(html).toContain('data-testid="code-visit-location-unavailable"');
+    expect(html).toContain('data-testid="code-visit-change-location"');
+    expect(written).toEqual([]);
+    press(choiceProps({ step: "start", project: ROOT, projects: [ROOT], entry: "page", machine: "This Mac", locationUnavailable: true, unavailableKind: "gone", onFolder }), "code-visit-change-location");
+    expect(onFolder).toHaveBeenCalledOnce();
+    expect(written).toEqual([]);
+  });
+
+  it("selecting Make a page or Open a repository writes nothing and preserves the saved view for a returning engineer", () => {
+    saved.set(RECENT_KEY, JSON.stringify([{ agent: "claude", cwd: ROOT, at: 1 }]));
+    const html = renderToString(<CodePreferences visit />);
+    expect(html).toContain('data-step="start"');
+    expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
+    const writesAfterFirstRead = [...written];
+    const onEntry = vi.fn();
+    press(choiceProps({ step: "start", entry: "repo", onEntry }), "code-visit-entry-page");
+    expect(onEntry).toHaveBeenCalledWith("page");
+    expect(written).toEqual(writesAfterFirstRead);
+    expect(codeView()).toBe("developer");
+  });
+
+  it("has all new start-code strings translated in ja, ko and zh with no em-dashes", () => {
+    const keys = [
+      "codevisit.start", "codevisit.startHint", "codevisit.entryPage", "codevisit.entryPageHint",
+      "codevisit.entryRepo", "codevisit.entryRepoHint", "codevisit.destHeading", "codevisit.permissionsSummary",
+      "codevisit.scopeToggle", "codevisit.advancedSetup", "codevisit.startPageAction", "codevisit.startRepoAction",
+      "sessions.simpleScratch", "sessions.simpleScratchExplain", "sessions.locationUnavailable", "sessions.changeLocation",
+    ] as const;
+    const emDash = "\u2014";
+    for (const lang of ["ja", "ko", "zh"] as const) {
+      for (const k of keys) {
+        expect(t(k, undefined, lang), `${lang} ${k}`).not.toBe(t(k, undefined, "en"));
+        expect(t(k, undefined, lang), `${lang} ${k}`).not.toContain(emDash);
+      }
+    }
+    for (const k of keys) expect(t(k, undefined, "en"), `en ${k}`).not.toContain(emDash);
   });
 });
 
@@ -184,16 +250,16 @@ describe("the fourth card: what to see of Kit's work (item 251a)", () => {
     expect(saved.get(CODE_VIEW_KEY)).toBe("developer");
     press(choiceProps({ step: "view", view: "developer" }), "code-visit-view-owner");
     expect(codeView()).toBe("owner");
-    expect(codePreferences().stage).toBe("project");
+    expect(codePreferences().stage).toBe("start");
     expect(saved.has(CODE_VISIT_KEY)).toBe(false);
   });
 
-  it("is the card whose Next says Done, and the three before it say Next", () => {
+  it("is the card whose Next says Done, start offers the entry action, and the three setup steps say Next", () => {
     for (const step of ORDER) {
       const html = renderToString(<CodePreferences visit />);
       // the words follow the kit button's own attributes (its class comes after the test id)
       const next = /data-testid="code-visit-next"[^>]*>([^<]*)</.exec(html)?.[1];
-      expect(next, step).toBe(step === "view" ? "Done" : "Next");
+      expect(next, step).toBe(step === "start" ? t("codevisit.startPageAction") : step === "view" ? "Done" : "Next");
       // the card's one action is the kit's primary button, and the two ways past it are the kit's quiet ones
       expect(html, step).toMatch(/<button[^>]*data-testid="code-visit-next"[^>]*class="k-btn k-primary"/);
       for (const id of ["code-visit-skip", "code-visit-skip-all"]) expect(html, `${step} ${id}`).toMatch(new RegExp(`<button[^>]*data-testid="${id}"[^>]*class="k-btn k-quiet"`));
