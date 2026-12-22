@@ -78,6 +78,19 @@
   text-align: left;
   white-space: nowrap;
 }
+/* Compact plugins submenu rows keep the 32px desktop dropdown cadence while expanding to 44px on coarse touch pointers. */
+.att-sub .att-row {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+}
+@media (pointer: coarse) {
+  .att-sub .att-row {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 8px;
+  }
+}
 /* Keyboard focus keeps an unmistakable inset ring inside the menu, while hover stays gated to hover-capable pointers. */
 .att-row.on {
   background: color-mix(in srgb, var(--ink) 9%, transparent);
