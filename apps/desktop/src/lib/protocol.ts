@@ -459,10 +459,10 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
   "chat.steer": { params: { bot: string; text: string; session?: string }; result: { status: "queued" | "rejected" | "uncertain" } };
   /** `revision`: the revision of the ask the person answered, sent only for an ask whose event carried one (item 237n). The
    *  runtime decides at that revision, so an answer given to words that were changed since is refused (`changed`), never moved
-   *  onto the new words. */
+   *  onto the new words. The result carries delivery status and decision time when the runtime knows them (item 363). */
   "approval.respond": {
     params: { bot: string; request_id: string; choice: ApprovalChoice; session?: string; revision?: number };
-    result: Record<string, never>;
+    result: { send_failed?: string; delivery?: "sent" | "failed" | "unknown"; resolved_at?: number };
   };
   /** Change on an approval card (item 237n): the waiting ask's words become `words`, through approval-core's revise rule, and the
    *  ask waits again at the next revision, which the result names. Only an ask whose event carried `words` and `revision` takes it.
@@ -935,6 +935,10 @@ export type BridgeEvent =
       revision?: number;
       /** Once it has timed out, the member can prepare this ask again as a new one (`approval.ask_again`): the card offers Ask again. */
       ask_again?: boolean;
+      /** Connected mode: the display name of the team member asking, the recipient or target resource, and the plain text to copy if a send is refused (item 363). */
+      member?: string;
+      recipient?: string;
+      copy_text?: string;
     })
   | (EventBase & {
       event: "clarify.request";
@@ -950,8 +954,12 @@ export type BridgeEvent =
       ask_gen?: number;
     })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `note`, when the
-   *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). */
-  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string; ask_gen?: number })
+   *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). `via` names the phone or
+   *  web link when the runtime knows how it was answered without a longer note (item 363). */
+  | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved"; note?: string; via?: "phone" | "link"; ask_gen?: number })
+  /** Post-approval delivery status reported asynchronously after a decision settled (item 363): updates a resolved card
+   *  when a send completes, is refused, or ends unconfirmed, without ever reopening the approval. */
+  | (EventBase & { event: "approval.delivery"; request_id: string; delivery: "sent" | "failed" | "unknown"; reason?: string; at?: number })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. `usage`: what the turn's model calls used, when the
    *  runtime knows (item 247); absent when it does not, which is never read as nothing used. */
   | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; usage?: TurnUsage })

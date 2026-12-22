@@ -155,7 +155,18 @@ export type Action =
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number }
   | { type: "event"; ev: BridgeEvent; now: number }
-  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string; ask_gen?: number }
+  | {
+      type: "approval.resolved";
+      bot: string;
+      request_id: string;
+      choice: ApprovalChoice;
+      by?: string;
+      via?: "phone" | "link";
+      resolvedAt?: number;
+      delivery?: "sent" | "failed" | "unknown";
+      sendFailed?: string;
+      ask_gen?: number;
+    }
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
   /** The runtime took a Change (item 237n): the ask waits at `revision` in these words. */
   | { type: "approval.revised"; bot: string; request_id: string; ask_gen?: number; revision: number; words: string; command: string }
@@ -376,6 +387,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return onClarifyRequest(state, ev, now);
     case "prompt.expired":
       return onPromptExpired(state, ev);
+    case "approval.delivery":
+      return onApprovalDelivery(state, ev);
     case "turn.end":
       return onTurnEnd(state, ev, now);
     case "turn.usage": {
@@ -530,7 +543,14 @@ function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undef
  *  an older or repeated revision (a replay, or an event that arrives after the reply that already applied it) changes nothing. */
 function revisedAsk(item: ApprovalItem, next: { revision: number; words: string; command: string }): ApprovalItem {
   if (item.resolved || item.expired || item.revision === undefined || next.revision <= item.revision) return item;
-  return { ...item, revision: next.revision, words: next.words, command: next.command };
+  // Keep copyText aligned with revised words so a refused send after Change copies the edited text, not the initial draft.
+  return {
+    ...item,
+    revision: next.revision,
+    words: next.words,
+    command: next.command,
+    ...(item.copyText !== undefined ? { copyText: next.words } : {}),
+  };
 }
 
 function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: number): AppState {
@@ -546,7 +566,31 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
     // The same ask at a higher revision is the same ask in new words (item 237n): its card takes them in place, still waiting.
     const rev = revisionOf(ev);
     if (known && !reopened && rev !== undefined) return withItems(c, c.items.map((i) => (i === known ? revisedAsk(known, { revision: rev, words: ev.words as string, command: ev.command }) : i)));
-    if (known && !reopened) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
+    if (known && !reopened) {
+      if (ev.shop && !known.resolved && !known.expired) {
+        return withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i)));
+      }
+      const nextMember = ev.member || undefined;
+      const nextRecipient = ev.recipient || undefined;
+      const nextCopyText = ev.copy_text;
+      if (!known.resolved && !known.expired && (nextMember !== known.member || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
+        return withItems(
+          c,
+          c.items.map((i) => {
+            if (i !== known) return i;
+            // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
+            const { member: _member, recipient: _recipient, copyText: _copyText, ...baseKnown } = known;
+            return {
+              ...baseKnown,
+              ...(nextMember ? { member: nextMember } : {}),
+              ...(nextRecipient ? { recipient: nextRecipient } : {}),
+              ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
+            };
+          }),
+        );
+      }
+      return c;
+    }
     // A shop's request is no turn's: it does not make a running turn wait, and no turn's end closes it.
     const base = ev.shop ? c : patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
     const asked = typeof ev.asked_at === "number" && Number.isFinite(ev.asked_at) && ev.asked_at > 0 ? ev.asked_at : null;
@@ -560,6 +604,10 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         command: ev.command,
         ...(ev.whole ? { whole: true } : {}),
         choices: ev.choices,
+        ...(ev.kind ? { approvalKind: ev.kind } : {}),
+        ...(ev.member ? { member: ev.member } : {}),
+        ...(ev.recipient ? { recipient: ev.recipient } : {}),
+        ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
         ...(ev.cwd ? { cwd: ev.cwd } : {}),
         ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
         // kept as it came, a broken one too: the dial reads an ask by its words only when it named nothing
@@ -635,9 +683,29 @@ function onPromptExpired(state: AppState, ev: Ev<"prompt.expired">): AppState {
     withItems(
       c,
       c.items.map((i) => {
-        if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
+        if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) {
+          return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}), ...(ev.via ? { decidedVia: ev.via } : {}) };
+        }
         if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined && mine(i)) return { ...i, expired: ev.reason };
         return i;
+      }),
+    ),
+  );
+}
+
+/** Applies a post-approval delivery update to an already-approved card without ever reopening a settled approval (item 363). */
+function onApprovalDelivery(state: AppState, ev: Ev<"approval.delivery">): AppState {
+  return touchChat(state, ev.bot, (c) =>
+    withItems(
+      c,
+      c.items.map((i) => {
+        if (i.kind !== "approval" || i.request_id !== ev.request_id || !i.resolved || i.resolved === "deny") return i;
+        return {
+          ...i,
+          delivery: ev.delivery,
+          ...(ev.reason ? { sendFailed: ev.reason } : {}),
+          ...(typeof ev.at === "number" && Number.isFinite(ev.at) && ev.at > 0 ? { resolvedAt: ev.at } : {}),
+        };
       }),
     ),
   );
@@ -917,7 +985,17 @@ function reduceCards(state: AppState, a: Action): AppState | undefined {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen ? { ...i, resolved: a.choice, ...(a.by ? { decidedBy: a.by } : {}) } : i,
+              i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen
+                ? {
+                    ...i,
+                    resolved: a.choice,
+                    ...(a.by ? { decidedBy: a.by } : {}),
+                    ...(a.via ? { decidedVia: a.via } : {}),
+                    ...(a.resolvedAt !== undefined ? { resolvedAt: a.resolvedAt } : {}),
+                    ...(a.delivery ? { delivery: a.delivery } : {}),
+                    ...(a.sendFailed ? { sendFailed: a.sendFailed } : {}),
+                  }
+                : i,
             ),
           ),
         ),

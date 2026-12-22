@@ -258,14 +258,27 @@ export type ApprovalItem = {
   ask_gen?: number;
   outdated?: boolean;
   resolved?: ApprovalChoice;
+  /** Milliseconds since epoch when the approval settled, shown beside the settled status ("Sent · 14:02", item 363). */
+  resolvedAt?: number;
+  /** Confirmed delivery status after an approval was taken (item 363): "sent" only once delivery is confirmed, "failed" on refusal, "unknown" when unconfirmed. */
+  delivery?: "sent" | "failed" | "unknown";
+  /** Plain-language refusal shown on the settled card when the provider refused delivery after approval (item 363). */
+  sendFailed?: string;
   /** Who settled it, when it was not the person at this Mac: a paired phone's device id (src/remote/serve.ts). */
   decidedBy?: string;
+  /** Where the approval was answered when not on this desktop card ("phone" or "link"), so the card never falls back to generic "Answered elsewhere" (item 363). */
+  decidedVia?: "phone" | "link";
   expired?: AskExpiry;
   /** Why it stopped waiting, in words, when the runtime said more than the reason ("Already decided by Mint at 19:42"). */
   expiredNote?: string;
   /** The shop it comes from, when the runtime shows several (docs/several-shops.md): the card names it, and what it
    *  offers follows the person's role there. */
   shop?: AskShop;
+  /** The team member asking (display name) and the recipient or target shown on Connected cards (item 363). */
+  member?: string;
+  recipient?: string;
+  /** Unsent text carried for Copy the text if a send fails after approval (item 363). */
+  copyText?: string;
   /** The person may not decide it at that shop but may pass it on to the owner with a note (`approval.pass_on`). */
   passOn?: boolean;
   /** A note a helper passed on with it. */
