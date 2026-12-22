@@ -52,6 +52,23 @@ describe("a member's status", () => {
     expect(memberStatus(bot(), chat({ outcome: "error" }), 0)).toBe("stuck");
   });
 
+  // Item 359b (docs/decisions/359-team-pages.md): a member whose newest job failed or is unconfirmed needs a look, even
+  // when their chat had no errored turn; a newer finished job clears it, and paused/needs/offline/checking/working take precedence.
+  it("is stuck when their newest job failed or is unconfirmed, and cleared once a newer job finishes (item 359b)", () => {
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "failed", at: 10 }])).toBe("stuck");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "unconfirmed", at: 10 }])).toBe("stuck");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "checked", at: 5 }, { stage: "failed", at: 10 }])).toBe("stuck");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "failed", at: 5 }, { stage: "checked", at: 10 }])).toBe("idle");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "cancelled", at: 10 }])).toBe("idle");
+    expect(memberStatus(bot(), undefined, 0, [{ stage: "partly", at: 10 }])).toBe("idle");
+    // Higher-priority statuses keep winning over a failed newest job.
+    expect(memberStatus(bot({ paused: true }), undefined, 0, [{ stage: "failed", at: 10 }])).toBe("paused");
+    expect(memberStatus(bot(), undefined, 1, [{ stage: "failed", at: 10 }])).toBe("needs");
+    expect(memberStatus(bot({ status: "offline" }), undefined, 0, [{ stage: "failed", at: 10 }])).toBe("offline");
+    expect(memberStatus(bot({ status: "starting" }), undefined, 0, [{ stage: "failed", at: 10 }])).toBe("checking");
+    expect(memberStatus(bot({ running: true }), undefined, 0, [{ stage: "failed", at: 10 }])).toBe("working");
+  });
+
   it("is Idle otherwise, including after a turn the person stopped", () => {
     expect(memberStatus(bot(), undefined, 0)).toBe("idle");
     expect(memberStatus(bot(), chat({ outcome: "done" }), 0)).toBe("idle");

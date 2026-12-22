@@ -18,14 +18,17 @@
 // Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
-import { Chip } from "@manut/ui-kit";
+import { Button, Chip } from "@manut/ui-kit";
+import { setDraft } from "../app/drafts";
+import { draftGen } from "../app/draftScope";
 import { useLanePorts } from "../running/ports";
 import { SessionRunning } from "../running/SessionRunning";
+import { handWords } from "../chat/parts/boxWords";
 import { CostLine } from "../chat/parts/Header";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
 import { runSamples } from "./runSamples";
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { currentKeys, isMacHere, type Keys } from "../app/keys";
 import { getLanePaneMemory, paneView, patchLanePaneMemory, setPaneView, usePane, type PaneView } from "./paneState";
@@ -38,7 +41,7 @@ import { diffsOf, newestFirst, sameDiffs } from "./changes";
 import { DIFF_DEFAULTS, setDiffPrefs, setDiffViewed, useDiffPrefs, useViewedDiffs, type DiffPrefs } from "./diffPrefs";
 import { changeMark, filesShown } from "./laneFolder";
 import { PaneDiffView, useOpenLine, type PaneDiffProps, type PaneScopes } from "./PaneDiff";
-import { useEditorChoice } from "./editor";
+import { openFileInEditor, useEditorChoice } from "./editor";
 import { getHost } from "../sessions/host";
 import type { SessionRec } from "../sessions/agents";
 import type { DiffFolds } from "./viewedDiff";
@@ -57,6 +60,24 @@ import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
 import { isLive, previewSecrets } from "./previewRun";
 import { openPreview, previewDisplayRun, readPreview, startPreview, stopPreview, usePreviewRecord } from "./previewStore";
+import { chatScope } from "../chat/box/scope";
+import { withThrough } from "../chat/box/carry";
+import { getSessions } from "../sessions/sessions";
+import { applyRevision, revisionSnapshotFromDiffFiles } from "./reviewNotes";
+import { ReviewNotesBatch } from "./ReviewNotesBatch";
+import { runTrustedLaneScript, scriptsForLane, useScripts, type TerminalScript } from "../terminal/scripts";
+import {
+  buildRepairPrompt,
+  extractTestFailures,
+  MAX_REPAIR_PROMPT,
+  reconcileTestRun,
+  recordPendingRerun,
+  selectLaneScript,
+  setRepairDraft,
+  useTestRepairLedger,
+  type ResolvedTestFailure,
+  type TestRepairLedger,
+} from "./testRepair";
 
 
 const VIEWS: readonly PaneView[] = ["diff", "preview", "tests", "files"];
@@ -121,6 +142,30 @@ export interface LanePaneProps {
   /** What the line's close does, given the button that was pressed so focus can leave it first. Without it the line is drawn with no close,
    *  as it has no link without `onSettings`. */
   onHintClose?: (opener: HTMLElement) => void;
+  /** Current diff/preview revision identifier used to anchor new notes (UX E04, #1118). */
+  revision?: string;
+  /** Unsent review batch and stale-anchor resolution tray rendered above the active view when notes exist. */
+  reviewBatch?: ReactNode;
+  /** Optional saved-command binding, failure source navigation, bounded repair prompt, and rerun verification (UX E03, #1117). */
+  testRepair?: TestRepairViewProps;
+}
+
+export interface TestRepairViewProps {
+  laneLabel: string;
+  scripts: readonly TerminalScript[];
+  ledger: TestRepairLedger;
+  failures: readonly ResolvedTestFailure[];
+  rerunBusy: boolean;
+  rerunError: string;
+  openSourceError: string;
+  draftApplied: boolean;
+  onSelectScript: (scriptId: string | null) => void;
+  onRerun: () => void;
+  onOpenSource: (path: string, line: number | null) => void;
+  onDraftRepair: (failure: ResolvedTestFailure) => void;
+  onEditDraft: (text: string) => void;
+  onApplyDraft: () => void;
+  onResetDraft: () => void;
 }
 
 function PreviewPane({ needs, asked, onAdd, preview, samples }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples">) {
@@ -133,17 +178,142 @@ function PreviewPane({ needs, asked, onAdd, preview, samples }: Pick<LanePanePro
   );
 }
 
-function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests; time: (ms: number) => string; outputOpen: boolean; onOutputOpen: (open: boolean) => void }) {
+function TestRepairControls({ repair, time }: { repair: TestRepairViewProps; time: (ms: number) => string }) {
+  const { ledger, scripts, laneLabel, rerunBusy, rerunError, openSourceError, draftApplied } = repair;
+  const selectedScript = scripts.find((s) => s.id === ledger.selectedScriptId) ?? null;
+  const supersededCount = ledger.records.filter((r) => r.superseded).length;
+  return (
+    <div className="box lp-box lp-repair" data-testid="test-repair-bar">
+      <div className="lp-repair-head">
+        <span className="lp-repair-title">{t("testRepair.section")}</span>
+        <span className="mut mono lp-repair-lane" data-testid="test-repair-lane">
+          {t("testRepair.lane", { lane: laneLabel })}
+        </span>
+      </div>
+      {scripts.length > 0 ? (
+        <div className="lp-repair-row">
+          <select
+            className="lp-repair-select"
+            aria-label={t("testRepair.select")}
+            value={selectedScript?.id ?? ""}
+            onChange={(e) => repair.onSelectScript(e.target.value || null)}
+            data-testid="test-repair-select"
+          >
+            <option value="">{t("testRepair.none")}</option>
+            {scripts.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <Button
+            kind="secondary"
+            disabled={!selectedScript || rerunBusy}
+            onClick={repair.onRerun}
+            testId="test-repair-rerun"
+          >
+            {rerunBusy ? t("testRepair.rerunning") : t("testRepair.rerun")}
+          </Button>
+        </div>
+      ) : (
+        <p className="mut lp-repair-note" data-testid="test-repair-no-saved">
+          {t("testRepair.noSaved")}
+        </p>
+      )}
+      {selectedScript && (
+        <div className="mut mono lp-cmd" data-testid="test-repair-selected-cmd">
+          $ {selectedScript.commands.join(" && ")}
+        </div>
+      )}
+      {rerunError && (
+        <p className="lp-repair-err" role="alert" data-testid="test-repair-error">
+          {t("testRepair.blocked", { why: rerunError })}
+        </p>
+      )}
+      {openSourceError && (
+        <p className="lp-repair-err" role="alert" data-testid="test-repair-open-error">
+          {t("testRepair.openSourceFailed", { why: openSourceError })}
+        </p>
+      )}
+      {ledger.pendingRerun && (
+        <p className="lp-repair-wait" role="status" data-testid="test-repair-waiting">
+          {t("testRepair.waiting", { command: ledger.pendingRerun.command })}
+        </p>
+      )}
+      {(ledger.initialFailure || ledger.verdict === "stale" || ledger.verdict === "unconfirmed") && (
+        <div className="lp-repair-status" data-testid="test-repair-status">
+          <span className="lp-repair-badge" data-verdict={ledger.verdict} data-testid="test-repair-verdict">
+            {ledger.verdict === "retry_passed"
+              ? t("testRepair.status.retryPassed")
+              : ledger.verdict === "stale"
+                ? t("testRepair.status.stale")
+                : ledger.verdict === "unconfirmed"
+                  ? t("testRepair.status.unconfirmed")
+                  : t("testRepair.status.initialFailure")}
+          </span>
+          {ledger.initialFailure && (
+            <p className="mut lp-repair-note" data-testid="test-repair-initial">
+              {t("testRepair.initialNote", { at: time(ledger.initialFailure.at), summary: ledger.initialFailure.summary })}
+            </p>
+          )}
+          {ledger.verdict === "retry_passed" && ledger.records.length > 0 && (
+            <p className="lp-repair-ok" data-testid="test-repair-retry-pass">
+              {t("testRepair.retryPassNote", { at: time(ledger.records[ledger.records.length - 1]!.at) })}
+            </p>
+          )}
+          {supersededCount > 0 && (
+            <p className="mut lp-repair-note" data-testid="test-repair-superseded">
+              {t("testRepair.supersededCount", { n: supersededCount })}
+            </p>
+          )}
+        </div>
+      )}
+      {ledger.draftText && (
+        <div className="lp-draft-box" data-testid="test-repair-draft-box">
+          <div className="lp-repair-title">{t("testRepair.draftTitle")}</div>
+          <textarea
+            className="lp-draft-input"
+            aria-label={t("testRepair.draftLabel")}
+            value={ledger.draftText}
+            maxLength={MAX_REPAIR_PROMPT}
+            rows={5}
+            onChange={(e) => repair.onEditDraft(e.target.value)}
+            data-testid="test-repair-draft-input"
+          />
+          <div className="lp-draft-acts">
+            <Button kind="secondary" onClick={repair.onApplyDraft} testId="test-repair-draft-apply">
+              {t("testRepair.draftApply")}
+            </Button>
+            <Button kind="quiet" onClick={repair.onResetDraft} testId="test-repair-draft-reset">
+              {t("testRepair.draftReset")}
+            </Button>
+          </div>
+          {draftApplied && (
+            <p className="mut lp-repair-note" role="status" data-testid="test-repair-draft-applied">
+              {t("testRepair.draftApplied")}
+            </p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function TestsPane({ tests, time, outputOpen, onOutputOpen, testRepair }: { tests: LaneTests; time: (ms: number) => string; outputOpen: boolean; onOutputOpen: (open: boolean) => void; testRepair?: TestRepairViewProps }) {
   const { running, last, stale } = tests;
   if (!last && running.length === 0) {
     return (
-      <p className="mut lp-none" data-testid="lane-tests-none">
-        {t("lane.pane.tests.none")}
-      </p>
+      <>
+        {testRepair && <TestRepairControls repair={testRepair} time={time} />}
+        <p className="mut lp-none" data-testid="lane-tests-none">
+          {t("lane.pane.tests.none")}
+        </p>
+      </>
     );
   }
   return (
     <>
+      {testRepair && <TestRepairControls repair={testRepair} time={time} />}
       {running.length > 0 && (
         <div className="box mono lp-box" data-testid="lane-tests-running">
           <div className="lp-state">{t("lane.pane.tests.running")}</div>
@@ -172,9 +342,42 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
               {last.names.map((name, i) => {
                 // what the runner said was wrong under this test, as it printed it: nothing is worked out from the lines
                 const said = last.wrong?.find((w) => w.name === name);
+                const resolved = testRepair?.failures[i];
                 return (
                   <li key={`${i}:${name}`}>
                     {name}
+                    {testRepair && resolved && (
+                      <div className="lp-fail-acts" data-testid="test-repair-failure-actions">
+                        {resolved.location.status === "ok" ? (
+                          <button
+                            type="button"
+                            className="lk lp-src-link"
+                            onClick={() => testRepair.onOpenSource(resolved.location.status === "ok" ? resolved.location.path : "", resolved.location.status === "ok" ? resolved.location.line : null)}
+                            data-testid="test-repair-open-source"
+                          >
+                            {resolved.location.line !== null
+                              ? t("testRepair.openSourceLine", { path: resolved.location.path, line: resolved.location.line })
+                              : t("testRepair.openSource", { where: resolved.location.path })}
+                          </button>
+                        ) : (
+                          <span className="mut lp-path-fallback" data-fallback={resolved.location.status} data-testid="test-repair-path-fallback">
+                            {resolved.location.status === "missing"
+                              ? t("testRepair.pathMissing", { path: resolved.location.displayPath })
+                              : resolved.location.status === "unsafe"
+                                ? t("testRepair.pathUnsafe", { path: resolved.location.displayPath })
+                                : t("testRepair.pathUnknown")}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          className="lk lp-draft-act"
+                          onClick={() => testRepair.onDraftRepair(resolved)}
+                          data-testid="test-repair-draft-trigger"
+                        >
+                          {t("testRepair.draftFor")}
+                        </button>
+                      </div>
+                    )}
                     {said && (
                       <pre className="mono lp-lines lp-wrong" tabIndex={0} data-testid="lane-tests-wrong">
                         {said.lines.join("\n")}
@@ -216,11 +419,11 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings, hintShown = true, onHintClose, revision, reviewBatch, testRepair }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
-    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...((view === "diff" && prefs.layout === "split") || view === "files" ? { "data-wide": "" } : {})}>
+    <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-revision={revision} data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...((view === "diff" && prefs.layout === "split") || view === "files" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
           // the kit's chip (item 328: the Developer view is drawn by the approved controls); each carries the key that does the same
@@ -258,8 +461,9 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} commitWords={commitWords} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} samples={samples} />}
         {view === "files" && filePane}
-        {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} />}
+        {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} testRepair={testRepair} />}
       </div>
+      {reviewBatch}
     </aside>
   );
 }
@@ -398,6 +602,139 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     onReload: () => setReloads((n) => n + 1),
     design,
   };
+  const currentRev = useMemo(() => {
+    const fileSig = files.map((f) => `${f.path}:${f.diffHash ?? `${f.kind}:${f.added}:${f.removed}`}`).join("|");
+    return `rev:${mark || "0"}:${reloads}:${fileSig ? fileSig.slice(0, 24) : "clean"}`;
+  }, [files, mark, reloads]);
+  useEffect(() => {
+    if (!files.length) return;
+    applyRevision(chatKey, revisionSnapshotFromDiffFiles(currentRev, files));
+  }, [chatKey, currentRev, files]);
+  const sessionRec = getSessions().byKey(chatKey);
+  const targetScope = withThrough(chatKey, chatScope(chatKey, null, sessionRec, null));
+  const targetLabel = sessionRec?.lane?.name ?? chatKey;
+  const testsSnap = laneTests(laneOf(chatKey));
+  const savedScripts = useScripts();
+  const projectRoot = sessionRec?.cwd ?? null;
+  const sourceRoot = laneDir ?? worktree ?? own?.dir ?? projectRoot;
+  const eligibleScripts = useMemo(
+    () => scriptsForLane(savedScripts, sourceRoot, projectRoot),
+    [savedScripts, sourceRoot, projectRoot],
+  );
+  const repairLedger = useTestRepairLedger(chatKey);
+  const [rerunBusy, setRerunBusy] = useState(false);
+  const [rerunError, setRerunError] = useState("");
+  const [openSourceError, setOpenSourceError] = useState("");
+  const [draftApplied, setDraftApplied] = useState(false);
+  const repairGenRef = useRef(0);
+  useEffect(() => {
+    repairGenRef.current += 1;
+    setRerunBusy(false);
+    setRerunError("");
+    setOpenSourceError("");
+    setDraftApplied(false);
+  }, [chatKey]);
+  const lastTest = testsSnap.last;
+  const lastSummary = lastTest ? t(lastTest.say.key, lastTest.say.vars) : "";
+  const repairRev = folder ? currentRev : `${currentRev}:pending`;
+  useEffect(() => {
+    if (!lastTest) return;
+    reconcileTestRun(chatKey, {
+      last: lastTest,
+      stale: testsSnap.stale,
+      revision: repairRev,
+      summaryText: lastSummary,
+    });
+  }, [chatKey, lastTest, testsSnap.stale, repairRev, lastSummary]);
+  const failures = useMemo(
+    () => extractTestFailures(lastTest, sourceRoot),
+    [lastTest, sourceRoot],
+  );
+  const testRepairProps: TestRepairViewProps = {
+    laneLabel: targetLabel,
+    scripts: eligibleScripts,
+    ledger: repairLedger,
+    failures,
+    rerunBusy,
+    rerunError,
+    openSourceError,
+    draftApplied,
+    onSelectScript: (id) => {
+      setRerunError("");
+      selectLaneScript(chatKey, id);
+    },
+    onRerun: () => {
+      const id = repairLedger.selectedScriptId;
+      if (!id || rerunBusy) return;
+      const gen = ++repairGenRef.current;
+      const dGen = draftGen();
+      setRerunBusy(true);
+      setRerunError("");
+      void runTrustedLaneScript(id, sourceRoot, projectRoot).then(
+        (res) => {
+          if (repairGenRef.current !== gen || draftGen() !== dGen) return;
+          setRerunBusy(false);
+          if (!res.ok || !res.script || !res.folder) {
+            setRerunError(res.message ?? t("scripts.failed"));
+            return;
+          }
+          recordPendingRerun(chatKey, {
+            scriptId: res.script.id,
+            scriptName: res.script.name,
+            command: res.script.commands.join(" && "),
+            laneDir: res.folder,
+            revision: currentRev,
+            requestedAt: Date.now(),
+            afterRunAt: testsSnap.last?.at ?? 0,
+          });
+        },
+        (e: unknown) => {
+          if (repairGenRef.current !== gen || draftGen() !== dGen) return;
+          setRerunBusy(false);
+          setRerunError(e instanceof Error ? e.message : t("scripts.failed"));
+        },
+      );
+    },
+    onOpenSource: (path, line) => {
+      setOpenSourceError("");
+      const folderForOpen = editorFolder ?? sourceRoot;
+      if (!folderForOpen) {
+        setOpenSourceError(t("testRepair.folderGone"));
+        return;
+      }
+      const gen = repairGenRef.current;
+      void openFileInEditor(editorHost, folderForOpen, { path, ...(line !== null ? { row: line } : {}) }).catch((e: unknown) => {
+        if (repairGenRef.current !== gen) return;
+        setOpenSourceError(e instanceof Error ? e.message : t("editor.fail.missing"));
+      });
+    },
+    onDraftRepair: (failure) => {
+      setDraftApplied(false);
+      const prompt = buildRepairPrompt({
+        laneLabel: targetLabel,
+        failure,
+        command: testsSnap.last?.command ?? "",
+        revision: currentRev,
+      });
+      setRepairDraft(chatKey, prompt, failure.name);
+    },
+    onEditDraft: (text) => {
+      setDraftApplied(false);
+      setRepairDraft(chatKey, text, repairLedger.draftTestName);
+    },
+    onApplyDraft: () => {
+      if (!repairLedger.draftText.trim()) return;
+      if (!handWords(chatKey, [repairLedger.draftText])) setDraft(chatKey, repairLedger.draftText);
+      setDraftApplied(true);
+      if (typeof document !== "undefined") {
+        document.querySelector<HTMLElement>('[data-testid="composer"]')?.focus();
+      }
+    },
+    onResetDraft: () => {
+      setDraftApplied(false);
+      setRepairDraft(chatKey, "", null);
+    },
+  };
   return (
     <LanePaneView
       view={view}
@@ -412,7 +749,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       onAdd={setAsked}
       samples={laneDir ? <PreviewSampleFor vault={vault} all={all} bare /> : undefined}
       preview={preview}
-      tests={laneTests(laneOf(chatKey))}
+      tests={testsSnap}
       outputOpen={outputOpen}
       onOutputOpen={setOutputOpen}
       scopes={scopes}
@@ -433,6 +770,9 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       onSettings={openCodeSettings}
       hintShown={hint.shown}
       onHintClose={hint.close}
+      revision={currentRev}
+      reviewBatch={<ReviewNotesBatch chatKey={chatKey} targetLabel={targetLabel} targetScope={targetScope} currentRev={currentRev} />}
+      testRepair={testRepairProps}
     />
   );
 }

@@ -62,6 +62,7 @@ import { gpt } from "./en/gpt";
 import { gptoffer } from "./en/gptoffer";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
+import { hchat } from "./en/hchat";
 import { head } from "./en/head";
 import { helpers } from "./en/helpers";
 import { history } from "./en/history";
@@ -134,6 +135,7 @@ import { prs } from "./en/prs";
 import { pull } from "./en/pull";
 import { pv } from "./en/pv";
 import { reach } from "./en/reach";
+import { replyDiff } from "./en/replyDiff";
 import { resume } from "./en/resume";
 import { review } from "./en/review";
 import { risk } from "./en/risk";
@@ -179,6 +181,7 @@ import { tailscale } from "./en/tailscale";
 import { tasks } from "./en/tasks";
 import { team } from "./en/team";
 import { term } from "./en/term";
+import { testRepair } from "./en/testRepair";
 import { termpanel } from "./en/termpanel";
 import { think } from "./en/think";
 import { thread } from "./en/thread";
@@ -269,6 +272,7 @@ export const en = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,
@@ -341,6 +345,7 @@ export const en = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,
@@ -386,6 +391,7 @@ export const en = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

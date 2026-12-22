@@ -1521,7 +1521,7 @@ fn item_267_a_connection_that_ended_before_its_lane_was_listed_still_reconnects_
     let (state, seen) = (lost_state(&home.0), Arc::new(Mutex::new(vec![])));
     state.lock().unwrap().lost = true;
     *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(dead.clone(), || None));
-    chats.publish(77, Remote { record, client: dead, state: state.clone(), sink: collect(seen.clone()) });
+    chats.publish(77, Remote { key: "s271".into(), record, client: dead, state: state.clone(), sink: collect(seen.clone()) });
     until("the lane to be taken up or given up", || !state.lock().unwrap().lost);
     until("the row to say it runs without history", || kept_events(&seen).last().is_some_and(|e| e["history_missing"] == true && e.get("reconnecting").is_none()));
     chats.close_all();
@@ -1846,5 +1846,262 @@ fn item_221k_a_turn_keeps_its_row_id_through_a_reconnect_in_the_middle_of_it() {
     chats.input(id, Input::send("next")).unwrap();
     let next = events(&live).into_iter().filter(|e| s(e, "event") == "turn.start").last().unwrap();
     assert_eq!(s(&next, "turn_id"), crate::session_core::turns::lane_row_id(&lane, 2));
+    chats.close_all();
+}
+
+/// Stand-in Claude Code script for item 221l: records user prompts and interrupt control requests, replies to interrupts
+/// with an aborted result so the adapter leaves its turn, finishes turns sent with "FINISH", and exits on "EXIT".
+fn stoppable_turn() -> String {
+    r#"
+IFS= read -r initialize
+IFS= read -r ultracode
+printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"manut-init-1","response":{"models":[]}}}'
+IFS= read -r context
+: > ready
+while IFS= read -r line; do
+  case "$line" in
+    *'"subtype":"interrupt"'*)
+      printf 'interrupt\n' >> interrupts
+      printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools"}'
+      ;;
+    *'"type":"user"'*)
+      printf 'user\n' >> users
+      case "$line" in
+        *'"FINISH"'*)
+          printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+          ;;
+        *'"EXIT"'*)
+          exit 0
+          ;;
+      esac
+      ;;
+  esac
+done
+"#
+    .into()
+}
+
+fn line_count(dir: &Path, name: &str) -> usize {
+    std::fs::read_to_string(dir.join(name))
+        .map(|text| text.lines().count())
+        .unwrap_or(0)
+}
+
+/// Item 221l: a lane window's Stop of a kept lane stops only the named `cl-` turn while it runs, re-checking `shows` right
+/// before writing the interrupt; it refuses idle, ended, newer-turn, wrong-lane, exited, and malformed targets without writing.
+#[test]
+fn item_221l_window_stop_stops_running_kept_lane_turn_and_refuses_stale_idle_and_not_shown() {
+    use crate::session_core::lane_commands::LaneReceipt;
+    use crate::session_core::turns::lane_row_id;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("221l-stop");
+    let (chats, client) = connected();
+    let seen: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &client, &home.0, "s221", &stoppable_turn(), seen.clone());
+    home.wait("ready");
+    let lane = chats.remote.lock().unwrap().get(&id).unwrap().record.id.clone();
+    let row_1 = lane_row_id(&lane, 1);
+    let row_2 = lane_row_id(&lane, 2);
+    let other_lane_row = lane_row_id("lane-s221-fedcba9876543210", 1);
+    let shown = AtomicBool::new(true);
+    let shows = || shown.load(Ordering::SeqCst);
+
+    // Idle before any turn starts: nothing to stop.
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &shows), LaneReceipt::refused("not_running"));
+    assert_eq!(chats.lane_stop_target("s999", None, Some(&row_1), &shows), LaneReceipt::refused("gone"));
+    assert_eq!(chats.lane_stop_target("s221", Some(1), None, &shows), LaneReceipt::refused("gone"), "numeric turn never stops a kept daemon lane");
+    assert_eq!(chats.lane_stop_target("s221", None, None, &shows), LaneReceipt::refused("invalid"));
+    assert_eq!(chats.lane_stop_target("s221", Some(1), Some(&row_1), &shows), LaneReceipt::refused("invalid"));
+    assert_eq!(chats.lane_stop_target("s221", None, Some("ct-0123456789abcdef-1"), &shows), LaneReceipt::refused("invalid"));
+    assert_eq!(line_count(&home.0, "interrupts"), 0);
+
+    // Turn 1 starts: wrong turn number, another lane's id, and a hidden window all refuse without writing.
+    chats.input(id, Input::send("work")).unwrap();
+    until("first user message", || line_count(&home.0, "users") == 1);
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_2), &shows), LaneReceipt::refused("ended"));
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&other_lane_row), &shows), LaneReceipt::refused("ended"));
+    shown.store(false, Ordering::SeqCst);
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &shows), LaneReceipt::refused("not_shown"));
+    shown.store(true, Ordering::SeqCst);
+    assert_eq!(line_count(&home.0, "interrupts"), 0);
+
+    // Matching turn_id stops turn 1; once turn 1 ends, stopping it again says not_running.
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &shows), LaneReceipt::Stopped);
+    until("first interrupt", || line_count(&home.0, "interrupts") == 1);
+    until("turn 1 ended", || events(&seen).iter().any(|e| s(e, "event") == "turn.end" && s(e, "turn_id") == row_1));
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &shows), LaneReceipt::refused("not_running"));
+
+    // Turn 2 starts: a late Stop naming turn 1 is refused `ended` and never touches turn 2; naming turn 2 stops it.
+    chats.input(id, Input::send("second")).unwrap();
+    until("second user message", || line_count(&home.0, "users") == 2);
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &shows), LaneReceipt::refused("ended"));
+    assert_eq!(line_count(&home.0, "interrupts"), 1);
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_2), &shows), LaneReceipt::Stopped);
+    until("second interrupt", || line_count(&home.0, "interrupts") == 2);
+    until("turn 2 ended", || events(&seen).iter().any(|e| s(e, "event") == "turn.end" && s(e, "turn_id") == row_2));
+
+    // After the agent exits mid-turn, Stop reports not_running and writes nothing.
+    let row_3 = lane_row_id(&lane, 3);
+    chats.input(id, Input::send("EXIT")).unwrap();
+    until("agent exited", || seen.lock().unwrap().iter().any(|o| matches!(o, ChatOut::Exit(..))));
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_3), &shows), LaneReceipt::refused("not_running"));
+    assert_eq!(line_count(&home.0, "interrupts"), 2);
+    chats.close_all();
+}
+
+/// Item 221l: a kept lane that is still replaying or running without its full history refuses Stop as `not_taken` without
+/// writing to the helper.
+#[test]
+fn item_221l_window_stop_refuses_replaying_and_history_missing_kept_lane() {
+    use crate::session_core::lane_commands::LaneReceipt;
+    use crate::session_core::turns::lane_row_id;
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("221l-missing");
+    let (chats, client) = connected();
+    let seen: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &client, &home.0, "s221", &stoppable_turn(), seen.clone());
+    home.wait("ready");
+    let remote = chats.remote.lock().unwrap().get(&id).unwrap().clone();
+    let row_1 = lane_row_id(&remote.record.id, 1);
+    chats.input(id, Input::send("work")).unwrap();
+    until("user message", || line_count(&home.0, "users") == 1);
+
+    remote.state.lock().unwrap().replaying = true;
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &|| true), LaneReceipt::refused("not_taken"));
+    remote.state.lock().unwrap().replaying = false;
+
+    remote.state.lock().unwrap().history_missing = true;
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &|| true), LaneReceipt::refused("not_taken"));
+    assert_eq!(line_count(&home.0, "interrupts"), 0);
+    chats.close_all();
+}
+
+/// Item 221l: Stop still matches the running turn after a daemon reconnect mid-turn (refusing while disconnected), and a
+/// stale `cl-` row id from a closed lane never stops a newly started kept lane of the same session.
+#[test]
+fn item_221l_window_stop_works_after_reconnect_mid_turn_and_never_stops_resumed_lane() {
+    use crate::session_core::lane_commands::LaneReceipt;
+    use crate::session_core::turns::lane_row_id;
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("221l-reconnect");
+    let helper = Arc::new(crate::term_daemon::terminals::TestHelper::new());
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    let allow_redial = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (dial, gate) = (helper.clone(), allow_redial.clone());
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(
+        first.clone(),
+        move || gate.load(std::sync::atomic::Ordering::SeqCst).then(|| dial.connect()),
+    ));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s221", &stoppable_turn(), live.clone());
+    home.wait("ready");
+    let lane_1 = chats.remote.lock().unwrap().get(&id).unwrap().record.id.clone();
+    let row_1 = lane_row_id(&lane_1, 1);
+    chats.input(id, Input::send("work")).unwrap();
+    until("first message", || line_count(&home.0, "users") == 1);
+
+    // Cut the connection: while reconnecting (`history_missing`), Stop refuses `not_taken` without touching anything.
+    helper.cut();
+    until("reconnecting", || kept_events(&live).iter().any(|e| e["reconnecting"] == true));
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &|| true), LaneReceipt::refused("not_taken"));
+
+    // Allow reconnect: once replay completes, the same `cl-` row id stops the running turn cleanly.
+    allow_redial.store(true, std::sync::atomic::Ordering::SeqCst);
+    until("reconnected", || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 2);
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &|| true), LaneReceipt::Stopped);
+    until("interrupted after reconnect", || line_count(&home.0, "interrupts") == 1);
+    until("turn 1 ended", || events(&live).iter().any(|e| s(e, "event") == "turn.end" && s(e, "turn_id") == row_1));
+
+    // Close the lane and start a new kept lane for the same session key (a Resume): the old lane's row id must not stop it.
+    chats.close(id);
+    let _ = std::fs::remove_file(home.0.join("ready"));
+    let second_client = helper.connect();
+    let live_2: Seen = Arc::new(Mutex::new(vec![]));
+    let id_2 = spawn(&chats, &second_client, &home.0, "s221", &stoppable_turn(), live_2.clone());
+    home.wait("ready");
+    let lane_2 = chats.remote.lock().unwrap().get(&id_2).unwrap().record.id.clone();
+    assert_ne!(lane_2, lane_1);
+    chats.input(id_2, Input::send("fresh")).unwrap();
+    until("second lane message", || line_count(&home.0, "users") == 2);
+    assert_eq!(chats.lane_stop_target("s221", None, Some(&row_1), &|| true), LaneReceipt::refused("ended"));
+    assert_eq!(line_count(&home.0, "interrupts"), 1);
+    chats.close_all();
+}
+
+/// Item 221l (rule 4 and rule 8): a kept-lane Stop and a concurrent send serialize on the chat's stop gate in both orders,
+/// so a stale Stop waits for an in-flight send to finish and then sees the new turn (`ended`), and a concurrent send waits
+/// while Stop checks `shows` and writes `Input::Interrupt`.
+#[test]
+fn item_221l_window_stop_serializes_with_concurrent_remote_send_under_stop_gate() {
+    use crate::session_core::lane_commands::LaneReceipt;
+    use crate::session_core::turns::lane_row_id;
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("221l-gate");
+    let (chats, client) = connected();
+    let seen: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &client, &home.0, "s221", &stoppable_turn(), seen.clone());
+    home.wait("ready");
+    let lane = chats.remote.lock().unwrap().get(&id).unwrap().record.id.clone();
+    let row_1 = lane_row_id(&lane, 1);
+    let row_2 = lane_row_id(&lane, 2);
+
+    // Finish turn 1 cleanly so the lane is idle before turn 2 begins.
+    chats.input(id, Input::send("FINISH")).unwrap();
+    until("turn 1 finished", || events(&seen).iter().any(|e| s(e, "event") == "turn.end" && s(e, "turn_id") == row_1));
+
+    // Order A: Send holds the stop gate while starting turn 2; a concurrent stale Stop for turn 1 must wait and then see `ended`.
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let release_rx = Mutex::new(release_rx);
+    *chats.in_send.lock().unwrap() = Some(Arc::new(move |chat_id| {
+        if chat_id == id {
+            let _ = entered_tx.lock().unwrap().send(());
+            let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(30));
+        }
+    }));
+    std::thread::scope(|scope| {
+        let chats = &chats;
+        let sending = scope.spawn(|| chats.input(id, Input::send("turn two")));
+        entered_rx.recv_timeout(Duration::from_secs(10)).expect("send entered stop gate");
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let row_1_ref = &row_1;
+        scope.spawn(move || {
+            let _ = stop_tx.send(chats.lane_stop_target("s221", None, Some(row_1_ref), &|| true));
+        });
+        assert!(stop_rx.recv_timeout(Duration::from_millis(100)).is_err(), "Stop waits on the chat's stop gate");
+        release_tx.send(()).unwrap();
+        assert!(sending.join().unwrap().is_ok());
+        assert_eq!(stop_rx.recv_timeout(Duration::from_secs(10)).unwrap(), LaneReceipt::refused("ended"));
+    });
+    *chats.in_send.lock().unwrap() = None;
+    assert_eq!(line_count(&home.0, "interrupts"), 0);
+
+    // Order B: Stop holds the stop gate for active turn 2 inside `shows`; a concurrent Send waits until Interrupt is written.
+    let (in_shows_tx, in_shows_rx) = std::sync::mpsc::channel::<()>();
+    let (allow_stop_tx, allow_stop_rx) = std::sync::mpsc::channel::<()>();
+    let (send_done_tx, send_done_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+    std::thread::scope(|scope| {
+        let chats = &chats;
+        let row_2_ref = &row_2;
+        let stopping = scope.spawn(move || {
+            chats.lane_stop_target("s221", None, Some(row_2_ref), &|| {
+                let _ = in_shows_tx.send(());
+                let _ = allow_stop_rx.recv_timeout(Duration::from_secs(30));
+                true
+            })
+        });
+        in_shows_rx.recv_timeout(Duration::from_secs(10)).expect("Stop reached shows under stop gate");
+        scope.spawn(move || {
+            let _ = send_done_tx.send(chats.input(id, Input::send("turn three")));
+        });
+        assert!(send_done_rx.recv_timeout(Duration::from_millis(100)).is_err(), "Send waits while Stop holds the stop gate");
+        allow_stop_tx.send(()).unwrap();
+        assert_eq!(stopping.join().unwrap(), LaneReceipt::Stopped);
+        assert!(send_done_rx.recv_timeout(Duration::from_secs(10)).unwrap().is_ok());
+    });
+    until("turn 2 interrupt delivered", || line_count(&home.0, "interrupts") == 1);
     chats.close_all();
 }

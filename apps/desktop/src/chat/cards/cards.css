@@ -30,12 +30,33 @@
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-/* Who asks (a subagent) and whose shop it is: the kit's second line (.mut, 13px), whole, never cut. */
+/* Who asks (a subagent or team member), the recipient, and whose shop it is: the kit's second line (.mut, 13px). */
 .card-who,
-.card-shop {
+.card-shop,
+.card-member,
+.card-recipient {
   color: var(--aui-muted);
   font-size: var(--fs-13);
   overflow-wrap: anywhere;
+}
+/* Refused-send card after approval (item 363): red border tint marks that delivery failed without re-offering approval buttons. */
+.card-failed {
+  border-color: color-mix(in srgb, var(--aui-danger) 40%, var(--line));
+}
+.card-failed-reason {
+  font-weight: 500;
+}
+/* Visually hidden live region so screen readers announce new cards and settlements politely without adding layout height. */
+.card-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 /* A command that cannot be undone says so in the kit's red tag (.tag.err): red is what cannot be undone. Only this tag
    is added; the buttons stay exactly as on any other card. */
@@ -208,15 +229,15 @@
   align-items: center;
   gap: 8px;
 }
-/* Every answer is the kit's quiet .btn: 34px, a hairline edge on the card's own ground, ink words. */
+/* Every answer button meets the 44px touch and pointer target height directly so hit boxes never overlap neighboring rows (SW1a / item 363). */
 .card-btn {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 14px;
   border: 1px solid var(--line);
   border-radius: var(--rad);
   background: var(--aui-surface);
@@ -225,11 +246,18 @@
   font-weight: 500;
   white-space: nowrap;
 }
-.card-btn:not(:disabled):hover {
+.card-btn:focus-visible {
+  outline: 2px solid var(--aui-primary);
+  outline-offset: 2px;
+}
+.card-btn:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--hov);
 }
 .card-btn:disabled {
   opacity: 0.45;
+}
+.card-btn[aria-busy="true"] {
+  cursor: wait;
 }
 /* The main choice the board names is the one black button (.btn.dark): Allow once on an approval (a terminal's Resume
    and send is its Allow once), Send to the owner in a note being passed on, Submit and Answer on a question, Send there
@@ -240,16 +268,10 @@
   background: var(--aui-primary);
   color: var(--aui-on-primary);
 }
-.card-btn.once:not(:disabled):hover,
-.card-btn.primary:not(:disabled):hover {
+.card-btn.once:not(:disabled):not([aria-disabled="true"]):hover,
+.card-btn.primary:not(:disabled):not([aria-disabled="true"]):hover {
   background: var(--aui-primary);
   opacity: 0.88;
-}
-/* The kit's larger touch target: each button reaches a few pixels past its top and bottom. */
-.card-btn::after {
-  content: "";
-  position: absolute;
-  inset: -5px 0;
 }
 .card-ask {
   display: flex;

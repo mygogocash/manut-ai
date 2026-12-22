@@ -91,8 +91,62 @@
   background: var(--line-strong);
 }
 .vc-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 6px 8px;
   color: var(--muted);
+}
+.vc-ready {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--pop);
+  color: var(--muted);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+.vc-line-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.vc-act {
+  position: relative;
+  flex: none;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r);
+  background: var(--raise2);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  cursor: pointer;
+}
+.vc-act::after {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}
+@media (hover: hover) {
+  .vc-act:hover {
+    background: var(--line-strong);
+  }
+}
+.vc-act:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .vc-act {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+  .vc-act::after {
+    inset: 0;
+  }
 }
 .vc-card {
   padding: 10px 12px;

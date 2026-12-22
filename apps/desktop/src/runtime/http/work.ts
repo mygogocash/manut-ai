@@ -16,6 +16,7 @@ import type { ActivityEvent, ActivityKind, Job, JobNextAct, JobRow, JobStage, Jo
 import { isAsk } from "./approvals";
 import { shownTasks } from "./older";
 import { ROSTER_ORDER, type ShopAction, type ShopAttempt, type ShopSnapshot, type ShopTask } from "./shop";
+import { formatStepOutcome } from "./stepReason";
 import { actionText, attemptLive, memberName, memberOf, taskRunning, TEAM, titleOf } from "./view";
 
 const sec = (ms: number) => ms / 1000;
@@ -128,12 +129,13 @@ export function jobRows(s: ShopSnapshot): JobRow[] {
     .sort((a, b) => b.at - a.at);
 }
 
-/** One run as a step of the trace, for the developers' view: the model it called, how it ended in the API's own codes
- *  (and whom it passed the job to), how long it ran, and what its spend reports said it used and cost. */
+/** One run as a step of the trace: the model it called, how it ended in plain words for failed, lapsed, and cancelled
+ *  runs (item 359b, `formatStepOutcome`) or whom it passed the job to, how long it ran, and what its spend reports said
+ *  it used and cost. */
 function traceStep(a: ShopAttempt, nowMs: number): TraceStep {
   const live = attemptLive(a, nowMs);
   const end = a.finishedAt ?? (live ? nowMs : null);
-  const ended = a.handedTo ? `→ ${a.handedTo}` : [a.outcome || a.status, a.reason].filter(Boolean).join(": ");
+  const ended = formatStepOutcome(a, live, nowMs);
   return {
     tool: [a.executor, a.model].filter(Boolean).join(" · ") || a.id,
     found: ended,
@@ -205,14 +207,16 @@ const WORKER_TASK = /^worker-task-./;
 const BOOKS_TITLE = "Books to Google Sheets for ";
 
 /** Why the job named `id` cannot be done again with a note, as the API would refuse it, or null when it can: `not_found` for no
- *  such job in the read, `running` while its newest run can act or waits on the owner's answer, `not_redoable` for a task that is
- *  not a member's job, and for Ton's append. Whether the person owns the shop is the host's to check. */
-export function redoRefusal(s: ShopSnapshot, id: string, nowMs: number): "not_found" | "running" | "not_redoable" | null {
+ *  such job in the read, `unconfirmed` when an external action's outcome is unknown (reconcile first so nothing duplicates),
+ *  `running` while its newest run can act, waits on the owner's answer, or an approved send is dispatching, and `not_redoable`
+ *  for a task that is not a member's job or Ton's append. Whether the person owns the shop is the host's to check. */
+export function redoRefusal(s: ShopSnapshot, id: string, nowMs: number): "not_found" | "unconfirmed" | "running" | "not_redoable" | null {
   const task = shownTasks(s).find((x) => x.id === id);
   if (!task) return "not_found";
   if (!WORKER_TASK.test(task.id) || memberOf(task) === TEAM || task.title.startsWith(BOOKS_TITLE)) return "not_redoable";
+  if (mayHaveGone(task)) return "unconfirmed";
   const last = task.attempts.at(-1);
-  if (taskRunning(task, nowMs) || last?.outcome === "awaiting_owner") return "running";
+  if (taskRunning(task, nowMs) || last?.outcome === "awaiting_owner" || task.actions.some((a) => a.state === "dispatching")) return "running";
   return null;
 }
 

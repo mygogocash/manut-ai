@@ -40,9 +40,14 @@ export const thread = {
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "Chat",
   "thread.kind.task": "Team's work",
-  // the question before a conversation is deleted for good (item 102l-6)
+  // the question before a conversation is deleted for good (item 102l-6, item 368)
   "thread.chatRemoveTitle": "Remove this chat?",
   "thread.chatRemoveName": "“{title}”",
   "thread.chatRemoveBody": "This deletes every message in it for good. It cannot be taken back.",
   "thread.chatRemoveYes": "Remove chat",
+  "thread.chatRemoveRunningTitle": "Stop and remove this chat?",
+  "thread.chatRemoveRunningBody": "This chat is still working. Its running turn will be stopped first, then every message in it will be deleted.",
+  "thread.chatRemoveStopYes": "Stop and remove",
+  "thread.chatDeleted": "Chat deleted",
+  "thread.chatDeleteFailed": "Couldn't delete. Try again.",
 };

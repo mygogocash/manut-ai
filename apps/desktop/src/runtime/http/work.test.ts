@@ -1,10 +1,10 @@
 // How a task reads as a job, and a run as a member's work (work.ts, view.ts), as apps/api's own jobs list reads them
 // (workers.ts `jobOf`, `endingOf`): the member whose run has the job now, where it stands, and what its timing says.
 import { beforeEach, describe, expect, it } from "vitest";
-import { setLang } from "../../i18n";
+import { setLang, t } from "../../i18n";
 import type { ShopAttempt, ShopSnapshot, ShopTask, TeamRoutine } from "./shop";
 import { routineSchedule, memberOf, taskRunning } from "./view";
-import { jobOf, stageOf, teamStateOf } from "./work";
+import { jobOf, redoRefusal, stageOf, teamStateOf } from "./work";
 
 const T = Date.UTC(2026, 10, 24, 3, 0, 0);
 
@@ -105,6 +105,23 @@ describe("where a job stands", () => {
     expect(job?.stage).toBe("cancelled");
     expect(job?.trace.map((s) => s.result)).toEqual(["pass", "stopped"]);
   });
+
+  it("writes failed, lapsed, and cancelled step outcomes in plain localized words rather than raw codes (item 359b)", () => {
+    const budgeted = jobOf(snap([task({ attempts: [attempt({ outcome: "failed", reason: "budget" })] })]), "t1");
+    expect(budgeted?.trace[0]?.found).toBe(t("job.reason.budget"));
+
+    const timedOut = jobOf(snap([task({ attempts: [attempt({ status: "active", outcome: "", finishedAt: null, deadline: T - 1 })] })]), "t1");
+    expect(timedOut?.trace[0]?.found).toBe(t("job.reason.deadline"));
+
+    const silent = jobOf(snap([task({ attempts: [attempt({ status: "active", outcome: "", finishedAt: null, leaseUntil: T - 1 })] })]), "t1");
+    expect(silent?.trace[0]?.found).toBe(t("job.reason.silent"));
+
+    const removed = jobOf(snap([task({ attempts: [attempt({ outcome: "cancelled", reason: "member_off" })] })]), "t1");
+    expect(removed?.trace[0]?.found).toBe(t("job.reason.memberOff"));
+
+    const handed = jobOf(snap([task({ attempts: [attempt({ handedTo: "pim" })] })]), "t1");
+    expect(handed?.trace[0]?.found).toBe("→ pim");
+  });
 });
 
 describe("what a member's job offers next (item 237o2)", () => {
@@ -149,6 +166,15 @@ describe("what a member's job offers next (item 237o2)", () => {
   it("has no road for a task that is not a member's job, so the canvas says it cannot be tried again from here", () => {
     expect(jobOf(snap([task({ attempts: [attempt({ outcome: "failed" })] })]), "t1")).not.toHaveProperty("next");
     expect(job([attempt({ executor: "stand-in", outcome: "failed" })])).not.toHaveProperty("next");
+  });
+
+  it("refuses redo when any external action is unknown (unconfirmed) or still dispatching (#1156)", () => {
+    const action = { id: "x1", taskId: "worker-task-1", operationType: "line.message.push", targetResourceId: "bot", recipients: [], payload: {}, state: "unknown", proposedAt: T - 9_000, expiresAt: T + 60_000, approvedAt: T - 8_000, approvedBy: "owner:1", dispatchedAt: T - 8_000, raw: null };
+    const unknownSnap = snap([task({ id: "worker-task-1", attempts: [attempt({ outcome: "failed", reason: "budget" })], actions: [action] })]);
+    expect(redoRefusal(unknownSnap, "worker-task-1", T)).toBe("unconfirmed");
+
+    const dispatchingSnap = snap([task({ id: "worker-task-1", attempts: [attempt({ outcome: "cancelled" })], actions: [{ ...action, state: "dispatching" }] })]);
+    expect(redoRefusal(dispatchingSnap, "worker-task-1", T)).toBe("running");
   });
 });
 

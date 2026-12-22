@@ -64,7 +64,7 @@ export const routines = {
   "routines.night.isOn": "Project-status replies go out on their own from {from} to {to}. Anything else still asks first.",
   "routines.night.turnOff": "Turn off",
   "routines.night.err.notReply": "Night replies are only for a routine that replies to customers.",
-  "routines.night.err.notNight": "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
+  "routines.night.err.notNight": "Night replies are only for a routine that runs across midnight for up to 12 hours, such as 21:00 to 08:00.",
   // Item 237t: a routine said in the owner's own words, and each routine's last run
   "routines.words.label": "A new routine, in your own words",
   "routines.words.read": "Read it",

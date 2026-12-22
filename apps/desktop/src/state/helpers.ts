@@ -26,13 +26,16 @@ export const emptyChat = (): Chat => ({
  *  choices, passing it on) with any note passed on. An ask with no shop is left as it is. */
 export function shopAskFields(item: ApprovalItem, ev: EventOf<"approval.request">): ApprovalItem {
   if (!ev.shop) return item;
-  const { passOn: _p, passedOn: _n, outdated: _o, ...rest } = item;
+  const { passOn: _p, passedOn: _n, outdated: _o, member: _m, recipient: _r, copyText: _c, ...rest } = item;
   return {
     ...rest,
     choices: ev.choices,
     shop: ev.shop,
     outside: true,
     ...(ev.kind ? { approvalKind: ev.kind } : {}),
+    ...(ev.member ? { member: ev.member } : {}),
+    ...(ev.recipient ? { recipient: ev.recipient } : {}),
+    ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
     ...(ev.outdated ? { outdated: true } : {}),
     ...(ev.pass_on ? { passOn: true } : {}),
     ...(ev.passed_on ? { passedOn: ev.passed_on } : {}),

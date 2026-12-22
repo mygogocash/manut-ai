@@ -59,6 +59,35 @@ describe("what each post says", () => {
     expect(sentence(post({ kind: "budget.near", params: { percent: 80 } }), "Manut")).toBe("80% of this month's AI budget is used.");
     expect(whoOf(BOTS, { member: "manut" })).toBe("Manut");
   });
+
+  it("says morning notes for quiet nights, answered plus waiting, waiting only, and failed replies in red words across all locales", () => {
+    const cases: { params: Record<string, number>; en: string }[] = [
+      { params: { count: 0 }, en: "Nobody wrote last night." },
+      { params: { count: 2, waiting: 1 }, en: "Answered 2 last night. 1 is waiting for you." },
+      { params: { count: 2, waiting: 3 }, en: "Answered 2 last night. 3 are waiting for you." },
+      { params: { count: 0, waiting: 1 }, en: "1 is waiting for you from last night." },
+      { params: { count: 0, waiting: 2 }, en: "2 are waiting for you from last night." },
+      { params: { count: 0, failed: 1 }, en: "1 reply couldn't be confirmed last night. Open to check." },
+      { params: { count: 2, waiting: 1, failed: 2 }, en: "Answered 2 last night. 1 is waiting for you. 2 replies couldn't be confirmed last night. Open to check." },
+    ];
+    for (const c of cases) {
+      setLang("en");
+      expect(sentence(post({ kind: "night.replied", member: "nam", params: c.params }), "Nam")).toBe(c.en);
+      for (const lang of LANGS) {
+        setLang(lang);
+        const said = sentence(post({ kind: "night.replied", member: "nam", params: c.params }), "Nam");
+        expect(said, `${lang} ${JSON.stringify(c.params)}`).not.toMatch(/mfeed\.|\{/);
+        expect(said.length, `${lang} ${JSON.stringify(c.params)}`).toBeGreaterThan(0);
+      }
+    }
+    setLang("en");
+    const failedPost = post({ kind: "night.replied", member: "nam", opens: { routine: "rt-1" }, params: { routineId: "rt-1", count: 2, waiting: 1, failed: 1 } });
+    const html = draw({ load: { kind: "ready", value: { shop: "pilot:a", posts: [failedPost], next: null } } });
+    expect(html).toContain('class="mfeed-night-err"');
+    expect(html).toContain('data-testid="upd-night-err"');
+    expect(words(html)).toContain("Answered 2 last night. 1 is waiting for you.");
+    expect(words(html)).toContain("1 reply couldn't be confirmed last night. Open to check.");
+  });
 });
 
 describe("Kit's coding jobs on this Mac", () => {

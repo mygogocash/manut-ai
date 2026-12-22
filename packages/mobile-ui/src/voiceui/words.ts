@@ -11,9 +11,15 @@ export interface VoiceUiWords {
   call: string;
   endCall: string;
   stop: string;
+  cancel: string;
+  retry: string;
   /** Where the line says what it listens to, so a person always knows. */
   listening: (lang: string, where: string) => string;
   starting: string;
+  stopping: string;
+  readyDraft: string;
+  interrupted: string;
+  keyboardFallback: string;
   sending: string;
   waiting: string;
   speaking: string;
@@ -35,8 +41,14 @@ export const voiceWords: VoiceUiWords = {
   call: "Call",
   endCall: "End the call",
   stop: "Stop",
+  cancel: "Cancel",
+  retry: "Try again",
   listening: (lang, where) => `Listening in ${lang}, ${where}.`,
   starting: "Getting ready to listen.",
+  stopping: "Finishing dictation.",
+  readyDraft: "Dictated text added to your draft. Edit it or press Send when ready.",
+  interrupted: "Listening stopped before finishing. Your draft was kept; you can edit it or try again.",
+  keyboardFallback: "Voice input is unavailable here. You can type with the keyboard instead.",
   sending: "Sending what you said.",
   waiting: "Waiting for the answer.",
   speaking: "Reading the answer aloud.",

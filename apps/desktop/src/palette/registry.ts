@@ -18,9 +18,9 @@ import { scriptKey } from "../terminal/scripts";
 import type { KeyShown } from "../app/keyHints";
 import { isMacHere } from "../app/keys";
 import type { KeyAction } from "../app/keys";
-import { laneMarkOf } from "../code/laneMark";
 import { LOOK_ICON, LOOK_VIEWS, type LookView } from "../code/paneState";
 import type { LaneRow } from "../code/Lanes";
+import { attentionLaneRows, LANE_ATTENTION_ACTIONS } from "../code/laneAttentionCommands";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
@@ -270,6 +270,7 @@ export const ACTIONS: ActionDef[] = [
     elsewhere: "openLaneSwitcher(c,",
     offer: (c) => (c.lanes?.rows.length ? [{ id: "do:lane-switcher", label: t("pal.switcher"), icon: "code", keyAction: "lane-switcher", run: () => c.openLaneSwitcher() }] : []),
   },
+  ...LANE_ATTENTION_ACTIONS,
   {
     id: "microphone",
     elsewhere: "voice-mic",
@@ -359,9 +360,5 @@ export function moreRoutes(helper: boolean, open: { activity: () => void; automa
 
 /** Opening uses the band's own press, including its unanswered card in view. */
 export function laneRows(c: PaletteCtx): Row[] {
-  return (c.lanes?.rows ?? []).map((r) => ({
-    id: `lane:${r.id}`, label: r.title, hint: r.branch?.name,
-    keywords: r.branch ? [r.branch.name] : [],
-    lane: laneMarkOf(r.status, r.notLooked, null, r.passed), run: () => c.lanes!.open(r.id),
-  }));
+  return attentionLaneRows(c);
 }

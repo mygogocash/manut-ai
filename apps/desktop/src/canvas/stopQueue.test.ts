@@ -4,9 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetShop, sessionFor } from "../runtime/http";
 import {
   getStopStatus,
+  getStoppedFence,
   isStopQueued,
   queuedStopsForShop,
   queueStop,
+  recordStoppedFence,
   resetStopQueue,
   scheduleBackgroundStopTimer,
   setStopStatus,
@@ -133,5 +135,19 @@ describe("offline stop queue (item 325b)", () => {
     expect(isStopQueued("shop-a", "job-3")).toBe(true);
     await sessionFor("https://signout-stopqueue.test").signOut();
     expect(isStopQueued("shop-a", "job-3")).toBe(false);
+  });
+
+  it("records workspace-scoped confirmed stop fences bounded at STOP_QUEUE_MAX and clears them on sign-out (#1156)", async () => {
+    for (let i = 0; i < STOP_QUEUE_MAX + 1; i++) {
+      recordStoppedFence("shop-a", `job-${i}`, 100 + i, i + 1);
+    }
+    recordStoppedFence("shop-b", "other-job", 500, 3);
+    expect(getStoppedFence("shop-a", "job-0")).toBeNull();
+    expect(getStoppedFence("shop-a", `job-${STOP_QUEUE_MAX}`)).toEqual({ at: 100 + STOP_QUEUE_MAX, rev: STOP_QUEUE_MAX + 1 });
+    expect(getStoppedFence("shop-b", "other-job")).toEqual({ at: 500, rev: 3 });
+
+    await forgetShop();
+    expect(getStoppedFence("shop-a", `job-${STOP_QUEUE_MAX}`)).toBeNull();
+    expect(getStoppedFence("shop-b", "other-job")).toBeNull();
   });
 });

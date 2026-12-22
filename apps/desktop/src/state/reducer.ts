@@ -50,6 +50,7 @@ import {
   type Ui,
   type AppState,
   type CanvasRef,
+  type HiddenThread,
 } from "./types";
 import { activityText, THINKING, THINKING_MAX, parsePlan, answerSoFar, shownText, ownBlocksHidden } from "./activity";
 import { hasHelperBlock, streamingHelpers } from "../jobs/helperBlocks";
@@ -109,6 +110,18 @@ function underOf(view: Ui["view"]): Ui["under"] {
 /** Hermes' run states that mean a routine failed (the bridge's FAILED_RUN). */
 const FAILED_ROUTINE = new Set(["error", "failed", "failure", "delivery_failed", "blocked_config"]);
 
+/** Upper bound on threads hidden locally while their 8-second delete Undo toast is active (item 368). */
+const MAX_HIDDEN_THREADS = 64;
+
+/** Enforces a bounded FIFO cap on `hiddenThreads` so store memory stays bounded across long sessions. */
+function withHiddenCap(next: Record<string, HiddenThread>): Record<string, HiddenThread> {
+  const keys = Object.keys(next);
+  if (keys.length <= MAX_HIDDEN_THREADS) return next;
+  const trimmed: Record<string, HiddenThread> = {};
+  for (const k of keys.slice(keys.length - MAX_HIDDEN_THREADS)) trimmed[k] = next[k]!;
+  return trimmed;
+}
+
 export type Action =
   | { type: "conn"; status: BridgeStatus; now?: number }
   | { type: "chat.failed"; bot: string; message: string }
@@ -155,7 +168,18 @@ export type Action =
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number }
   | { type: "event"; ev: BridgeEvent; now: number }
-  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string; ask_gen?: number }
+  | {
+      type: "approval.resolved";
+      bot: string;
+      request_id: string;
+      choice: ApprovalChoice;
+      by?: string;
+      via?: "phone" | "link";
+      resolvedAt?: number;
+      delivery?: "sent" | "failed" | "unknown";
+      sendFailed?: string;
+      ask_gen?: number;
+    }
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
   /** The runtime took a Change (item 237n): the ask waits at `revision` in these words. */
   | { type: "approval.revised"; bot: string; request_id: string; ask_gen?: number; revision: number; words: string; command: string }
@@ -250,6 +274,10 @@ export type Action =
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   /** One thread's title changed (manual rename or one-time auto-title): updates only its title without moving its day/order. */
   | { type: "thread.renamed"; bot: string; thread: string; title: string }
+  /** Temporarily hides a thread while its 8-second delete Undo window is open (item 368). */
+  | { type: "thread.hide"; bot: string; thread: string }
+  /** Restores a pending-delete thread to its original position after Undo or a failed delete commit (item 368). */
+  | { type: "thread.restore"; bot: string; thread: string }
   /** A thread was archived: its row, its chat and the asks in it go. */
   | { type: "thread.gone"; bot: string; thread: string }
   /** Show a thread of `bot` in the main column (null: the bot's main chat). */
@@ -376,6 +404,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       return onClarifyRequest(state, ev, now);
     case "prompt.expired":
       return onPromptExpired(state, ev);
+    case "approval.delivery":
+      return onApprovalDelivery(state, ev);
     case "turn.end":
       return onTurnEnd(state, ev, now);
     case "turn.usage": {
@@ -530,7 +560,14 @@ function revisionOf(ev: { words?: unknown; revision?: unknown }): number | undef
  *  an older or repeated revision (a replay, or an event that arrives after the reply that already applied it) changes nothing. */
 function revisedAsk(item: ApprovalItem, next: { revision: number; words: string; command: string }): ApprovalItem {
   if (item.resolved || item.expired || item.revision === undefined || next.revision <= item.revision) return item;
-  return { ...item, revision: next.revision, words: next.words, command: next.command };
+  // Keep copyText aligned with revised words so a refused send after Change copies the edited text, not the initial draft.
+  return {
+    ...item,
+    revision: next.revision,
+    words: next.words,
+    command: next.command,
+    ...(item.copyText !== undefined ? { copyText: next.words } : {}),
+  };
 }
 
 function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: number): AppState {
@@ -546,7 +583,31 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
     // The same ask at a higher revision is the same ask in new words (item 237n): its card takes them in place, still waiting.
     const rev = revisionOf(ev);
     if (known && !reopened && rev !== undefined) return withItems(c, c.items.map((i) => (i === known ? revisedAsk(known, { revision: rev, words: ev.words as string, command: ev.command }) : i)));
-    if (known && !reopened) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
+    if (known && !reopened) {
+      if (ev.shop && !known.resolved && !known.expired) {
+        return withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i)));
+      }
+      const nextMember = ev.member || undefined;
+      const nextRecipient = ev.recipient || undefined;
+      const nextCopyText = ev.copy_text;
+      if (!known.resolved && !known.expired && (nextMember !== known.member || nextRecipient !== known.recipient || nextCopyText !== known.copyText)) {
+        return withItems(
+          c,
+          c.items.map((i) => {
+            if (i !== known) return i;
+            // Drop prior optional metadata before re-applying present fields so a re-emitted request without them clears stale values.
+            const { member: _member, recipient: _recipient, copyText: _copyText, ...baseKnown } = known;
+            return {
+              ...baseKnown,
+              ...(nextMember ? { member: nextMember } : {}),
+              ...(nextRecipient ? { recipient: nextRecipient } : {}),
+              ...(nextCopyText !== undefined ? { copyText: nextCopyText } : {}),
+            };
+          }),
+        );
+      }
+      return c;
+    }
     // A shop's request is no turn's: it does not make a running turn wait, and no turn's end closes it.
     const base = ev.shop ? c : patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
     const asked = typeof ev.asked_at === "number" && Number.isFinite(ev.asked_at) && ev.asked_at > 0 ? ev.asked_at : null;
@@ -560,6 +621,10 @@ function onApprovalRequest(state: AppState, ev: Ev<"approval.request">, now: num
         command: ev.command,
         ...(ev.whole ? { whole: true } : {}),
         choices: ev.choices,
+        ...(ev.kind ? { approvalKind: ev.kind } : {}),
+        ...(ev.member ? { member: ev.member } : {}),
+        ...(ev.recipient ? { recipient: ev.recipient } : {}),
+        ...(ev.copy_text !== undefined ? { copyText: ev.copy_text } : {}),
         ...(ev.cwd ? { cwd: ev.cwd } : {}),
         ...(typeof ev.plan === "string" && ev.plan.trim() ? { plan: ev.plan } : {}),
         // kept as it came, a broken one too: the dial reads an ask by its words only when it named nothing
@@ -635,9 +700,29 @@ function onPromptExpired(state: AppState, ev: Ev<"prompt.expired">): AppState {
     withItems(
       c,
       c.items.map((i) => {
-        if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
+        if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) {
+          return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}), ...(ev.via ? { decidedVia: ev.via } : {}) };
+        }
         if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined && mine(i)) return { ...i, expired: ev.reason };
         return i;
+      }),
+    ),
+  );
+}
+
+/** Applies a post-approval delivery update to an already-approved card without ever reopening a settled approval (item 363). */
+function onApprovalDelivery(state: AppState, ev: Ev<"approval.delivery">): AppState {
+  return touchChat(state, ev.bot, (c) =>
+    withItems(
+      c,
+      c.items.map((i) => {
+        if (i.kind !== "approval" || i.request_id !== ev.request_id || !i.resolved || i.resolved === "deny") return i;
+        return {
+          ...i,
+          delivery: ev.delivery,
+          ...(ev.reason ? { sendFailed: ev.reason } : {}),
+          ...(typeof ev.at === "number" && Number.isFinite(ev.at) && ev.at > 0 ? { resolvedAt: ev.at } : {}),
+        };
       }),
     ),
   );
@@ -917,7 +1002,17 @@ function reduceCards(state: AppState, a: Action): AppState | undefined {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen ? { ...i, resolved: a.choice, ...(a.by ? { decidedBy: a.by } : {}) } : i,
+              i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen
+                ? {
+                    ...i,
+                    resolved: a.choice,
+                    ...(a.by ? { decidedBy: a.by } : {}),
+                    ...(a.via ? { decidedVia: a.via } : {}),
+                    ...(a.resolvedAt !== undefined ? { resolvedAt: a.resolvedAt } : {}),
+                    ...(a.delivery ? { delivery: a.delivery } : {}),
+                    ...(a.sendFailed ? { sendFailed: a.sendFailed } : {}),
+                  }
+                : i,
             ),
           ),
         ),
@@ -958,24 +1053,50 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
         ui: { ...state.ui, view: "chat", thread: a.thread },
       };
     case "threads": {
+      const hidden = state.hiddenThreads ?? {};
       const had = new Map((state.threads[a.bot] ?? []).map((r) => [r.thread, r]));
-      const rows = a.threads.map((r) => {
-        const old = had.get(r.thread);
+      let nextHidden: Record<string, HiddenThread> | null = null;
+      const rows: ThreadRow[] = [];
+      for (const r of a.threads) {
+        const key = threadKey(a.bot, r.thread);
+        const stashed = hidden[key];
+        const old = stashed ? stashed.row : had.get(r.thread);
         // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
-        return old ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined } : r;
-      });
-      return { ...state, threads: { ...state.threads, [a.bot]: rows } };
+        const merged = old ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined } : r;
+        if (stashed) {
+          // Keep pending-delete threads hidden across background thread.list refreshes until Undo or commit settles.
+          nextHidden ??= { ...hidden };
+          nextHidden[key] = { ...stashed, row: merged };
+        } else {
+          rows.push(merged);
+        }
+      }
+      return { ...state, threads: { ...state.threads, [a.bot]: rows }, ...(nextHidden ? { hiddenThreads: nextHidden } : {}) };
     }
     case "threads.loading":
       // the same state back when nothing changes, so the sidebar is not drawn again for the end of a read that was not begun
       return state.threadsLoading === a.on ? state : { ...state, threadsLoading: a.on };
     case "thread.upsert": {
+      const key = threadKey(a.bot, a.row.thread);
+      const stashed = state.hiddenThreads?.[key];
+      if (stashed) {
+        // Keep a late turn.end or title update on the stashed row so it stays hidden while Undo is active.
+        const merged = { ...stashed.row, ...a.row, title: a.row.title || stashed.row.title };
+        return { ...state, hiddenThreads: { ...state.hiddenThreads, [key]: { ...stashed, row: merged } } };
+      }
       const list = state.threads[a.bot] ?? [];
       const i = list.findIndex((r) => r.thread === a.row.thread);
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
     case "thread.renamed": {
+      const key = threadKey(a.bot, a.thread);
+      const stashed = state.hiddenThreads?.[key];
+      if (stashed) {
+        return stashed.row.title === a.title
+          ? state
+          : { ...state, hiddenThreads: { ...state.hiddenThreads, [key]: { ...stashed, row: { ...stashed.row, title: a.title } } } };
+      }
       const list = state.threads[a.bot];
       if (!list) return state;
       let changed = false;
@@ -985,6 +1106,41 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
         return { ...r, title: a.title };
       });
       return changed ? { ...state, threads: { ...state.threads, [a.bot]: rows } } : state;
+    }
+    case "thread.hide": {
+      const key = threadKey(a.bot, a.thread);
+      const open = state.selectedBot === a.bot && state.ui.thread === a.thread;
+      if (state.hiddenThreads?.[key]) {
+        return open ? { ...state, ui: { ...state.ui, thread: null } } : state;
+      }
+      const list = state.threads[a.bot] ?? [];
+      const index = list.findIndex((r) => r.thread === a.thread);
+      if (index < 0) {
+        return open ? { ...state, ui: { ...state.ui, thread: null } } : state;
+      }
+      const row = list[index]!;
+      const hiddenThreads = withHiddenCap({ ...state.hiddenThreads, [key]: { bot: a.bot, row, index } });
+      return {
+        ...state,
+        threads: { ...state.threads, [a.bot]: list.filter((r) => r.thread !== a.thread) },
+        hiddenThreads,
+        ui: open ? { ...state.ui, thread: null } : state.ui,
+      };
+    }
+    case "thread.restore": {
+      const key = threadKey(a.bot, a.thread);
+      const entry = state.hiddenThreads?.[key];
+      if (!entry) return state;
+      const { [key]: _removed, ...restHidden } = state.hiddenThreads!;
+      const list = state.threads[a.bot] ?? [];
+      const rows = list.some((r) => r.thread === a.thread)
+        ? list
+        : [...list.slice(0, Math.min(entry.index, list.length)), entry.row, ...list.slice(Math.min(entry.index, list.length))];
+      return {
+        ...state,
+        threads: { ...state.threads, [a.bot]: rows },
+        hiddenThreads: restHidden,
+      };
     }
     case "thread.note":
       return touchChat(state, a.bot, (c) => {
@@ -1036,14 +1192,17 @@ function reduceThreads(state: AppState, a: Action): AppState | undefined {
     case "thread.gone": {
       const list = state.threads[a.bot];
       const key = threadKey(a.bot, a.thread);
-      if (!list?.some((r) => r.thread === a.thread) && !state.chats[key] && state.ui.thread !== a.thread) return state;
+      const hasHidden = !!state.hiddenThreads?.[key];
+      if (!list?.some((r) => r.thread === a.thread) && !state.chats[key] && state.ui.thread !== a.thread && !hasHidden) return state;
       const chats = { ...state.chats };
       delete chats[key];
+      const hiddenThreads = hasHidden ? (({ [key]: _gone, ...rest }) => rest)(state.hiddenThreads!) : state.hiddenThreads;
       const open = state.selectedBot === a.bot && state.ui.thread === a.thread;
       return {
         ...state,
         chats,
         threads: { ...state.threads, [a.bot]: (list ?? []).filter((r) => r.thread !== a.thread) },
+        ...(hiddenThreads !== state.hiddenThreads ? { hiddenThreads } : {}),
         ui: open ? { ...state.ui, thread: null } : state.ui,
       };
     }
@@ -1131,7 +1290,7 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         customizeNight: null,
         draft,
       };
-      return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+      return { ...state, botsRead: "pending", chats, threads: {}, hiddenThreads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "drafts.cleared": {
       // A deliberate sign-out (item 377): the messages each chat holds to send after its running answer, and the steers that may not have
@@ -1157,11 +1316,13 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         if (chats[k] !== c) changed = true;
       }
       const chipped = Object.values(state.replyTo).some((chip) => chip !== null);
-      if (!changed && !state.ui.draft && !chipped) return state;
+      const hasHidden = !!state.hiddenThreads && Object.keys(state.hiddenThreads).length > 0;
+      if (!changed && !state.ui.draft && !chipped && !hasHidden) return state;
       return {
         ...state,
         chats: changed ? chats : state.chats,
         replyTo: chipped ? {} : state.replyTo,
+        ...(hasHidden ? { hiddenThreads: {} } : {}),
         ui: state.ui.draft ? { ...state.ui, draft: null } : state.ui,
       };
     }

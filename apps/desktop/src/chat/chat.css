@@ -1146,10 +1146,14 @@
 .composer-row {
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 10px;
 }
 .composer:focus-within {
   border-color: var(--line-strong);
+}
+.composer:has(> textarea:focus-visible, .cm-field > textarea:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
 }
 .composer textarea {
   flex: 1;
@@ -1170,8 +1174,9 @@
 .composer textarea::placeholder {
   color: var(--aui-placeholder);
 }
-/* Send: the primary circle, 34px. Dimmed while there is nothing to send; pressed, it shrinks to 94% for the press's 0.2s. */
+/* Send: the primary circle, 34px face with a 44x44px hit box. Dimmed while there is nothing to send; pressed, it shrinks to 94%. */
 .send {
+  position: relative;
   width: 34px;
   height: 34px;
   /* the black circle in light and the near-white one in dark: the kit's primary pair, so the glyph keeps its contrast */
@@ -1183,19 +1188,26 @@
   flex: none;
   transition: var(--tr-control), transform var(--tr-press);
 }
+.send::after {
+  content: "";
+  position: absolute;
+  inset: -5px;
+}
 .send:disabled {
   opacity: 0.35;
   cursor: default;
 }
-.send:not(:disabled):hover {
-  filter: brightness(1.08);
+@media (hover: hover) {
+  .send:not(:disabled):hover {
+    filter: brightness(1.08);
+  }
+  /* While a member works, Send is Stop in the same place and colour, with the square. */
+  .send.stop:hover {
+    filter: brightness(1.08);
+  }
 }
 .send:not(:disabled):active {
   transform: scale(0.94);
-}
-/* While a member works, Send is Stop in the same place and colour, with the square. */
-.send.stop:hover {
-  filter: brightness(1.08);
 }
 .hint {
   position: absolute;
@@ -1222,11 +1234,13 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
+  min-height: 36px;
   margin: 0 0 6px;
-  padding: 3px 4px 3px 8px;
+  padding: 4px 6px 4px 10px;
   border-radius: var(--r);
   background: var(--raise2);
   font-size: var(--fs-12);
+  line-height: 1.4;
   color: var(--body);
   animation: var(--anim-rise);
 }
@@ -1240,17 +1254,25 @@
   color: var(--muted);
 }
 .reply-chip .rc-x {
-  width: 18px;
-  height: 18px;
+  position: relative;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-sm);
   display: grid;
   place-items: center;
   color: var(--muted);
   flex: none;
 }
-.reply-chip .rc-x:hover {
-  background: var(--line);
-  color: var(--ink);
+.reply-chip .rc-x::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+@media (hover: hover) {
+  .reply-chip .rc-x:hover {
+    background: var(--line);
+    color: var(--ink);
+  }
 }
 .reply-dest-chip {
   display: inline-flex;
@@ -1258,12 +1280,14 @@
   align-items: center;
   gap: 6px;
   max-width: 100%;
+  min-height: 36px;
   margin: 0 0 6px;
-  padding: 3px 4px 3px 8px;
+  padding: 4px 6px 4px 10px;
   border-radius: var(--r);
   border: 1px solid var(--line);
   background: var(--raise2);
   font-size: var(--fs-12);
+  line-height: 1.4;
   color: var(--ink);
   animation: var(--anim-rise);
 }
@@ -1287,17 +1311,25 @@
   min-width: 0;
 }
 .reply-dest-chip .rc-x {
-  width: 18px;
-  height: 18px;
+  position: relative;
+  width: 28px;
+  height: 28px;
   border-radius: var(--r-sm);
   display: grid;
   place-items: center;
   color: var(--muted);
   flex: none;
 }
-.reply-dest-chip .rc-x:hover {
-  background: var(--line);
-  color: var(--ink);
+.reply-dest-chip .rc-x::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+}
+@media (hover: hover) {
+  .reply-dest-chip .rc-x:hover {
+    background: var(--line);
+    color: var(--ink);
+  }
 }
 .composer-col {
   flex: 1;
@@ -1398,6 +1430,13 @@
 .head-right > .head-pb {
   position: relative;
   flex: none;
+}
+/* Keep header icon buttons from expanding invisible hit targets onto the bare header/titlebar double-click strip on fine pointers. */
+@media (pointer: fine) {
+  .head-right > .head-pb::after,
+  .pn-tabs > .pn-max::after {
+    inset: 0;
+  }
 }
 .head-pb.on {
   background: var(--raise);

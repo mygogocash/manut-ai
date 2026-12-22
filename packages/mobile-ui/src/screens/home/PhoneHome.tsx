@@ -11,12 +11,13 @@ import { placeOf } from "../../frame/Drawer";
 import { allClear, type PhoneChat } from "../../frame/model";
 import type { FrameWords, MobileStrings } from "../../strings/frame";
 import { HomeScreen } from "./HomeScreen";
+import type { MobileHomeContext } from "./chatHomeModel";
 import { whenText } from "@manut/format";
 import type { Brief } from "../../cloud/brief";
 import { briefCard, deckOf, greetName, leadWith, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
 
-export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false, brief, openFeed }: {
+export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false, brief, openFeed, workspaceContext }: {
   s: MobileStrings;
   words: FrameWords;
   machines: Machines;
@@ -39,6 +40,8 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
   brief?: { card: Brief; dismiss: () => void } | null;
   /** Where the brief's card goes: Manut's updates, under the deck. */
   openFeed?: () => void;
+  /** Workspace-scoped Thai-first Home chat context (UX H01, #1150). */
+  workspaceContext?: MobileHomeContext | null;
 }) {
   const { userName } = useMobileHost();
   const m = s.mac;
@@ -81,6 +84,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
       }
       feed={feed}
       foot={<Notify m={m} notify={machines.notify} remote={machines} />}
+      {...(workspaceContext !== undefined ? { workspaceContext } : {})}
     />
   );
 }

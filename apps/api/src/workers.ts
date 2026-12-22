@@ -179,10 +179,10 @@ export type WorkerRunInput = {
 export type WorkerRun =
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "done"; draft: DraftJSON }
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "failed"; reason: string }
-  /// Pause everyone stopped the job once it had started (item 239): at a step of its attempt, or at the pass-on to the
-  /// next member, which starts nothing while paused. Nothing went wrong, so it is not a failure.
+  /// Pause everyone, pausing this member, or removing this member stopped the job once it had started (items 239 and
+  /// 359b): at a step of its attempt, or at the pass-on to the next member. Nothing went wrong, so it is not a failure.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "cancelled";
-    reason: "team_paused" | "member_paused" }
+    reason: "team_paused" | "member_off" | "member_paused" }
   /// The member asked the owner for an approval and stopped: the request's id and kind. Approving it sends the write.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "asked"; requestId: string;
     kind: string }
@@ -241,14 +241,14 @@ async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOption
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
       // so the refusal is how it ended: a pause cancelled it, anything else failed it.
       if (passedFrom === undefined) return started;
-      if (started.error === "team_paused" || started.error === "member_paused") {
+      if (started.error === "team_paused" || started.error === "member_off" || started.error === "member_paused") {
         return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: started.error };
       }
       return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
     }
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
     if (worked.outcome === "done") return { ok: true, taskId, member, ...by, outcome: "done", draft: worked.draft };
-    if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_paused")) {
+    if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_off" || worked.reason === "member_paused")) {
       return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: worked.reason };
     }
     if (worked.outcome === "failed") return { ok: true, taskId, member, ...by, outcome: "failed", reason: worked.reason };

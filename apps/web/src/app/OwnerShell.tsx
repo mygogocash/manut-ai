@@ -46,6 +46,13 @@ import {
   briefsOf,
   dismissBrief,
   dismissedBriefs,
+  clearMobileHomeContexts,
+  clearMobileWorkspaceDrafts,
+  keepMobileHomeContext,
+  mobileSafeExcerpt,
+  mobileShopDisambiguator,
+  resolveMobileHomeContext,
+  type MobileHomeContext,
   type BriefSource,
   type BriefStorage,
   voiceWords,
@@ -758,6 +765,99 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage, dismissed)), { kind: "feed" })]
     : [];
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
+  const webShopId = active?.id ?? "workspace";
+  const webShopName = active?.name ?? account?.workspace ?? w.home;
+  const webDisambiguator = active
+    ? mobileShopDisambiguator(
+        active.id,
+        active.name,
+        shops.map((one) => ({ id: one.id, name: one.name })),
+      )
+    : null;
+  const isOffline = Boolean(notes);
+  const webHasReturning = Boolean((home?.waiting ?? 0) > 0 || brief !== null || (asks?.length ?? 0) > 0);
+  const webLiveContext: MobileHomeContext | null =
+    view === "today" && signedIn && home
+      ? {
+          scope: {
+            shopId: webShopId,
+            shopName: webShopName,
+            role: active?.role === "helper" ? "helper" : "owner",
+            refreshSeq: Math.floor(briefNow / 1000),
+            refreshedAt: briefNow,
+            status: isOffline ? "stale" : webHasReturning ? "live" : "empty",
+            disambiguator: webDisambiguator,
+          },
+          counts: {
+            waitingJobs: home.waiting,
+            openDecisions: home.waiting,
+            unreadResults: brief ? 1 : 0,
+          },
+          kind: webHasReturning ? "returning" : "empty",
+          currentThread: webHasReturning
+            ? {
+                title: home.oldest ?? w.manut,
+                target: { shopId: webShopId, chatKey: "manut" },
+                onOpen: () => go("chat"),
+              }
+            : null,
+          signedReply: brief ? { senderName: w.manut, excerpt: mobileSafeExcerpt(brief.text) } : null,
+          nextAction:
+            home.waiting > 0
+              ? { label: s.tabs.needs, onRun: () => go("needs") }
+              : webHasReturning
+                ? { label: w.manut, onRun: () => go("chat") }
+                : null,
+          reviewRoute: {
+            label: s.tabs.needs,
+            count: home.waiting,
+            onOpen: () => go("needs"),
+          },
+          starter: webHasReturning
+            ? null
+            : {
+                label: w.home,
+                text: w.askAnything,
+                onPick: () => go("chat"),
+              },
+          destinations: {
+            navLabel: `${webShopName} · ${w.home}`,
+            onChat: () => go("today"),
+            onJobs: () => go("needs"),
+            onResults: () => go("chat"),
+            onCode: () => go("mac"),
+            codeLabel: "Code",
+          },
+          retainedNotice: isOffline ? `${w.home} · ${whenText(s, new Date(briefNow).toISOString())}` : null,
+        }
+      : null;
+  const webHomeContext =
+    webLiveContext === null
+      ? null
+      : resolveMobileHomeContext({
+          shopId: webShopId,
+          switching: false,
+          offline: isOffline,
+          refreshFailed: !home?.read && isOffline,
+          live: webLiveContext,
+          retainedNotice: webLiveContext.retainedNotice ?? null,
+          retainedAt: briefNow,
+          persist: false,
+        });
+  const latestWebHome = useRef<MobileHomeContext | null>(null);
+  latestWebHome.current = webLiveContext;
+  // Persist live returning workspace context in an effect (pure render) and clear on sign-out.
+  useEffect(() => {
+    if (!signedIn) {
+      latestWebHome.current = null;
+      clearMobileHomeContexts();
+      clearMobileWorkspaceDrafts();
+      return;
+    }
+    if (latestWebHome.current && !isOffline && latestWebHome.current.kind === "returning") {
+      keepMobileHomeContext(latestWebHome.current);
+    }
+  }, [signedIn, isOffline, webShopId, webHasReturning, home?.waiting, home?.oldest, brief?.id]);
   const homeView =
     view === "today" && signedIn && home ? (
       <HomeScreen
@@ -771,6 +871,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           if (to.kind === "feed") go("chat");
         }}
         openNeeds={() => go("needs")}
+        workspaceContext={webHomeContext}
       />
     ) : null;
 

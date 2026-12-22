@@ -50,7 +50,7 @@ import { useFocusBack } from "./focusBack";
 import { LookEditor } from "./LookEditor";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
-import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, REMOVE_JOBS_SHOWN, routinesLine, type PauseUi } from "./pause";
+import { goneOut, jobsLine, jobsOfMember, memberNames, pausedJobLine, PAUSE_START, pauseReduce, pauseStep, pauseWords, REMOVE_JOBS_SHOWN, removeBusyWords, routinesLine, type PauseUi } from "./pause";
 import { adoptShared, pageReadDone, sharedPause, useSharedPause } from "./pauseShared";
 import { useJobs } from "./RecentWork";
 import { asksOf, memberActions, memberStatus, tryAction, type MemberAction, type MemberMenuItem, type MemberStatus } from "./team";
@@ -138,7 +138,8 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
     };
     const chat = s.chats[b.name];
     const mine = asksOf(asks, b.name);
-    const status = memberStatus(b, chat, mine.length);
+    const memberJobs = (opts.jobs ?? []).filter((j) => j.bot === b.name);
+    const status = memberStatus(b, chat, mine.length, memberJobs);
     const newest = [...mine].sort((x, y) => y.ts - x.ts)[0];
     return {
       name: b.name,
@@ -146,7 +147,7 @@ export function teamRows(s: AppState & Actions, opts: TeamRowOptions = {}): Team
       description: b.description,
       status,
       open: () => void s.selectBot(b.name),
-      line: teamLine({ status, turn: chat?.turn, asks: mine, jobs: (opts.jobs ?? []).filter((j) => j.bot === b.name), error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null, pausedAlone: opts.pausedMembers?.[b.name] ?? null }),
+      line: teamLine({ status, turn: chat?.turn, asks: mine, jobs: memberJobs, error: chat?.lastTurn?.error, pausedSince: opts.pausedSince ?? null, pausedAlone: opts.pausedMembers?.[b.name] ?? null }),
       ...(status === "needs" && newest ? { look: () => void s.jumpToAsk(newest.bot, newest.item.id) } : {}),
       ...(pinned ? { pinned } : {}),
       ...(b.is_default ? { lead: true } : {}),
@@ -274,15 +275,17 @@ export interface TeamAddProps {
 
 /** The question before a member leaves the team, as the People page asks before a helper does: it names the member, says what
  *  stays, and the safe answer holds the focus. `jobs` are the member's running jobs, as the team's last read has them (Pause everyone's
- *  question is drawn from the same read). Removing a member takes them off the team and starts nothing new for them, and does not end a
- *  job that is running (only a pause does: apps/api/src/job-flow.ts `pausedStop`), so a member in the middle of a job is not told they
- *  "stop working": the question names the job, says it goes on, and says how to stop it first (flows/team.md, "Busy member"; item 359).
- *  Whether the job's asks still wait for the owner is not said, since nothing here reads it. */
-function RemoveQuestion({ r, jobs }: { r: TeamRosterProps; jobs: readonly PausedJob[] }) {
+ *  question is drawn from the same read). Where the runtime stops running jobs on pause and removal (`holds !== "routines"`, item 359b),
+ *  the question names up to three jobs and says removing stops them at the next safe point, what has gone out stays out and waiting
+ *  requests end. On an older API (`holds === "routines"`), it keeps the honest fallback saying removing does not stop them and how to
+ *  stop a job first. */
+function RemoveQuestion({ r, jobs, holds }: { r: TeamRosterProps; jobs: readonly PausedJob[]; holds?: TeamState["holds"] }) {
   if (!r.removing) return null;
   const name = r.removing.displayName;
   const shown = jobs.slice(0, REMOVE_JOBS_SHOWN);
   const more = jobs.length - shown.length;
+  const words = removeBusyWords(holds);
+  const note = holds === "routines" ? t(words.note, { keep: t("team.members.keep", { name }), stop: t("job.stop") }) : t(words.note);
   return (
     <div className="dialog" role="dialog" aria-labelledby="team-remove-title" onKeyDown={(e) => e.key === "Escape" && r.onKeep()} data-testid="team-remove-dialog">
       <h3 id="team-remove-title">{t("team.members.removeQ", { name })}</h3>
@@ -290,7 +293,7 @@ function RemoveQuestion({ r, jobs }: { r: TeamRosterProps; jobs: readonly Paused
         <p>{t("team.members.removeBody", { name })}</p>
       ) : (
         <>
-          <p data-testid="team-remove-busy">{jobs.length === 1 ? t("team.members.removeBusy1", { name }) : t("team.members.removeBusy", { name, n: jobs.length })}</p>
+          <p data-testid="team-remove-busy">{t(words.lead(jobs.length), { name, n: jobs.length })}</p>
           {/* the list the pause question's lines use: a plain list in the dialog */}
           <ul className="gone" data-testid="team-remove-jobs">
             {shown.map((j) => (
@@ -298,8 +301,8 @@ function RemoveQuestion({ r, jobs }: { r: TeamRosterProps; jobs: readonly Paused
             ))}
             {more > 0 && <li>{t("team.members.removeBusyMore", { n: more })}</li>}
           </ul>
-          <p>{t("team.members.removeBusyBody", { name })}</p>
-          <p className="mut small">{t("team.members.removeBusyStop", { keep: t("team.members.keep", { name }), stop: t("job.stop") })}</p>
+          <p>{t(words.body, { name })}</p>
+          <p className="mut small">{note}</p>
         </>
       )}
       {r.offline && (
@@ -466,7 +469,7 @@ export function TeamView({
             </div>
           )}
           {notice}
-          {roster && <RemoveQuestion r={roster} jobs={state && roster.removing ? jobsOfMember(state.running, roster.removing.name) : []} />}
+          {roster && <RemoveQuestion r={roster} jobs={state && roster.removing ? jobsOfMember(state.running, roster.removing.name) : []} holds={state?.holds} />}
           {states}
           {state && paused && loadState !== "error" && loadState !== "loading" && <PauseSide p={pause} state={state} />}
           {people}

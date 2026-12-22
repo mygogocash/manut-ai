@@ -13,8 +13,8 @@
 //   is the write to this computer and the error is a computer that cannot keep it. Offline matters only to a Connected app.
 // - The person's own name is not asked: the flow takes it from sign-in, which gives none here, so Manut greets the workspace.
 // The language choice offers the app's own languages; Thai, which the canvas offers beside English, is not one yet.
-import { useEffect, useRef, type FormEvent } from "react";
-import { Spinner } from "@manut/ui-kit";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Button, Spinner } from "@manut/ui-kit";
 import "./onboarding.css";
 import { LANG_NAMES, LANG_TAG, LANGS, preloadLangs, t, type Lang } from "../i18n";
 import { holdImeEnter } from "../lib/ime";
@@ -25,7 +25,8 @@ import { useStore } from "../state/store";
 import { BrandMark } from "../sidebar/menuIcons";
 import { DOES_NAME, PLACE_NAME } from "../pages/firstHello";
 import { CHANNELS, DOES, initialOf, NAME_LIMIT } from "./shop";
-import { namePlace, problemsOf, type FlowEvent, type FlowState } from "./flow";
+import { canTryPracticeRehearsal, namePlace, problemsOf, type FlowEvent, type FlowState } from "./flow";
+import { PracticeRehearsal } from "./PracticeRehearsal";
 
 export interface OnboardingViewProps {
   flow: FlowState;
@@ -45,12 +46,24 @@ export interface OnboardingViewProps {
  *  offers the choice says, src/i18n/en/signin.ts): Connected, which signs in with the one sign-in the app has
  *  (SignInPanel.tsx, as Settings › General and Developer draw it), and Practice, a sample on this computer, whose button goes
  *  on to the name. */
-export function Welcome({ lang, connected, offline, onEvent, onLang }: Pick<OnboardingViewProps, "lang" | "connected" | "offline" | "onEvent" | "onLang">) {
+export function Welcome({
+  lang,
+  connected,
+  offline,
+  onEvent,
+  onLang,
+  onRehearse,
+}: Pick<OnboardingViewProps, "lang" | "connected" | "offline" | "onEvent" | "onLang"> & { onRehearse?: () => void }) {
   const go = (
     <>
       <button type="button" className="btn dark big" onClick={() => onEvent({ type: "next" })} data-testid="frun-continue">
         {t("onb.welcome.continue")}
       </button>
+      {canTryPracticeRehearsal(connected) && (
+        <Button className="pr-entry" onClick={onRehearse} testId="frun-practice-rehearsal">
+          {t("onb.practice.try")}
+        </Button>
+      )}
       <p className="fnote">{t("onb.welcome.stays")}</p>
     </>
   );
@@ -252,18 +265,37 @@ function AboutStep({ flow, offline, onEvent, onMake }: { flow: FlowState; offlin
 
 export function OnboardingView({ flow, lang, connected, offline, onEvent, onLang, onMake }: OnboardingViewProps) {
   const { screen, draft: d } = flow;
+  // Ephemeral offline sample rehearsal stays purely in local UI state so opening or exiting it never dispatches to the store or writes storage.
+  const [rehearsing, setRehearsing] = useState(false);
   // A new screen takes the keyboard to its heading, so a screen reader reads where the person now is. The first screen keeps
   // the page's own start (the name field is focused on load, as the flow says of the sign-in's field).
   const shown = useRef(screen);
   useEffect(() => {
     if (shown.current === screen) return;
     shown.current = screen;
+    setRehearsing(false);
     document.getElementById("frun-title")?.focus();
   }, [screen]);
   if (screen === "welcome") {
+    if (rehearsing && canTryPracticeRehearsal(connected)) {
+      return (
+        <PracticeRehearsal
+          lang={lang}
+          onExit={() => {
+            setRehearsing(false);
+            // Restore keyboard focus to the Welcome button that opened the sample rehearsal.
+            requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="frun-practice-rehearsal"]')?.focus());
+          }}
+          onContinueSetup={() => {
+            setRehearsing(false);
+            onEvent({ type: "next" });
+          }}
+        />
+      );
+    }
     return (
       <div className="frun welcome" data-testid="first-run" data-screen="welcome" lang={lang}>
-        <Welcome lang={lang} connected={connected} offline={offline} onEvent={onEvent} onLang={onLang} />
+        <Welcome lang={lang} connected={connected} offline={offline} onEvent={onEvent} onLang={onLang} onRehearse={() => setRehearsing(true)} />
       </div>
     );
   }

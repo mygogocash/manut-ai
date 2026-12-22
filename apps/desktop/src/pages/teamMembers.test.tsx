@@ -198,36 +198,38 @@ describe("removing a member on the Team page", () => {
     expect(html).toMatch(/<button[^>]*class="btn danger solid"[^>]*disabled=""[^>]*data-testid="team-remove-confirm"[^>]*>Removing…<\/button>/);
   });
 
-  // Item 359 (flows/team.md, "Busy member: Removing someone mid-job says what stops"). What removal does to a job that is running is
-  // the API's: it takes the member off the team and starts nothing new for them, and a job already running is not ended by it (only a
-  // pause, `team_paused` or `member_paused`, ends one, at its next safe point: apps/api/src/job-flow.ts `pausedStop`). So the question
-  // names the job and says it goes on, and does not say "stops working for you", which would be untrue of it.
+  // Item 359b (flows/team.md, "Busy member: Removing someone mid-job says what stops"): removing a member stops their
+  // running jobs at the next safe point (`holds: "jobs"`, apps/api/src/job-flow.ts `pausedStop`), what has already gone
+  // out stays out, and waiting requests end (item 373). On an older API (`holds: "routines"`), it keeps the honest words
+  // that removing does not stop running jobs and explains how to stop a job first.
   describe("when the member is in the middle of a job", () => {
     const jobOf = (id: string, title: string, bot = "nam") => ({ id, title, bot, out: null });
-    const ask = (running: ReturnType<typeof jobOf>[]) =>
-      words(renderToString(<TeamView members={rows} pause={pause(team({ running }))} roster={roster({ removing: { name: "nam", displayName: "Nam" } })} />));
+    const ask = (running: ReturnType<typeof jobOf>[], holds: TeamState["holds"] = "jobs") =>
+      words(renderToString(<TeamView members={rows} pause={pause(team({ running, holds }))} roster={roster({ removing: { name: "nam", displayName: "Nam" } })} />));
 
-    it("names the job and says that removing the member does not stop it", () => {
+    it("names the job and says that removing stops it at the next safe point, what went out stays out, and waiting requests end", () => {
       setLang("en");
       const said = ask([jobOf("j1", "Draft the Friday post")]);
       expect(said).toContain("Remove Nam from the team?");
-      expect(said).toContain("Nam has a job running. Removing Nam does not stop it.");
+      expect(said).toContain("Nam has a job running. Removing Nam stops it at the next safe point.");
       expect(said).toContain("Draft the Friday post");
-      // what does stop, and what stays, in the words the idle question has
       expect(said).toContain("No new work starts for Nam. Their routines stay and skip their runs until you add Nam again. Nothing they did is deleted.");
-      // the idle question's first sentence would promise what the API does not do
+      expect(said).toContain("What has already gone out stays out. Any request waiting for your answer ends.");
       expect(said).not.toContain("Nam stops working for you");
     });
 
-    it("says how to stop the job first, with the labels the screen has", () => {
+    it("keeps the older-API fallback when holds is routines, saying removing does not stop it and how to stop first", () => {
       setLang("en");
-      expect(ask([jobOf("j1", "Draft the Friday post")])).toContain("To stop a job first, choose Keep Nam, open the job and press Stop.");
+      const said = ask([jobOf("j1", "Draft the Friday post")], "routines");
+      expect(said).toContain("Nam has a job running. Removing Nam does not stop it.");
+      expect(said).toContain("To stop a job first, choose Keep Nam, open the job and press Stop.");
+      expect(said).not.toContain("stops it at the next safe point");
     });
 
     it("names only this member's jobs, and counts them", () => {
       setLang("en");
       const said = ask([jobOf("j1", "Draft the Friday post"), jobOf("j2", "Reply to Mali", "pim"), jobOf("j3", "Count the till")]);
-      expect(said).toContain("Nam has 2 jobs running. Removing Nam does not stop them.");
+      expect(said).toContain("Nam has 2 jobs running. Removing Nam stops them at the next safe point.");
       expect(said).toContain("Draft the Friday post");
       expect(said).toContain("Count the till");
       expect(said).not.toContain("Reply to Mali");
@@ -253,18 +255,22 @@ describe("removing a member on the Team page", () => {
       expect(said).toContain("Nam stops working for you. Their routines stay and skip their runs until you add Nam again.");
       expect(said).not.toMatch(/jobs? running/);
       expect(said).not.toContain("Reply to Mali");
-      expect(said).not.toContain("To stop a job first");
+      expect(said).not.toContain("What has already gone out stays out");
     });
 
-    it("says it in every language, and not in the idle question's words", () => {
+    it("says it in every language for both safe-point holds and routines fallback, and not in the idle question's words", () => {
       for (const lang of ["en", "ja", "ko", "zh"] as const) {
         setLang(lang);
-        const said = ask([jobOf("j1", "Draft the Friday post")]);
-        expect(said, lang).toContain(t("team.members.removeBusy1", { name: "Nam" }));
-        expect(said, lang).toContain(t("team.members.removeBusyBody", { name: "Nam" }));
-        expect(said, lang).toContain(t("team.members.removeBusyStop", { keep: t("team.members.keep", { name: "Nam" }), stop: t("job.stop") }));
-        expect(said, lang).toContain("Draft the Friday post");
-        expect(said, lang).not.toContain(t("team.members.removeBody", { name: "Nam" }));
+        const said = ask([jobOf("j1", "Draft the Friday post")], "jobs");
+        expect(said, `${lang} jobs`).toContain(t("team.members.removeBusy1", { name: "Nam" }));
+        expect(said, `${lang} jobs`).toContain(t("team.members.removeBusyBody", { name: "Nam" }));
+        expect(said, `${lang} jobs`).toContain(t("team.members.removeBusySafe"));
+        expect(said, `${lang} jobs`).toContain("Draft the Friday post");
+        expect(said, `${lang} jobs`).not.toContain(t("team.members.removeBody", { name: "Nam" }));
+
+        const older = ask([jobOf("j1", "Draft the Friday post")], "routines");
+        expect(older, `${lang} routines`).toContain(t("team.members.removeBusyRoutines1", { name: "Nam" }));
+        expect(older, `${lang} routines`).toContain(t("team.members.removeBusyStop", { keep: t("team.members.keep", { name: "Nam" }), stop: t("job.stop") }));
       }
       setLang("en");
     });

@@ -13,11 +13,13 @@
 // a commit's section is open. What a press on a line's number does is not kept here either: `useOpenLine` makes it, for `LanePane`
 // to hand down, so the view stays a plain function of its props.
 import { Button } from "@manut/ui-kit";
-import { memo, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DiffView, type DiffFileControls, type DiffLayout, type DiffOpen } from "../chat/activity/Work";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
 import type { DiffFile } from "../lib/protocol";
+import { getStore } from "../state/store";
+import type { ChatItem } from "../state/types";
 import { ChevronRight } from "../ui";
 import { Modes } from "../ui/Modes";
 import type { DiffPrefs } from "./diffPrefs";
@@ -26,6 +28,16 @@ import type { LaneReview } from "./laneFolder";
 import { diffKey, foldAll, generatedFile, OPEN_FILES, viewedCount, type DiffFolds } from "./viewedDiff";
 import { DiffFiles } from "./DiffFiles";
 import { entriesOf, placeOf, sectionsOf, stepPlace, SCOPES, type Current, type Entry, type Scope, type Section, type WholeList } from "./paneReview";
+import {
+  attributeReplyChanges,
+  clearReplyAttribution,
+  extractReplyTurns,
+  useSelectedReplyAttribution,
+  type ReplyAttribution,
+  type ReplyAttributionError,
+  type ReplyTurnRecord,
+} from "./replyAttribution";
+import { ReplyChangesView } from "./ReplyChangesView";
 
 export interface PaneScopes {
   scope: Scope;
@@ -67,6 +79,12 @@ export interface PaneDiffProps {
   folds?: DiffFolds;
   onFolds?: (folds: DiffFolds) => void;
   read?: { failed: boolean; busy: boolean; retry: () => void };
+  /** Optional reply-scoped attribution view (UX E09, #1123): kept separate from the three Git scopes. */
+  replyAttribution?: ReplyAttribution | null;
+  replyError?: Pick<ReplyAttributionError, "message" | "retry"> | null;
+  replyTurns?: readonly ReplyTurnRecord[];
+  onSelectReply?: (replyId: string) => void;
+  onClearReply?: () => void;
 }
 
 /** What a press on the number of a line of the Diff does (item 249): it opens the file at that line in the person's editor, through
@@ -196,11 +214,120 @@ function CommitSection({ s, layout, first, reading }: { s: Section; layout: Diff
 }
 
 const NO_MARKS: ReadonlySet<string> = new Set();
+const EMPTY_ITEMS: readonly ChatItem[] = [];
 const nothing = () => undefined;
 
-export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent, viewed = NO_MARKS, onViewed = nothing, folds = OPEN_FILES, onFolds = nothing, read, open, openFailed, commitWords }: PaneDiffProps) {
+/** Read the active coding session's timeline items in the browser without instantiating the store during SSR or Node tests. */
+function readActiveSessionItems(enabled: boolean): readonly ChatItem[] {
+  if (!enabled || typeof window === "undefined") return EMPTY_ITEMS;
+  const state = getStore().getState();
+  if (state.ui.view !== "session" || !state.ui.session) return EMPTY_ITEMS;
+  return state.chats[`agent:${state.ui.session}`]?.items ?? EMPTY_ITEMS;
+}
+
+function useActiveSessionItems(enabled: boolean): readonly ChatItem[] {
+  const [items, setItems] = useState<readonly ChatItem[]>(() => readActiveSessionItems(enabled));
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") {
+      setItems(EMPTY_ITEMS);
+      return;
+    }
+    const sync = () => setItems(readActiveSessionItems(true));
+    sync();
+    return getStore().subscribe(sync);
+  }, [enabled]);
+  return enabled ? items : EMPTY_ITEMS;
+}
+
+export function PaneDiffView({
+  whole,
+  scopes,
+  prefs,
+  onPrefs,
+  current,
+  onCurrent,
+  viewed = NO_MARKS,
+  onViewed = nothing,
+  folds = OPEN_FILES,
+  onFolds = nothing,
+  read,
+  open,
+  openFailed,
+  commitWords,
+  replyAttribution,
+  replyError,
+  replyTurns,
+  onSelectReply,
+  onClearReply,
+}: PaneDiffProps) {
   const scope: Scope = scopes?.scope ?? "all";
   const review = scopes?.review ?? null;
+  const storeReply = useSelectedReplyAttribution();
+  // Only read active coding session items in the lane pane (scopes !== null), leaving PR review panes untouched.
+  const activeSessionItems = useActiveSessionItems(scopes !== null && replyTurns === undefined);
+  const derivedTurns = useMemo(
+    () => (replyTurns !== undefined ? replyTurns : extractReplyTurns(activeSessionItems)),
+    [replyTurns, activeSessionItems],
+  );
+  const [pickedReplyId, setPickedReplyId] = useState<string | null>(null);
+  const [replyAnnouncement, setReplyAnnouncement] = useState("");
+  const lastReplyTriggerRef = useRef<HTMLButtonElement | null>(null);
+
+  const pickedAttribution = useMemo(() => {
+    if (!pickedReplyId) return null;
+    const idx = derivedTurns.findIndex((turn) => turn.replyId === pickedReplyId);
+    if (idx < 0) return null;
+    return attributeReplyChanges(derivedTurns[idx], {
+      laterTurns: derivedTurns.slice(idx + 1),
+      review,
+      workingTreeFiles: review ? undefined : whole.files,
+      currentHead: review?.commits[0]?.id ?? null,
+    });
+  }, [pickedReplyId, derivedTurns, review, whole.files]);
+
+  const activeReply =
+    replyAttribution !== undefined ? replyAttribution : (storeReply?.attribution ?? pickedAttribution);
+  const activeReplyError = replyError !== undefined ? replyError : (storeReply?.error ?? null);
+
+  const handleOpenFullDiff = () => {
+    setPickedReplyId(null);
+    clearReplyAttribution();
+    onClearReply?.();
+    scopes?.onScope("all");
+    setReplyAnnouncement(t("replyDiff.liveClosed"));
+    queueMicrotask(() => lastReplyTriggerRef.current?.focus());
+  };
+
+  const handlePickReply = (replyId: string, trigger?: HTMLButtonElement | null) => {
+    if (trigger) lastReplyTriggerRef.current = trigger;
+    if (onSelectReply) {
+      onSelectReply(replyId);
+    } else {
+      clearReplyAttribution();
+      setPickedReplyId(replyId);
+    }
+    setReplyAnnouncement(t("replyDiff.liveOpened"));
+  };
+
+  if (activeReply !== null || activeReplyError !== null) {
+    return (
+      <div className="pd" data-testid="lane-diff-pane" data-scope={scope} data-layout={prefs.layout} data-one="false" data-reply-view="true">
+        <ReplyChangesView
+          attribution={activeReply}
+          error={activeReplyError}
+          layout={prefs.layout}
+          replies={derivedTurns.map((turn, idx) => ({
+            replyId: turn.replyId,
+            label: turn.label || t("replyDiff.replyLabel", { n: idx + 1 }),
+          }))}
+          onSelectReply={(id) => handlePickReply(id)}
+          onOpenFullDiff={handleOpenFullDiff}
+          announcement={replyAnnouncement}
+        />
+      </div>
+    );
+  }
+
   const sections = sectionsOf(scope, whole, review);
   const entries = entriesOf(sections);
   const waiting = scope !== "all" && review === null;
@@ -299,6 +426,23 @@ export function PaneDiffView({ whole, scopes, prefs, onPrefs, current, onCurrent
               <Button onClick={() => onFolds(foldAll(entries, false))} testId="lane-diff-expand-all">{t("lane.pane.diff.expandAll")}</Button>
             </>
           )}
+        </div>
+      )}
+      {derivedTurns.length > 0 && (
+        <div className="rc-reply-bar" role="group" aria-label={t("replyDiff.byReply")} data-testid="lane-diff-reply-bar">
+          <span className="rc-reply-bar-label">{t("replyDiff.byReply")}</span>
+          {derivedTurns.map((turn, idx) => (
+            <button
+              key={turn.replyId}
+              type="button"
+              className="rc-reply-choice"
+              aria-pressed={false}
+              data-testid={`lane-diff-reply-${turn.replyId}`}
+              onClick={(e) => handlePickReply(turn.replyId, e.currentTarget)}
+            >
+              {turn.label ? maskSecrets(turn.label) : t("replyDiff.replyLabel", { n: idx + 1 })}
+            </button>
+          ))}
         </div>
       )}
       {openFailed && (

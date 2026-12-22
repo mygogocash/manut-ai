@@ -120,9 +120,15 @@ describe("when the allowance is offered", () => {
     }
   });
 
-  it("is never offered for a daytime window or a trigger that is not a window", () => {
+  it("is never offered for a daytime window, a trigger that is not a window, or a night window wider than 12 hours", () => {
     expect(offer({ routine: { ...NIGHT, trigger: { kind: "window", from: "09:00", to: "17:00" } } }))
       .toEqual({ offer: false, why: "not_a_night_window" });
+    expect(offer({ routine: { ...NIGHT, trigger: { kind: "window", from: "19:59", to: "08:00" } } }))
+      .toEqual({ offer: false, why: "not_a_night_window" });
+    expect(offer({ routine: { ...NIGHT, trigger: { kind: "window", from: "00:01", to: "00:00" } } }))
+      .toEqual({ offer: false, why: "not_a_night_window" });
+    expect(offer({ routine: { ...NIGHT, trigger: { kind: "window", from: "20:00", to: "08:00" } } }))
+      .toEqual({ offer: true });
     expect(offer({ routine: { ...NIGHT, trigger: { kind: "daily" } } }))
       .toEqual({ offer: false, why: "not_a_night_window" });
     expect(offer({ routine: { ...NIGHT, timeZone: "Not/AZone" } })).toEqual({ offer: false, why: "not_a_night_window" });

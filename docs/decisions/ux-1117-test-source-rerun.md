@@ -1,0 +1,10 @@
+# UX E03 (#1117): Open failed test at source and verify repair on rerun
+
+| Decision | Choice | Reason |
+| --- | --- | --- |
+| Saved command binding | Bind lane Tests view strictly by saved script ID (`scriptsForLane` / `validateTrustedLaneScript` in `terminal/scripts.ts`), matching `pathKey` against `laneDir` or `projectRoot` and re-running shell `checkScript` | Prevents cross-repository collisions when two repositories have identical script names/commands, refuses blocked commands, and never executes raw transcript text |
+| Failure source parsing | Linear-time, lookbehind-free `extractFailureLocations` (`testRun.ts`) paired with `resolveSafeFailureLocation` (`testRepair.ts`) | Supports Vitest, Jest, Playwright, Pytest, Go, and Cargo outputs without macOS 11 lookbehind incompatibility; rejects traversal (`..`), URLs, UNC, and outside-lane paths with safe text fallbacks |
+| Opening source file:line | Route through `openFileInEditor` (`code/editor.ts`) on the validated relative path and line inside the lane folder | Reuses the existing shell-validated editor boundary and surfaces failures inline without leaving the lane |
+| Repair prompt | Editable, secret-masked, bounded (`MAX_REPAIR_PROMPT = 1600`) textarea in the Tests pane that copies into the lane composer draft (`setDraft`) on explicit click | Keeps the prompt scoped to the same task/lane and editable before the user chooses to send |
+| Rerun verification ledger | Per-lane in-memory ledger (`testRepair.ts`, bounded to `MAX_REPAIR_LANES = 50`, `MAX_RUN_HISTORY = 12`, cleared on `onDraftGen` and `onShopMoved`) | Retains initial failure across reruns, marks sending a terminal command alone as `waiting_rerun` (never pass), distinguishes verified `retry_passed` on matching run + revision, and labels superseded/stale/unconfirmed runs |
+| Translations | Dedicated 4-locale `i18n/{en,ja,ko,zh}/testRepair.ts` area wired into language barrels | Keeps `i18n/*/lane.ts` conflict-free with parallel lane work while covering `en`, `ja`, `ko`, and `zh` |

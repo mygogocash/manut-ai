@@ -151,6 +151,55 @@ describe("answering an ask", () => {
     // the card keeps the person's own answer
     expect(cardOf(store, "action-1@1")).toMatchObject({ resolved: "once" });
   });
+
+  it("records a confirmed LINE send with delivery sent and resolvedAt (item 363)", async () => {
+    const { api, store } = await opened();
+    api.on("POST", PATH, () => (replied(api, "confirmed"), taken("approve", "confirmed")));
+    expect(await settleApproval(store, "buddy", asks(store)[0], "once")).toBeNull();
+    expect(cardOf(store, "action-1@1")).toMatchObject({
+      resolved: "once",
+      delivery: "sent",
+      resolvedAt: NOW,
+      copyText: "Your order ships tomorrow morning.",
+    });
+  });
+
+  it("shows a refused LINE send honestly on the card with no automatic retry (item 363)", async () => {
+    const { api, store } = await opened();
+    api.on("POST", PATH, () => (replied(api, "failed"), taken("approve", "failed")));
+    expect(await settleApproval(store, "buddy", asks(store)[0], "once")).toBeNull();
+    await settled();
+    expect(api.to("POST", PATH)).toHaveLength(1);
+    expect(cardOf(store, "action-1@1")).toMatchObject({
+      resolved: "once",
+      delivery: "failed",
+      sendFailed: "Didn't send. LINE refused it. Nothing was sent.",
+      resolvedAt: NOW,
+      copyText: "Your order ships tomorrow morning.",
+    });
+    // Settles once: advancing polls never retries automatically.
+    await vi.advanceTimersByTimeAsync(2 * POLL_MS);
+    expect(api.to("POST", PATH)).toHaveLength(1);
+  });
+
+  it("updates a dispatching approval to refused send when a later poll sees the action failed (item 363)", async () => {
+    const { api, store } = await opened();
+    api.on("POST", PATH, () => (replied(api, "dispatching"), taken("approve", "dispatching")));
+    expect(await settleApproval(store, "buddy", asks(store)[0], "once")).toBeNull();
+    await settled();
+    expect(cardOf(store, "action-1@1")?.sendFailed).toBeUndefined();
+
+    // On the next poll, the action settles failed: the already-resolved card reports the refusal without reopening.
+    replied(api, "failed");
+    await vi.advanceTimersByTimeAsync(POLL_MS);
+    await settled();
+    expect(cardOf(store, "action-1@1")).toMatchObject({
+      resolved: "once",
+      delivery: "failed",
+      sendFailed: "Didn't send. LINE refused it. Nothing was sent.",
+    });
+    expect(api.to("POST", PATH)).toHaveLength(1);
+  });
 });
 
 describe("a refused answer", () => {

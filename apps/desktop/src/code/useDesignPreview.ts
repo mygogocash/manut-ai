@@ -14,6 +14,6 @@ export type DesignPreview = DesignPanel;
 export function useDesignPreview(chatKey: string, src: string | null, here: FrameHere, generation: string): DesignPreview {
   return useDesignFrame(chatKey, src, here, generation, (pick, note) => {
     const scope = withThrough(chatKey, chatScope(chatKey, null, getSessions().byKey(chatKey), null));
-    return addDesignNote(chatKey, pick, note, scope);
+    return addDesignNote(chatKey, pick, note, scope, undefined, generation);
   });
 }

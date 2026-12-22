@@ -284,8 +284,9 @@ describe("removing a member ends its asks", () => {
         result: { ok: false, refused: "superseded", reason: "withdrawn" },
         withdrawal: { reason: "member_removed", member: "nam" } });
     }
-    // The worker's own read of how it settled starts nothing either.
-    expect(await asked.port.outcome(asked.requestId)).toMatchObject({ ok: true });
+    // The worker's own read of how it settled hits the removal's safe point once the ask is withdrawn, ending the
+    // attempt cleanly and starting nothing (item 359b).
+    expect(await asked.port.outcome(asked.requestId)).toEqual({ ok: false, error: "member_off", ended: true });
     expect((await storedRequest(s.shop.tenant, asked.taskId, asked.requestId)).action.state).toBe("proposed");
     expect(linearSends()).toEqual([]);
   });
@@ -316,7 +317,7 @@ describe("removing a member ends its asks", () => {
     await removeMember(s.owner, "nam");
 
     expect(await port.ask({ operationType: "linear.issue.create", targetResourceId: PROJECT, payload: { title: "t" } }))
-      .toEqual({ ok: false, error: "member_off" });
+      .toEqual({ ok: false, error: "member_off", ended: true });
     const requests = await taskStub(taskId).fetch(new Request("https://task/requests", { headers: { "x-tenant": s.shop.tenant } }));
     expect(((await requests.json()) as { requests: unknown[] }).requests).toEqual([]);
     expect(await listed(s.owner, "open")).toEqual([]);
@@ -740,7 +741,7 @@ async function nightShop(): Promise<{ s: Owned; routine: RoutineView; messageId:
   expect((await admin("POST", "/v1/admin/pilot/payments", { tenant: s.shop.tenant, orderRef: "ORD-1042",
     amountSatang: 45_000, promptPayId: "0812345678" })).status).toBe(200);
   const made = await asSession<{ routine: RoutineView }>(s.owner, "POST", "/v1/routines",
-    { name: "Answer order questions", action: "reply", trigger: { kind: "window", from: "12:02", to: "11:58" } });
+    { name: "Answer order questions", action: "reply", trigger: { kind: "window", from: "21:00", to: "08:00" } });
   expect(made.status, JSON.stringify(made.body)).toBe(200);
   const routine = made.body.routine;
   expect((await asSession(s.owner, "POST", "/v1/routines/allowance",

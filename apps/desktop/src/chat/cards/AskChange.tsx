@@ -9,12 +9,14 @@
 // Ask again sits on the quiet line of an ask that timed out, when its runtime can prepare it again. It never reopens the old ask:
 // the member makes a new one, with a new id, and the line says "Asked again" only once that new card is in the chat.
 import { useEffect, useRef, useState } from "react";
+import { Spinner } from "@manut/ui-kit";
 import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
 import { composing } from "../../lib/ime";
 import { focusIfLost } from "../../lib/focusLost";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { askAgainOutcome, changeAndSettle } from "./respond";
+import { useStillSending } from "./stillSending";
 
 /** The editor Change opens. `onClose` is called on Cancel, Esc and a refusal the person dismisses; the card gives focus back to its
  *  Change button. On a taken answer the card settles and this unmounts. */
@@ -26,6 +28,7 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
   const text = draft;
   const setText = setDraft;
   const [busy, setBusy] = useState(false);
+  const stillSending = useStillSending(busy);
   const [err, setErr] = useState<string | null>(null);
   // A late answer changes nothing (CodeRabbit rule 1): a press made before this editor closed or unmounted is dropped on return.
   const gen = useRef(0);
@@ -102,12 +105,24 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
         data-testid="card-change-words"
       />
       <div className="card-acts">
-        <button type="submit" className="card-btn soft once" disabled={busy || ended || !text.trim()} data-testid="card-change-save">
-          {t("card.change.save")}
+        <button type="submit" className="card-btn soft once" disabled={busy || ended || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
+          {busy ? (
+            <>
+              <Spinner size={12} tone="current" />
+              <span>{t("card.sending")}</span>
+            </>
+          ) : (
+            t("card.change.save")
+          )}
         </button>
         <button type="button" className="card-btn soft" disabled={busy} onClick={cancel} data-testid="card-change-cancel">
           {t("card.change.cancel")}
         </button>
+        {stillSending && (
+          <span className="card-note" role="status" data-testid="card-still-sending">
+            {t("card.stillSending")}
+          </span>
+        )}
         {err && (
           <span className="card-err" role="status" data-testid="card-change-err">
             {t("card.notSent", { error: err })}

@@ -62,8 +62,17 @@ describe("the question", () => {
     expect(draw({ asked: null })).toBe("");
   });
 
+  it("asks to stop a running turn first when the chat is still working, keeping focus on Cancel", () => {
+    setLang("en");
+    const html = draw({}, { ...PRICES, running: true });
+    expect(html).toMatch(/<h2[^>]*data-testid="remove-title"[^>]*>Stop and remove this chat\?<\/h2>/);
+    expect(html).toMatch(/data-testid="remove-body"[^>]*>This chat is still working\. Its running turn will be stopped first, then every message in it will be deleted\.<\/p>/);
+    expect(html).toMatch(/<button[^>]*data-autofocus[^>]*data-testid="remove-cancel"[^>]*>Cancel<\/button>/);
+    expect(html).toMatch(/<button[^>]*class="rm-btn danger"[^>]*data-testid="remove-yes"[^>]*>Stop and remove<\/button>/);
+  });
+
   it("has its words in every language, with the conversation's name in its own line", () => {
-    const keys: Key[] = ["row.removeChat", "thread.chatRemoveTitle", "thread.chatRemoveName", "thread.chatRemoveBody", "thread.chatRemoveYes", "thread.cancel", "rt.chat.removeOwnerOnly", "rt.chat.removeRefused", "rt.chat.removeUnavailable", "older.messages.show", "older.messages.reading", "older.messages.failed"];
+    const keys: Key[] = ["row.removeChat", "thread.chatRemoveTitle", "thread.chatRemoveName", "thread.chatRemoveBody", "thread.chatRemoveYes", "thread.chatRemoveRunningTitle", "thread.chatRemoveRunningBody", "thread.chatRemoveStopYes", "thread.chatDeleted", "thread.chatDeleteFailed", "thread.cancel", "rt.chat.removeOwnerOnly", "rt.chat.removeRefused", "rt.chat.removeUnavailable", "older.messages.show", "older.messages.reading", "older.messages.failed"];
     for (const lang of LANGS) {
       setLang(lang);
       for (const key of keys) expect(t(key, { title: "X", owner: "O", shop: "S" }), `${lang} ${key}`).not.toBe(key);

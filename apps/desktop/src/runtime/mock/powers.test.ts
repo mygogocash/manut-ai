@@ -157,7 +157,7 @@ describe("an ask waiting when its power is set to Never", () => {
     await expect(rt.request("approval.respond", { bot: "nam", request_id: ask.request_id, choice: "once" })).rejects.toMatchObject({ code: "not_found" });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(events.some((e) => e.event === "tool.start")).toBe(false);
-    expect(said(events).some((m) => m.startsWith("Sent the reply"))).toBe(false);
+    expect(said(events).some((m) => m.includes("Practice: simulated approval") || m.startsWith("Sent the reply"))).toBe(false);
     // a second Never changes nothing and withdraws nothing again
     await rt.request("team.setPower", { member: "nam", power: "reply_customers", answer: "never" });
     expect(events.filter((e) => e.event === "prompt.expired")).toHaveLength(1);

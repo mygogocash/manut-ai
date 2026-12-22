@@ -18,7 +18,7 @@ import { resetKitAsks } from "./kitAsks";
 import { KitPanelView, offersNextStep } from "./KitPanel";
 import { laneRowOf } from "./Lanes";
 import { emptyLane } from "./lane";
-import { chipsAtStart, fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, OWNER_STARTERS, simpleHead, startNextLane, type KeptChips, type NextChips } from "./NextStep";
+import { chipsAtStart, fillNext, NEXT_BOX, NEXT_SUGGESTIONS, NextFootView, NextLocationUnavailable, nextAgent, nextAgents, nextLevel, NextStepView, NextToolsView, OWNER_STARTERS, simpleHead, startNextLane, type KeptChips, type NextChips } from "./NextStep";
 import { LANE_OPENS, LaneOpensView, laneOpenRows } from "./LaneOpens";
 import { defaultKeys } from "../app/keys";
 
@@ -222,6 +222,32 @@ describe("the box in the Simple view (item 328)", () => {
     // a folder no other shares its name with is its name alone
     const alone = renderToString(createElement(NextFootView, { c: chips({ folder: "/home/you/code/shop" }), recent: recent.slice(0, 1), onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
     expect(alone).toContain('aria-label="Folder: shop"');
+  });
+
+  it("replaces internal scratch folder names in Simple view with a plain workspace label, machine name and location explanation (UX G06 #1114)", () => {
+    const scratch = "/home/you/.manut/scratch";
+    const html = renderToString(createElement(NextFootView, { c: chips({ folder: scratch, scratch, machine: "This Mac" }), recent: [], onFolder: vi.fn(), onChoose: vi.fn(), simple: true }));
+    expect(html).toContain('data-testid="next-folder"');
+    expect(html).toContain(t("sessions.simpleScratch"));
+    expect(html.toLowerCase()).not.toContain("scratch");
+    expect(html).not.toContain("/home/you");
+    expect(html).toContain('data-testid="next-machine"');
+    expect(html).toContain("This Mac");
+    expect(html).toContain('data-testid="next-location-details"');
+    expect(html).toContain(t("sessions.simpleScratchExplain", { machine: "This Mac" }));
+  });
+
+  it("shows an unavailable location notice and a Change folder action without launching anything (UX G06 #1114)", () => {
+    const onChoose = vi.fn();
+    const html = renderToString(createElement(NextFootView, { c: chips({ folder: "/home/you/gone-project", machine: "This Mac", unavailable: true }), recent: [], onFolder: vi.fn(), onChoose, simple: true }));
+    expect(html).toContain('data-testid="next-location-unavailable"');
+    expect(html).toContain('data-testid="next-change-location"');
+    expect(html).toContain(t("sessions.changeLocation"));
+    const banner = NextLocationUnavailable({ kind: "gone", machine: "This Mac", onChoose });
+    const action = (banner.props as { action: ReactElement<{ onClick: () => void; testId: string }> }).action;
+    expect(action.props.testId).toBe("next-change-location");
+    action.props.onClick();
+    expect(onChoose).toHaveBeenCalledOnce();
   });
 });
 

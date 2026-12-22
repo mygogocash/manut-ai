@@ -61,6 +61,7 @@ import { gpt } from "./ja/gpt";
 import { gptoffer } from "./ja/gptoffer";
 import { graph } from "./ja/graph";
 import { harness } from "./ja/harness";
+import { hchat } from "./ja/hchat";
 import { head } from "./ja/head";
 import { helpers } from "./ja/helpers";
 import { history } from "./ja/history";
@@ -133,6 +134,7 @@ import { prs } from "./ja/prs";
 import { pull } from "./ja/pull";
 import { pv } from "./ja/pv";
 import { reach } from "./ja/reach";
+import { replyDiff } from "./ja/replyDiff";
 import { resume } from "./ja/resume";
 import { review } from "./ja/review";
 import { risk } from "./ja/risk";
@@ -178,6 +180,7 @@ import { tailscale } from "./ja/tailscale";
 import { tasks } from "./ja/tasks";
 import { team } from "./ja/team";
 import { term } from "./ja/term";
+import { testRepair } from "./ja/testRepair";
 import { termpanel } from "./ja/termpanel";
 import { think } from "./ja/think";
 import { thread } from "./ja/thread";
@@ -268,6 +271,7 @@ export const ja: Record<Key, string> = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,
@@ -340,6 +344,7 @@ export const ja: Record<Key, string> = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,
@@ -385,6 +390,7 @@ export const ja: Record<Key, string> = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

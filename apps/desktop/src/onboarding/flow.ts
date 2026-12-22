@@ -120,6 +120,9 @@ export function startFlow(entry: FirstRunEntry, saved: ShopProfile): FlowState {
   return { screen: entry, draft: saved, problems: [], making: null };
 }
 
+/** Whether the offline sample reply rehearsal can be opened from Welcome: offered in Practice mode (no connected API). */
+export const canTryPracticeRehearsal = (connected?: boolean): boolean => !connected;
+
 /** Whether the setup fills the window. While it does, the app's shortcuts stay quiet: they would change screens the
  *  person cannot see behind it. */
 export const isFirstRunOpen = (ui: { firstRun: FlowState | null }): boolean => ui.firstRun !== null;

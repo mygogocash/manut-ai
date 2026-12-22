@@ -556,6 +556,7 @@ describe("the job canvas, mounted", () => {
 
     // Case 2: both initial stop and its one retry fail -> surfaces error and Pause everyone, with no third retry.
     act(() => root.render(null));
+    resetStopQueue();
     vi.restoreAllMocks();
     const stopFail = vi.spyOn(getStore().actions, "missionStop").mockRejectedValue(new Error("still down"));
     vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(working);

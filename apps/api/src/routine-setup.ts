@@ -26,6 +26,7 @@ import {
   type RoutineRefusal,
   type Trigger,
 } from "@manut/routine-rules";
+import { isNightWindow } from "@manut/approval-core";
 import { allowanceOffer, tallyOf } from "@manut/member-grants";
 import { checkTemplate, templateById, type RoutineKind, type ShopTemplate } from "@manut/shop-templates";
 import { sortableId } from "./storage-ids";
@@ -108,10 +109,10 @@ type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to
   grantedAt: string };
 
 /// Whether approval-core would let the owner grant an allowance on the routine: it replies, on a window that crosses
-/// midnight. The grant checks it again; this only tells the app whether to offer the switch.
+/// midnight and spans at most 12 hours. The grant checks it again; this only tells the app whether to offer the switch.
 export function allowable(routine: Pick<StoredRoutine, "action" | "trigger">): boolean {
   const { trigger } = routine;
-  return routine.action === "reply" && trigger.kind === "window" && trigger.from > trigger.to;
+  return routine.action === "reply" && trigger.kind === "window" && isNightWindow(trigger.from, trigger.to);
 }
 
 export type RoutinesView = { tenant: string; team: TeamView; routines: RoutineView[] };

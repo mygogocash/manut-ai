@@ -61,6 +61,7 @@ import { gpt } from "./ko/gpt";
 import { gptoffer } from "./ko/gptoffer";
 import { graph } from "./ko/graph";
 import { harness } from "./ko/harness";
+import { hchat } from "./ko/hchat";
 import { head } from "./ko/head";
 import { helpers } from "./ko/helpers";
 import { history } from "./ko/history";
@@ -133,6 +134,7 @@ import { prs } from "./ko/prs";
 import { pull } from "./ko/pull";
 import { pv } from "./ko/pv";
 import { reach } from "./ko/reach";
+import { replyDiff } from "./ko/replyDiff";
 import { resume } from "./ko/resume";
 import { review } from "./ko/review";
 import { risk } from "./ko/risk";
@@ -178,6 +180,7 @@ import { tailscale } from "./ko/tailscale";
 import { tasks } from "./ko/tasks";
 import { team } from "./ko/team";
 import { term } from "./ko/term";
+import { testRepair } from "./ko/testRepair";
 import { termpanel } from "./ko/termpanel";
 import { think } from "./ko/think";
 import { thread } from "./ko/thread";
@@ -268,6 +271,7 @@ export const ko: Record<Key, string> = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,
@@ -340,6 +344,7 @@ export const ko: Record<Key, string> = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,
@@ -385,6 +390,7 @@ export const ko: Record<Key, string> = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

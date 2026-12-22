@@ -12,22 +12,25 @@
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { Spinner } from "@manut/ui-kit";
+import { dayTime } from "../../app/time";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { useShowingCache } from "../../runtime/link";
 import { useLanded } from "../parts/arrival";
+import { COPIED_MS } from "../parts/Copy";
 import { askOpen, getStore, shopName, useStore, type ApprovalItem, type ClarifyItem } from "../../state/store";
 import { answerOf, EMPTY, type Pick } from "./answers";
 import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
-import { ALLOW_LABEL, buttonId, EXPIRED_LABEL, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
+import { ALLOW_LABEL, buttonId, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
-import { focusIfLost } from "../../lib/focusLost";
+import { focusIfLost, focusLost } from "../../lib/focusLost";
 import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/secrets";
 import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
@@ -36,8 +39,163 @@ import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
 import { AskAgain, canChange, ChangeEditor } from "./AskChange";
+import { STILL_SENDING_MS, useStillSending } from "./stillSending";
+
+export { STILL_SENDING_MS };
 
 export const slot = "cards";
+
+/** Clips a long recipient name in the middle so both its beginning and end remain visible (item 363; flows/approvals.md).
+ *  Uses code points rather than UTF-16 code units and trims dangling combining marks at the ellipsis boundary. */
+export function clipMiddle(text: string, max = 36): string {
+  const chars = Array.from(text);
+  if (chars.length <= max || max < 5) return text;
+  const headLen = Math.ceil((max - 1) / 2);
+  const tailLen = Math.floor((max - 1) / 2);
+  let head = chars.slice(0, headLen).join("").replace(/\p{Mn}+$/u, "");
+  let tail = chars.slice(-tailLen).join("").replace(/^\p{Mn}+/u, "");
+  if (!head) head = chars.slice(0, headLen).join("");
+  if (!tail) tail = chars.slice(-tailLen).join("");
+  return `${head}…${tail}`;
+}
+
+/** Selector matching any open waiting card in the timeline for post-settlement focus handoff (item 363). */
+const WAITING_CARD_SELECTOR = '[data-testid="card-approval"], [data-testid="card-clarify"], [data-testid="card-interview"]';
+
+/** Finds the next waiting card after `anchor` in DOM order, wrapping to the first remaining waiting card in the same container. */
+function nextWaitingCard(anchor: HTMLElement | null): HTMLElement | null {
+  if (!anchor) return null;
+  const scope = anchor.closest('[data-testid="timeline"]') ?? anchor.closest(".pane") ?? anchor.ownerDocument;
+  const openCards = [...scope.querySelectorAll<HTMLElement>(WAITING_CARD_SELECTOR)].filter((el) => el !== anchor);
+  if (!openCards.length) return null;
+  const following = openCards.find((el) => (anchor.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  return following ?? openCards[0] ?? null;
+}
+
+/** Finds an enabled chat composer in the same pane (or document) as fallback focus target when no waiting card remains. */
+function enabledComposer(anchor: HTMLElement | null): HTMLElement | null {
+  const pane = anchor?.closest(".pane");
+  const doc = anchor?.ownerDocument ?? document;
+  return (
+    pane?.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)') ??
+    doc.querySelector<HTMLElement>('[data-testid="composer"]:not(:disabled)')
+  );
+}
+
+/** Formats the settled line text for an approval card: optional phone/link origin, honest status ("Sent" only when confirmed), and local time (item 363). */
+function settledText(bot: string, item: ApprovalItem): string {
+  const resolved = item.resolved;
+  if (!resolved) return "";
+  const kitText = kitDoneText(bot, item.request_id);
+  const base =
+    kitText ??
+    (item.delivery === "unknown"
+      ? t("card.sendUnknown")
+      : resolved === "once" && item.delivery === "sent"
+        ? t("card.sent")
+        : t(ALLOW_LABEL[resolved]));
+  const origin =
+    item.decidedVia === "phone" || item.decidedBy
+      ? t("card.answeredOnPhone")
+      : item.decidedVia === "link"
+        ? t("card.answeredFromLink")
+        : "";
+  const when = typeof item.resolvedAt === "number" && Number.isFinite(item.resolvedAt) && item.resolvedAt > 0 ? dayTime(item.resolvedAt) : "";
+  return [origin, base, when].filter(Boolean).join(" · ");
+}
+
+/** Masks secret tokens and reveals hidden or bidi control characters before rendering approval metadata (item 363). */
+function shownMeta(text: string): string {
+  return revealHidden(maskSecrets(text));
+}
+
+/** Settled card shown when a provider refused to send after approval (item 363): names the refusal, keeps the unsent text copyable, and never retries or re-offers approval buttons. */
+function RefusedSendCard({
+  item,
+  title,
+  shop,
+  cardRef,
+}: {
+  item: ApprovalItem;
+  title: string;
+  shop: string;
+  cardRef: RefObject<HTMLDivElement | null>;
+}) {
+  const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyGen = useRef(0);
+  useEffect(() => {
+    const gen = copyGen;
+    return () => {
+      gen.current += 1;
+      if (copyTimer.current) clearTimeout(copyTimer.current);
+    };
+  }, []);
+
+  // Prefer revised words when present so a Change edit never falls back to stale initial copyText, and mask secrets before display or copy.
+  const rawUnsent = item.words ?? item.copyText;
+  const unsentText = rawUnsent !== undefined ? maskSecrets(rawUnsent) : item.command ? (item.whole ? revealHidden(maskSecrets(item.command)) : maskCommand(item.command)) : "";
+  const shownUnsent = unsentText ? revealHidden(unsentText) : "";
+  const safeMember = item.member ? shownMeta(item.member) : "";
+  const safeRecipient = item.recipient ? shownMeta(item.recipient) : "";
+  const safeReason = item.sendFailed ? shownMeta(item.sendFailed) : "";
+  const when = typeof item.resolvedAt === "number" && Number.isFinite(item.resolvedAt) && item.resolvedAt > 0 ? dayTime(item.resolvedAt) : "";
+  const reasonLine = when ? `${safeReason} · ${when}` : safeReason;
+  const copyLabel = copyState === "done" ? t("copy.done") : copyState === "failed" ? t("copy.failed") : t("card.copyText");
+
+  const showCopy = (next: "done" | "failed", mine: number) => {
+    if (copyGen.current !== mine) return;
+    setCopyState(next);
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    copyTimer.current = setTimeout(() => {
+      if (copyGen.current === mine) setCopyState("idle");
+    }, COPIED_MS);
+  };
+
+  const copyText = () => {
+    if (!unsentText) return;
+    const mine = ++copyGen.current;
+    const wrote = navigator.clipboard?.writeText(unsentText);
+    if (wrote === undefined) return showCopy("failed", mine);
+    void wrote.then(
+      () => showCopy("done", mine),
+      () => showCopy("failed", mine),
+    );
+  };
+
+  return (
+    <div ref={cardRef} tabIndex={-1} className="card card-failed" data-testid="card-send-failed" role="group" aria-label={title}>
+      <AskedBy who={item.subagent} />
+      {shop && (
+        <div className="card-shop" data-testid="card-shop">
+          {shop}
+        </div>
+      )}
+      {safeMember && (
+        <div className="card-member" data-testid="card-member">
+          {t("card.fromMember", { member: safeMember })}
+        </div>
+      )}
+      {safeRecipient && (
+        <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
+          {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
+        </div>
+      )}
+      <div className="card-title">{title}</div>
+      <div className="card-err card-failed-reason" role="alert" data-testid="card-send-failed-reason">
+        {reasonLine}
+      </div>
+      {shownUnsent && <CommandBlock text={shownUnsent} />}
+      {unsentText && (
+        <div className="card-acts">
+          <button type="button" className="card-btn soft" data-testid="card-copy-text" onClick={copyText}>
+            {copyLabel}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 // The buttons' order and words (ANSWER_BUTTONS) and the words of a card that stopped waiting (EXPIRED_LABEL) are respond.ts's, which
 // the second window's projection reads too, so a lane's card says the same thing in both windows.
@@ -211,8 +369,17 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // An ask this version cannot answer (a kind or a state it does not know) offers no answer at all, connected or not:
   // the runtime sends nothing for it, and the card says to update the app.
   const outdated = !!item.outdated;
-  const [busy, setBusy] = useState<ApprovalChoice | null>(null);
+  const [busy, setBusy] = useState<{ choice: ApprovalChoice; keep: boolean } | null>(null);
+  const stillSending = useStillSending(busy !== null);
   const [err, setErr] = useState<string | null>(null);
+  // Attempt generation fences late async responses after unmount so nothing calls setState on a removed card.
+  const pickGen = useRef(0);
+  useEffect(() => {
+    const g = pickGen;
+    return () => {
+      g.current += 1;
+    };
+  }, []);
   // a helper writing the note that goes to the owner with the request (Ask <owner>), and whether it is on its way
   const [note, setNote] = useState<string | null>(null);
   const [passing, setPassing] = useState(false);
@@ -228,6 +395,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // what became of an Approve pressed on a notification, which the app had no card on screen to show (askNote.ts)
   const noted = useAskNote(item.request_id);
   const ref = useRef<HTMLDivElement>(null);
+  const failedCardRef = useRef<HTMLDivElement>(null);
+  const liveRef = useRef<HTMLSpanElement>(null);
   useFocusRequest(bot, item.id, ref, open);
   // a closed card's line names the shop too, so a list of them from several shops still says whose each was; a key in
   // the command is never shown there (maskCommand), as on a coding session's ask
@@ -238,64 +407,167 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   const detail = [shop, said ? said.title : item.command ? maskCommand(item.command) : revealHidden(maskSecrets(item.title))].filter(Boolean).join(" · ");
   // a coding session's ask, read as one of Kit's steps (src/code/): its words, and Always allow in this project
   const kit = useKitCard(bot, item);
+  const plain = plainAsk(item);
+  const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded");
 
   // Allow or No landing while the person watched settles into the row; a card that was decided before it mounted is still
   const landed = useLanded(!!item.resolved);
-  // A successful Save and send answers the ask, which swaps the card for its line and removes the editor that held the focus: the
-  // line takes it, unless the person already moved on (CodeRabbit on #846; ui rule "focus goes somewhere on every close").
   const resolvedLine = useRef<HTMLDivElement>(null);
   const resolved = !!item.resolved;
+  const isOpen = !item.resolved && !(item.expired && !busy) && (open || !!busy);
+
+  // Track whether focus lived inside this card (or the user answered directly on this card) before it closed,
+  // so focus hands off to the next waiting card or composer without ever stealing focus held elsewhere (item 363).
+  const inCardRef = useRef(false);
+  const answeredHereRef = useRef(false);
+  const wasOpenRef = useRef(isOpen);
+
+  const safeMember = item.member ? shownMeta(item.member) : "";
+  const safeRecipient = item.recipient ? shownMeta(item.recipient) : "";
+
+  // Polite live announcements for newly arriving cards and settlements (item 363; flows/approvals.md).
+  // Kept empty on initial render so SSR markup and historical settled cards never emit redundant text.
+  const [liveMsg, setLiveMsg] = useState("");
+  const announcedArrival = useRef(false);
   useEffect(() => {
-    if (resolved && changing) focusIfLost(resolvedLine.current);
-    // only a change of `resolved` is a close; `changing` is read as it was when the ask settled
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resolved]);
+    if (announcedArrival.current || !isOpen) return;
+    announcedArrival.current = true;
+    const msg =
+      safeMember && safeRecipient
+        ? t("card.liveArrivedFromTo", { member: safeMember, recipient: clipMiddle(safeRecipient), title })
+        : safeMember
+          ? t("card.liveArrivedFrom", { member: safeMember, title })
+          : t("card.liveArrived", { title });
+    setLiveMsg(msg);
+  }, [isOpen, safeMember, safeRecipient, title]);
+
+  // Move focus before paint when an active card closes, and announce the settlement politely.
+  useLayoutEffect(() => {
+    const justClosed = wasOpenRef.current && !isOpen;
+    wasOpenRef.current = isOpen;
+    if (!justClosed) return;
+    const announcement = item.resolved
+      ? item.sendFailed
+        ? shownMeta(item.sendFailed)
+        : item.delivery === "sent" && safeRecipient
+          ? t("card.liveSentTo", { recipient: clipMiddle(safeRecipient) })
+          : settledText(bot, item)
+      : item.expired
+        ? expiredLabel(item)
+        : t("card.notAnswered");
+    setLiveMsg(announcement);
+
+    const hadCardFocus = inCardRef.current || answeredHereRef.current || (resolved && changing);
+    inCardRef.current = false;
+    answeredHereRef.current = false;
+    if (!hadCardFocus || !focusLost()) return;
+
+    if (item.resolved && item.sendFailed) {
+      focusIfLost(failedCardRef.current);
+      return;
+    }
+    const anchor = resolvedLine.current ?? liveRef.current;
+    const nextCard = nextWaitingCard(anchor);
+    if (nextCard) {
+      focusIfLost(nextCard);
+      return;
+    }
+    // Change's Save and send expects focus on the settled line when no other waiting card remains (ask-change.spec.ts).
+    if (resolved && changing) {
+      focusIfLost(resolvedLine.current);
+      return;
+    }
+    const composer = enabledComposer(anchor);
+    if (composer) {
+      focusIfLost(composer);
+      return;
+    }
+    focusIfLost(resolvedLine.current);
+  }, [isOpen, item, bot, resolved, changing, safeRecipient]);
+
+  const liveRegion = (
+    <span ref={liveRef} className="card-vh" role="status" aria-live="polite" aria-atomic="true" data-testid="card-live">
+      {liveMsg}
+    </span>
+  );
+
   if (item.resolved) {
+    if (item.sendFailed) {
+      return (
+        <>
+          <RefusedSendCard item={item} title={title} shop={shop} cardRef={failedCardRef} />
+          {liveRegion}
+        </>
+      );
+    }
     const denied = item.resolved === "deny";
-    // an ask Kit's dial answered by itself says how
-    return <Line icon={denied ? "✕" : "✓"} text={kitDoneText(bot, item.request_id) ?? t(ALLOW_LABEL[item.resolved])} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />;
+    return (
+      <>
+        <Line icon={denied ? "✕" : "✓"} text={settledText(bot, item)} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />
+        {liveRegion}
+      </>
+    );
   }
   // the runtime's own words for why it stopped waiting ("Already decided by Mint at 19:42"), when it gave them; one that timed out and
   // that its member can prepare again offers Ask again under the line (item 237n), which makes a new ask and never reopens this one
   if (item.expired && !busy) {
+    const expText = expiredLabel(item);
     // An editor with words in it outlives the ask's end: the words stay, Save and send is off, and the line says why it ended
     // (CodeRabbit on #846). Closing it is the person's call.
     if (changing) {
       return (
         <>
-          <Line icon="–" text={item.expiredNote || t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />
+          <Line icon="–" text={expText} detail={detail} testid="card-line" lineRef={resolvedLine} />
           <ChangeEditor bot={bot} item={item} draft={draft} setDraft={setDraft} ended onClose={closeChange} />
+          {liveRegion}
         </>
       );
     }
-    const line = <Line icon="–" text={item.expiredNote || t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
+    const line = <Line icon="–" text={expText} detail={detail} testid="card-line" lineRef={resolvedLine} />;
     return item.expired === "timeout" && item.askAgain && !elsewhere ? (
       <>
         {line}
         <AskAgain bot={bot} item={item} />
+        {liveRegion}
       </>
     ) : (
-      line
+      <>
+        {line}
+        {liveRegion}
+      </>
     );
   }
-  if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
+  if (!open && !busy) {
+    return (
+      <>
+        <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={resolvedLine} />
+        {liveRegion}
+      </>
+    );
+  }
 
   /** `keep`: Always allow in this project, which allows this one ask once and then keeps the project's rule. */
   const pick = async (choice: ApprovalChoice, keep = false) => {
     // while Change's editor is open the only way to answer is its Save and send (which revises first); a number key pressed from
     // its buttons must not answer the first words (CodeRabbit on #846)
     if (busy || kept || outdated || elsewhere || changing) return;
-    setBusy(choice);
+    const mine = ++pickGen.current;
+    answeredHereRef.current = true;
+    setBusy({ choice, keep });
     setErr(null);
     clearAskNote(item.request_id);
-    // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
-    // approval is answered.
-    const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card" });
-    // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
-    const rule = keep && !e ? kit?.always : null;
-    if (kit && rule) updateKitProjects((p) => addRule(p, kit.root, rule));
-    setErr(e);
-    setBusy(null);
+    try {
+      // Home's Approve, and Approve on a notification, settle through this same call (respond.ts), so there is one way an
+      // approval is answered.
+      const e = await settleApproval(getStore(), bot, item, choice, undefined, { from: "card" });
+      if (pickGen.current !== mine) return;
+      // the rule is kept only once the ask itself was taken: an approval covers this one ask, the rule the next ones
+      const rule = keep && !e ? kit?.always : null;
+      if (kit && rule) updateKitProjects((p) => addRule(p, kit.root, rule));
+      setErr(e);
+    } finally {
+      if (pickGen.current === mine) setBusy(null);
+    }
   };
   // the same buttons a lane's own window offers for this ask (item 265, windows/laneProjection.ts)
   const shown: readonly CardButton[] = cardButtons(kit, item.choices);
@@ -322,10 +594,6 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // The shell may send a command only in its step's `line`; it is then the command shown and read for risk, never hidden.
   const commandText = item.command || (item.tool?.kind === "command" ? item.tool.line ?? item.tool.shownLine ?? "" : "");
   const risks = said ? [] : riskOf(commandText);
-  // plan mode's end asks one thing in plain words: start on the plan below; a coding agent's step is one plain sentence
-  // (item 309, plain.ts), with the agent's own words and the exact action under Details
-  const plain = plainAsk(item);
-  const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded");
   const cwdLine = item.cwd && (
     <div className="card-cwd" title={revealHidden(item.cwd)} data-testid="card-cwd">
       {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
@@ -333,23 +601,41 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   );
   const commandBlock = commandText && !said && !item.whole && <ShownCommandBlock command={commandText} />;
   return (
-    <div
-      ref={ref}
-      tabIndex={-1}
-      className={`card${risks.length ? " risky" : ""}`}
-      data-testid="card-approval"
-      role="group"
-      aria-label={title}
-      aria-keyshortcuts={kept || outdated || elsewhere ? undefined : shown.map((b) => b.key).join(" ")}
-      onKeyDown={onKey}
-    >
-      <AskedBy who={item.subagent} />
-      {shop && (
-        <div className="card-shop" data-testid="card-shop">
-          {shop}
-        </div>
-      )}
-      <div className="card-title">{title}</div>
+    <>
+      <div
+        ref={ref}
+        tabIndex={-1}
+        className={`card${risks.length ? " risky" : ""}`}
+        data-testid="card-approval"
+        role="group"
+        aria-label={title}
+        aria-keyshortcuts={kept || outdated || elsewhere ? undefined : shown.map((b) => b.key).join(" ")}
+        onKeyDown={onKey}
+        onFocus={() => {
+          inCardRef.current = true;
+        }}
+        onBlur={(e) => {
+          // Clear card-focus tracking only when focus intentionally moves to another control outside the card.
+          if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) inCardRef.current = false;
+        }}
+      >
+        <AskedBy who={item.subagent} />
+        {shop && (
+          <div className="card-shop" data-testid="card-shop">
+            {shop}
+          </div>
+        )}
+        {safeMember && (
+          <div className="card-member" data-testid="card-member">
+            {t("card.fromMember", { member: safeMember })}
+          </div>
+        )}
+        {safeRecipient && (
+          <div className="card-recipient" data-testid="card-recipient" title={safeRecipient}>
+            {t("card.toRecipient", { recipient: clipMiddle(safeRecipient) })}
+          </div>
+        )}
+        <div className="card-title">{title}</div>
       {risks.length > 0 && (
         <div className="card-risk" data-testid="card-risk" role="note">
           {risks.join(" · ")}
@@ -446,11 +732,30 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         />
       )}
       {!changing && <div className="card-acts">
-        {(elsewhere ? [] : shown).map((b) => (
-          <button key={b.key} type="button" className={`card-btn soft ${buttonId(b)}`} data-choice={buttonId(b)} disabled={!!busy || kept} onClick={() => void pick(b.choice, !!b.keep)}>
-            {t(b.label)}
-          </button>
-        ))}
+        {(elsewhere ? [] : shown).map((b) => {
+          const pressed = busy?.choice === b.choice && busy.keep === !!b.keep;
+          return (
+            <button
+              key={b.key}
+              type="button"
+              className={`card-btn soft ${buttonId(b)}`}
+              data-choice={buttonId(b)}
+              disabled={kept || (!!busy && !pressed)}
+              aria-busy={pressed || undefined}
+              aria-disabled={pressed || undefined}
+              onClick={() => void pick(b.choice, !!b.keep)}
+            >
+              {pressed ? (
+                <>
+                  <Spinner size={12} tone="current" />
+                  <span>{t("card.sending")}</span>
+                </>
+              ) : (
+                t(b.label)
+              )}
+            </button>
+          );
+        })}
         {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
         {canChange(item) && !elsewhere && !kept && (
           <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => {
@@ -464,6 +769,11 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           <button type="button" className="card-btn soft" disabled={kept || passing} onClick={() => setNote("")} data-testid="card-ask-owner">
             {t("card.askOwner", { owner })}
           </button>
+        )}
+        {stillSending && (
+          <span className="card-note" role="status" data-testid="card-still-sending">
+            {t("card.stillSending")}
+          </span>
         )}
         {elsewhere ? (
           <span className="card-note" data-testid="card-elsewhere">
@@ -486,7 +796,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       </div>}
       {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
       {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
-    </div>
+      </div>
+      {liveRegion}
+    </>
   );
 }
 

@@ -145,4 +145,63 @@ describe("the microphone", () => {
     await going;
     expect(f.calls).toEqual(["listen en-US device"]);
   });
+
+  it("inserts Thai partials and final text at the cursor, announces readiness on stop, restores base on discard, and reports mid-stream interruption (#1151)", async () => {
+    const f = fakeEars();
+    const box = { text: "ส่งให้  พรุ่งนี้", caret: 7 };
+    const ready: { heard: string; text: string }[] = [];
+    const interrupted: string[] = [];
+    const refusals: string[] = [];
+    const mic = createMic({
+      ears: f.ears,
+      text: () => box.text,
+      selection: () => ({ start: box.caret, end: box.caret }),
+      setText: (t, caret) => {
+        box.text = t;
+        if (caret !== undefined) box.caret = caret;
+      },
+      onView: () => undefined,
+      onRefusal: (why) => refusals.push(why),
+      onReady: (heard, text) => ready.push({ heard, text }),
+      onInterrupted: (why) => interrupted.push(why),
+    });
+
+    // Partial and final Thai transcripts insert at cursor index 7 without disturbing surrounding text
+    const p1 = mic.start("th-TH", true);
+    f.started();
+    await p1;
+    f.say("คุณสม");
+    expect(box.text).toBe("ส่งให้ คุณสม พรุ่งนี้");
+    f.say("คุณสมชาย", true);
+    expect(box.text).toBe("ส่งให้ คุณสมชาย พรุ่งนี้");
+    expect(box.caret).toBe("ส่งให้ คุณสมชาย".length);
+    mic.stop();
+    f.end();
+    expect(ready).toEqual([{ heard: "คุณสมชาย", text: "ส่งให้ คุณสมชาย พรุ่งนี้" }]);
+    expect(refusals).toEqual([]);
+    expect(interrupted).toEqual([]);
+
+    // Discard restores exact pre-dictation text and ignores any late transcript callback
+    box.text = "ราคา 350 บาท";
+    box.caret = box.text.length;
+    const p2 = mic.start("th-TH", true);
+    f.started();
+    await p2;
+    f.say("ลดสิบเปอร์เซ็นต์");
+    expect(box.text).toBe("ราคา 350 บาท ลดสิบเปอร์เซ็นต์");
+    mic.discard();
+    expect(box.text).toBe("ราคา 350 บาท");
+    expect(box.caret).toBe("ราคา 350 บาท".length);
+    f.say("late words after cancel");
+    expect(box.text).toBe("ราคา 350 บาท");
+
+    // Mid-stream connection drop invokes onInterrupted so UI can offer Retry while preserving existing text
+    const p3 = mic.start("th-TH", true);
+    f.started();
+    await p3;
+    f.say("ส่งด่วน");
+    f.end("unavailable");
+    expect(interrupted).toEqual(["unavailable"]);
+    expect(box.text).toContain("ราคา 350 บาท");
+  });
 });

@@ -3,22 +3,24 @@
 // (teamLine.ts); the page adds what the member's newest job says, read from that job's steps, which is the one place a job's failure is
 // written down. Only what a step says is shown: no step, no reason, and a job that could not be read says nothing more than the tile does
 // (CodeRabbit rule 7: say only what is known).
+import { plainStepReason } from "../runtime/http/stepReason";
 import type { Job, JobRow, TraceStep } from "../runtime/mission";
 import { load, type Load } from "./load";
 import { reasonOf } from "./teamLine";
 
 /** The job whose failure may say why the member needs a look: its newest job, when it failed or is unconfirmed. An older failure that a newer job
  *  has followed is not why the member needs a look now. `jobs` are the member's own, in any order. */
-export function failedJobOf(jobs: readonly JobRow[]): JobRow | null {
+export function failedJobOf<T extends Pick<JobRow, "stage" | "at">>(jobs: readonly T[]): T | null {
   const newest = [...jobs].sort((a, b) => b.at - a.at)[0];
   return newest?.stage === "failed" || newest?.stage === "unconfirmed" ? newest : null;
 }
 
-/** What the newest step of a job's trace that failed says, cut as a tile cuts a reason (`reasonOf`), or null when no step failed or the
- *  step says nothing. The newest, as the one Try this step again is about (runtime/mock/host.ts `failedStep`); the trace is oldest first. */
+/** What the newest step of a job's trace that failed says, translated from raw API codes into plain words (item 359b)
+ *  and cut as a tile cuts a reason (`reasonOf`), or null when no step failed or the step says nothing. The newest, as
+ *  the one Try this step again is about (runtime/mock/host.ts `failedStep`); the trace is oldest first. */
 export function stepReason(trace: readonly Pick<TraceStep, "found" | "result">[]): string | null {
   const failed = [...trace].reverse().find((s) => s.result === "fail");
-  return (failed ? reasonOf(failed.found) : "") || null;
+  return (failed ? reasonOf(plainStepReason(failed.found)) : "") || null;
 }
 
 /** The reason a failed job of `shop` gives, or null when the answer is no longer wanted. An answer is dropped when a later read was started

@@ -61,6 +61,7 @@ import { gpt } from "./zh/gpt";
 import { gptoffer } from "./zh/gptoffer";
 import { graph } from "./zh/graph";
 import { harness } from "./zh/harness";
+import { hchat } from "./zh/hchat";
 import { head } from "./zh/head";
 import { helpers } from "./zh/helpers";
 import { history } from "./zh/history";
@@ -133,6 +134,7 @@ import { prs } from "./zh/prs";
 import { pull } from "./zh/pull";
 import { pv } from "./zh/pv";
 import { reach } from "./zh/reach";
+import { replyDiff } from "./zh/replyDiff";
 import { resume } from "./zh/resume";
 import { review } from "./zh/review";
 import { risk } from "./zh/risk";
@@ -178,6 +180,7 @@ import { tailscale } from "./zh/tailscale";
 import { tasks } from "./zh/tasks";
 import { team } from "./zh/team";
 import { term } from "./zh/term";
+import { testRepair } from "./zh/testRepair";
 import { termpanel } from "./zh/termpanel";
 import { think } from "./zh/think";
 import { thread } from "./zh/thread";
@@ -268,6 +271,7 @@ export const zh: Record<Key, string> = {
   ...gptoffer,
   ...graph,
   ...harness,
+  ...hchat,
   ...head,
   ...helpers,
   ...history,
@@ -340,6 +344,7 @@ export const zh: Record<Key, string> = {
   ...pull,
   ...pv,
   ...reach,
+  ...replyDiff,
   ...resume,
   ...review,
   ...risk,
@@ -385,6 +390,7 @@ export const zh: Record<Key, string> = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

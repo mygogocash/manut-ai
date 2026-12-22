@@ -1383,3 +1383,115 @@ export function runnerOf(line: string): Runner | null {
   const runners = new Set(hitsOf(line).map((h) => h.runner));
   return runners.size === 1 ? ([...runners][0] ?? null) : null;
 }
+
+/** A raw source location parsed from test runner output before path-boundary validation. */
+export interface RawFailureLocation {
+  /** Optional failing test name context from the nearest preceding failure heading. */
+  testName: string | null;
+  rawPath: string;
+  line: number | null;
+  column: number | null;
+}
+
+const MAX_LOCATIONS = 40;
+const LOC_LINE_MAX = 1000;
+const PYTEST_FILE = /^\s*File "([^"\n]{1,400})", line (\d+)/;
+const RUST_ARROW = /^\s*(?:-->|panicked at)\s+((?:[A-Za-z]:)?[^\s:\n]{1,400}):(\d+)(?::(\d+))?/;
+const STACK_PAREN = /\(((?:[A-Za-z]:)?[^()\s:]{1,400}):(\d+)(?::(\d+))?\)/;
+const STACK_AT = /^\s*(?:at\s+|❯\s+)((?:[A-Za-z]:)?[^\s():]{1,400}):(\d+)(?::(\d+))?/;
+const PW_FAIL = /^\s*\d+\)\s+(?:\[[^\]]+\]\s*›\s*)?((?:[A-Za-z]:)?[^\s:]{1,400}):(\d+)(?::(\d+))?\s*›\s*(.+)$/;
+const PLAIN_COLON = /^\s*((?:[A-Za-z]:)?[^\s:()]{1,400}\.[a-zA-Z0-9]{1,10}):(\d+)(?::(\d+))?(?::|\s|$)/;
+
+function parsePosInt(s: string | undefined): number | null {
+  if (!s) return null;
+  const n = Number.parseInt(s, 10);
+  return Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? n : null;
+}
+
+/** Linear-time, lookbehind-free extraction of candidate file:line locations from test runner output.
+ *  Callers MUST validate every returned `rawPath` against the lane root before opening any file. */
+export function extractFailureLocations(output: string): RawFailureLocation[] {
+  if (!output) return [];
+  const clean = stripAnsi(output).slice(-TAIL_MAX);
+  const lines = clean.split(/\r?\n/);
+  const out: RawFailureLocation[] = [];
+  let currentTest: string | null = null;
+  let headingFile: string | null = null;
+
+  const pushLoc = (rawPath: string, line: number | null, column: number | null, testName: string | null) => {
+    if (out.length >= MAX_LOCATIONS || !rawPath) return;
+    if (out.some((x) => x.rawPath === rawPath && x.line === line && x.testName === testName)) return;
+    out.push({ testName, rawPath, line, column });
+  };
+
+  for (const rawLine of lines) {
+    if (out.length >= MAX_LOCATIONS) break;
+    if (!rawLine || rawLine.length > LOC_LINE_MAX) continue;
+    const line = unprefixed(rawLine);
+
+    const vFail = VITEST_FAIL.exec(line);
+    if (vFail) {
+      const rest = vFail[1].replace(/^\|[^|]*\|\s*/, "");
+      const at = rest.indexOf(" > ");
+      if (at >= 0) {
+        headingFile = rest.slice(0, at).trim();
+        currentTest = nameOf(rest.slice(at + 3));
+        pushLoc(headingFile, null, null, currentTest);
+      } else {
+        headingFile = stripTrailingBracket(rest).trim();
+        currentTest = nameOf(headingFile);
+        pushLoc(headingFile, null, null, currentTest);
+      }
+      continue;
+    }
+
+    const jName = JEST_NAME.exec(line);
+    if (jName && !JEST_NOT_A_TEST.test(jName[1])) {
+      currentTest = nameOf(jName[1]);
+      continue;
+    }
+
+    const pw = PW_FAIL.exec(line);
+    if (pw) {
+      currentTest = nameOf(pw[4]);
+      pushLoc(pw[1], parsePosInt(pw[2]), parsePosInt(pw[3]), currentTest);
+      continue;
+    }
+
+    const py = PYTEST_FILE.exec(line);
+    if (py) {
+      pushLoc(py[1], parsePosInt(py[2]), null, currentTest);
+      continue;
+    }
+
+    const rs = RUST_ARROW.exec(line);
+    if (rs) {
+      pushLoc(rs[1], parsePosInt(rs[2]), parsePosInt(rs[3]), currentTest);
+      continue;
+    }
+
+    const paren = STACK_PAREN.exec(line);
+    if (paren) {
+      pushLoc(paren[1], parsePosInt(paren[2]), parsePosInt(paren[3]), currentTest);
+      continue;
+    }
+
+    const atLoc = STACK_AT.exec(line);
+    if (atLoc) {
+      pushLoc(atLoc[1], parsePosInt(atLoc[2]), parsePosInt(atLoc[3]), currentTest);
+      continue;
+    }
+
+    const plain = PLAIN_COLON.exec(line);
+    if (plain) {
+      pushLoc(plain[1], parsePosInt(plain[2]), parsePosInt(plain[3]), currentTest);
+      continue;
+    }
+
+    if (headingFile && TOTALS.test(line)) {
+      currentTest = null;
+      headingFile = null;
+    }
+  }
+  return out;
+}

@@ -542,6 +542,31 @@ describe("POST /v1/admin/workers/run", () => {
     expect(await indexed(narrow)).toEqual([]);
   });
 
+  it("cancels a running worker job as member_off when its member is removed mid-job, without posting job.failed (item 359b)", async () => {
+    const s = await shop();
+    const inner = standInProvider();
+    const removeWhileRunning: ModelProvider = {
+      id: inner.id,
+      missing: inner.missing,
+      async complete(request) {
+        // Remove Pim while its model call is in flight; its next port call (draft) is its next safe point.
+        await runInDurableObject(tenantStub(bindings, s.tenant), async (_instance, state) => {
+          await state.storage.put(routineStateKey(s.tenant), { team: { paused: false, since: null, members: ["nam", "ton"] },
+            routines: [], questions: [] });
+        });
+        return inner.complete(request);
+      },
+    };
+    const result = await run(s, "pim", { kind: "post", topic: "rainy season" }, { provider: removeWhileRunning });
+    expect(result).toMatchObject({ ok: true, member: "pim", outcome: "cancelled", reason: "member_off" });
+    if (!result.ok) throw new Error("expected ok");
+    expect((await taskExport(s, result.taskId)).attempts).toEqual([expect.objectContaining({ outcome: "cancelled", reason: "member_off" })]);
+    const updatesRes = await tenantCall(bindings, s.tenant, `/updates/export?tenant=${encodeURIComponent(s.tenant)}`);
+    expect(updatesRes.status).toBe(200);
+    const { posts } = (await updatesRes.json()) as { posts: { kind: string }[] };
+    expect(posts.some((u) => u.kind === "job.failed")).toBe(false);
+  });
+
   it("checks what it is asked before anything else", async () => {
     const s = await shop();
     // A tenant whose owner consented to cloud work but that is no pilot shop: there is no shop to work for.

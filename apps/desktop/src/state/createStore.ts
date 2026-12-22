@@ -18,6 +18,7 @@ import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
 import { requestNewChat } from "../app/newChat";
 import { draftGen, draftShop, setDraftShop, shopOf } from "../app/draftScope";
+import { isThreadPendingDelete, notifyBeforeShopSwitch, notifyThreadGone } from "../threads/pendingDelete";
 import {
   armChatgptOffer,
   clearChatgptAutoOfferOnScopeChange,
@@ -510,6 +511,12 @@ export interface Actions {
    *  it went. */
   postFromCard(key: string, shown: string, wire: { text: string; sentOnFrom?: string }): Promise<string | null>;
   threadInterrupt(bot: string, thread: string): Promise<void>;
+  /** Stops a thread's running turn before deleting the chat, rejecting on bridge failure so deletion does not proceed blindly (item 368). */
+  stopThread(bot: string, thread: string): Promise<void>;
+  /** Temporarily hides a thread locally while its 8-second delete Undo toast is open (item 368). */
+  hideThread(bot: string, thread: string): void;
+  /** Restores a pending-delete thread to its original position after Undo or a failed delete commit (item 368). */
+  restoreThread(bot: string, thread: string): void;
   /** Show older, in a conversation of a runtime that pages its messages (the connected runtime, item 102l-6): reads the page before the
    *  oldest message the chat shows, from the cursor the chat holds (`Chat.older`), and puts it above. Nothing happens when the chat holds
    *  no cursor. Rejects with the runtime's refusal in its own words, and the chat is as it was. */
@@ -1647,6 +1654,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (before.loaded && before.current !== state.shops.current) {
       await showShop();
     } else if (lifted) {
+      // Restore any hidden pending-delete threads cancelled by notifyBeforeShopSwitch() that are no longer pending,
+      // so a refused workspace switch never orphans undeleted chats (item 368).
+      for (const entry of Object.values(state.hiddenThreads ?? {})) {
+        if (!isThreadPendingDelete(entry.bot, entry.row.thread)) {
+          dispatch({ type: "thread.restore", bot: entry.bot, thread: entry.row.thread });
+        }
+      }
       // If the switch settled back on the same workspace (`showShop()` did not run), re-read any online listed or selected
       // chat, open thread, and unlisted watch peeks whose in-flight reads were dropped by `shopMoves += 1`.
       const needsRead = (c: Chat | undefined) => (!c?.loaded || Boolean(c.stale)) && !c?.openError;
@@ -1839,6 +1853,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             const key = threadKey(tev.bot, tev.thread);
             goneThreads.add(key);
             for (const [id, p] of held) if (p.bot === key) held.delete(id);
+            notifyThreadGone(tev.bot, tev.thread);
             dispatch({ type: "thread.gone", bot: tev.bot, thread: tev.thread });
           } else if (tev.event === "thread.renamed") {
             if (tev.error) customTitleThreads.delete(titleScopeKey(shopOf(), tev.bot, tev.thread));
@@ -2096,11 +2111,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
+        let outcome: OpMap["approval.respond"]["result"] | undefined;
         if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         // the revision goes only for an ask that has one, so every other ask's request keeps the exact shape it always had
-        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(revision !== undefined ? { revision } : {}) });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
+        else outcome = await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(revision !== undefined ? { revision } : {}) });
+        const resolvedAt = typeof outcome?.resolved_at === "number" && Number.isFinite(outcome.resolved_at) && outcome.resolved_at > 0 ? outcome.resolved_at : now();
+        dispatch({
+          type: "approval.resolved",
+          bot: b,
+          request_id: requestId,
+          choice,
+          resolvedAt,
+          ...(by ? { by, via: "phone" as const } : {}),
+          ...(outcome?.delivery ? { delivery: outcome.delivery } : {}),
+          ...(outcome?.send_failed ? { sendFailed: outcome.send_failed } : {}),
+          ...(askGen !== undefined ? { ask_gen: askGen } : {}),
+        });
         return { ok: true };
       } catch (e) {
         fail(e);
@@ -2162,6 +2189,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // The shop moves here, so every write still out is one `whileShown` will refuse the answer of, and none is this shop's to wait for: a
       // write that never answers would otherwise hold every later switch for `TEAM_WRITE_WAIT_MS` again (CodeRabbit, 5 Dec 2026).
       writes.clear();
+      // Cancel outgoing pending-delete timers and withdraw Undo toasts while the outgoing shop's session is still active (item 368).
+      notifyBeforeShopSwitch();
       try {
         await bridge.request("shops.switch", { shop });
         // Clear any active inline ChatGPT auto offer from the previous workspace only if this switch is still current.
@@ -2927,6 +2956,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         fail(e);
       }
+    },
+    async stopThread(bot, thread) {
+      await bridge.request("chat.interrupt", { bot, session: thread });
+    },
+    hideThread(bot, thread) {
+      dispatch({ type: "thread.hide", bot, thread });
+    },
+    restoreThread(bot, thread) {
+      dispatch({ type: "thread.restore", bot, thread });
     },
     async threadOlder(bot, thread) {
       const key = threadKey(bot, thread);

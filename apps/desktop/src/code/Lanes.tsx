@@ -27,7 +27,8 @@ import { useLanePorts } from "../running/ports";
 import { portSource } from "../running/portSources";
 import type { LanePort } from "../running/portTypes";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Chip } from "@manut/ui-kit";
+import { Button, Chip } from "@manut/ui-kit";
+import { getDraft, setDraft } from "../app/drafts";
 import { elapsed, hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
 import { maskSecrets } from "../lib/secrets";
@@ -66,6 +67,29 @@ import { boardColumns, boardNeighbor } from "./laneBoard";
 import type { LaneView } from "./laneView";
 import { useCodeView } from "./codeView";
 import { showsCode, type CodeView } from "./viewChoice";
+import {
+  classifyLaneAttention,
+  filterAttentionLanes,
+  getAttentionCursor,
+  getAttentionLive,
+  getLaneAttentionFilter,
+  isTerminalEventTarget,
+  resetLaneAttentionFilter,
+  setAttentionCursor,
+  setLaneAttentionFilter,
+  stepAttentionIndex,
+  useLaneAttentionFilter,
+  type AttentionKind,
+  type LaneAttentionFilter,
+  type LaneAttentionHit,
+} from "./laneAttention";
+import {
+  peekReturnContext,
+  popReturnContext,
+  pushReturnContext,
+  restoreReturnContext,
+  useReturnContext,
+} from "./returnContext";
 
 /** A lane's row key for its marks. */
 export const laneKey = (row: Pick<LaneRow, "id" | "rowKey">): string => row.rowKey ?? sessionRowKey({ id: row.id });
@@ -355,6 +379,8 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
 
 /** The lanes of the project at `root`: its coding sessions that run as a chat, newest first. */
 export function useLaneRows(root: string, away = false): LaneRow[] {
+  const attentionFilter = useLaneAttentionFilter();
+  useReturnContext();
   const stores = useLaneStores();
   const sessions = getSessions();
   const here = pathKey(root);
@@ -368,13 +394,38 @@ export function useLaneRows(root: string, away = false): LaneRow[] {
     root,
     rows.flatMap((r) => (r.branch?.kind === "own" ? [r.branch.name] : [])),
   );
-  return rows.map((r) => {
+  const enriched = rows.map((r) => {
     const own = r.branch?.kind === "own" ? r.branch.name : null;
     // and any chat that opened a pull request itself shows it the same way (item 100, code/chatPull.ts)
     const pull = (own ? pulls.open.get(own) : undefined) ?? asLanePull(chatPullOf(sessions.chatKey(r.id))) ?? undefined;
     const merged = own !== null && pulls.merged.has(own);
     return { ...r, ports: lanePorts(ports, r.dir, portSource), ...(pull ? { pull } : {}), ...(merged ? { merged } : {}) };
   });
+  // Terminal-safe Alt+[/Alt+] keyboard stepping across the active attention filter (UX E05, #1119).
+  const keyStateRef = useRef({ rows: enriched, filter: attentionFilter, root });
+  keyStateRef.current = { rows: enriched, filter: attentionFilter, root };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.isComposing) return;
+      if (isTerminalEventTarget(e.target) || isTerminalEventTarget(document.activeElement)) return;
+      if (e.code !== "BracketRight" && e.code !== "BracketLeft") return;
+      const cur = keyStateRef.current;
+      if (!cur.rows.length) return;
+      const hits = filterAttentionLanes(cur.rows, cur.filter, {
+        now: Date.now(),
+        metaOf: (r) => {
+          const dir = r.dir ?? r.worktree ?? r.folder ?? null;
+          return { projectRoot: cur.root || r.folder || r.dir || null, unsaved: unsavedIn(dir), savedAt: savedAt(dir) };
+        },
+      });
+      if (!hits.length) return;
+      e.preventDefault();
+      stepAttentionHits(hits, e.code === "BracketRight" ? 1 : -1, openLane);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  return enriched;
 }
 
 /** A lane settles by itself (item 94, sidebar/rows.ts `settleDue`) while the Code page lists it: when the host said its pull request
@@ -451,6 +502,8 @@ export interface LanesProps {
   onDetails?: (id: string) => void;
   /** The job's row was pressed: its side-by-side view opens (item 102b). Without it the press shows or hides the lanes, as the chevron does. */
   onJobView?: (job: string) => void;
+  /** Optional explicit attention filter override for deterministic testing. */
+  attentionFilter?: LaneAttentionFilter;
 }
 
 /** A job's lanes in the order they started, with the job's name: the first message's words, as each lane is titled. */
@@ -699,12 +752,12 @@ export function LaneLines({ row, now, onOpen, onPull, onFix, backOpen, onBack, p
   );
 }
 
-function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, root, detailsOpen = false, onDetails, board = false }: { detailsOpen?: boolean; onDetails?: LanesProps["onDetails"]; row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; root?: string; board?: boolean } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
+function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, place, mark, root, detailsOpen = false, onDetails, board = false, attention = null }: { detailsOpen?: boolean; onDetails?: LanesProps["onDetails"]; row: LaneRow; now: number; onOpen: (id: string) => void; onPull?: LanesProps["onPull"]; onFix?: LanesProps["onFix"]; place: RowPlace; mark: RowMark | undefined; root?: string; board?: boolean; attention?: LaneAttentionHit | null } & Pick<LanesProps, "onBack" | "below"> & { backOpen: boolean }) {
   // a list draws each lane as one row (item 353, LaneRowLine.tsx); the Board keeps the card, with each lane's lines under its title
   // with no project folder (a test's list) the row reads no git and holds no review, so it is drawn as the plain function of its props
   const bufferDir = row.dir ?? row.worktree ?? row.folder ?? null;
-  if (!board && !root) return <LaneRowView row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} detailsOpen={detailsOpen} onDetails={onDetails} place={place} mark={mark} below={below?.(row, false)} unsaved={unsavedIn(bufferDir)} savedAt={savedAt(bufferDir)} />;
-  if (!board) return <LaneRowOne row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} below={below} place={place} mark={mark} root={root} detailsOpen={detailsOpen} onDetails={onDetails} />;
+  if (!board && !root) return <LaneRowView row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} detailsOpen={detailsOpen} onDetails={onDetails} place={place} mark={mark} below={below?.(row, false)} unsaved={unsavedIn(bufferDir)} savedAt={savedAt(bufferDir)} attention={attention} />;
+  if (!board) return <LaneRowOne row={row} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen} onBack={onBack} below={below} place={place} mark={mark} root={root} detailsOpen={detailsOpen} onDetails={onDetails} attention={attention} />;
   // one mark a lane (laneMark.ts): the tag is the kit's, with the state's words and its tone, and only the working one moves
   const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
   return (
@@ -876,12 +929,177 @@ function awayWord(mark: RowMark | undefined, now: number): string {
 }
 
 
-export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed }: LanesProps) {
+function captureAndJump(targetId: string, focusId: string | null, onOpen: (id: string) => void): void {
+  const active = typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null;
+  const scroller = typeof document !== "undefined" ? document.querySelector<HTMLElement>(".mpage-body") : null;
+  let openId: string | null = null;
+  let fromLabel = t("menu.code");
+  let draftText: string | null = null;
+  try {
+    const ui = getStore().getState().ui;
+    openId = ui.view === "session" ? ui.session : null;
+    const s = getSessions().getState();
+    const fromRec = openId ? s.list.find((r) => r.id === openId) : null;
+    if (fromRec) fromLabel = pickTitle(fromRec, fromRec.lane?.name ?? fromRec.id).title;
+    const fromKey = openId ? getSessions().chatKey(openId) : null;
+    const draft = fromKey ? getDraft(fromKey) : null;
+    if (draft && draft.length > 0) draftText = draft;
+  } catch {
+    // ignore outside initialized runtime stores (unit tests)
+  }
+  pushReturnContext({
+    fromLaneId: openId,
+    fromLabel,
+    filePath: null,
+    selection: null,
+    scrollTop: scroller?.scrollTop ?? 0,
+    draftText,
+    focusTestId: active?.dataset?.testid ?? focusId,
+  });
+  onOpen(targetId);
+}
+
+function stepAttentionHits(hits: readonly LaneAttentionHit[], delta: 1 | -1, onOpen: (id: string) => void): void {
+  if (!hits.length) return;
+  const nextIdx = stepAttentionIndex(hits.length, getAttentionCursor(), delta);
+  if (nextIdx < 0) return;
+  const target = hits[nextIdx]!;
+  const live = `${target.row.title}${target.reasonText ? ` · ${target.reasonText}` : ""}`;
+  setAttentionCursor(nextIdx, live);
+  captureAndJump(target.row.id, delta === 1 ? "lane-attention-next" : "lane-attention-prev", onOpen);
+}
+
+function handleReturnContext(onOpen: (id: string) => void): void {
+  const popped = popReturnContext();
+  if (!popped) return;
+  restoreReturnContext(popped, {
+    openLane: (id) => onOpen(id),
+    openCode: () => getStore().actions.openPage("code"),
+    restoreDraft: (laneId, text) => {
+      const key = getSessions().chatKey(laneId);
+      if (key) setDraft(key, text);
+    },
+    getScrollElement: () => (typeof document !== "undefined" ? document.querySelector<HTMLElement>(".mpage-body") : null),
+    root: typeof document !== "undefined" ? document : null,
+  });
+}
+
+/** Hook-free attention filter bar, Next/Prev stepper, and Return-in-context control (UX E05, #1119). */
+function LaneAttentionBar({
+  rows,
+  hits,
+  attentionCount,
+  currentBranch,
+  projects,
+  filter,
+  onOpen,
+}: {
+  rows: readonly LaneRow[];
+  hits: readonly LaneAttentionHit[];
+  attentionCount: number;
+  currentBranch: string | null;
+  projects: readonly string[];
+  filter: LaneAttentionFilter;
+  onOpen: (id: string) => void;
+}) {
+  const returnSnap = peekReturnContext();
+  const live = getAttentionLive();
+
+  const kinds: { id: AttentionKind; label: string }[] = [
+    { id: "all", label: t("lane.attention.filter.all") },
+    { id: "attention", label: t("lane.attention.filter.attention", { n: attentionCount }) },
+    { id: "waiting", label: t("lane.attention.filter.waiting") },
+    { id: "failed", label: t("lane.attention.filter.failed") },
+    { id: "stale", label: t("lane.attention.filter.stale") },
+  ];
+
+  if (!rows.length) return null;
+
+  return (
+    <div className="lane-attention-bar" data-testid="lane-attention-bar">
+      <div className="lane-attention-filters" role="group" aria-label={t("lane.attention.filters")}>
+        {kinds.map((k) => (
+          <Chip
+            key={k.id}
+            on={filter.kind === k.id}
+            onClick={() => {
+              setLaneAttentionFilter({ kind: k.id });
+              setAttentionCursor(-1, t("lane.attention.count", { n: hits.length }));
+            }}
+            testId={`lane-filter-${k.id}`}
+          >
+            {k.label}
+          </Chip>
+        ))}
+        {currentBranch && (
+          <Chip
+            on={filter.branch === currentBranch}
+            onClick={() => setLaneAttentionFilter({ branch: filter.branch === currentBranch ? null : currentBranch })}
+            testId="lane-filter-branch"
+          >
+            {t("lane.attention.filter.branch", { branch: currentBranch })}
+          </Chip>
+        )}
+        {projects.length > 1 && (
+          <select
+            className="lane-attention-select"
+            aria-label={t("lane.attention.filter.project")}
+            value={filter.project ?? ""}
+            onChange={(e) => setLaneAttentionFilter({ project: e.target.value || null })}
+            data-testid="lane-filter-project"
+          >
+            <option value="">{t("lane.attention.filter.allProjects")}</option>
+            {projects.map((p) => (
+              <option key={p} value={p}>
+                {folderName(p)}
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className="lane-attention-nav">
+        <Button kind="quiet" disabled={hits.length === 0} onClick={() => stepAttentionHits(hits, -1, onOpen)} testId="lane-attention-prev">
+          {t("lane.attention.prev")}
+        </Button>
+        <Button kind="quiet" disabled={hits.length === 0} onClick={() => stepAttentionHits(hits, 1, onOpen)} testId="lane-attention-next">
+          {t("lane.attention.next")}
+        </Button>
+        {returnSnap && (
+          <Button kind="secondary" onClick={() => handleReturnContext(onOpen)} testId="lane-attention-return">
+            {t("lane.attention.returnTo", { place: returnSnap.fromLabel })}
+          </Button>
+        )}
+      </div>
+      <p className="vh" role="status" data-testid="lane-attention-live">
+        {live}
+      </p>
+    </div>
+  );
+}
+
+export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed, attentionFilter }: LanesProps) {
   if (rows.length === 0 && !onNew) return machines ?? null;
+  const filter = attentionFilter ?? getLaneAttentionFilter();
+  const metaOf = (r: LaneRow) => {
+    const bufferDir = r.dir ?? r.worktree ?? r.folder ?? null;
+    return {
+      projectRoot: root ?? r.folder ?? r.dir ?? null,
+      unsaved: unsavedIn(bufferDir),
+      savedAt: savedAt(bufferDir),
+    };
+  };
+  const allClassified = rows.map((r) => classifyLaneAttention(r, { now, ...metaOf(r) }));
+  const attentionCount = allClassified.filter((h) => h.needsAttention).length;
+  const activeFilterOn = filter.kind !== "all" || filter.project !== null || filter.branch !== null;
+  const hits = filterAttentionLanes(rows, filter, { now, metaOf });
+  const hitById = new Map(hits.map((h) => [h.row.id, h] as const));
+  const filteredRows = activeFilterOn ? hits.map((h) => h.row) : rows;
+  const currentBranch = rows.find((r) => r.branch?.name)?.branch?.name ?? null;
+  const projects = [...new Set(rows.map((r) => root ?? r.folder ?? r.dir).filter((x): x is string => !!x))];
   // pinned on top, in the order pinned, then the rest, then the settled ones, small and quiet. Snoozed and archived lanes are put
   // away: a line under the list counts them and opens them. A lane that asks something is never put away (rows.ts `placeOf`).
   const places = arrange(
-    rows.map((r) => ({ key: laneKey(r), needs: r.status === "needs_you", working: r.status === "working", r })),
+    filteredRows.map((r) => ({ key: laneKey(r), needs: r.status === "needs_you", working: r.status === "working", r })),
     marks,
     now,
   );
@@ -896,7 +1114,8 @@ export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backO
   // a helper lane is drawn indented under its lead's row while that row is listed here (item 102h); one whose lead is not is a row
   const helpers = helperGroups(shown.map((x) => x.r));
   const isShown = (id: string) => !jobs.skip.has(id) && !helpers.under.has(id);
-  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={onOpen} onPull={onPull} onFix={onFix} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} root={root} detailsOpen={detailsOpen.includes(r.id)} onDetails={onDetails} board={view === "board"} />;
+  const openFromRow = root ? (id: string) => captureAndJump(id, null, onOpen) : onOpen;
+  const one = (r: LaneRow, place: RowPlace) => <LaneItem key={r.id} row={r} now={now} onOpen={openFromRow} onPull={onPull} onFix={onFix} backOpen={backOpen === r.id} onBack={onBack} below={below} place={place} mark={marks[laneKey(r)]} root={root} detailsOpen={detailsOpen.includes(r.id)} onDetails={onDetails} board={view === "board"} attention={hitById.get(r.id) ?? null} />;
   const item = (r: LaneRow, place: RowPlace) => {
     const mine = helpers.of.get(r.id);
     if (!mine) return one(r, place);
@@ -927,6 +1146,17 @@ export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backO
           </span>
         )}
       </div>
+      {view === "list" && rows.length > 0 && (root !== undefined || attentionFilter !== undefined) && (
+        <LaneAttentionBar
+          rows={rows}
+          hits={hits}
+          attentionCount={attentionCount}
+          currentBranch={currentBranch}
+          projects={projects}
+          filter={filter}
+          onOpen={onOpen}
+        />
+      )}
       {view === "board" ? (
         <div className="lane-board" data-testid="lane-board" role="group" aria-label={t("lane.view.board")} onKeyDown={e => {
           const target = e.target as HTMLElement;
@@ -944,7 +1174,14 @@ export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backO
             {g.column === "removed" ? removed ?? <p className="mut lane-board-empty">{t("lane.board.empty")}</p> : g.rows.length ? g.rows.map(r => one(r, shown.find(x => x.r.id === r.id)?.place ?? (marks[laneKey(r)]?.archived !== undefined ? "archived" : "snoozed"))) : <p className="mut lane-board-empty">{t("lane.board.empty")}</p>}
           </section>)}
         </div>
-      ) : rows.length > 0 && (
+      ) : activeFilterOn && filteredRows.length === 0 ? (
+        <div className="lane-attention-empty" data-testid="lane-attention-empty">
+          <p className="mut">{t("lane.attention.empty")}</p>
+          <Button kind="secondary" onClick={resetLaneAttentionFilter} testId="lane-attention-reset">
+            {t("lane.attention.reset")}
+          </Button>
+        </div>
+      ) : filteredRows.length > 0 && (
         <div className="lanes" data-testid="lanes">
           {shown.map(({ r, place }) => {
             const group = jobs.head.get(r.id);

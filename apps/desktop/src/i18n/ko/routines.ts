@@ -66,7 +66,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.night.isOn": "{from}부터 {to}까지는 프로젝트 상태 답장을 알아서 보내요. 그 밖의 답장은 먼저 물어봐요.",
   "routines.night.turnOff": "끄기",
   "routines.night.err.notReply": "밤 답장은 손님에게 답장하는 루틴에서만 쓸 수 있어요.",
-  "routines.night.err.notNight": "밤 답장은 21:00부터 08:00처럼 자정을 넘기는 시간대에 도는 루틴에서만 쓸 수 있어요.",
+  "routines.night.err.notNight": "밤 답장은 21:00부터 08:00처럼 자정을 넘기는 12시간 이내의 시간대에 도는 루틴에서만 쓸 수 있어요.",
   "routines.words.label": "새 루틴을 내 말로",
   "routines.words.read": "읽기",
   "routines.words.reading": "읽는 중",

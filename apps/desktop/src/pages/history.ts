@@ -4,6 +4,8 @@
 import { threadsNewestFirst, type MemberThread } from "../sidebar/menu";
 import { LANG_TAG, lang as currentLang, t, type Lang } from "../i18n";
 import type { ThreadRow } from "../threads/types";
+import type { JobRow } from "../runtime/mission";
+import { resolveResultLink, resultLinkFromJob, type ResolvedResultLink, type ResultLinkRecord } from "../chat/resultLink";
 
 export type HistoryEntry = MemberThread;
 
@@ -108,4 +110,70 @@ export function dayBand(d: Pick<HistoryDay<never>, "day" | "when">, nowMs: numbe
     label: d.when === "today" ? t("time.todayDay") : d.when === "yesterday" ? t("time.yesterday") : fullDate(d.day, nowMs),
     date: d.when === "earlier" ? null : fullDate(d.day, nowMs),
   };
+}
+
+/** Derive read-only inline result links from existing runtime jobs + remembered reload metadata (UX X01, #1125). */
+export function historyResultLinks(opts: {
+  shopId: string;
+  authorized: boolean;
+  jobs: readonly JobRow[];
+  remembered?: readonly ResultLinkRecord[];
+  existingChatKeys?: ReadonlySet<string>;
+  nameOf: (bot: string) => string;
+}): ResolvedResultLink[] {
+  const { shopId, authorized, jobs, remembered = [], existingChatKeys, nameOf } = opts;
+  const liveById = new Map<string, JobRow>();
+  for (const job of jobs) {
+    if (job.stage === "drafted" || job.stage === "sent" || job.stage === "checked" || job.stage === "partly" || job.bot === "kit") {
+      liveById.set(job.id, job);
+    }
+  }
+  const rememberedById = new Map<string, ResultLinkRecord>();
+  for (const r of remembered) {
+    if (r.shopId === shopId) rememberedById.set(r.id, r);
+  }
+  const allIds = new Set<string>([...liveById.keys(), ...rememberedById.keys()]);
+  const out: ResolvedResultLink[] = [];
+  for (const id of allIds) {
+    const live = liveById.get(id);
+    const saved = rememberedById.get(id);
+    if (live) {
+      const liveRev = `rev-${live.rev ?? 1}`;
+      const savedVer = saved?.savedVersionId ?? liveRev;
+      const versions =
+        saved && savedVer !== liveRev
+          ? [
+              { versionId: savedVer, label: savedVer, at: saved.at, summary: saved.title, saved: true, current: false },
+              { versionId: liveRev, label: liveRev, at: live.at, summary: live.title, saved: false, current: true },
+            ]
+          : [{ versionId: liveRev, label: liveRev, at: live.at, summary: live.title, saved: true, current: true }];
+      const record = resultLinkFromJob(live, shopId, nameOf(live.bot), {
+        savedVersionId: savedVer,
+        latestVersionId: liveRev,
+        versions,
+      });
+      const historyPresent = !existingChatKeys || existingChatKeys.has(record.source.chatKey);
+      out.push(
+        resolveResultLink(record, {
+          shopId,
+          authorized,
+          resultExists: true,
+          historyPresent,
+          latestVersionId: liveRev,
+          versions,
+        }),
+      );
+    } else if (saved) {
+      const historyPresent = !existingChatKeys || existingChatKeys.has(saved.source.chatKey);
+      out.push(
+        resolveResultLink(saved, {
+          shopId,
+          authorized,
+          resultExists: false,
+          historyPresent,
+        }),
+      );
+    }
+  }
+  return out.sort((a, b) => b.record.at - a.record.at || a.record.id.localeCompare(b.record.id));
 }

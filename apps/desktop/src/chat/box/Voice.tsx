@@ -7,10 +7,11 @@
 // this file draws them and wires them to the chat.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import "./voice.css";
+import { draftGen, draftShop, onDraftGen, onShopMoved } from "../../app/draftScope";
 import { useStore } from "../../state/store";
 import { lang as uiLang, LANG_TAG, t } from "../../i18n";
 import { getVoiceEngines } from "../../voice/engine";
-import { createMic, createVoiceMode, OFF, type MicView, type ModeState } from "@manut/voice";
+import { createMic, createVoiceMode, isRetryableRefusal, OFF, type MicView, type ModeState, type TextSelection } from "@manut/voice";
 import { usePlace, type BoxPlace } from "../../palette/places";
 import { decide, onPrefs, readPrefs, refusalOf, refusalText, routeText, savePrefs, spokenName, type Spoken } from "../../voice/voice";
 import { Icon } from "../../ui/icons";
@@ -91,20 +92,38 @@ export function VoiceAbove({
   mode,
   lang,
   note,
+  ready = null,
+  fallbackHint = null,
   onYes,
   onNo,
   onStop,
+  onMicStop,
+  onMicCancel,
+  onRetry,
 }: {
   consent: Spoken | null;
   mic: MicView;
   mode: ModeState;
   lang: Spoken;
   note: string | null;
+  ready?: string | null;
+  fallbackHint?: string | null;
   onYes: () => void;
   onNo: () => void;
   onStop: () => void;
+  onMicStop?: () => void;
+  onMicCancel?: () => void;
+  onRetry?: () => void;
 }) {
   const modeNote = mode.note === "noAnswer" ? t("voice.noAnswer") : mode.note ? refusalText(mode.note, lang) : null;
+  const micText =
+    mic.kind === "starting"
+      ? t("voice.micStarting")
+      : mic.kind === "stopping"
+        ? t("voice.micStopping")
+        : mic.kind === "listening"
+          ? t("voice.micLine", { lang: spokenName(lang), where: routeText(mic.route) })
+          : "";
   return (
     <>
       {consent && (
@@ -124,7 +143,21 @@ export function VoiceAbove({
       {micOn(mic) && (
         <div className="vc-line" role="status" data-testid="voice-mic-line" data-state={mic.kind}>
           <i className="vc-dot" aria-hidden="true" />
-          <span className="vc-t">{mic.kind === "starting" ? t("voice.micStarting") : t("voice.micLine", { lang: spokenName(lang), where: routeText(mic.route) })}</span>
+          <span className="vc-t">{micText}</span>
+          {(onMicStop || onMicCancel) && (
+            <span className="vc-line-acts">
+              {onMicStop && (
+                <button type="button" className="vc-act" onClick={onMicStop} data-testid="voice-mic-stop">
+                  {t("voice.stop")}
+                </button>
+              )}
+              {onMicCancel && (
+                <button type="button" className="vc-act" onClick={onMicCancel} data-testid="voice-mic-cancel">
+                  {t("voice.cancel")}
+                </button>
+              )}
+            </span>
+          )}
         </div>
       )}
       {modeOn(mode) && (
@@ -143,9 +176,22 @@ export function VoiceAbove({
           </button>
         </div>
       )}
+      {ready && !micOn(mic) && (
+        <div className="vc-ready" role="status" aria-live="polite" data-testid="voice-ready">
+          {ready}
+        </div>
+      )}
       {(note || modeNote) && (
         <div className="vc-note" role="status" data-testid="voice-note">
-          {note ?? modeNote}
+          <span className="vc-t">
+            {note ?? modeNote}
+            {fallbackHint ? ` ${fallbackHint}` : ""}
+          </span>
+          {onRetry && !micOn(mic) && !modeOn(mode) && (
+            <button type="button" className="vc-act" onClick={onRetry} data-testid="voice-retry">
+              {t("voice.retry")}
+            </button>
+          )}
         </div>
       )}
     </>
@@ -168,18 +214,39 @@ export interface BoxVoice {
 export const answersOf = (items: readonly { kind: string; id: string; text?: string }[] | undefined) =>
   (items ?? []).filter((i) => i.kind === "assistant").map((i) => ({ id: i.id, text: i.text ?? "" }));
 
+interface VoiceNoteState {
+  text: string;
+  retryable: boolean;
+  fallback: string | null;
+}
+
 /** Voice for one chat's box. `on` false (a chat without the box's controls, or not the Mac app) gives nothing. */
-export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; setText: (text: string) => void; running: boolean; asking: boolean; offline: boolean; send: (text: string) => void }): BoxVoice {
+export function useBoxVoice(o: {
+  on: boolean;
+  chatKey: string;
+  text: string;
+  selection?: () => TextSelection | null;
+  setText: (text: string, caret?: number) => void;
+  running: boolean;
+  asking: boolean;
+  offline: boolean;
+  send: (text: string) => void;
+}): BoxVoice {
   const s = useStore();
   const items = s.chats[o.chatKey]?.items;
-  const latest = useRef({ text: o.text, setText: o.setText, send: o.send, items });
-  latest.current = { text: o.text, setText: o.setText, send: o.send, items };
+  const latest = useRef({ chatKey: o.chatKey, text: o.text, selection: o.selection, setText: o.setText, send: o.send, items });
+  latest.current = { chatKey: o.chatKey, text: o.text, selection: o.selection, setText: o.setText, send: o.send, items };
   const engines = useMemo(() => (o.on ? getVoiceEngines() : null), [o.on]);
   const [micView, setMicView] = useState<MicView>({ kind: "off" });
   const [mode, setMode] = useState<ModeState>(OFF);
   const [consent, setConsent] = useState<{ lang: Spoken; after: "mic" | "mode" } | null>(null);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<VoiceNoteState | null>(null);
+  const [readyNote, setReadyNote] = useState<string | null>(null);
   const [lang, setLangChoice] = useState<Spoken>(() => readPrefs().lang);
+  // Scope and attempt guards prevent a late status read, consent card, or transcript callback from crossing into another chat or workspace.
+  const currentScope = () => `${draftGen()}:${draftShop()}:${latest.current.chatKey}`;
+  const attempt = useRef(0);
+  const activeScope = useRef(currentScope());
   // a language picked in Settings › Voice shows on the buttons at once
   useEffect(() => onPrefs(() => setLangChoice(readPrefs().lang)), []);
 
@@ -189,9 +256,35 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
       createMic({
         ears: engines.ears,
         text: () => latest.current.text,
-        setText: (text) => latest.current.setText(text),
-        onView: setMicView,
-        onRefusal: (why) => setNote(refusalText(why, readPrefs().lang)),
+        selection: () => latest.current.selection?.() ?? null,
+        setText: (text, caret) => {
+          if (currentScope() !== activeScope.current) return;
+          latest.current.setText(text, caret);
+        },
+        onView: (view) => {
+          if (view.kind !== "off" && currentScope() !== activeScope.current) return;
+          setMicView(view);
+        },
+        onRefusal: (why) => {
+          if (currentScope() !== activeScope.current) return;
+          setReadyNote(null);
+          const retryable = isRetryableRefusal(why);
+          setNote({
+            text: refusalText(why, readPrefs().lang),
+            retryable,
+            fallback: retryable ? null : t("voice.keyboardFallback"),
+          });
+        },
+        onInterrupted: () => {
+          if (currentScope() !== activeScope.current) return;
+          setReadyNote(null);
+          setNote({ text: t("voice.micInterrupted"), retryable: true, fallback: null });
+        },
+        onReady: () => {
+          if (currentScope() !== activeScope.current) return;
+          setNote(null);
+          setReadyNote(t("voice.micReady"));
+        },
       }),
     [engines],
   );
@@ -207,7 +300,10 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
           const p = readPrefs();
           return p.voices[p.lang];
         },
-        send: (text) => latest.current.send(text),
+        send: (text) => {
+          if (currentScope() !== activeScope.current) return;
+          latest.current.send(text);
+        },
         answers: () => answersOf(latest.current.items),
         // said in the app's language, which the person reads, with the Mac's voice for it
         announceAsk: () => engines.mouth?.speak(t("voice.askSpoken"), LANG_TAG[uiLang()], undefined, () => undefined),
@@ -218,15 +314,44 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
 
   // the chat as it is now goes to voice mode, which waits for the turn to end, an answer, or an ask
   useEffect(() => voice?.chat(o.running, o.asking), [voice, o.running, o.asking, items]);
-  // leaving the chat, going offline, or a box without voice: nothing keeps listening or speaking
+  // leaving the chat, switching workspace, signing out, or going offline drops any pending status/consent/listening at once
+  useEffect(() => {
+    const dropAll = () => {
+      attempt.current += 1;
+      activeScope.current = currentScope();
+      setConsent(null);
+      setNote(null);
+      setReadyNote(null);
+      mic?.cancel();
+      voice?.stop();
+    };
+    const offShop = onShopMoved(dropAll);
+    const offGen = onDraftGen(dropAll);
+    return () => {
+      offShop();
+      offGen();
+    };
+  }, [mic, voice]);
+  useEffect(() => {
+    attempt.current += 1;
+    activeScope.current = currentScope();
+    setConsent(null);
+    setNote(null);
+    setReadyNote(null);
+    mic?.cancel();
+    voice?.stop();
+  }, [o.chatKey, mic, voice]);
   useEffect(() => {
     if (!o.on || o.offline) {
+      attempt.current += 1;
+      setConsent(null);
       mic?.cancel();
       voice?.stop();
     }
   }, [o.on, o.offline, mic, voice]);
   useEffect(
     () => () => {
+      attempt.current += 1;
       mic?.cancel();
       voice?.stop();
     },
@@ -250,20 +375,31 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
   /** A press: what this Mac can do for the person's language decides whether it listens, asks first, or says why not. */
   const begin = async (then: "mic" | "mode") => {
     setNote(null);
+    setReadyNote(null);
     setConsent(null);
     // a note voice mode left when it stopped goes with the next press
     if (!modeOn(voice.state)) voice.stop();
     const prefs = readPrefs();
     setLangChoice(prefs.lang);
+    const mine = ++attempt.current;
+    const startScope = currentScope();
+    activeScope.current = startScope;
     let status;
     try {
       status = await engines.ears.status(prefs.lang);
     } catch (e) {
-      setNote(refusalText(refusalOf(e), prefs.lang));
+      if (attempt.current !== mine || currentScope() !== startScope) return;
+      const why = refusalOf(e);
+      const retryable = isRetryableRefusal(why);
+      setNote({ text: refusalText(why, prefs.lang), retryable, fallback: retryable ? null : t("voice.keyboardFallback") });
       return;
     }
+    if (attempt.current !== mine || currentScope() !== startScope) return;
     const plan = decide(status, prefs.where);
-    if (plan.kind === "refuse") return setNote(refusalText(plan.why, prefs.lang));
+    if (plan.kind === "refuse") {
+      const retryable = isRetryableRefusal(plan.why);
+      return setNote({ text: refusalText(plan.why, prefs.lang), retryable, fallback: retryable ? null : t("voice.keyboardFallback") });
+    }
     if (plan.kind === "ask") return setConsent({ lang: prefs.lang, after: then });
     if (then === "mic") void mic.start(prefs.lang, plan.apple);
     else voice.start();
@@ -288,7 +424,9 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
         mic={micView}
         mode={mode}
         lang={lang}
-        note={note}
+        note={note?.text ?? null}
+        ready={readyNote}
+        fallbackHint={note?.fallback ?? null}
         onYes={() => {
           const then = consent?.after ?? "mic";
           // the person's yes, kept and shown in Settings › Voice, where it can be taken back
@@ -298,9 +436,20 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
         }}
         onNo={() => setConsent(null)}
         onStop={() => voice.stop()}
+        onMicStop={() => mic.stop()}
+        onMicCancel={() => {
+          attempt.current += 1;
+          setReadyNote(null);
+          mic.discard();
+        }}
+        onRetry={note?.retryable ? () => void begin("mic") : undefined}
       />
     ),
-    typed: () => mic.cancel(),
+    typed: () => {
+      attempt.current += 1;
+      setReadyNote(null);
+      mic.cancel();
+    },
     escape: () => {
       if (micOn(mic.view)) {
         mic.stop();
@@ -316,6 +465,10 @@ export function useBoxVoice(o: { on: boolean; chatKey: string; text: string; set
       }
       return false;
     },
-    sending: () => mic.cancel(),
+    sending: () => {
+      attempt.current += 1;
+      setReadyNote(null);
+      mic.cancel();
+    },
   };
 }

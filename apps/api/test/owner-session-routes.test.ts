@@ -673,3 +673,76 @@ describe("a session that no longer works", () => {
     expect((await peopleOf(shop.tenant)).invites).toEqual([]);
   });
 });
+
+describe("owner self-invite refusal and owner identity privacy (item 359b)", () => {
+  it("exposes owner.identity on GET /v1/people only, refuses self-invites across invite routes, clears on unlink, and never leaks owner email", async () => {
+    const shop = await setupShop();
+    const ownerEmail = "Fon.Owner@Example.com";
+    const person = await signIn(ownerEmail);
+    const owner = await linkedOwner(shop, person);
+
+    // Owner-only GET /v1/people returns owner.identity (normalized lowercase by AuthObject) so the desktop can warn live in the invite field.
+    const ownList = await asSession<People & { owner: People["owner"] & { identity?: { kind: string; address?: string } } }>(
+      owner.headers, "GET", "/v1/people");
+    expect(ownList.status).toBe(200);
+    expect(ownList.body.owner.identity).toEqual({ kind: "email", address: ownerEmail.toLowerCase() });
+
+    // Every invite route refuses the owner's own email (case-insensitive, with outer spaces) with 409 is_owner.
+    for (const address of [ownerEmail, ownerEmail.toLowerCase(), `  ${ownerEmail.toUpperCase()}  `]) {
+      const direct = await asSession(owner.headers, "POST", "/v1/people/invites", { name: "Self", identity: { kind: "email", address } });
+      expect(direct, address).toEqual({ status: 409, body: { error: "is_owner" } });
+      const approval = await asSession(owner.headers, "POST", "/v1/people/invites/approval", { name: "Self", identity: { kind: "email", address } });
+      expect(approval, address).toEqual({ status: 409, body: { error: "is_owner" } });
+      const adminInvite = await invite(shop, "Self", { kind: "email", address });
+      expect(adminInvite, address).toEqual({ status: 409, body: { error: "is_owner" } });
+    }
+
+    // Inviting someone else still works as before.
+    const other = await asSession<{ invite: { id: string } }>(owner.headers, "POST", "/v1/people/invites",
+      { name: "Mint", identity: { kind: "email", address: "mint@example.com" } });
+    expect(other.status).toBe(200);
+
+    // Privacy: owner email NEVER appears in admin people, security, devices, exports, or audit entries.
+    const adminList = await admin("GET", `/v1/admin/people?tenant=${enc(shop.tenant)}`);
+    expect(adminList.status).toBe(200);
+    expect(JSON.stringify(adminList.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
+
+    const security = await asSession(owner.headers, "GET", "/v1/people/security");
+    expect(security.status).toBe(200);
+    expect(JSON.stringify(security.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
+
+    const devices = await asSession(owner.headers, "GET", "/v1/people/devices");
+    expect(devices.status).toBe(200);
+    expect(JSON.stringify(devices.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
+
+    const tenantExp = await asSession(owner.headers, "GET", "/v1/tenant/export");
+    expect(tenantExp.status).toBe(200);
+    expect(JSON.stringify(tenantExp.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
+
+    const adminExp = await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
+    expect(adminExp.status).toBe(200);
+    expect(JSON.stringify(adminExp.body).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
+
+    const entries = await auditEntries(shop.tenant);
+    expect(JSON.stringify(entries).toLowerCase()).not.toContain(ownerEmail.toLowerCase());
+
+    // Unlinking clears the stored owner email: a lifted owner session sees no owner.identity and inviting that address works.
+    expect((await admin("POST", "/v1/admin/shops/owner/unlink", { tenant: shop.tenant })).status).toBe(200);
+    const lifted = await tenantSession(shop.tenant);
+    const afterUnlink = await asSession<{ owner: { identity?: unknown } }>(lifted, "GET", "/v1/people");
+    expect(afterUnlink.status).toBe(200);
+    expect(afterUnlink.body.owner.identity).toBeUndefined();
+    const afterInvite = await asSession(lifted, "POST", "/v1/people/invites",
+      { name: "Former Owner", identity: { kind: "email", address: ownerEmail.toLowerCase() } });
+    expect(afterInvite.status).toBe(200);
+  });
+
+  it("omits owner.identity when the linked owner signed in with no verified email", async () => {
+    const shop = await setupShop();
+    const person = await signIn();
+    const owner = await linkedOwner(shop, person);
+    const ownList = await asSession<{ owner: { identity?: unknown } }>(owner.headers, "GET", "/v1/people");
+    expect(ownList.status).toBe(200);
+    expect(ownList.body.owner.identity).toBeUndefined();
+  });
+});

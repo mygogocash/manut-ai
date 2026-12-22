@@ -22,6 +22,7 @@ import type { RowMark, RowPlace } from "../sidebar/rows";
 import { BranchName, LaneLines, LaneMore, laneKey, laneNoteBase, type LaneRow, type LanesProps } from "./Lanes";
 import { useSavedAt, useUnsavedIn } from "./editBuffers";
 import { isEditedAfterRun } from "./evidence";
+import type { LaneAttentionHit } from "./laneAttention";
 import { LaneEvidence } from "./LaneEvidence";
 import { markWords, laneMarkOf } from "./laneMark";
 import { LaneTag } from "./LaneTag";
@@ -107,10 +108,12 @@ export interface LaneRowViewProps {
   savedAt?: number | null;
   /** Review evidence panel mounted only inside `lane-details` when expanded. */
   evidence?: ReactNode;
+  /** Optional attention hit metadata explaining why this lane needs attention or disambiguating duplicate names. */
+  attention?: LaneAttentionHit | null;
 }
 
 /** One lane as a row; a function of its props, apart from the menu's own state and the chevron. */
-export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, backOpen, onBack, detailsOpen, onDetails, movedBase, lead, panels, below, unsaved, savedAt = null, evidence }: LaneRowViewProps) {
+export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, backOpen, onBack, detailsOpen, onDetails, movedBase, lead, panels, below, unsaved, savedAt = null, evidence, attention }: LaneRowViewProps) {
   const lm = laneMarkOf(row.status, row.notLooked, null, row.passed);
   const parts = rowParts(row, now, unsaved, savedAt);
   const more = detailsOpen;
@@ -203,6 +206,21 @@ export function LaneRowView({ row, now, place, mark, onOpen, onPull, onFix, back
             </span>
           )}
         </button>
+        {attention && attention.duplicateTitle && attention.scopeLabel && (
+          <span className="lane-attention-scope mut" title={attention.scopeLabel} data-testid="lane-attention-scope">
+            {attention.scopeLabel}
+          </span>
+        )}
+        {attention && attention.needsAttention && attention.reasonText && (
+          <span
+            className="lane-attention-reason"
+            data-stale={attention.staleLocal ? "true" : undefined}
+            title={attention.reasonText}
+            data-testid="lane-attention-reason"
+          >
+            {attention.reasonText}
+          </span>
+        )}
         {parts.needsYou && (
           <button type="button" className="lane-next" onClick={() => onOpen(row.id)} data-testid="lane-next-step">
             {t("lane.answer")}

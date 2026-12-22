@@ -3,7 +3,7 @@
 // words in the box, and an answer made fit to read aloud. The refusals' words stay in the desktop's own test, with its
 // dictionaries (apps/desktop/src/voice/voice.test.ts).
 import { describe, expect, it, vi } from "vitest";
-import { chunks, decide, DEFAULT_PREFS, onPrefs, readPrefs, readStoredPrefs, refusalOf, REFUSALS, restorePrefs, savePrefs, speakable, SPOKEN, withHeard, type HearStatus } from "../src/rules";
+import { chunks, decide, DEFAULT_PREFS, insertHeard, onPrefs, readPrefs, readStoredPrefs, refusalOf, REFUSALS, restorePrefs, savePrefs, speakable, SPOKEN, withHeard, type HearStatus } from "../src/rules";
 
 const memory = () => {
   const m = new Map<string, string>();
@@ -107,6 +107,32 @@ describe("the words heard in the box", () => {
     expect(withHeard("Ask Pim ", "about")).toBe("Ask Pim about");
     expect(withHeard("Ask Pim", "  ")).toBe("Ask Pim");
     expect(withHeard("  ", "hello")).toBe("hello");
+  });
+
+  it("inserts Thai dictation at the cursor or selection while keeping Thai tone marks and spacing intact (#1151)", () => {
+    // Mid-text insertion in existing Thai draft: inserts cleanly between existing segments with caret after inserted words
+    const base = "ลูกค้าชื่อ ราคา 350 บาท";
+    const at = "ลูกค้าชื่อ ".length;
+    const inserted = insertHeard(base, "คุณสมชาย", { start: at, end: at });
+    expect(inserted.text).toBe("ลูกค้าชื่อ คุณสมชาย ราคา 350 บาท");
+    expect(inserted.caret).toBe("ลูกค้าชื่อ คุณสมชาย".length);
+
+    // Replacing a selected price/name in Thai text
+    const priceStart = base.indexOf("350");
+    const replaced = insertHeard(base, "สี่ร้อยห้าสิบ", { start: priceStart, end: priceStart + 3 });
+    expect(replaced.text).toBe("ลูกค้าชื่อ ราคา สี่ร้อยห้าสิบ บาท");
+    expect(replaced.caret).toBe("ลูกค้าชื่อ ราคา สี่ร้อยห้าสิบ".length);
+
+    // Boundary falling before a Thai combining mark (tone/vowel) advances past the cluster so Thai composition is never split
+    const cluster = "ก้า"; // ก + ้ + า
+    const midCluster = insertHeard(cluster, "ใหม่", { start: 1, end: 1 });
+    expect(midCluster.text).toBe("ก้า ใหม่");
+
+    // Empty/whitespace heard leaves base untouched at original caret
+    expect(insertHeard(base, "   ", { start: at, end: at })).toEqual({ text: base, caret: at });
+
+    // Omitted selection appends at end, matching withHeard
+    expect(insertHeard("ส่งให้", "วันนี้")).toEqual({ text: "ส่งให้ วันนี้", caret: "ส่งให้ วันนี้".length });
   });
 });
 

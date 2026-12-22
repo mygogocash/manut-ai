@@ -253,7 +253,7 @@ describe("Mission Control", () => {
     expect(job.steps.map((s: { stage: string }) => s.stage)).toEqual(["working", "drafted"]);
     expect(job.trace).toEqual([{ tool: "nam · claude-haiku-5-5", found: "done", ms: 4_000, costSatang: 38, tokens: 640, result: "pass" }]);
     const failed = await req("jobs.get", { job: "worker-task-ton" });
-    expect(failed.trace[0]).toMatchObject({ found: "failed: budget", result: "fail" });
+    expect(failed.trace[0]).toMatchObject({ found: t("job.reason.budget"), result: "fail" });
     expect(await refusal(req("jobs.get", { job: "worker-task-none" }))).toMatchObject({ code: "not_found" });
   });
 

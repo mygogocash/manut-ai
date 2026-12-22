@@ -303,10 +303,7 @@ function memberOn(team: Team, member: WorkerMember): boolean {
 /// comes first, then a member not on the team, then a member the owner paused alone, so a member paused alone and then
 /// caught by Pause everyone says the wider pause.
 export function heldFor(team: Team, member: WorkerMember): "team_paused" | "member_off" | "member_paused" | null {
-  const pause = pauseHold(team, member);
-  if (pause === "team_paused") return pause;
-  if (!memberOn(team, member)) return "member_off";
-  return pause;
+  return pauseHold(team, member);
 }
 
 /// Who an ask about to open is, for the approval lookup's write (approval-index.ts `POST /approvals/asked`, item 373):
@@ -328,12 +325,13 @@ export function askerOn(kv: SyncKvStorage, tenant: string, asking: Asking): Aske
   return memberOn(state.team, member) ? { asker: member } : { refused: "member_off" };
 }
 
-/// The pause that holds `member` now: Pause everyone, or the owner's pause of that member alone, or null. It is what a
-/// running job of the member stops for at its next safe point (job-flow.ts `pausedStop`, item 239), so a member paused
-/// alone stops exactly as Pause everyone stops every member. `member` is an attempt's executor, which may be no worker
-/// (an operator's own executor), and then only Pause everyone holds it.
-export function pauseHold(team: Team, member: string): "team_paused" | "member_paused" | null {
+/// The team hold that stops a running job of `member` at its next safe point (job-flow.ts `pausedStop`, items 239 and
+/// 359b) and blocks new work from starting (`heldFor`): Pause everyone (`team_paused`), the member being off the team
+/// (`member_off`), the owner's pause of that member alone (`member_paused`), or null. `member` is an attempt's
+/// executor, which may be no worker (an operator's own executor), and then only Pause everyone holds it.
+export function pauseHold(team: Team, member: string): "team_paused" | "member_off" | "member_paused" | null {
   if (team.paused) return "team_paused";
+  if (isMember(member) && !memberOn(team, member)) return "member_off";
   const alone: Readonly<Record<string, string | undefined>> = team.pausedMembers ?? {};
   return Object.hasOwn(alone, member) ? "member_paused" : null;
 }

@@ -1,0 +1,229 @@
+/* Offline sample customer reply rehearsal (UX G02, #1111). Kept in its own stylesheet so it never collides with
+   onboarding.css or firstRunAsk.css. All interactive targets stay at least 44px tall and hover is gated to hover devices. */
+
+.pr-entry {
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+}
+
+.pr-screen {
+  overflow-y: auto;
+}
+
+.pr-col {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+}
+
+.pr-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.pr-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pr-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pr-rev {
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+
+.pr-head h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.pr-lead {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.pr-card,
+.pr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+}
+
+.pr-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+.pr-meta-k {
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.pr-meta-v {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  font-size: var(--fs-14);
+  color: var(--ink);
+}
+
+.pr-channel {
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+
+.pr-incoming {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pr-incoming blockquote {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+}
+
+.pr-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pr-label {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.pr-textarea {
+  width: 100%;
+  min-height: 108px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.pr-textarea:focus-visible {
+  outline: 2px solid var(--aui-border-strong);
+  outline-offset: 2px;
+}
+
+.pr-field-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+}
+
+.pr-hint,
+.pr-count {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+.pr-err {
+  margin: 0;
+  color: var(--bad, #c93b2b);
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+
+.pr-review-head,
+.pr-outcome-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pr-outcome-meta {
+  justify-content: flex-start;
+}
+
+.pr-review-head h2 {
+  margin: 0;
+  font-size: var(--fs-17);
+  font-weight: 600;
+}
+
+.pr-preview {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.pr-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.pr-actions .k-btn,
+.pr-foot .k-btn {
+  min-height: 44px;
+}
+
+.pr-sp {
+  flex: 1 1 auto;
+}
+
+.pr-foot {
+  display: flex;
+  justify-content: flex-start;
+}
+
+@media (hover: hover) {
+  .pr-textarea:hover {
+    border-color: var(--aui-border-strong);
+  }
+}

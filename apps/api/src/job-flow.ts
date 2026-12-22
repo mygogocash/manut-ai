@@ -250,33 +250,35 @@ export async function workGate(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
   return null;
 }
 
-/// The pause that holds `member` (routine-store.ts `pauseHold`): Pause everyone (`team_paused`), the owner's pause of that
-/// member alone (`member_paused`), or null. Undefined when the shop's routines cannot be read, which starts and continues
-/// nothing, as a team the operator's start cannot read starts nothing (workers.ts).
+/// The team hold that stops `member` (routine-store.ts `pauseHold`): Pause everyone (`team_paused`), a removed member
+/// (`member_off`, item 359b), the owner's pause of that member alone (`member_paused`), or null. Undefined when the
+/// shop's routines cannot be read, which starts and continues nothing, as a team the operator's start cannot read starts
+/// nothing (workers.ts).
 async function teamHold(env: Pick<TenantDataEnv, "TENANT">, tenant: string, member: string):
-  Promise<"team_paused" | "member_paused" | null | undefined> {
+  Promise<"team_paused" | "member_off" | "member_paused" | null | undefined> {
   const routines = await readRoutines(env, tenant);
   return routines ? pauseHold(routines.team, member) : undefined;
 }
 
-/// What a missing team read or a paused team means for one step of a running attempt (item 239): the step goes on (null),
-/// or the worker is told to stop.
+/// What a missing team read, a paused team, or a removed member means for one step of a running attempt (items 239 and
+/// 359b): the step goes on (null), or the worker is told to stop.
 ///
-/// While the team is paused, or the attempt's member is paused alone (the redesign's "Pause or remove one member", which
-/// is this same hold for one member, `member_paused`), the step is the attempt's next safe point: the control plane ends
-/// the attempt as cancelled with the reason `team_paused` (or `member_paused`), and the worker learns it has ended, so it drafts, asks and calls nothing more. A model
-/// call already on its way when the owner paused finishes and is billed; what the worker does with it next is refused.
+/// While the team is paused, the attempt's member was removed (`member_off`), or the member is paused alone
+/// (`member_paused`), the step is the attempt's next safe point: the control plane ends the attempt as cancelled with
+/// that reason, and the worker learns it has ended, so it drafts, asks and calls nothing more. A model call already on
+/// its way finishes and is billed; what the worker does with it next is refused.
 /// The exceptions are an attempt with a request still waiting for the owner, and one whose request the owner approved
-/// and whose action has not begun yet. Ending the first would supersede its request (`attempt_ended`), and a pause must
-/// never cancel or answer an ask; ending the second would strand a write the owner already approved, since a browser
-/// write begins only while its attempt holds the task. So the task object refuses the end in the same transaction
-/// (`unlessWaiting`: `waiting_for_owner`, `approved_not_begun`), and the attempt is held rather than ended. A held
-/// attempt may only read (`read`: its heartbeat, how its request stands, its sign-ins and its steps) and carry out what
-/// the owner already approved (`carry`: the write step that names an approved request, which the one-use begin gate
-/// sends once). Every other step (`act`: a model call, a new ask, a draft, a report, a read step on a site) is refused
-/// as `team_paused` without ending it, so a waiting job spends nothing and asks nothing more while paused. The owner's
-/// decision settles the request through the decide route as always, and the attempt's next step once nothing holds it
-/// is its safe point. Resuming starts nothing: a stopped attempt stays ended, and nothing was queued.
+/// and whose action has not begun yet. Ending the first would supersede its request (`attempt_ended`), whereas a pause
+/// must never cancel or answer an ask and a removal withdraws pending asks with `member_removed` (item 373); ending the
+/// second would strand a write the owner already approved, since a browser write begins only while its attempt holds
+/// the task. So the task object refuses the end in the same transaction (`unlessWaiting`: `waiting_for_owner`,
+/// `approved_not_begun`), and the attempt is held rather than ended. A held attempt may only read (`read`: its
+/// heartbeat, how its request stands, its sign-ins and its steps) and carry out what the owner already approved
+/// (`carry`: the write step that names an approved request, which the one-use begin gate sends once). Every other step
+/// (`act`: a model call, a new ask, a draft, a report, a read step on a site) is refused with the hold's reason without
+/// ending it, so a held job spends nothing and asks nothing more. Once the request settles or is withdrawn by removal,
+/// the attempt's next step is its safe point. Resuming or re-adding starts nothing: a stopped attempt stays ended, and
+/// nothing was queued.
 type PauseStep = "read" | "act" | "carry";
 const HELD = new Set(["waiting_for_owner", "approved_not_begun"]);
 async function pausedStop(env: JobFlowEnv, job: Job, step: PauseStep):

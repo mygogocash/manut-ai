@@ -748,3 +748,60 @@ describe("a chat's own address in the shell", () => {
     expect(screen.getByTestId("companion-slot").style.display).toBe("none");
   });
 });
+
+describe("UX H01 (#1150): Thai-first Home chat surface on /app/", () => {
+  it("renders visible shop with identical-name disambiguator, แชต / งาน / ผลงาน + Code, returning context, and offline retained notice", () => {
+    const pretend = practiceBackend();
+    const api = stubApi({});
+    const shops = [
+      { ...PRACTICE_SHOPS[0]!, id: "shop-a", name: "ร้านบ้านมะลิ", role: "owner" as const, ready: true },
+      { ...PRACTICE_SHOPS[0]!, id: "shop-b", name: "ร้านบ้านมะลิ", role: "helper" as const, ready: true },
+    ];
+    const { rerender } = render(
+      <OwnerShell
+        s={s}
+        view="today"
+        signedIn
+        waiting={2}
+        practice={null}
+        body={null}
+        home={{ name: "มะลิ", waiting: 2, oldest: "ตอบลูกค้า LINE", read: true }}
+        workspaces={{ shops, api }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+
+    const surface = screen.getByTestId("mobile-home-surface");
+    expect(surface.getAttribute("data-shop-id")).toBe("shop-a");
+    expect(surface.getAttribute("data-surface-kind")).toBe("returning");
+    expect(screen.getByTestId("mobile-current-shop").textContent).toContain("ร้านบ้านมะลิ");
+    expect(screen.getByTestId("mobile-shop-disambiguator").textContent).toBe("#1");
+    expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("แชต");
+    expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("งาน");
+    expect(screen.getByTestId("mobile-dest-jobs-count").textContent).toBe("2");
+    expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");
+    expect(screen.getByTestId("mobile-dest-code").textContent).toBe("Code");
+    expect(screen.getByTestId("mobile-current-thread").textContent).toContain("ตอบลูกค้า LINE");
+
+    fireEvent.click(screen.getByTestId("mobile-dest-code"));
+    expect(window.location.hash).toBe("#mac");
+
+    // Going offline keeps last known context with its retained notice.
+    rerender(
+      <OwnerShell
+        s={s}
+        view="today"
+        signedIn
+        waiting={0}
+        practice={null}
+        notes={<p data-testid="offline-note">Offline</p>}
+        body={null}
+        home={{ name: "มะลิ", waiting: 0, oldest: null, read: false }}
+        workspaces={{ shops, api }}
+        mac={{ backend: pretend, practice: pretend }}
+      />,
+    );
+    expect(screen.getByTestId("mobile-home-surface").getAttribute("data-freshness")).toBe("stale");
+    expect(screen.getByTestId("mobile-retained-age")).toBeTruthy();
+  });
+});

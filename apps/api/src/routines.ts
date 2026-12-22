@@ -33,6 +33,7 @@
 ///    and what asking needs is the approvals' (approval-core), after the owner has read the draft.
 /// 4. How the job ended, written on the run with its audit entry.
 
+import { inNightWindow, type StandingAllowance } from "@manut/approval-core";
 import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
@@ -837,7 +838,21 @@ async function runClaimed(env: RoutineEnv, tenant: string, claimed: Extract<Clai
   // throw included, rather than leaving it running for ever.
   try {
     const job = await jobFor(env, tenant, routine, since);
-    if ("skip" in job) return end({ status: "skipped", reason: job.skip });
+    if ("skip" in job) {
+      // Quiet night note (item 374): a clock run of a night-reply routine with an active allowance inside its night window
+      // records 0 answered when nobody wrote, merging onto the night's single feed line so any later reply upgrades it.
+      if (allowance && job.skip === "nothing_to_answer" && routine.action === "reply") {
+        const active = activeAllowance(routine);
+        const now = Date.now();
+        if (active && inNightWindow(active.window, now)) {
+          const current = await flags();
+          if (current.officeCloud && current.officeExternalWrites) {
+            await postNightNote(env, tenant, routine.id, now, { count: 0 });
+          }
+        }
+      }
+      return end({ status: "skipped", reason: job.skip });
+    }
     if ("fail" in job) return end({ status: "failed", reason: job.fail });
     const run = await runWorker(env, { tenant, member: routine.member, job: job.job, startedBy, quiet: true }, {
       flags: async () => {
@@ -854,7 +869,7 @@ async function runClaimed(env: RoutineEnv, tenant: string, claimed: Extract<Clai
     }
     // A run that asked the owner did its part, as one that drafted did. No routine asks yet: an append of Ton's books is
     // started by the owner or an operator, and a monthly schedule for it is a later step.
-    // A run Pause everyone stopped part way is skipped and says so, as every run is while the team is paused.
+    // A run Pause everyone, a single-member pause, or a member removal stopped part way is skipped and says so.
     return end(run.outcome === "done" || run.outcome === "asked" ? { status: "done", taskId: run.taskId }
       : run.outcome === "cancelled" ? { status: "skipped", taskId: run.taskId, reason: run.reason }
         : { status: "failed", taskId: run.taskId, reason: codeOf(run.reason) });
@@ -1005,6 +1020,34 @@ type AllowedReply =
 ///    `pushCard`).
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
+/// Reasons a settle attempt did not settle where the reply should not be counted as waiting under the night allowance
+/// (revoked or replaced allowance, outside the night window, or a request no longer pending).
+const NOT_NIGHT_WAITING = new Set(["revoked", "changed", "outside_window", "withdrawn", "already_decided", "expired", "not_found"]);
+
+/// Records one morning-note update on Manut's feed for `routineId`, merged per night and Bangkok day (`nightReplyKey`).
+/// Only counts and the routine id are written, never customer messages, orders or reply words.
+async function postNightNote(
+  env: RoutineEnv,
+  tenant: string,
+  routineId: string,
+  at: number,
+  counts: { count: number; waiting?: number; failed?: number },
+): Promise<void> {
+  await postUpdate(env, tenant, {
+    kind: "night.replied",
+    member: "nam",
+    at,
+    opens: { routine: routineId },
+    params: {
+      routineId,
+      count: counts.count,
+      ...(counts.waiting ? { waiting: counts.waiting } : {}),
+      ...(counts.failed ? { failed: counts.failed } : {}),
+    },
+    merge: nightReplyKey(routineId, at),
+  });
+}
+
 async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,
   draft: DraftJSON, flags: () => Promise<RunFlags>): Promise<AllowedReply> {
   if (draft.send?.answer !== "ask") return { result: "kept", why: "practice" };
@@ -1014,12 +1057,26 @@ async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: s
     readPilotShop(env, tenant)]);
   if (!message || !payments || !shop) return { result: "kept", why: "unavailable" };
   const claim = orderStatusClaim(message.text, payments.map((payment) => payment.orderRef), routineId);
-  if (!claim) return { result: "kept", why: "not_order_status" };
+  if (!claim) {
+    // A question outside the order-status scope (such as a refund or mixed request) stays as a draft waiting for the owner.
+    const state = await readRoutines(env, tenant);
+    const routine = state?.routines.find((candidate) => candidate.id === routineId);
+    const allowance = routine ? activeAllowance(routine) : null;
+    const waitingAt = Date.now();
+    if (allowance && inNightWindow(allowance.window, waitingAt)) {
+      await postNightNote(env, tenant, routineId, waitingAt, { count: 0, waiting: 1 });
+    }
+    return { result: "kept", why: "not_order_status" };
+  }
   const proposed = await proposeRoutineReply(env, shop, messageId, draft.text, claim, async () => current);
   if (!proposed.ok) return { result: "kept", why: codeOf(proposed.error) };
   const { taskId, actionId } = proposed;
-  const asks = async (why: string): Promise<AllowedReply> => {
+  const asks = async (why: string, allowance: StandingAllowance | null): Promise<AllowedReply> => {
     await ownerCardOnProposal(env, async () => ({ ownerLine: current.ownerLine === true }), tenant, actionId);
+    const waitingAt = Date.now();
+    if (!NOT_NIGHT_WAITING.has(why) && allowance && inNightWindow(allowance.window, waitingAt)) {
+      await postNightNote(env, tenant, routineId, waitingAt, { count: 0, waiting: 1 });
+    }
     return { result: "asks", actionId, why };
   };
   // Read again now: the owner may have turned it off while Nam was drafting, and then no settle is asked at all. This read
@@ -1027,7 +1084,7 @@ async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: s
   const state = await readRoutines(env, tenant);
   const routine = state?.routines.find((candidate) => candidate.id === routineId);
   const allowance = routine ? activeAllowance(routine) : null;
-  if (!allowance) return asks("revoked");
+  if (!allowance) return asks("revoked", null);
   const answer = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request(
     `https://task/requests/${enc(actionId)}/allowance`, { method: "POST",
       headers: { "content-type": "application/json", "x-tenant": tenant, "x-routines": "1" },
@@ -1036,8 +1093,8 @@ async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: s
     | { settled: true; action: ActionProposalJSON }
     | { settled: false; reason?: string; refused?: string }
     | null;
-  if (!answer.ok || !settled) return asks("unavailable");
-  if (!settled.settled) return asks(codeOf(settled.reason ?? settled.refused ?? "not_covered"));
+  if (!answer.ok || !settled) return asks("unavailable", allowance);
+  if (!settled.settled) return asks(codeOf(settled.reason ?? settled.refused ?? "not_covered"), allowance);
   const confirmed = await sendAllowedReply(env, tenant, taskId, settled.action);
   // The moment the send was confirmed, taken before the audit write: that write can end after Bangkok's noon, and the reply
   // belongs to the night it was confirmed in (CodeRabbit on #525).
@@ -1046,12 +1103,10 @@ async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: s
     subject: { routineId, taskId, actionId, messageId, allowanceId: allowance.id }, outcome: "approved" });
   // Manut's feed counts the night's replies the owner's allowance sent, one line a night and day for each routine (update-store.ts,
   // `merge`): how many, and the routine by its id. Never the customer, the order or the words, which stay in the reply's
-  // own record. It never throws, so the reply above stands whatever happens to the post. Only a reply the send confirmed
-  // is counted: one that failed or whose end is unknown stays in its action's own state, not in "answered".
-  if (confirmed) {
-    await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: confirmedAt, opens: { routine: routineId },
-      params: { routineId, count: 1 }, merge: nightReplyKey(routineId, confirmedAt) });
-  }
+  // own record. It never throws, so the reply above stands whatever happens to the post. Only a confirmed send increments
+  // `count` ("answered"); an unconfirmed or failed send increments `failed` so the morning note surfaces it without counting it
+  // as answered (item 374).
+  await postNightNote(env, tenant, routineId, confirmedAt, confirmed ? { count: 1 } : { count: 0, failed: 1 });
   return { result: "sent", actionId, confirmed };
 }
 
