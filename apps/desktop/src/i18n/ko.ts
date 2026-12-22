@@ -180,6 +180,7 @@ import { tailscale } from "./ko/tailscale";
 import { tasks } from "./ko/tasks";
 import { team } from "./ko/team";
 import { term } from "./ko/term";
+import { testRepair } from "./ko/testRepair";
 import { termpanel } from "./ko/termpanel";
 import { think } from "./ko/think";
 import { thread } from "./ko/thread";
@@ -389,6 +390,7 @@ export const ko: Record<Key, string> = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

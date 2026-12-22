@@ -143,3 +143,106 @@ export function scriptKey(index: number, mac: boolean, keys: Keys = currentKeys(
   const c: Chord = { ...main, code: `Digit${index + 1}` };
   return { caps: chordCaps(c, mac), text: chordText(c, mac), aria: chordAria(c) };
 }
+
+/** Result of validating or launching an explicitly chosen saved script for a specific lane (UX E03, #1117). */
+export interface TrustedScriptCheck {
+  ok: boolean;
+  script?: TerminalScript;
+  folder?: string;
+  reason?: "missing" | "folder_mismatch" | "folder_gone" | "blocked";
+  message?: string;
+}
+
+/** Saved scripts explicitly eligible for this lane: scripts bound to this lane folder or its project root,
+ *  plus focused scripts when the lane has an absolute working folder. Scripts bound to any other repository
+ *  are excluded even when their name and command text are identical. */
+export function scriptsForLane(
+  scripts: readonly TerminalScript[],
+  laneDir: string | null,
+  projectRoot: string | null,
+): TerminalScript[] {
+  const laneKey = laneDir && absolute(laneDir) ? pathKey(laneDir) : null;
+  const rootKey = projectRoot && absolute(projectRoot) ? pathKey(projectRoot) : null;
+  return scripts.filter((s) => {
+    if (s.folder.kind === "focused") return laneKey !== null || rootKey !== null;
+    const fKey = pathKey(s.folder.path);
+    return (laneKey !== null && fKey === laneKey) || (rootKey !== null && fKey === rootKey);
+  });
+}
+
+/** Validate an explicitly chosen saved script ID against this lane's folder and the shell's script policy.
+ *  Never accepts raw command strings or transcript text. */
+export async function validateTrustedLaneScript(
+  scriptId: string,
+  laneDir: string | null,
+  projectRoot: string | null,
+  opts?: {
+    scripts?: readonly TerminalScript[];
+    checkScript?: (commands: string[], mode: TerminalScript["mode"]) => Promise<void>;
+    knownFolders?: readonly string[];
+  },
+): Promise<TrustedScriptCheck> {
+  const list = opts?.scripts ?? getScripts();
+  const raw = list.find((x) => x.id === scriptId);
+  const s = raw ? readScript(raw) : null;
+  if (!s) return { ok: false, reason: "missing", message: t("scripts.invalid") };
+
+  const laneKey = laneDir && absolute(laneDir) ? pathKey(laneDir) : null;
+  const rootKey = projectRoot && absolute(projectRoot) ? pathKey(projectRoot) : null;
+  let targetFolder: string | null = null;
+
+  if (s.folder.kind === "folder") {
+    const fKey = pathKey(s.folder.path);
+    const matchesLane = laneKey !== null && fKey === laneKey;
+    const matchesRoot = rootKey !== null && fKey === rootKey;
+    if (!matchesLane && !matchesRoot) {
+      return { ok: false, script: s, reason: "folder_mismatch", message: t("testRepair.folderMismatch") };
+    }
+    const known = opts?.knownFolders ? opts.knownFolders.map(pathKey) : scriptFolders();
+    if (known.length > 0 && !known.includes(fKey)) {
+      return { ok: false, script: s, reason: "folder_gone", message: t("testRepair.folderGone") };
+    }
+    // Always execute inside the lane's own folder when available so reruns test the lane's edits, never another repo.
+    targetFolder = laneDir && absolute(laneDir) ? laneDir : s.folder.path;
+  } else {
+    targetFolder = (laneDir && absolute(laneDir) ? laneDir : null) ?? (projectRoot && absolute(projectRoot) ? projectRoot : null);
+    if (!targetFolder) {
+      return { ok: false, script: s, reason: "folder_gone", message: t("testRepair.folderGone") };
+    }
+  }
+
+  const check = opts?.checkScript ?? ((cmds, mode) => getShellHost().checkScript(cmds, mode));
+  try {
+    await check(s.commands, s.mode);
+  } catch (e) {
+    return { ok: false, script: s, reason: "blocked", message: scriptError(e) };
+  }
+
+  return { ok: true, script: s, folder: targetFolder };
+}
+
+/** Validate and dispatch a trusted saved script in this lane's terminal.
+ *  Sending a command to a terminal never marks a test run as passed. */
+export async function runTrustedLaneScript(
+  scriptId: string,
+  laneDir: string | null,
+  projectRoot: string | null,
+): Promise<TrustedScriptCheck> {
+  if (running.has(scriptId)) {
+    const s = getScripts().find((x) => x.id === scriptId);
+    return { ok: false, script: s, reason: "blocked", message: t("testRepair.rerunning") };
+  }
+  running.add(scriptId);
+  changed.emit();
+  try {
+    const check = await validateTrustedLaneScript(scriptId, laneDir, projectRoot);
+    if (!check.ok || !check.script || !check.folder) return check;
+    const store = getStore();
+    if (store.getState().ui.panelMax) store.actions.setPanelMax(false);
+    addScriptTab(check.folder, check.script.commands, check.script.mode);
+    return check;
+  } finally {
+    running.delete(scriptId);
+    changed.emit();
+  }
+}
