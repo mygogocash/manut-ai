@@ -77,6 +77,8 @@ pub struct Codex {
     /// What the running turn used, from Codex's token updates (item 247b): the thread's running totals of input and output
     /// tokens just before the turn's first request, and as its newest update says now. Said once on the turn's `turn.end`.
     turn_tokens: Option<TurnTokens>,
+    /// Number of model calls emitted in the running turn (item 247c), reset when the turn ends.
+    turn_call_seq: u64,
     /// the last error notification was a 401 (not signed in)
     unauthorized: bool,
     /// Stop was pressed before Codex named the turn: interrupt it as soon as it does
@@ -120,18 +122,32 @@ struct TurnTokens {
 }
 
 impl TurnTokens {
-    /// Takes one update's figures. An update without whole running totals, or whose `last` is more than its `total` (so the
-    /// figures before the turn cannot be known), leaves the turn with nothing to say rather than a guess.
-    fn follow(slot: &mut Option<TurnTokens>, u: &Value) {
+    /// Takes one update's figures and returns the newly observed request's `(input_tokens, output_tokens)` when the
+    /// thread's running total advanced (item 247c). Duplicate notifications with the same `total`, regressive totals,
+    /// or updates without whole running totals return `None` so one request is never emitted twice.
+    fn follow(slot: &mut Option<TurnTokens>, u: &Value) -> Option<(u64, u64)> {
         let pair = |v: &Value| Some((v.get("inputTokens")?.as_u64()?, v.get("outputTokens")?.as_u64()?));
-        let Some(total) = pair(&u["total"]) else { return };
+        let total = pair(&u["total"])?;
         match slot {
-            Some(t) => t.now = total,
+            Some(t) => {
+                let prev = t.now;
+                t.now = total;
+                if total == prev {
+                    return None;
+                }
+                match (total.0.checked_sub(prev.0), total.1.checked_sub(prev.1)) {
+                    (Some(di), Some(do_)) if di > 0 || do_ > 0 => Some((di, do_)),
+                    _ => None,
+                }
+            }
             None => {
-                let last = pair(&u["last"]).unwrap_or((0, 0));
+                let last_opt = pair(&u["last"]);
+                let last = last_opt.unwrap_or((0, 0));
                 if let (Some(i), Some(o)) = (total.0.checked_sub(last.0), total.1.checked_sub(last.1)) {
                     *slot = Some(TurnTokens { before: (i, o), now: total });
+                    return last_opt;
                 }
+                None
             }
         }
     }
@@ -170,6 +186,7 @@ impl Codex {
             changes: HashMap::new(),
             change_paths: HashMap::new(),
             turn_tokens: None,
+            turn_call_seq: 0,
             unauthorized: false,
             stop_asked: false,
             mode: None,
@@ -323,6 +340,7 @@ impl Codex {
         if self.turn {
             self.turn = false;
             self.turn_id = None;
+            self.turn_call_seq = 0;
             // approvals die with the turn, except a sub-agent's that still runs (its ask follows it, as Claude Code's
             // background subagents' do); a question asked in a message is answered with the next turn
             let open = self.helpers.open();
@@ -795,6 +813,7 @@ impl Adapter for Codex {
             "turn/started" => {
                 if !self.turn {
                     self.turn = true;
+                    self.turn_call_seq = 0;
                     st.emit(ev("turn.start", json!({})));
                 }
                 if let Some(t) = p["turn"].get("id").and_then(Value::as_str) {
@@ -808,10 +827,28 @@ impl Adapter for Codex {
                     st.emit(ev("session.usage", json!({"used": used, "max": max})));
                 }
                 // and what the running turn used, kept until its end (item 247b); an update that names another turn (a late one
-                // of the turn before) is not this turn's
+                // of the turn before) is not this turn's. Each new request also emits one `model.call` trace row (item 247c),
+                // deduped by advancing running totals and with no baht/satang estimate.
                 let other = matches!((p.get("turnId").and_then(Value::as_str), self.turn_id.as_deref()), (Some(a), Some(b)) if a != b);
                 if self.turn && !other {
-                    TurnTokens::follow(&mut self.turn_tokens, u);
+                    if let Some((input, output)) = TurnTokens::follow(&mut self.turn_tokens, u) {
+                        self.turn_call_seq += 1;
+                        let turn_key = self.turn_id.as_deref().unwrap_or("turn");
+                        let mut f = json!({
+                            "call_id": format!("codex-{turn_key}-{}", self.turn_call_seq),
+                            "input_tokens": input,
+                            "output_tokens": output,
+                        });
+                        let model = if !self.model_id.is_empty() {
+                            self.label(&self.model_id)
+                        } else {
+                            self.model.as_deref().map(|m| self.label(m)).unwrap_or_default()
+                        };
+                        if !model.is_empty() {
+                            f["model"] = Value::String(model);
+                        }
+                        st.emit(ev("model.call", f));
+                    }
                 }
             }
             "item/agentMessage/delta" => {
@@ -1972,13 +2009,21 @@ mod tests {
         let mut x = codex_up();
         x.on_input(sent_with("A", "s1")).unwrap();
         run(&mut x, &[r#"{"method":"turn/started","params":{"turn":{"id":"T1","status":"inProgress","items":[]}}}"#.into()]);
-        run(&mut x, &[
+        let st = run(&mut x, &[
             usage("T1", (1_000, 50), (91_000, 2_050)),
             usage("T1", (1_000, 50), (91_000, 2_050)),
             usage("T1", (1_200, 30), (92_200, 2_080)),
             // a late update of another turn says nothing of this one
             usage("T0", (5, 5), (999_999, 999_999)),
         ]);
+        // item 247c: one model.call per distinct request, duplicate total skipped, other turn skipped, no satang
+        let calls = of(&st.events, "model.call");
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert_eq!((calls[0]["call_id"].as_str(), calls[0]["input_tokens"].as_u64(), calls[0]["output_tokens"].as_u64()), (Some("codex-T1-1"), Some(1_000), Some(50)));
+        assert_eq!((calls[1]["call_id"].as_str(), calls[1]["input_tokens"].as_u64(), calls[1]["output_tokens"].as_u64()), (Some("codex-T1-2"), Some(1_200), Some(30)));
+        for call in &calls {
+            assert!(call.get("cost_satang").is_none(), "{call:?}");
+        }
         let st = run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"T1","status":"completed"}}}"#.into()]);
         assert_eq!(st.events.last().unwrap(), &json!({"event": "turn.end", "outcome": "done", "usage": {"input_tokens": 2_200, "output_tokens": 80}}));
 
@@ -1989,7 +2034,8 @@ mod tests {
         assert_eq!(st.events.last().unwrap(), &json!({"event": "turn.end", "outcome": "done"}));
         x.on_input(sent_with("C", "s3")).unwrap();
         run(&mut x, &[r#"{"method":"turn/started","params":{"turn":{"id":"T3","status":"inProgress","items":[]}}}"#.into()]);
-        run(&mut x, &[usage("T3", (10, 10), (5, 5)), r#"{"method":"thread/tokenUsage/updated","params":{"turnId":"T3","tokenUsage":{"total":{"inputTokens":-1}}}}"#.into()]);
+        let st_bad = run(&mut x, &[usage("T3", (10, 10), (5, 5)), r#"{"method":"thread/tokenUsage/updated","params":{"turnId":"T3","tokenUsage":{"total":{"inputTokens":-1}}}}"#.into()]);
+        assert!(of(&st_bad.events, "model.call").is_empty(), "{:?}", st_bad.events);
         let st = run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"T3","status":"interrupted"}}}"#.into()]);
         assert!(st.events.last().unwrap().get("usage").is_none());
     }

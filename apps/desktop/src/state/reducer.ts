@@ -78,7 +78,7 @@ import {
 import { folderKey, isCodingKey, isSessionChat } from "./chatKeys";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
-import { addUsage, readUsage } from "./usage";
+import { addUsage, readModelCall, readUsage, upsertModelCall } from "./usage";
 
 // ---- reducer --------------------------------------------------------------------------------
 
@@ -412,6 +412,10 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "turn.usage": {
       const usage = readUsage(ev.usage);
       return usage && state.chats[bot] ? touchChat(state, bot, (c) => lateUsage(c, usage, ev.replay !== true)) : state;
+    }
+    case "model.call": {
+      const call = readModelCall(ev);
+      return call ? touchChat(state, bot, (c) => (c.turn ? patchTurn(c, (t) => ({ ...t, calls: upsertModelCall(t.calls, call) })) : c)) : state;
     }
     case "bot.status":
       return {
