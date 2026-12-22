@@ -41,7 +41,7 @@ export interface LaneAccess {
   ask?(target: LaneTarget, itemId: string): { readonly item: ApprovalItem; readonly shop: string | null; readonly open: boolean } | null;
   /** Settles `item` of the lane with `choice` through the settlement entry every surface uses (chat/cards/respond.ts), as a press from
    *  the lane's window. It decides nothing itself, and `how` is what that entry checks before it sends anything. */
-  settle?(target: LaneTarget, item: ApprovalItem, choice: ApprovalChoice, how: Pick<SettleOptions, "shop" | "seen" | "beforeSend">, keep?: Keep): Promise<Settlement>;
+  settle?(target: LaneTarget, item: ApprovalItem, choice: ApprovalChoice, how: Pick<SettleOptions, "shop" | "seen" | "beforeSend" | "afterWindowReconcile">, keep?: Keep): Promise<Settlement>;
   /** What main's card reads of the lane's approval now: its buttons, Kit's words and the rule Always allow would keep (item 265). The
    *  plain card's buttons when absent. */
   card?(target: LaneTarget, item: ApprovalItem): CardReading;
@@ -144,6 +144,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   let showing = "";
   // The answer whose reply never came, held as unknown until main reads the request again (see reconcile).
   let lost: { itemId: string; requestId: string; question: boolean; at: number } | null = null;
+  // Single-use marker set only after `reconcile()` held a lost approval for `RECONCILE_MS` and verified it still waits.
+  let reconciledLostKey: string | null = null;
   const keyOf = (item: Pick<ApprovalItem, "id" | "request_id">) => JSON.stringify([item.id, item.request_id]);
   // main's card's reading of an approval, read again each time: the window's buttons are the card's (item 265)
   const cardOf = (item: ApprovalItem): CardReading | undefined => access.card?.(target, item);
@@ -253,6 +255,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           return null;
         case "unknown":
           // never read as taken and never as lost, and never sent again: held until the request is read again
+          reconciledLostKey = null;
           lost = { itemId: ref.itemId, requestId: ref.requestId, question, at: Date.now() };
           return unsure;
         // someone else settled it, or it ended: this answer did nothing, and the ask's own row in the view says what became of it
@@ -299,6 +302,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
             const print = now && printOf(canon, now.shop);
             return print !== null && print === live.print && receipts.verify(key, ref) ? null : "revised";
           };
+          const afterWindowReconcile = reconciledLostKey === key;
+          if (afterWindowReconcile) reconciledLostKey = null;
           let outcome: Settlement;
           try {
             outcome = await access.settle(
@@ -308,6 +313,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
               {
                 shop: live.shop,
                 seen,
+                ...(afterWindowReconcile ? { afterWindowReconcile: true } : {}),
                 // published as pending before anything goes to the runtime
                 beforeSend: async () => {
                   pending.add(key);
@@ -445,6 +451,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
       return null;
     }
     if (!over && Date.now() - lost.at < RECONCILE_MS) return null;
+    reconciledLostKey = !over && !lost.question ? keyOf({ id: lost.itemId, request_id: lost.requestId }) : null;
     return { kind: "receipt", operationId: completion.operationId, identity: completion.identity, state: "refused", reason: "not_available" };
   }
 
@@ -552,6 +559,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     if (soon !== undefined) clearTimeout(soon);
     receipts.clear();
     pending.clear();
+    reconciledLostKey = null;
     release?.();
   };
   try {
