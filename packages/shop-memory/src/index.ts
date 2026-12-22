@@ -24,8 +24,8 @@ export type FactSource =
  *  - `stale`: where it came from changed, and it waits for the owner's Still true or Correct.
  *  - `overruled`: the owner picked the other side of a disagreement. It stays until the owner forgets it, since Forget is
  *    a removal that goes through its own approval, and a pick is not one.
- *  Only `confirmed` is ever used. A status read from storage or the wire that is not one of these is `stale` (`statusOf`):
- *  in doubt, never confirmed. */
+ *  Only `confirmed` is ever used, and not even a confirmed fact whose words look private (`notUsedReason`, item 378). A
+ *  status read from storage or the wire that is not one of these is `stale` (`statusOf`): in doubt, never confirmed. */
 export const FACT_STATUSES = ["confirmed", "waiting", "disputed", "stale", "overruled"] as const;
 export type FactStatus = (typeof FACT_STATUSES)[number];
 
@@ -63,7 +63,12 @@ export type Refusal = (typeof REFUSALS)[number];
 /** Why some words cannot be a fact's: not text, blank or too long, or holding something memory never keeps. */
 export type TextRefusal = "invalid_text" | "looks_like_password" | "looks_like_card_number" | "looks_like_id_number";
 
-const PRIVATE_REFUSAL: Readonly<Record<PrivateKind, TextRefusal>> = {
+/** What a kept fact's words look like they hold when the team does not use the fact for it (item 378): a password or a PIN, a
+ *  card number or a full ID number. They are item 364's refusal codes, so a screen says each in the words it has for them. */
+export const NOT_USED_REASONS = ["looks_like_password", "looks_like_card_number", "looks_like_id_number"] as const;
+export type NotUsedReason = (typeof NOT_USED_REASONS)[number];
+
+const PRIVATE_REFUSAL: Readonly<Record<PrivateKind, NotUsedReason>> = {
   password: "looks_like_password",
   card_number: "looks_like_card_number",
   id_number: "looks_like_id_number",
@@ -171,13 +176,24 @@ export function textRefusal(text: unknown): TextRefusal | null {
 }
 
 /** The refusal for a kept fact's words that look private, or null. Words kept before memory refused them (item 364) stay
- *  as they are, since removing what was kept is the owner's call, but none of them is newly made one the team uses: "It's
- *  true", Still true, a pick, and the same words said again in `remember` or seen again in `propose` refuse it, and Correct
- *  or Forget is the way on. A kept text over the length limit is not
- *  scanned (`textRefusal` refuses it for its length first), as it never was. */
-function keptPrivate(text: string): TextRefusal | null {
+ *  as they are, since removing what was kept is the owner's call (the owner, 15 Dec 2026: nothing is deleted by itself), but
+ *  the team uses none of them (`usable`, item 378) and none is newly made one it would use: "It's true", Still true, a pick,
+ *  and the same words said again in `remember` or seen again in `propose` refuse it, and Correct or Forget is the way on. A
+ *  kept text over the length limit is not scanned (`textRefusal` refuses it for its length first), as it never was: every
+ *  write has refused such words for their length since this package began. */
+function keptPrivate(text: unknown): NotUsedReason | null {
   const refusal = textRefusal(text);
   return refusal === "invalid_text" ? null : refusal;
+}
+
+/** Why the team does not use a fact it keeps, or null when nothing in its words holds it back (item 378, the owner on 15 Dec
+ *  2026): the words look like they hold a password or a PIN, a card number or a full ID number. Every write has refused such
+ *  words since item 364 (`textRefusal`), so a fact that holds them was kept before then, or before the words were read as
+ *  private; it is never deleted by itself, and stays for the owner to read and forget, shown as not used with this reason.
+ *  `usable` leaves it out of what the team answers from, whatever its state. The answer names the kind only, never the words.
+ *  A fact's state holds it back on its own besides (`usable`): this says only what its words do. */
+export function notUsedReason(fact: Pick<Fact, "text">): NotUsedReason | null {
+  return keptPrivate(fact.text);
 }
 
 function isCount(n: unknown): n is number {
@@ -370,14 +386,17 @@ export function forget(given: MemoryState, id: string): ForgetResult {
   return { ok: true, state: { ...state, facts, forgotten } };
 }
 
-/** What the team may use: confirmed facts only. A waiting fact, either side of a disagreement, a fact whose source changed,
- *  an overruled fact and a status this build does not know are never used. Every reply's facts come through here
- *  (`@manut/agent-prompts`), so this is where a fact in doubt is held back. */
+/** What the team may use: confirmed facts only, and of those none whose words look like they hold a password or a PIN, a card
+ *  number or a full ID number (`notUsedReason`, item 378), which only a fact kept before item 364 can hold. A waiting fact,
+ *  either side of a disagreement, a fact whose source changed, an overruled fact and a status this build does not know are
+ *  never used. Every reply's facts come through here (`@manut/agent-prompts`, and the API's `usableFacts`), so this is where a
+ *  fact in doubt, or one that looks private, is held back. Nothing is removed: the state is read, never changed. */
 export function usable(state: MemoryState): Fact[] {
-  return state.facts.filter((f) => f.status === "confirmed");
+  return state.facts.filter((f) => f.status === "confirmed" && keptPrivate(f.text) === null);
 }
 
-/** Everything the owner can take away, waiting and doubted facts included. Fingerprints are only counted. */
+/** Everything the owner can take away, waiting and doubted facts included, and facts the team does not use for their words
+ *  (item 378), as they are kept: the export says nothing of their use. Fingerprints are only counted. */
 export function exportFacts(state: MemoryState): { facts: Fact[]; forgottenCount: number } {
   return { facts: normalise(state).facts.map((f) => ({ ...f })), forgottenCount: state.forgotten.length };
 }

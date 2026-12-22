@@ -28,6 +28,10 @@
 # failures (ci-wait.sh reads it). That is cheaper than a run on every push of a pull request that is not a draft, and the
 # run is not wasted: when alpha has not moved by the time the item reaches the queue's front, the queue merges on it. It
 # starts none when the head already has a run that was not cancelled, so running this twice on one head costs nothing.
+#
+# Opt-in turbo flags (both off by default; docs/decisions/2026-12-22-turbo-pipeline.md):
+#   OPEN_PR_SKIP_CR=1  skip posting the `@coderabbitai review` comment while CodeRabbit is paused.
+#   OPEN_PR_SKIP_CI=1  skip dispatching a per-branch CI run so the branch relies on train-only CI.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=item-pr.sh
@@ -58,9 +62,14 @@ if [ "$base" != "$pr_base" ]; then
   [ -n "$(pr_remote_head . origin "$base" 2>/dev/null)" ] || refuse "$base, the base named, is not on GitHub"
 fi
 
-# Starts CI on the branch's head on GitHub unless a push's or a hand-started run of it is there and was not cancelled.
-# REST only, as below. Returns 1 when GitHub could not be read or would not start one, having said how to start it by hand.
+# Starts CI on the branch's head on GitHub unless OPEN_PR_SKIP_CI=1 (opt-in for train-only CI) or a push's or a
+# hand-started run of it is already there and was not cancelled. REST only, as below. Returns 1 when GitHub could not
+# be read or would not start one, having said how to start it by hand.
 start_ci() {
+  if [ "${OPEN_PR_SKIP_CI:-0}" = "1" ]; then
+    echo "skipped CI dispatch (OPEN_PR_SKIP_CI=1): train-only CI will check this branch"
+    return 0
+  fi
   local runs
   runs=$(gh api "repos/$pr_repo/actions/workflows/ci.yml/runs?branch=$branch&head_sha=$remote_head&per_page=20" \
     --jq '[.workflow_runs[] | select((.event == "push" or .event == "workflow_dispatch") and .conclusion != "cancelled")] | length') ||
@@ -122,12 +131,16 @@ IFS=$'\t' read -r number url <<< "$created"
 case "$number" in ''|*[!0-9]*) echo "GitHub's answer has no pull request number: look on GitHub before running this again"; exit 1 ;; esac
 echo "opened #$number, a draft from $branch into $base$([ "$issue" != "-" ] && printf ' for #%s' "$issue")"
 # CodeRabbit reviews a draft only when asked, as it did every pull request into pilot/week-1; the lead reads its review
-# as a reviewer's.
-if ! gh api -X POST "repos/$pr_repo/issues/$number/comments" -f body="@coderabbitai review" --silent; then
-  echo "could not ask CodeRabbit; ask it by hand: gh api -X POST repos/$pr_repo/issues/$number/comments -f body='@coderabbitai review'"
-  echo "#$number $url"
-  exit 1
+# as a reviewer's. With OPEN_PR_SKIP_CR=1 (opt-in, default off), the comment is skipped while CodeRabbit is paused.
+if [ "${OPEN_PR_SKIP_CR:-0}" = "1" ]; then
+  echo "skipped asking CodeRabbit to review (OPEN_PR_SKIP_CR=1)"
+else
+  if ! gh api -X POST "repos/$pr_repo/issues/$number/comments" -f body="@coderabbitai review" --silent; then
+    echo "could not ask CodeRabbit; ask it by hand: gh api -X POST repos/$pr_repo/issues/$number/comments -f body='@coderabbitai review'"
+    echo "#$number $url"
+    exit 1
+  fi
+  echo "asked CodeRabbit to review it"
 fi
-echo "asked CodeRabbit to review it"
 start_ci || { echo "#$number $url"; exit 1; }
 echo "#$number $url"

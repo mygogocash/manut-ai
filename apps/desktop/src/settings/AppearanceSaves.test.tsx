@@ -121,15 +121,48 @@ describe("Settings > Appearance, used", () => {
     expect(q("theme-said").textContent).toBe("Dark theme");
   });
 
-  it("saves a text size at once and says Saved by that row and no other", async () => {
-    await choose("text-seg", "Large");
-    expect(store.getState().ui.look.text).toBe("large");
+  it("saves a text size at once (including Largest at 125%) and says Saved by that row and no other", async () => {
+    expect(radios("text-seg").map((r) => r.textContent)).toEqual(["Small", "Medium", "Large", "Largest"]);
+    await choose("text-seg", "Largest");
+    expect(store.getState().ui.look.text).toBe("largest");
+    expect(JSON.parse(localStorage.getItem("manut.look")!)).toMatchObject({ text: "largest", v: 2 });
     expect(markOf("text-seg").textContent).toBe("Saved");
     expect(markOf("bubbles-seg").textContent).toBe("");
     expect(markOf("width-seg").textContent).toBe("");
     // and goes quiet on its own after 2 seconds
     act(() => void vi.advanceTimersByTime(2000));
     expect(markOf("text-seg").textContent).toBe("");
+  });
+
+  it("moves through all four text sizes with arrow, Home and End keys, and rolls back Largest honestly when storage refuses", async () => {
+    const sizeRadios = radios("text-seg");
+    const press = (el: HTMLElement, keyName: string) =>
+      act(async () => {
+        el.focus();
+        el.dispatchEvent(new KeyboardEvent("keydown", { key: keyName, bubbles: true, cancelable: true }));
+      });
+    // Medium -> ArrowRight -> Large -> ArrowRight -> Largest
+    await press(sizeRadios[1]!, "ArrowRight");
+    expect(store.getState().ui.look.text).toBe("large");
+    expect(document.activeElement).toBe(sizeRadios[2]);
+    await press(sizeRadios[2]!, "ArrowRight");
+    expect(store.getState().ui.look.text).toBe("largest");
+    expect(document.activeElement).toBe(sizeRadios[3]);
+    expect(markOf("text-seg").textContent).toBe("Saved");
+    // Home -> Small, End -> Largest
+    await press(sizeRadios[3]!, "Home");
+    expect(store.getState().ui.look.text).toBe("small");
+    expect(document.activeElement).toBe(sizeRadios[0]);
+    const before = localStorage.getItem("manut.look");
+    storage.shut = true;
+    await press(sizeRadios[0]!, "End");
+    expect(document.activeElement).toBe(sizeRadios[3]);
+    expect(store.getState().ui.look.text).toBe("small");
+    expect(sizeRadios[0]!.getAttribute("aria-checked")).toBe("true");
+    expect(sizeRadios[3]!.getAttribute("aria-checked")).toBe("false");
+    expect(markOf("text-seg").textContent).toBe("");
+    expect(whyOf("text-seg")?.textContent).toBe("Couldn’t save. This computer would not keep it. Try again.");
+    expect(localStorage.getItem("manut.look")).toBe(before);
   });
 
   it("saves the bubble style, the chat width and the colours the same way", async () => {
@@ -195,7 +228,7 @@ describe("Settings > Appearance, used", () => {
     const rows = [
       { name: "the theme", id: "theme-seg", pick: "Light", was: "Dark", key: "manut.theme", read: () => store.getState().ui.theme, before: "dark", after: "light" },
       { name: "the bubble style", id: "bubbles-seg", pick: "Solid", was: "Soft", key: "manut.look", read: () => store.getState().ui.look.bubbles, before: "soft", after: "solid" },
-      { name: "the text size", id: "text-seg", pick: "Large", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.text, before: "medium", after: "large" },
+      { name: "the text size (Largest)", id: "text-seg", pick: "Largest", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.text, before: "medium", after: "largest" },
       { name: "the chat width", id: "width-seg", pick: "Wide", was: "Medium", key: "manut.look", read: () => store.getState().ui.look.width, before: "medium", after: "wide" },
       { name: "the font", id: "font-seg", pick: "Geist", was: "System", key: "manut.look", read: () => store.getState().ui.look.font, before: "system", after: "geist" },
     ];

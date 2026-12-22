@@ -35,7 +35,8 @@ import { HEAD_TAGGED, laneMarkOf, markWords } from "./laneMark";
 import { BranchName, laneRowOf, type LaneBranchTag } from "./Lanes";
 import { LaneTag } from "./LaneTag";
 import { laneOf, useLanesVersion } from "./laneStore";
-import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
+import { flowProps, reviewStepBusy, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
+import { setLaneReviewHold } from "./laneViewHold";
 import { OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead } from "./ownerButton";
 import { ownerStep } from "./ownerStep";
 import { showsCode, type CodeView } from "./viewChoice";
@@ -176,10 +177,12 @@ export interface LaneTopProps {
   slot: Element | null;
   /** The view the lane is drawn in (item 251d): the owner's draws `ownerStep`'s button in an owner's words; the developer's, as before. */
   view?: CodeView;
+  /** The lane's chat key, used to register an in-flight review hold so view switching waits for it (UX G05, #1113). */
+  holdKey?: string;
 }
 
 /** The next step of one lane: its button and the request's state in the header, and the step's panel under it. */
-export function LaneTop({ root, worktree, branch, title, slot, view = "developer" }: LaneTopProps) {
+export function LaneTop({ root, worktree, branch, title, slot, view = "developer", holdKey }: LaneTopProps) {
   // the same cache the lane's row on the Code page reads, so both say the same request
   const pulls = useLanePulls(root, [branch]);
   const pull = pulls.open.get(branch) ?? null;
@@ -198,13 +201,20 @@ export function LaneTop({ root, worktree, branch, title, slot, view = "developer
   // and its step is closed, so a second press never starts a draft over one on screen. `flow` is one object per lane.
   const offered = flow.can && next.button === "review" && flow.get().at === "closed";
   useEffect(() => (offered ? offerLaneReview({ lane: worktree, press: () => pressStep(flow, "review") }) : undefined), [offered, flow, worktree]);
+  const step = flow.get();
+  const holdingReview = reviewStepBusy(step);
+  const reviewKey = holdKey ?? worktree;
+  useEffect(() => {
+    if (!holdingReview) return;
+    setLaneReviewHold(reviewKey, true);
+    return () => setLaneReviewHold(reviewKey, false);
+  }, [holdingReview, reviewKey]);
   if (owner) {
     // read when Ask makes the merge's ask: with no Merge offered there is no mark, and the owner's flow then asks nothing
     flow.mark = os.mark;
     flow.owner = { markRead: os.mark ? os.readAt : null, noRebase: pull?.source === "gitlab" };
   }
   if (!flow.can) return null;
-  const step = flow.get();
   const open = step.at !== "closed";
   const press = (button: StepButton) => pressStep(flow, button);
   return (

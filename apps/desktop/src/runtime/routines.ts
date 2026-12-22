@@ -24,6 +24,18 @@ import { createRoutine, describeTrigger, proposedTiming, type ActionKind, type R
 import { t, type Key } from "../i18n";
 import type { RemovalApproval } from "./removalIntent";
 
+/** The most recent runs shown when a routine is opened (item 365; API keeps 30 in storage). */
+export const RECENT_RUNS_LIMIT = 10;
+
+/** Why a routine was turned off automatically rather than paused by hand (item 365). */
+export type RoutinePausedReason = "member_removed";
+
+/** Partial delivery progress for a run that sent some and not all (item 365: "2 of 3 sent"). */
+export interface RunProgress {
+  sent: number;
+  total: number;
+}
+
 /** A routine as the Routines list shows it. */
 export interface RoutineRow {
   id: string;
@@ -62,6 +74,18 @@ export interface RoutineRow {
    *  (an API that sends none, or one this build cannot read), which the page says differently from never. Left out for a row that
    *  has no runs the runtime can report (a shop schedule), which the page shows no line for. */
   lastRun?: RoutineLastRun | null | "unknown";
+  /** up to the newest `RECENT_RUNS_LIMIT` (10) runs of this routine, newest first (item 365; API keeps 30). Omitted when the
+   *  runtime cannot report runs for this row (a schedule, or an older API whose last run could not be read). */
+  recentRuns?: RoutineLastRun[];
+  /** which team member runs this routine (`nam`, `pim`, `ton`), or null when unknown */
+  member?: string | null;
+  /** why the routine was turned off automatically (item 365: `"member_removed"` when its team member was removed), or null when on
+   *  or paused by hand */
+  pausedReason?: RoutinePausedReason | null;
+  /** true when the routine itself is switched on but held by Pause everyone on the team (item 365) */
+  pausedWithEveryone?: boolean;
+  /** true when a run of this routine currently has an open ask waiting for the owner in Needs you (item 365) */
+  waitingForYou?: boolean;
   /** whether the owner is offered night replies for this routine now (item 237p, `@manut/member-grants`' offer.ts): its asks were
    *  approved unchanged five times in a row, it is allowable, none holds and no Not now rests. It grants nothing: the card on the
    *  Manut page only opens the night-replies confirm above. False when the runtime cannot say. */
@@ -73,12 +97,19 @@ export const RUN_STATUSES = ["running", "done", "failed", "skipped", "missed"] a
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
 /** One run of a routine as the list shows it: how it went, when it was meant for (seconds), why as the runtime's code (never words),
- *  and the job it started, which See the run opens. */
+ *  the job it started, which See the run opens, and partial delivery progress when it sent some and not all. */
 export interface RoutineLastRun {
   status: RunStatus;
   at: number;
   reason: string | null;
   job: string | null;
+  progress?: RunProgress | null;
+}
+
+/** Merges a run into an existing recent-runs list (newest first, deduped by job or instant, capped at `RECENT_RUNS_LIMIT`). */
+export function mergeRecentRuns(existing: readonly RoutineLastRun[] | undefined, run: RoutineLastRun): RoutineLastRun[] {
+  const rest = (existing ?? []).filter((one) => (run.job !== null && one.job !== null ? one.job !== run.job : one.at !== run.at));
+  return [run, ...rest].sort((a, b) => b.at - a.at).slice(0, RECENT_RUNS_LIMIT);
 }
 
 /** A routine Manut read from the owner's words, to show as a card the owner confirms (item 237t). It is only a proposal: nothing is

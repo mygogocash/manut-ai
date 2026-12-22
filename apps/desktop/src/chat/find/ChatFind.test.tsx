@@ -4,7 +4,8 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICT, LANGS } from "../../i18n";
-import { FindBarView, type FindBarViewProps } from "./ChatFind";
+import { FindBarView, olderStatusText, type FindBarViewProps } from "./ChatFind";
+import { FIND_OLDER_PAGE_BATCH, OLDER_SEARCH_IDLE } from "./olderSearch";
 
 const base = (over: Partial<FindBarViewProps> = {}): FindBarViewProps => ({
   text: "",
@@ -127,5 +128,110 @@ describe("its keys", () => {
     const { e, calls } = key("f", { metaKey: true, code: "KeyF", nativeEvent: { key: "f", code: "KeyF", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false } });
     find(tree({ text: "x" }), "chat-find-input")!.props.onKeyDown!(e);
     expect(calls).toMatchObject({ prevented: 1, selected: 1 });
+  });
+
+  it("Enter with 0 matches and unloaded older history triggers onSearchOlder instead of stepping", () => {
+    const onStep = vi.fn();
+    const onSearchOlder = vi.fn();
+    find(tree({ text: "deposit", results: { index: -1, count: 0, capped: false }, hasOlder: true, onStep, onSearchOlder }), "chat-find-input")!.props.onKeyDown!(key("Enter").e);
+    expect(onSearchOlder).toHaveBeenCalledTimes(1);
+    expect(onStep).not.toHaveBeenCalled();
+  });
+});
+
+describe("older history, error recovery, reply action and single live region (UX U03, #1131)", () => {
+  it("shows incomplete-history status and Search older button when older pages remain", () => {
+    const out = html({
+      text: "deposit",
+      results: { index: 0, count: 2, capped: false },
+      hasOlder: true,
+      older: OLDER_SEARCH_IDLE,
+      onSearchOlder: () => {},
+    });
+    expect(out).toContain('data-testid="chat-find-older"');
+    expect(out).toContain('data-incomplete="true"');
+    expect(out).toContain("More matches may exist in older messages");
+    expect(out).toContain('data-testid="chat-find-older-btn"');
+    expect(out).toContain("Search older");
+  });
+
+  it("shows honest inline error with scoped Try again button while preserving match navigation", () => {
+    const out = html({
+      text: "deposit",
+      results: { index: 0, count: 2, capped: false },
+      hasOlder: true,
+      older: { status: "error", loadedPages: 0, batchCapped: false, error: "Network timeout", searchedAny: false },
+      onSearchOlder: () => {},
+    });
+    expect(out).toContain('data-state="error"');
+    expect(out).toContain("Network timeout");
+    expect(out).toContain('data-testid="chat-find-retry"');
+    expect(out).toContain("Try again");
+    expect(out).toContain(">1 of 2<");
+    expect(out).not.toMatch(/aria-label="Next match"[^>]*disabled/);
+  });
+
+  it("shows batch-cap message and all-loaded message accurately", () => {
+    expect(
+      olderStatusText(
+        { status: "idle", loadedPages: FIND_OLDER_PAGE_BATCH, batchCapped: true, error: null, searchedAny: true },
+        true,
+        "deposit",
+        { index: -1, count: 0, capped: false },
+      ),
+    ).toBe(`Searched ${FIND_OLDER_PAGE_BATCH} older pages. More older messages remain.`);
+    expect(
+      olderStatusText(
+        { status: "complete", loadedPages: 2, batchCapped: false, error: null, searchedAny: true },
+        false,
+        "deposit",
+        { index: 0, count: 1, capped: false },
+      ),
+    ).toBe("All messages searched");
+    expect(olderStatusText(OLDER_SEARCH_IDLE, false, "deposit", { index: 0, count: 1, capped: false })).toBeNull();
+  });
+
+  it("renders Reply button only when a match is active and keeps a single polite live region", () => {
+    const withMatch = html({
+      text: "deposit",
+      results: { index: 0, count: 2, capped: false },
+      hasOlder: true,
+      older: { status: "error", loadedPages: 0, batchCapped: false, error: "Offline", searchedAny: false },
+      onSearchOlder: () => {},
+      onReply: () => {},
+    });
+    expect(withMatch).toContain('data-testid="chat-find-reply"');
+    expect(withMatch).toContain("Reply");
+    // Exactly one polite live region in the entire Find bar (no duplicate live regions).
+    expect(withMatch.match(/aria-live="polite"/g)).toHaveLength(1);
+    expect(withMatch.match(/role="status"/g)).toHaveLength(1);
+
+    const noMatch = html({ text: "deposit", results: { index: -1, count: 0, capped: false }, onReply: () => {} });
+    expect(noMatch).not.toContain('data-testid="chat-find-reply"');
+  });
+
+  it("carries every new find and composer destination key in all four locales", () => {
+    const keys = [
+      "find.searchOlder",
+      "find.loadOlder",
+      "find.olderNotLoaded",
+      "find.olderIncomplete",
+      "find.olderMayExist",
+      "find.olderBatchDone",
+      "find.olderSearching",
+      "find.olderAllLoaded",
+      "find.olderFailed",
+      "find.olderOffline",
+      "find.olderRetry",
+      "find.reply",
+      "find.replyTip",
+      "cmp.replyDest",
+      "cmp.replyDestPlaceholder",
+      "cmp.removeDest",
+      "cmp.newThreadDest",
+    ] as const;
+    for (const lang of LANGS) {
+      for (const k of keys) expect(DICT[lang][k].trim(), `${lang}:${k}`).not.toBe("");
+    }
   });
 });

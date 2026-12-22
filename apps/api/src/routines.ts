@@ -35,8 +35,9 @@
 
 import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
-import type { Fact } from "@manut/shop-memory";
+import { notUsedReason, type Fact, type NotUsedReason } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
+import { endRemovedAsks } from "./member-asks";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
@@ -50,7 +51,7 @@ import { OWNER_SESSION } from "./owner-session";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
-import { activeAllowance, ADD_ID, PRESS_ID, ROUTINE_ID } from "./routine-store";
+import { activeAllowance, ADD_ID, PRESS_ID, RECENT_RUNS_LIMIT, ROUTINE_ID } from "./routine-store";
 import type { ActionProposalJSON, DraftJSON } from "./task-object";
 import {
   buildRoutine,
@@ -133,7 +134,7 @@ const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; opt
 };
 
 /// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
-const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
+const SESSION_ROUTES = new Set(["GET /v1/routines", "GET /v1/routines/runs", "POST /v1/routines", "POST /v1/routines/pause",
   "POST /v1/routines/resume", "POST /v1/routines/removal", "POST /v1/routines/removal/decision", "POST /v1/routines/remove",
   "POST /v1/team/pause", "POST /v1/team/resume", "POST /v1/questions/answer", "POST /v1/team/name", "POST /v1/team/face",
   "GET /v1/team/face", "POST /v1/routines/allowance", "POST /v1/routines/run",
@@ -186,6 +187,7 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
   if (route === "GET /v1/team/face") return readFace(env, tenant, url.searchParams.get("member"));
+  if (route === "GET /v1/routines/runs") return listRoutineRuns(env, tenant, url.searchParams.get("routineId"));
   if (!body) return listRoutines(env, tenant, true);
   if (REMOVAL_FIELDS[route]) {
     return ownerRemoval(route, env, tenant, body, { owner: caller.accountId ?? OWNER_SESSION,
@@ -214,6 +216,11 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     }
     const answer = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!answer) return json({ error: "routines_unavailable" }, 503);
+    // The removed member's asks end now (item 373): the removal named them in its outbox in the same write, and this
+    // first step of the sweep withdraws them before the answer, so the app's next read shows them ended. A step cut off
+    // changes nothing of the answer: the outbox keeps what it did not reach, the next approvals read sweeps it, and a
+    // decision on one of them withdraws it first (member-asks.ts).
+    if (response.ok && memberRoute.path === "/routines/team/remove") await endRemovedAsks(env, tenant);
     // A change of members answers the team as every team read shows it, preserving `alreadyAddedByThisRequest` on an
     // idempotent `addId` replay so the caller knows its own earlier try succeeded rather than another device winning.
     return json(
@@ -378,6 +385,18 @@ async function change(route: string, env: RoutineEnv, tenant: string, body: Reco
   return json({ error: "not_found" }, 404);
 }
 
+/// `GET /v1/routines/runs?routineId=`: the last `RECENT_RUNS_LIMIT` (10) runs of one routine, newest first, for its owner
+/// (item 365; storage keeps up to 30). Refused 404 when the routine does not belong to this shop.
+async function listRoutineRuns(env: RoutineEnv, tenant: string, routineId: string | null): Promise<Response> {
+  const answer = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId)) return answer({ error: "invalid_request" }, 400);
+  const state = await readRoutines(env, tenant);
+  if (!state) return answer({ error: "routines_unavailable" }, 503);
+  if (!state.routines.some((routine) => routine.id === routineId)) return answer({ error: "not_found" }, 404);
+  const runs = state.recentRuns?.[routineId];
+  return answer({ routineId, runs: Array.isArray(runs) ? runs.slice(0, RECENT_RUNS_LIMIT) : [] });
+}
+
 /// The shop's routines and team. For the shop's own session (`withQuestions`) the read also lists what Buddy has still to
 /// ask the owner, so the app asks for nothing more each minute: the operator's read keeps the answer it always had, since
 /// the console reads the questions with their answers from its own route (`GET /v1/admin/questions`).
@@ -486,7 +505,7 @@ async function pauseOrResume(env: RoutineEnv, tenant: string, body: Record<strin
 async function routineAnswer(response: Response | null, nowMs: number): Promise<Response> {
   if (!response) return json({ error: "routines_unavailable" }, 503);
   const body = (await response.json().catch(() => null)) as
-    | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; error?: undefined }
+    | { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[]; error?: undefined }
     | { error: string }
     | null;
   if (!body) return json({ error: "routines_unavailable" }, 503);
@@ -494,8 +513,10 @@ async function routineAnswer(response: Response | null, nowMs: number): Promise<
     return [400, 404, 409].includes(response.status) ? json({ error: body.error }, response.status)
       : json({ error: "routines_unavailable" }, 503);
   }
-  const { routine, team, lastRun } = body as { routine: StoredRoutine; team: Team; lastRun: RoutineRun | null };
-  return json({ routine: routineView(routine, team, lastRun, nowMs) });
+  const { routine, team, lastRun, recentRuns } = body as {
+    routine: StoredRoutine; team: Team; lastRun: RoutineRun | null; recentRuns?: RoutineRun[];
+  };
+  return json({ routine: routineView(routine, team, lastRun, nowMs, recentRuns) });
 }
 
 /// The operator's removal (a session's goes through `ownerRemoval`): the routine and its runs go, then its clock
@@ -545,17 +566,24 @@ type QuestionView = {
   id: string;
   text: string;
   /// The answer as the team now knows it: the owner's fact, its words read from what the team knows. `text` is null
-  /// once the owner had the team forget it.
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  /// once the owner had the team forget it. `notUsed` is there only when the team keeps that fact but does not use it,
+  /// because its words, kept before item 364, look like they hold a password or a PIN, a card number or a full ID number
+  /// (item 378, as on the memory routes' facts): the kind, never the words, so the console can say the answer is kept and
+  /// not used rather than show it as what the team knows.
+  answer: { factId: string; text: string | null; answeredAt: string; notUsed?: NotUsedReason } | null;
 };
 
 function questionView(question: Question, facts: readonly Fact[]): QuestionView {
-  const fact = question.factId === undefined ? undefined : facts.find((candidate) => candidate.id === question.factId);
+  if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
+  const fact = facts.find((candidate) => candidate.id === question.factId);
+  // Worked out from the words each time, as memory.ts's `shown` does, so it never disagrees with what workers are handed
+  // (`usable`). Words that are not text are left as they came and say nothing.
+  const reason = typeof fact?.text === "string" ? notUsedReason({ text: fact.text }) : null;
   return {
     id: question.id,
     text: question.text,
-    answer: question.factId === undefined ? null
-      : { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" },
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "",
+      ...(reason ? { notUsed: reason } : {}) },
   };
 }
 
@@ -868,7 +896,8 @@ type AllowedReply =
 ///    the id of the allowance it saw; the task object reads the routine's current allowance from the routine's own record
 ///    inside the settle and settles nothing unless that same allowance still holds, so a Turn off that lands at any point
 ///    before then, even after the runner's own read here, stops this reply. A reply it does not cover stays open for the
-///    owner, who gets its card on LINE as for any proposed reply.
+///    owner, who gets its card on LINE as for any proposed reply, unless a removal of its member names it (owner-line.ts
+///    `pushCard`).
 /// 5. A reply it settled is sent through the broker's begin gate and finish, as an approved link's is, and the log says the
 ///    allowance approved it (`reply.allowed`: the decision, not LINE's delivery, which `confirmed` reports), naming the reply's action, whose record keeps its exact text.
 async function replyUnderAllowance(env: RoutineEnv, tenant: string, routineId: string, messageId: string,

@@ -16,10 +16,12 @@ import { chatScope } from "./box/scope";
 import { canPickTeamModel, helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
+import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
 import { useConnection } from "../app/connection";
 import { boxLimit } from "./parts/length";
 import { useStuck } from "./useStuck";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { RouteStatusBar } from "./RouteStatusBar";
 
 /** The selected bot's one main chat: header, timeline, composer. A chat that answers through the person's own coding
  *  agent (Buddy in Practice) has the chat box's own choices (item 80): the model and its effort and the approval level
@@ -89,16 +91,20 @@ export function Chat() {
           onRegenerate={(text) => void s.sendAway(bot.name, text)}
           onStop={() => void s.interrupt()}
           after={
-            bot.name === BUDDY && !helped ? (
-              <FirstRunAskCard
-                where="chat"
-                onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
-              />
-            ) : undefined
+            <>
+              {bot.name === BUDDY && !helped && (
+                <FirstRunAskCard
+                  where="chat"
+                  onPickStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: bot.name, text: words })}
+                />
+              )}
+              <ChatgptInlineOffer chatKey={bot.name} items={chat?.items} running={!!chat?.turn} />
+            </>
           }
         />
         <AddFromChatBanner chatKey={bot.name} items={chat?.items} />
         <Composer
+          routeStatus={(attached) => <RouteStatusBar chatKey={bot.name} bot={bot} toolRequested={attached} />}
           key={bot.name}
           bot={bot}
           running={!!chat?.turn}

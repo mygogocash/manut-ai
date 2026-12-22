@@ -23,6 +23,9 @@ import { useConnection } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { ANSWER_FACE } from "../chat/parts/faceSize";
 import { AddFromChatBanner } from "../pages/AddFromChatBanner";
+import { ChatgptInlineOffer } from "../chatgpt/Chatgpt";
+import { RouteStatusBar } from "../chat/RouteStatusBar";
+import { WorkspaceModeBadge } from "../chat/parts/Header";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -53,6 +56,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         </span>
         {/* Bypass on in this thread (item 356), as its main chat's header marks it */}
         <BuddySkipMark box={box} />
+        <WorkspaceModeBadge />
         {/* a conversation with Buddy or the team's work, where the runtime lists both (Connected), so neither is taken for the other */}
         {row && kindWord(row.kind) && (
           <span className="th-head-kind" data-testid="thread-kind" data-kind={row.kind}>
@@ -91,9 +95,11 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
               </div>
             )
           }
+          after={<ChatgptInlineOffer chatKey={key} items={chat?.items} running={!!chat?.turn} />}
         />
         <AddFromChatBanner chatKey={key} items={chat?.items} />
         <Composer
+          routeStatus={(attached) => <RouteStatusBar chatKey={key} bot={bot} toolRequested={attached} />}
           key={key}
           bot={as}
           running={!!chat?.turn}

@@ -6,16 +6,22 @@ terminal (`src/i18n/en/buddy.ts`), so a person who only has ChatGPT hit a dead e
 heavy users and developers. The coding agents stay as a third choice. One main Buddy chat and the developer pages are
 unchanged.
 
-## The three roads
+## The four roads
+
+In Practice, the bar above the message box shows who will answer, whether the route is ready and whose account it uses.
+Switch buttons change Manut's AI across the app and keep the draft in place. Connected chats use the workspace service
+through `POST /v1/chat/messages` even when a Practice choice is saved. A monthly budget does not predict the cost of
+the next message.
 
 | Road | Who it is for | Where the model call is made | Who pays |
 | --- | --- | --- | --- |
+| Practice sample | anyone trying the app | built-in text replies on this computer | no provider call |
 | Hosted (Manut AI's free allowance) | everyone, nothing to set up | `apps/api` → the model gateway (`docs/model-gateway.md`) | Manut AI, up to the allowance |
 | Your own key (OpenAI or Anthropic) | heavy users, developers | the desktop shell, straight to the provider | the person's own provider account |
 | A coding agent on this computer | developers | the agent's own process (`buddy_chat.rs`) | the person's own agent plan |
 
 **Picking one.** Settings › Buddy's AI (`apps/desktop/src/settings/BuddyAiPage.tsx`) has one choice, "Where Buddy's answers
-come from": Automatic (the default), Your own AI key, A coding agent on this computer, and Manut AI's free allowance once the
+come from": Automatic (the default), Practice sample in Practice, Your own AI key, A coding agent on this computer, and Manut AI's free allowance once the
 backend says it is on. While it is off the allowance shows as a row tagged "Coming soon" and is not a choice. The choice
 and the provider (OpenAI or Anthropic) are kept in page storage as `{runtime, provider}` and nothing else
 (`runtime/ownKey.ts`, `writeChoice`).
@@ -25,12 +31,18 @@ allowance when the runtime has a hosted Buddy and the backend says it is on (a r
 a coding agent that is signed in. With none of them Buddy says, in plain words, that the quickest way is to paste a key
 from an OpenAI (ChatGPT) or Anthropic account in Settings, and that developers can use Claude Code instead.
 
+Automatic never selects the sample. A computer without a supported keychain can still use a coding agent.
+If Manut cannot check the saved keys, it stops and says so. An explicit key choice stays with that provider even
+when the other provider has a saved key. A locked or refused key at send time does not trigger a second attempt
+through another provider. Practice sample and own-key replies take text only. Remove attached files and folders
+or choose a compatible agent before sending.
+
 ## Your own key
 
 - **Kept in the OS keychain, by the shell.** `src-tauri/src/own_key.rs` keeps one generic password per provider (service
   `xyz.manut.desktop.ai`, account `openai` or `anthropic`), through `api_link`'s one keychain reader and writer, apart from
   the API session's item. The page hands a pasted key to the shell once (`own_key_save`), empties the field at once, and is
-  never handed it back: `own_key_status` answers only which providers have one. No other command carries the key
+  never handed it back: `own_key_status` checks only for the presence of each item with `kept_in`, without reading its password. No other command carries the key
   (`sessions/buddyHost.test.ts`). It is never in page storage, a log, a test fixture (tests use made-up keys and a scratch
   keychain) or a URL.
 - **Checked before it is kept.** A key must have its provider's shape (`sk-`, Anthropic's `sk-ant-`, then letters, digits,

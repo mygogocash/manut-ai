@@ -17,7 +17,7 @@
 import type { WireDecision, WireRequest } from "@manut/approval-core";
 import { dayTime } from "../../app/time";
 import { t, type Key } from "../../i18n";
-import { decidedWords, expiredWords, supersededWords, whoDecided, type Closing, type Who } from "./answer";
+import { decidedWords, expiredWords, removedMemberWords, supersededWords, whoDecided, type Closing, type Who } from "./answer";
 import { decodeApprovals, type ShopApproval } from "./approvals";
 import type { Answer } from "./session";
 import { isObj } from "../../lib/guards";
@@ -51,6 +51,8 @@ export interface DecidedContext {
   owner?: string;
   /** ms, this computer's clock */
   now: number;
+  /** the display names the owner gave the team's members, by roster id, when this app was told them */
+  members?: ReadonlyMap<string, string>;
 }
 
 /** The ask a card shows: the request's id and the revision it showed. */
@@ -116,6 +118,10 @@ export function closingFor(records: readonly ShopApproval[], ask: AskedOf, ctx: 
   if (decision) return decidedClosing(entry.record.request, decision, ctx);
   const { standing, record } = entry;
   if (standing.state === "expired") return { reason: "timeout", note: expiredWords(standing.expiredAt, ctx.now) };
+  // Withdrawn because its member was removed (item 373): it says who, as the flow's "Ploy was removed".
+  if (entry.removedMember && (standing.state === "superseded" || record.status === "withdrawn")) {
+    return { reason: "cancelled", note: removedMemberWords(entry.removedMember, ctx.members) };
+  }
   if (standing.state === "superseded") return { reason: "cancelled", note: supersededWords(standing.reason) };
   if (record.status === "withdrawn") return { reason: "cancelled", note: supersededWords("withdrawn") };
   return null;

@@ -92,6 +92,12 @@ describe("the reader for .coderabbit.yaml", () => {
 });
 
 describe(".coderabbit.yaml", () => {
+  it("pauses automatic reviews while turbo waves run", () => {
+    // Automatic reviews stay paused during turbo waves so pull requests land on green CI without hitting CodeRabbit's
+    // hourly ceiling, and can be re-enabled on owner request (docs/decisions/2026-12-22-turbo-pipeline.md).
+    assert.equal(config.reviews.auto_review.enabled, false);
+  });
+
   it("turns off the incremental review on each push", () => {
     // CodeRabbit reviews again on every push when this is on (its default), which spends the hourly allowance on each
     // push of a helper's branch. Off, a review happens when a pull request opens or when someone asks for one.

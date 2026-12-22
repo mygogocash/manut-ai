@@ -54,7 +54,7 @@ test("a change made in a row is saved at once and the row says Saved, then goes 
   // the place is in the row before anything is changed, empty and polite, so a screen reader that is on the row hears it appear
   await expect(saved).toHaveAttribute("role", "status");
   await expect(saved).toHaveText("");
-  await size.getByRole("radio", { name: "Large" }).click();
+  await size.getByRole("radio", { name: "Large", exact: true }).click();
   await expect(saved).toHaveText("Saved");
   await shot(page, "row-saved");
   // two seconds, and it is quiet again; the choice is already in force

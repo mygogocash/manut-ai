@@ -125,6 +125,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.expired": "{time} に期限切れになりました",
   "rt.ask.ended": "もう求められていません：このための作業が止まりました",
   "rt.ask.withdrawn": "取り下げ：チームが依頼を取り下げました",
+  "rt.ask.memberRemoved": "{name} はチームから外されました",
   "rt.ask.gone": "もう返答を待っていません",
   "rt.ask.notOffered": "その返答はここでは選べません",
   "rt.ask.consent": "ワークスペースはまだ Manut AI による送信に同意していません",

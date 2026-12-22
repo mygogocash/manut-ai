@@ -1,6 +1,6 @@
-/* The shared typography scale (items 303 and 335a): every step from 11px to 17px multiplied by --ui-scale, so a host's
-   text-size preference on <html> (`data-text="small"` or `data-text="large"`) moves controls and screens together
-   (small 14/15, large 17/15). Hosts that also need desktop legacy steps under 11px define only those beside this import. */
+/* The shared typography scale (items 303, 335a and 326c): every step from 11px to 17px multiplied by --ui-scale, so a host's
+   text-size preference on <html> (`data-text="small"`, `"large"` or `"largest"`) moves controls and screens together
+   (small 14/15, large 17/15, largest 1.25). Hosts that also need desktop legacy steps under 11px define only those beside this import. */
 
 :root {
   --ui-scale: 1;
@@ -22,4 +22,8 @@
 
 :root[data-text="large"] {
   --ui-scale: 1.1333;
+}
+
+:root[data-text="largest"] {
+  --ui-scale: 1.25;
 }

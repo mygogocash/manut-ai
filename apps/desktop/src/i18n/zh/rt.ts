@@ -125,6 +125,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.ask.expired": "已于 {time} 过期",
   "rt.ask.ended": "不再询问：发起它的工作已经停止",
   "rt.ask.withdrawn": "已撤回：团队收回了这个请求",
+  "rt.ask.memberRemoved": "{name} 已被移出团队",
   "rt.ask.gone": "不再等待回复",
   "rt.ask.notOffered": "这里不提供这个回复",
   "rt.ask.consent": "工作区还没有同意让 Manut AI 代为发送",

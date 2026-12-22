@@ -130,4 +130,24 @@ describe("the fake's workspace templates, kept as the API keeps them", () => {
     expect((await api.getQuestions(tenant)).questions[0]?.answer).toEqual({ factId, text: null,
       answeredAt: new Date(NOW).toISOString() });
   });
+
+  // Item 378: an answer kept before item 364 in words that look like they hold a password (a made-up door code here). Nothing
+  // today can keep such words, so the test writes them into the fake's saved world, which every call reads first.
+  it("names an answer whose fact the team keeps but does not use, as the API does, and no other", async () => {
+    const kept = new Map<string, string>();
+    const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
+    const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test", storage });
+    const { tenant } = await api.createShop({ name: "Northlight Studio Two", ownerName: "Fon", template: "handmade" });
+    const first = await api.answerQuestion({ tenant, questionId: "q1", text: "A logo project is ฿8,900." });
+    const second = await api.answerQuestion({ tenant, questionId: "q2", text: "We ship in two days." });
+    const [key, raw] = [...kept.entries()][0]!;
+    const world = JSON.parse(raw) as { memory: Record<string, { facts: { id: string; text: string }[] }> };
+    world.memory[tenant]!.facts.find((fact) => fact.id === first.answer!.factId)!.text = "The back door code is 4821";
+    storage.setItem(key, JSON.stringify(world));
+
+    const [q1, q2] = (await api.getQuestions(tenant)).questions;
+    expect(q1!.answer).toEqual({ factId: first.answer!.factId, text: "The back door code is 4821", answeredAt: new Date(NOW).toISOString(),
+      notUsed: "looks_like_password" });
+    expect(q2!.answer).toEqual({ factId: second.answer!.factId, text: "We ship in two days.", answeredAt: new Date(NOW).toISOString() });
+  });
 });

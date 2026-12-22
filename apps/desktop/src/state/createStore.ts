@@ -16,7 +16,24 @@ import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { cutDraft } from "../app/draftCut";
 import { getDraft, putWordsBack, setDraft } from "../app/drafts";
-import { setDraftShop, shopOf } from "../app/draftScope";
+import { requestNewChat } from "../app/newChat";
+import { draftGen, setDraftShop, shopOf } from "../app/draftScope";
+import {
+  armChatgptOffer,
+  clearChatgptAutoOfferOnScopeChange,
+  clearLocalPendingExplicitDismissal,
+  computePendingAnchor,
+  confirmLocalSendDelivered,
+  demotePendingExplicitToHeld,
+  discardLatestPendingAttempt,
+  hasCompletedChatResult,
+  isEphemeralMessageId,
+  isLocalPendingMatchedOrBound,
+  promoteHeldExplicitDismissalToPending,
+  reconcileExplicitChatgptOfferId,
+  reconcilePendingExplicitChatgptOffers,
+  recordLiveChatResult,
+} from "../chatgpt/offer";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { mayPick } from "../chat/box/buddySkip";
 import { moveInSidebar } from "./order";
@@ -53,7 +70,7 @@ import type {
   PluginRow,
   Msg,
 } from "../lib/protocol";
-import { answersSummary } from "./helpers";
+import { answersSummary, hydratedLocalPairs } from "./helpers";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import {
@@ -523,7 +540,8 @@ export interface StoreOptions {
   onEvent?: (ev: BridgeEvent, state: AppState) => void;
   /** Called for every action after it is applied, and once the first state (or a reconnect's re-read) has
    *  loaded; the app uses them for sounds. */
-  onAction?: (a: Action, state: AppState) => void;
+  /** After each action that changed the state: the state it made, and `prev`, the one before it. */
+  onAction?: (a: Action, state: AppState, prev: AppState) => void;
   onSettled?: () => void;
   /** The snapshot saved before manut last closed (resume.ts), read once the bot list is known. */
   resume?: () => ResumeSnap | null;
@@ -583,7 +601,7 @@ export function onBridgeEvent(fn: (ev: BridgeEvent) => void): () => void {
 }
 
 export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store {
-  const now = opts.now ?? Date.now;
+  const now = opts.now ?? (() => Date.now());
   // Every bot, folder and thread send, including a held message's later drain, meets the same admission reservation.
   const guardedSend = async (params: OpMap["chat.send"]["params"]) => {
     if (machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
@@ -609,9 +627,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const slashLists = new Map<string, Promise<SlashCommand[]>>();
   const tokenNames = (text: string, bot: string) => [...new Set(findTokens(text, skillNames.get(bot) ?? []).map((k) => k.name))];
 
-  // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state
-  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[] }>();
-  const flushing = new Set<string>();
+  // Steer queue: what each held row sends (the wire text, a Reply there target, its files), kept out of the state, with the number of
+  // deliberate sign-outs it was held under (app/draftScope.ts `draftGen`), which its send compares after every wait (`sendHeld`)
+  const held = new Map<string, { bot: string; text: string; wire: string; reply_to?: string; files?: OutFile[]; gen: number }>();
+  // The drain under way in each chat (`sendHeld`), by its own token, so an older drain's end never releases a newer one's reservation, and
+  // whether it has handed its message over yet.
+  const flushing = new Map<string, { handed: boolean }>();
   const interrupting = new Set<string>();
   // Keyed by workspace + bot + thread (Rule 5): tracks chats the user renamed by hand and chats already auto-titled once.
   const customTitleThreads = new Set<string>();
@@ -630,19 +651,272 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // Automatic titling fails quietly and keeps the initial first-words title.
     }
   };
+  const MAX_LOCAL_CREATED_AT = 200;
+  const MAX_DROPPED_UNKNOWN_LOCALS = 200;
+  const MAX_CHAT_SNAPSHOT_SINCE = 200;
+  const localMetaById = new Map<string, { createdMs: number; shop: string | null }>();
+  const droppedUnknownLocalIds = new Map<string, { shop: string | null; bot: string; createdMs: number }>();
+  const chatSnapshotSinceMs = new Map<string, number>();
+  const recordChatSnapshotSince = (chatKey: string, sinceMs: number) => {
+    if (chatSnapshotSinceMs.has(chatKey)) chatSnapshotSinceMs.delete(chatKey);
+    chatSnapshotSinceMs.set(chatKey, sinceMs);
+    while (chatSnapshotSinceMs.size > MAX_CHAT_SNAPSHOT_SINCE) {
+      const oldest = chatSnapshotSinceMs.keys().next().value;
+      if (oldest === undefined) break;
+      chatSnapshotSinceMs.delete(oldest);
+    }
+  };
+  const recordLocalMeta = (id: string, createdMs: number, shop?: string | null) => {
+    const existing = localMetaById.get(id);
+    const origShop = existing ? existing.shop : shop !== undefined ? shop : state.shops.current;
+    if (existing) localMetaById.delete(id);
+    localMetaById.set(id, { createdMs, shop: origShop });
+    while (localMetaById.size > MAX_LOCAL_CREATED_AT) {
+      const oldest = localMetaById.keys().next().value;
+      if (oldest === undefined) break;
+      localMetaById.delete(oldest);
+    }
+  };
+  const recordDroppedUnknown = (id: string, shop: string | null, bot: string, createdMs: number) => {
+    if (droppedUnknownLocalIds.has(id)) droppedUnknownLocalIds.delete(id);
+    droppedUnknownLocalIds.set(id, { shop, bot, createdMs });
+    while (droppedUnknownLocalIds.size > MAX_DROPPED_UNKNOWN_LOCALS) {
+      const oldest = droppedUnknownLocalIds.keys().next().value;
+      if (oldest === undefined) break;
+      droppedUnknownLocalIds.delete(oldest);
+    }
+  };
   const dispatch = (a: Action, remember = true) => {
     // what Settings › Report a problem lists (kept in memory only, one masked line each)
     if (a.type === "error" && a.message) recordError("chat", a.message);
     else if (a.type === "send.failed") recordError("chat", a.error);
     else if (a.type === "chat.failed") recordError("chat", a.message);
+    // A deliberate sign-out: what each held row would send goes with the rows, whether or not any is left (reducer.ts `drafts.cleared`, item 377).
+    // Every reader of `held` goes through a row in the queue or an unknown steer, which that action drops, and ids are never used twice, so
+    // nothing could send these after it. They are let go here so the words and the readers of their files do not stay in memory after it.
+    // A drain that has not handed its message over sends nothing after it either (`sendHeld` compares `draftGen` after every wait), so its
+    // reservation goes too: the next person's held message does not wait on a read of the signed-out person's files, which may take long or
+    // never end. One that handed its message over keeps its chat's reservation until its send answers (CodeRabbit on #1180).
+    if (a.type === "drafts.cleared") {
+      held.clear();
+      chatSnapshotSinceMs.clear();
+      for (const [bot, drain] of flushing) if (!drain.handed) flushing.delete(bot);
+    }
     const next = reduce(state, a);
     if (next === state) return;
-    if (a.type === "shop.switched") navigation.clear();
-    else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
+    if (a.type === "shop.switched") {
+      navigation.clear();
+      chatSnapshotSinceMs.clear();
+    } else if (remember && a.type !== "ui.navigate") navigation.record(state, next);
+    const prev = state;
     state = next;
     // Before any reader is told: a draft is kept under the workspace the pages show (app/draftScope.ts), so a render this change causes
     // must already read the new workspace's. A null (signed out, no list) leaves the workspace that was open.
-    if (a.type === "shops") setDraftShop(state.shops.current);
+    if (a.type === "shops") {
+      setDraftShop(state.shops.current);
+      clearChatgptAutoOfferOnScopeChange(state.shops.current);
+      if (state.shops.current !== null && (!prev.shops.loaded || prev.shops.current === state.shops.current)) {
+        // Reconcile any pre-hydration explicit ChatGPT dismissals for chats that hydrated before shops.list resolved on startup
+        // (or on a same-workspace refresh). On an actual workspace switch, state.chats still holds the previous workspace's chats
+        // until showShop() clears and hydrates the new workspace; wait for the new workspace's chat.opened instead.
+        for (const [chatKey, chat] of Object.entries(state.chats)) {
+          if (!chat.loaded) continue;
+          const msgs = chat.items
+            .filter((i): i is MessageItem => i.kind === "user" && !isEphemeralMessageId(i.id))
+            .map((i) => ({ id: i.id, role: "user" as const, text: i.sent ?? i.text, ts: i.ts }));
+          if (msgs.length) {
+            reconcilePendingExplicitChatgptOffers(state.shops.current, chatKey, msgs, {
+              snapshotSinceMs: chatSnapshotSinceMs.get(chatKey),
+            });
+          }
+        }
+      }
+    }
+    // Track local send metadata, promote held explicit dismissals into `pendingExplicit` at handoff/steer start (when chat
+    // history is loaded), and clear confirmed unsent/dropped rows immediately. `send.failed`, `steerUnknown`, and in-flight
+    // steers wait for delivery outcome.
+    if (a.type === "local.user" && !a.replay) {
+      recordLocalMeta(a.id, a.now, state.shops.current);
+    } else if ((a.type === "local.handoff" || a.type === "queue.steering") && a.id) {
+      const handoffId = a.id;
+      const chat = state.chats[a.bot];
+      const item = chat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === handoffId);
+      if (chat && item) {
+        const handoffAtMs = a.type === "local.handoff" ? (a.now ?? now()) : now();
+        const isSteering = a.type === "queue.steering";
+        const handoffAtSec = handoffAtMs / 1000;
+        const wireText = item.sent ?? item.text;
+        recordLocalMeta(handoffId, handoffAtMs);
+        const droppedRec = droppedUnknownLocalIds.get(handoffId);
+        const isResendOfUnknown = droppedRec !== undefined;
+        if (droppedRec) recordDroppedUnknown(handoffId, droppedRec.shop, droppedRec.bot, handoffAtMs);
+        const anchor = computePendingAnchor(
+          chat.items,
+          handoffId,
+          Boolean(chat.loaded),
+          isSteering ? { asAppended: true } : undefined,
+        );
+        if (anchor) {
+          promoteHeldExplicitDismissalToPending(
+            handoffId,
+            {
+              afterDurableId: anchor.afterDurableId,
+              occurrenceAfter: anchor.occurrenceAfter,
+              uncertainBefore: anchor.uncertainBefore,
+              at: handoffAtSec,
+              text: wireText,
+            },
+            { preserveExisting: isResendOfUnknown },
+          );
+        }
+      }
+    } else if (a.type === "queue.steered") {
+      const stillInChat = Boolean(state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id));
+      if (!a.ok && !a.unknown) {
+        if (droppedUnknownLocalIds.has(a.id)) {
+          discardLatestPendingAttempt(a.id, { demoteIfHeld: stillInChat });
+        } else if (stillInChat) {
+          demotePendingExplicitToHeld(a.id);
+        } else {
+          clearLocalPendingExplicitDismissal(a.id);
+          localMetaById.delete(a.id);
+        }
+      } else if (!a.ok && a.unknown && !stillInChat) {
+        if (isEphemeralMessageId(a.id)) {
+          const meta = localMetaById.get(a.id);
+          recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : a.now);
+        }
+      }
+    } else if (a.type === "queue.resend") {
+      const prevRow = prev.chats[a.bot]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
+      if (prevRow?.steerUnknown && isEphemeralMessageId(a.id)) {
+        const meta = localMetaById.get(a.id);
+        recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : prevRow.ts * 1000);
+      }
+    } else if (a.type === "queue.drop") {
+      const prevChat = prev.chats[a.bot];
+      const dropped = prevChat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
+      const isUnknownSteer = Boolean(dropped?.steerUnknown) || droppedUnknownLocalIds.has(a.id);
+      if (isUnknownSteer && prevChat?.steering !== a.id) {
+        if (isEphemeralMessageId(a.id)) {
+          const meta = localMetaById.get(a.id);
+          recordDroppedUnknown(a.id, meta ? meta.shop : prev.shops.current, a.bot, meta ? meta.createdMs : (dropped?.ts ?? 0) * 1000);
+        }
+      } else if (!isUnknownSteer && prevChat?.steering !== a.id) {
+        clearLocalPendingExplicitDismissal(a.id);
+        localMetaById.delete(a.id);
+      }
+    } else if (a.type === "queue.unsent") {
+      if (!droppedUnknownLocalIds.has(a.id)) {
+        clearLocalPendingExplicitDismissal(a.id);
+        localMetaById.delete(a.id);
+      }
+    } else if (a.type === "drafts.cleared" || a.type === "shop.switched") {
+      for (const [botKey, chat] of Object.entries(prev.chats)) {
+        for (const item of chat.items) {
+          if (item.kind !== "user" || chat.steering === item.id) continue;
+          const isUnknownSteer = Boolean(item.steerUnknown) || droppedUnknownLocalIds.has(item.id);
+          if (isUnknownSteer) {
+            if (isEphemeralMessageId(item.id)) {
+              const meta = localMetaById.get(item.id);
+              recordDroppedUnknown(item.id, meta ? meta.shop : prev.shops.current, botKey, meta ? meta.createdMs : item.ts * 1000);
+            }
+          } else if (item.held || item.leaving) {
+            clearLocalPendingExplicitDismissal(item.id);
+            localMetaById.delete(item.id);
+          }
+        }
+      }
+    }
+    // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Always pass
+    // every `hydratedLocalPairs` match to `reconcileExplicitChatgptOfferId` so dismissals stay in sync with `applyOpened`,
+    // while passing `{ snapshotSinceMs: a.since, preserveNewerAttempts: droppedUnknownLocalIds.has(localId) }` so a stale
+    // snapshot still promotes the paired durable copy while retaining any newer resend attempt (`at * 1000 >= a.since`)
+    // and keeping its tracking maps intact until resolved. Errored local rows with no server twin (when the snapshot
+    // postdates the send) are confirmed non-delivered so their pending fingerprints are cleared here while keeping their
+    // in-memory dismissal so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or
+    // dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any
+    // delivered copy in `a.res.messages`.
+    if (a.type === "chat.opened") {
+      if (a.since !== undefined) recordChatSnapshotSince(a.bot, a.since);
+      else chatSnapshotSinceMs.delete(a.bot);
+      const prevItems = prev.chats[a.bot]?.items;
+      const matchedLocalIds = new Set<string>();
+      if (prevItems?.length) {
+        const pairs = hydratedLocalPairs(prevItems, a.res.messages);
+        for (const [localId, durableId] of pairs) {
+          matchedLocalIds.add(localId);
+          const resolved = reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId, {
+            snapshotSinceMs: a.since,
+            preserveNewerAttempts: droppedUnknownLocalIds.has(localId),
+          });
+          if (resolved) {
+            localMetaById.delete(localId);
+            droppedUnknownLocalIds.delete(localId);
+          }
+        }
+        for (const item of prevItems) {
+          if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
+            const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
+            if (a.since !== undefined && createdMs >= a.since) continue;
+            if (droppedUnknownLocalIds.has(item.id)) {
+              // Keep any unknown earlier steer entry intact until reconcilePendingExplicitChatgptOffers runs below.
+              discardLatestPendingAttempt(item.id, { keepInMemoryDismissal: true });
+            } else {
+              clearLocalPendingExplicitDismissal(item.id, { keepInMemoryDismissal: true });
+              localMetaById.delete(item.id);
+            }
+          }
+        }
+      }
+      const matchedPendingKeys = reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages, {
+        snapshotSinceMs: a.since,
+      });
+      if (prevItems?.length) {
+        for (const item of prevItems) {
+          if (item.kind !== "user") continue;
+          const isVisibleUnknown = Boolean(item.steerUnknown) || (Boolean(item.error) && droppedUnknownLocalIds.has(item.id));
+          if (isEphemeralMessageId(item.id) && isVisibleUnknown && !matchedLocalIds.has(item.id)) {
+            if (isLocalPendingMatchedOrBound(item.id, matchedPendingKeys)) {
+              if (confirmLocalSendDelivered(item.id, matchedPendingKeys, { snapshotSinceMs: a.since })) {
+                droppedUnknownLocalIds.delete(item.id);
+                localMetaById.delete(item.id);
+              }
+              continue;
+            }
+            const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
+            if (a.since !== undefined && createdMs >= a.since) continue;
+            clearLocalPendingExplicitDismissal(item.id, { keepInMemoryDismissal: true });
+            droppedUnknownLocalIds.delete(item.id);
+            localMetaById.delete(item.id);
+          }
+        }
+      }
+      for (const [id, rec] of [...droppedUnknownLocalIds.entries()]) {
+        if (rec.bot !== a.bot || rec.shop !== state.shops.current) continue;
+        if (prevItems?.some((i) => i.kind === "user" && i.id === id)) continue;
+        if (isLocalPendingMatchedOrBound(id, matchedPendingKeys)) {
+          if (confirmLocalSendDelivered(id, matchedPendingKeys, { snapshotSinceMs: a.since })) {
+            droppedUnknownLocalIds.delete(id);
+            localMetaById.delete(id);
+          }
+          continue;
+        }
+        if (a.since !== undefined && rec.createdMs >= a.since) continue;
+        clearLocalPendingExplicitDismissal(id);
+        droppedUnknownLocalIds.delete(id);
+        localMetaById.delete(id);
+      }
+    }
+    // Record completed live (non-hydrated, non-replay) assistant results so restored history or replayed events never burn the pending ChatGPT offer.
+    if (a.type === "event" && a.ev.replay !== true && ((a.ev.event === "message" && !a.ev.watch) || (a.ev.event === "turn.end" && a.ev.outcome === "done"))) {
+      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+      const chat = state.chats[key];
+      if (chat && hasCompletedChatResult(chat.items, !!chat.turn)) {
+        recordLiveChatResult(state.shops.current, key);
+      }
+    }
     if (a.type === "event" && a.ev.event === "turn.start") {
       clearMachineInputs(actions, a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot);
     }
@@ -654,7 +928,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     }
     snapshot = null;
     listeners.emitSnapshot();
-    opts.onAction?.(a, state);
+    opts.onAction?.(a, state, prev);
     // Moving through history is a view change only, including when a message is waiting in the queue.
     if (a.type !== "ui.navigate") flushQueues();
   };
@@ -688,31 +962,59 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   const sendHeld = async (bot: string, id: string) => {
     const p = held.get(id);
-    flushing.add(bot);
+    const mine = { handed: false };
+    flushing.set(bot, mine);
     try {
-      dispatch({ type: "queue.take", bot, id, now: now() });
+      // `leaving` until the hand-over below: a deliberate sign-out while its files are read and attached takes the row at once
+      dispatch({ type: "queue.take", bot, id, now: now(), ...(p ? { leaving: true } : {}) });
       if (!p) return;
       held.delete(id);
+      // A deliberate sign-out while this message's files are read and attached (item 377): its row has left the queue, and its words and
+      // files are the signed-out person's. The cleanup's `drafts.cleared` takes the row at once (`leaving`), and after every wait the number
+      // it was held under is compared: once it moved nothing more goes, no file is attached and the message is not sent (`queue.unsent`, which
+      // finds no row left), never offered to send again (CodeRabbit on #1180). A file attached before the sign-out stays where Hermes keeps
+      // attachments, with no message that names it.
+      const ended = () => draftGen() !== p.gen;
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
         let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
-          for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
+          for (const f of p.files) {
+            const data = await f.read();
+            if (ended()) {
+              dispatch({ type: "queue.unsent", bot, id });
+              return;
+            }
+            results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: data }));
+          }
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
           files = heldFiles(results);
         }
+        if (ended()) {
+          dispatch({ type: "queue.unsent", bot, id });
+          return;
+        }
+        // Nothing is awaited between this look and the request: from here the message is the bot's, and a sign-out leaves its row and this
+        // drain's reservation (`mine.handed`, whether the hand-over began: from then on the message may have reached Hermes).
+        mine.handed = true;
+        dispatch({ type: "local.handoff", bot, id, now: now(), sent: wire });
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
         await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
+        // A read or an attachment that failed after the sign-out, before the hand-over, leaves no row to send the signed-out person's words
+        // again. A send handed over before the sign-out may have reached Hermes: its row stays, marked as any send that failed is, and nothing
+        // sends it again by itself (CodeRabbit on #1180).
+        if (ended() && !mine.handed) dispatch({ type: "queue.unsent", bot, id });
+        else dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
     } finally {
-      flushing.delete(bot);
+      // only its own: a sign-out may have retired this drain's reservation, and the next person's drain may hold the chat now
+      if (flushing.get(bot) === mine) flushing.delete(bot);
       flushQueues();
     }
   };
@@ -744,7 +1046,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const followUpOf = opts.followUp ?? (() => savedFollowUp("member"));
   const holdIfBusy = (key: string, id: string, p: { text: string; wire: string; reply_to?: string; files?: OutFile[] }, row: Extract<Action, { type: "local.user" }>, how?: FollowUp) => {
     if (!mustHold(state, key)) return false;
-    held.set(id, { bot: key, ...p });
+    held.set(id, { bot: key, ...p, gen: draftGen() });
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
@@ -860,34 +1162,43 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "watch.missed", bot, count: rows.length });
     opts.onWatchMissed?.(bot, rows, state);
   };
+  const shopChangedSince = (movesAtSend: number, shopAtSend: string | null) =>
+    shopMoves !== movesAtSend || (shopAtSend !== null && state.shops.current !== shopAtSend);
   const loadChat = async (bot: string) => {
     let res: ChatOpenResult;
     const since = now();
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       res = await bridge.request("chat.open", { bot });
     } catch (e) {
+      if (shopChangedSince(movesAtSend, shopAtSend)) return;
       // Without this the chat stays unloaded and the timeline shows "Loading…" forever (bot offline).
       dispatch({ type: "chat.failed", bot, message: errText(e) });
       throw e;
     }
+    if (shopChangedSince(movesAtSend, shopAtSend)) return;
     catchUpWatch(bot, res.messages);
     dispatch({ type: "chat.opened", bot, res, now: now(), since });
   };
   /** A bot outside the sidebar list: ask its existing Bot Chat for the prompts waiting on the person. The bridge
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
    *  listed, and a bot with no Bot Chat yet gets none (`existing_only`; it answers not_found, which is fine).
-   *  One peek per bot at a time. */
-  const peeking = new Set<string>();
+   *  One peek per bot per shop move (`shopMoves`): a peek sent after a move does not wait on one sent before it, whose answer is dropped. */
+  const peeking = new Map<string, number>();
   const peekAsks = async (bot: string) => {
-    if (peeking.has(bot)) return;
-    peeking.add(bot);
+    const movesAtSend = shopMoves;
+    if (peeking.get(bot) === movesAtSend) return;
+    peeking.set(bot, movesAtSend);
+    const shopAtSend = state.shops.current;
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
+      if (shopChangedSince(movesAtSend, shopAtSend)) return;
       catchUpWatch(bot, res.messages ?? []);
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */
     } finally {
-      peeking.delete(bot);
+      if (peeking.get(bot) === movesAtSend) peeking.delete(bot);
     }
   };
   /** Every bot outside the list whose chat is not loaded: asked at start, after a reconnect (events were missed),
@@ -1184,9 +1495,17 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       r = await bridge.request("shops.list", {});
     } catch (e) {
+      if (seq < listShown) return;
       // A runtime that says the person is signed out holds no shop of theirs: the account row and the switcher stop naming
-      // them (a deleted account's shop above all, item 124). Any other refusal keeps the list as it was.
-      if ((e as { code?: unknown } | null)?.code === "signed_out" && state.shops.list.length > 0) {
+      // them (a deleted account's shop above all, item 124). Confirmed signed-out or `unknown_op` workspace-less runtimes also
+      // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
+      const code = (e as { code?: unknown } | null)?.code;
+      // A signed-out answer is the newest word on the runtime, so an older list answering after it is dropped (seq < listShown below).
+      if (code === "signed_out") listShown = seq;
+      if (
+        (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
+        (code === "unknown_op" && !state.shops.loaded)
+      ) {
         dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
       }
       return;
@@ -1202,8 +1521,30 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
     // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
     // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
-    if (switching !== null && switching === asked) holdSwitch(null);
-    if (before.loaded && before.current !== state.shops.current) await showShop();
+    const lifted = switching !== null && switching === asked;
+    if (lifted) holdSwitch(null);
+    if (before.loaded && before.current !== state.shops.current) {
+      await showShop();
+    } else if (lifted) {
+      // If the switch settled back on the same workspace (`showShop()` did not run), re-read any online listed or selected
+      // chat, open thread, and unlisted watch peeks whose in-flight reads were dropped by `shopMoves += 1`.
+      const needsRead = (c: Chat | undefined) => (!c?.loaded || Boolean(c.stale)) && !c?.openError;
+      const rereadBots = new Set<string>();
+      for (const b of selectSidebarBots(state)) {
+        if (online(b) && needsRead(state.chats[b.name])) {
+          rereadBots.add(b.name);
+          void loadChat(b.name).catch(b.name === state.selectedBot ? fail : () => {});
+        }
+      }
+      if (state.selectedBot && !rereadBots.has(state.selectedBot) && needsRead(state.chats[state.selectedBot])) {
+        void loadChat(state.selectedBot).catch(fail);
+      }
+      if (state.ui.thread && state.selectedBot) {
+        const tKey = threadKey(state.selectedBot, state.ui.thread);
+        if (needsRead(state.chats[tKey])) void loadThread(state.selectedBot, state.ui.thread);
+      }
+      void Promise.allSettled(peekUnlisted());
+    }
   };
 
   /** Reads every page again for the shop now shown, as the start reads them: the team, the chat open with its asks, the
@@ -1280,14 +1621,18 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
+    const movesAtSend = shopMoves;
+    const shopAtSend = state.shops.current;
     try {
       const res = await threadReq("thread.open", { bot, thread });
+      if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
+      if (shopChangedSince(movesAtSend, shopAtSend)) return true;
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
       const gone = (e as { code?: unknown }).code === "thread_not_found";
       if (gone) missingThreads.add(key);
@@ -1509,6 +1854,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "queue.front", bot, id });
         return;
       }
+      const steerShop = localMetaById.get(id)?.shop ?? state.shops.current;
       dispatch({ type: "queue.steering", bot, id });
       let ok = false;
       let unknown = false;
@@ -1521,6 +1867,39 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // a clear refusal is sent normally after the turn; no answer at all (the bridge dropped, the bot went
         // offline, a timeout) may mean Hermes took it: never sent again on its own, the person decides
         unknown = !STEER_REFUSED.has((e as { code?: string } | null)?.code ?? "");
+      }
+      // A deliberate sign-out while Hermes answered (item 377): the cleanup took this row and ended its steering, and a steer of the next
+      // person's may be on its way now. This answer is about words that are gone, so it changes nothing: it would end that other steer's
+      // mark and steer its message a second time (CodeRabbit on #1180). If the steer was confirmed rejected, still clear any pending
+      // explicit ChatGPT dismissal that `drafts.cleared` preserved while steering was in flight; if delivery is unknown, record it under
+      // the originating workspace so a later post-send `chat.opened` retires any unmatched entry.
+      if (draftGen() !== p.gen) {
+        if (!ok && !unknown) {
+          if (droppedUnknownLocalIds.has(id)) {
+            discardLatestPendingAttempt(id);
+          } else {
+            clearLocalPendingExplicitDismissal(id);
+            localMetaById.delete(id);
+          }
+        } else if (!ok && unknown && isEphemeralMessageId(id)) {
+          const createdMs = localMetaById.get(id)?.createdMs ?? now();
+          recordDroppedUnknown(id, steerShop, bot, createdMs);
+        }
+        return;
+      }
+      if (!state.chats[bot]) {
+        if (!ok && !unknown) {
+          if (droppedUnknownLocalIds.has(id)) {
+            discardLatestPendingAttempt(id);
+          } else {
+            clearLocalPendingExplicitDismissal(id);
+            localMetaById.delete(id);
+          }
+        } else if (!ok && unknown && isEphemeralMessageId(id)) {
+          const createdMs = localMetaById.get(id)?.createdMs ?? now();
+          recordDroppedUnknown(id, steerShop, bot, createdMs);
+        }
+        return;
       }
       dispatch({ type: "queue.steered", bot, id, ok, now: now(), ...(unknown ? { unknown } : {}) });
       // a message typed while this one was steering: steered next, in order
@@ -1627,6 +2006,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
+        // Clear any active inline ChatGPT auto offer from the previous workspace only if this switch is still current.
+        if (switching === mine) clearChatgptAutoOfferOnScopeChange(shop);
       } catch (e) {
         fail(e);
       }
@@ -1634,6 +2015,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // does not lift it alone: a switch whose reply was lost may have moved the runtime all the same.
       mine.answered = true;
       await loadShops();
+      clearChatgptAutoOfferOnScopeChange(state.shops.current);
     },
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });
@@ -1911,7 +2293,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       await new Promise((r) => setTimeout(r, 0));
       const shop = cleanShop(cur.draft);
       const shopJson = JSON.stringify(shop);
-      const askPending = unanswered(shop);
       const prevShopRaw = readStored(SHOP_KEY);
       const prevAskRaw = readStored(FIRST_RUN_ASK_KEY);
       const restoreRaw = (key: string, prev: string | null) => {
@@ -1920,18 +2301,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       };
       writeStored(SHOP_KEY, shopJson);
       // Verify every required key before writing ONBOARDED_KEY: a store that takes the small marker but drops the larger
-      // profile or the skipped-question pending flag would otherwise skip setup or permanently drop Manut's follow-up.
+      // profile or the skipped-setup completion marker would otherwise skip setup or immediately re-prompt after Skip.
       let ready = readStored(SHOP_KEY) === shopJson;
-      if (ready && first && askPending) {
-        writeStored(FIRST_RUN_ASK_KEY, "pending");
-        ready = readStored(FIRST_RUN_ASK_KEY) === "pending";
+      if (ready) {
+        // Completing or skipping optional setup suppresses the immediate repeated follow-up prompt on Home, on reload,
+        // and across workspace switches; optional setup remains reachable from Settings › General (UX G01, #1110).
+        writeStored(FIRST_RUN_ASK_KEY, "done");
+        ready = readStored(FIRST_RUN_ASK_KEY) === "done";
       }
       if (ready) writeStored(ONBOARDED_KEY, "1");
       // The workspace exists once this computer holds every required key. A computer that cannot keep it (no storage, or
       // full) restores partial writes, says so, and keeps what was typed, rather than claiming it was made.
       if (!ready || readStored(SHOP_KEY) !== shopJson || readStored(ONBOARDED_KEY) !== "1") {
         restoreRaw(SHOP_KEY, prevShopRaw);
-        if (first && askPending) restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
+        restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
         const now = state.ui.firstRun;
         if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
         return;
@@ -1939,29 +2322,28 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.shop", shop });
       dispatch({ type: "ui.firstRun", flow: null });
-      if (first) {
-        if (!askPending) removeStored(FIRST_RUN_ASK_KEY);
-        dispatch({ type: "ui.firstRunAsk", ask: askPending ? "pending" : null });
-      } else if (!askPending) {
-        // Re-running setup from Settings and answering the chips clears any pending in-chat follow-up.
-        writeStored(FIRST_RUN_ASK_KEY, "done");
-        dispatch({ type: "ui.firstRunAsk", ask: null });
-      }
-      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
-      dispatch({ type: "ui.hello", hello: first ? { asks: askPending } : null });
-      // The setup ends on Home, the first chat, wherever the app was behind it.
+      dispatch({ type: "ui.firstRunAsk", ask: null });
+      // Arm the one-time inline ChatGPT import offer for after the user's first result (never a blocking modal on Home).
+      if (first) armChatgptOffer();
+      // The first chat says hello once, after a first run only, without repeating the skipped optional setup prompt.
+      dispatch({ type: "ui.hello", hello: first ? { asks: false } : null });
+      // The setup ends on Home with the composer focused so the person can start their first conversation immediately.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
+      requestNewChat();
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
       if (!cur) return;
       keepShop(cur.draft);
+      writeStored(FIRST_RUN_ASK_KEY, "done");
       writeStored(ONBOARDED_KEY, "1");
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.firstRun", flow: null });
+      dispatch({ type: "ui.firstRunAsk", ask: null });
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
+      requestNewChat();
     },
     endHello: () => dispatch({ type: "ui.hello", hello: null }),
     async answerFirstRunAsk(answer) {
@@ -2373,6 +2755,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // The workspace the thread is in: a switch while the removal is on its way must not hand what the thread held to another workspace's box
       // (item 361).
       const shop = shopOf();
+      // And the session: a deliberate sign-out while the removal is on its way clears what the thread held, which must not come back after it
+      // (item 377, app/draftScope.ts `draftGen`).
+      const gen = draftGen();
       // its held rows (and its chat) go first: the archive ends the thread's turn, and that turn's end must not
       // drain them to the archived session
       goneThreads.add(key);
@@ -2385,7 +2770,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // not removed: the thread reads again, and what it held is back in its box, unsent
         goneThreads.delete(key);
         const typed = getDraft(key, shop).trim();
-        if (texts.length) {
+        if (texts.length && draftGen() === gen) {
           const back = [...texts, ...(typed ? [typed] : [])].join("\n");
           // The words are the thread's draft in its own workspace first, whichever is shown. The removal ran in the background, so no box may
           // be open for the thread to take them, and a switch before one opens lets go of what waits for a box (`ui.draft`, reducer.ts

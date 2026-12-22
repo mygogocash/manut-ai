@@ -16,7 +16,7 @@
     "@manut/promptpay": "workspace:*",
     "@manut/shop-memory": "workspace:*",
     "@manut/ui-kit": "workspace:*",
-    "@xterm/addon-fit": "0.12.0-beta.334",
+    "@xterm/addon-fit": "0.12.0-beta.336",
     "@xterm/xterm": "6.1.0-beta.340",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",

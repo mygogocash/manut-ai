@@ -5,7 +5,7 @@
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
 import { openTransition, decideTransition, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Trigger } from "@manut/routine-rules";
-import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, pick as pickFact, propose, remember as rememberFact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
+import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, notUsedReason, pick as pickFact, propose, remember as rememberFact, type Fact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
 import { vi } from "vitest";
 import { cacheKey, encodeSnapshot, NoKeychain, openFile, sealFile, type CacheStore } from "./cache";
 import { TICKET_PROTOCOL, type FeedSocket } from "./feed";
@@ -1080,8 +1080,14 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
 }
 
 /** What apps/api's `memory.ts` answers a session: its own shop's facts (`GET /v1/memory`) and the owner's four changes, each a body of
- *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. */
+ *  exactly the fields it reads, through the package. A helper's session is 403 `owner_only`. A fact whose words look private, kept
+ *  from before item 364, carries `notUsed` with the reason on the way out (item 378), as the API adds it, and the record is left as
+ *  it was. */
 function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: () => number): void {
+  const shown = (f: Fact) => {
+    const reason = notUsedReason(f);
+    return reason ? { ...f, notUsed: reason } : f;
+  };
   const STATUS: Record<string, number> = {
     invalid_text: 400, looks_like_password: 400, looks_like_card_number: 400, looks_like_id_number: 400, invalid_source: 400,
     not_found: 404, already_known: 409, forgotten: 409, full: 409, wrong_state: 409,
@@ -1092,11 +1098,11 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
   api.on("GET", "/v1/memory", (req) =>
     owned(req, (shop) => {
       const state = stateOf(shop);
-      return { status: 200, json: { tenant: shop, facts: state.facts, forgottenCount: state.forgotten.length } };
+      return { status: 200, json: { tenant: shop, facts: state.facts.map(shown), forgottenCount: state.forgotten.length } };
     }),
   );
   type Done = { ok: true; state: MemoryState; reply: unknown } | { ok: false; reason: string };
-  const fact = (r: Result): Done => (r.ok ? { ok: true, state: r.state, reply: r.fact } : { ok: false, reason: r.reason });
+  const fact = (r: Result): Done => (r.ok ? { ok: true, state: r.state, reply: shown(r.fact) } : { ok: false, reason: r.reason });
   const change = (path: string, keys: readonly string[], run: (state: MemoryState, body: Record<string, unknown>) => Done) =>
     api.on("POST", path, (req) =>
       owned(req, (shop) => {
@@ -1114,7 +1120,7 @@ function ownerMemoryRoutes(api: FakeApi, served: ServedShops, owned: Owned, now:
   // "Which is right?" (item 237w): answers both sides, as the API does.
   change("/v1/memory/pick", ["id"], (state, body) => {
     const r = pickFact(state, body.id as string, now());
-    return r.ok ? { ok: true, state: r.state, reply: { fact: r.fact, overruled: r.overruled } } : { ok: false, reason: r.reason };
+    return r.ok ? { ok: true, state: r.state, reply: { fact: shown(r.fact), overruled: shown(r.overruled) } } : { ok: false, reason: r.reason };
   });
   change("/v1/memory/correct", ["id", "text"], (state, body) => fact(correctFact(state, body.id as string, body.text as string, now())));
   const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();

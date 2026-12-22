@@ -1,6 +1,6 @@
 // What a chat belongs to, for the chips the box carries (carry.ts `Scope`, item 97). A team chat and its threads belong to the shop
-// every page shows: the store drops their chats and threads when another shop is shown (state/store.ts, `shop.switched`), but a
-// chip is kept by chat key, and a member's key ("buddy") is the same in every shop, so the chip names its shop. A coding chat
+// every page shows. A chip names its source shop even when its box is filed under a workspace, so the destination
+// can refuse another shop's words independently of where the chip was kept. A coding chat
 // belongs to no shop, and runs as one account of its agent (Settings › Providers › Accounts): its chips name that account.
 import type { AccountGroup } from "../../lib/protocol";
 import { ACCOUNT_CLI, accountFor } from "../../sessions/sessions";

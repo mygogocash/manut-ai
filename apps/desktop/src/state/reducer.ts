@@ -143,9 +143,12 @@ export type Action =
       posted?: boolean;
       /** Shown before it is handed to the agent: no turn that starts meanwhile has read it (see `local.handoff`). */
       preparing?: boolean;
+      /** On its way out for the person and not handed over yet, so a deliberate sign-out takes it (the row's `leaving`, item 377); the
+       *  hand-over (`local.handoff`) or a failure clears it. */
+      leaving?: boolean;
     }
-  /** Row `id` is being handed to the agent now: it can be the row a turn starts with. */
-  | { type: "local.handoff"; bot: string; id: string }
+  /** Row `id` is being handed to the agent now: it can be the row a turn starts with (refreshing `ts` and final wire `sent` when supplied). */
+  | { type: "local.handoff"; bot: string; id: string; now?: number; sent?: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
@@ -160,6 +163,8 @@ export type Action =
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
+  /** A deliberate sign-out cleared what was half done (item 377, app/signOutClear.ts). */
+  | { type: "drafts.cleared" }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers; ask_gen?: number }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "peek.loading"; id: string }
@@ -793,6 +798,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
             ...(a.skills?.length ? { skills: a.skills } : {}),
             ...(a.posted ? { posted: true } : {}),
             ...(a.preparing ? { preparing: true } : {}),
+            ...(a.leaving ? { leaving: true } : {}),
             ...(a.held ? { held: true } : {}),
             ...(a.held && a.steer ? { autoSteer: true } : {}),
           },
@@ -801,8 +807,21 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
     case "local.handoff":
-      return state.chats[a.bot]
-        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id && i.preparing ? (({ preparing: _p, ...m }) => m)(i) : i))))
+      return state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id && (i.preparing || i.leaving))
+        ? touchChat(state, a.bot, (c) =>
+            withItems(
+              c,
+              c.items.map((i) =>
+                i.kind === "user" && i.id === a.id
+                  ? (({ preparing: _p, leaving: _l, ...m }) => ({
+                      ...m,
+                      ...(a.now !== undefined ? { ts: a.now / 1000 } : {}),
+                      ...(a.sent !== undefined ? { sent: a.sent } : {}),
+                    }))(i)
+                  : i,
+              ),
+            ),
+          )
         : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
@@ -812,7 +831,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
           c,
-          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, ...m }) => ({ ...m, error: a.error }))(i) : i)),
+          c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, leaving: _l, ...m }) => ({ ...m, error: a.error }))(i) : i)),
         ),
         ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
       }));
@@ -823,6 +842,7 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
     case "queue.steered":
     case "queue.resend":
     case "queue.idle":
+    case "queue.unsent":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event":
       return reduceEvent(state, a.ev, a.now);
@@ -1112,6 +1132,38 @@ function reduceApp(state: AppState, a: Action): AppState | undefined {
         draft,
       };
       return { ...state, botsRead: "pending", chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
+    }
+    case "drafts.cleared": {
+      // A deliberate sign-out (item 377): the messages each chat holds to send after its running answer, and the steers that may not have
+      // reached the bot, are words the person wrote that have not gone. A restart would put them back in the box (`heldDrafts`), and a
+      // sign-in would send the held ones once the chat is read again, so they leave the chat as Delete takes one (`queue.drop`). Words the
+      // app was putting in a box that no box has taken (`ui.draft`) go too. A steer already on its way to the bot cannot be called back: its row goes
+      // like the others (`queue.drop` ends the steering, so a message typed after it can be steered at once), and its late answer changes
+      // nothing, since its steer compares the sign-out count it was held under and drops the answer (createStore.ts `queueSteer`; CodeRabbit on
+      // #1180).
+      // A held message the app took out of the queue to send and has not handed over yet (`leaving`: its files are read and attached, or its
+      // session's files kept, first) goes now too, with the chat's wait for its turn (`queue.unsent`), rather than when that work ends: its send
+      // stops at its next look at `draftGen` (CodeRabbit on #1180). One handed over stays, as what became of it is the bot's to say.
+      // So does each box's "Reply there" chip (`replyTo`): it is part of the next message, which it would send into the conversation the person
+      // picked, and the box made again after the sign-out reads it from here, not from its own state. Only this cleanup dispatches the action,
+      // so a session that only ran out keeps its chips with its typing.
+      let changed = false;
+      const chats: AppState["chats"] = {};
+      for (const [k, c] of Object.entries(state.chats)) {
+        const waiting = [...(c.queue ?? []), ...c.items.flatMap((i) => (i.kind === "user" && i.steerUnknown ? [i.id] : []))];
+        const leaving = c.items.flatMap((i) => (i.kind === "user" && i.leaving ? [i.id] : []));
+        const dropped = waiting.reduce((at, id) => reduceQueue(at, { type: "queue.drop", bot: k, id }), c);
+        chats[k] = leaving.reduce((at, id) => reduceQueue(at, { type: "queue.unsent", bot: k, id }), dropped);
+        if (chats[k] !== c) changed = true;
+      }
+      const chipped = Object.values(state.replyTo).some((chip) => chip !== null);
+      if (!changed && !state.ui.draft && !chipped) return state;
+      return {
+        ...state,
+        chats: changed ? chats : state.chats,
+        replyTo: chipped ? {} : state.replyTo,
+        ui: state.ui.draft ? { ...state.ui, draft: null } : state.ui,
+      };
     }
     case "elsewhere":
       return {

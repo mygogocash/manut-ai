@@ -94,6 +94,8 @@
 .pal-h {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-height: 32px;
   margin-bottom: 2px;
   padding: 0 10px;
@@ -101,6 +103,80 @@
   background: var(--aui-subtle);
   color: var(--aui-muted);
   font-size: var(--fs-13);
+}
+.pal-h-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pal-h-note {
+  flex: none;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.pal-ws {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 4px;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
+.pal-ws-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pal-skel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px;
+}
+.pal-skel-bar {
+  display: block;
+  height: 12px;
+  border-radius: var(--rad-sm);
+  background: var(--aui-subtle);
+}
+.pal-recovery {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 0 2px;
+  border-top: 1px solid var(--line);
+}
+.pal-src {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--rad);
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+  background: var(--aui-subtle);
+}
+.pal-src-failed {
+  color: var(--aui-danger);
+  background: var(--errbg);
+}
+.pal-src-offline {
+  color: var(--aui-warning);
+  background: var(--warnbg);
+}
+.pal-src-msg {
+  flex: 1;
+  min-width: 0;
+}
+.pal-retry {
+  flex: none;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: var(--fs-12);
 }
 .pal-row {
   display: flex;

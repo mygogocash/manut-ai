@@ -9,6 +9,7 @@
   margin: 8px 10px 0;
 }
 .as-form {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -77,8 +78,33 @@
 .as-form .as-err {
   margin: 0;
 }
+/* format-check polite live region: stays mounted for screen readers and collapses out of flex flow when idle */
+.as-check {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  font-size: var(--fs-13);
+}
+.as-check:empty {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.as-check-ok {
+  background: var(--okbg);
+  color: var(--aui-success);
+}
+.as-check-busy {
+  background: var(--soft);
+  color: var(--aui-muted);
+}
 .as-acts {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 /* the one question before a removal, under the row it is about */

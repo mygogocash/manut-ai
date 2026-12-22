@@ -329,4 +329,47 @@ cd "${l.lead}" && echo moved > moved.txt && git add moved.txt && git commit -qm 
       assert.match(r.log, /TRAIN must be/);
     }
   });
+
+  it("skips individual head CI checks when TRAIN_SKIP_HEAD_CI=1, still runs train CI, and stays opt-in", () => {
+    const l = lane("skip-head-ci");
+    const before = l.remote("alpha");
+    const heads = [1, 2].map((k) => l.item(k));
+    l.queue(1, 2);
+    // Neither entry has an individual head CI run on GitHub, as happens when OPEN_PR_SKIP_CI=1 is used.
+    writeFileSync(join(l.bin, "runs.json"), "[]");
+    // Default and TRAIN_SKIP_HEAD_CI=0 still refuse to start a train when the front is not green on its head.
+    assert.equal(l.run().status, 1);
+    assert.equal(l.run({ TRAIN_SKIP_HEAD_CI: "0" }).status, 1);
+    assert.deepEqual(l.dispatched(), []);
+    assert.equal(l.remote("alpha"), before);
+    // With TRAIN_SKIP_HEAD_CI=1, the entries share the train's full CI run and merge once that train is green.
+    const r = l.run({ TRAIN_SKIP_HEAD_CI: "1" });
+    assert.equal(r.status, 0, r.log + r.err);
+    assert.deepEqual(l.dispatched(), [`train/${before.slice(0, 8)}-2`]);
+    assert.equal(l.remote("alpha^2"), heads[1]);
+    assert.equal(l.remote("alpha~1^2"), heads[0]);
+    assert.equal(l.remote("alpha~2"), before);
+    for (const ref of ["alpha~1", "alpha"]) {
+      assert.match(l.message(ref), /individual head CI skipped via TRAIN_SKIP_HEAD_CI=1/);
+    }
+    assert.equal(l.file("merge-queue.txt"), "");
+  });
+
+  it("still requires green train CI and bisects on red when TRAIN_SKIP_HEAD_CI=1", () => {
+    const l = lane("skip-head-ci-red");
+    const before = l.remote("alpha");
+    const heads = [1, 2, 3].map((k) => l.item(k));
+    l.queue(1, 2, 3);
+    // Remove all per-head CI runs and mark #43 as failing on the train run.
+    writeFileSync(join(l.bin, "runs.json"), "[]");
+    l.bad(43);
+    const r = l.run({ TRAIN_SKIP_HEAD_CI: "1" });
+    assert.equal(r.status, 0, r.log + r.err);
+    const short = before.slice(0, 8);
+    assert.deepEqual(l.dispatched(), [`train/${short}-3`, `train/${short}-2`]);
+    assert.equal(l.remote("alpha^2"), heads[1]);
+    assert.equal(l.remote("alpha~1^2"), heads[0]);
+    assert.equal(l.remote("alpha~2"), before);
+    assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\n");
+  });
 });

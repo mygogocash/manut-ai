@@ -660,13 +660,13 @@ describe("Depot runner assignments (ticket 490)", () => {
     }
   });
 
-  it("gives the short CI jobs two CPUs and the test jobs four, with the Rust matrix choosing its own runner", () => {
+  it("runs every non-Rust CI job on GitHub-hosted ubuntu-latest, with the Rust matrix choosing its own runner", () => {
     const ci = workflow("ci");
     for (const name of ["changes", "typecheck", "lint", "e2e-summary", "result"]) {
-      assert.equal(runner(job(ci, name)), "depot-ubuntu-24.04", name);
+      assert.equal(runner(job(ci, name)), "ubuntu-latest", name);
     }
     for (const name of ["api", "web", "desktop", "packages", "e2e", "web-phones"]) {
-      assert.equal(runner(job(ci, name)), "depot-ubuntu-24.04-4", name);
+      assert.equal(runner(job(ci, name)), "ubuntu-latest", name);
     }
     assert.equal(runner(job(ci, "rust")), "${{ matrix.os }}");
     assert.match(job(ci, "e2e"), /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
@@ -674,13 +674,13 @@ describe("Depot runner assignments (ticket 490)", () => {
     assert.match(job(ci, "web-phones"), /playwright test[^\n]*--workers=3\b/);
   });
 
-  it("sizes CodeQL's runner by language without omitting a language", () => {
+  it("runs every CodeQL language on ubuntu-latest without omitting a language", () => {
     const analyze = job(workflow("codeql"), "analyze");
     assert.equal(runner(analyze), "${{ matrix.os }}");
     assert.deepEqual([...analyze.matchAll(/- language: ([^\n]+)\n {12}os: ([^\n]+)/g)].map((m) => [m[1], m[2]]), [
-      ["actions", "depot-ubuntu-24.04"],
-      ["javascript-typescript", "depot-ubuntu-24.04-4"],
-      ["rust", "depot-ubuntu-24.04-8"],
+      ["actions", "ubuntu-latest"],
+      ["javascript-typescript", "ubuntu-latest"],
+      ["rust", "ubuntu-latest"],
     ]);
   });
 
@@ -743,6 +743,6 @@ describe("the Rust legs a run checks (item 201)", () => {
     assert.equal(out.status, 0, out.stderr);
     const line = out.stdout.split("\n").find((l) => l.startsWith("rust_matrix="));
     assert.ok(line, out.stdout);
-    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS.filter((leg) => leg.os === "depot-ubuntu-24.04-8"));
+    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest"));
   });
 });

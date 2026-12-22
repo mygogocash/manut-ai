@@ -16,12 +16,14 @@
 // quoted as a patch fragment with their `+` and `-`. A range of deleted lines is numbered as the file was before the change, and
 // says so. Nothing is sent by adding it: the chip waits above the box like any other.
 //
-// Kept on this computer by chat key (`manut.box.carry`), beside that chat's unsent text (app/drafts.ts), so a restart keeps
+// Kept on this computer by workspace and chat (`manut.box.carry`), beside that chat's unsent text (app/drafts.ts), so a restart keeps
 // them. Each chip carries the shop or the coding account it was made under (`Scope`): a chip made under one is refused, and
 // never sent, in a chat under another (`scopeRefusal`). Since item 121 a chip also carries every shop whose chat's context the
 // chat it came from took in (`through`, kept by chat as `manut.box.through` when a send takes chips), so a shop's context
 // cannot reach another shop by way of a coding chat: it is refused anywhere one of those shops differs.
 import { useSyncExternalStore } from "react";
+import { SHOP_SEP } from "../../app/draftCut";
+import { isShopId, isUnfiled, onAdopt, onShopMoved, shopOf, slotOf } from "../../app/draftScope";
 import { t } from "../../i18n";
 import { changes } from "../../lib/changes";
 import { isSafeKey, ownOf } from "../../lib/safeKey";
@@ -308,28 +310,74 @@ let byChat: Record<string, Carried[]> = parseCarry(storage()?.getItem(CARRY_KEY)
 const listeners = changes();
 const EMPTY: readonly Carried[] = Object.freeze([]);
 
+function saveCarry(): void {
+  try {
+    storage()?.setItem(CARRY_KEY, JSON.stringify(byChat));
+  } catch {
+    /* With no storage or a full one, changes hold for this run. */
+  }
+  listeners.emitSnapshot();
+}
+
+// Old boxes could mix chips from several shops. A named chip goes home, and the first workspace takes the
+// rest, once. A coding chat keeps its plain key. Existing scoped chips get first claim on the box's limits.
+function adoptCarry(shop: string): void {
+  let changed = false;
+  for (const [key, chips] of Object.entries(byChat)) {
+    if (!isUnfiled(key)) continue;
+    const waiting: Carried[] = [];
+    for (const chip of chips) {
+      const named = chip.scope.shop;
+      if (!named && !shop) {
+        waiting.push(chip);
+        continue;
+      }
+      changed = true;
+      if (named && !isShopId(named)) continue;
+      const to = slotOf(key, named || shop);
+      const kept = ownOf(byChat, to) ?? [];
+      if (!kept.some((c) => c.id === chip.id)) byChat[to] = addCarried(kept, chip).list;
+    }
+    if (waiting.length) byChat[key] = waiting;
+    else delete byChat[key];
+  }
+  if (changed) saveCarry();
+}
+
+onAdopt(adoptCarry);
+onShopMoved(listeners.emitSnapshot);
+// Hide named legacy chips before the first box draws, even if the workspace list is still loading.
+adoptCarry(shopOf(""));
+
 /** Tests: where the chips are kept, read again from it (null: the browser's own). */
 export function setCarryStorage(s: CarryStorage | null): void {
   storage = s ? () => s : browserStorage;
   byChat = parseCarry(storage()?.getItem(CARRY_KEY) ?? null);
   through = parseThrough(storage()?.getItem(THROUGH_KEY) ?? null);
+  adoptCarry(shopOf(""));
   listeners.emitSnapshot();
 }
 
-export const getCarried = (key: string): readonly Carried[] => ownOf(byChat, key) ?? EMPTY;
+const chatKey = (key: string) => isSafeKey(key) && !key.includes(SHOP_SEP);
 
-export function setCarried(key: string, list: readonly Carried[]): void {
-  if (!isSafeKey(key)) return;
-  const next = { ...byChat };
-  if (list.length) next[key] = [...list];
-  else delete next[key];
-  byChat = next;
-  try {
-    storage()?.setItem(CARRY_KEY, JSON.stringify(byChat));
-  } catch {
-    /* no storage, or full: the chips hold for this run */
-  }
-  listeners.emitSnapshot();
+export function getCarried(key: string, shop?: string): readonly Carried[] {
+  return chatKey(key) ? ownOf(byChat, slotOf(key, shop)) ?? EMPTY : EMPTY;
+}
+
+/** A deliberate sign-out (item 377, app/signOutClear.ts): the chips every chat's box carries go, in storage too, as they are part of the
+ *  next message (a note holds the person's own words). What the chats took in (`through`) stays: it says which shops a chat's sent
+ *  context passed through, which is what refuses a chip in another shop (item 121), and holds no words. */
+export function forgetCarried(): void {
+  byChat = {};
+  saveCarry();
+}
+
+export function setCarried(key: string, list: readonly Carried[], shop?: string): void {
+  if (!chatKey(key)) return;
+  const slot = slotOf(key, shop);
+  if (list.length) byChat[slot] = [...list];
+  else delete byChat[slot];
+  saveCarry();
 }
 
 /** Add `chip` to chat `key`'s box; the reason when it was not added. */
@@ -387,12 +435,12 @@ export function withThrough(key: string, scope: Scope): Scope {
 }
 
 /** Chat `key`'s chips, for its box. */
-export function useCarried(key: string): readonly Carried[] {
+export function useCarried(key: string, shop?: string): readonly Carried[] {
   return useSyncExternalStore(
     (l) => {
       return listeners.subscribe(l);
     },
-    () => getCarried(key),
-    () => getCarried(key),
+    () => getCarried(key, shop),
+    () => getCarried(key, shop),
   );
 }

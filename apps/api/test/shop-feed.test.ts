@@ -912,7 +912,9 @@ describe("a task's own changes", () => {
     const quiet: [string, string][] = [["GET", "/"], ["GET", "/listing"], ["GET", "/requests"], ["GET", "/requests/r1"],
       ["POST", "/attempts/a1/heartbeat"], ["POST", "/attempts/a1/steps"], ["POST", "/attempts/a1/events"],
       ["POST", "/attempts/a1/outpost-events"], ["POST", "/prune"], ["DELETE", "/wipe"], ["POST", "/detach-company"],
-      ["PUT", "/attempts"], ["POST", "/attempts/a1/draft/extra"], ["POST", "/requests/r1"]];
+      ["PUT", "/attempts"], ["POST", "/attempts/a1/draft/extra"], ["POST", "/requests/r1"],
+      // A removed member's requests ping only when one was withdrawn, from the route itself (item 373).
+      ["POST", "/requests/withdraw"]];
     for (const [method, path] of touching) expect(touchesFeed(method, path), `${method} ${path}`).toBe(true);
     for (const [method, path] of quiet) expect(touchesFeed(method, path), `${method} ${path}`).toBe(false);
   });

@@ -8,14 +8,17 @@ import { LANGS, setLang, t } from "../i18n";
 import type { MemoryFact, MemorySource } from "../runtime/memory";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import {
+  asksAgain,
   correctionReady,
   groupFacts,
   keptLooksPrivate,
+  keptPrivateReason,
   MEMORY_START,
   memoryCallsFor,
   memoryDo,
   memoryReduce,
   memoryStep,
+  notUsedText,
   refusalText,
   rememberReady,
   sourceLine,
@@ -38,6 +41,7 @@ const fact = (id: string, text: string, status: MemoryFact["status"] = "confirme
   disputes: null,
   at: day(2026, 11, 1),
   correctedAt: null,
+  notUsed: null,
   ...over,
 });
 
@@ -212,6 +216,26 @@ describe("Correct and Forget ask once more, in place, before anything is done", 
     expect(act(s, { type: "cancel" }).error).toBeNull();
   });
 
+  // Item 364b: a fact that went before its question was answered has nothing left to ask about, so the question goes with its
+  // row, unlike a refusal of the yes, which keeps the question to try again.
+  it("closes the question with the words saying why when the fact is gone before its question is answered", () => {
+    const typed = act(start, { type: "add", text: "We ship on weekdays" });
+    const s = act(typed, { type: "forget", fact: "f2" }, { type: "begin" }, { type: "closed", message: t("memory.refuse.not_found") });
+    expect(s).toEqual({ ask: null, add: "We ship on weekdays", busy: false, error: "That fact is gone already." });
+    expect(act(s, { type: "begin" }).error).toBeNull();
+    // Another row's question can be asked at once, since nothing is left on its way.
+    expect(act(s, { type: "forget", fact: "f3" })).toEqual({ ...typed, ask: { kind: "forget", fact: "f3" } });
+  });
+
+  // Item 364b's review: a question's own request that was refused would be refused again for the same words, so only one that got
+  // no answer the page could read is opened again.
+  it("asks again only after a question's own request got no answer the page could read", () => {
+    for (const code of ["offline", "unavailable", "internal"]) expect(asksAgain(code), code).toBe(true);
+    for (const code of ["fact_changed", "owner_only", "no_shop", "invalid_text", "signed_out", "not_found", "approval_required", "removed", undefined]) {
+      expect(asksAgain(code), String(code)).toBe(false);
+    }
+  });
+
   it("leaves another row's open question alone when a fact is confirmed with It's true", () => {
     const s = act(start, { type: "forget", fact: "f1" }, { type: "begin" }, { type: "done", what: "confirm" });
     expect(s.ask).toEqual({ kind: "forget", fact: "f1" });
@@ -378,7 +402,8 @@ describe("an action the owner takes, applied to the list the page shows", () => 
       const step = await memoryDo(calls, ghost, todo);
       expect(step.facts.map((f) => f.id), todo.what).toEqual(facts.map((f) => f.id));
       expect(JSON.stringify(step), todo.what).not.toContain("already gone");
-      expect(step.action, todo.what).toEqual({ type: "failed", message: "That fact is gone already." });
+      // A Forget's question closes with it (nothing is left to answer); the others keep theirs to say why.
+      expect(step.action, todo.what).toEqual({ type: todo.what === "forget" ? "closed" : "failed", message: "That fact is gone already." });
     }
   });
 
@@ -454,6 +479,13 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
   };
   const facts = [{ id: "f1", text: "Free shipping", status: "confirmed", source: { kind: "owner" }, at: 1, correctedAt: null } as MemoryFact];
 
+  it("closes a question that has nothing left to answer, keeping its words to say why, and keeps what was typed", () => {
+    const asked = memoryReduce(memoryReduce(memoryReduce(MEMORY_START, { type: "add", text: "We ship on weekdays" }), { type: "forget", fact: "f1" }), { type: "begin" });
+    expect(memoryReduce(asked, { type: "closed", message: "That fact is gone already." })).toEqual({ ask: null, add: "We ship on weekdays", busy: false, error: "That fact is gone already." });
+    // A refusal of the yes leaves the question open, to try again.
+    expect(memoryReduce(asked, { type: "failed", message: "No" }).ask).toEqual({ kind: "forget", fact: "f1" });
+  });
+
   it("forgets what was asked or typed about the last shop", () => {
     let ui = memoryReduce(MEMORY_START, { type: "add", text: "We ship on weekdays" });
     ui = memoryReduce(ui, { type: "forget", fact: "f1" });
@@ -477,8 +509,10 @@ describe("another shop is shown, and a change whose end the page cannot tell", (
 
   it("says a fact is gone only of a fact: of a new one, `not_found` is the shop, in the runtime's own words", async () => {
     const forgot = await memoryDo(refuses("not_found", "That is not in this shop any more."), facts, { what: "forget", fact: "f1" });
-    expect(forgot.action).toEqual({ type: "failed", message: t("memory.refuse.not_found") });
+    // Its row goes, and so does its question, with the words that say why (item 378's review).
+    expect(forgot.action).toEqual({ type: "closed", message: t("memory.refuse.not_found") });
     expect(forgot.facts).toEqual([]);
+    expect(forgot.reread).toBe(true);
     const told = await memoryDo(refuses("not_found", "That is not in this shop any more."), facts, { what: "remember", text: "x" });
     expect(told.action).toEqual({ type: "failed", message: "That is not in this shop any more." });
     expect(told.facts).toEqual(facts);
@@ -589,6 +623,9 @@ describe("Memory's doubts on the page (item 237w)", () => {
     expect(keptLooksPrivate("Open until 8")).toBe(false);
     // Too long to be a fact's words is not a kind of private words.
     expect(keptLooksPrivate("x".repeat(MAX_TEXT + 1))).toBe(false);
+    // The kind, which the doubt card says beside a side the API says nothing of (made-up numbers).
+    expect(["Ships in 2 days, PIN 4821", "Pay to card 4111 1111 1111 1111", "Owner's ID 1-2345-67890-12-1", "Open until 8", "x".repeat(MAX_TEXT + 1)].map(keptPrivateReason))
+      .toEqual(["looks_like_password", "looks_like_card_number", "looks_like_id_number", null, null]);
   });
 
   it("a pick whose answer was lost says it could not be confirmed, changes nothing shown, and reads the list again", async () => {
@@ -598,5 +635,64 @@ describe("Memory's doubts on the page (item 237w)", () => {
       expect(step.action, code).toEqual({ type: "failed", message: t("memory.doubt.lost") });
       expect(step.reread, code).toBe(true);
     }
+  });
+});
+
+describe("a fact the team keeps but does not use for its words (item 378)", () => {
+  /** A fact kept before item 364 whose words the API names as not used, as `memory.list` reads it. */
+  const kept = (id: string, status: MemoryFact["status"], notUsed: MemoryFact["notUsed"] = "looks_like_password", over: Partial<MemoryFact> = {}) =>
+    fact(id, `Door PIN 4821 (${id})`, status, { kind: "owner" }, { notUsed, ...over });
+  /** Calls whose Forget answers that `id` is gone, and that refuse everything else. */
+  const forgetting = (): MemoryCalls => {
+    const no = async (): Promise<never> => {
+      throw { code: "internal", message: "" };
+    };
+    return { memoryRemember: no, memoryConfirm: no, memoryPick: no, memoryCorrect: no, memoryForget: async (id) => ({ fact: id }) };
+  };
+
+  it("puts it in its own group whatever its state, never with what the team uses, waits on, checks or did not pick", () => {
+    const strange = kept("f6", "archived" as MemoryFact["status"], "other");
+    const facts = [fact("f1", "Closed on Mondays"), kept("f2", "confirmed"), kept("f3", "waiting", "looks_like_card_number"), kept("f4", "stale", "looks_like_id_number"), kept("f5", "overruled"), strange];
+    const g = groupFacts(facts);
+    expect(g.known.map((f) => f.id)).toEqual(["f1"]);
+    expect(g.notUsed.map((f) => f.id)).toEqual(["f2", "f3", "f4", "f5", "f6"]);
+    expect([...g.waiting, ...g.check, ...g.overruled, ...g.pairs.flat()]).toEqual([]);
+  });
+
+  it("keeps one side of a disagreement beside its other side, which the owner can still pick, and a side alone with the rest", () => {
+    const six = kept("f6", "disputed", "looks_like_password", { disputes: "f7" });
+    const seven = fact("f7", "Open until 8", "disputed", { kind: "owner" }, { disputes: "f6" });
+    const g = groupFacts([six, seven]);
+    expect(g.pairs.map(([a, b]) => [a.id, b.id])).toEqual([["f6", "f7"]]);
+    expect(g.notUsed).toEqual([]);
+    // Its other side gone, it is one more fact the team does not use, rather than one to check with Still true and Correct.
+    expect(groupFacts([six]).notUsed.map((f) => f.id)).toEqual(["f6"]);
+    expect(groupFacts([six]).check).toEqual([]);
+    expect(groupFacts([seven]).check.map((f) => f.id)).toEqual(["f7"]);
+  });
+
+  it("says the reason in the words a refused It's true says of the same fact, in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(notUsedText("looks_like_password"), lang).toBe(t("memory.refuse.kept_looks_like_password"));
+      expect(notUsedText("looks_like_card_number"), lang).toBe(t("memory.refuse.kept_looks_like_card_number"));
+      expect(notUsedText("looks_like_id_number"), lang).toBe(t("memory.refuse.kept_looks_like_id_number"));
+      expect(notUsedText("other"), lang).toBe(t("memory.notUsed.other"));
+      for (const k of ["memory.notUsed.title", "memory.notUsed.note", "memory.notUsed.tag", "memory.notUsed.other", "memory.notUsed.forgetAsk", "memory.notUsed.forgetAskOther"] as const) expect(t(k).trim(), `${lang} ${k}`).not.toBe("");
+    }
+  });
+
+  it("says of a reason this build cannot show that the fact is kept and not used, never that it is used", () => {
+    expect(notUsedText("other")).toMatch(/doesn't use it/);
+    expect(notUsedText("other")).not.toMatch(/password|card|ID number/i);
+  });
+
+  it("forgets it like any other fact: it leaves the list and every group, and nothing else moves", async () => {
+    const facts = [fact("f1", "Closed on Mondays"), kept("f2", "confirmed"), kept("f3", "waiting", "looks_like_card_number")];
+    const step = await memoryDo(forgetting(), facts, { what: "forget", fact: "f2" });
+    expect(step.action).toEqual({ type: "done", what: "forget" });
+    expect(step.facts.map((f) => f.id)).toEqual(["f1", "f3"]);
+    expect(groupFacts(step.facts).notUsed.map((f) => f.id)).toEqual(["f3"]);
+    expect(JSON.stringify(step.facts)).not.toContain("(f2)");
   });
 });

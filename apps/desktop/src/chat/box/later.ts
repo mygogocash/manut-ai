@@ -14,8 +14,9 @@
 //     asks first, in its chat and on Home: "This was waiting since <time>. Send it now?". A message never goes out long
 //     after the person meant it without their yes.
 // One message waits in a chat at a time. Cancel puts its words back in the chat's box. Waiting messages are kept on this
-// computer, so they come back after a restart.
+// computer, so they come back after a restart, until a sign-out the person chooses clears them (item 377, `forgetWaiting`).
 import { useSyncExternalStore } from "react";
+import { draftGen } from "../../app/draftScope";
 import type { AccountCli, AccountGroup } from "../../lib/protocol";
 import { changes } from "../../lib/changes";
 import { isSafeKey, ownOf } from "../../lib/safeKey";
@@ -153,6 +154,8 @@ const sending = new Set<string>();
 export async function sendWaiting(key: string, send: (key: string, text: string) => Promise<void>): Promise<boolean> {
   const w = waitingIn(key);
   if (!w || sending.has(key)) return false;
+  // A deliberate sign-out while it is on its way cleared the list (`forgetWaiting`): a failure after it puts nothing back.
+  const gen = draftGen();
   sending.add(key);
   try {
     const { [key]: _gone, ...rest } = all;
@@ -160,7 +163,7 @@ export async function sendWaiting(key: string, send: (key: string, text: string)
     await send(key, w.text);
     return true;
   } catch {
-    if (!ownOf(all, key)) put({ ...all, [key]: { ...w, late: true } });
+    if (draftGen() === gen && !ownOf(all, key)) put({ ...all, [key]: { ...w, late: true } });
     return false;
   } finally {
     sending.delete(key);
@@ -169,11 +172,22 @@ export async function sendWaiting(key: string, send: (key: string, text: string)
 
 /** One look at every waiting message: those due go out, those long past their reset wait for a yes. */
 export async function look(groups: readonly AccountGroup[] | null, nowMs: number, send: (key: string, text: string) => Promise<void>): Promise<void> {
-  for (const w of Object.values(all)) {
+  for (const seen of Object.values(all)) {
+    // Read again, as a send before it in this look waited: a Cancel or a deliberate sign-out meanwhile took it, and marking it to ask
+    // would put it back.
+    const w = waitingIn(seen.key);
+    if (!w) continue;
     const d = decide(w, groups, nowMs);
     if (d === "send") await sendWaiting(w.key, send);
     else if (d === "ask" && !w.late) put({ ...all, [w.key]: { ...w, late: true } });
   }
+}
+
+/** A deliberate sign-out (item 377, app/signOutClear.ts): every message kept to send when a limit resets goes, words and all, from every
+ *  coding chat and from this computer, so none is shown, sent or put back in a box (Cancel) afterwards. One already on its way has left
+ *  the list and is not called back. */
+export function forgetWaiting(): void {
+  put({});
 }
 
 /** Tests: read the saved messages again. */

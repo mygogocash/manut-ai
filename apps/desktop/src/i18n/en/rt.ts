@@ -125,6 +125,7 @@ export const rt = {
   "rt.ask.expired": "Expired at {time}",
   "rt.ask.ended": "No longer asked: the work it was for has stopped",
   "rt.ask.withdrawn": "Withdrawn: the team took it back",
+  "rt.ask.memberRemoved": "{name} was removed",
   "rt.ask.gone": "No longer waiting for an answer",
   "rt.ask.notOffered": "That answer is not offered here",
   "rt.ask.consent": "The workspace has not agreed yet to let Manut AI send for it",

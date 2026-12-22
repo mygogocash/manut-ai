@@ -34,6 +34,7 @@ import { suggestOn, suggestWorks } from "../lib/suggest";
 import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./titleWords";
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
+import { draftGen } from "../app/draftScope";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
 import { getHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type PastChat, type SessionHost } from "./host";
@@ -43,7 +44,7 @@ import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
 import { localBot } from "../peers/peerKey";
 import { askOpen, folderKey, getStore, notifyErrorsEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, asksIn, setChatRoute, setSessionKeyLookup, type ApprovalItem, type OutFile, type Store } from "../state/store";
 import { createSentFiles, type Prepared } from "./sentFiles";
-import { createSteerQueue } from "./steerQueue";
+import { createSteerQueue, SIGNED_OUT } from "./steerQueue";
 import { createWindowHeld, pageName } from "./windowHeld";
 import { createTerminals, loadXterm, type Adoptable, type Xterm } from "./terminals";
 import { isDaemonId, KEPT_GONE, KEPT_UNREACHABLE, type DaemonHeld } from "./term/daemon";
@@ -64,6 +65,7 @@ import { forgetChatPull, noteChatPull } from "../code/chatPull";
 import { taskHost, type TaskHost } from "../tasks/host";
 import { adoptPreviews as adoptRunningPreviews, forgetPreview, holdPreviewAdoption, previewKeyFor, releasePreviewAdoptionHold } from "../code/previewStore";
 import { forgetTermPreview } from "../code/termPreviewPane";
+import { forgetOwnerPreview } from "../code/ownerPreviewState";
 import { requestLaneScripts, withdrawLaneSetup } from "../code/laneScripts";
 import { continuesItself, flushResume, MAX_QUEUED_FIRST, MAX_QUEUED_TOTAL, type SavedQueued, type SavedSession } from "../app/resume";
 import { accountGroups } from "../settings/accounts/useAccounts";
@@ -1686,11 +1688,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     store: () => store(),
     keyOf: (id) => keys.get(id),
     isAgent: (id) => procs.get(id)?.kind === "agent",
-    input: (id, i) => input(id, i),
+    input: (id, i, still) => input(id, i, LOCAL_OWNER, undefined, still),
     dispatchChat: (id, ev) => dispatchChat(id, ev),
     note: (id, text) => note(id, text),
     steers: (id) => steersOf(rec(id)?.agent ?? ""),
     draftOf: (key) => getDraft(key),
+    refused: (e) => e instanceof RefusedSend,
   });
   const mustHoldHere = steerQueue.mustHold;
   const hold = steerQueue.hold;
@@ -1718,12 +1721,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  running turn, false when nothing was sent. While a turn runs it waits (the steer queue); with `how` "steer" (the chat
    *  box's Cmd+Enter or Settings' choice, chat/box/keys.ts) it is handed to the running turn at once, as its ↵ does, when
    *  the agent takes a steer and nothing waits ahead of it. `posted`: a card put these words here, they are not the person's own
-   *  typing, so the prompt history never learns the row (`local.user`'s `posted`). */
-  const send = async (id: string, text: string, how?: FollowUp, posted?: boolean): Promise<boolean> => {
+   *  typing, so the prompt history never learns the row (`local.user`'s `posted`). `gen`: the number of deliberate sign-outs the words
+   *  belong to (app/draftScope.ts `draftGen`), for a message manut held and now sends on the person's behalf (a lane window's, windowHeld.ts):
+   *  once a sign-out has moved it, the message is not handed over, even after the wait for the session's files, and its row goes at the
+   *  sign-out (item 377). A message the person sends from main's own box has none: its Send was pressed, and it is on its way. */
+  const send = async (id: string, text: string, how?: FollowUp, posted?: boolean, gen?: number): Promise<boolean> => {
     if (machineUpdateHeld()) return false;
     const t = text.trim();
     const key = keys.get(id);
     if (!t || !key) return false;
+    const ended = () => gen !== undefined && draftGen() !== gen;
+    if (ended()) return false;
     // one working agent in a lane: the box holds it while the chat it continues (or that continues it) works (item 97)
     if (waitsFor(id)) return false;
     const st = store();
@@ -1733,19 +1741,43 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if ((how ?? savedFollowUp("code")) === "steer" && chatOf(key)?.turn && chatOf(key)?.queue?.[0] === lid) await queuePick(id, lid, "steer");
       return true;
     }
-    st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), ...(posted ? { posted } : {}) });
-    // the first message that says something names the session until the agent or the person does
-    const r = rec(id);
-    if (r && !r.promptTitle) {
-      // what was typed names it, never the notes or another chat's context in front (item 97)
-      const pt = promptTitle(bareText(t));
+    // A message main sends for the person (`gen`) can still be stopped by a sign-out until it is handed over: its row is `leaving` until then,
+    // which a sign-out's cleanup takes at once, rather than when the wait for the session's files ends (CodeRabbit on #1180).
+    st.dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), ...(posted ? { posted } : {}), ...(gen !== undefined ? { leaving: true } : {}) });
+    // The first message that says something names the session until the agent or the person does: what was typed names it, never the notes
+    // or another chat's context in front (item 97). One from main's own box is on its way and names it at once; one main sends for the
+    // person names it only as it is handed over, so a message a sign-out stops leaves none of its words in the session's record (CodeRabbit
+    // on #1180).
+    const name = () => {
+      const r = rec(id);
+      const pt = r && !r.promptTitle ? promptTitle(bareText(t)) : "";
       if (pt) patchRec(id, { promptTitle: pt });
-    }
+    };
+    if (gen === undefined) name();
+    // Whether the hand-over began: from then on the message may have reached the agent.
+    let handed = false;
+    const handOver = () => {
+      handed = true;
+      if (gen === undefined) return;
+      name();
+      st.dispatch({ type: "local.handoff", bot: key, id: lid });
+    };
     try {
-      await input(id, { kind: "send", text: t, id: lid });
+      await input(id, { kind: "send", text: t, id: lid }, LOCAL_OWNER, undefined, () => {
+        if (ended()) return SIGNED_OUT;
+        // Nothing is awaited between this look and the hand-over.
+        handOver();
+        return null;
+      });
+      // and should the send have gone without asking `still`, it went all the same
+      if (!handed) handOver();
       return true;
     } catch (e) {
-      st.dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      // Stopped by a sign-out before its hand-over (CodeRabbit on #1180): no row is left to send the signed-out person's words again. One
+      // handed over before the sign-out may have reached the agent: its row stays, marked as any send that failed is, and nothing sends it
+      // again by itself.
+      if (ended() && !handed) st.dispatch({ type: "queue.unsent", bot: key, id: lid });
+      else st.dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
       return false;
     }
   };
@@ -1756,7 +1788,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const windowHeld = createWindowHeld({
     host,
     page: pageName(),
-    send: (id, text) => send(id, text, "queue"),
+    send: (id, text, gen) => send(id, text, "queue", undefined, gen),
     ready: (id) => {
       const p = procs.get(id);
       return p?.kind === "agent" && p.hostId !== undefined && keys.has(id);
@@ -1828,8 +1860,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         lid,
         { ...p.input, id: lid },
         () => store().dispatch({ type: "local.user", bot: key, id: lid, text: text.trim(), now: Date.now(), files: p.shown, held: true }),
-        // kept for a restart only once it went out (as showWithFiles does for a message sent at once)
-        () => sentFiles.keep(id, text.trim(), p.saved),
+        // kept for a restart only once it went out (as showWithFiles does for a message sent at once), and taken back when it is refused
+        // before the hand-over (a deliberate sign-out meanwhile among the reasons)
+        () => {
+          const mid = sentFiles.keep(id, text.trim(), p.saved);
+          return () => sentFiles.drop(id, mid);
+        },
       );
       return;
     }
@@ -1882,7 +1918,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         lid,
         { ...p.input, id: lid },
         () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), files: p.shown, held: true, posted: true }),
-        () => sentFiles.keep(id, t, p.saved),
+        () => {
+          const mid = sentFiles.keep(id, t, p.saved);
+          return () => sentFiles.drop(id, mid);
+        },
       );
       return null;
     }
@@ -3676,11 +3715,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // the lane's preview stops with its session, so no dev server of a closed lane runs on unseen
       forgetPreview(key);
       forgetTermPreview(key);
+      forgetOwnerPreview(key);
     } else {
       // A lane that ran without a chat key still stops its preview and drops its toggle preference on close.
       const termKey = previewKeyFor(id, null);
       forgetPreview(termKey);
       forgetTermPreview(termKey);
+      forgetOwnerPreview(termKey);
     }
     keys.delete(id);
     const was = state.list;

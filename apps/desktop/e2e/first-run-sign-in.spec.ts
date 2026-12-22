@@ -8,7 +8,7 @@
 // whose API has signing in by email off, as every environment does until it is turned on, they draw the one form.
 import { expect, test, type Page } from "@playwright/test";
 import { apiRequests, sentToSignIn, stubConnectedShell } from "./connectedShell";
-import { openMore, openSettings } from "./start";
+import { openSettings } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const origin = `http://127.0.0.1:${PORT}`;
@@ -98,7 +98,7 @@ test.describe("on a fresh install, which runs Practice", () => {
     await expect(page.getByTestId("frun-place-line")).toHaveAttribute("aria-checked", "true");
   });
 
-  test("asks skipped first-run questions once in Manut chat, keeps answers, and never asks again", async ({ page }) => {
+  test("suppresses repeated setup prompts after Skip across reload and workspace switch, while keeping Settings setup reachable", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await page.goto("/");
     await practiceCard(page).getByTestId("frun-continue").click();
@@ -106,35 +106,43 @@ test.describe("on a fresh install, which runs Practice", () => {
     await page.getByTestId("frun-next").click();
     await page.getByTestId("frun-skip").click();
 
-    // Home shows the hello hint and inline chip card immediately after skipping.
-    await expect(page.getByTestId("nc-hello-asks")).toBeVisible();
-    await expect(page.getByTestId("first-run-ask")).toHaveAttribute("data-where", "home");
-    expect(await fits(page), "Home card fits within window").toBe(true);
+    // Home lands directly on the focused composer with no repeated setup prompt and no blocking modal.
+    await expect(page.getByTestId("nc-hello-asks")).toHaveCount(0);
+    await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+    await expect(page.getByTestId("gpt-offer")).toHaveCount(0);
+    await expect(page.getByTestId("composer")).toBeFocused();
+    expect(await fits(page), "Home fits within window after Skip").toBe(true);
 
-    // Reloading without answering clears the one-time Home hello, while Manut's chat still asks once.
+    // Reloading and opening Manut's chat never re-shows the skipped prompt.
     await page.reload();
-    await page.getByTestId("menu-manut").click();
-    const ask = page.getByTestId("first-run-ask");
-    await expect(ask).toBeVisible();
-    await expect(ask).toHaveAttribute("data-where", "chat");
-    expect(await fits(page), "Chat card fits within window").toBe(true);
-
-    await page.getByTestId("fra-does-products").click();
-    await page.getByTestId("fra-place-line").click();
-    await page.getByTestId("first-run-ask-save").click();
-    await expect(page.getByTestId("first-run-ask-settled")).toHaveText("Saved. Manut will remember this.");
-
-    await page.getByTestId("first-run-ask-starter").first().click();
-    await expect(page.getByTestId("composer")).toHaveValue("Help me answer customers who write to me on LINE");
-
-    // Customize › What the team knows holds the confirmed owner fact remembered from the chat answer.
-    await openMore(page, "customize");
-    await expect(page.getByTestId("page-customize")).toContainText("Work: Sell things. People write on LINE.");
-
-    // Reopening after answering never asks again, and Settings › Set up again preserves the saved picks.
-    await page.reload();
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+    await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
     await page.getByTestId("menu-manut").click();
     await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+
+    // Switching workspaces and back never resurrects skipped or completed prompts.
+    const switcher = page.getByTestId("shop-switch");
+    await switcher.click();
+    const radios = page.getByTestId("shop-menu").getByRole("menuitemradio");
+    expect(await radios.count()).toBeGreaterThan(1);
+    await radios.nth(1).click();
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+    await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+    await switcher.click();
+    await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+    await expect(page.getByTestId("first-run-ask")).toHaveCount(0);
+
+    // Optional setup stays reachable from Settings › General › Set up again and saves picks.
+    await openSettings(page, "general");
+    await page.getByTestId("set-shop-setup").click();
+    await page.getByTestId("frun-next").click();
+    await page.getByTestId("frun-does-products").click();
+    await page.getByTestId("frun-place-line").click();
+    await page.getByTestId("frun-next").click();
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+    await expect(page.getByTestId("composer")).toBeFocused();
+
     await openSettings(page, "general");
     await page.getByTestId("set-shop-setup").click();
     await page.getByTestId("frun-next").click();

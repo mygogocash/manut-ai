@@ -52,10 +52,11 @@ describe("the type scale", () => {
     }
   });
 
-  it("moves with the text size setting on <html>, at the small and large steps", () => {
+  it("moves with the text size setting on <html>, at the small, large and largest steps", () => {
     expect(typeScaleCss).toMatch(/:root \{\s*--ui-scale: 1;/);
     expect(typeScaleCss).toMatch(/:root\[data-text="small"\] \{\s*--ui-scale: 0\.9333;/);
     expect(typeScaleCss).toMatch(/:root\[data-text="large"\] \{\s*--ui-scale: 1\.1333;/);
+    expect(typeScaleCss).toMatch(/:root\[data-text="largest"\] \{\s*--ui-scale: 1\.25;/);
   });
 
   it("is used for every size between 9px and 17px: no literal, so a larger text size grows every row and nothing is cut", () => {

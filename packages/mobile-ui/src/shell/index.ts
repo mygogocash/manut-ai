@@ -19,7 +19,7 @@ export { Composer, MESSAGE_MAX } from "../chat/Composer";
 // Voice (item 346b): Call's flag and voice mode on a conversation, for the web's own chat with Manut.
 export { useCall, type Call } from "../voiceui/useCall";
 export { voiceWords } from "../voiceui/words";
-export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
+export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreCloudChats, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
 export { CustomizeIcon, LockIcon, MacIcon, ScheduledIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
 // Live More and Settings controls (item 344a).

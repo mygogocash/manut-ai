@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { RoutineLastRun, RoutineProposal } from "../runtime/routines";
-import { lastRunLine, pressNeedsReread, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
+import { lastRunLine, partialProgressText, pressNeedsReread, ranNote, RunPresses, Turns, WORDS_START, WordsReads, wordsProblem, wordsReduce, type WordsUi } from "./routineWords";
 
 const BOOT = Date.UTC(2026, 10, 22, 3, 0) / 1000;
 /** A press's time, sent unchanged with every retry of that press, as the page sends it. */
@@ -125,6 +125,21 @@ describe("a routine's last run", () => {
     expect(lastRunLine(null, ZONE)).toEqual({ text: "Not run yet", bad: false, job: null });
     expect(lastRunLine("unknown", ZONE)).toEqual({ text: "Could not read the last run", bad: true, job: null });
     expect(lastRunLine(undefined, ZONE)).toBeNull();
+  });
+
+  it("shows partial delivery progress like '2 of 3 sent' and ignores complete or invalid progress shapes (item 365)", () => {
+    expect(partialProgressText({ sent: 2, total: 3 })).toBe("2 of 3 sent");
+    expect(partialProgressText({ sent: 3, total: 3 })).toBeNull();
+    expect(partialProgressText({ sent: 0, total: 3 })).toBeNull();
+    expect(partialProgressText({ sent: -1, total: 3 })).toBeNull();
+    expect(partialProgressText({ sent: 1.5, total: 3 })).toBeNull();
+    expect(lastRunLine(run({ status: "done", progress: { sent: 2, total: 3 } }), ZONE))
+      .toEqual({ text: "2 of 3 sent, 8 Dec, 09:00", bad: false, job: "task-1" });
+    expect(lastRunLine(run({ status: "failed", progress: { sent: 2, total: 3 } }), ZONE))
+      .toEqual({ text: "2 of 3 sent, 8 Dec, 09:00", bad: true, job: "task-1" });
+    // Complete 3 of 3 is not partial and renders as normal Ran line.
+    expect(lastRunLine(run({ status: "done", progress: { sent: 3, total: 3 } }), ZONE))
+      .toEqual({ text: "Ran 8 Dec, 09:00", bad: false, job: "task-1" });
   });
 });
 

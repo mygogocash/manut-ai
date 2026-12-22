@@ -6,10 +6,13 @@
 // nothing; the last block runs on a pick of Wait for it, where Enter holds the message and Cmd+Enter (`how: "steer"`)
 // steers that one in.
 import { describe, expect, it } from "vitest";
-import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat, type ReplyChip } from "./store";
+import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat, type OutFile, type ReplyChip } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
+import { raiseDraftGen } from "../app/draftScope";
 import { editBack } from "./queue";
+import { applyOpened, emptyChat, withItems } from "./helpers";
+import type { ChatOpenResult } from "../lib/protocol";
 
 const T0 = 1_800_000_000_000;
 
@@ -91,6 +94,16 @@ const start = async (f: ReturnType<typeof fake>) => {
   f.emit({ event: "turn.start", bot: "kami" });
   await tick();
 };
+/** Resolves once `cond` holds in `store`: the store's own change is the signal, never a sleep. */
+const until = (store: { subscribe(fn: () => void): () => void }, cond: () => boolean) =>
+  new Promise<void>((done) => {
+    if (cond()) return done();
+    const off = store.subscribe(() => {
+      if (!cond()) return;
+      off();
+      done();
+    });
+  });
 
 describe("typed during a turn: steered in at once (messenger style)", () => {
   /** A store on kami with a turn running that takes steers (Hermes' default). */
@@ -397,6 +410,15 @@ describe("reduceQueue (pure)", () => {
     const once = reduceQueue(c0, { type: "queue.take", bot: "kami", id: "a", now: T0 });
     expect(reduceQueue(once, { type: "queue.take", bot: "kami", id: "a", now: T0 })).toBe(once);
   });
+  it("unsent (item 377): a row a sign-out stopped on its way out goes, and the chat stops waiting for its turn", () => {
+    const taken = reduceQueue(base().chats.kami, { type: "queue.take", bot: "kami", id: "a", now: T0 + 5000 });
+    const gone = reduceQueue(taken, { type: "queue.unsent", bot: "kami", id: "a" });
+    expect(gone.items.map((i) => i.id)).toEqual(["b"]);
+    expect(gone.queue).toEqual(["b"]);
+    expect(gone.pendingTurn).toBeNull();
+    // one already gone changes nothing
+    expect(reduceQueue(gone, { type: "queue.unsent", bot: "kami", id: "a" })).toBe(gone);
+  });
   it("a message held before any answer shows still reads under that answer", () => {
     const ev = (e: Record<string, unknown>) => ({ bot: "kami", ...e }) as BridgeEvent;
     let s = reduce(initialState(), { type: "local.user", bot: "kami", id: "q", text: "q", now: T0 });
@@ -700,5 +722,296 @@ describe("a replay held behind a running turn (item 324)", () => {
     await turn(f);
     expect(f.calls.filter((c) => c.op === "chat.send").at(-1)!.params).toEqual({ bot: "kami", text: "and the tax?", queued: true, reply_to: "e1" });
     expect(store.getState().replyTo.kami).toBeNull();
+  });
+});
+
+// Item 377: a sign-out the person chose leaves nothing half done on this computer. A message held behind a running answer, or a steer whose
+// answer was lost, is a message not sent yet: it lives in the chat and would come back as the box's draft after a restart (`heldDrafts`), or
+// go out by itself after the next sign-in, when a chat of the same name is read again. The cleanup's `drafts.cleared` takes them all.
+describe("a deliberate sign-out", () => {
+  it("drops every held message and every unknown steer: none goes out after the turn ends, and a restart keeps none of them", async () => {
+    const { f, store, a, chat } = await busy();
+    await a.send("also check the docs");
+    await a.send("and the tax?");
+    await a.send("one more");
+    // the first one's steer is asked again and its answer is lost: it is the person's to send again, and still held in the chat
+    f.setSteer("uncertain");
+    const [unknown] = heldIds(chat());
+    await a.queueSteer(unknown);
+    expect(chat().items.find((i) => i.id === unknown)).toMatchObject({ steerUnknown: true });
+    expect(heldDrafts(store.getState(), {}).kami).toBe("and the tax?\none more\nalso check the docs");
+    store.dispatch({ type: "drafts.cleared" });
+    expect(chat().queue).toEqual([]);
+    expect(userTexts(chat())).toEqual([]);
+    expect(heldDrafts(store.getState(), {})).toEqual({});
+    await turn(f);
+    await start(f);
+    await turn(f);
+    expect(f.sends()).toEqual([]);
+  });
+
+  it("a steer on its way when it comes puts nothing back when Hermes refuses it afterwards", async () => {
+    const f = fake();
+    let release: (v: unknown) => void = () => {};
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, p: Record<string, unknown>) =>
+      op === "chat.steer" ? (f.calls.push({ op, params: p }), new Promise<unknown>((r) => (release = r))) : (plain as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p)) as BridgeLike["request"];
+    const store = createStore(f.bridge, { now: () => T0, followUp: () => "steer" });
+    await store.actions.init();
+    f.emit({ event: "turn.start", bot: "kami" });
+    void store.actions.send("and the docs");
+    await tick();
+    expect(store.getState().chats.kami.steering).toBeTruthy();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState().chats.kami).toMatchObject({ queue: [], steering: null });
+    // A refusal would put the row back at the head of the queue, to go out when the turn ends.
+    release({ status: "rejected" });
+    await tick();
+    expect(store.getState().chats.kami.queue).toEqual([]);
+    expect(userTexts(store.getState().chats.kami)).toEqual([]);
+    await turn(f);
+    expect(f.sends()).toEqual([]);
+  });
+
+  it("takes every chat's Reply there chip, so the next message typed is sent as the next person sends it", async () => {
+    const { f, store, a } = await busy();
+    await turn(f);
+    a.setReplyTo({ session_id: "e1", source: "slack", place: "#og-dev", kind: "thread" }, "kami");
+    a.setReplyTo({ session_id: "e2", source: "discord", place: "#ops", kind: "channel" }, "friren");
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState().replyTo).toEqual({});
+    await a.send("and the tax?");
+    expect(f.calls.filter((c) => c.op === "chat.send").at(-1)!.params).toEqual({ bot: "kami", text: "and the tax?" });
+    // a chip already taken back leaves nothing to clear: the state stays the same object
+    a.setReplyTo(null, "kami");
+    const after = store.getState();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState()).toBe(after);
+  });
+
+  // CodeRabbit on #1180: once the answer ends, a held message with files is on its way out, its row out of the queue, while each file is
+  // read and attached. A sign-out then (app/signOutClear.ts raises the count, then the store's `drafts.cleared` runs), and a sign-in after
+  // it, must not let it go on with the signed-out person's words and files.
+  const pending = () => {
+    let release!: (data: string) => void;
+    let fail!: (e: Error) => void;
+    let reading!: () => void;
+    const started = new Promise<void>((r) => (reading = r));
+    const file: OutFile = {
+      name: "notes.txt",
+      size: 5,
+      kind: "file",
+      url: null,
+      attach: "file",
+      read: () =>
+        new Promise<string>((ok, no) => {
+          release = ok;
+          fail = no;
+          reading();
+        }),
+    };
+    return { file, started, release: (d: string) => release(d), fail: (e: Error) => fail(e) };
+  };
+
+  it("stops a held message whose file is still being read: nothing is attached or sent, and no row offers it again", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    const [id] = heldIds(chat());
+    // the answer ends: the held message goes out, and its file is being read
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    expect(chat()).toMatchObject({ queue: [], pendingTurn: id });
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    read.release(btoa("notes"));
+    await tick();
+    await tick();
+    expect(f.count("chat.attach")).toBe(0);
+    expect(f.sends()).toEqual([]);
+    expect(userTexts(chat())).toEqual([]);
+    expect(chat().pendingTurn).toBeNull();
+    // the chat does not wait on it: the next message goes at once
+    await a.send("hello again");
+    expect(f.sends()).toEqual(["hello again"]);
+  });
+
+  // CodeRabbit on #1180, its third round: the row of a message on its way out, not handed to Hermes yet, goes the moment the person signs
+  // out, with the chat's wait for its turn, and not only once the read of its files ends, which may take long or never come.
+  it("takes at once the row of a held message whose file is still being read, and the chat's wait for its turn", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    expect(userTexts(chat())).toEqual(["my private notes"]);
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(userTexts(chat())).toEqual([]);
+    expect(chat().pendingTurn).toBeNull();
+    read.release(btoa("notes"));
+    await tick();
+    await tick();
+    expect(f.count("chat.attach")).toBe(0);
+    expect(f.sends()).toEqual([]);
+  });
+
+  it("leaves the row of a held message already handed to Hermes, whose outcome is Hermes' to say", async () => {
+    const { f, store, a, chat } = await busy();
+    await a.send("on its way");
+    const [id] = heldIds(chat());
+    let answer: (v: unknown) => void = () => {};
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, p: Record<string, unknown>) =>
+      op === "chat.send" ? (f.calls.push({ op, params: p }), new Promise<unknown>((r) => (answer = r))) : (plain as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p)) as BridgeLike["request"];
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await tick();
+    expect(f.sends()).toEqual(["on its way"]);
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(userTexts(chat())).toEqual(["on its way"]);
+    expect(chat().pendingTurn).toBe(id);
+    answer({ input_id: "i" });
+    await tick();
+    expect(chat().items.find((i) => i.kind === "user" && i.id === id)).toMatchObject({ readAt: expect.any(Number) });
+  });
+
+  // CodeRabbit on #1180, its fourth round: a send handed to Hermes before the sign-out may have reached it, whatever its request answers
+  // afterwards. Its row stays, marked as any send that failed is, and nothing sends it again by itself.
+  it("keeps the row of a held message already handed to Hermes when its send then fails, marked as any failed send", async () => {
+    const { f, store, a, chat } = await busy();
+    await a.send("on its way");
+    const [id] = heldIds(chat());
+    let refuse: (e: unknown) => void = () => {};
+    let asked: () => void = () => {};
+    const sending = new Promise<void>((r) => (asked = r));
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, p: Record<string, unknown>) => {
+      if (op !== "chat.send") return (plain as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p);
+      f.calls.push({ op, params: p });
+      asked();
+      return new Promise<unknown>((_, no) => (refuse = no));
+    }) as BridgeLike["request"];
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await sending;
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    const row = () => chat().items.find((i) => i.kind === "user" && i.id === id) as { error?: string } | undefined;
+    expect(row()).toBeDefined();
+    refuse({ code: "bot_offline", message: "gone" });
+    await until(store, () => !row() || !!row()?.error);
+    expect(row()).toMatchObject({ error: "gone" });
+    // nothing sends it again by itself: another answer ends, and still only the one send
+    await start(f);
+    await turn(f);
+    expect(f.sends()).toEqual(["on its way"]);
+  });
+
+  // CodeRabbit on #1180, its fourth round: the cleanup ends the steering of a message whose steer is on its way, so a message typed after it
+  // is steered at once. The first steer's answer, coming after that, is about words that are gone and changes nothing: it neither ends the
+  // second one's steering nor steers it a second time.
+  it("a steer's answer that comes after the sign-out changes nothing for the message steered after it", async () => {
+    const f = fake();
+    const plain = f.bridge.request;
+    const answers: ((v: unknown) => void)[] = [];
+    f.bridge.request = (async (op: string, p: Record<string, unknown>) =>
+      op === "chat.steer" ? (f.calls.push({ op, params: p }), new Promise<unknown>((r) => answers.push(r))) : (plain as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p)) as BridgeLike["request"];
+    let follow: "queue" | "steer" = "queue";
+    const store = createStore(f.bridge, { now: () => T0, followUp: () => follow });
+    await store.actions.init();
+    f.emit({ event: "turn.start", bot: "kami" });
+    const chat = () => store.getState().chats.kami;
+    const steers = () => f.calls.filter((c) => c.op === "chat.steer").map((c) => c.params.text);
+    // the signed-out person's message waits, and its Steer is on its way to Hermes
+    await store.actions.send("my private words");
+    const [mine] = heldIds(chat());
+    const late = store.actions.queueSteer(mine);
+    expect(chat().steering).toBe(mine);
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    // the next person's message is steered in at once
+    follow = "steer";
+    await store.actions.send("the next words");
+    const next = chat().items.find((i) => i.kind === "user" && i.text === "the next words")!.id;
+    expect(chat().steering).toBe(next);
+    expect(steers()).toEqual(["my private words", "the next words"]);
+    // the first steer's answer comes now
+    answers[0]!({ status: "queued" });
+    await late;
+    expect(chat().steering).toBe(next);
+    expect(steers()).toEqual(["my private words", "the next words"]);
+    // the second one's own answer lands as any steer's does
+    answers[1]!({ status: "queued" });
+    await until(store, () => !chat().steering);
+    expect(chat().items.find((i) => i.kind === "user" && i.id === next)).toMatchObject({ steered: true });
+    expect(userTexts(chat())).toEqual(["the next words"]);
+    expect(steers()).toEqual(["my private words", "the next words"]);
+  });
+
+  // CodeRabbit on #1180, its fifth round: the drain of the signed-out person's message holds its chat while a file of it is read. The
+  // sign-out retires that hold with the row, so the next person's held message goes when their answer ends, while the read still waits.
+  it("lets the next person's held message go when their answer ends, while a read the sign-out stopped still waits", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    // the next person's answer runs, and their message waits behind it, Hermes having refused it as a steer
+    f.emit({ event: "turn.start", bot: "kami" });
+    await a.send("the next words");
+    await until(store, () => !chat().steering);
+    expect(heldIds(chat())).toHaveLength(1);
+    // their answer ends: the message goes at once, though the signed-out person's read has not ended
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    expect(f.sends()).toEqual(["the next words"]);
+    expect(f.count("chat.attach")).toBe(0);
+  });
+
+  // CodeRabbit on #1180, its fifth round: a chat read again matches each row the app sent with the history's row of the same words. A row
+  // on its way out and not handed over yet has no such row, though the history may hold the same words sent earlier: it stays as it is,
+  // so the sign-out still takes it. One handed over is matched as before.
+  it("a chat read again leaves the row of a message on its way out as it is, though the history holds the same words", () => {
+    const words = "check the stock again";
+    const res = { session_id: "s-kami", messages: [{ role: "user", id: "m1", ts: T0 / 1000 - 5, text: words }], running: false, model: "m", provider: "p", reasoning: "high" } as ChatOpenResult;
+    const row = { kind: "user" as const, id: "local-7", ts: T0 / 1000, text: words };
+    const leaving = applyOpened(withItems(emptyChat(), [{ ...row, leaving: true }]), res, T0, "kami");
+    expect(leaving.items.map((i) => i.id)).toEqual(["m1", "local-7"]);
+    const cleared = reduce({ ...initialState(), chats: { kami: leaving } }, { type: "drafts.cleared" });
+    expect(cleared.chats.kami?.items.map((i) => i.id)).toEqual(["m1"]);
+    // handed over: the history's row is its twin, as for any message sent
+    const handed = applyOpened(withItems(emptyChat(), [row]), res, T0, "kami");
+    expect(handed.items.map((i) => i.id)).toEqual(["m1"]);
+  });
+
+  it("a read that fails after the sign-out leaves no row marked not sent, which would offer the words again", async () => {
+    const { f, store, a, chat } = await busy();
+    const read = pending();
+    await a.sendTo("kami", "my private notes", [read.file]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    await read.started;
+    raiseDraftGen();
+    store.dispatch({ type: "drafts.cleared" });
+    read.fail(new Error("unreadable"));
+    await tick();
+    await tick();
+    expect(f.count("chat.attach")).toBe(0);
+    expect(chat().items.some((i) => i.kind === "user" && (i.text === "my private notes" || !!i.error))).toBe(false);
+    expect(chat().pendingTurn).toBeNull();
+  });
+
+  it("changes nothing when nothing waits, and takes the text an app put in the box", async () => {
+    const { store, a, chat } = await busy();
+    await a.send("held");
+    store.dispatch({ type: "drafts.cleared" });
+    const after = store.getState();
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState()).toBe(after);
+    store.dispatch({ type: "ui.draft", bot: "kami", text: "an Edit's words" });
+    expect(store.getState().ui.draft).toMatchObject({ text: "an Edit's words" });
+    store.dispatch({ type: "drafts.cleared" });
+    expect(store.getState().ui.draft).toBeNull();
+    expect(chat().queue).toEqual([]);
   });
 });

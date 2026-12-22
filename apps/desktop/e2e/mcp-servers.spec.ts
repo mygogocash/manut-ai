@@ -69,12 +69,12 @@ const saves = async (page: Page) => (await calls(page)).filter((c) => c.op === "
 const standInList = (page: Page) => page.evaluate(() => (window as unknown as { __manutAppServers?: { list: unknown } }).__manutAppServers?.list ?? null);
 const refuseNext = (page: Page, refusal: { field: string; why: string; with?: string }) =>
   page.evaluate((r) => void ((window as unknown as { __manutAppServers: { refuse?: unknown } }).__manutAppServers.refuse = r), refusal);
-/** The stand-in does not answer the next save, switch or removal until `release`: made as a promise in the page, so a release that comes first is not lost. */
-const holdNext = (page: Page) =>
-  page.evaluate(() => {
-    const w = window as unknown as { __manutAppServers: { hold?: Promise<void> }; __releaseAppServers?: () => void };
-    w.__manutAppServers.hold = new Promise<void>((resolve) => (w.__releaseAppServers = resolve));
-  });
+/** Hold one command or the next list read until the spec releases it. */
+const holdNext = (page: Page, target: "hold" | "holdList" = "hold") =>
+  page.evaluate((key) => {
+    const w = window as unknown as { __manutAppServers: { hold?: Promise<void>; holdList?: Promise<void> }; __releaseAppServers?: () => void };
+    w.__manutAppServers[key] = new Promise<void>((resolve) => (w.__releaseAppServers = resolve));
+  }, target);
 const release = (page: Page) => page.evaluate(() => (window as unknown as { __releaseAppServers?: () => void }).__releaseAppServers?.());
 
 /** The app as a returning person has it, with the stand-in shell, a list already kept when asked, and when asked a project folder the page's
@@ -456,6 +456,8 @@ test("reads in Chinese from its dictionary, and nothing overflows sideways at th
   const form = page.getByTestId("app-form");
   await expect(form).toContainText(zh["mcp.app.f.keyHere.program"]);
   await expect(form).toContainText(zh["mcp.app.f.programHint"]);
+  await expect(form.getByTestId("app-f-check-note")).toHaveText(zh["mcp.app.check.note"]);
+  await expect(form.getByTestId("app-f-check")).toHaveAccessibleName(zh["mcp.app.check"]);
   await form.getByTestId("app-f-name").fill("shop-db");
   await form.getByTestId("app-f-program").fill("npx");
   await form.getByTestId("app-f-save").click();
@@ -465,6 +467,7 @@ test("reads in Chinese from its dictionary, and nothing overflows sideways at th
   await expect(section).not.toContainText("For Claude Code");
   await expect(section).not.toContainText("This list already has");
   await expect(section).not.toContainText("A key or password");
+  await expect(section).not.toContainText("Manut AI checks the fields");
   const over = await page.evaluate(() => {
     const out: string[] = [];
     if (document.documentElement.scrollWidth > window.innerWidth) out.push(`page ${document.documentElement.scrollWidth}`);
@@ -472,6 +475,175 @@ test("reads in Chinese from its dictionary, and nothing overflows sideways at th
     return out;
   });
   expect(over).toEqual([]);
+});
+
+for (const action of ["save", "check"] as const) {
+  test(`${action} holds the controls through a stale edit refresh`, async ({ page }) => {
+    await start(page, { servers: list(SHOP_DB) });
+    await openSettings(page, "mcp");
+    await page.getByTestId("app-edit-shop-db").click();
+    await refuseNext(page, { field: "form", why: "list_changed" });
+    await holdNext(page, "holdList");
+    await page.getByTestId(`app-f-${action}`).click();
+    await expect(page.getByTestId("app-form")).toHaveCount(0);
+    await expect(page.getByTestId("app-servers-line")).toHaveAttribute("data-why", "list_changed");
+    expect((await calls(page)).map((c) => c.op)).toEqual(["list", action, "list"]);
+    const add = page.getByTestId("app-add");
+    const toggle = page.getByTestId("app-switch-shop-db");
+    await expect(add).toBeDisabled();
+    await expect(toggle).toBeDisabled();
+    await release(page);
+    await expect(add).toBeEnabled();
+    await expect(toggle).toBeEnabled();
+    await page.getByTestId("app-edit-shop-db").click();
+    await expect(page.getByTestId("app-f-check-status")).toHaveAttribute("data-state", "idle");
+  });
+}
+
+test("a failed secret lookup during Check leaves the draft open without a Save warning", async ({ page }) => {
+  await start(page, { servers: list(SHOP_DB) });
+  await openSettings(page, "mcp");
+  await page.getByTestId("app-edit-shop-db").click();
+  await refuseNext(page, { field: "form", why: "keychain" });
+  await page.getByTestId("app-f-check").click();
+  const status = page.getByTestId("app-f-check-status");
+  await expect(status).toHaveAttribute("data-state", "failed");
+  await expect(status).toHaveText("Could not check. Nothing was saved.");
+  await expect(page.getByTestId("app-f-refusal")).toHaveCount(0);
+  expect((await calls(page)).map((c) => c.op)).toEqual(["list", "check"]);
+});
+
+for (const change of ["Cancel", "Edit another server", "Switch project"] as const) {
+  test(`${change} invalidates a pending check and ignores its late stale-list refusal`, async ({ page }) => {
+    await start(page, { servers: list(SHOP_DB, SHOP_API), project: "/home/you/first" });
+    await openSettings(page, "mcp");
+    if (change === "Switch project") {
+      await page.getByTestId("mcp-project-choose").click();
+      await expect(page.getByTestId("mcp-project")).toHaveText("/home/you/first");
+    }
+    await page.getByTestId("app-edit-shop-db").click();
+    const status = page.getByTestId("app-f-check-status");
+    await holdNext(page);
+    await refuseNext(page, { field: "form", why: "list_changed" });
+    await page.getByTestId("app-f-check").click();
+    await expect(status).toHaveAttribute("data-state", "checking");
+    if (change === "Cancel") {
+      await page.getByTestId("app-f-cancel").click();
+      await expect(page.getByTestId("app-form")).toHaveCount(0);
+      await page.getByTestId("app-edit-shop-db").click();
+    } else if (change === "Edit another server") {
+      await page.getByTestId("app-edit-shop-api").click();
+      await expect(page.getByTestId("app-f-address")).toHaveValue(SHOP_API.address);
+    } else {
+      await page.evaluate(() => { (window as unknown as { __manutPickFolder: string }).__manutPickFolder = "/home/you/second"; });
+      await page.getByTestId("mcp-project-choose").click();
+      await expect(page.getByTestId("mcp-project")).toHaveText("/home/you/second");
+    }
+    await expect(status).toHaveAttribute("data-state", "idle");
+    await release(page);
+    await expect(status).toHaveAttribute("data-state", "idle");
+    await expect(page.getByTestId("app-servers-line")).toHaveCount(0);
+    expect((await calls(page)).map((c) => c.op)).toEqual(["list", "check"]);
+  });
+}
+
+test("checks format before saving (refused, pass, stale edit drop, keyboard use) without changing the server list", async ({ page }) => {
+  await start(page, { servers: list(SHOP_DB) });
+  await openSettings(page, "mcp");
+  const listBefore = await standInList(page);
+  await page.getByTestId("app-add").click();
+  const form = page.getByTestId("app-form");
+  const checkBtn = form.getByTestId("app-f-check");
+  const status = form.getByTestId("app-f-check-status");
+
+  // Standing note explains upfront that format check does not start programs or contact addresses.
+  const note = "Manut AI checks the fields, compares the name with saved server lists and looks for the program on this Mac. It checks whether saved secrets are in the keychain without reading their values. It does not start the program or contact the address.";
+  await expect(form.getByTestId("app-f-check-note")).toHaveText(note);
+  await expect(checkBtn).toHaveAccessibleDescription(note);
+  await expect(checkBtn).toHaveAttribute("type", "button");
+  await expect(status).toHaveAttribute("role", "status");
+  await expect(status).toHaveAttribute("data-state", "idle");
+
+  // Refused check (duplicate name): marks the field, uses the polite status region only, leaks no secret, leaves list untouched.
+  await form.getByTestId("app-f-name").fill("shop-db");
+  await form.getByTestId("app-f-program").fill("npx");
+  await form.getByTestId("app-f-add-secret").click();
+  await form.getByTestId("app-secret-name-0").fill("SHOP_KEY");
+  await form.getByTestId("app-secret-value-0").fill(SECRET);
+  await checkBtn.click();
+  await expect(status).toHaveAttribute("data-state", "refused");
+  await expect(status).toHaveText("This list already has a server with this name, or one that reads the same.");
+  await expect(form.getByTestId("app-f-name")).toHaveAttribute("aria-invalid", "true");
+  await expect(form.getByTestId("app-f-refusal")).toHaveCount(0);
+  expect(await standInList(page)).toEqual(listBefore);
+  expect((await calls(page)).filter((c) => c.op === "save" || c.op === "switch")).toEqual([]);
+  await expect(status).not.toContainText(SECRET);
+
+  // Editing clears the refused check state immediately; an unsupported transport is refused honestly.
+  await form.getByTestId("app-f-name").fill("shop-crm");
+  await expect(status).toHaveAttribute("data-state", "idle");
+  await expect(form.getByTestId("app-f-name")).not.toHaveAttribute("aria-invalid", "true");
+  await form.getByRole("radio", { name: "An address" }).click();
+  await form.getByTestId("app-f-address").fill("ftp://mcp.shop.example/mcp");
+  await checkBtn.click();
+  await expect(status).toHaveAttribute("data-state", "refused");
+  await expect(status).toHaveText("The address must start with https://.");
+  expect(await standInList(page)).toEqual(listBefore);
+
+  // Keyboard activation on Check format passes without saving, and editing returns to idle.
+  await form.getByTestId("app-f-address").fill("https://mcp.shop.example/mcp");
+  await checkBtn.focus();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveAttribute("data-state", "passed");
+  await expect(status).toHaveText("Format looks valid. Nothing was saved.");
+  expect(await standInList(page)).toEqual(listBefore);
+  expect((await calls(page)).filter((c) => c.op === "save" || c.op === "switch")).toEqual([]);
+
+  // Edit mid-check drops the late answer so a stale pass can never validate the edited server.
+  await holdNext(page);
+  await checkBtn.click();
+  await expect(status).toHaveAttribute("data-state", "checking");
+  await expect(checkBtn).toHaveAttribute("aria-busy", "true");
+  await form.getByTestId("app-f-address").fill("https://mcp.shop.example/v2");
+  await expect(status).toHaveAttribute("data-state", "idle");
+  await release(page);
+  await expect(status).toHaveAttribute("data-state", "idle");
+  expect(await standInList(page)).toEqual(listBefore);
+
+  // Pressing Enter in a field still submits Save, not Check format.
+  await form.getByTestId("app-f-address").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("app-form")).toHaveCount(0);
+  await expect(page.getByTestId("app-server-shop-crm")).toBeVisible();
+  expect(await saves(page)).toHaveLength(1);
+});
+
+test("times out an unanswered format check at 10,000 ms without changing the server list", async ({ page }) => {
+  const startTime = Date.UTC(2026, 0, 1);
+  await page.clock.install({ time: startTime });
+  await start(page, { servers: list(SHOP_DB) });
+  await openSettings(page, "mcp");
+  const listBefore = await standInList(page);
+  await page.getByTestId("app-add").click();
+  const form = page.getByTestId("app-form");
+  const status = form.getByTestId("app-f-check-status");
+  await form.getByTestId("app-f-name").fill("shop-crm");
+  await form.getByTestId("app-f-program").fill("npx");
+
+  await holdNext(page);
+  await page.clock.pauseAt(startTime + 60_000);
+  await form.getByTestId("app-f-check").click();
+  await expect(status).toHaveAttribute("data-state", "checking");
+  await page.clock.runFor(9_999);
+  await expect(status).toHaveAttribute("data-state", "checking");
+  await page.clock.runFor(1);
+  await expect(status).toHaveAttribute("data-state", "failed");
+  await expect(status).toHaveText("Could not check. Nothing was saved.");
+  await expect(form.getByTestId("app-f-check")).not.toHaveAttribute("aria-busy", "true");
+  expect(await standInList(page)).toEqual(listBefore);
+  expect((await calls(page)).filter((c) => c.op === "save" || c.op === "switch")).toEqual([]);
+  await release(page);
+  await expect(status).toHaveAttribute("data-state", "failed");
 });
 
 // Shots of what a person sees, for the pull request: MANUT_SHOTS_DIR=<dir> (skipped without it).
@@ -502,9 +674,16 @@ test.describe("shots", () => {
       await form.getByTestId("app-f-save").click();
       await expect(form.getByTestId("app-f-refusal")).toBeVisible();
       await section.screenshot({ path: join(SHOTS, `app-servers-add-refused-${theme}.png`), animations: "disabled" });
-      // another name takes the refusal away, and the form is then drawn as a person who adds an address first meets it
+      // format check states: refused, passed, and failed
+      await form.getByTestId("app-f-check").click();
+      await expect(form.getByTestId("app-f-check-status")).toHaveAttribute("data-state", "refused");
+      await section.screenshot({ path: join(SHOTS, `app-servers-check-refused-${theme}.png`), animations: "disabled" });
+      // another name takes the refusal away, and format check passes without saving
       await form.getByTestId("app-f-name").fill("shop-web");
       await expect(form.getByTestId("app-f-refusal")).toHaveCount(0);
+      await form.getByTestId("app-f-check").click();
+      await expect(form.getByTestId("app-f-check-status")).toHaveAttribute("data-state", "passed");
+      await section.screenshot({ path: join(SHOTS, `app-servers-check-passed-${theme}.png`), animations: "disabled" });
       await form.getByRole("radio", { name: "An address" }).click();
       await form.getByRole("radio", { name: "One bearer token" }).click();
       await section.screenshot({ path: join(SHOTS, `app-servers-add-address-${theme}.png`), animations: "disabled" });

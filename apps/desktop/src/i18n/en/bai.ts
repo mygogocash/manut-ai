@@ -70,4 +70,12 @@ export const bai = {
   "bai.h.alreadySent": "This message was already sent once, so it was not sent again. Send a new message to ask again.",
   "bai.h.refused": "Manut AI could not take this message. Send it again, or choose another way to answer in Settings › Manut's AI.",
   "bai.h.noFiles": "Attaching files works with a coding agent. With Manut AI's free allowance, paste the text into your message instead.",
+  // UX G03 (#1112): Practice sample route, locked keychain refusal, and Connected routing note
+  "bai.sample": "Practice sample",
+  "bai.sampleHint": "Built-in sample replies in Practice. No AI provider is contacted.",
+  "bai.sampleWho": "Practice sample",
+  "bai.sampleAnswer": "Practice sample reply. No AI provider was contacted, and nothing left this computer. Choose your own AI key or a coding agent in Settings › Manut's AI for live answers.",
+  "bai.sampleNoFiles": "Practice sample replies do not read attached files. Choose a coding agent to work with files, or paste the text into your message.",
+  "bai.err.keychainLocked": "This computer's keychain is locked or unavailable, so Manut could not read your saved AI key. Unlock the keychain and retry, or choose another route.",
+  "bai.connectedNote": "Connected workspace chats currently answer through Manut AI's service rather than the route selected here.",
 };

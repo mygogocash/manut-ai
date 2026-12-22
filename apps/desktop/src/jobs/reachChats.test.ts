@@ -299,7 +299,7 @@ async function setup(over: { echo?: boolean; learn?: boolean } = {}) {
     laneWorktree: async (_cwd: string, names: string[]) =>
       ({ branch: names[0], base: "main", dir: laneDir(names[0]), worktree: laneDir(names[0]), left: 0, from: "", local: "", config: 0, stayed: 0 }) satisfies LaneMade,
   } as unknown as SessionHost;
-  const store = createStore(bridge, over.learn ? { onAction: (a, s) => learnPrompt(a, s) } : {});
+  const store = createStore(bridge, over.learn ? { onAction: (a, s, prev) => learnPrompt(a, s, prev) } : {});
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
   const startIn = async (text: string, agent = "claude") => {
