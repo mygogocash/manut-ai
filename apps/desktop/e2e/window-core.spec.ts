@@ -84,7 +84,7 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
       let n = 0;
       const target = { kind: "lane", laneId: lane };
       const secondary = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: display };
-      const state = { sequence: 0, snapshot: null as unknown, away: false, commands: [] as string[], answers: [] as unknown[], receipt: { status: "accepted" } as unknown, handlers: [] as number[], sends: [] as unknown[], sendRefuse: "", sendLost: false, stops: [] as number[], stopReceipt: { status: "stopped" } as unknown };
+      const state = { sequence: 0, snapshot: null as unknown, away: false, commands: [] as string[], answers: [] as unknown[], receipt: { status: "accepted" } as unknown, handlers: [] as number[], sends: [] as unknown[], sendRefuse: "", sendLost: false, stops: [] as (number | string)[], stopArgs: [] as Record<string, unknown>[], stopReceipt: { status: "stopped" } as unknown };
       w.__shell = state;
       // the shell's hints come down the channel the page gave `windows_hear` (item 266), each message written with its index
       let hinted = 0;
@@ -184,7 +184,8 @@ async function openWindow(page: Page, session: string, opts: { runFrom?: number;
             }
             case "core_lane_stop":
               if (args.session !== lane || args.display !== display) throw "this window does not show that lane";
-              state.stops.push(args.turn);
+              state.stopArgs.push({ ...(args.turn !== undefined ? { turn: args.turn } : {}), ...(args.turnId !== undefined ? { turnId: args.turnId } : {}) });
+              state.stops.push(args.turn ?? args.turnId);
               return state.stopReceipt;
             // item 221j: the running turn's words main's mock core keeps beside the journal, masked (`CORE_STREAM_KEY`), refused for any
             // other lane or display as the shell refuses them
@@ -576,4 +577,75 @@ test("main reloads while a turn is writing its answer: the window shows the word
   await win.screenshot({ path: "/tmp/lead-cc/shots/221j/final.png" });
   for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
   expect(await win.evaluate(() => ((window as any).__shell.commands as string[]).includes("core_lane_stream"))).toBe(true);
+});
+
+// Item 221l: a kept daemon lane's running turn has a `cl-` row id and no numeric `turn`, and its `turn.start` may come from an older
+// journal page across an app restart. Stop sends `turnId` (never `turn`) through `core_lane_stop`, handles `stopped` and `ended`, and
+// asks nothing once `turn.end` arrives.
+test("main away on a kept lane across restart: Stop names the cl- turn id from the older page and stops asking once it ends", async ({ page, context }) => {
+  await openMain(page);
+  const id = await startChat(page, "first");
+  await expect.poll(async () => (await journal(page, id)).some((e) => e.event.event === "turn.end")).toBe(true);
+  const keptTurnId = "cl-0123456789abcdef-3";
+  // Replace the session's journal with a kept lane turn whose `turn.start` happened before this run (`seq: 2`, below `runFrom: 3`).
+  await page.evaluate(
+    ([key, session, turnId]) => {
+      const j = JSON.parse(localStorage.getItem(key as string) || "{}");
+      j[session as string] = {
+        entries: [
+          { cursor: 1, session, seq: 1, at: 1_700_000_000_001, event: { event: "user.message", id: "local-kept-1", text: "kept task" } },
+          { cursor: 2, session, seq: 2, at: 1_700_000_000_002, event: { event: "turn.start", turn_id: turnId } },
+        ],
+      };
+      localStorage.setItem(key as string, JSON.stringify(j));
+    },
+    [DISK_KEY, id, keptTurnId],
+  );
+  const win = await context.newPage();
+  await openWindow(win, id, { runFrom: 3 });
+  await publishLane(win, "first");
+  await expect(win.getByTestId("second-window")).toHaveAttribute("data-screen", "ready");
+  await away(win);
+  await expect(win.getByTestId("second-waiting")).toBeVisible();
+  // Wait for the older page (seq 1..2) to be read into the feed before pressing Stop.
+  await expect(win.getByTestId("second-row").filter({ hasText: "kept task" })).toHaveCount(1);
+
+  await win.getByTestId("second-stop").click();
+  await expect.poll(() => win.evaluate(() => (window as any).__shell.stopArgs)).toEqual([{ turnId: keptTurnId }]);
+  await expect(win.getByTestId("second-note")).toHaveText("");
+
+  // A refusal saying that turn already ended surfaces the same note as a local numbered turn.
+  await shellSet(win, { stopReceipt: { status: "refused", code: "ended" } });
+  await win.getByTestId("second-stop").click();
+  await expect(win.getByTestId("second-note")).toHaveText("That turn had already ended, so nothing was stopped.");
+
+  // Once `turn.end` lands in this run, Stop reports nothing running without calling `core_lane_stop` again.
+  await page.evaluate(
+    ([key, session, turnId]) => {
+      const j = JSON.parse(localStorage.getItem(key as string) || "{}");
+      j[session as string].entries.push(
+        {
+          cursor: 3,
+          session,
+          seq: 3,
+          at: 1_700_000_000_003,
+          event: { event: "message", id: "m-kept-end", text: "Stopped cleanly." },
+        },
+        {
+          cursor: 4,
+          session,
+          seq: 4,
+          at: 1_700_000_000_004,
+          event: { event: "turn.end", outcome: "interrupted", turn_id: turnId },
+        },
+      );
+      localStorage.setItem(key as string, JSON.stringify(j));
+    },
+    [DISK_KEY, id, keptTurnId],
+  );
+  await expect(win.getByTestId("second-row").filter({ hasText: "Stopped cleanly." })).toHaveCount(1);
+  await win.getByTestId("second-stop").click();
+  await expect(win.getByTestId("second-note")).toHaveText("Nothing was running when you pressed Stop, so nothing was stopped.");
+  expect(await win.evaluate(() => ((window as any).__shell.stopArgs as unknown[]).length)).toBe(2);
+  for (const c of await commands(win)) expect(ALLOWED.has(c), c).toBe(true);
 });

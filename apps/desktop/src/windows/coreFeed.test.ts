@@ -78,7 +78,7 @@ function standIn(kept: Delivered[] = [], started = "run-1") {
         core.sends.push(commandId);
         return core.sent(commandId);
       },
-      async stop(session: string, display: number, turn: number): Promise<LaneReceipt> {
+      async stop(session: string, display: number, turn: number | string): Promise<LaneReceipt> {
         calls.push(`core_lane_stop:${session}:${display}:${turn}`);
         return core.stopped();
       },
@@ -1382,5 +1382,100 @@ describe("the running turn's words in the window", () => {
     await vi.advanceTimersByTimeAsync(STREAM_POLL_MS);
     expect(holding(feed.getSnapshot().rows, "Kept words.\nMore.")).toEqual([ID]);
     feed.stop();
+  });
+});
+
+// Item 221l: a kept lane's running turn has a `cl-` row id and no numeric `turn`, and may start in an older page across a restart.
+describe("coreFeed kept-lane Stop (item 221l)", () => {
+  const CL1 = "cl-0123456789abcdef-1";
+  const CL2 = "cl-0123456789abcdef-2";
+  const CL3 = "cl-0123456789abcdef-3";
+
+  it.each([
+    [{ status: "stopped" } as LaneReceipt, "stopped"],
+    [{ status: "refused", code: "not_running" } as LaneReceipt, "nothing_to_stop"],
+    [{ status: "refused", code: "ended" } as LaneReceipt, "ended"],
+    [{ status: "refused", code: "not_shown" } as LaneReceipt, "not_stopped"],
+    [{ status: "refused", code: "not_taken" } as LaneReceipt, "not_stopped"],
+    [{ status: "refused", code: "gone" } as LaneReceipt, "not_stopped"],
+  ])("stops a kept lane's running turn by its cl- row id and maps %o to %s", async (receipt, said) => {
+    const core = standIn(kept([{ event: "user.message", id: "local-1", text: "go" }, { event: "turn.start", turn_id: CL1 }]));
+    core.stopped = () => receipt;
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 7 });
+    await now();
+    await now();
+    expect(await feed.stopTurn()).toBe(said);
+    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual([`core_lane_stop:s1:7:${CL1}`]);
+    feed.stop();
+  });
+
+  it("stops nothing after a kept turn ends or exits, and names the next kept turn once it begins", async () => {
+    const core = standIn(kept([{ event: "turn.start", turn_id: CL1 }]));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 7 });
+    await now();
+    await now();
+    core.keep("s1", { event: "turn.end", outcome: "done", turn_id: CL1 });
+    expect(await feed.stopTurn()).toBe("nothing_to_stop");
+    core.keep("s1", { event: "turn.start", turn_id: CL2 });
+    expect(await feed.stopTurn()).toBe("stopped");
+    core.keep("s1", { event: "exit", code: 0, error: "" });
+    expect(await feed.stopTurn()).toBe("nothing_to_stop");
+    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual([`core_lane_stop:s1:7:${CL2}`]);
+    feed.stop();
+  });
+
+  it("stops a kept lane's turn whose start sits in an older page across a restart, and ignores an older local turn", async () => {
+    // Kept lane: turn started before this run of the app (in `older`), still running now.
+    const core = standIn([]);
+    core.older = [
+      { cursor: 1, session: "s1", seq: 1, at: T0 + 1, event: { event: "user.message", id: "local-1", text: "long job" } as Entry["event"] },
+      { cursor: 2, session: "s1", seq: 2, at: T0 + 2, event: { event: "turn.start", turn_id: CL3 } as Entry["event"] },
+    ];
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 7 });
+    await now();
+    await now();
+    await now();
+    expect(await feed.stopTurn()).toBe("stopped");
+    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual([`core_lane_stop:s1:7:${CL3}`]);
+    // Once this run records the turn's end, Stop asks nothing.
+    core.keep("s1", { event: "turn.end", outcome: "interrupted", turn_id: CL3 });
+    expect(await feed.stopTurn()).toBe("nothing_to_stop");
+    expect(core.calls.filter((c) => c.startsWith("core_lane_stop"))).toHaveLength(1);
+    feed.stop();
+
+    // Local chat: a numeric turn left open in `older` ended with the previous app process and must never be stopped.
+    const localCore = standIn([]);
+    localCore.older = [
+      { cursor: 1, session: "s1", seq: 1, at: T0 + 1, event: { event: "turn.start", turn: 4, turn_id: "ct-0123456789abcdef-4" } as Entry["event"] },
+    ];
+    const localFeed = createCoreFeed("s1", localCore.reader, { later: (f) => f(), display: 7 });
+    await now();
+    await now();
+    await now();
+    expect(await localFeed.stopTurn()).toBe("nothing_to_stop");
+    expect(localCore.calls.filter((c) => c.startsWith("core_lane_stop"))).toEqual([]);
+    localFeed.stop();
+  });
+
+  it("refuses malformed or non-cl row ids and does not reach past an unnumbered turn start into an older kept turn", async () => {
+    const core = standIn(kept([{ event: "turn.start", turn_id: "cl-nothex-1" }]));
+    const feed = createCoreFeed("s1", core.reader, { later: (f) => f(), display: 7 });
+    await now();
+    await now();
+    expect(await feed.stopTurn()).toBe("nothing_to_stop");
+    // A ct- turn_id without a numeric turn is not a kept lane turn.
+    core.keep("s1", { event: "turn.start", turn_id: "ct-0123456789abcdef-1" });
+    expect(await feed.stopTurn()).toBe("nothing_to_stop");
+    // A kept turn start in older must not be matched behind an unnumbered newer turn.start in this run.
+    const core2 = standIn([{ cursor: 3, session: "s1", seq: 3, at: T0 + 3, event: { event: "turn.start" } as Delivered["event"], replay: false }]);
+    core2.older = [{ cursor: 1, session: "s1", seq: 1, at: T0 + 1, event: { event: "turn.start", turn_id: CL1 } as Entry["event"] }];
+    const feed2 = createCoreFeed("s1", core2.reader, { later: (f) => f(), display: 7 });
+    await now();
+    await now();
+    await now();
+    expect(await feed2.stopTurn()).toBe("nothing_to_stop");
+    expect([...core.calls, ...core2.calls].filter((c) => c.startsWith("core_lane_stop"))).toEqual([]);
+    feed.stop();
+    feed2.stop();
   });
 });
