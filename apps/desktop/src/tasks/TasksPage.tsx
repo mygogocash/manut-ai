@@ -262,16 +262,6 @@ export function TasksPage() {
       <header className="head pg-head tk-head" data-testid="header">
         <span className="head-title">{t("tasks.title")}</span>
         <div className="tk-seg tk-scope" role="group" aria-label={t("tasks.scope")}>
-          <button
-            type="button"
-            className={workView ? "on" : undefined}
-            aria-pressed={workView}
-            onClick={() => setWorkView(true)}
-            data-testid="tasks-scope-work"
-          >
-            <Icon name="check" className="tk-seg-ic" />
-            {t("hchat.tasks.tab")}
-          </button>
           {(["repo", "me", "pulls"] as const).map((sc) => (
             <button
               key={sc}
@@ -288,6 +278,18 @@ export function TasksPage() {
               {sc === "repo" ? t("tasks.scope.repo") : sc === "me" ? t("tasks.scope.me") : t("tasks.scope.pulls")}
             </button>
           ))}
+        </div>
+        <div className="tk-seg tk-scope-work" role="group" aria-label={t("hchat.tasks.tab")}>
+          <button
+            type="button"
+            className={workView ? "on" : undefined}
+            aria-pressed={workView}
+            onClick={() => setWorkView(true)}
+            data-testid="tasks-scope-work"
+          >
+            <Icon name="check" className="tk-seg-ic" />
+            {t("hchat.tasks.tab")}
+          </button>
         </div>
         {!workView && tk.scope === "repo" && <nav className="tk-src" aria-label={t("tasks.sources")}>
           {SOURCES.map((src) => (

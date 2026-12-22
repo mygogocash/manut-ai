@@ -424,7 +424,8 @@
 }
 /* the scope switch leads each choice with a 16px icon (item 122): a taller segment gives the icon 6px above and below,
    and the words the scale's 12px, so the icon never presses on the segment's edge */
-.tk-seg.tk-scope button {
+.tk-seg.tk-scope button,
+.tk-seg.tk-scope-work button {
   height: 28px;
   padding: 0 10px 0 8px;
   font-size: var(--fs-12);
