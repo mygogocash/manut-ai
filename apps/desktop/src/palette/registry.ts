@@ -21,7 +21,6 @@ import type { KeyAction } from "../app/keys";
 import { laneMarkOf } from "../code/laneMark";
 import { LOOK_ICON, LOOK_VIEWS, type LookView } from "../code/paneState";
 import type { LaneRow } from "../code/Lanes";
-import { isThreadPendingDelete } from "../threads/pendingDelete";
 
 /** What the registry needs of the app: plain data and the functions the app's own buttons call. */
 export interface PaletteCtx {
@@ -365,15 +364,4 @@ export function laneRows(c: PaletteCtx): Row[] {
     keywords: r.branch ? [r.branch.name] : [],
     lane: laneMarkOf(r.status, r.notLooked, null, r.passed), run: () => c.lanes!.open(r.id),
   }));
-}
-
-/** Filters out chat rows currently hidden in the 8-second delete Undo window so ⌘K never offers a chat pending deletion (item 368). */
-export function withoutPendingDeletedChats(rows: readonly Row[], isPending: (bot: string, thread: string) => boolean = isThreadPendingDelete): Row[] {
-  return rows.filter((r) => {
-    if (!r.id.startsWith("chat:")) return true;
-    const rest = r.id.slice("chat:".length);
-    const sep = rest.indexOf(":");
-    if (sep <= 0) return true;
-    return !isPending(rest.slice(0, sep), rest.slice(sep + 1));
-  });
 }

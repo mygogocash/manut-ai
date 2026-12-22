@@ -313,3 +313,17 @@ export function notifyBeforeShopSwitch(): void {
 export function notifyThreadGone(bot: string, thread: string): void {
   activeManager?.dismissIfGone(bot, thread);
 }
+
+/** Filters out chat rows currently hidden in the 8-second delete Undo window so ⌘K never offers a chat pending deletion (item 368). */
+export function withoutPendingDeletedChats<T extends { id: string }>(
+  rows: readonly T[],
+  isPending: (bot: string, thread: string) => boolean = isThreadPendingDelete,
+): T[] {
+  return rows.filter((r) => {
+    if (!r.id.startsWith("chat:")) return true;
+    const rest = r.id.slice("chat:".length);
+    const sep = rest.indexOf(":");
+    if (sep <= 0) return true;
+    return !isPending(rest.slice(0, sep), rest.slice(sep + 1));
+  });
+}

@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announceDraftGen, raiseDraftGen, resetDraftShop, setDraftShop } from "../app/draftScope";
 import { setLang, t } from "../i18n";
-import { withoutPendingDeletedChats, type Row } from "../palette/registry";
+import type { Row } from "../palette/registry";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { createStore, initialState, reduce } from "../state/store";
 import { clearToasts, toastNotes } from "../ui/toasts";
@@ -15,6 +15,7 @@ import {
   PendingDeleteManager,
   isThreadPendingDelete,
   registerAppPendingDelete,
+  withoutPendingDeletedChats,
 } from "./pendingDelete";
 import type { ConversationRef } from "./removeAsk";
 import { threadKey, type RemovalApproval, type ThreadRow } from "./types";
