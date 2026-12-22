@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft, DRAFT_CAP, MAX_OTHER_DRAFTS } from "./draftCut";
 import { draftShop, setDraftShop } from "./draftScope";
-import { adoptedDraft, allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, draftRev, forgetDrafts, getDraft, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
+import { adoptedDraft, allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, draftRev, forgetDrafts, getDraft, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -388,6 +388,29 @@ describe("putWordsBack: the draft and the note that some of its words were left 
     expect(draftLeftOut("kami")).toBe(true);
     markLeftOut("nobody");
     expect(draftLeftOut("nobody")).toBe(false);
+  });
+
+  it("sets or clears the left-out mark without changing draft text, emits snapshots only on change, and ignores an empty draft", () => {
+    setDraft("kami", "kept text");
+    let changes = 0;
+    const off = onDraftChange(() => (changes += 1));
+    setDraftLeftOut("kami", true);
+    expect(draftLeftOut("kami")).toBe(true);
+    expect(getDraft("kami")).toBe("kept text");
+    expect(changes).toBe(1);
+    setDraftLeftOut("kami", true);
+    expect(changes).toBe(1);
+    setDraftLeftOut("kami", false);
+    expect(draftLeftOut("kami")).toBe(false);
+    expect(getDraft("kami")).toBe("kept text");
+    expect(changes).toBe(2);
+    setDraftLeftOut("kami", false);
+    expect(changes).toBe(2);
+    // empty draft: setting true or false is a no-op
+    setDraftLeftOut("nobody", true);
+    expect(draftLeftOut("nobody")).toBe(false);
+    expect(changes).toBe(2);
+    off();
   });
 
   it("is listed for the restart snapshot while the draft is the one put back, and comes back with it", () => {

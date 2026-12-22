@@ -245,8 +245,9 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   shop, so its box is the same in every one. A draft kept before item 361 names no shop: it goes to the first shop the app
   learns, once. If it joins a draft already there, the shop's own words come first and the box warns when the combined
   draft was shortened to fit 20,000 characters; a box that is already open when the first shop is learnt reconciles the
-  shop's draft and that warning in place without remounting or overwriting newer edits (and without cutting a paste past
-  the cap when the shop had no draft of its own). The restart snapshot (`manut.resume`) names the shop it closed on and also
+  shop's draft and that warning in place without remounting or overwriting newer edits (when colliding with an existing
+  shop draft past 20,000 characters, the combined text in the open box is capped to 20,000 characters with the warning;
+  when the shop had no draft of its own, a paste past the cap stays whole). The restart snapshot (`manut.resume`) names the shop it closed on and also
   holds the words of the other shops, at most 50 drafts and as many files' words in all, the newest kept. After a restart
   each shop's drafts keep their order and
   the shops go by their newest draft, and how two shops' drafts were written between each other is not kept, so at the limit
@@ -264,7 +265,8 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   again takes out only whole words at the start that survived each edit since it reopened, tracking edits that touch that
   prefix. Clearing the box and typing "Hi" or "Hi again" anew, replacing "Hi" in one edit with "Hi", "Hi again" or "High
   priority", or inserting ahead of "Hi" all keep the new message whole, while appending after "Hi" still takes out "Hi"
-  and leaves what was added. Reopening once more starts a new edit history. A box that is still
+  and leaves what was added. Reopening once more still keeps a changed draft whole because `handSpent` checks the draft
+  revision left by the sending box against the one the reopened box read. A box that is still
   open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
   once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
   yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not

@@ -70,8 +70,9 @@ export function leftOfDraft(sent: string, now: string): string {
  *  after them is the next message: it stays, and its next Enter does not send the words that went a second time. The words are taken only
  *  as whole words at the start, so that they are followed by a space or a line break, or end the box, or end in a gap themselves. A message
  *  written over them that merely begins with the same letters is the person's, and none of it is cut (`High priority` over `Hi`; item 361,
- *  CodeRabbit on #1096). Composer checks that this prefix survived each edit and tracks `beforeinput` edits that touch it, so a single-edit
- *  replacement or insert ahead of it keeps the new words whole; reopening again still starts a new edit history. */
+ *  CodeRabbit on #1096). Composer checks that the reopened box read the same draft revision the sending box left (`bornRev`), verifies that
+ *  this prefix survived each edit, and tracks `beforeinput`/`input` edits that touch it (replacements, transposes, and collapsed backward
+ *  deletes), so a single-edit change to the prefix or a third box opened after retyping keeps the new words whole. */
 export function leftOfReopened(sent: string, now: string): string {
   if (!sent.trim()) return now;
   if (now === sent) return "";
@@ -129,6 +130,18 @@ export function markLeftOut(key: string, shop?: string): void {
   const slot = slotOf(key, shop);
   if (!drafts.has(slot) || leftOut.has(slot)) return;
   leftOut.add(slot);
+  fns.emitSnapshot();
+}
+
+/** Sets or clears the shortened-draft mark on `key` without rewriting its draft text (for example when a mounted box reconciles an
+ *  unflushed edit during workspace adoption whose capped result matches the adopted text while no longer being truncated). No-op for an
+ *  empty draft or when the mark is already in the requested state. */
+export function setDraftLeftOut(key: string, on: boolean, shop?: string): void {
+  const slot = slotOf(key, shop);
+  const want = on && drafts.has(slot);
+  if (leftOut.has(slot) === want) return;
+  if (want) leftOut.add(slot);
+  else leftOut.delete(slot);
   fns.emitSnapshot();
 }
 
@@ -345,7 +358,9 @@ onShopMoved(() => fns.emitSnapshot());
 
 // The first workspace shown takes what was filed under none (draftScope.ts): the words typed before the list said which workspace this is,
 // and those kept before drafts knew their workspace. A draft typed under the workspace already (one kept for it, and one typed under none
-// since) keeps the workspace's own first and marks the draft if the joined words did not fit.
+// since) keeps the workspace's own first and marks the draft if the joined words did not fit. Before mutating `drafts`, the pre-adoption
+// workspace and unfiled entries are snapshotted into `adopted` and listeners (`onDraftAdopt`) are notified once both loops finish, so a
+// box that stayed mounted through adoption can reconcile its text and truncation notice in place.
 onAdopt((shop) => {
   const preOwn = new Map<string, { text: string; leftOut: boolean }>();
   const preUnfiled = new Map<string, { text: string; leftOut: boolean }>();
@@ -396,9 +411,10 @@ onAdopt((shop) => {
 });
 
 /** A deliberate sign-out (item 377, app/signOutClear.ts): every draft kept on this computer goes, in every workspace, under none and in the
- *  coding chats, with the marks that one came back short, the revisions and the words of files made by Attach as file. Drafts are kept by
- *  workspace and chat, not by account, so they cannot be told apart by whose they are. The open workspace stays as it is, and so does
- *  `revSeq`, so a revision a box took before this never matches a draft written after it (`settleSent`). Every reader is told. */
+ *  coding chats, with the marks that one came back short, the revisions, the pre-adoption snapshot (`adopted`) and the words of files made
+ *  by Attach as file. Drafts are kept by workspace and chat, not by account, so they cannot be told apart by whose they are. The open
+ *  workspace stays as it is, and so does `revSeq`, so a revision a box took before this never matches a draft written after it
+ *  (`settleSent`). Every reader is told. */
 export function forgetDrafts(): void {
   drafts.clear();
   revs.clear();

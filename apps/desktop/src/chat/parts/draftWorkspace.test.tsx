@@ -188,6 +188,30 @@ describe("a draft in the box stays with its workspace", () => {
     expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
   });
 
+  it("clears a stale left-out mark when an unflushed shrink fits exactly on adoption, even after remounting", async () => {
+    const own = "a".repeat(DRAFT_CAP - 3);
+    setDraft("buddy", own, "shop-a");
+    setDraft("buddy", "xy");
+    await draw();
+    const before = box();
+    expect(before.value).toBe("xy");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), "x");
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+      getStore().dispatch({ type: "shops", list: [], current: "shop-a", left: [] });
+    });
+    expect(box()).toBe(before);
+    expect(box().value).toBe(`${own}\n\nx`);
+    expect(draftLeftOut("buddy", "shop-a")).toBe(false);
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+    // Remounting the box must not resurrect a stale left-out alert from the store.
+    await inShop("shop-b");
+    await inShop("shop-a");
+    expect(box().value).toBe(`${own}\n\nx`);
+    expect(draftLeftOut("buddy", "shop-a")).toBe(false);
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+  });
+
   it("removes sent chips only in the workspace of a slow send, even with the same id elsewhere", async () => {
     let finish!: (ok: boolean) => void;
     await inShop("shop-a");
@@ -725,6 +749,115 @@ describe("a draft in the box stays with its workspace", () => {
         });
         expect(box().value).toBe("again");
         expect(getDraft("buddy", "shop-a")).toBe("again");
+      });
+
+      it("keeps a there when Backspace at 1..1 deletes the sent character in a reopened box holding aa there", async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("a");
+        await enter();
+        await type("aa there");
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("aa there");
+        await editWithBeforeInput(1, 1, "deleteContentBackward", "a there");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("a there");
+        expect(getDraft("buddy", "shop-a")).toBe("a there");
+      });
+
+      it("keeps Hi there when deleteWordBackward at 3..3 removes the sent word in a reopened box holding Hi Hi there", async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("Hi");
+        await enter();
+        await type("Hi Hi there");
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi Hi there");
+        await editWithBeforeInput(3, 3, "deleteWordBackward", "Hi there");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi there");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi there");
+      });
+
+      it("keeps Hi there when typing i there after Hi and deleting the last inherited character with Backspace at 2..2", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(2, 2, "insertText", "Hii there");
+        await editWithBeforeInput(2, 2, "deleteContentBackward", "Hi there");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi there");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi there");
+      });
+
+      it("still strips Hi when Backspace only deletes after the inherited prefix", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(2, 2, "insertText", "Hi there");
+        await editWithBeforeInput(8, 8, "deleteContentBackward", "Hi ther");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("ther");
+        expect(getDraft("buddy", "shop-a")).toBe("ther");
+      });
+
+      it("keeps replacement text whole when insertReplacementText runs with caret inside the inherited prefix", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(1, 1, "insertReplacementText", "Hi again");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi again");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi again");
+      });
+
+      it("keeps H again whole when insertReplacementText runs at 1..1 inside an inherited word starting with H", async () => {
+        await inShop("shop-a");
+        await draw("buddy", { onSend });
+        await type("H");
+        await enter();
+        await type("Hi");
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi");
+        await editWithBeforeInput(1, 1, "insertReplacementText", "H again");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("H again");
+        expect(getDraft("buddy", "shop-a")).toBe("H again");
+      });
+
+      it.each(["Hi", "Hi again"])("keeps %s whole in a third box after clearing and retyping in the second box", async (fresh) => {
+        await sentAndBack();
+        await type("");
+        await type(fresh);
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe(fresh);
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe(fresh);
+        expect(getDraft("buddy", "shop-a")).toBe(fresh);
+      });
+
+      it("still clears an unedited draft in a third box when the draft revision matches the send", async () => {
+        await sentAndBack();
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("");
+        expect(getDraft("buddy", "shop-a")).toBe("");
       });
 
       it("leaves a message written over the words that went in the box that opened again, though it begins with the same letters", async () => {

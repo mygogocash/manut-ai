@@ -13,7 +13,7 @@ import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } 
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { adoptedDraft, draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
+import { adoptedDraft, draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent } from "../../app/drafts";
 import { draftEpoch, draftGen, draftShop, isCodingKey, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -256,6 +256,8 @@ function ComposerBox({
   // and the box is made again once it has (`Composer`), so from then on this one writes nothing: not its text as it draws or is left, not a
   // file's words, and not what a send, a Set aside or a draft's file read that ends later would give back (CodeRabbit standard, rule 1).
   const [bornGen] = useState(draftGen);
+  // Which draft revision this box read on mount: a late send from an earlier box only settles this box when it matches the write that box left.
+  const [bornRev] = useState(() => draftRev(bot.name, home));
   const cleared = () => draftGen() !== bornGen;
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat and its workspace)
   const [text, setText] = useState(() => getDraft(bot.name, home));
@@ -385,10 +387,11 @@ function ComposerBox({
   }, [text]);
   // Only the prefix that survived each edit can still belong to a send from an earlier box. Clearing and
   // retyping the same words is observable even though the final value alone cannot tell those edits apart.
-  // `pendingCut` records where an accepted `beforeinput` touched that prefix so single-edit replacements and
-  // inserts ahead of it trim `inherited` on native `input` before React's `onChange` runs.
+  // `pendingCut` records how an accepted `beforeinput` touched that prefix (an index cut for replacements,
+  // transposes, and inserts, or the pre-edit caret and length for collapsed backward deletes) so native `input`
+  // trims `inherited` before React's `onChange` runs.
   const inherited = useRef(text);
-  const pendingCut = useRef<number | null>(null);
+  const pendingCut = useRef<{ kind: "at"; at: number } | { kind: "backward"; start: number; len: number } | null>(null);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
@@ -430,7 +433,7 @@ function ComposerBox({
     const short = info.ownLeftOut || wasShort || kept !== joined;
     if (held !== info.unfiled || recall.current) {
       setDraft(bot.name, kept, home);
-      if (short) markLeftOut(bot.name, home);
+      setDraftLeftOut(bot.name, short, home);
     }
     front.current = "";
     recall.current = null;
@@ -509,14 +512,36 @@ function ComposerBox({
       if (e.defaultPrevented) return;
       const start = el.selectionStart ?? 0;
       const end = el.selectionEnd ?? start;
-      if (e.inputType === "deleteContentBackward" && start === 0 && end === 0) return;
-      if (start < inherited.current.length) pendingCut.current = start;
-      else if (e.inputType === "insertReplacementText" && start <= inherited.current.length) pendingCut.current = 0;
+      const pref = inherited.current.length;
+      if (pref === 0) return;
+      if (e.inputType === "insertReplacementText") {
+        if (start <= pref) pendingCut.current = { kind: "at", at: 0 };
+        return;
+      }
+      if (e.inputType === "insertTranspose") {
+        if (start === end && start > 0 && start - 2 < pref) pendingCut.current = { kind: "at", at: Math.max(0, start - 2) };
+        else if (start < pref) pendingCut.current = { kind: "at", at: start };
+        return;
+      }
+      if (start === end && /^delete\w*Backward$/.test(e.inputType)) {
+        if (start > 0) pendingCut.current = { kind: "backward", start, len: el.value.length };
+        return;
+      }
+      if (start < pref) pendingCut.current = { kind: "at", at: start };
     };
     const onNativeInput = () => {
-      if (pendingCut.current === null) return;
-      inherited.current = inherited.current.slice(0, pendingCut.current);
+      const cut = pendingCut.current;
+      if (!cut) return;
       pendingCut.current = null;
+      if (cut.kind === "at") {
+        inherited.current = inherited.current.slice(0, cut.at);
+      } else {
+        const removed = cut.len - el.value.length;
+        if (removed > 0) {
+          const from = Math.max(0, cut.start - removed);
+          if (from < inherited.current.length) inherited.current = inherited.current.slice(0, from);
+        }
+      }
     };
     el.addEventListener("beforeinput", onBeforeInput);
     el.addEventListener("input", onNativeInput);
@@ -908,24 +933,25 @@ function ComposerBox({
   // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Only as whole
   // words at the start (`leftOfReopened`): a message written over them that begins with the same letters is not cut. Mid-walk through
   // earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
-  const takeSpent = useCommittedRef((taken: string) => {
-    if (cleared() || !inherited.current.startsWith(taken)) return;
+  const takeSpent = useCommittedRef((taken: string, rev?: number) => {
+    if (cleared() || (rev !== undefined && rev !== bornRev) || !inherited.current.startsWith(taken)) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     const left = leftOfReopened(taken, held);
     if (left !== held) edit(left);
   });
-  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken), home), [bot.name, home, takeSpent]);
+  useEffect(() => listenForSpent(bot.name, (taken, rev) => takeSpent.current(taken, rev), home), [bot.name, home, takeSpent]);
   /** A send, or a Set aside, went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if
    *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which read the draft with
-   *  the words in it and takes them out by their text (`takeSpent`; item 324), else out of the draft this box left, which is then all
-   *  that holds the words. That last only while the draft is still the write this box left (`draftRev`): one written since, even to the
-   *  very words or to words that begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). After a
-   *  deliberate sign-out nothing is left of the draft it went from, and a box opened since holds none of its words: nothing changes. */
+   *  the words in it and takes them out by their text (`takeSpent`; item 324) when its mounted draft revision still matches the write this
+   *  box left (`leftRev`), else out of the draft this box left, which is then all that holds the words. That last only while the draft is
+   *  still the write this box left (`draftRev`): one written since, even to the very words or to words that begin with them, is the
+   *  person's own and is left as it is (`settleSent`; CodeRabbit on #1096). After a deliberate sign-out nothing is left of the draft it
+   *  went from, and a box opened since holds none of its words: nothing changes. */
   const wentFrom = (taken: string) => {
     if (cleared()) return;
     if (mounted.current) return spend(taken);
-    if (handSpent(bot.name, taken, home)) return;
     const rev = leftRev.current;
+    if (handSpent(bot.name, taken, home, rev ?? undefined)) return;
     if (rev !== null) settleSent(bot.name, taken, rev, home);
   };
   const add = useCallback(
