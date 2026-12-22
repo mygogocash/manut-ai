@@ -835,9 +835,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const isVisibleUnknown = Boolean(item.steerUnknown) || (Boolean(item.error) && droppedUnknownLocalIds.has(item.id));
           if (isEphemeralMessageId(item.id) && isVisibleUnknown && !matchedLocalIds.has(item.id)) {
             if (isLocalPendingMatchedOrBound(item.id, matchedPendingKeys)) {
-              confirmLocalSendDelivered(item.id, matchedPendingKeys);
-              droppedUnknownLocalIds.delete(item.id);
-              localMetaById.delete(item.id);
+              if (confirmLocalSendDelivered(item.id, matchedPendingKeys, { snapshotSinceMs: a.since })) {
+                droppedUnknownLocalIds.delete(item.id);
+                localMetaById.delete(item.id);
+              }
               continue;
             }
             const createdMs = localMetaById.get(item.id)?.createdMs ?? item.ts * 1000;
@@ -852,9 +853,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (rec.bot !== a.bot || rec.shop !== state.shops.current) continue;
         if (prevItems?.some((i) => i.kind === "user" && i.id === id)) continue;
         if (isLocalPendingMatchedOrBound(id, matchedPendingKeys)) {
-          confirmLocalSendDelivered(id, matchedPendingKeys);
-          droppedUnknownLocalIds.delete(id);
-          localMetaById.delete(id);
+          if (confirmLocalSendDelivered(id, matchedPendingKeys, { snapshotSinceMs: a.since })) {
+            droppedUnknownLocalIds.delete(id);
+            localMetaById.delete(id);
+          }
           continue;
         }
         if (a.since !== undefined && rec.createdMs >= a.since) continue;
