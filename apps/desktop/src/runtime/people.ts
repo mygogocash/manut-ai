@@ -73,11 +73,13 @@ export interface ShopSecurity {
   helpers: { id: string; name: string; devices: HelperDevice[] }[];
 }
 
-/** What a helper reads of their own place at a shop they help at: their usual hours, and whether the owner let them write them. */
+/** What a helper reads of their own place at a shop they help at: their usual hours, whether the owner let them write them,
+ *  and optionally what the owner lets them see when the API includes it. */
 export interface HelperPlace {
   shop: string;
   hours: UsualHours | null;
   mayHours: boolean;
+  sees?: HelperSees;
 }
 
 /** The two switches the owner sets per helper (`HELPER_ACCESS` in @manut/people-rules): `sales` is "See sales, the AI budget and

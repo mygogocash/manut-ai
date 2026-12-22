@@ -44,6 +44,7 @@ import { dev } from "./zh/dev";
 import { diff } from "./zh/diff";
 import { disk } from "./zh/disk";
 import { dock } from "./zh/dock";
+import { draftGate } from "./zh/draftGate";
 import { drafts } from "./zh/drafts";
 import { dw } from "./zh/dw";
 import { editor } from "./zh/editor";
@@ -255,6 +256,7 @@ export const zh: Record<Key, string> = {
   ...diff,
   ...disk,
   ...dock,
+  ...draftGate,
   ...drafts,
   ...dw,
   ...editor,

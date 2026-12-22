@@ -45,6 +45,7 @@ import { dev } from "./en/dev";
 import { diff } from "./en/diff";
 import { disk } from "./en/disk";
 import { dock } from "./en/dock";
+import { draftGate } from "./en/draftGate";
 import { drafts } from "./en/drafts";
 import { dw } from "./en/dw";
 import { editor } from "./en/editor";
@@ -256,6 +257,7 @@ export const en = {
   ...diff,
   ...disk,
   ...dock,
+  ...draftGate,
   ...drafts,
   ...dw,
   ...editor,
