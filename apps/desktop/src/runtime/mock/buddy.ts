@@ -46,6 +46,8 @@ export interface BuddyLine {
 /** One message to answer. `key` names the conversation (the runtime's chat key), `before` is what was said in it before
  *  this message, and `prompt` is Buddy's instructions (`buddyPrompt` in packages/agent-prompts). */
 export interface BuddyTurn {
+  /** The Practice conversation that will receive this answer. */
+  routeScope?: string;
   key: string;
   text: string;
   before: readonly BuddyLine[];

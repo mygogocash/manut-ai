@@ -43,7 +43,7 @@ import type {
   TurnUsage,
 } from "../../lib/protocol";
 import type { NodeSessionResult } from "../../harness/session";
-import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
+import { firstWords, threadKey, type ThreadEvent, type ThreadOps } from "../../threads/types";
 import type { MemoryFact, MemorySource } from "../memory";
 import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
@@ -79,7 +79,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
-import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
+import { aiChoice, routeScope, ChoosingBuddy, KeyBuddy, onAiChoice, SampleBuddy } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t, type Key } from "../../i18n";
@@ -1350,7 +1350,9 @@ export class MockHost {
         if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
       },
     };
-    this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
+    const [name, sessionId] = splitKey(key);
+    const scope = routeScope(shop, sessionId === undefined ? name : threadKey(name, sessionId));
+    this.mind.send({ key, text, routeScope: scope, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */
@@ -2597,11 +2599,17 @@ export function sharedHost(): MockHost {
   // keychain by the shell, or the coding agent; Manut AI's hosted allowance stays "coming soon" here, since Practice has
   // no backend to ask whether it is on.
   if (shared) return shared;
-  const chooser = new ChoosingBuddy(new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)), new KeyBuddy(() => getHost()), {
-    choice: aiChoice,
-    keys: () => getHost().ownKeyStatus(),
-    hosted: async () => false,
-  });
+  const chooser = new ChoosingBuddy(
+    new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)),
+    new KeyBuddy(() => getHost()),
+    {
+      choice: aiChoice,
+      keys: () => getHost().ownKeyStatus(),
+      hosted: async () => false,
+    },
+    null,
+    new SampleBuddy(),
+  );
   onAiChoice(() => void chooser.pick());
   return (shared = new MockHost({ buddy: chooser }));
 }

@@ -47,6 +47,14 @@ describe("Settings › Manut's AI", () => {
     expect(on).not.toContain("bai-hosted-soon");
   });
 
+  it("keeps a saved sample choice visible on Connected and distinguishes failed key reads", () => {
+    const html = draw({ choice: { runtime: "sample", provider: "openai" }, connectedNote: true, kept: "locked" });
+    expect(words(html)).toContain("Practice sample");
+    expect(words(html)).toContain("keychain is locked");
+    expect(words(html)).not.toContain("No key yet");
+    expect(words(draw({ kept: "unknown" }))).toContain("Key status unknown");
+  });
+
   it("has a row per provider with a password field, and says where the key is kept and sent", () => {
     const html = draw({ kept: { openai: true, anthropic: false } });
     expect(html).toMatch(/<input[^>]*type="password"[^>]*aria-label="Paste your OpenAI key"[^>]*data-testid="bai-draft-openai"/);
