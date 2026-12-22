@@ -27,12 +27,14 @@ export async function readMemberJobs(o: {
   /** Whether a switch of workspace is still unresolved. The runtime may already show the new workspace while `shown` still names the
    *  old one (the confirming read of the list failed), so a read made then belongs to neither key: it is dropped. */
   switching?: () => boolean;
+  /** Optional permission filter applied to the member's newest jobs (e.g. helper-scoped task visibility). */
+  filter?: (jobs: readonly JobRow[]) => JobRow[];
 }): Promise<(Load<JobRow[]> & { more?: boolean }) | null> {
   if (o.switching?.()) return null;
   const r = await load(o.ask);
   if (!o.latest() || o.shown() !== o.shop || o.switching?.()) return null;
   if (r.kind !== "ready") return r;
-  const value = lastJobs(r.value.jobs, o.member);
+  const value = o.filter ? o.filter(r.value.jobs) : lastJobs(r.value.jobs, o.member);
   // The connected runtime's first read is only its newest jobs across every member (`older: "more"`). When this member has any
   // of them in it, the rest of its work may be further back, so the page says "only the newest was read" and not "none yet"
   // (CodeRabbit on #849, rule 7: say only what is known).

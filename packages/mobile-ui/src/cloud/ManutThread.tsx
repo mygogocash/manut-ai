@@ -14,7 +14,7 @@
 import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
 import { whenText } from "@manut/format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, Tag } from "@manut/ui-kit";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { Composer } from "../chat/Composer";
@@ -45,6 +45,112 @@ import { companionApi, endsSession } from "./reads";
 export type SessionEndWhy = "signed_out" | "session_ended";
 
 export type Answered = { outcome: Outcome; tone: Tone; text: string };
+
+/** Specialist summary surfaced on a signed reply in the phone Manut thread (UX C03, #1157). */
+export interface MobileSpecialistSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly role: string;
+  readonly status: "working" | "waiting" | "idle" | "paused" | "removed" | "reassigned";
+  readonly currentWork?: string | null;
+  readonly lastUpdateAt?: number | null;
+  readonly reassignedTo?: string | null;
+  readonly leadName?: string;
+  readonly openQuestion?: {
+    readonly summary: string;
+    readonly actorLabel: string;
+    readonly canAct: boolean;
+  } | null;
+  readonly jobId?: string | null;
+  readonly jobTitle?: string | null;
+  readonly permitted?: boolean;
+}
+
+/** Payload emitted when tapping a signed specialist reply in `ManutThread`. */
+export interface MobileSpecialistFollow {
+  readonly shopId: string;
+  readonly messageKey: string;
+  readonly specialistId: string;
+  readonly specialistName: string;
+  readonly specialistRole: string;
+  readonly jobId: string | null;
+  readonly scrollTop: number;
+  readonly draft: string;
+}
+
+export interface SpecialistFollowContextValue {
+  readonly specialists?: readonly MobileSpecialistSummary[];
+  readonly onFollow?: (follow: MobileSpecialistFollow) => void;
+  readonly returnTo?: { readonly messageKey: string; readonly seq: number } | null;
+}
+
+const SpecialistFollowContext = createContext<SpecialistFollowContextValue | null>(null);
+
+/** Connects `PhoneFrame` to `ManutThread` without modifying intermediate wrappers. */
+export function SpecialistFollowProvider({ value, children }: { value: SpecialistFollowContextValue | null; children: ReactNode }) {
+  return <SpecialistFollowContext.Provider value={value}>{children}</SpecialistFollowContext.Provider>;
+}
+
+/** Disambiguates two mobile specialists with the same or similar display name by appending ` · <role>`. */
+export function disambiguateMobileSpecialist(
+  member: Pick<MobileSpecialistSummary, "id" | "name" | "role">,
+  all: readonly Pick<MobileSpecialistSummary, "id" | "name" | "role">[],
+): string {
+  const mine = member.name.trim().toLowerCase();
+  const myFirst = mine.split(/\s+/)[0] ?? "";
+  const collides = all.some((other) => {
+    if (other.id === member.id) return false;
+    const oName = other.name.trim().toLowerCase();
+    const oFirst = oName.split(/\s+/)[0] ?? "";
+    return oName === mine || (myFirst.length >= 2 && oFirst === myFirst);
+  });
+  if (!collides || !member.role.trim()) return member.name;
+  return `${member.name} · ${member.role.trim()}`;
+}
+
+/** Parses a signed specialist attribution from a Manut reply (`Signed by <Name>` or trailing `- <Name>`).
+ *  Matches against `specialists` when available (preserving role disambiguation) and keeps unknown/removed signers readable. */
+export function extractSignedSpecialist(
+  text: string,
+  specialists: readonly MobileSpecialistSummary[] = [],
+): { readonly id: string; readonly name: string; readonly role: string; readonly summary: MobileSpecialistSummary | null } | null {
+  const lines = text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return null;
+  let signedRaw: string | null = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    const signedMatch = /^Signed by\s+(.+)$/i.exec(line);
+    if (signedMatch?.[1]) {
+      signedRaw = signedMatch[1].trim();
+      break;
+    }
+    const dashMatch = /^-\s+([A-Za-z0-9\u0E00-\u0E7F][A-Za-z0-9\u0E00-\u0E7F .·-]{0,40})$/.exec(line);
+    if (dashMatch?.[1]) {
+      signedRaw = dashMatch[1].trim();
+      break;
+    }
+  }
+  if (!signedRaw) return null;
+  const norm = signedRaw.toLowerCase();
+  const exact =
+    specialists.find((sp) => sp.id.toLowerCase() === norm) ??
+    specialists.find((sp) => `${sp.name} · ${sp.role}`.toLowerCase() === norm) ??
+    specialists.find((sp) => sp.name.toLowerCase() === norm) ??
+    null;
+  if (exact) {
+    return {
+      id: exact.id,
+      name: disambiguateMobileSpecialist(exact, specialists),
+      role: exact.role,
+      summary: exact,
+    };
+  }
+  const slug = norm.replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "specialist";
+  return { id: slug, name: signedRaw, role: "", summary: null };
+}
 
 /** The companion and pass-on calls `ManutThread` makes, implemented by `/app/`'s `PilotApi` and the phone's `CloudClient`. */
 export interface ManutThreadApi extends CompanionApi {
@@ -104,6 +210,12 @@ export type ManutThreadProps = {
   holdUnclear?: boolean;
   /** Incremented by the host when this workspace becomes the active offline copy target so it refreshes into storage. */
   refreshTrigger?: number;
+  /** Optional specialist summaries for signed-reply attribution on the phone thread (UX C03, #1157). */
+  specialists?: readonly MobileSpecialistSummary[];
+  /** Optional callback when a signed specialist reply is tapped in the thread. */
+  onFollowSpecialist?: (follow: MobileSpecialistFollow) => void;
+  /** Return-to-message signal after closing the specialist panel: restores exact scroll and focus while keeping draft intact. */
+  returnTo?: { readonly messageKey: string; readonly seq: number } | null;
 };
 
 /** One entry of the timeline. */
@@ -230,7 +342,16 @@ function Thread({
   onRetryNeeds,
   holdUnclear = false,
   refreshTrigger = 0,
+  specialists: specialistsProp,
+  onFollowSpecialist: onFollowProp,
+  returnTo: returnToProp,
 }: ManutThreadProps) {
+  const followCtx = useContext(SpecialistFollowContext);
+  const specialists = specialistsProp ?? followCtx?.specialists ?? [];
+  const onFollowSpecialist = onFollowProp ?? followCtx?.onFollow;
+  const returnTo = returnToProp ?? followCtx?.returnTo ?? null;
+  const savedReturn = useRef<{ messageKey: string; scrollTop: number } | null>(null);
+  const lastReturnSeq = useRef(0);
   const w = s.companion;
   // A send whose answer never came (the connection failed) may have gone, so it is "Not confirmed"; "Didn't send" is for a
   // send the server refused, which is a definite no.
@@ -748,6 +869,27 @@ function Thread({
     const el = scroller.current;
     // Hidden, the scroller has no box and a scrollTop set now would be lost; the effect runs again when it shows.
     if (!el || !visible) return;
+    if (returnTo && returnTo.seq !== lastReturnSeq.current) {
+      lastReturnSeq.current = returnTo.seq;
+      const saved = savedReturn.current;
+      savedReturn.current = null;
+      if (saved && saved.messageKey === returnTo.messageKey) {
+        el.scrollTop = saved.scrollTop;
+        atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - AT_END_SLACK_PX;
+      }
+      const targetBtn = [...el.querySelectorAll<HTMLElement>('[data-testid="mobile-signed-reply-link"]')].find(
+        (node) => node.getAttribute("data-message-key") === returnTo.messageKey,
+      );
+      if (targetBtn) {
+        targetBtn.focus();
+      } else {
+        const msgEl = [...el.querySelectorAll<HTMLElement>("[data-message]")].find(
+          (node) => node.getAttribute("data-message") === returnTo.messageKey,
+        );
+        msgEl?.scrollIntoView?.({ block: "center" });
+      }
+      return;
+    }
     if (anchor.current) {
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
       anchor.current = null;
@@ -757,7 +899,7 @@ function Thread({
       el.scrollTop = el.scrollHeight;
       if (typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight });
     }
-  }, [pager?.messages.length, lastKey, items.length, visible]);
+  }, [pager?.messages.length, lastKey, items.length, visible, returnTo]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -879,7 +1021,39 @@ function Thread({
             "brief" in item ? (
               <BriefBubble key={item.key} s={s} brief={item.brief} when={when(item.at)} />
             ) : "message" in item ? (
-              <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} seen={item.message.key === seenKey} />
+              <Bubble
+                key={item.key}
+                s={s}
+                message={item.message}
+                when={when(item.at)}
+                seen={item.message.key === seenKey}
+                signed={
+                  item.message.from === "buddy" && onFollowSpecialist && shop
+                    ? (() => {
+                        const match = extractSignedSpecialist(item.message.text, specialists);
+                        if (!match) return null;
+                        return {
+                          id: match.id,
+                          name: match.name,
+                          onOpen: () => {
+                            const scrollTop = scroller.current?.scrollTop ?? 0;
+                            savedReturn.current = { messageKey: item.message.key, scrollTop };
+                            onFollowSpecialist({
+                              shopId: shop.id,
+                              messageKey: item.message.key,
+                              specialistId: match.id,
+                              specialistName: match.name,
+                              specialistRole: match.role,
+                              jobId: match.summary?.jobId ?? null,
+                              scrollTop,
+                              draft: composerInput.current?.value ?? "",
+                            });
+                          },
+                        };
+                      })()
+                    : null
+                }
+              />
             ) : item.settled ? (
               <Settled key={item.key} s={s} ask={item.ask} outcome={keptFor(answered, item.ask)} now={now} />
             ) : (
@@ -1008,7 +1182,19 @@ function FileLine({ s, name, chars }: { s: AppStrings; name: string; chars: numb
   );
 }
 
-function Bubble({ s, message, when, seen }: { s: AppStrings; message: CompanionMessage; when: string; seen: boolean }) {
+function Bubble({
+  s,
+  message,
+  when,
+  seen,
+  signed = null,
+}: {
+  s: AppStrings;
+  message: CompanionMessage;
+  when: string;
+  seen: boolean;
+  signed?: { readonly id: string; readonly name: string; readonly onOpen: () => void } | null;
+}) {
   const text = <p className="pf-text" lang={langOf(message.text)}>{message.text}</p>;
   if (message.from === "owner") {
     return (
@@ -1027,7 +1213,22 @@ function Bubble({ s, message, when, seen }: { s: AppStrings; message: CompanionM
   }
   return (
     <article className="pf-reply pc-bubbled" aria-label={`${s.shell.manut}, ${when}`} data-message={message.key} data-style="bubble">
-      <div className="pc-bubble">{text}</div>
+      <div className="pc-bubble">
+        {text}
+        {signed && (
+          <button
+            type="button"
+            className="btn"
+            style={{ ...TOUCH, marginTop: 6 }}
+            onClick={signed.onOpen}
+            data-testid="mobile-signed-reply-link"
+            data-message-key={message.key}
+            data-specialist={signed.id}
+          >
+            {`Signed by ${signed.name}`}
+          </button>
+        )}
+      </div>
     </article>
   );
 }

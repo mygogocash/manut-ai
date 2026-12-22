@@ -17,6 +17,15 @@ import { ArrowLeft, Avatar, IconButton } from "../ui";
 import { stageTag, whenText } from "./job";
 import { LOADING, type Load } from "./load";
 import { MenuPageFrame } from "./MenuPage";
+import { AccessChangedNotice } from "./AccessChangedNotice";
+import { type AccessTransition, type HelperAccessSnapshot } from "./helperAccess";
+import {
+  filterPermittedMemberJobs,
+  type MemberAvailableControls,
+  type MemberHistorySummary,
+  type SpecialistPathOrigin,
+  type UnansweredQuestionInfo,
+} from "./specialistPath";
 import { powerRows, type PowerRow } from "./addMemberRules";
 import { readMemberJobs } from "./memberJobs";
 import { failedJobOf, readMemberWhy } from "./memberWhy";
@@ -24,6 +33,34 @@ import type { MemberStatus } from "./team";
 import { faceState } from "../ui/face";
 import type { TeamLine } from "./teamLine";
 import { TILE_TONE, tileDetail, tileWord } from "./teamTiles";
+
+export interface MemberSpecialistPanel {
+  /** Signed-reply origin linking this panel back to its source thread, exact message, scroll, and draft. */
+  readonly origin?: SpecialistPathOrigin | null;
+  /** Accurate history label for paused, removed, or reassigned specialist + lead contact + current work + last update. */
+  readonly history?: MemberHistorySummary | null;
+  /** Unanswered questions for this specialist, each naming who can act. */
+  readonly questions?: readonly UnansweredQuestionInfo[];
+  /** Permitted controls computed from live role and helper access (reuses #1134 helperAccess). */
+  readonly controls?: MemberAvailableControls;
+  /** Live helper access snapshot for immediate fail-closed job filtering when permissions refresh while open. */
+  readonly access?: HelperAccessSnapshot | null;
+  /** Mid-session access change or honest refresh-failure notice (#1134 AccessChangedNotice). */
+  readonly accessNotice?: {
+    readonly transition: AccessTransition | null;
+    readonly refreshFailed: boolean;
+    readonly onReturn?: () => void;
+    readonly onRetry?: () => void;
+  } | null;
+  /** Opens the signed reply's linked job directly. */
+  readonly onOpenLinkedJob?: (id: string) => void;
+  /** Returns to the exact source thread, message, scroll, and draft. */
+  readonly onReturnToThread?: () => void;
+  /** Contacts the lead (Manut stays the main conversation). */
+  readonly onContactLead?: () => void;
+  /** Opens a permitted unanswered question. */
+  readonly onOpenQuestion?: (askId: string) => void;
+}
 
 export interface MemberPageProps {
   /** the member, as its tile names it */
@@ -42,19 +79,34 @@ export interface MemberPageProps {
   onMessage: () => void;
   onOpenJob: (id: string) => void;
   onRetry: () => void;
+  /** Optional connected specialist path, history state, unanswered-question attribution, and helper access controls (UX C03, #1157). */
+  specialist?: MemberSpecialistPanel | null;
 }
 
 const standingWord = (p: PowerRow) => t(p.standing === "allowed" ? "addm.allowed" : "addm.ask");
 
-export function MemberPageView({ member, line = null, why = null, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry }: MemberPageProps) {
+export function MemberPageView({ member, line = null, why = null, powers, jobs, more = false, nowMs, onBack, onMessage, onOpenJob, onRetry, specialist = null }: MemberPageProps) {
   const name = member.displayName;
   // The tile's own words for the line, so the page says what the tile says. A reason read from a job's steps is added for a member that needs
   // a look, once it is read, and when it is not the words the line already says: a read still on its way, one that was refused and a job
   // with no failed step add nothing, and take nothing back from what is already said.
   const detail = tileDetail(line, nowMs);
   const reason = member.status === "stuck" && why?.kind === "ready" && why.value && why.value !== detail?.words ? why.value : null;
+  const controls = specialist?.controls;
+  const history = specialist?.history ?? null;
+  const origin = specialist?.origin ?? null;
+  const questions = specialist?.questions ?? [];
+  const showPowers = controls ? controls.showPowers : true;
+  const canOpenJobs = controls ? controls.canOpenJobs : true;
+  const canMessageMember = controls ? controls.canMessageMember : true;
+  const canMessageLead = controls ? controls.canMessageLead : false;
+  const backLabel = origin ? t("member.backToThread", { thread: origin.sourceLabel }) : t("member.back");
+  const statusTag =
+    history?.tag
+      ? { tone: history.kind === "removed" ? ("bad" as const) : ("wait" as const), word: history.tag }
+      : { tone: TILE_TONE[member.status], word: tileWord(member.status) };
   const back = (
-    <IconButton label={t("member.back")} className="head-back" onClick={onBack} data-testid="member-back">
+    <IconButton label={backLabel} className="head-back" onClick={onBack} data-testid="member-back">
       <ArrowLeft />
     </IconButton>
   );
@@ -64,14 +116,25 @@ export function MemberPageView({ member, line = null, why = null, powers, jobs, 
         {/* The page's classes are `mem`, with their rules in teamTiles.css. They were `mp`, the model picker's, whose global rules drew this
             whole page as a 26px pill (item 359). */}
         <div className="pane mem" data-testid="member-page" data-member={member.name}>
+          {specialist?.accessNotice && (specialist.accessNotice.transition || specialist.accessNotice.refreshFailed) && (
+            <AccessChangedNotice
+              transition={specialist.accessNotice.transition}
+              refreshFailed={specialist.accessNotice.refreshFailed}
+              returnLabel={origin ? t("member.backToThread", { thread: origin.sourceLabel }) : undefined}
+              onReturn={specialist.accessNotice.onReturn}
+              onRetry={specialist.accessNotice.onRetry}
+            />
+          )}
           <div className="mem-head">
             <Avatar bot={member.name} size={56} state={faceState(member.status) ?? undefined} />
             <div className="mem-id">
-              <span className="mem-role" data-testid="member-role">
-                {member.role}
-              </span>
+              {member.role && (
+                <span className="mem-role" data-testid="member-role">
+                  {member.role}
+                </span>
+              )}
               <span data-testid="member-status">
-                <Tag tone={TILE_TONE[member.status]}>{tileWord(member.status)}</Tag>
+                <Tag tone={statusTag.tone}>{statusTag.word}</Tag>
               </span>
               {/* One polite region, there before anything is in it, so a change of what the member is doing is said once and the page's
                   opening says nothing. How long the turn has run moves with the clock, so it is beside the region and not in it. */}
@@ -95,27 +158,115 @@ export function MemberPageView({ member, line = null, why = null, powers, jobs, 
                 )}
               </div>
             </div>
-            <Button kind="primary" onClick={onMessage} testId="member-message">
-              {t("member.message", { name })}
-            </Button>
+            {canMessageMember ? (
+              <Button kind="primary" onClick={onMessage} testId="member-message">
+                {t("member.message", { name })}
+              </Button>
+            ) : canMessageLead && specialist?.onContactLead ? (
+              <Button kind="primary" onClick={specialist.onContactLead} testId="member-contact-lead">
+                {t("member.contactLead", { lead: history?.leadName || "Manut" })}
+              </Button>
+            ) : null}
           </div>
 
-          <h2 className="mem-h">{t("member.powers", { name })}</h2>
-          {powers.length === 0 ? (
-            <p className="mem-note" data-testid="member-powers-none">
-              {t("member.powersNone", { name })}
+          {specialist && (history?.label || history?.currentWork || history?.lastUpdateAt !== null || origin || history?.leadName) && (
+            <section className="mem-note" data-testid="member-specialist-context">
+              {history?.label && (
+                <p className="mem-note" role="status" data-testid="member-history-label" data-history={history.kind}>
+                  {history.label}
+                </p>
+              )}
+              <ul className="mem-list" data-testid="member-connected-meta">
+                {history?.currentWork && (
+                  <li data-testid="member-current-work">
+                    <span className="grow">{t("member.currentWork")}</span>
+                    <span>{history.currentWork}</span>
+                  </li>
+                )}
+                {history?.lastUpdateAt != null && (
+                  <li data-testid="member-last-update">
+                    <span className="grow">{t("member.lastUpdate")}</span>
+                    <span className="when">{whenText(history.lastUpdateAt, nowMs)}</span>
+                  </li>
+                )}
+                {history?.leadName && (
+                  <li data-testid="member-lead-contact">
+                    <span className="grow">{t("member.leadContact", { lead: history.leadName })}</span>
+                    {canMessageLead && specialist.onContactLead && (
+                      <Button kind="quiet" onClick={specialist.onContactLead} testId="member-lead-open">
+                        {t("member.contactLead", { lead: history.leadName })}
+                      </Button>
+                    )}
+                  </li>
+                )}
+                {origin && (
+                  <li data-testid="member-connected-path">
+                    <span className="grow">{t("member.sourceThread")}: {origin.sourceLabel}</span>
+                    {origin.jobId && canOpenJobs && specialist.onOpenLinkedJob && (
+                      <Button kind="quiet" onClick={() => specialist.onOpenLinkedJob!(origin.jobId!)} testId="member-linked-job">
+                        {t("member.openLinkedJob")}
+                      </Button>
+                    )}
+                    {specialist.onReturnToThread && (
+                      <Button kind="quiet" onClick={specialist.onReturnToThread} testId="member-source-thread">
+                        {t("member.backToThread", { thread: origin.sourceLabel })}
+                      </Button>
+                    )}
+                  </li>
+                )}
+              </ul>
+            </section>
+          )}
+
+          {controls?.restrictionNote && (
+            <p className="mem-note" role="status" data-testid="member-restricted-note">
+              {controls.restrictionNote}
             </p>
-          ) : (
+          )}
+
+          {questions.length > 0 && (
             <>
-              <ul className="mem-list" data-testid="member-powers">
-                {powers.map((p) => (
-                  <li key={p.id} data-testid={`member-power-${p.id}`}>
-                    <span className="grow">{p.label}</span>
-                    <Tag tone={p.standing === "allowed" ? "ok" : "wait"}>{standingWord(p)}</Tag>
+              <h2 className="mem-h">{t("member.questions")}</h2>
+              <ul className="mem-list" data-testid="member-questions">
+                {questions.map((q) => (
+                  <li key={q.askId} data-testid={`member-question-${q.askId}`} data-actor={q.actorKind}>
+                    <span className="grow">
+                      <span>{q.summary}</span>{" "}
+                      <span className="mem-note" data-testid="member-question-actor">
+                        {q.actorLabel}
+                      </span>
+                    </span>
+                    {q.canOpen && specialist?.onOpenQuestion && (
+                      <Button kind="quiet" onClick={() => specialist.onOpenQuestion!(q.askId)} testId={`member-question-open-${q.askId}`}>
+                        {t("member.question.open")}
+                      </Button>
+                    )}
                   </li>
                 ))}
               </ul>
-              <p className="mem-note">{t("member.powersNote", { name })}</p>
+            </>
+          )}
+
+          {showPowers && (
+            <>
+              <h2 className="mem-h">{t("member.powers", { name })}</h2>
+              {powers.length === 0 ? (
+                <p className="mem-note" data-testid="member-powers-none">
+                  {t("member.powersNone", { name })}
+                </p>
+              ) : (
+                <>
+                  <ul className="mem-list" data-testid="member-powers">
+                    {powers.map((p) => (
+                      <li key={p.id} data-testid={`member-power-${p.id}`}>
+                        <span className="grow">{p.label}</span>
+                        <Tag tone={p.standing === "allowed" ? "ok" : "wait"}>{standingWord(p)}</Tag>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mem-note">{t("member.powersNote", { name })}</p>
+                </>
+              )}
             </>
           )}
 
@@ -142,13 +293,23 @@ export function MemberPageView({ member, line = null, why = null, powers, jobs, 
                 const tag = stageTag(j.stage);
                 return (
                   <li key={j.id}>
-                    <button type="button" className="rowl" onClick={() => onOpenJob(j.id)} data-testid="member-job">
-                      <span className="grow">
-                        <span className="l1">{j.title}</span>
-                      </span>
-                      <span className={tag.cls}>{t(tag.word)}</span>
-                      <span className="when">{whenText(j.at, nowMs)}</span>
-                    </button>
+                    {canOpenJobs ? (
+                      <button type="button" className="rowl" onClick={() => onOpenJob(j.id)} data-testid="member-job">
+                        <span className="grow">
+                          <span className="l1">{j.title}</span>
+                        </span>
+                        <span className={tag.cls}>{t(tag.word)}</span>
+                        <span className="when">{whenText(j.at, nowMs)}</span>
+                      </button>
+                    ) : (
+                      <div className="rowl" data-testid="member-job-readonly">
+                        <span className="grow">
+                          <span className="l1">{j.title}</span>
+                        </span>
+                        <span className={tag.cls}>{t(tag.word)}</span>
+                        <span className="when">{whenText(j.at, nowMs)}</span>
+                      </div>
+                    )}
                   </li>
                 );
               })}
@@ -172,6 +333,7 @@ export function MemberPage({
   nowMs,
   onBack,
   onMessage,
+  specialist = null,
 }: {
   shop: string | null;
   switching: boolean;
@@ -180,6 +342,7 @@ export function MemberPage({
   nowMs?: number;
   onBack: () => void;
   onMessage: () => void;
+  specialist?: MemberSpecialistPanel | null;
 }) {
   const key = `${shop ?? ""}\u0000${row.name}`;
   // `status` is the member's when the read began: a list read before the member stopped is not asked why it stopped
@@ -232,8 +395,12 @@ export function MemberPage({
   useEffect(() => {
     focusIfLost(document.querySelector<HTMLElement>('[data-testid="member-back"]'));
   }, []);
-  // what was read for another workspace or member is never shown for this one
-  const jobs = !switching && done?.key === key ? done.jobs : LOADING;
+  // what was read for another workspace or member is never shown for this one; helper access restrictions filter jobs live on render
+  const rawJobs = !switching && done?.key === key ? done.jobs : LOADING;
+  const jobs: Load<JobRow[]> =
+    rawJobs.kind === "ready" && specialist?.access
+      ? { kind: "ready", value: filterPermittedMemberJobs(rawJobs.value, row.name, specialist.access) }
+      : rawJobs;
   const why = failedId && whyDone?.key === key && whyDone.job === failedId ? whyDone.why : null;
   return (
     <MemberPageView
@@ -253,6 +420,7 @@ export function MemberPage({
         setDone(null);
         setReads((n) => n + 1);
       }}
+      specialist={specialist}
     />
   );
 }

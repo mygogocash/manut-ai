@@ -75,7 +75,25 @@ import { Icon } from "../ui/icons";
 import { AddMember, addMemberOffer, type AddMemberOffer } from "./AddMember";
 import { memberNeedsSignIn, undoKey, undoRemoval } from "./addMemberRules";
 import { TeamPeople } from "./TeamPeople";
-import { MemberPage } from "./MemberPage";
+import { MemberPage, type MemberSpecialistPanel } from "./MemberPage";
+import {
+  createNoticeTracker,
+  deriveStoreAccessSnapshot,
+  detectAccessTransition,
+  recordNotice,
+  useCachedHelperPlace,
+  type AccessTransition,
+  type HelperAccessSnapshot,
+} from "./helperAccess";
+import {
+  activeSpecialistOrigin,
+  armReturnToSource,
+  clearSpecialistOrigin,
+  resolveMemberControls,
+  resolveMemberHistoryState,
+  resolveUnansweredQuestions,
+  useSpecialistOrigin,
+} from "./specialistPath";
 
 /** How long a member just added reads "Just joined" and its face waves, before the tile is as any other. */
 const JOINED_MS = 30_000;
@@ -544,10 +562,40 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // The Add dialog, open on its first step or on a role the person chose from a suggestion or from chat.
   const [adding, setAdding] = useState<{ template: string | null } | null>(null);
   // The member whose own page is open (item 237l): a tile opens it, Back returns to the grid with the focus on that tile.
+  // When opened from a signed specialist reply (UX C03, #1157), Back returns to the source thread, exact message, scroll, and draft.
   const [viewing, setViewing] = useState<string | null>(null);
   const viewed = useRef<string | null>(null);
+  const lastViewedRow = useRef<{ name: string; displayName: string; role: string; status: MemberStatus } | null>(null);
   if (viewing) viewed.current = viewing;
-  useFocusBack(viewing !== null, () => document.querySelector<HTMLElement>(`[data-testid="team-${viewed.current}"]`));
+  const specialistOrigin = useSpecialistOrigin(shop);
+  const cachedPlace = useCachedHelperPlace(shop);
+  const accessSnapshot = useMemo(
+    () =>
+      deriveStoreAccessSnapshot(
+        { list: s.shops.list, current: s.shops.current, left: s.shops.left ?? [] },
+        shop,
+        { place: cachedPlace, nowMs: now },
+      ),
+    [s.shops, shop, cachedPlace, now],
+  );
+  const prevAccessRef = useRef<HelperAccessSnapshot | null>(null);
+  const noticeTrackerRef = useRef(createNoticeTracker());
+  const [accessNotice, setAccessNotice] = useState<AccessTransition | null>(null);
+  useEffect(() => {
+    if (!accessSnapshot) {
+      prevAccessRef.current = null;
+      return;
+    }
+    const transition = detectAccessTransition(prevAccessRef.current, accessSnapshot);
+    prevAccessRef.current = accessSnapshot;
+    const { tracker, notify } = recordNotice(noticeTrackerRef.current, transition, accessSnapshot);
+    noticeTrackerRef.current = tracker;
+    if (notify) setAccessNotice(notify);
+    else if (accessSnapshot.role === "owner" && !accessSnapshot.left && !accessSnapshot.refreshFailed) {
+      setAccessNotice(null);
+    }
+  }, [accessSnapshot]);
+  useFocusBack(viewing !== null && specialistOrigin === null, () => document.querySelector<HTMLElement>(`[data-testid="team-${viewed.current}"]`));
   // Members added with "Later" on the sign-in step in this session, plus the workspace's vault sign-ins so "Needs LINE" persists
   // across visits whenever a connection-backed member has no working sign-in.
   const [laterAdded, setLaterAdded] = useState<ReadonlySet<string>>(() => new Set());
@@ -692,7 +740,10 @@ function ShopTeam({ shop }: { shop: string | null }) {
     return {
       ...r,
       // a tile opens the member's own page; Message there opens the chat the tile used to (item 237l)
-      open: () => setViewing(r.name),
+      open: () => {
+        clearSpecialistOrigin(shop);
+        setViewing(r.name);
+      },
       ...(missingSignIn ? { needsSignIn: missingSignIn, onConnect: () => s.openPage("customize", { tab: "connections" }) } : {}),
       ...(asOf !== null ? { asOf } : {}),
       menu: memberMenu({
@@ -849,11 +900,16 @@ function ShopTeam({ shop }: { shop: string | null }) {
   // needs no read of the team: the page is drawn from the members the store lists, which are the ones the menu found them among. It is taken
   // whether or not the page could open (a person who only helps has no members here, and the menu opens their chat), so an ask that could not
   // be met opens nothing on a later quiet moment. An ask for another shop is left for the switch to clear, as the pause ask is.
+  // When opened via a signed specialist reply (UX C03, #1157), allow opening even for a removed specialist (history view) or restricted helper.
   const memberOpen = s.ui.memberOpen;
   useEffect(() => {
     if (!memberOpen || memberOpen.shop !== shop) return;
     s.clearMemberOpen();
-    if (!helped && rows.some((r) => r.name === memberOpen.bot)) setViewing(memberOpen.bot);
+    const origin = activeSpecialistOrigin(shop);
+    const fromSignedReply = origin !== null && origin.signedMemberId === memberOpen.bot;
+    if (fromSignedReply || (!helped && rows.some((r) => r.name === memberOpen.bot))) {
+      setViewing(memberOpen.bot);
+    }
     // `s` is the store handle, and `rows` and `helped` are read as this draw has them, which is the draw the ask arrived in.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memberOpen, shop]);
@@ -931,17 +987,99 @@ function ShopTeam({ shop }: { shop: string | null }) {
       };
 
   const viewedRow = viewing ? rows.find((r) => r.name === viewing) : undefined;
+  const activeOrigin = viewing && specialistOrigin?.signedMemberId === viewing ? specialistOrigin : null;
+  const viewedMember = viewedRow
+    ? { name: viewedRow.name, displayName: tileName(viewedRow, twice), role: viewedRow.description, status: viewedRow.status }
+    : viewing && (activeOrigin || lastViewedRow.current?.name === viewing)
+      ? {
+          name: viewing,
+          displayName: activeOrigin?.signedMemberName ?? lastViewedRow.current?.displayName ?? viewing,
+          role: activeOrigin?.signedMemberRole ?? lastViewedRow.current?.role ?? "",
+          status: "offline" as const,
+        }
+      : null;
+  if (viewedMember) lastViewedRow.current = viewedMember;
+
+  const returnToSourceThread = () => {
+    if (activeOrigin) {
+      armReturnToSource(activeOrigin);
+      const targetChat = activeOrigin.sourceChat;
+      clearSpecialistOrigin(shop);
+      setViewing(null);
+      void s.selectBot?.(targetChat);
+      return;
+    }
+    setViewing(null);
+  };
+
+  const specialistPanel: MemberSpecialistPanel | null = viewedMember
+    ? (() => {
+        const teamPaused = state.kind === "ready" && state.value.paused;
+        const leadName = memberName(s.bots, BUDDY);
+        const history = resolveMemberHistoryState({
+          memberId: viewedMember.name,
+          memberDisplayName: viewedMember.displayName,
+          origin: activeOrigin,
+          bots: s.bots,
+          jobs,
+          teamPaused,
+          pausedMembers,
+          leadName,
+        });
+        const controls = resolveMemberControls({ access: accessSnapshot, historyKind: history.kind });
+        const questions = resolveUnansweredQuestions({
+          asks: selectAsks(s),
+          memberId: viewedMember.name,
+          memberDisplayName: viewedRow?.displayName ?? viewedMember.displayName,
+          access: accessSnapshot,
+          ownerName: accessSnapshot?.owner || helped?.owner,
+        });
+        return {
+          origin: activeOrigin,
+          history,
+          questions,
+          controls,
+          access: accessSnapshot,
+          accessNotice:
+            accessNotice || accessSnapshot?.refreshFailed
+              ? {
+                  transition: accessNotice,
+                  refreshFailed: accessSnapshot?.refreshFailed === true,
+                  onReturn: () => {
+                    if (activeOrigin) returnToSourceThread();
+                    else s.openPage(accessNotice?.kind === "removed" ? "home" : "needs");
+                  },
+                }
+              : null,
+          onOpenLinkedJob: (id) => s.openJob?.(id),
+          onReturnToThread: activeOrigin ? returnToSourceThread : undefined,
+          onContactLead: () => {
+            if (activeOrigin) clearSpecialistOrigin(shop);
+            void s.selectBot?.(BUDDY);
+          },
+          onOpenQuestion: (askId) => {
+            const match = selectAsks(s).find((a) => a.item.id === askId);
+            if (match) void s.jumpToAsk?.(match.bot, match.item.id);
+          },
+        };
+      })()
+    : null;
+
   return (
     <>
-      {viewedRow ? (
+      {viewedMember ? (
         <MemberPage
           shop={shop}
           switching={unsure}
-          row={{ name: viewedRow.name, displayName: tileName(viewedRow, twice), role: viewedRow.description, status: viewedRow.status }}
-          line={viewedRow.line ?? null}
+          row={viewedMember}
+          line={viewedRow?.line ?? null}
           nowMs={now}
-          onBack={() => setViewing(null)}
-          onMessage={() => void s.selectBot(viewedRow.name)}
+          onBack={returnToSourceThread}
+          onMessage={() => {
+            if (activeOrigin) clearSpecialistOrigin(shop);
+            void s.selectBot?.(viewedMember.name);
+          }}
+          specialist={specialistPanel}
         />
       ) : (
       <TeamView
