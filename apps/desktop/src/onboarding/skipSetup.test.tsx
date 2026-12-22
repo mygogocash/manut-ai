@@ -2196,7 +2196,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
   });
 
   it("counts steerUnknown rows in occurrenceAfter and retires dropped unread steerUnknown pending entries on post-send chat.opened", () => {
-    // 1. Loaded chat with a steerUnknown row followed by an identical normal send counts steerUnknown in occurrenceAfter.
+    // 1. Loaded chat with a steerUnknown row followed by an identical normal send records steerUnknown in uncertainBefore.
     const anchor = computePendingAnchor(
       [
         { kind: "user", id: "local-su", ts: 100, text: "Import my ChatGPT chats", held: true, steerUnknown: true },
@@ -2205,7 +2205,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       "local-next",
       true,
     );
-    expect(anchor).toEqual({ afterDurableId: "", occurrenceAfter: 1 });
+    expect(anchor).toEqual({ afterDurableId: "", occurrenceAfter: 0, uncertainBefore: 1 });
 
     // 2. Dropped unread steerUnknown row: post-send chat.opened with NO durable copy retires pendingExplicit so a later send shows offer;
     //    when chat.opened DOES contain the durable copy, the durable dismissal persists.
@@ -2710,6 +2710,57 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     const afterCap = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
     expect(afterCap).toHaveLength(1);
     expect(afterCap[0].at).toBe(100);
+  });
+
+  it("refreshes an existing pending dismissal timestamp and anchor when a resent steerUnknown row hands off >120s later", () => {
+    let clockMs = 1_700_000_100_000;
+    const s = createStore(new MockRuntime(new MockHost({ now: () => clockMs / 1000 })), {
+      firstRoster: "all",
+      hiddenBots: () => [],
+      resume: () => null,
+      now: () => clockMs,
+    });
+    s.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    s.dispatch({ type: "chat.opened", bot: BUDDY, now: clockMs, res: { session_id: "s-rs-stale", model: "", provider: "", reasoning: "", running: true, messages: [] } });
+    // Dismiss held row, then start steering at t=100 -> promotes into pendingExplicit with at=100.
+    s.dispatch({ type: "local.user", bot: BUDDY, id: "local-rs-stale", text: "Import my ChatGPT chats", now: clockMs, held: true });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-rs-stale"), true, {
+      shop: "shop-a",
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: clockMs / 1000,
+      held: true,
+    });
+    s.dispatch({ type: "queue.steering", bot: BUDDY, id: "local-rs-stale" });
+    s.dispatch({ type: "queue.steered", bot: BUDDY, id: "local-rs-stale", ok: false, now: clockMs + 1_000, unknown: true });
+
+    // User resends the unknown steer >120s later (t=300) and hands off at t=300 -> pendingExplicit `at` must refresh to 300.
+    clockMs += 200_000;
+    s.dispatch({ type: "queue.resend", bot: BUDDY, id: "local-rs-stale" });
+    s.dispatch({ type: "queue.take", bot: BUDDY, id: "local-rs-stale", now: clockMs, leaving: true });
+    s.dispatch({ type: "local.handoff", bot: BUDDY, id: "local-rs-stale", now: clockMs, sent: "Import my ChatGPT chats" });
+
+    const refreshed = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(refreshed).toHaveLength(1);
+    expect(refreshed[0].at).toBe(clockMs / 1000);
+
+    // Reload before chat.opened and hydrate durable copy at t=301 -> reconciles cleanly!
+    resetChatgptOfferForTests();
+    s.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: clockMs + 5_000,
+      res: {
+        session_id: "s-rs-stale",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-rs-stale", role: "user", text: "Import my ChatGPT chats", ts: clockMs / 1000 + 1 }],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-rs-stale"))).toBe(true);
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
   });
 
   it("passes handoff timestamp and final wire text through real sendHeld when draining a held message with an attached file", async () => {

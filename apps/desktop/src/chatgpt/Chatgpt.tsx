@@ -942,6 +942,7 @@ export function ChatgptInlineOffer({
       held: isHeldUnsent,
       afterDurableId: steerAnchor ? steerAnchor.afterDurableId : latest.afterDurableId,
       occurrenceAfter: steerAnchor ? steerAnchor.occurrenceAfter : latest.occurrenceAfter,
+      uncertainBefore: steerAnchor ? steerAnchor.uncertainBefore : latest.uncertainBefore,
     });
   };
 

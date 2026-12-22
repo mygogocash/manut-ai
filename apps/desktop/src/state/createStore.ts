@@ -711,7 +711,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const handoffAtSec = handoffAtMs / 1000;
         const wireText = item.sent ?? item.text;
         recordLocalMeta(handoffId, handoffAtMs);
-        // Increment earlier unanchored pending entries BEFORE promoting this row so it never increments its own afterCount.
+        const droppedRec = droppedUnknownLocalIds.get(handoffId);
+        if (droppedRec) recordDroppedUnknown(handoffId, droppedRec.shop, droppedRec.bot, handoffAtMs);
+        // Increment earlier unanchored/uncertain pending entries BEFORE promoting/refreshing this row so it never increments its own afterCount.
         noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, handoffId, wireText, handoffAtSec);
         const anchor = computePendingAnchor(
           chat.items,
@@ -723,6 +725,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           promoteHeldExplicitDismissalToPending(handoffId, {
             afterDurableId: anchor.afterDurableId,
             occurrenceAfter: anchor.occurrenceAfter,
+            uncertainBefore: anchor.uncertainBefore,
             at: handoffAtSec,
             text: wireText,
           });

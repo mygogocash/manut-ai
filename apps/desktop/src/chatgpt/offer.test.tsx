@@ -448,6 +448,7 @@ describe("what is kept and claimed once", () => {
       at: 100,
       afterDurableId: "",
       occurrenceAfter: 0,
+      uncertainBefore: 0,
     });
     expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeDefined();
 
@@ -659,6 +660,7 @@ describe("what is kept and claimed once", () => {
       at: 100,
       afterDurableId: "",
       occurrenceAfter: 0,
+      uncertainBefore: 0,
     });
     const validHash = JSON.parse(kept3.get("manut.chatgptOffer.pendingExplicit")!)[0].hash as string;
     for (const badBound of ["other-shop:buddy:msg-evil", "shop-a:buddy:", "shop-a:buddy:local-9"]) {
@@ -765,6 +767,93 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
     expect(kept2.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
   });
+
+  it("uses uncertainBefore interval for steerUnknown and errored predecessors so only-B and both-A-and-B hydrate cleanly", () => {
+    const prompt = "Import my ChatGPT chats";
+
+    // 1. Only B delivered (A was steerUnknown and never reached the server) -> B stays dismissed after restart.
+    const kept1 = fakeStorage();
+    const latest1 = latestChatUserMessage(
+      [
+        { kind: "user", id: "local-a", ts: 100, text: prompt, held: true, steerUnknown: true },
+        { kind: "user", id: "local-b", ts: 130, text: prompt },
+      ],
+      true,
+    );
+    expect(latest1?.afterDurableId).toBe("");
+    expect(latest1?.occurrenceAfter).toBe(0);
+    expect(latest1?.uncertainBefore).toBe(1);
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-b"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: prompt,
+      at: 130,
+      afterDurableId: latest1!.afterDurableId,
+      occurrenceAfter: latest1!.occurrenceAfter,
+      uncertainBefore: latest1!.uncertainBefore,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [{ id: "msg-b", role: "user", text: prompt, ts: 130 }]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-b"))).toBe(true);
+    expect(kept1.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+
+    // 2. Both A (errored) and B delivered (distinct timestamps AND same-timestamp tie) -> B stays dismissed, A is NOT dismissed.
+    for (const [tsA, tsB] of [
+      [100, 130],
+      [130, 130],
+    ] as const) {
+      const kept = fakeStorage();
+      resetChatgptOfferForTests();
+      const latest = latestChatUserMessage(
+        [
+          { kind: "user", id: "local-a", ts: tsA, text: prompt, error: "lost answer" },
+          { kind: "user", id: "local-b", ts: tsB, text: prompt },
+        ],
+        true,
+      );
+      expect(latest?.occurrenceAfter).toBe(0);
+      expect(latest?.uncertainBefore).toBe(1);
+      dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-b"), true, {
+        shop: "shop-a",
+        chat: "buddy",
+        text: prompt,
+        at: tsB,
+        afterDurableId: latest!.afterDurableId,
+        occurrenceAfter: latest!.occurrenceAfter,
+        uncertainBefore: latest!.uncertainBefore,
+      });
+      resetChatgptOfferForTests();
+      reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+        { id: "msg-a", role: "user", text: prompt, ts: tsA },
+        { id: "msg-b", role: "user", text: prompt, ts: tsB },
+      ]);
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-b")), `ts=${tsA}/${tsB}`).toBe(true);
+      expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-a")), `ts=${tsA}/${tsB}`).toBe(false);
+      expect(kept.get("manut.chatgptOffer.pendingExplicit"), `ts=${tsA}/${tsB}`).toBeUndefined();
+    }
+
+    // 3. Same-timestamp tie with later send C (afterCount=1): A never arrived, B dismissed, C sent at t=130 -> [B(130), C(130)] dismisses B only.
+    const kept3 = fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-b"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: prompt,
+      at: 130,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+      uncertainBefore: 1,
+    });
+    noteLocalSendAfterPendingExplicit("shop-a", "buddy", "local-c", prompt, 130);
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-b", role: "user", text: prompt, ts: 130 },
+      { id: "msg-c", role: "user", text: prompt, ts: 130 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-b"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-c"))).toBe(false);
+    expect(kept3.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+  });
 });
 
 describe("first result and explicit request detection", () => {
@@ -806,6 +895,7 @@ describe("first result and explicit request detection", () => {
       steerUnknown: false,
       afterDurableId: "",
       occurrenceAfter: 0,
+      uncertainBefore: 0,
     });
   });
 
