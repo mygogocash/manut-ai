@@ -75,8 +75,9 @@ export const OPEN_WINDOW_MS = 60_000;
 /// open window, so clocks on different machines would have to disagree by minutes before a read could clear an entry
 /// whose request was about to open.
 export const STALE_AFTER_MS = 10 * 60_000;
-/// The latest instant a JavaScript date can hold, so `MAX_TIME - askedAt` is never negative and fits 16 digits.
-const MAX_TIME = 8_640_000_000_000_000;
+/// The latest instant a JavaScript date can hold, so `MAX_TIME - askedAt` is never negative and fits 16 digits, and a
+/// removal's time always makes a date (task-object.ts `POST /requests/withdraw`).
+export const MAX_TIME = 8_640_000_000_000_000;
 /// The longest asker an ask may name: an attempt's executor or a routine's id, both far shorter.
 const MAX_ASKER = 128;
 /// How many of the outbox's requests one step of the sweep reads and withdraws (member-asks.ts). One step runs beside a
@@ -99,9 +100,12 @@ export type Turn = { from: string | null; to: string };
 /// Who is asking a request about to open, as the task object names it (task-object.ts `openingInLookup`): the executor of
 /// the attempt that asks, or the routine whose night reply it is. Neither for a reply no routine claimed.
 export type Asking = { member?: string; routineId?: string };
-/// The shop's word on an ask (routine-store.ts `askerOn`): the team member it is (null when it is no member's), and
-/// whether that member is off the team now, which refuses the ask.
-export type AskerOf = (kv: SyncKvStorage, tenant: string, asking: Asking) => { asker: string | null; off: boolean };
+/// Why the shop refuses an ask, writing nothing (routine-store.ts `askerOn`): its member is off the team now, or the
+/// routine that claimed it is gone, so whose ask it is cannot be known.
+export type AskRefusal = "member_off" | "routine_gone";
+/// The shop's word on an ask: the team member it is (null when it is no member's), or why it is refused.
+export type AskerAnswer = { asker: string | null } | { refused: AskRefusal };
+export type AskerOf = (kv: SyncKvStorage, tenant: string, asking: Asking) => AskerAnswer;
 /// One removal that ends a request: the member removed, the member's routines at that moment (a night reply is the
 /// member's when one of them claimed it), and when.
 export type Removal = { member: string; routineIds: string[]; at: number };
@@ -121,8 +125,8 @@ export type WithdrawOutcome = (typeof WITHDRAW_OUTCOMES)[number];
 export type EndedReport = { requestId: string; member: string; at: number; outcome: WithdrawOutcome };
 /// What the lookup's write before a request opens answered (`indexAsk`): stored, with the team member the entry names as
 /// the asker (null when no member asked, left out when the lookup did not say); refused, writing nothing, because the
-/// asker is a member off the team; or not written.
-export type AskIndexed = { state: "indexed"; asker?: string | null } | { state: "member_off" | "unavailable" };
+/// asker is a member off the team or the routine that claimed it is gone (`AskRefusal`); or not written.
+export type AskIndexed = { state: "indexed"; asker?: string | null } | { state: AskRefusal | "unavailable" };
 
 /// A request and the task the lookup says holds it.
 export type Located = { requestId: string; taskId: string };
@@ -161,7 +165,7 @@ function isId(value: unknown, max: number): value is string {
 
 /// Whether `value` is an instant a JavaScript date can hold, in epoch milliseconds: when a request was asked, or when a
 /// member was removed.
-function isInstant(value: unknown): value is number {
+export function isInstant(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= MAX_TIME;
 }
 
@@ -396,8 +400,9 @@ function learnedOf(body: Record<string, unknown>): Learned | null {
 ///   the sweep's round (`endingRound`), whether it holds more, and the place the page was read from; with `&request=`,
 ///   `{ ending }`: that request's record, or null.
 /// - `POST /approvals/asked` with `{ tenant, requestId, taskId, member?, routineId? }`: the entry of a request about to
-///   open, with who asks (`askerOf`), answering `{ indexed, created, asker }`, the asker the entry holds. Refused 409
-///   `member_off`, writing nothing, when the asker is a team member off the team (item 373).
+///   open, with who asks (`askerOf`), answering `{ indexed, created, asker }`, the asker the entry holds. Refused 409,
+///   writing nothing (item 373): `member_off` when the asker is a team member off the team, and `routine_gone` when
+///   `routineId` names a routine the shop no longer has.
 /// - `POST /approvals/learned` with `{ tenant, found, missing }`: what a read found (`learnSync`).
 /// - `POST /approvals/ended` with `{ tenant, reports, turn? }`: what the sweep's tasks found (`endedSync`), and the
 ///   step's move past the page it read (`moveTurnSync`), in one transaction.
@@ -479,20 +484,19 @@ export async function approvalIndexRoute(storage: DurableObjectStorage, request:
     const { requestId, taskId } = body;
     const written = storage.transactionSync(() => {
       // In the transaction that writes the entry, so a removal is either before it, and this ask is refused, or after
-      // it, and the removal's outbox names it (`endAsksOnRemovalSync`). A retry is checked again, since the member may
-      // have been removed since its first try.
+      // it, and the removal's outbox names it (`endAsksOnRemovalSync`); and so is a routine's deletion. A retry is
+      // checked again, since the member may have been removed, or the routine deleted, since its first try.
       const asked = askerOf(kv, tenant, asking);
-      if (asked.off) return null;
+      if ("refused" in asked) return asked;
       // Ids are minted fresh for each request, so an entry already there can only be this one's, and it is kept.
       const entry = kv.get<Entry>(entryKey(tenant, requestId));
       if (entry === undefined) openSync(kv, tenant, requestId, taskId, Date.now(), asked.asker);
       // `created` tells a caller that counts new requests (a push) not to count a retry again. `asker` is the one the
       // entry holds, which the task binds to the request (task-object.ts `askedBy`), so the task and the outbox agree
-      // on whose ask it is even if the routine that claimed it was deleted between two tries. An entry with no asker
-      // recorded binds the one resolved now.
+      // on whose ask it is. An entry with no asker recorded binds the one resolved now.
       return { created: entry === undefined, asker: entry?.asker !== undefined ? entry.asker : asked.asker };
     });
-    if (written === null) return json({ error: "member_off" }, 409);
+    if ("refused" in written) return json({ error: written.refused }, 409);
     return json({ indexed: true, ...written });
   }
   if (route === "POST /approvals/ended") {
@@ -605,7 +609,8 @@ const approvalsHeaders = { "content-type": "application/json", "x-approvals": "1
 
 /// The task object's write before a request opens (task-object.ts `openingInLookup`), with who asks: `indexed` once the
 /// entry is stored, with the asker the entry holds (`AskIndexed`), `member_off` when the asker is a team member off the
-/// team, which stores nothing and opens nothing (item 373), and `unavailable` when the lookup cannot be written. A
+/// team and `routine_gone` when the routine that claimed it is gone, which store nothing and open nothing (item 373),
+/// and `unavailable` when the lookup cannot be written. A
 /// request with no tenant is in no shop's index, so no shop's approvals list it, no removal's outbox can name it and
 /// there is no lookup to write; it answers `indexed` with no asker.
 export async function indexAsk(env: Pick<TenantDataEnv, "TENANT">, tenant: string, requestId: string, taskId: string,
@@ -616,7 +621,8 @@ export async function indexAsk(env: Pick<TenantDataEnv, "TENANT">, tenant: strin
       body: JSON.stringify({ tenant, requestId, taskId, ...asking }) });
     if (response.status === 409) {
       const refused = (await response.json().catch(() => null)) as { error?: unknown } | null;
-      return { state: refused?.error === "member_off" ? "member_off" : "unavailable" };
+      return { state: refused?.error === "member_off" || refused?.error === "routine_gone" ? refused.error
+        : "unavailable" };
     }
     if (!response.ok) {
       await response.body?.cancel();

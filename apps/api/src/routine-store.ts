@@ -33,7 +33,7 @@ import { grantAllowance, revokeAllowance, type StandingAllowance } from "@manut/
 import { addToTally, declineTally, spendTally, tallyOf, type OfferTally } from "@manut/member-grants";
 import { checkRoutine, type ActionKind, type Trigger } from "@manut/routine-rules";
 import type { Fact } from "@manut/shop-memory";
-import { endAsksOnRemovalSync, type Asking } from "./approval-index";
+import { endAsksOnRemovalSync, type AskerAnswer, type Asking } from "./approval-index";
 import { actorOr, auditPutSync, type AuditActor, type AuditRecord } from "./audit-log";
 import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
@@ -310,17 +310,22 @@ export function heldFor(team: Team, member: WorkerMember): "team_paused" | "memb
 }
 
 /// Who an ask about to open is, for the approval lookup's write (approval-index.ts `POST /approvals/asked`, item 373):
-/// the team member whose attempt asks, or the member whose routine claimed a night reply, and whether that member is off
-/// the team now, which refuses the ask. An executor that is no team member (the operator's own) and a reply no routine
-/// claimed are no member's ask, and neither is a claim whose routine is gone. It runs in the lookup's transaction, in
-/// the object this store keeps the team in, so it is ordered with every removal.
-export function askerOn(kv: SyncKvStorage, tenant: string, asking: Asking): { asker: string | null; off: boolean } {
+/// the team member whose attempt asks, or the member whose routine claimed a night reply. An executor that is no team
+/// member (the operator's own) and a reply no routine claimed are no member's ask. It is refused when that member is off
+/// the team now (`member_off`), and when the routine a claim names is gone (`routine_gone`): the owner deleted it while
+/// its member drafted, so whose ask it is can no longer be known, and an ask opened as nobody's would outlive the
+/// member's removal. It runs in the lookup's transaction, in the object this store keeps the team in, so it is ordered
+/// with every removal and every deletion.
+export function askerOn(kv: SyncKvStorage, tenant: string, asking: Asking): AskerAnswer {
   const state = readState(kv, tenant);
-  const member = asking.routineId !== undefined
-    ? state.routines.find((routine) => routine.id === asking.routineId)?.member
-    : asking.member;
-  if (!isMember(member)) return { asker: null, off: false };
-  return { asker: member, off: !memberOn(state.team, member) };
+  let member = asking.member;
+  if (asking.routineId !== undefined) {
+    const routine = state.routines.find((candidate) => candidate.id === asking.routineId);
+    if (routine === undefined) return { refused: "routine_gone" };
+    member = routine.member;
+  }
+  if (!isMember(member)) return { asker: null };
+  return memberOn(state.team, member) ? { asker: member } : { refused: "member_off" };
 }
 
 /// The pause that holds `member` now: Pause everyone, or the owner's pause of that member alone, or null. It is what a

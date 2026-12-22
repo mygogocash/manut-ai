@@ -1884,7 +1884,7 @@ LINE has its 200.
 | `POST /v1/admin/pilot/owner-line/account` | `{ channelId, botUserId, channelSecret, channelAccessToken, basicId? }` | `OwnerLineAccount`. 400 `invalid_request` for anything LINE could not use, 503 `not_configured` without `PUBLIC_API_ORIGIN` |
 | `POST /v1/admin/pilot/owner-line/link-codes` | `{ tenant }` | `{ code, expiresAt }`. 403 `{ "error": "feature_disabled", "feature": "ownerLine" }` while off, 409 `account_not_set` before the account exists, 503 `not_configured` without `APPROVAL_LINK_SECRET` |
 | `POST /v1/admin/pilot/owner-line/unlink` | `{ tenant }` | `{ unlinked: boolean }`: false when no owner was linked |
-| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` or `card_sending` |
+| `POST /v1/admin/pilot/owner-line/cards` | `{ tenant, actionId }` | `{ ownerCard: OwnerCard }`. 403 `feature_disabled`, 404 `reply_not_found`, 409 `owner_not_linked`, `reply_not_waiting` (also for a reply a removal of its member names, item 373) or `card_sending`, 503 `card_unavailable` when the reply's records or the removals' outbox cannot be read |
 
 The routes naming a shop answer 400 `tenant_required`, 404 `shop_not_found` and 404 `tenant_deleted` as the other
 operator routes do.
@@ -1956,6 +1956,12 @@ type OwnerCard = {
     itself, which the shop's own channel uses for the customer's reply.
   - LINE's answers settle it: 2xx, or 409 with `x-line-accepted-request-id`, is `sent`; any other 4xx is `failed`
     (nothing arrived); a 5xx, a timeout or a network error is `unknown`.
+  - A card is not pushed for a reply whose member the owner removed before the push read the shop's removals' outbox
+    (item 373, "A removed member's asks"), even when the sweep has not withdrawn it in its task yet: for a reply a team
+    member may have asked, the push reads the outbox just before it claims the card, and a removal of the member who
+    asked refuses it `reply_not_waiting`; an outbox that cannot be read refuses it 503 `card_unavailable`. Either way
+    nothing is pushed. A removal written after that read may still find the card pushed, and the owner's press then
+    finds the reply withdrawn.
   - The operator's send works only while the reply still waits (proposed and unexpired). That keeps every push of a
     card inside LINE's 24-hour retry-key window. A card already sent to the owner linked now is answered as it stands,
     and one being pushed holds its claim for 2 minutes (`card_sending`).
@@ -2226,7 +2232,8 @@ order and the order of refusals are the ones above, and the desktop and the web 
   nothing is opened and the asker gets 503 `approvals_unavailable` (the operator's `POST /v1/admin/pilot/replies` answers
   it as it comes; a worker's `ask` is refused with it), so the shop can always find every request it has. An entry for a
   team member the owner removed is refused 409 `member_off` in the same write (item 373), so a job of theirs still
-  running asks nothing new. The task object
+  running asks nothing new; and a night reply whose routine the owner deleted before its entry was written is refused
+  409 `routine_gone`, since whose ask it is can no longer be known, so it never opens as nobody's. The task object
   opens the request only within a minute of writing its entry, and refuses after that.
 - **`state=open`** reads only the tasks the lookup says may hold an open request, and asks each only for those requests
   (`GET /requests?id=…` on the task object, at most 100 to a call). What it finds settled leaves the open set for the
@@ -2247,7 +2254,7 @@ order and the order of refusals are the ones above, and the desktop and the web 
   job asked it, or whose routine claimed a night reply; a plain proposal (an operator's reply) is no member's ask, and an
   entry written before this keeps no asker. The lookup answers the entry's asker to the task, which binds it to the
   request's action as it opens (`askedBy`), so a night reply stays its member's ask even once the routine that claimed it
-  is deleted. `POST /v1/team/remove` names, in its own transaction, every open entry of the member's or with no asker in
+  is deleted; one whose routine was deleted before it opened never opens (`routine_gone`, above). `POST /v1/team/remove` names, in its own transaction, every open entry of the member's or with no asker in
   the lookup's outbox, with every routine of the member's and the removal's time. The Worker then works through the
   outbox, 25 requests at a time (`ENDING_PAGE`), after the removal and on each approvals read while any are left, in a
   round: each step starts after the last request the step before it read and comes round to the start, so a request
@@ -3202,13 +3209,14 @@ member who asked names it, and then the routine's current allowance from the rou
 `settleByAllowance` only that allowance, and only if its id is still the one the runner saw: a Turn off, or a Turn off and on
 again, that lands after the runner's read, even while the task reads the outbox, answers `{ settled: false, reason: "revoked" |
 "changed" }` and settles nothing. A routine whose member is off the team has no allowance (`null`, so `revoked`), so a removal
-written before the allowance's read settles nothing either, and approval-core refuses a reply already withdrawn. A read that fails
-settles nothing and answers 503: `approvals_unavailable` for the outbox, `routines_unavailable` for the allowance (a withdrawal
-made before it is still told to the shop's feed). A covered reply settles once through the same `settleSync` a press uses, decided by
-`allowance:<id>` as the owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine,
-the allowance and the reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than
-400 characters, money words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed
-reply.
+written before the allowance's read settles nothing either, unless it landed after the outbox's read and the member was added
+again before the allowance's; and approval-core refuses a reply already withdrawn. A read that fails settles nothing and answers
+503: `approvals_unavailable` for the outbox, `routines_unavailable` for the allowance (a withdrawal made before it is still told to
+the shop's feed). A covered reply settles once through the same `settleSync` a press uses, decided by `allowance:<id>` as the
+owner, and is sent through the broker's begin and finish; the log adds `reply.allowed`, naming the routine, the allowance and the
+reply's action, whose record keeps the exact text. Anything not covered (outside the window, longer than 400 characters, money
+words, an allowance turned off) stays proposed for the owner, whose LINE card goes out as for any proposed reply, except one a
+removal of its member names ("Owner messages on LINE", Cards).
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of

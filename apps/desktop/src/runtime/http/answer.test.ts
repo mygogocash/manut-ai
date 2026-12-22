@@ -109,6 +109,8 @@ describe("a request that moved on", () => {
       closing: { reason: "cancelled", note: "Nam was removed" },
     });
     expect(words(ended({ reason: "member_removed", member: "nam" }, { members: new Map([["nam", "Nong Nam"]]) }))).toBe("Nong Nam was removed");
+    // A member id that names something every object has is shown as it came, never as what the object holds under it.
+    expect(words(ended({ reason: "member_removed", member: "constructor" }))).toBe("constructor was removed");
     // no member named, or another reason, keeps the general words
     expect(words(ended(undefined))).toBe("Withdrawn: the team took it back");
     expect(words(ended({ reason: "member_removed" }))).toBe("Withdrawn: the team took it back");
