@@ -4806,8 +4806,12 @@ so having one says nothing of who reads code.
   storage as `manut.code.view` (`owner` or `developer`) beside Code's other choices (`src/code/codeVisitState.ts:15-16`). Each Mac
   account has its own, and two people who share one account share it. No runtime, shop, role or page writes it.
 - **Where:** a row in Settings › Under the hood › Code, with the first visit's three choices (`CodePreferences`,
-  `src/code/FirstVisit.tsx:84`), which Settings' search finds (item 167i); and a fourth card on Code's first visit, "What do you want
-  to see of Kit's work?", answered with Kit's note and its one button, or the code too.
+  `src/code/FirstVisit.tsx:84`), which Settings' search finds (item 167i); a fourth card on Code's first visit, "What do you want
+  to see of Kit's work?", answered with Kit's note and its one button, or the code too; the Simple / Developer switch at the top right
+  of the Code page (`CodeViewSwitch`, item 328); and the same switch in the main window's open lane header (`LaneViewSwitch`, UX G05
+  #1113, collapsing into an overflow menu on narrow headers while preserving the active lane, drafts, waiting asks, pane state, panel
+  widths, terminal shortcuts and keyboard focus, and blocking unsafe in-flight transitions with a reason). Detached lane windows follow
+  the stored choice in read-only mode with a quiet view indicator and never write it.
 - **The default, decided once.** The first read that finds no choice writes one, at once, from what this Mac already keeps: the
   developer's view for a person who has used Code (a coding session in `manut.sessions.recent`, a project's level in
   `manut.kit.projects`, or a project or an agent chosen on the first visit), so nothing changes under anyone who works there today,

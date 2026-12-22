@@ -24,7 +24,7 @@ export function LaneSplitTop({ rec, chatKey, title, slot, view, branchNow }: Lan
   return (
     <>
       {/* a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes */}
-      {worktree && rec.lane && <LaneTop key={chatKey} root={rec.cwd} worktree={worktree} branch={rec.lane.name} title={title} slot={slot} view={view} />}
+      {worktree && rec.lane && <LaneTop key={chatKey} root={rec.cwd} worktree={worktree} branch={rec.lane.name} title={title} slot={slot} view={view} holdKey={chatKey} />}
       {showsCode(view) && <LaneMovedBox key={`moved-${chatKey}`} rec={rec} branchNow={branchNow} />}
     </>
   );

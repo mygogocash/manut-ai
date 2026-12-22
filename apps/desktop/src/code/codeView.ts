@@ -56,6 +56,19 @@ function decide(): { readonly view: CodeView; readonly complete: boolean } {
 
 const listeners = changes();
 let cache: CodeView | null = null;
+/** True when the person's last view choice could not be written to localStorage, so it holds for this run only until retried. */
+let unkept = false;
+
+/** Writes `view` to this Mac user account's storage and reports whether persistence succeeded. */
+function persist(view: CodeView): boolean {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    localStorage.setItem(CODE_VIEW_KEY, view);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** The view this Mac draws. The first read that finds no choice decides one from what this Mac keeps (`decide`) and writes it at
  *  once, so that a session started later never turns an owner into a developer: it is decided once, and it reads only this Mac's own
@@ -76,18 +89,39 @@ export function codeView(): CodeView {
   return decided.view;
 }
 
-/** The person's own choice, from the Settings row or the first visit's card. It is written even when it equals the view held, since a
- *  choice the person presses is theirs: a default decided for this run alone has never been written, and this is what keeps it. */
+/** The person's own choice, from the lane switch, the Code room, Settings, or the first visit's card. It is written even when it
+ *  equals the view held, since a choice the person presses is theirs: a default decided for this run alone has never been written,
+ *  and this is what keeps it. If storage refuses the write, the view still switches for this run and `codeViewUnkept()` turns true
+ *  so the screen can offer a retry. */
 export function setCodeView(view: CodeView): void {
   if (!isCodeView(view)) return;
   const before = cache;
+  const wasUnkept = unkept;
   cache = view;
-  writeStored(CODE_VIEW_KEY, view);
-  if (before !== view) listeners.emit();
+  unkept = !persist(view);
+  if (before !== view || wasUnkept !== unkept) listeners.emit();
+}
+
+/** Whether the last explicit view choice could not be saved to this Mac user account's storage. */
+export const codeViewUnkept = (): boolean => unkept;
+
+/** Retries saving the current view choice to this Mac user account's storage. Returns true when saved. */
+export function retrySaveCodeView(): boolean {
+  const view = codeView();
+  const wasUnkept = unkept;
+  const ok = persist(view);
+  unkept = !ok;
+  if (wasUnkept !== unkept) listeners.emit();
+  return ok;
 }
 
 export const subscribeCodeView = listeners.subscribe;
 /** The one way a screen reads the view, so that every screen that draws either follows a change at once. */
 export const useCodeView = (): CodeView => useSyncExternalStore(subscribeCodeView, codeView, codeView);
+/** Subscribes to whether the last explicit view choice failed to persist to storage. */
+export const useCodeViewUnkept = (): boolean => useSyncExternalStore(subscribeCodeView, codeViewUnkept, () => false);
 /** Tests model a quit by discarding only the in-memory copy. */
-export const resetCodeView = (): void => { cache = null; };
+export const resetCodeView = (): void => {
+  cache = null;
+  unkept = false;
+};

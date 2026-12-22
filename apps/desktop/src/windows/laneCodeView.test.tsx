@@ -1,6 +1,9 @@
+// @vitest-environment jsdom
 // The lane's own window follows the choice of view (item 251b), as markup. The choice is the person's, kept by the main window; this window
 // reads it and never writes it. The developer's view has the pane beside the conversation when main published one, as it had before the
 // choice existed, and the owner's view is the conversation and its box alone. The real browser is e2e/lane-owner.spec.ts.
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CODE_VIEW_KEY } from "../code/viewChoice";
@@ -67,12 +70,13 @@ const lane = (codeView: "owner" | "developer", published = true) =>
   renderToStaticMarkup(
     <LaneView view={{ kind: "lane", title: "Fix the cart", draft: "", offset: 0, hasMore: false, items, ...(published ? { side } : {}) }} state={idle} waiting={false} actions={noActions} pane={pane} codeView={codeView} />,
   );
-/** What the two views draw alike: the markup with the pane, its class and the view's own mark taken away. */
+/** What the two views draw alike: the markup with the pane, its class, the read-only view badge and the view's own mark taken away. */
 const conversation = (markup: string) =>
   markup
     .replace(/<aside class="second-pane".*<\/aside>/s, "")
+    .replace(/<span class="lane-view-ro"[^>]*>[^<]*<\/span>/, "")
     .replace(' with-pane"', '"')
-    .replace(/ data-code-view="[a-z]+"/, "");
+    .replace(/ data-code-view="[a-z]+"/g, "");
 
 afterEach(() => {
   setLang("en");
@@ -111,6 +115,28 @@ describe("the lane in the window, in each view", () => {
     expect(markup).not.toContain("second-pane");
     expect(markup).not.toContain("with-pane");
     expect(conversation(markup)).toBe(conversation(lane("owner", false)));
+  });
+
+  it("moves focus to the composer when following a switch from Developer to Simple unmounts the focused pane (UX G05 #1113)", () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const snapshot = { kind: "lane" as const, title: "Fix the cart", draft: "", offset: 0, hasMore: false, items, side };
+    try {
+      act(() => root.render(<LaneView view={snapshot} state={idle} waiting={false} actions={noActions} pane={pane} codeView="developer" />));
+      const paneControl = host.querySelector<HTMLButtonElement>('[data-testid="second-chip-diff"]')!;
+      expect(paneControl).not.toBeNull();
+      act(() => paneControl.focus());
+      expect(document.activeElement).toBe(paneControl);
+
+      act(() => root.render(<LaneView view={snapshot} state={idle} waiting={false} actions={noActions} pane={pane} codeView="owner" />));
+      expect(host.querySelector('[data-testid="second-pane"]')).toBeNull();
+      expect(document.activeElement?.id).toBe("second-box-field");
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
   });
 });
 
@@ -199,5 +225,27 @@ describe("the window's host draws the view that is stored", () => {
       expect(host("developer"), lang).toContain(text.replace(/&/g, "&amp;").replace(/'/g, "&#x27;"));
       expect(host("owner"), lang).not.toContain("second-pane-hint");
     }
+  });
+
+  it("shows a read-only view indicator with no interactive view switch in any language (UX G05 #1113)", () => {
+    const writes: string[] = [];
+    for (const lang of LANGS) {
+      setLang(lang);
+      for (const view of ["owner", "developer"] as const) {
+        vi.stubGlobal("localStorage", {
+          getItem: (key: string) => (key === CODE_VIEW_KEY ? view : null),
+          setItem: (key: string) => void writes.push(key),
+        });
+        const markup = renderToStaticMarkup(<LaneHost client={client} bridge={{ receipt: async () => ({ ok: false, reason: "not_available" }) }} stale={false} />);
+        const word = DICT[lang][view === "developer" ? "room.view.developer" : "room.view.simple"];
+        const tip = DICT[lang]["lane.viewSwitch.detachedTip"].replace(/&/g, "&amp;").replace(/'/g, "&#x27;");
+        expect(markup, `${lang} ${view}`).toContain(`data-testid="second-code-view" data-code-view="${view}" title="${tip}">${word}</span>`);
+        // Detached windows never offer an interactive view switch or write the preference.
+        expect(markup, `${lang} ${view}`).not.toContain("code-view-switch");
+        expect(markup, `${lang} ${view}`).not.toContain("lane-view-overflow");
+        expect(markup, `${lang} ${view}`).not.toContain('role="radiogroup"');
+      }
+    }
+    expect(writes).toEqual([]);
   });
 });

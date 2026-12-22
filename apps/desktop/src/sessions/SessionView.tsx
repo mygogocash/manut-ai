@@ -69,6 +69,7 @@ import { usePane } from "../code/paneState";
 import { LaneHeadTags } from "../code/LaneStep";
 import { LaneSplitTop } from "../code/LaneSplitTop";
 import { useCodeView, type CodeView } from "../code/codeView";
+import { LaneViewSwitch } from "../code/CodeViewSwitch";
 import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
 import { OwnerHeaderPreview, OwnerPreviewPane, OwnerPreviewToggle } from "../code/OwnerPreviewPane";
 import { isOwnerPreviewOpen, setOwnerPreviewOpen, useOwnerPreviewState } from "../code/ownerPreviewState";
@@ -997,6 +998,9 @@ export function SessionView() {
   const termPreviewToggleRef = useRef<HTMLButtonElement | null>(null);
   // Header toggle ref for restoring focus when closing the owner's preview pane in the Simple view (item 372).
   const ownerPreviewToggleRef = useRef<HTMLButtonElement | null>(null);
+  // Header ref for preserving focus if a view switch unmounts a view-specific control that held keyboard focus (UX G05, #1113).
+  const headRef = useRef<HTMLElement | null>(null);
+  const prevCodeView = useRef<CodeView>(codeView);
   // looking at a session sees what its row carried for the person (it rang, it finished): at once when it is opened,
   // and when the window comes back to it
   const shown = rec?.id ?? null;
@@ -1004,6 +1008,26 @@ export function SessionView() {
   // while the terminal is in the second window main shows a placeholder, which sees nothing; the effect runs again when it comes back
   const termAway = useSessionAway(shown ?? "");
   const laneAway = useLaneAway(shown ?? "");
+  useLayoutEffect(() => {
+    if (prevCodeView.current === codeView) return;
+    prevCodeView.current = codeView;
+    if (!shown) return;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const headEl = headRef.current;
+    if (!headEl) return;
+    const inlineChecked = headEl.querySelector<HTMLElement>('.lane-view-inline [role="radio"][aria-checked="true"]');
+    if (inlineChecked && inlineChecked.offsetParent !== null) {
+      inlineChecked.focus();
+      return;
+    }
+    const overflow = headEl.querySelector<HTMLElement>('[data-testid="lane-view-overflow"]');
+    if (overflow && overflow.offsetParent !== null) {
+      overflow.focus();
+      return;
+    }
+    document.querySelector<HTMLElement>('[data-testid="session-chat"] [data-testid="composer"]')?.focus();
+  }, [codeView, shown]);
   useEffect(() => {
     if (!shown) return;
     const see = () => {
@@ -1120,7 +1144,7 @@ export function SessionView() {
   return (
     <>
       {/* a lane's header gives way in its own order (code/lanestep.css) */}
-      <header className={lane ? "head ss-lane-head" : "head"} data-testid="header" data-code-view={lane ? codeView : undefined}>
+      <header ref={headRef} className={lane ? "head ss-lane-head" : "head"} data-testid="header" data-code-view={lane ? codeView : undefined}>
         {/* the agent's mark is the agent, which the owner's header leaves out with its name below */}
         {!ownerHead && (
           <span className="ss-head-mark">
@@ -1205,6 +1229,7 @@ export function SessionView() {
         {!ownerHead && termOwnerKey && <OwnerPreview chatKey={termOwnerKey} />}
         {(showRight || lane || !!termPreview) && (
           <div className="head-right ss-head-right" data-testid="head-right">
+            {lane && showChat && <LaneViewSwitch key={chatKey!} laneId={rec.id} chatKey={chatKey!} laneDir={rec.lane?.dir || null} />}
             {lane && showChat && !ownerHead && <ForkLaneAction id={rec.id} />}
             {/* only while the switch is on and the lane is here (item 163n) */}
             {lane && showChat && !ownerHead && <OpenLaneAction laneId={rec.id} />}

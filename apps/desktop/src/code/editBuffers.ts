@@ -36,7 +36,50 @@ export function releaseBuffer(dir: string, path: string, flow: FileEditorFlow): 
 export const isDirty = (flow: FileEditorFlow | undefined): boolean => !!flow && (flow.get().text !== flow.get().baseline || flow.get().busy);
 setUnsavedProbe((dir, path) => isDirty(held.get(keyOf(dir, path))));
 
+/** Why switching away from Developer view for `dir` must wait on an edit buffer: a save/load is in flight, or an unresolved
+ *  save conflict / discard prompt is open. Normal unsaved drafts are kept in memory across round-trip switches and do not block. */
+export type DirBufferHold = "saving" | "conflict" | null;
+
+/** Inspects every held edit buffer belonging to `dir` to see if any save is in flight or conflict/discard prompt is open. */
+export function dirBufferHold(dir: string | null): DirBufferHold {
+  if (!dir) return null;
+  const prefix = `${dir}\0`;
+  let conflict = false;
+  for (const [key, flow] of held) {
+    if (!key.startsWith(prefix)) continue;
+    const s = flow.get();
+    if (s.busy) return "saving";
+    if (s.conflict !== null || s.discarding) conflict = true;
+  }
+  return conflict ? "conflict" : null;
+}
+
+/** Subscribes to buffer additions, removals, and state changes for all held buffers in `dir`. */
+export function subscribeDirBuffers(dir: string | null, wake: () => void): () => void {
+  if (!dir) return () => {};
+  const prefix = `${dir}\0`;
+  let flowUnsubs: (() => void)[] = [];
+  const rebind = () => {
+    for (const off of flowUnsubs) off();
+    flowUnsubs = [];
+    for (const [key, flow] of held) {
+      if (key.startsWith(prefix)) flowUnsubs.push(flow.subscribe(wake));
+    }
+  };
+  rebind();
+  const offList = onBuffersChange(() => {
+    rebind();
+    wake();
+  });
+  return () => {
+    offList();
+    for (const off of flowUnsubs) off();
+    flowUnsubs = [];
+  };
+}
+
 /** Tests: nothing is held. */
 export function forgetBuffers(): void {
   held.clear();
+  listeners.emit();
 }
