@@ -87,6 +87,7 @@ import {
   decidePublishReview,
   isPromoCopyItem,
   openPublishReview,
+  promoAuthorityOf,
   readPromoState,
   reconcilePublishOutcome,
   rememberPromoState,
@@ -1159,8 +1160,9 @@ export function ArtifactsPage() {
     setSalesSnapshots((cur) => ({ ...cur, [item.id]: next }));
   };
 
-  const promoRole = shops?.list && helpedShop(shops) ? ("helper" as const) : ("owner" as const);
-  const promoAuthorized = !offline;
+  const initialPromoAuth = promoAuthorityOf(shops, unreadShopId, offline);
+  const promoRole = initialPromoAuth.role;
+  const promoAuthorized = initialPromoAuth.authorized;
 
   const promoStateForItem = (item: MadeItem): PromoDraftState | null => {
     if (!isPromoCopyItem(item)) return null;
@@ -1176,17 +1178,15 @@ export function ArtifactsPage() {
 
   const livePromoAuthority = () => {
     const liveShops = getStore().getState().shops;
-    const liveShopId = liveShops?.current ?? "local";
-    const roleNow = liveShops?.list && helpedShop(liveShops) ? ("helper" as const) : ("owner" as const);
     const isOfflineNow = offline || (typeof navigator !== "undefined" && navigator.onLine === false);
-    return { liveShopId, role: roleNow, authorized: !isOfflineNow && liveShopId === unreadShopId };
+    return promoAuthorityOf(liveShops, unreadShopId, isOfflineNow);
   };
 
   const acceptPromoDraft = (item: MadeItem) => {
     const cur = promoStateForItem(item);
     if (!cur) return;
     const { role, authorized } = livePromoAuthority();
-    const out = acceptPrivateDraft(cur, { authorized: authorized && role === "owner", now: Date.now() });
+    const out = acceptPrivateDraft(cur, { authorized, role, now: Date.now() });
     commitPromoState(out.state);
   };
 
@@ -1194,7 +1194,7 @@ export function ArtifactsPage() {
     const cur = promoStateForItem(item);
     if (!cur) return;
     const { role, authorized } = livePromoAuthority();
-    const out = revisePrivateDraft(cur, { authorized: authorized && role === "owner", text, imageVersion, now: Date.now() });
+    const out = revisePrivateDraft(cur, { authorized, role, text, imageVersion, now: Date.now() });
     commitPromoState(out.state);
     if (out.ok && made.kind === "ready" && made.shop !== null) {
       loader.current?.updatedDraftText(made.shop, item.id, out.state.text);

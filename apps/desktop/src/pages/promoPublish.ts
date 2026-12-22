@@ -144,14 +144,53 @@ export function promoConfirmKey(review: PromoPublishReviewState, draft: Pick<Pro
   ].join("|");
 }
 
+export interface PromoShopsSnapshot {
+  readonly loaded?: boolean;
+  readonly current: string | null;
+  readonly list?: readonly { readonly id: string; readonly role: string }[];
+  readonly left?: readonly { readonly id: string }[];
+}
+
+/** Fail-closed workspace role and authorization check for promotional drafts and `public_post` actions.
+ *  When workspaces are loaded and a workspace is selected, a removed helper or unlinked owner (present in `left`
+ *  or absent from active `list`) fails closed with `{ role: "helper", authorized: false }`, never elevating to owner. */
+export function promoAuthorityOf(
+  shops: PromoShopsSnapshot | null | undefined,
+  expectedShopId: string,
+  offline: boolean,
+): { readonly liveShopId: string; readonly role: Role; readonly authorized: boolean } {
+  const liveShopId = shops?.current ?? "local";
+  const list = shops?.list ?? [];
+  const left = shops?.left ?? [];
+  if (shops?.current && left.some((l) => l.id === shops.current)) {
+    return { liveShopId, role: "helper", authorized: false };
+  }
+  const hasShopDirectory = Boolean(shops && (shops.loaded || list.length > 0 || left.length > 0));
+  if (hasShopDirectory && shops?.current) {
+    const active = list.find((s) => s.id === shops.current);
+    if (!active) {
+      return { liveShopId, role: "helper", authorized: false };
+    }
+    const role: Role = active.role === "owner" ? "owner" : "helper";
+    return { liveShopId, role, authorized: !offline && liveShopId === expectedShopId };
+  }
+  if (shops?.loaded && !shops.current && left.length > 0) {
+    return { liveShopId, role: "helper", authorized: false };
+  }
+  return { liveShopId, role: "owner", authorized: !offline && liveShopId === expectedShopId };
+}
+
 /** Accepts or saves the private promotional draft locally in Made. Guarantees zero public dispatch, zero auto-created
  *  publish approval, and zero standing grant. */
 export function acceptPrivateDraft(
   state: PromoDraftState,
-  opts: { readonly authorized: boolean; readonly now?: number },
+  opts: { readonly authorized: boolean; readonly role?: Role; readonly now?: number },
 ): PromoActionOutcome {
   if (!opts.authorized) {
     return { ok: false, reason: "access_lost", state: { ...state, lastNotice: { kind: "err", code: "access_lost" } } };
+  }
+  if (opts.role && opts.role !== "owner") {
+    return { ok: false, reason: "not_permitted", state: { ...state, lastNotice: { kind: "err", code: "not_permitted" } } };
   }
   if (state.text.trim().length === 0) {
     return { ok: false, reason: "empty_text", state: { ...state, lastNotice: { kind: "err", code: "empty_text" } } };
@@ -177,6 +216,7 @@ export function revisePrivateDraft(
   state: PromoDraftState,
   opts: {
     readonly authorized: boolean;
+    readonly role?: Role;
     readonly text: string;
     readonly imageVersion?: string;
     readonly now?: number;
@@ -184,6 +224,9 @@ export function revisePrivateDraft(
 ): PromoActionOutcome {
   if (!opts.authorized) {
     return { ok: false, reason: "access_lost", state: { ...state, lastNotice: { kind: "err", code: "access_lost" } } };
+  }
+  if (opts.role && opts.role !== "owner") {
+    return { ok: false, reason: "not_permitted", state: { ...state, lastNotice: { kind: "err", code: "not_permitted" } } };
   }
   const trimmed = opts.text.trim();
   if (trimmed.length === 0) {

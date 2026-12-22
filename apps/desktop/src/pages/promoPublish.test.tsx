@@ -20,6 +20,7 @@ import {
   decidePublishReview,
   markPublishUncertain,
   openPublishReview,
+  promoAuthorityOf,
   reconcilePublishOutcome,
   revisePrivateDraft,
   type PromoDraftState,
@@ -372,10 +373,111 @@ describe("PromoPublishReview accessible UI and canvas heading guardrail (#1154)"
     expect(byTestId(el, "promo-access-lost")).toBeTruthy();
     expect(byTestId(el, "promo-open-publish")).toBeNull();
   });
+
+  it("fails closed for removed helpers, unlinked owners, and active helpers without elevating to owner (defect #1)", () => {
+    // Removed helper or unlinked owner present in `left` (absent from `list`) MUST fail closed, never elevate to owner.
+    const unlinked = promoAuthorityOf(
+      { loaded: true, current: "shop-1", list: [], left: [{ id: "shop-1" }] },
+      "shop-1",
+      false,
+    );
+    expect(unlinked).toEqual({ liveShopId: "shop-1", role: "helper", authorized: false });
+
+    const missingFromList = promoAuthorityOf(
+      { loaded: true, current: "shop-gone", list: [{ id: "shop-other", role: "owner" }], left: [] },
+      "shop-gone",
+      false,
+    );
+    expect(missingFromList).toEqual({ liveShopId: "shop-gone", role: "helper", authorized: false });
+
+    // Active helper sees read-only private draft: Accept, Edit, and Publish controls are disabled/hidden (no access_lost trap).
+    const activeHelper = promoAuthorityOf(
+      { loaded: true, current: "shop-2", list: [{ id: "shop-2", role: "helper" }], left: [] },
+      "shop-2",
+      false,
+    );
+    expect(activeHelper).toEqual({ liveShopId: "shop-2", role: "helper", authorized: true });
+
+    const state = createInitialPromoState("shop-2", POST_ITEM);
+    const el = mount(
+      <PromoPublishReview
+        state={state}
+        role={activeHelper.role}
+        authorized={activeHelper.authorized}
+        onAcceptPrivate={() => {}}
+        onReviseDraft={() => {}}
+        onOpenPublish={() => {}}
+        onConfirmPublish={() => {}}
+        onDeclinePublish={() => {}}
+      />,
+    );
+    expect(byTestId(el, "promo-owner-only")).toBeTruthy();
+    expect((byTestId(el, "promo-accept-private") as HTMLButtonElement).disabled).toBe(true);
+    expect((byTestId(el, "promo-edit-toggle") as HTMLButtonElement).disabled).toBe(true);
+    expect(byTestId(el, "promo-open-publish")).toBeNull();
+  });
+
+  it("resets unsaved edit state when switching between two promotional posts in MadeView (defect #2)", () => {
+    const postB: MadeItem = {
+      ...POST_ITEM,
+      id: "second-post:draft",
+      title: "Second promo post",
+      body: { format: "text", text: "Second post original body." },
+    };
+    const states: Record<string, PromoDraftState> = {
+      [POST_ITEM.id]: createInitialPromoState("shop-1", POST_ITEM),
+      [postB.id]: createInitialPromoState("shop-1", postB),
+    };
+    const saved: { id: string; text: string }[] = [];
+    const renderFor = (openId: string) =>
+      mount(
+        <MadeView
+          state={{ kind: "ready", shop: "shop-1", items: [POST_ITEM, postB], next: null, missing: [], older: false, more: "idle", capped: false }}
+          chip="all"
+          open={openId}
+          nowMs={1_700_000_100_000}
+          copied={false}
+          note={null}
+          canShare={true}
+          nameOf={(b) => b}
+          onChip={() => {}}
+          onOpen={() => {}}
+          onRetry={() => {}}
+          onMore={() => {}}
+          onChat={() => {}}
+          onCopy={() => {}}
+          onShare={() => {}}
+          onAsk={() => {}}
+          promo={{
+            role: "owner",
+            authorized: true,
+            stateFor: (item) => states[item.id] ?? null,
+            onAcceptPrivate: () => {},
+            onReviseDraft: (item, text) => saved.push({ id: item.id, text }),
+            onOpenPublish: () => {},
+            onConfirmPublish: () => {},
+            onDeclinePublish: () => {},
+          }}
+        />,
+      );
+
+    // Open Post A, start editing, type unsaved text, then switch to Post B without saving.
+    let el = renderFor(POST_ITEM.id);
+    click(byTestId(el, "promo-edit-toggle"));
+    setFieldValue(byTestId(el, "promo-edit-text") as HTMLTextAreaElement, "Unsaved Post A edit");
+    expect(byTestId(el, "promo-edit-form")).toBeTruthy();
+
+    el = renderFor(postB.id);
+    // Switching to Post B must unmount Post A's edit form so Post A's text can never overwrite Post B.
+    expect(byTestId(el, "promo-edit-form")).toBeNull();
+    click(byTestId(el, "promo-edit-toggle"));
+    expect((byTestId(el, "promo-edit-text") as HTMLTextAreaElement).value).toBe("Second post original body.");
+    expect(saved).toEqual([]);
+  });
 });
 
 describe("MockHost made.draftAccept and made.publish* ops (#1154)", () => {
-  it("enforces owner-only public_post, revision invalidation, and idempotent opId execution in Practice runtime", () => {
+  it("enforces owner-only public_post, revision invalidation with clean localized errors, and idempotent opId execution in Practice runtime", () => {
     const host = new MockHost();
     const accepted = host.handle("made.draftAccept", {
       shop: OWN_SHOP,
@@ -421,9 +523,15 @@ describe("MockHost made.draftAccept and made.publish* ops (#1154)", () => {
     }) as { revisedApproval?: { id: string; revision: number } };
     expect(revised.revisedApproval).toEqual({ id: opened.id, revision: 2 });
 
-    expect(() =>
-      host.handle("made.publishDecision", { shop: OWN_SHOP, approval: opened.id, seenRevision: 1, approve: true }),
-    ).toThrow();
+    let staleErr: Error | null = null;
+    try {
+      host.handle("made.publishDecision", { shop: OWN_SHOP, approval: opened.id, seenRevision: 1, approve: true });
+    } catch (e) {
+      staleErr = e as Error;
+    }
+    expect(staleErr).toBeTruthy();
+    // Regression check (defect #3): error text must never leak literal `{prev}` placeholder.
+    expect(staleErr!.message).not.toContain("{prev}");
 
     const decided = host.handle("made.publishDecision", {
       shop: OWN_SHOP,

@@ -211,6 +211,7 @@ export const made: Record<keyof typeof en, string> = {
   "made.promo.ownerOnly": "公開投稿を実行できるのはワークスペースのオーナーだけです。非公開下書きは引き続き閲覧できます。",
   "made.promo.accessLost": "ワークスペースへのアクセスが無効になりました。許可済みの下書きは読めますが公開はできません。",
   "made.promo.invalidated": "公開レビューを開いた後に下書きが変更されました（旧 rev #{prev}）。最新版を確認してから確定してください。",
+  "made.promo.changed": "公開レビューを開いた後に下書きが変更されました。最新版を確認してから確定してください。",
   "made.promo.acceptedNotice": "v{v} を非公開で保存しました。公開送信は 0 件です。",
   "made.promo.declinedNotice": "公開レビューを却下しました。非公開下書きはそのまま残り、何も公開されていません。",
   "made.promo.publishedNotice": "{channel} 向けに 1 回公開しました（テスト送信・op {opId}）。継続権限は付与されません。",

@@ -158,7 +158,7 @@ const REFUSED: Record<string, () => string> = {
   not_permitted: () => t("made.promo.ownerOnly"),
   not_found: () => t("made.err.gone"),
   made_changed: () => t("made.err.changed"),
-  changed: () => t("made.promo.invalidated"),
+  changed: () => t("made.promo.changed"),
   invalid_name: () => t("made.err.name"),
   not_settled: () => t("art.err.notSettled"),
   approval_expired: () => t("made.err.expired"),

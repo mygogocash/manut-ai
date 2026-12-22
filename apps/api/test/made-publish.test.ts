@@ -241,4 +241,85 @@ describe("promotional copy private acceptance vs separate public_post publicatio
     // Tenant wipe cleanly removes private drafts and publish asks.
     await tenantDelete(bindings, shop.tenant);
   });
+
+  it("revising an expired publish approval fails closed 410 without overwriting the private draft, and revising a sibling ask invalidates stale siblings before decide", async () => {
+    const { shop, owner } = await owned();
+    await send(owner, "/v1/made/draft/accept", {
+      id: "teaser-post:draft",
+      text: "Draft v1",
+      imageVersion: "promo-img-v1",
+      draftRevision: 1,
+    });
+
+    // Open two sibling publish asks A and B for the same item.
+    const askA = await send(owner, "/v1/made/publish/open", {
+      id: "teaser-post:draft",
+      text: "Draft v1",
+      channel: "facebook_page",
+      audience: "public_followers",
+      imageVersion: "promo-img-v1",
+      draftRevision: 1,
+    });
+    const askB = await send(owner, "/v1/made/publish/open", {
+      id: "teaser-post:draft",
+      text: "Draft v1",
+      channel: "instagram_feed",
+      audience: "public_followers",
+      imageVersion: "promo-img-v1",
+      draftRevision: 1,
+    });
+    expect(askA.status).toBe(200);
+    expect(askB.status).toBe(200);
+    const idA = askA.body.request.id as string;
+    const idB = askB.body.request.id as string;
+
+    // Revise ask A via /v1/made/publish/revise: sibling ask B must also invalidate so seenRevision 1 fails closed 409 changed with zero opId.
+    const revisedA = await send(owner, "/v1/made/publish/revise", {
+      approval: idA,
+      text: "Draft v2 revised",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    });
+    expect(revisedA.status).toBe(200);
+    expect(revisedA.body.request.revision).toBe(2);
+
+    const staleB = await send(owner, "/v1/made/publish/decision", {
+      approval: idB,
+      seenRevision: 1,
+      approve: true,
+    });
+    expect(staleB.status).toBe(409);
+    expect(staleB.body.error).toBe("changed");
+    expect(staleB.body.opId).toBeUndefined();
+    const approvedEntries = (await auditEntries(shop.tenant)).filter(
+      (e) => e.action === "approval.decided" && e.outcome === "approved",
+    );
+    expect(approvedEntries).toHaveLength(0);
+
+    // Advance clock past the 10-minute TTL: revisePublish must return 410 approval_expired and leave draft v2 untouched.
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 15 * 60 * 1000);
+    try {
+      const expiredRevise = await send(owner, "/v1/made/publish/revise", {
+        approval: idA,
+        text: "Should not overwrite after expiry",
+        imageVersion: "promo-img-v2",
+        draftRevision: 3,
+      });
+      expect(expiredRevise.status).toBe(410);
+      expect(expiredRevise.body.error).toBe("approval_expired");
+    } finally {
+      nowSpy.mockRestore();
+    }
+
+    // Because expired revise did not overwrite keys.draft to v3, opening a fresh publish for v2 still succeeds.
+    const freshAfterExpired = await send(owner, "/v1/made/publish/open", {
+      id: "teaser-post:draft",
+      text: "Draft v2 revised",
+      channel: "facebook_page",
+      audience: "public_followers",
+      imageVersion: "promo-img-v2",
+      draftRevision: 2,
+    });
+    expect(freshAfterExpired.status).toBe(200);
+  });
 });

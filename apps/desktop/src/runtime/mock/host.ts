@@ -901,7 +901,7 @@ export class MockHost {
     if (p.shop !== this.shop || this.promoRole(p.shop) !== "owner") throw new OpError("owner_only", t("made.err.ownerOnly"));
     const now = this.now();
     const prev = this.promoDrafts.get(p.id);
-    if (prev && p.draftRevision < prev.draftRevision) throw new OpError("changed", t("made.promo.invalidated"));
+    if (prev && p.draftRevision < prev.draftRevision) throw new OpError("changed", t("made.promo.changed"));
     const changed = !prev || prev.text !== p.text || prev.imageVersion !== p.imageVersion || prev.draftRevision !== p.draftRevision;
     this.promoDrafts.set(p.id, { text: p.text, imageVersion: p.imageVersion, draftRevision: p.draftRevision, acceptedAt: now });
     let revisedApproval: { id: string; revision: number } | undefined;
@@ -967,7 +967,7 @@ export class MockHost {
       detail: nextDetail,
       expiresAt: stored.record.request.expiresAt,
     });
-    if (!result.ok || !next) throw new OpError("changed", t("made.promo.invalidated"));
+    if (!result.ok || !next) throw new OpError("changed", t("made.promo.changed"));
     this.promoPublishAsks.set(p.approval, { ...stored, record: next });
     this.promoDrafts.set(d.madeId, { text: p.text, imageVersion: p.imageVersion, draftRevision: p.draftRevision, acceptedAt: this.now() });
     return { id: p.approval, kind: "public_post", revision: result.request.revision, expiresAt: result.request.expiresAt, detail: nextDetail };
@@ -986,7 +986,7 @@ export class MockHost {
       role,
     }, { running: {}, now: this.now() });
     if (!result.ok) {
-      if (result.refused === "changed") throw new OpError("changed", t("made.promo.invalidated"));
+      if (result.refused === "changed") throw new OpError("changed", t("made.promo.changed"));
       if (result.refused === "not_permitted") throw new OpError("not_permitted", t("made.promo.ownerOnly"));
       if (result.refused === "expired") throw new OpError("approval_expired", t("made.err.expired"));
       throw new OpError(result.refused, t("rt.change.refused"));
@@ -1009,11 +1009,11 @@ export class MockHost {
     }
     if (stored.consumedAt !== undefined) throw new OpError("approval_consumed", t("made.promo.alreadyPublished"));
     if (stored.record.status !== "decided" || stored.opId !== p.opId || stored.record.request.revision !== p.seenRevision || d.madeId !== p.id) {
-      throw new OpError("changed", t("made.promo.invalidated"));
+      throw new OpError("changed", t("made.promo.changed"));
     }
     const draft = this.promoDrafts.get(p.id);
     if (draft && (draft.draftRevision !== d.draftRevision || draft.text !== d.text || draft.imageVersion !== d.imageVersion)) {
-      throw new OpError("changed", t("made.promo.invalidated"));
+      throw new OpError("changed", t("made.promo.changed"));
     }
     const now = this.now();
     const execution: PromoPublishExecution = {

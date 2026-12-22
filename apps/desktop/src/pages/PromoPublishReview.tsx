@@ -4,6 +4,7 @@
 // heading (guardrail in e2e/made-menu.spec.ts). Accepting/saving keeps copy private with zero public dispatch; opening
 // publication creates a separate named `public_post` review confirmed through `#1152` `TwoStepConfirm`.
 import { mayDecide, type Role } from "@manut/approval-core";
+import { maskSecrets } from "@manut/mask-secrets";
 import { Button, Tag, TwoStepConfirm } from "@manut/ui-kit";
 import { useId, useState } from "react";
 import { t, type Key } from "../i18n";
@@ -109,6 +110,7 @@ export function PromoPublishReview({
   const reviewDescId = useId();
 
   const canPublishRole = mayDecide(role, "public_post");
+  const canManagePrivate = authorized && role === "owner" && !busy;
   const canPublish = authorized && canPublishRole && !busy;
   const tag = statusTag(state);
   const notice = noticeText(state);
@@ -116,13 +118,14 @@ export function PromoPublishReview({
   const uncertainReview = state.review?.phase === "uncertain" && state.review.opId ? state.review : null;
 
   const startEdit = () => {
+    if (!canManagePrivate) return;
     setDraftText(state.text);
     setDraftImage(state.imageVersion);
     setEditing(true);
   };
 
   const saveEdit = () => {
-    if (!authorized || !draftText.trim()) return;
+    if (!canManagePrivate || !draftText.trim()) return;
     onReviseDraft(draftText.trim(), draftImage);
     setEditing(false);
   };
@@ -155,7 +158,7 @@ export function PromoPublishReview({
       <div className="art-btns">
         <Button
           kind="secondary"
-          disabled={!authorized || busy || (state.acceptedPrivately && state.acceptedRevision === state.draftRevision)}
+          disabled={!canManagePrivate || (state.acceptedPrivately && state.acceptedRevision === state.draftRevision)}
           onClick={onAcceptPrivate}
           testId="promo-accept-private"
         >
@@ -164,7 +167,7 @@ export function PromoPublishReview({
             : t("made.promo.acceptBtn")}
         </Button>
         {!editing && (
-          <Button kind="quiet" disabled={!authorized || busy} onClick={startEdit} testId="promo-edit-toggle">
+          <Button kind="quiet" disabled={!canManagePrivate} onClick={startEdit} testId="promo-edit-toggle">
             {t("made.promo.editBtn")}
           </Button>
         )}
@@ -255,7 +258,7 @@ export function PromoPublishReview({
             </select>
           </div>
           <div className="art-btns" style={{ marginTop: 8 }}>
-            <Button kind="primary" disabled={!authorized || busy || !draftText.trim()} onClick={saveEdit} testId="promo-edit-save">
+            <Button kind="primary" disabled={!canManagePrivate || !draftText.trim()} onClick={saveEdit} testId="promo-edit-save">
               {t("made.promo.saveEditBtn")}
             </Button>
             <Button kind="quiet" disabled={busy} onClick={() => setEditing(false)} testId="promo-edit-cancel">
@@ -312,7 +315,7 @@ export function PromoPublishReview({
             style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: "4px 0 8px" }}
             data-testid="promo-review-text"
           >
-            {openReview.text}
+            {maskSecrets(openReview.text)}
           </pre>
 
           <p id={reviewDescId} className="art-warn" data-testid="promo-single-use-note">

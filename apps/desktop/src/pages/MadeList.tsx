@@ -669,6 +669,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
         if (!promoState) return null;
         return (
           <PromoPublishReview
+            key={`${promoState.shopId}:${item.id}`}
             state={promoState}
             role={p.promo.role}
             authorized={p.promo.authorized}

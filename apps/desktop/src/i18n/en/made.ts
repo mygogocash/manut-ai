@@ -213,6 +213,7 @@ export const made = {
   "made.promo.ownerOnly": "Only the workspace owner can publish public posts. You can still read this private draft.",
   "made.promo.accessLost": "Workspace access is no longer active. You can still read this permitted draft, but publishing is disabled.",
   "made.promo.invalidated": "The draft changed since this publish review opened (previous rev #{prev}). Review the latest version before confirming.",
+  "made.promo.changed": "The draft changed since this publish review opened. Review the latest version before confirming.",
   "made.promo.acceptedNotice": "Saved privately as v{v}. Zero public posts were sent.",
   "made.promo.declinedNotice": "Publish review declined. Your private draft is still intact and nothing was published.",
   "made.promo.publishedNotice": "Published once (simulated) for {channel} (op {opId}). No ongoing publish permission was granted.",

@@ -211,6 +211,7 @@ export const made: Record<keyof typeof en, string> = {
   "made.promo.ownerOnly": "공개 게시는 워크스페이스 소유자만 할 수 있습니다. 비공개 초안은 계속 읽을 수 있습니다.",
   "made.promo.accessLost": "워크스페이스 접근 권한이 더 이상 활성 상태가 아닙니다. 허용된 초안은 읽을 수 있지만 게시는 비활성화됩니다.",
   "made.promo.invalidated": "공개 검토를 연 뒤 초안이 변경되었습니다 (이전 rev #{prev}). 최신 버전을 확인한 뒤 승인하세요.",
+  "made.promo.changed": "공개 검토를 연 뒤 초안이 변경되었습니다. 최신 버전을 확인한 뒤 승인하세요.",
   "made.promo.acceptedNotice": "v{v} 버전을 비공개로 저장했습니다. 공개 발송은 0건입니다.",
   "made.promo.declinedNotice": "공개 게시 검토를 거절했습니다. 비공개 초안은 그대로 유지되며 아무것도 게시되지 않았습니다.",
   "made.promo.publishedNotice": "{channel}에 1회 게시되었습니다 (시뮬레이션, op {opId}). 상시 게시 권한은 부여되지 않았습니다.",

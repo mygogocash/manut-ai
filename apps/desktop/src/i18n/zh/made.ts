@@ -211,6 +211,7 @@ export const made: Record<keyof typeof en, string> = {
   "made.promo.ownerOnly": "仅工作区所有者可公开发布帖子。你仍可查看这份私密草稿。",
   "made.promo.accessLost": "工作区访问权限已失效。你仍可查看已获授权的草稿，但无法发布。",
   "made.promo.invalidated": "打开发布审核后草稿已修改（旧 rev #{prev}）。请核对最新版本后再确认。",
+  "made.promo.changed": "打开发布审核后草稿已修改。请核对最新版本后再确认。",
   "made.promo.acceptedNotice": "已私密保存为 v{v}，未发送任何公开帖子。",
   "made.promo.declinedNotice": "已拒绝公开发布审核，私密草稿完好保留，未发布任何内容。",
   "made.promo.publishedNotice": "已向 {channel} 模拟发布 1 次（操作 {opId}），未授予长期发布权限。",

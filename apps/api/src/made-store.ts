@@ -530,6 +530,39 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   return { status: 200, body: { id } };
 }
 
+/// Revises every non-expired pending `public_post` approval for `madeId` whose bound content differs, so no sibling tab
+/// can settle an older revision after the private draft changed.
+function revisePendingPublishesForMade(
+  kv: SyncKvStorage,
+  tenant: string,
+  madeId: string,
+  text: string,
+  imageVersion: string,
+  draftRevision: number,
+  now: number,
+  excludeApproval?: string,
+): { id: string; revision: number } | undefined {
+  let revisedApproval: { id: string; revision: number } | undefined;
+  for (const [storageKey, stored] of kv.list<StoredPublishAsk>({ prefix: keys.publishes(tenant) })) {
+    if (excludeApproval && stored.record.request.id === excludeApproval) continue;
+    const detail = stored.record.request.detail as PublishAskDetail | undefined;
+    if (!detail || detail.madeId !== madeId || stored.record.status !== "pending") continue;
+    if (stored.record.request.expiresAt !== undefined && now >= stored.record.request.expiresAt) continue;
+    if (detail.text === text && detail.imageVersion === imageVersion && detail.draftRevision === draftRevision) continue;
+    const nextDetail: PublishAskDetail = { ...detail, text, imageVersion, draftRevision };
+    const { result, next } = reviseTransition(stored.record, {
+      options: stored.record.request.options,
+      detail: nextDetail,
+      ...(stored.record.request.expiresAt !== undefined ? { expiresAt: stored.record.request.expiresAt } : {}),
+    });
+    if (result.ok && next) {
+      kv.put(storageKey, { ...stored, record: next } satisfies StoredPublishAsk);
+      revisedApproval = { id: next.request.id, revision: next.request.revision };
+    }
+  }
+  return revisedApproval;
+}
+
 /// Saves or accepts a private promotional draft locally (UX B03, #1154). Triggers zero public dispatch and zero publish
 /// approval; if any open `public_post` approval exists for the same item and the copy or image changed, revises it via
 /// `reviseTransition` so stale tabs holding the previous revision fail closed with 409 `changed`.
@@ -555,24 +588,7 @@ function acceptDraft(kv: SyncKvStorage, tenant: string, body: Record<string, unk
     updatedAt: now,
   };
   kv.put(keys.draft(tenant, id), nextDraft);
-  let revisedApproval: { id: string; revision: number } | undefined;
-  if (changed) {
-    for (const [storageKey, stored] of kv.list<StoredPublishAsk>({ prefix: keys.publishes(tenant) })) {
-      const detail = stored.record.request.detail as PublishAskDetail | undefined;
-      if (!detail || detail.madeId !== id || stored.record.status !== "pending") continue;
-      if (detail.text === text && detail.imageVersion === imageVersion && detail.draftRevision === revNum) continue;
-      const nextDetail: PublishAskDetail = { ...detail, text, imageVersion, draftRevision: revNum };
-      const { result, next } = reviseTransition(stored.record, {
-        options: stored.record.request.options,
-        detail: nextDetail,
-        ...(stored.record.request.expiresAt !== undefined ? { expiresAt: stored.record.request.expiresAt } : {}),
-      });
-      if (result.ok && next) {
-        kv.put(storageKey, { ...stored, record: next } satisfies StoredPublishAsk);
-        revisedApproval = { id: next.request.id, revision: next.request.revision };
-      }
-    }
-  }
+  const revisedApproval = changed ? revisePendingPublishesForMade(kv, tenant, id, text, imageVersion, revNum, now) : undefined;
   auditPutSync(kv, tenant, actor ? { actor, action: "made.kept", subject: { madeId: id }, outcome: "ok" } : null, "made.kept");
   return { status: 200, body: { id, draftRevision: revNum, acceptedAt: now, dispatchCount: 0, ...(revisedApproval ? { revisedApproval } : {}) } };
 }
@@ -634,6 +650,10 @@ function revisePublish(kv: SyncKvStorage, tenant: string, owner: string, body: R
   if (stored.record.request.kind !== "public_post" || detail?.action !== "made.publish" || detail.tenant !== tenant) {
     return { status: 409, body: { error: "approval_mismatch" } };
   }
+  // Fail closed on expired approvals before revising or overwriting the stored private draft.
+  if (stored.record.request.expiresAt !== undefined && now >= stored.record.request.expiresAt) {
+    return { status: 410, body: { error: "approval_expired" } };
+  }
   const revNum = Number(draftRevision);
   if (revNum < detail.draftRevision) {
     return { status: 409, body: { error: "changed", currentRevision: stored.record.request.revision } };
@@ -657,6 +677,8 @@ function revisePublish(kv: SyncKvStorage, tenant: string, owner: string, body: R
     acceptedAt: kv.get<StoredPromoDraft>(keys.draft(tenant, detail.madeId))?.acceptedAt ?? now,
     updatedAt: now,
   } satisfies StoredPromoDraft);
+  // Also revise any sibling pending publish approvals for the same item so no older tab can settle stale content.
+  revisePendingPublishesForMade(kv, tenant, detail.madeId, text, imageVersion, revNum, now, approval);
   return { status: 200, body: { request: result.request } };
 }
 
@@ -676,6 +698,14 @@ function decidePublish(kv: SyncKvStorage, tenant: string, owner: string, role: R
   const detail = stored.record.request.detail as PublishAskDetail | undefined;
   if (stored.record.request.kind !== "public_post" || detail?.action !== "made.publish" || detail.tenant !== tenant) {
     return { status: 409, body: { error: "approval_mismatch" } };
+  }
+  if (approve && stored.record.status === "pending") {
+    // Fail closed if the private draft diverged from what this approval names, before settling or minting an opId.
+    const currentDraft = kv.get<StoredPromoDraft>(keys.draft(tenant, detail.madeId));
+    if (currentDraft && (currentDraft.draftRevision !== detail.draftRevision || currentDraft.text !== detail.text ||
+        currentDraft.imageVersion !== detail.imageVersion)) {
+      return { status: 409, body: { error: "changed", currentRevision: stored.record.request.revision, currentDraftRevision: currentDraft.draftRevision } };
+    }
   }
   const { result, next } = decideTransition(stored.record, {
     requestId: approval,
