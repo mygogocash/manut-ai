@@ -297,8 +297,11 @@ function persistDismissedExplicit(scope: string): boolean {
  *  (capped at `MAX_DISMISSED_EXPLICIT_SCOPES`); ephemeral `local-N` ids stay in memory only so restarting `localSeq` at 0
  *  never collides with a fresh request, and when chat history is loaded (`afterDurableId !== null`) record a hashed,
  *  positionally anchored pre-hydration fingerprint (`pending`) so reloading before `chat.opened` still promotes the
- *  hydrated runtime message id without matching fresh `local-N` sends. Unloaded chats (`afterDurableId === null`) stay
- *  in memory only and promote on same-run `chat.opened` hydration. */
+ *  hydrated runtime message id without matching fresh `local-N` sends. Unloaded chats (`afterDurableId === null`) keep
+ *  ephemeral dismissals in memory for the current run and promote them to durable storage when a same-run `chat.opened`
+ *  pairs the local row via `hydratedLocalPairs` (rows that stay unpaired, such as held `steerUnknown` rows skipped by
+ *  `matchLocalTwins` or already-sent rows before a reload even if history later loads without pairing them, stay
+ *  memory-only for the run). */
 export function dismissExplicitChatgptOffer(
   scope: string,
   ephemeral = false,

@@ -792,13 +792,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
-    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Skip snapshot
-    // pairing for rows handed off at or after `a.since` so a stale snapshot cannot pair a resent row against an earlier
-    // server copy and wipe the newer attempt's pending entry. Errored local rows with no server twin (when the snapshot
-    // postdates the send) are confirmed non-delivered so their pending fingerprints are cleared here while keeping their
-    // in-memory dismissal so the errored bubble stays suppressed on screen. Unmatched `steerUnknown` rows (visible or
-    // dropped) are cleaned up AFTER `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any
-    // delivered copy in `a.res.messages`.
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Dismissal
+    // reconciliation skips pairing a resent unknown-steer row (`droppedUnknownLocalIds`) whose handoff timestamp is at or
+    // after `a.since` (while the timeline reducer `applyOpened` still pairs rows without checking `since`) so a stale
+    // snapshot cannot pair a resent row against an earlier server copy and wipe the newer attempt's pending entry. Errored
+    // local rows with no server twin (when the snapshot postdates the send) are confirmed non-delivered so their pending
+    // fingerprints are cleared here while keeping their in-memory dismissal so the errored bubble stays suppressed on
+    // screen. Unmatched `steerUnknown` rows (visible or dropped) are cleaned up AFTER
+    // `reconcilePendingExplicitChatgptOffers` has had a chance to promote or bind any delivered copy in `a.res.messages`.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       const matchedLocalIds = new Set<string>();
@@ -806,7 +807,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const pairs = hydratedLocalPairs(prevItems, a.res.messages);
         for (const [localId, durableId] of pairs) {
           const pairedMs = localMetaById.get(localId)?.createdMs;
-          if (a.since !== undefined && pairedMs !== undefined && pairedMs >= a.since) continue;
+          if (droppedUnknownLocalIds.has(localId) && a.since !== undefined && pairedMs !== undefined && pairedMs >= a.since) continue;
           matchedLocalIds.add(localId);
           localMetaById.delete(localId);
           droppedUnknownLocalIds.delete(localId);

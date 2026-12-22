@@ -1166,6 +1166,49 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     const promotedAfterLoad = JSON.parse(localStorage.getItem("manut.chatgptOffer.pendingExplicit") ?? "[]");
     expect(promotedAfterLoad).toHaveLength(1);
     expect(promotedAfterLoad[0].afterDurableId).toBe("");
+
+    // 3. Unloaded-chat send dispatched while loadChat's initial chat.open is in flight (since=299_000 < local.user now=300_000):
+    //    applyOpened swaps local-1 -> msg-1 without checking since, so dismissal reconciliation MUST still promote msg-1!
+    act(() => {
+      root.unmount();
+    });
+    root = createRoot(host);
+    localStorage.removeItem("manut.chatgptOffer.dismissed");
+    localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
+    resetChatgptOfferForTests();
+    const sSince = createStore(new MockRuntime(new MockHost({ now: () => 300 })), {
+      firstRoster: "all",
+      hiddenBots: () => [],
+      resume: () => null,
+      now: () => 300_000,
+    });
+    sSince.dispatch({ type: "shops", list: [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" }], current: "shop-a", left: [] });
+    expect(Boolean(sSince.getState().chats[BUDDY]?.loaded)).toBe(false);
+    sSince.dispatch({ type: "local.user", bot: BUDDY, id: "local-1", text: "Import my ChatGPT chats", now: 300_000 });
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", BUDDY, "local-1"), true, {
+      shop: "shop-a",
+      chat: BUDDY,
+      text: "Import my ChatGPT chats",
+      at: 300,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    expect(localStorage.getItem("manut.chatgptOffer.pendingExplicit")).toBeNull();
+    sSince.dispatch({
+      type: "chat.opened",
+      bot: BUDDY,
+      now: 301_000,
+      since: 299_000,
+      res: {
+        session_id: "s-unloaded-since",
+        model: "",
+        provider: "",
+        reasoning: "",
+        running: false,
+        messages: [{ id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 300 }],
+      },
+    });
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", BUDDY, "msg-1"))).toBe(true);
   });
 
   it("waits for shops.loaded before showing an explicit offer so dismissed workspace offers never flash on startup", async () => {
