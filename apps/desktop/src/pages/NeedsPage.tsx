@@ -14,9 +14,13 @@
 // the page says "Couldn't load what's waiting" with Try again, above whatever cards it already holds, which a failed read never takes away;
 // past twenty asks the cards are grouped by member with counts (needsStates.ts); a card whose chat is gone says so; J and K move between
 // the cards (needsHooks.ts); and with nothing waiting the page says how many asks the person answered today.
-import { useRef, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Banner, Button, Skeleton } from "@manut/ui-kit";
+import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
+import { focusIfLost } from "../lib/focusLost";
+import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
+import type { HelperPlace } from "../runtime/people";
 import { askFrom, askText, chatTarget, isSessionChat, selectAsks, shopName, useStore, type Actions, type AppState, type Ask } from "../state/store";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
@@ -31,6 +35,21 @@ import { terminalMark } from "../sessions/terminalState";
 import { TermRowMark } from "../sessions/TermRowMark";
 import { Avatar } from "../ui";
 import { Icon } from "../ui/icons";
+import { AccessChangedNotice, type AccessChangedNoticeProps } from "./AccessChangedNotice";
+import {
+  cachedHelperPlace,
+  canActOnApproval,
+  createNoticeTracker,
+  denialMessage,
+  deriveStoreAccessSnapshot,
+  detectAccessTransition,
+  forgetHelperPlace,
+  isDepartedCode,
+  recordNotice,
+  rememberHelperPlace,
+  type AccessTransition,
+  type HelperAccessSnapshot,
+} from "./helperAccess";
 import { actClass, askLines } from "./home";
 import { whenText } from "./job";
 import { Empty, MenuPageFrame } from "./MenuPage";
@@ -67,6 +86,8 @@ export interface NeedRow {
   /** The chat it came from is gone, and the ask still waits (a workflow's ask whose lane was closed): the card says so, and has nothing to
    *  open, since the place it would open is not there. Set only where that is known, never from the absence of a face. */
   gone?: boolean;
+  /** Set when helper access restrictions or an unconfirmed refresh make this approval read-only (#1134). */
+  restricted?: string;
 }
 
 /** Newest first; asks of the same moment keep their order. The store lists them oldest first, for ⌘J. */
@@ -74,11 +95,22 @@ export function newestFirst(asks: readonly Ask[]): Ask[] {
   return [...asks].sort((a, b) => b.ts - a.ts);
 }
 
-/** The rows for every open ask in the store, newest first, each opening its chat on the ask. */
-export function needRows(s: AppState & Actions, nowMs: number): NeedRow[] {
+/** The rows for every open ask in the store, newest first, each opening its chat on the ask.
+ *  When `access` is provided for a helper workspace (or failed access refresh), approval actions are recomputed fail-closed (#1134). */
+export function needRows(s: AppState & Actions, nowMs: number, access?: HelperAccessSnapshot | null): NeedRow[] {
   return newestFirst(selectAsks(s)).map((a) => {
     const { title, action, whole } = askLines(a.item);
     const role = isSessionChat(a.bot) ? "" : (s.bots.find((b) => b.name === chatTarget(a.bot).bot)?.description ?? "");
+    let restricted: string | undefined;
+    if (
+      access &&
+      a.item.kind === "approval" &&
+      (access.role !== "owner" || access.refreshFailed) &&
+      (!a.item.shop || a.item.shop.id === access.shop)
+    ) {
+      const decision = canActOnApproval(access, a.item);
+      if (!decision.allowed) restricted = denialMessage(decision.reason, access);
+    }
     return {
       key: `${a.bot}:${a.item.id}`,
       at: a.ts * 1000,
@@ -94,6 +126,7 @@ export function needRows(s: AppState & Actions, nowMs: number): NeedRow[] {
       action,
       ...(whole ? { whole: true } : {}),
       asked: whenText(a.ts, nowMs),
+      ...(restricted ? { restricted } : {}),
     };
   });
 }
@@ -164,11 +197,13 @@ export interface NeedsViewProps {
   onToggle?: (group: string) => void;
   /** The column the cards are in, for J and K. */
   listRef?: Ref<HTMLDivElement>;
+  /** Helper access-change or honest refresh-failure notice (item #1134); omitted for unchanged owner views. */
+  access?: AccessChangedNoticeProps;
 }
 
 const NONE: ReadonlySet<string> = new Set();
 
-export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, open = NONE, onToggle, listRef }: NeedsViewProps) {
+export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0, focus, answered = 0, open = NONE, onToggle, listRef, access }: NeedsViewProps) {
   // The cards are drawn by plain functions, not components, so this view stays a function of its props that a test can call and read.
   const place = new Map(rows.map((r, i) => [r, i] as const));
   const card = (r: NeedRow) => {
@@ -193,6 +228,14 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
             // Nothing to open: the chat is gone. The card can still be reached by J and K, and read.
             <div className="need-open need-gone" tabIndex={-1} role="group" aria-labelledby={id} data-need-stop data-testid="needs-gone">
               {head}
+            </div>
+          ) : r.restricted ? (
+            // Helper access changed, outside usual hours, or refresh failed: read-only, no submit path (#1134).
+            <div className="need-open need-gone" tabIndex={-1} role="group" aria-labelledby={id} data-need-stop data-testid="needs-restricted">
+              {head}
+              <span className="need-who" data-testid="needs-restricted-note">
+                {r.restricted}
+              </span>
             </div>
           ) : (
             <>
@@ -222,6 +265,7 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
           {failed && attempt > 0 && !retrying ? <span key={attempt}>{t("needs.loadError")}</span> : null}
           {read === "ready" && rows.length === 0 ? t("needs.emptyTitle") : ""}
         </p>
+        {access && <AccessChangedNotice {...access} />}
         {failed && (
           // A read that failed is not an empty list, and it never takes away the cards already here (below).
           <Banner
@@ -318,16 +362,203 @@ export function NeedsPage() {
   const s = useStore();
   const ss = useSessions();
   const wf = useWorkflows();
-  // The ages move on while asks wait.
-  const now = useNow(selectAsks(s).length > 0 || ss.list.some((r) => terminalMark(r)?.status === "needs_you") || Object.values(wf.live).some((l) => l.waiting?.kind === "ask"), 5_000);
-  const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)), ...needRows(s, now)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   const workspace = s.shops.current ?? "";
+  const currentRow = s.shops.list.find((r) => r.id === workspace) ?? null;
   const read = useAsksRead(s);
   const { retrying, retry, attempt } = useRetry(workspace, read);
+
+  // Live helper access tracking for the current workspace (#1134): never touches owner-only views.
+  const [helperPlace, setHelperPlace] = useState<{ shop: string; place: HelperPlace | null; failed: boolean; removed: boolean }>(() => ({
+    shop: workspace,
+    place: workspace && currentRow?.role === "helper" ? cachedHelperPlace(workspace) : null,
+    failed: false,
+    removed: false,
+  }));
+  // The ages move on while asks wait, and helper hours boundaries tick while usual hours are configured.
+  const hasHelperHours = currentRow?.role === "helper" && helperPlace.shop === workspace && helperPlace.place?.hours != null;
+  const now = useNow(
+    selectAsks(s).length > 0 || ss.list.some((r) => terminalMark(r)?.status === "needs_you") || Object.values(wf.live).some((l) => l.waiting?.kind === "ask") || hasHelperHours,
+    5_000,
+  );
+  const [retryingAccess, setRetryingAccess] = useState(false);
+  const [accessNotice, setAccessNotice] = useState<AccessTransition | null>(null);
+  const prevAccessRef = useRef<HelperAccessSnapshot | null>(null);
+  const trackerRef = useRef(createNoticeTracker());
+  const accessFocusRef = useRef<HTMLDivElement>(null);
+  const accessSeq = useRef(0);
+  // If a helper is removed from their only workspace, `shops.current` becomes null while `shops.left` records the departure;
+  // keep tracking that departed shop id so the removal transition still notifies once instead of resetting.
+  const departedOnlyShop = !workspace && prevAccessRef.current ? (s.shops.left.find((l) => l.id === prevAccessRef.current!.shop)?.id ?? "") : "";
+  const trackedShop = workspace || departedOnlyShop;
+
+  const readHelperPlace = useCallback(
+    (targetShop: string, isRetry = false) => {
+      if (!targetShop || runtimeKind() === "websocket") return;
+      const seq = (accessSeq.current += 1);
+      const startedGen = draftGen();
+      if (isRetry) setRetryingAccess(true);
+      let own: RuntimeAdapter | null = null;
+      try {
+        own = createRuntime();
+      } catch {
+        if (accessSeq.current === seq && draftGen() === startedGen) {
+          setHelperPlace((prev) => ({ shop: targetShop, place: prev.shop === targetShop ? prev.place : null, failed: true, removed: false }));
+          setRetryingAccess(false);
+        }
+        return;
+      }
+      const client = own;
+      const run = async () => {
+        try {
+          if (client.status !== "open") {
+            await Promise.race([client.connect().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 0))]);
+          }
+          const place = await client.request("people.mine", {});
+          if (accessSeq.current === seq && draftGen() === startedGen) {
+            rememberHelperPlace(place, startedGen);
+            setHelperPlace({ shop: targetShop, place, failed: false, removed: false });
+          }
+        } catch (e: unknown) {
+          if (accessSeq.current !== seq || draftGen() !== startedGen) return;
+          const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code) : "";
+          if (isDepartedCode(code)) {
+            forgetHelperPlace(targetShop);
+            setHelperPlace({ shop: targetShop, place: null, failed: false, removed: true });
+          } else if (code !== "helper_only") {
+            setHelperPlace((prev) => ({ shop: targetShop, place: prev.shop === targetShop ? prev.place : null, failed: true, removed: false }));
+          }
+        } finally {
+          if (accessSeq.current === seq) setRetryingAccess(false);
+          client.close();
+        }
+      };
+      void run();
+    },
+    [],
+  );
+
+  // Reset transition state ONLY on switching to a different workspace (not when the only workspace departs or role changes).
+  useEffect(() => {
+    accessSeq.current += 1;
+    prevAccessRef.current = null;
+    setAccessNotice(null);
+    setRetryingAccess(false);
+    setHelperPlace({
+      shop: trackedShop,
+      place: trackedShop ? cachedHelperPlace(trackedShop) : null,
+      failed: false,
+      removed: false,
+    });
+  }, [trackedShop]);
+
+  // Re-check helper access quietly when returning to the window or tab, and cancel in-flight reads on unmount/role change.
+  useEffect(() => {
+    if (!workspace || currentRow?.role !== "helper") {
+      return () => {
+        accessSeq.current += 1;
+      };
+    }
+    const onRefresh = () => readHelperPlace(workspace);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") readHelperPlace(workspace);
+    };
+    window.addEventListener("focus", onRefresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      accessSeq.current += 1;
+      window.removeEventListener("focus", onRefresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [workspace, currentRow?.role, readHelperPlace]);
+
+  const placeForShop = helperPlace.shop === trackedShop ? helperPlace : { shop: trackedShop, place: cachedHelperPlace(trackedShop), failed: false, removed: false };
+  const isHelperContext = currentRow?.role === "helper" || placeForShop.removed || s.shops.left.some((l) => l.id === trackedShop);
+  const accessSnap = trackedShop
+    ? deriveStoreAccessSnapshot(
+        placeForShop.removed
+          ? {
+              ...s.shops,
+              list: s.shops.list.filter((r) => r.id !== trackedShop),
+              left: [
+                ...s.shops.left.filter((l) => l.id !== trackedShop),
+                { id: trackedShop, name: currentRow?.name ?? "", owner: currentRow?.owner ?? "", why: "removed", at: null },
+              ],
+            }
+          : s.shops,
+        trackedShop,
+        {
+          place: placeForShop.place,
+          refreshFailed: placeForShop.failed || (isHelperContext && read === "failed"),
+          nowMs: now,
+        },
+      )
+    : null;
+
+  useEffect(() => {
+    if (!accessSnap) return;
+    const tr = detectAccessTransition(prevAccessRef.current, accessSnap);
+    const out = recordNotice(trackerRef.current, tr, accessSnap);
+    trackerRef.current = out.tracker;
+    // Keep the last confirmed snapshot across a failed refresh so a subsequent retry still detects changes.
+    if (!accessSnap.refreshFailed) {
+      prevAccessRef.current = accessSnap;
+    }
+    if (out.notify) {
+      setAccessNotice(out.notify);
+    } else if (!accessSnap.refreshFailed) {
+      setAccessNotice((cur) => {
+        if (!cur) return null;
+        if (accessSnap.role === "owner") return null;
+        if (cur.kind === "hours_outside" && !accessSnap.outsideHours) return null;
+        if (cur.kind === "hours_grant_revoked" && accessSnap.mayHours) return null;
+        if (cur.kind === "removed" && accessSnap.role !== null && !accessSnap.left) return null;
+        return cur;
+      });
+    }
+  }, [accessSnap]);
+
+  // Move focus safely to the committed access-change notice if a revoked card or control dropped focus.
+  useEffect(() => {
+    if (!accessNotice) return;
+    const target = accessFocusRef.current?.querySelector<HTMLElement>('[data-testid="access-changed-return"]') ?? accessFocusRef.current;
+    focusIfLost(target);
+  }, [accessNotice]);
+
+  const helperAccess = accessSnap && (accessSnap.role !== "owner" || accessSnap.refreshFailed) ? accessSnap : null;
+  const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)), ...needRows(s, now, helperAccess)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   const answered = useAnsweredToday(s.shops);
   const { open, toggle } = useOpenGroups(workspace);
   const col = useRef<HTMLDivElement>(null);
   useNeedsKeys(col);
   const focus = useNeedsFocus(col, rows, read, toggle);
-  return <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} open={open} onToggle={toggle} listRef={col} focus={focus} />;
+
+  const otherShop = s.shops.list.find((r) => r.id !== workspace) ?? null;
+  const accessProps: AccessChangedNoticeProps | undefined =
+    placeForShop.failed
+      ? {
+          transition: null,
+          refreshFailed: true,
+          retrying: retryingAccess,
+          onRetry: () => {
+            readHelperPlace(workspace, true);
+            retry();
+          },
+          focusRef: accessFocusRef,
+        }
+      : accessNotice
+        ? {
+            transition: accessNotice,
+            returnLabel: accessNotice.kind === "removed" && otherShop ? t("people.access.switchWorkspace") : t("people.access.returnHome"),
+            onReturn: () => {
+              if (accessNotice.kind === "removed" && otherShop) {
+                void s.switchShop(otherShop.id);
+              } else {
+                s.openPage("home");
+              }
+            },
+            focusRef: accessFocusRef,
+          }
+        : undefined;
+
+  return <NeedsView rows={rows} read={read} onRetry={retry} retrying={retrying} attempt={attempt} answered={answered} open={open} onToggle={toggle} listRef={col} focus={focus} access={accessProps} />;
 }

@@ -21,7 +21,7 @@
 import { decodeDecision, decodeRequest, toKnownRequest, type ApprovalRequest } from "@manut/approval-core";
 import { sameIdentity } from "@manut/people-rules";
 import { lang, t } from "../../i18n";
-import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type InviteApproval, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
+import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperPlace, type HelperSees, type InviteApproval, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
 import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
@@ -81,6 +81,17 @@ export function decodeHelper(v: unknown): ShopHelper | null {
   return { id: v.id, name: nameOf(v.name), identity, joinedAt, devices: v.devices,
     ...(v.lastSeenAt !== undefined ? { lastSeenAt } : {}),
     hours: hoursOk(v.hours), mayHours: mayHoursOf(v.grants), sees: decodeSees(v.sees) };
+}
+
+/** A helper's own place from `GET /v1/people/me`: usual hours, hours grant, and optional `sees` switches (fail-closed). */
+export function decodeHelperPlace(json: unknown, shop: string): HelperPlace | null {
+  if (!isObj(json)) return null;
+  return {
+    shop,
+    hours: hoursOk(json.hours),
+    mayHours: mayHoursOf(json.grants),
+    ...(isObj(json.sees) ? { sees: decodeSees(json.sees) } : {}),
+  };
 }
 
 /** Whether a helper's grants (`{ hours }`) say the owner let them write their usual hours: only an exact true does. */
@@ -521,8 +532,9 @@ export function peopleHandlers(link: OwnerLink, session?: PeopleSessionLifecycle
       if (!viewed) throw refusal("no_shop");
       if (viewed.role !== "helper") throw refusal("helper_only");
       const json = ok(await link.read(viewed.shop, MINE_PATH), viewed.shop);
-      if (!isObj(json)) throw unreadable();
-      return { shop: viewed.shop, hours: hoursOk(json.hours), mayHours: mayHoursOf(json.grants) };
+      const place = decodeHelperPlace(json, viewed.shop);
+      if (!place) throw unreadable();
+      return place;
     },
 
     "people.setHours": async (p) => {

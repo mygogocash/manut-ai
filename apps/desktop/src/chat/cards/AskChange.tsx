@@ -10,17 +10,115 @@
 // the member makes a new one, with a new id, and the line says "Asked again" only once that new card is in the chat.
 import { useEffect, useRef, useState } from "react";
 import { Spinner } from "@manut/ui-kit";
+import { useNow } from "../../elsewhere/useNow";
 import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
 import { composing } from "../../lib/ime";
 import { focusIfLost } from "../../lib/focusLost";
+import { AccessChangedNotice } from "../../pages/AccessChangedNotice";
+import {
+  buildAccessSnapshot,
+  cachedHelperPlace,
+  canEditApproval,
+  denialMessage,
+  deriveStoreAccessSnapshot,
+  shouldDismissReview,
+  useCachedHelperPlace,
+  type AccessTransition,
+  type ActionDenialReason,
+  type HelperAccessSnapshot,
+} from "../../pages/helperAccess";
 import { getStore, useStore, type ApprovalItem } from "../../state/store";
 import { askAgainOutcome, changeAndSettle } from "./respond";
 import { useStillSending } from "./stillSending";
 
+function revokedTransition(reason: ActionDenialReason, snapshot: HelperAccessSnapshot | null): AccessTransition {
+  const shop = snapshot?.shop ?? "";
+  const shopName = snapshot?.shopName ?? "";
+  const owner = snapshot?.owner ?? "";
+  if (reason === "removed") {
+    return {
+      key: `${shop}:removed:editor`,
+      shop,
+      shopName,
+      owner,
+      kind: "removed",
+      lostSees: [],
+      hours: null,
+      left: snapshot?.left ?? null,
+      mustDismissReview: true,
+    };
+  }
+  if (reason === "outside_hours") {
+    return {
+      key: `${shop}:hours_outside:editor`,
+      shop,
+      shopName,
+      owner,
+      kind: "hours_outside",
+      lostSees: [],
+      hours: snapshot?.hours ?? null,
+      left: null,
+      mustDismissReview: true,
+    };
+  }
+  return {
+    key: `${shop}:role:editor`,
+    shop,
+    shopName,
+    owner,
+    kind: "role_reduced",
+    lostSees: [],
+    hours: null,
+    left: null,
+    mustDismissReview: true,
+  };
+}
+
 /** The editor Change opens. `onClose` is called on Cancel, Esc and a refusal the person dismisses; the card gives focus back to its
- *  Change button. On a taken answer the card settles and this unmounts. */
-export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClose }: { bot: string; item: ApprovalItem; draft: string; setDraft: (words: string) => void; ended?: boolean; onClose: () => void }) {
+ *  Change button. On a taken answer the card settles and this unmounts. When helper access changes while open (#1134), unauthorized
+ *  pending edits are cancelled and blocked fail-closed; failed refreshes stay honest and disable Save until confirmed. */
+export function ChangeEditor({
+  bot,
+  item,
+  draft,
+  setDraft,
+  ended = false,
+  access,
+  onAccessRevoked,
+  onRetryAccess,
+  onClose,
+}: {
+  bot: string;
+  item: ApprovalItem;
+  draft: string;
+  setDraft: (words: string) => void;
+  ended?: boolean;
+  /** Optional live helper access snapshot (#1134); when omitted, derived from the store's shops slice when `item.shop` is set. */
+  access?: HelperAccessSnapshot | null;
+  /** Optional callback when unauthorized access cancels and dismisses the open editor. */
+  onAccessRevoked?: (reason: ActionDenialReason) => void;
+  /** Optional retry callback when an access refresh failed while this editor is open. */
+  onRetryAccess?: () => void;
+  onClose: () => void;
+}) {
+  const storeShops = useStore().shops;
+  const cachedPlace = useCachedHelperPlace(access === undefined ? (item.shop?.id ?? null) : null);
+  const nowMs = useNow(access === undefined && cachedPlace?.hours != null, 5_000);
+  const effectiveAccess =
+    access !== undefined
+      ? access
+      : item.shop
+        ? deriveStoreAccessSnapshot(storeShops, item.shop.id, {
+            place: cachedPlace,
+            nowMs,
+            fallbackShop: { name: item.shop.name, owner: item.shop.owner, role: item.shop.role },
+          })
+        : null;
+  const accessDecision = canEditApproval(effectiveAccess, item);
+  const review = shouldDismissReview(effectiveAccess, item);
+  const refreshFailed = !accessDecision.allowed && accessDecision.reason === "refresh_failed";
+
   // What the card showed when Change opened: the revision the edit is made from, checked again right before the revise.
   const [opened] = useState(() => ({ revision: item.revision ?? 1 }));
   // The words live in the card, not here: when the ask ends the card swaps this editor into a different place in its tree, which
@@ -32,6 +130,9 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
   const [err, setErr] = useState<string | null>(null);
   // A late answer changes nothing (CodeRabbit rule 1): a press made before this editor closed or unmounted is dropped on return.
   const gen = useRef(0);
+  const clearedRef = useRef(false);
+  const notifiedRevokedRef = useRef(false);
+  const revokedRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const g = gen;
     return () => {
@@ -46,9 +147,47 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
     // once, when this editor mounts
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // Cancel unauthorized pending edits immediately when role, hours, or membership revokes edit permission (#1134).
+  useEffect(() => {
+    if (!review.dismiss) {
+      clearedRef.current = false;
+      notifiedRevokedRef.current = false;
+      return;
+    }
+    if (busy) return;
+    gen.current += 1;
+    if (!clearedRef.current) {
+      clearedRef.current = true;
+      setText("");
+    }
+    if (onAccessRevoked && !notifiedRevokedRef.current) {
+      notifiedRevokedRef.current = true;
+      onAccessRevoked(review.reason!);
+      onClose();
+      return;
+    }
+    const target = revokedRef.current?.querySelector<HTMLElement>('[data-testid="access-changed-return"]') ?? revokedRef.current;
+    focusIfLost(target);
+  }, [review.dismiss, review.reason, busy, onAccessRevoked, onClose, setText]);
+
   const save = async () => {
-    // an ask that has ended cannot be answered: the words stay for the person to copy, and nothing is sent
+    // An ask that has ended, or whose access is denied/unconfirmed, can never be answered.
     if (busy || ended) return;
+    const latestAccess =
+      access !== undefined
+        ? access
+        : item.shop
+          ? deriveStoreAccessSnapshot(getStore().getState().shops, item.shop.id, {
+              place: cachedHelperPlace(item.shop.id),
+              nowMs: Date.now(),
+              fallbackShop: { name: item.shop.name, owner: item.shop.owner, role: item.shop.role },
+            })
+          : null;
+    const latestDecision = canEditApproval(latestAccess, item);
+    if (!latestDecision.allowed) {
+      setErr(denialMessage(latestDecision.reason, latestAccess));
+      return;
+    }
     const mine = ++gen.current;
     // The buttons are disabled while the save is on its way, so the focus moves to the box first, which stays read-only and keeps it:
     // after a refusal the person is back in their words with the reason beside them.
@@ -70,6 +209,18 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
     gen.current += 1;
     onClose();
   };
+  if (review.dismiss && !busy) {
+    return (
+      <div className="card-pass card-change" data-testid="card-change-revoked">
+        <AccessChangedNotice
+          transition={revokedTransition(review.reason!, effectiveAccess)}
+          returnLabel={t("card.change.cancel")}
+          onReturn={cancel}
+          focusRef={revokedRef}
+        />
+      </div>
+    );
+  }
   return (
     <form
       className="card-pass card-change"
@@ -79,14 +230,15 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
         void save();
       }}
     >
+      {refreshFailed && <AccessChangedNotice transition={null} refreshFailed onRetry={onRetryAccess} />}
       <textarea
         className="card-in card-pass-in"
         value={text}
         rows={3}
         maxLength={ASK_WORDS_MAX}
         ref={box}
-        autoFocus={!ended}
-        readOnly={busy}
+        autoFocus={!ended && !refreshFailed}
+        readOnly={busy || refreshFailed}
         aria-busy={busy}
         aria-label={t("card.change.label")}
         onChange={(e) => setText(e.target.value)}
@@ -105,7 +257,7 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
         data-testid="card-change-words"
       />
       <div className="card-acts">
-        <button type="submit" className="card-btn soft once" disabled={busy || ended || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
+        <button type="submit" className="card-btn soft once" disabled={busy || ended || !accessDecision.allowed || !text.trim()} aria-busy={busy || undefined} data-testid="card-change-save">
           {busy ? (
             <>
               <Spinner size={12} tone="current" />
@@ -133,8 +285,29 @@ export function ChangeEditor({ bot, item, draft, setDraft, ended = false, onClos
   );
 }
 
-/** Whether the card offers Change: an open ask whose runtime sent its words and revision, and which offers a yes once. */
-export const canChange = (item: ApprovalItem): boolean => item.revision !== undefined && item.words !== undefined && item.choices.includes("once") && !item.outdated;
+/** Whether the card offers Change: an open ask whose runtime sent its words and revision, which offers a yes once,
+ *  and which the person's current access snapshot (or cached helper hours) still permits editing (#1134). */
+export const canChange = (item: ApprovalItem, access?: HelperAccessSnapshot | null): boolean => {
+  if (item.revision === undefined || item.words === undefined || !item.choices.includes("once") || item.outdated || item.passOn) {
+    return false;
+  }
+  if (access !== undefined) {
+    return access === null || canEditApproval(access, item).allowed;
+  }
+  if (item.shop?.role === "helper") {
+    const cached = cachedHelperPlace(item.shop.id);
+    if (cached) {
+      const snap = buildAccessSnapshot({
+        shop: item.shop.id,
+        row: { id: item.shop.id, name: item.shop.name, owner: item.shop.owner, role: item.shop.role },
+        place: cached,
+        nowMs: Date.now(),
+      });
+      return canEditApproval(snap, item).allowed;
+    }
+  }
+  return true;
+};
 
 /** Ask again on the line of an ask that timed out, when its runtime can prepare it again (`askAgain`). */
 export function AskAgain({ bot, item }: { bot: string; item: ApprovalItem }) {
