@@ -150,4 +150,16 @@ export const card = {
   "card.review.armed": "Step 2 ready. Confirm and send, or press Escape to cancel.",
   "card.review.wrongWorkspace": "You switched workspaces. Return to {workspace} before confirming.",
   "card.review.gone": "This request is no longer waiting. Nothing was sent.",
+  // item #1153 (UX B02): lost-ack reconciliation and delivery stage separation
+  "card.checkStatus": "Check status",
+  "card.checkingStatus": "Checking status…",
+  "card.opRef": "Operation {id}",
+  "card.stage.accepted": "Accepted",
+  "card.stage.delivered": "Delivered",
+  "card.stage.readNotReported": "Read: not reported",
+  "card.stage.read": "Read",
+  "card.stage.waiting": "Delivery waiting",
+  "card.stage.unconfirmed": "Outcome unconfirmed · Check status before trying again",
+  "card.reconciledSent": "Confirmed on check · Sent once",
+  "card.reconciledStillUnknown": "Still unconfirmed. Nothing was sent again.",
 };

@@ -14,7 +14,7 @@
 // the page says "Couldn't load what's waiting" with Try again, above whatever cards it already holds, which a failed read never takes away;
 // past twenty asks the cards are grouped by member with counts (needsStates.ts); a card whose chat is gone says so; J and K move between
 // the cards (needsHooks.ts); and with nothing waiting the page says how many asks the person answered today.
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from "react";
 import { Banner, Button, Skeleton } from "@manut/ui-kit";
 import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
@@ -23,6 +23,8 @@ import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
 import type { HelperPlace } from "../runtime/people";
 import { askFrom, askText, chatTarget, isSessionChat, selectAsks, shopName, useStore, type Actions, type ApprovalItem, type AppState, type Ask } from "../state/store";
 import { ReviewDialog } from "../chat/cards/ReviewDialog";
+import { hasUncertainOperation, operationLedgerVersion, subscribeOperationLedger } from "../chat/cards/reconcileOp";
+import { checkApprovalStatus } from "../chat/cards/respond";
 import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { MenuIcon } from "../sidebar/menuIcons";
@@ -91,6 +93,8 @@ export interface NeedRow {
   restricted?: string;
   /** Opens the focused accessible review dialog directly from Needs you (#1152, UX B01). */
   review?: (trigger: HTMLElement | null) => void;
+  /** Reconciles an uncertain lost-ack operation read-only without resending (#1153, UX B02). */
+  checkStatus?: () => void;
 }
 
 /** Newest first; asks of the same moment keep their order. The store lists them oldest first, for ⌘J. */
@@ -119,9 +123,15 @@ export function needRows(
       const decision = canActOnApproval(access, a.item);
       if (!decision.allowed) restricted = denialMessage(decision.reason, access);
     }
+    const uncertain =
+      a.item.kind === "approval" && hasUncertainOperation(a.bot, a.item.request_id, a.item.shop?.id);
+    if (uncertain && !restricted) {
+      restricted = t("card.stage.unconfirmed");
+    }
     const canOpenReview =
       onReview !== undefined &&
       !restricted &&
+      !uncertain &&
       a.item.kind === "approval" &&
       !a.item.outdated &&
       a.item.choices.includes("once");
@@ -142,6 +152,9 @@ export function needRows(
       asked: whenText(a.ts, nowMs),
       ...(restricted ? { restricted } : {}),
       ...(canOpenReview ? { review: (trigger: HTMLElement | null) => onReview(a.bot, a.item as ApprovalItem, trigger) } : {}),
+      ...(uncertain && a.item.kind === "approval"
+        ? { checkStatus: () => void checkApprovalStatus({ getState: () => s, actions: s }, a.bot, a.item as ApprovalItem) }
+        : {}),
     };
   });
 }
@@ -259,6 +272,17 @@ export function NeedsView({ rows, read = "ready", onRetry, retrying, attempt = 0
                 {head}
               </button>
               <div className="need-acts">
+                {r.checkStatus && (
+                  <button
+                    type="button"
+                    className="btn look"
+                    onClick={r.checkStatus}
+                    aria-describedby={id}
+                    data-testid="needs-check-status"
+                  >
+                    {t("card.checkStatus")}
+                  </button>
+                )}
                 {r.review && (
                   <button
                     type="button"
@@ -551,6 +575,8 @@ export function NeedsPage() {
   }, [accessNotice]);
 
   const [reviewing, setReviewing] = useState<{ bot: string; item: ApprovalItem; trigger: HTMLElement | null } | null>(null);
+  // Subscribe to operation ledger changes so lost-ack approvals swap Review for Check status reactively (#1153).
+  useSyncExternalStore(subscribeOperationLedger, operationLedgerVersion, () => 0);
   const helperAccess = accessSnap && (accessSnap.role !== "owner" || accessSnap.refreshFailed) ? accessSnap : null;
   const rows = [
     ...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)),

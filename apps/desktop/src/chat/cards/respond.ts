@@ -24,6 +24,14 @@ import { windowQuestionParts } from "../../windows/questionParts";
 import { personAnswered } from "../../measures/dial";
 import { answerTicket, recordAnswer } from "../../app/answers";
 import { ALLOW_LABEL } from "./answerButtons";
+import {
+  deriveDeliveryStage,
+  getOperationRecord,
+  hasUncertainOperation,
+  reconcileLedgerOperation,
+  recordOperation,
+  type OperationRecord,
+} from "./reconcileOp";
 
 // The card's buttons and the words of its settled line are data a lane's own window draws too, which must not reach this module (item
 // 221c): they live in answerButtons.ts and are named here as before.
@@ -190,6 +198,10 @@ function judge(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "revi
   // a stand-in store with no shops has no shop to be current
   if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
   if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
+  // Never re-dispatch an approval whose prior attempt lost its acknowledgment until reconciled via Check status (#1153).
+  if (hasUncertainOperation(bot, now.request_id, now.shop?.id)) {
+    return { kind: "unknown", words: t("card.stage.unconfirmed") };
+  }
   return now;
 }
 
@@ -271,7 +283,81 @@ export async function settleApprovalOutcome(
   if (settled.kind === "accepted" && opts.from !== undefined) personAnswered(bot, item.request_id);
   // item 362: the same answer, counted for Needs you's "You answered N today" (app/answers.ts), once for the ask
   if (settled.kind === "accepted") countAnswer(began, askKey(bot, item.request_id, item.ask_gen), opts.from);
+  // item #1153: record uncertain / approved operations in the bounded reconciliation ledger so reload or duplicate tap never resends.
+  const live = canonical(store, bot, item.id).item;
+  const shopId = live?.shop?.id ?? item.shop?.id;
+  if (settled.kind === "unknown") {
+    recordOperation({
+      operationId: item.request_id,
+      requestId: item.request_id,
+      revision: live?.revision ?? item.revision ?? 1,
+      bot,
+      ...(shopId ? { shopId } : {}),
+      stage: "unknown",
+      note: settled.words,
+    });
+  } else if (settled.kind === "accepted" && choice === "once") {
+    const stage = deriveDeliveryStage({ delivery: live?.delivery ?? null, actionState: live?.delivery ? undefined : "approved" });
+    recordOperation({
+      operationId: item.request_id,
+      requestId: item.request_id,
+      revision: live?.revision ?? item.revision ?? 1,
+      bot,
+      ...(shopId ? { shopId } : {}),
+      stage,
+      ...(live?.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+    });
+  }
   return settled;
+}
+
+/** Read-only status reconciliation for an existing approval operation after lost acknowledgment or reopen (item #1153, UX B02).
+ *  Refreshes chat state without ever calling respondApproval or reviseApproval, and converges late success cleanly. */
+export async function checkApprovalStatus(
+  store: Pick<Store, "getState"> & { actions: Partial<Pick<Store["actions"], "selectBot">> },
+  bot: string,
+  item: Pick<ApprovalItem, "id" | "request_id" | "revision" | "shop">,
+): Promise<{ readonly record: OperationRecord; readonly reconciled: boolean }> {
+  if (typeof store.actions.selectBot === "function") {
+    try {
+      await store.actions.selectBot(bot);
+    } catch {
+      /* offline or unreachable check preserves unknown state without fabricating a result */
+    }
+  }
+  const live = store.getState().chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id) ?? null;
+  const shopId = live?.shop?.id ?? item.shop?.id;
+  const existing =
+    getOperationRecord(bot, item.request_id, shopId) ??
+    recordOperation({
+      operationId: item.request_id,
+      requestId: item.request_id,
+      revision: live?.revision ?? item.revision ?? 1,
+      bot,
+      ...(shopId ? { shopId } : {}),
+      stage: deriveDeliveryStage({ delivery: live?.delivery ?? null }),
+    });
+  if (!live) {
+    return { record: existing, reconciled: false };
+  }
+  const nextStage = live.resolved
+    ? deriveDeliveryStage({
+        delivery: live.delivery ?? null,
+        actionState: live.delivery ? undefined : live.resolved === "deny" ? "failed" : "approved",
+      })
+    : "unknown";
+  const updated =
+    reconcileLedgerOperation(
+      bot,
+      item.request_id,
+      {
+        operationId: existing.operationId,
+        stage: nextStage,
+        ...(live.resolvedAt !== undefined ? { decidedAt: live.resolvedAt } : {}),
+      },
+      shopId,
+    ) ?? existing;
+  return { record: updated, reconciled: updated.stage !== "unknown" };
 }
 
 /** The one reservation every answer to an ask takes, its buttons and its Change alike (item 237n), so two presses at once never both

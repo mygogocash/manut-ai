@@ -105,4 +105,8 @@ export const ko: OwnerStrings = {
   confirmCancelled: "확인이 취소되었습니다. 아무것도 보내지 않았습니다.",
   confirmDisarmed: "메시지가 변경되었습니다. 다시 확인한 뒤 승인해 주세요.",
   armedAnnouncement: "2단계가 준비되었습니다. 확인 후 보내기를 누르거나 Escape로 취소하세요.",
+  checkStatus: "상태 확인",
+  checkingStatus: "상태 확인 중…",
+  stageAccepted: "접수됨 · 전달 확인 대기 중 · 읽음: 보고되지 않음",
+  stageDelivered: "접수됨 · 전달됨 · 읽음: 보고되지 않음",
 };

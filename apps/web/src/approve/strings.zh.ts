@@ -99,4 +99,8 @@ export const zh: OwnerStrings = {
   confirmCancelled: "已取消确认，没有发送任何内容。",
   confirmDisarmed: "回复内容已变化，请重新核对后再确认。",
   armedAnnouncement: "第 2 步已就绪。请点击确认并发送，或按 Escape 取消。",
+  checkStatus: "检查状态",
+  checkingStatus: "正在检查状态…",
+  stageAccepted: "已受理 · 等待送达确认 · 已读：未报告",
+  stageDelivered: "已受理 · 已送达 · 已读：未报告",
 };

@@ -413,7 +413,7 @@ export class HttpHost {
   private closings = new Map<string, Closing>();
   /** Approved actions that were still dispatching when the decide route answered, keyed by shop and action id so a later poll
    *  can update the settled card to confirmed, refused, or unconfirmed without reopening it (item 363). */
-  private approvedActions = new Map<string, { askRef: string; line: boolean }>();
+  private approvedActions = new Map<string, { askRef: string; line: boolean; notifiedUnknown?: boolean }>();
   /** Counts the times the host forgot the shop (it stopped, or the person signed out), so a read of recent requests that ends after
    *  one closes no card of a shop that is no longer shown (`closeFromRecent`). */
   private forgotten = 0;
@@ -1013,8 +1013,8 @@ export class HttpHost {
     else if (outcome.closing) this.closings.set(askRef, outcome.closing);
   }
 
-  /** Records an approved action that is still dispatching so a later read can report its delivery outcome on the card. */
-  private trackApprovedAction(key: string, info: { askRef: string; line: boolean }): void {
+  /** Records an approved action that is still dispatching or unconfirmed so a later read can converge its delivery outcome on the card. */
+  private trackApprovedAction(key: string, info: { askRef: string; line: boolean; notifiedUnknown?: boolean }): void {
     if (this.approvedActions.size >= APPROVED_ACTIONS_MAX) {
       const oldest = this.approvedActions.keys().next().value;
       if (oldest !== undefined) this.approvedActions.delete(oldest);
@@ -1043,7 +1043,14 @@ export class HttpHost {
       return { delivery: "failed", send_failed: t(line ? "card.sendRefusedLine" : "card.sendRefused"), resolved_at: decidedAt };
     }
     if (action === "confirmed") return { delivery: "sent", resolved_at: decidedAt };
-    if (action === "unknown") return { delivery: "unknown", resolved_at: decidedAt };
+    if (action === "unknown") {
+      // Keep tracking unknown actions (marked notified) so a later Check status read converges late success to one receipt (#1153).
+      if (this.forgotten === forgotten) {
+        const actionId = detail.actionId ?? approval.record.request.id;
+        this.trackApprovedAction(`${shop}\0${actionId}`, { askRef, line, notifiedUnknown: true });
+      }
+      return { delivery: "unknown", resolved_at: decidedAt };
+    }
     // Never track into a newer session if sign-out or stop occurred while the decision write was in flight (CodeRabbit rules 1 and 4).
     if ((action === "approved" || action === "dispatching") && this.forgotten === forgotten) {
       const actionId = detail.actionId ?? approval.record.request.id;
@@ -1083,8 +1090,11 @@ export class HttpHost {
               ...(a.dispatchedAt !== null ? { at: a.dispatchedAt } : {}),
             });
           } else if (a.state === "unknown") {
-            this.approvedActions.delete(key);
-            this.emit({ event: "approval.delivery", bot: TEAM, request_id: tracked.askRef, delivery: "unknown" });
+            // Emit unknown once and keep tracking so late provider confirmation converges cleanly on Check status (#1153).
+            if (!tracked.notifiedUnknown) {
+              tracked.notifiedUnknown = true;
+              this.emit({ event: "approval.delivery", bot: TEAM, request_id: tracked.askRef, delivery: "unknown" });
+            }
           }
         }
       }

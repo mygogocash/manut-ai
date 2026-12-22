@@ -407,6 +407,35 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     setNeedsState({ scope: scopeKey, read: effectiveNext });
     setLastSyncedAt(clockRef.current());
     setReadGeneration(seq);
+    // Converge previously unclear or unknown entries once a fresh recent listing reports the authoritative settled decision (#1153).
+    if (effectiveNext.recent.length > 0) {
+      const recentByScope = new Map(
+        effectiveNext.recent.map((entry) => [requestScopeKey(entry.shop.id, entry.approval.record.request.id), entry] as const),
+      );
+      setAnswered((current) => {
+        let changed = false;
+        const nextMap = new Map(current);
+        for (const [key, entry] of current) {
+          const isUncertain =
+            entry.outcome.kind === "unclear" ||
+            (entry.outcome.kind === "decided" && entry.outcome.approved && entry.outcome.action === "unknown");
+          if (!isUncertain) continue;
+          const reqScope = requestScopeKey(entry.ask.shop.id, entry.ask.approval.record.request.id);
+          const recentEntry = recentByScope.get(reqScope);
+          if (!recentEntry || recentEntry.approval.standing.state !== "decided") continue;
+          const decision = recentEntry.approval.standing.decision;
+          const approved = recentEntry.approval.record.request.options.some(
+            (opt) => opt.id === decision.optionId && opt.effect === "approve",
+          );
+          const convergedOutcome: Outcome = { kind: "decided", approved, action: "confirmed" };
+          const words = outcomeWords(stringsRef.current, convergedOutcome, recentEntry, clockRef.current(), false);
+          nextMap.set(key, { ask: recentEntry, outcome: convergedOutcome, ...words, settled: true });
+          unclearAt.current.delete(key);
+          changed = true;
+        }
+        return changed ? nextMap : current;
+      });
+    }
     if (cleared.length > 0) {
       for (const key of cleared) unclearAt.current.delete(key);
       setAnswered((current) => {
@@ -628,6 +657,16 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     [client],
   );
 
+  // Read-only reconciliation of an existing uncertain/unknown approval operation (item #1153, UX B02).
+  // Re-reads open and recent approvals without ever issuing a second decide call or queueing offline.
+  const checkStatus = useCallback(
+    async (_ask: Ask): Promise<void> => {
+      if (!onlineNow.current) return;
+      await readRef.current();
+    },
+    [],
+  );
+
   // Try again. A workspace whose session could not be opened is skipped by a plain read, so with one in the result the
   // account check runs first: it reopens workspace readiness (a changed list re-reads by itself) and then this reads
   // again. A listings-only read stays the answer for a transient failure in a ready workspace (CodeRabbit on #759).
@@ -641,7 +680,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     }
     await readRef.current();
   }, []);
-  return { needs, answered, busy, lastSyncedAt, readGeneration, retry, answer, recheck };
+  return { needs, answered, busy, lastSyncedAt, readGeneration, retry, answer, recheck, checkStatus };
 }
 
 export interface CloudNeedsState {
@@ -653,4 +692,5 @@ export interface CloudNeedsState {
   readonly retry: () => Promise<void>;
   readonly answer: (ask: Ask, effect: OptionEffect) => Promise<void>;
   readonly recheck?: (ask: Ask) => Promise<RecheckResult>;
+  readonly checkStatus?: (ask: Ask) => Promise<void>;
 }

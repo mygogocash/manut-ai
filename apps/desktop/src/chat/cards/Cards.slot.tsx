@@ -11,7 +11,7 @@
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
-import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import { Spinner } from "@manut/ui-kit";
 import { dayTime } from "../../app/time";
 import type { SlotProps } from "../../features";
@@ -23,7 +23,8 @@ import { askOpen, getStore, shopName, useStore, type ApprovalItem, type ClarifyI
 import { answerOf, EMPTY, type Pick } from "./answers";
 import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
-import { ALLOW_LABEL, buttonId, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
+import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
+import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
@@ -391,6 +392,24 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // Focused review dialog with accessible hold + two-step confirmation (item #1152, UX B01)
   const [reviewing, setReviewing] = useState(false);
   const reviewBtn = useRef<HTMLButtonElement>(null);
+  const opRec = useSyncExternalStore(
+    subscribeOperationLedger,
+    () => getOperationRecord(bot, item.request_id, item.shop?.id),
+    () => null,
+  );
+  const uncertainOp = !item.resolved && opRec?.stage === "unknown";
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [reconcileNote, setReconcileNote] = useState<string | null>(null);
+  const handleCheckStatus = async () => {
+    if (checkingStatus) return;
+    setCheckingStatus(true);
+    try {
+      const res = await checkApprovalStatus(getStore(), bot, item);
+      setReconcileNote(res.reconciled ? t("card.reconciledSent") : t("card.reconciledStillUnknown"));
+    } finally {
+      setCheckingStatus(false);
+    }
+  };
   const closeChange = () => {
     setChanging(false);
     // the editor is gone after this render; its Change button is back and takes the focus
@@ -520,9 +539,32 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       );
     }
     const denied = item.resolved === "deny";
+    const isReply = item.approvalKind === "reply" || item.words !== undefined;
     return (
       <>
         <Line icon={denied ? "✕" : "✓"} text={settledText(bot, item)} detail={detail} testid="card-line" landed={landed} ok={!denied} lineRef={resolvedLine} />
+        {item.delivery === "unknown" && (
+          <div className="card-acts" data-testid="card-reconcile">
+            <button
+              type="button"
+              className="card-btn soft"
+              disabled={checkingStatus}
+              aria-busy={checkingStatus || undefined}
+              onClick={() => void handleCheckStatus()}
+              data-testid="card-check-status"
+            >
+              {checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
+            </button>
+            <span className="card-note" role="status" data-testid="card-op-ref">
+              {reconcileNote ?? t("card.opRef", { id: item.request_id })}
+            </span>
+          </div>
+        )}
+        {item.resolved === "once" && item.delivery === "sent" && isReply && (
+          <div className="card-note" data-testid="card-delivery-stages">
+            {`${t("card.stage.accepted")} · ${t("card.stage.delivered")} · ${t("card.stage.readNotReported")}`}
+          </div>
+        )}
         {reviewDialog}
         {liveRegion}
       </>
@@ -764,7 +806,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
               type="button"
               className={`card-btn soft ${buttonId(b)}`}
               data-choice={buttonId(b)}
-              disabled={kept || (!!busy && !pressed)}
+              disabled={kept || uncertainOp || (!!busy && !pressed)}
               aria-busy={pressed || undefined}
               aria-disabled={pressed || undefined}
               onClick={() => void pick(b.choice, !!b.keep)}
@@ -781,7 +823,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           );
         })}
         {/* Focused review before sending (item #1152): placed after answer choices and before Change */}
-        {item.choices.includes("once") && !elsewhere && !kept && !outdated && (
+        {item.choices.includes("once") && !elsewhere && !kept && !outdated && !uncertainOp && (
           <button
             ref={reviewBtn}
             type="button"
@@ -794,13 +836,30 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           </button>
         )}
         {/* Change: after the answers, so Not now stays the first stop of Tab; only where the runtime can revise this ask */}
-        {canChange(item) && !elsewhere && !kept && (
+        {canChange(item) && !elsewhere && !kept && !uncertainOp && (
           <button ref={changeBtn} type="button" className="card-btn soft" disabled={!!busy} onClick={() => {
               setDraft(item.words ?? "");
               setChanging(true);
             }} data-testid="card-change">
             {t("card.change")}
           </button>
+        )}
+        {uncertainOp && (
+          <>
+            <button
+              type="button"
+              className="card-btn soft"
+              disabled={checkingStatus}
+              aria-busy={checkingStatus || undefined}
+              onClick={() => void handleCheckStatus()}
+              data-testid="card-check-status"
+            >
+              {checkingStatus ? t("card.checkingStatus") : t("card.checkStatus")}
+            </button>
+            <span className="card-note" role="status" data-testid="card-unconfirmed-op">
+              {reconcileNote ?? t("card.stage.unconfirmed")}
+            </span>
+          </>
         )}
         {item.passOn && note === null && !elsewhere && (
           <button type="button" className="card-btn soft" disabled={kept || passing} onClick={() => setNote("")} data-testid="card-ask-owner">

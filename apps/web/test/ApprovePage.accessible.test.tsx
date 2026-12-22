@@ -87,4 +87,32 @@ describe("ApprovePage accessible two-step and hold confirmation (#1152)", () => 
     });
     expect(decide).toHaveBeenCalledTimes(1);
   });
+
+  it("shows Thai ตรวจสอบสถานะ on unknown status, reconciles read-only to confirmed without calling decide again, and separates accepted vs delivered vs read (#1153)", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["th-TH"]);
+    let reads = 0;
+    const getApproval = vi.fn(() =>
+      Promise.resolve(
+        sampleView({
+          customerName: "คุณเมย์",
+          replyText: "รับของได้เวลา 17.30 น.",
+          state: reads++ === 0 ? "unknown" : "confirmed",
+        }),
+      ),
+    );
+    const decide = vi.fn();
+
+    renderWithApi(<ApprovePage token={TOKEN} pollMs={60_000} />, stubApi({ getApproval, decide }));
+
+    const checkBtn = await screen.findByTestId("approve-check-status");
+    expect(checkBtn.textContent).toBe("ตรวจสอบสถานะ");
+
+    fireEvent.click(checkBtn);
+    const stages = await screen.findByTestId("approve-delivery-stages");
+    expect(stages.textContent).toContain("รับคำสั่งแล้ว");
+    expect(stages.textContent).toContain("ส่งถึงระบบปลายทางแล้ว");
+    expect(stages.textContent).toContain("สถานะการอ่าน: ไม่มีการรายงาน");
+    expect(decide).not.toHaveBeenCalled();
+    expect(getApproval).toHaveBeenCalledTimes(2);
+  });
 });

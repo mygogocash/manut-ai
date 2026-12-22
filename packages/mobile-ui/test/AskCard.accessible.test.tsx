@@ -75,4 +75,43 @@ describe("AskCard accessible confirmation (#1152)", () => {
     );
     expect(screen.queryByTestId("ask-two-step-summary")).toBeNull();
   });
+
+  it("offers read-only Check status on unclear/unknown outcomes and separates accepted vs delivered vs read on confirmed replies (#1153)", () => {
+    const onAnswer = vi.fn();
+    const onCheckStatus = vi.fn();
+    const ask = makeAsk({ revision: 2, text: "รับของได้เวลา 17.30 น." });
+    const { rerender } = render(
+      <AskCard
+        s={s}
+        ask={ask}
+        outcome={{ outcome: { kind: "unclear" }, tone: "warn", text: s.unclear }}
+        busy={null}
+        live
+        holdUnclear
+        onAnswer={onAnswer}
+        onCheckStatus={onCheckStatus}
+      />,
+    );
+
+    const checkBtn = screen.getByTestId("ask-check-status");
+    expect(checkBtn.textContent).toBe("Check status");
+    fireEvent.click(checkBtn);
+    expect(onCheckStatus).toHaveBeenCalledTimes(1);
+    expect(onAnswer).not.toHaveBeenCalled();
+
+    // After late reconciliation converges to confirmed, stages separate accepted, delivered, and read (not reported).
+    rerender(
+      <AskCard
+        s={s}
+        ask={ask}
+        outcome={{ outcome: { kind: "decided", approved: true, action: "confirmed" }, tone: "ok", text: s.sent }}
+        busy={null}
+        live
+        onAnswer={onAnswer}
+        onCheckStatus={onCheckStatus}
+      />,
+    );
+    expect(screen.queryByTestId("ask-check-status")).toBeNull();
+    expect(screen.getByTestId("ask-delivery-stages").textContent).toBe("Accepted · Delivered · Read: not reported");
+  });
 });

@@ -164,6 +164,8 @@ export function AskCard({
   waiting = false,
   holdUnclear = false,
   onAnswer,
+  onCheckStatus,
+  checkingStatus = false,
   now = Date.now(),
   extra = null,
 }: {
@@ -180,6 +182,9 @@ export function AskCard({
    *  request still open (the phone's hook clears the outcome then; rule 7). */
   holdUnclear?: boolean;
   onAnswer: (effect: OptionEffect) => void;
+  /** Read-only status reconciliation for uncertain or lost-ack operations (#1153, UX B02); never resends. */
+  onCheckStatus?: () => void;
+  checkingStatus?: boolean;
   now?: number;
   /** What the card's place adds under its words, inside the card: the Manut tab's Pass on for a helper (item 342). It never
    *  answers the request. */
@@ -253,6 +258,32 @@ export function AskCard({
           <span className="grow">{outcome.text}</span>
         </div>
       )}
+      {outcome?.outcome.kind === "decided" &&
+        outcome.outcome.approved &&
+        outcome.outcome.action !== "failed" &&
+        outcome.outcome.action !== "unknown" && (
+          <p className="hint" style={{ margin: 0 }} data-testid="ask-delivery-stages">
+            {outcome.outcome.action === "confirmed" ? s.confirm.stageDelivered : s.confirm.stageAccepted}
+          </p>
+        )}
+      {onCheckStatus &&
+        live &&
+        (outcome?.outcome.kind === "unclear" ||
+          (outcome?.outcome.kind === "decided" && outcome.outcome.approved && outcome.outcome.action === "unknown")) && (
+          <div className="chips">
+            <button
+              type="button"
+              className="btn"
+              style={TOUCH}
+              disabled={checkingStatus}
+              aria-busy={checkingStatus || undefined}
+              data-testid="ask-check-status"
+              onClick={onCheckStatus}
+            >
+              {checkingStatus ? s.confirm.checkingStatus : s.confirm.checkStatus}
+            </button>
+          </div>
+        )}
       {!settled && known && !permitted && (
         <div className="banner warn" role="note">
           <span className="grow">{`${s.ownerOnly(kind)} ${s.waitsFor(ask.shop.ownerName)}`}</span>
