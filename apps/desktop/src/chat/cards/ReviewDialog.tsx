@@ -6,6 +6,15 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { Banner, Button, Tag, TwoStepConfirm } from "@manut/ui-kit";
+import { dayTime } from "../../app/time";
+import {
+  getPhotoReadAdapter,
+  parsePhotoReadAsk,
+  photoRefusalMessage,
+  PhotoReadGrantSession,
+  type PhotoReadActor,
+  type PhotoReadCapability,
+} from "../../computer/photoReadGrant";
 import { useNow } from "../../elsewhere/useNow";
 import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
@@ -145,7 +154,12 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
 
   const shopId = shown.shop?.id ?? openedShop;
   const cachedPlace = useCachedHelperPlace(shopId);
-  const nowMs = useNow(cachedPlace?.hours != null, 5_000);
+  const photoAsk = parsePhotoReadAsk(shown);
+  const isResolvedPre = Boolean(canonical?.resolved);
+  const isExpiredPre = Boolean(canonical?.expired);
+  const isEndedPre = canonical === null || isResolvedPre || isExpiredPre;
+  // Tick for helper usual-hours boundaries AND while a photo-read review dialog is open so expiry updates live for owners too (#1161).
+  const nowMs = useNow(cachedPlace?.hours != null || (photoAsk !== null && !isEndedPre), 5_000);
   const accessSnap =
     shown.shop && store.shops
       ? deriveStoreAccessSnapshot(store.shops, shown.shop.id, {
@@ -160,6 +174,31 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   const [busy, setBusy] = useState<"approve" | "decline" | "revise" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const stillSending = useStillSending(busy === "approve");
+  const photoReqId = photoAsk?.requestId;
+  const photoRev = photoAsk?.revision;
+  const photoDurationMs = photoAsk?.durationMs;
+  const [photoCap, setPhotoCap] = useState<PhotoReadCapability | null>(null);
+
+  useEffect(() => {
+    if (photoReqId === undefined || photoDurationMs === undefined) {
+      setPhotoCap(null);
+      return;
+    }
+    let live = true;
+    void getPhotoReadAdapter()
+      .capability()
+      .then(
+        (cap) => {
+          if (live) setPhotoCap(cap);
+        },
+        () => {
+          if (live) setPhotoCap({ supported: false, reason: "unsupported_platform", maxDurationMs: photoDurationMs });
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [photoReqId, photoRev, photoDurationMs]);
 
   useEffect(() => {
     const g = genRef;
@@ -189,9 +228,10 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   const botInfo = store.bots.find((b) => b.name === bot);
   const memberName = shown.member || botInfo?.display_name || bot;
   const workspaceLabel = shown.shop ? shopName(store, shown.shop) : (store.shops?.list.find((r) => r.id === openedShop)?.name ?? "");
-  const exactText = shown.words ?? shown.command ?? shown.title;
-  const displayedText =
-    shown.words !== undefined
+  const exactText = photoAsk ? photoAsk.purpose : (shown.words ?? shown.command ?? shown.title);
+  const displayedText = photoAsk
+    ? photoAsk.purpose
+    : shown.words !== undefined
       ? revealHidden(maskSecrets(shown.words))
       : shown.command
         ? shown.whole
@@ -204,11 +244,27 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   const isExpired = Boolean(canonical?.expired);
   const isEnded = gone || isResolved || isExpired;
 
-  const accessDecision = canonical ? canActOnApproval(accessSnap, canonical) : ({ allowed: false, reason: "not_offered" } as const);
+  // Map photo_read to approval-core's owner-only "command" kind so workspace owners are never locked out by unknown approvalKind (#1161).
+  const accessTarget = canonical && photoAsk ? { ...canonical, approvalKind: "command" } : canonical;
+  const accessDecision = accessTarget ? canActOnApproval(accessSnap, accessTarget) : ({ allowed: false, reason: "not_offered" } as const);
   const accessBlocked = !isEnded && !wrongShop && !accessDecision.allowed;
-  const canEditNow = !isEnded && !wrongShop && !accessBlocked && canonical !== null && canChange(canonical, accessSnap);
-  const canApproveNow = !isEnded && !wrongShop && !accessBlocked && !editing && canonical !== null && canonical.choices.includes("once");
-  const canDeclineNow = !isEnded && !wrongShop && !accessBlocked && !editing && canonical !== null && canonical.choices.includes("deny");
+  const photoUnsupported = photoAsk !== null && photoCap !== null && !photoCap.supported;
+  const photoCapPending = photoAsk !== null && photoCap === null;
+  const photoExpired = photoAsk !== null && nowMs >= photoAsk.expiresAt;
+  const photoRoleBlocked = photoAsk !== null && accessSnap !== null && accessSnap.role !== "owner";
+  const canEditNow = !isEnded && !wrongShop && !accessBlocked && photoAsk === null && canonical !== null && canChange(canonical, accessSnap);
+  const canApproveNow =
+    !isEnded &&
+    !wrongShop &&
+    !accessBlocked &&
+    !photoUnsupported &&
+    !photoCapPending &&
+    !photoExpired &&
+    !photoRoleBlocked &&
+    !editing &&
+    canonical !== null &&
+    canonical.choices.includes("once");
+  const canDeclineNow = !isEnded && !wrongShop && !accessBlocked && !photoRoleBlocked && !editing && canonical !== null && canonical.choices.includes("deny");
 
   // Dismiss inline edit if access is revoked or the request ends while editing.
   useEffect(() => {
@@ -219,7 +275,8 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   }, [editing, isEnded, wrongShop, accessBlocked]);
 
   const seenRevision = shown.revision ?? 1;
-  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${shown.recipient ?? ""}:${exactText}:${editing ? "edit" : "review"}`;
+  const photoScopeKey = photoAsk ? `:${photoAsk.jobId}:${photoAsk.folderPath}:${photoAsk.expiresAt}` : "";
+  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${shown.recipient ?? ""}:${exactText}${photoScopeKey}:${editing ? "edit" : "review"}`;
 
   // Re-evaluate live workspace and helper usual-hours access synchronously at action time (`Date.now()`)
   // so crossing a boundary between 5-second UI ticks can never dispatch a stale edit or approval.
@@ -283,7 +340,9 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
     if (!liveItem || liveItem.resolved || liveItem.expired) return;
     if (openedShop !== null && latestState.shops?.current !== undefined && latestState.shops.current !== openedShop) return;
     const latestAccess = liveAccessOf(liveItem);
-    const latestDecision = canActOnApproval(latestAccess, liveItem);
+    const livePhotoAsk = parsePhotoReadAsk(liveItem);
+    const latestAccessTarget = livePhotoAsk ? { ...liveItem, approvalKind: "command" } : liveItem;
+    const latestDecision = canActOnApproval(latestAccess, latestAccessTarget);
     if (!latestDecision.allowed) {
       setErr(denialMessage(latestDecision.reason, latestAccess));
       return;
@@ -292,9 +351,37 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
     const expectedRev = canonical.revision;
     const expectedWords = canonical.words;
     const expectedRecipient = canonical.recipient;
+    const expectedCommand = canonical.command;
+    // Fail closed BEFORE touching the photo FS boundary if revision, command, or photo scope drifted since review opened (#1161).
+    if (
+      (expectedRev !== undefined && liveItem.revision !== expectedRev) ||
+      liveItem.command !== expectedCommand ||
+      (photoAsk !== null &&
+        (!livePhotoAsk ||
+          livePhotoAsk.jobId !== photoAsk.jobId ||
+          livePhotoAsk.folderPath !== photoAsk.folderPath ||
+          livePhotoAsk.expiresAt !== photoAsk.expiresAt ||
+          livePhotoAsk.revision !== photoAsk.revision))
+    ) {
+      setErr(t("rt.ask.changed"));
+      return;
+    }
     setBusy(choice === "once" ? "approve" : "decline");
     setErr(null);
     try {
+      // Scoped photo_read asks must settle through approval-core + the single-use Rust/controlled FS boundary first (#1161).
+      if (livePhotoAsk) {
+        const photoRole = latestAccess ? (latestAccess.role === "owner" ? "owner" : "helper") : "owner";
+        const photoAuthorized = latestAccess ? latestAccess.role === "owner" && !latestAccess.left && !latestAccess.refreshFailed : true;
+        const photoActor: PhotoReadActor = { id: photoRole, role: photoRole, authorized: photoAuthorized };
+        const photoSession = new PhotoReadGrantSession(livePhotoAsk, getPhotoReadAdapter());
+        const photoOutcome = choice === "once" ? await photoSession.allowOnce(photoActor) : photoSession.decline(photoActor);
+        if (genRef.current !== mine) return;
+        if (!photoOutcome.ok) {
+          setErr(photoRefusalMessage(photoOutcome.reason));
+          return;
+        }
+      }
       const settled = await settleApprovalOutcome(getStore(), bot, liveItem, choice, undefined, {
         from: "card",
         ...(openedShop !== null ? { shop: openedShop } : {}),
@@ -302,6 +389,7 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
           if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
           if (expectedWords !== undefined && live.words !== expectedWords) return "changed";
           if (expectedRecipient !== undefined && live.recipient !== expectedRecipient) return "changed";
+          if (live.command !== expectedCommand) return "changed";
           return null;
         },
       });
@@ -412,8 +500,33 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
           </div>
           <div className="rv-row">
             <dt>{t("card.review.effect")}</dt>
-            <dd data-testid="review-effect">{effectLabel(shown)}</dd>
+            <dd data-testid="review-effect">{photoAsk ? t("folderPerm.photo.scopeNote") : effectLabel(shown)}</dd>
           </div>
+          {photoAsk && (
+            <>
+              <div className="rv-row">
+                <dt>{t("folderPerm.photo.purpose")}</dt>
+                <dd data-testid="review-photo-purpose">{photoAsk.purpose}</dd>
+              </div>
+              <div className="rv-row">
+                <dt>{t("folderPerm.photo.folder")}</dt>
+                <dd data-testid="review-photo-folder">{photoAsk.folderName}</dd>
+              </div>
+              <div className="rv-row">
+                <dt>{t("folderPerm.photo.operation")}</dt>
+                <dd data-testid="review-photo-operation">{t("folderPerm.photo.operationValue")}</dd>
+              </div>
+              <div className="rv-row">
+                <dt>{t("folderPerm.photo.duration")}</dt>
+                <dd data-testid="review-photo-duration">
+                  {t("folderPerm.photo.durationOnce", {
+                    minutes: Math.max(1, Math.round(photoAsk.durationMs / 60_000)),
+                    expires: dayTime(photoAsk.expiresAt, nowMs),
+                  })}
+                </dd>
+              </div>
+            </>
+          )}
         </dl>
 
         {editing ? (
@@ -478,6 +591,24 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
             )}
             <p className="rv-note">{denialMessage(accessDecision.reason, accessSnap)}</p>
           </div>
+        )}
+
+        {photoRoleBlocked && !accessBlocked && !isEnded && (
+          <Banner tone="warn" icon={<Icon name="circle-alert" />} testId="review-photo-owner-only">
+            {t("folderPerm.photo.ownerOnly")}
+          </Banner>
+        )}
+
+        {photoUnsupported && (
+          <Banner tone="warn" icon={<Icon name="circle-alert" />} testId="review-photo-unsupported">
+            {t("folderPerm.photo.unsupported")}
+          </Banner>
+        )}
+
+        {photoAsk !== null && photoExpired && !isEnded && (
+          <Banner tone="warn" icon={<Icon name="circle-alert" />} testId="review-photo-expired">
+            {t("folderPerm.photo.expired")}
+          </Banner>
         )}
 
         {err && (

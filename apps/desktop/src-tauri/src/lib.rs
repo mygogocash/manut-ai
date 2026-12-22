@@ -27,6 +27,7 @@ mod fg;
 mod frame_hook;
 mod folder_open;
 mod folder_read;
+mod photo_read_grant;
 mod gh_me;
 mod git_branch;
 mod git_moved;
@@ -4036,6 +4037,10 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         computer::computer_status,
         computer::computer_open,
         folder_read::folder_probe,
+        photo_read_grant::photo_read_capability,
+        photo_read_grant::photo_read_grant_issue,
+        photo_read_grant::photo_read_grant_consume,
+        photo_read_grant::photo_read_grant_revoke,
         computer::snap::snapshot_settings,
         computer::snap::snapshot_set,
         computer::snap::snapshot_listen,

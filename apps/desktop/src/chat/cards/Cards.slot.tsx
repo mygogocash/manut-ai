@@ -25,7 +25,8 @@ import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
-import { shopAskLines } from "../../lib/shops";
+import { helpedShop, shopAskLines } from "../../lib/shops";
+import { cachedHelperPlace, deriveStoreAccessSnapshot } from "../../pages/helperAccess";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
@@ -36,6 +37,8 @@ import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/s
 import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
+import { PhotoReadCard } from "../../computer/PhotoReadCard";
+import { parsePhotoReadAsk, type PhotoReadActor } from "../../computer/photoReadGrant";
 import { computerWords } from "./computerCard";
 import { useAskDisplay } from "../../windows/useAskDisplay";
 import { windowQuestionParts } from "../../windows/questionParts";
@@ -427,8 +430,18 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // a computer use card (item 82) is drawn in the person's language from what the shell named (computerCard.ts)
   const comp = computerAsk(item.tool?.computer);
   const said = comp ? computerWords(comp) : null;
+  const photoAsk = parsePhotoReadAsk(item);
   // every character that does not show, or reorders what does, is a visible mark there too (item 121)
-  const detail = [shop, said ? said.title : item.command ? maskCommand(item.command) : revealHidden(maskSecrets(item.title))].filter(Boolean).join(" · ");
+  const detail = [
+    shop,
+    photoAsk
+      ? `${t("folderPerm.photo.operationValue")} · ${photoAsk.folderName}`
+      : said
+        ? said.title
+        : item.command
+          ? maskCommand(item.command)
+          : revealHidden(maskSecrets(item.title)),
+  ].filter(Boolean).join(" · ");
   // a coding session's ask, read as one of Kit's steps (src/code/): its words, and Always allow in this project
   const kit = useKitCard(bot, item);
   const plain = plainAsk(item);
@@ -607,6 +620,63 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     return (
       <>
         <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" lineRef={resolvedLine} />
+        {reviewDialog}
+        {liveRegion}
+      </>
+    );
+  }
+
+  // Scoped single-use photo-read approval (item #1161, UX I01): renders PhotoReadCard with member, purpose,
+  // exact folder, operation, duration/expiry, unsupported-platform disabled Allow, and approval-core + Rust boundary.
+  if (photoAsk) {
+    const derivePhotoActor = (st: { readonly shops: typeof state.shops }, target: ApprovalItem): PhotoReadActor => {
+      const blocked = kept || !!target.outdated || elsewhere || !!target.resolved || !!target.expired;
+      if (target.shop) {
+        const left = st.shops.left.some((l) => l.id === target.shop!.id);
+        const wrongShop = st.shops.current !== null && st.shops.current !== target.shop.id;
+        if (left || wrongShop) return { id: "blocked", role: "helper", authorized: false };
+        const snap = deriveStoreAccessSnapshot(st.shops, target.shop.id, {
+          place: cachedHelperPlace(target.shop.id),
+          nowMs: Date.now(),
+          fallbackShop: { name: target.shop.name, owner: target.shop.owner, role: target.shop.role },
+        });
+        const isOwner = snap !== null && snap.role === "owner" && !snap.left && !snap.refreshFailed;
+        return { id: isOwner ? "owner" : "helper", role: isOwner ? "owner" : "helper", authorized: !blocked && isOwner };
+      }
+      if (helpedShop(st.shops) !== null) {
+        return { id: "helper", role: "helper", authorized: false };
+      }
+      if (st.shops.current !== null && st.shops.left.some((l) => l.id === st.shops.current)) {
+        return { id: "removed", role: "helper", authorized: false };
+      }
+      return { id: "owner", role: "owner", authorized: !blocked };
+    };
+    const photoActor = derivePhotoActor(state, item);
+    const expectedRev = item.revision ?? 1;
+    const expectedCmd = item.command;
+    const resolveLivePhotoActor = (): PhotoReadActor => {
+      const liveState = getStore().getState();
+      const liveItem = liveState.chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id);
+      if (!liveItem || (liveItem.revision ?? 1) !== expectedRev || liveItem.command !== expectedCmd) {
+        return { id: "stale", role: "helper", authorized: false };
+      }
+      return derivePhotoActor(liveState, liveItem);
+    };
+    return (
+      <>
+        <PhotoReadCard
+          ask={photoAsk}
+          actor={photoActor}
+          resolveLiveActor={resolveLivePhotoActor}
+          onSettled={(res) => {
+            if (res.ok) {
+              void settleApproval(getStore(), bot, item, res.kind === "read_once" ? "once" : "deny", undefined, {
+                from: "card",
+                ...(item.shop?.id ? { shop: item.shop.id } : {}),
+              });
+            }
+          }}
+        />
         {reviewDialog}
         {liveRegion}
       </>
