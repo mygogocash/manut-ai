@@ -6,6 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "./store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, startFlow } from "../onboarding/flow";
+import { resetChatgptOfferForTests } from "../chatgpt/offer";
+import { onNewChat, resetNewChat } from "../app/newChat";
 import { EMPTY_SHOP } from "../onboarding/shop";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
 
@@ -47,6 +49,8 @@ function toChips(store: Awaited<ReturnType<typeof demoStore>>, name = "Northligh
 
 describe("the first run in the store", () => {
   afterEach(() => {
+    resetChatgptOfferForTests();
+    resetNewChat();
     vi.unstubAllGlobals();
   });
 
@@ -112,16 +116,26 @@ describe("the first run in the store", () => {
     expect(store.getState().ui.hello).toBeNull();
   });
 
-  it("makes it on Skip with both rows unanswered, and the hello says Manut will ask once, in chat", async () => {
+  it("makes it on Skip with both rows unanswered, suppresses the immediate repeated prompt, arms inline ChatGPT offer, and requests composer focus", async () => {
     const saved = memoryStorage();
     const store = await demoStore();
     const a = store.actions;
-    toChips(store);
-    a.firstRunDo({ type: "does", kind: "food" });
-    a.firstRunDo({ type: "skip" });
-    await a.firstRunMake();
-    expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Northlight Studio" });
-    expect(store.getState().ui.hello).toEqual({ asks: true });
+    const focused = vi.fn();
+    const off = onNewChat(focused);
+    try {
+      toChips(store);
+      a.firstRunDo({ type: "does", kind: "food" });
+      a.firstRunDo({ type: "skip" });
+      await a.firstRunMake();
+      expect(JSON.parse(saved.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Northlight Studio" });
+      expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
+      expect(saved.get("manut.chatgptOffer")).toBe("pending");
+      expect(store.getState().ui.firstRunAsk).toBeNull();
+      expect(store.getState().ui.hello).toEqual({ asks: false });
+      expect(focused).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+    }
   });
 
   it("makes nothing without a name, and not from another page", async () => {
@@ -239,16 +253,28 @@ describe("the first run in the store", () => {
     expect(saved.has(FIRST_RUN_RESUME_KEY)).toBe(false);
   });
 
-  it("keeps the skipped-question follow-up across restarts, remembers answers in runtime memory, and never asks again", async () => {
+  it("suppresses skipped-setup prompts across reloads and workspace switches, and still answers legacy pending follow-ups once", async () => {
     const saved = memoryStorage();
     const first = await demoStore();
     toChips(first, "Northlight Studio");
     first.actions.firstRunDo({ type: "skip" });
     await first.actions.firstRunMake();
-    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("pending");
-    expect(first.getState().ui.firstRunAsk).toBe("pending");
+    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
+    expect(first.getState().ui.firstRunAsk).toBeNull();
 
-    // Simulate a restart before answering: the follow-up stays pending.
+    // Reloading and switching workspaces never re-shows the skipped prompt or onboarding.
+    const reloaded = await demoStore();
+    expect(reloaded.getState().ui.firstRun).toBeNull();
+    expect(reloaded.getState().ui.firstRunAsk).toBeNull();
+    await reloaded.actions.switchShop(HELPED_SHOP);
+    expect(reloaded.getState().ui.firstRun).toBeNull();
+    expect(reloaded.getState().ui.firstRunAsk).toBeNull();
+    await reloaded.actions.switchShop(OWN_SHOP);
+    expect(reloaded.getState().ui.firstRun).toBeNull();
+    expect(reloaded.getState().ui.firstRunAsk).toBeNull();
+
+    // Legacy installs with an explicit pending marker can still answer once, save to runtime memory, and clear it permanently.
+    saved.set(FIRST_RUN_ASK_KEY, "pending");
     const host = new MockHost();
     const second = createStore(new MockRuntime(host), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
     await second.actions.init();
@@ -409,7 +435,7 @@ describe("the first run in the store", () => {
     expect(afterDismiss.getState().ui.firstRunAsk).toBeNull();
   });
 
-  it("keeps firstRunMake retryable if the skipped-question pending marker cannot persist", async () => {
+  it("keeps firstRunMake retryable if the skipped-setup completion marker cannot persist", async () => {
     const map = memoryStorage();
     const real = localStorage;
     vi.stubGlobal("localStorage", {
@@ -423,14 +449,16 @@ describe("the first run in the store", () => {
     await store.actions.firstRunMake();
     expect(store.getState().ui.firstRun).toMatchObject({ screen: "about", making: "failed" });
     expect(map.has("manut.onboarded")).toBe(false);
+    expect(map.has("manut.chatgptOffer")).toBe(false);
     expect(map.has(FIRST_RUN_RESUME_KEY)).toBe(true);
 
-    // Restoring storage lets the retry persist all three keys and clear resume.
+    // Restoring storage lets the retry persist all three keys, arm the inline ChatGPT offer, and clear resume.
     vi.stubGlobal("localStorage", real);
     await store.actions.firstRunMake();
     expect(store.getState().ui.firstRun).toBeNull();
     expect(map.get("manut.onboarded")).toBe("1");
-    expect(map.get(FIRST_RUN_ASK_KEY)).toBe("pending");
+    expect(map.get(FIRST_RUN_ASK_KEY)).toBe("done");
+    expect(map.get("manut.chatgptOffer")).toBe("pending");
     expect(map.has(FIRST_RUN_RESUME_KEY)).toBe(false);
   });
 
