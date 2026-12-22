@@ -57,7 +57,7 @@ async function rig(approvals: Record<string, unknown[]> = {}, opts: { learn?: bo
   let reach: BuddyReach | null = null;
   const store = createStore(
     withBuddyReach(rt, () => reach),
-    { firstRoster: "all", watchSeen: { get: () => null, set: () => {} }, ...(opts.learn ? { onAction: (a, s) => learnPrompt(a, s) } : {}) },
+    { firstRoster: "all", watchSeen: { get: () => null, set: () => {} }, ...(opts.learn ? { onAction: (a, s, prev) => learnPrompt(a, s, prev) } : {}) },
   );
   const calls: string[] = [];
   /** What the reader says a chat belongs to, where a test says otherwise. */
