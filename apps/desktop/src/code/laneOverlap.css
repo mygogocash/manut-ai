@@ -1,0 +1,145 @@
+/* Advisory shared-path overlap panel across parallel lanes (UX E06, #1120). */
+.lane-overlap {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.lane-overlap-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.lane-overlap-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.lane-overlap-title {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.lane-overlap-advisory {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  background: color-mix(in srgb, var(--aui-warn) 14%, transparent);
+  color: var(--aui-warn);
+}
+.lane-overlap-summary {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  overflow-wrap: anywhere;
+}
+.lane-overlap-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.lane-overlap-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lane-overlap-heading {
+  margin: 0;
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--ink);
+}
+.lane-overlap-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lane-overlap-order {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-12-5);
+}
+.lane-overlap-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  font-size: var(--fs-12);
+}
+.lane-overlap-path {
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.lane-overlap-tag {
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.lane-overlap-rename {
+  font-size: var(--fs-12);
+  color: var(--aui-warn);
+  overflow-wrap: anywhere;
+}
+.lane-overlap-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.lane-overlap-link {
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-12);
+  padding: 2px 10px;
+  min-height: 28px;
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .lane-overlap-link:hover {
+    background: var(--hov);
+  }
+}
+.lane-overlap-link:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+.lane-overlap-order-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+.lane-overlap-unknown-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  font-size: var(--fs-12);
+}

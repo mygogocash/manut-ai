@@ -65,6 +65,8 @@ import { withThrough } from "../chat/box/carry";
 import { getSessions } from "../sessions/sessions";
 import { applyRevision, revisionSnapshotFromDiffFiles } from "./reviewNotes";
 import { ReviewNotesBatch } from "./ReviewNotesBatch";
+import { syncLanePaneEvidence } from "./draftReviewGate";
+import { useSelectedReplyAttribution } from "./replyAttribution";
 import { runTrustedLaneScript, scriptsForLane, useScripts, type TerminalScript } from "../terminal/scripts";
 import {
   buildRepairPrompt,
@@ -622,6 +624,17 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     [savedScripts, sourceRoot, projectRoot],
   );
   const repairLedger = useTestRepairLedger(chatKey);
+  const selectedReply = useSelectedReplyAttribution(chatKey);
+  const diffSig = useMemo(() => files.map((f) => `${f.path}:${f.diffHash ?? `${f.kind}:${f.added}:${f.removed}`}`).join("|"), [files]);
+  useEffect(() => {
+    syncLanePaneEvidence(chatKey, {
+      files: files.map((f) => ({ path: f.path, kind: f.kind, added: f.added, removed: f.removed })),
+      diffSig,
+      revision: currentRev,
+      attribution: selectedReply?.attribution ?? null,
+      repairLedger,
+    });
+  }, [chatKey, files, diffSig, currentRev, selectedReply?.attribution, repairLedger]);
   const [rerunBusy, setRerunBusy] = useState(false);
   const [rerunError, setRerunError] = useState("");
   const [openSourceError, setOpenSourceError] = useState("");

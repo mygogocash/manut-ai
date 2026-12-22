@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
+import { classifyMobileRoute, MobileHostProvider, readCloudSearchAnswer, useMachines, useMobileHost, type CloudSearchOpens, type CloudSearchOutcome, type HostSettings, type MacChatTarget, type MobileHost, type MobilePrefsStore, type MobileRouteClassification, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -129,11 +129,11 @@ export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set
   return view === "today" ? "home" : view === "chat" ? "manut" : "more";
 }
 
-/// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
-/// matching, so the chat would stay on screen. A pushed path is announced as `popstate` (what `usePathname` listens to) and
-/// `hashchange` (what the shell's hash reader listens to), since `pushState` fires neither.
+/// Opens a view. From a chat's own address (`/app/chat/...`) or an unsupported `/app/...` subpath the path has to change too:
+/// the hash alone leaves the path matching. A pushed path is announced as `popstate` and `hashchange` since `pushState` fires neither.
 export const go = (view: ShellView) => {
-  if (isAppChatPath(window.location.pathname)) {
+  const path = window.location.pathname;
+  if (isAppChatPath(path) || (path.startsWith("/app/") && path !== "/app/" && path !== "/app/index.html")) {
     window.history.pushState(null, "", `/app/#${view}`);
     window.dispatchEvent(new PopStateEvent("popstate"));
     window.dispatchEvent(new HashChangeEvent("hashchange"));
@@ -141,6 +141,44 @@ export const go = (view: ShellView) => {
   }
   window.location.hash = view;
 };
+
+/// Inspects the current browser hash or `/app/...` subpath for unsupported routes or deferred deep links
+/// (#1006, #1007, #1012) so they are shown explicitly rather than silently swallowed or prematurely activated.
+function readBrowserUnsupportedRoute(linkedChat: boolean): MobileRouteClassification {
+  if (typeof window === "undefined") return { supported: true };
+  const hash = window.location.hash;
+  if (hash && hash !== "#") {
+    const hashCheck = classifyMobileRoute(hash);
+    if (!hashCheck.supported) return hashCheck;
+  }
+  const path = window.location.pathname;
+  if (!linkedChat && path.startsWith("/app/") && path !== "/app/" && path !== "/app/index.html") {
+    return classifyMobileRoute(path);
+  }
+  return { supported: true };
+}
+
+function useUnsupportedRoute(linkedChat: boolean, explicit?: string | null): [MobileRouteClassification, () => void] {
+  const [route, setRoute] = useState<MobileRouteClassification>(() =>
+    explicit ? classifyMobileRoute(explicit) : readBrowserUnsupportedRoute(linkedChat),
+  );
+  useEffect(() => {
+    if (explicit !== undefined) {
+      setRoute(explicit ? classifyMobileRoute(explicit) : { supported: true });
+      return;
+    }
+    const sync = () => setRoute(readBrowserUnsupportedRoute(linkedChat));
+    sync();
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
+  }, [linkedChat, explicit]);
+  const clear = useCallback(() => setRoute({ supported: true }), []);
+  return [route, clear];
+}
 
 export interface OwnerShellProps {
   s: AppStrings;
@@ -190,6 +228,8 @@ export interface OwnerShellProps {
   onShopsRefreshed?: (shops: WebShop[]) => void;
   /// Called when a Mac chat search result is chosen, before navigating to `#mac`, so the host opens that Mac and chat.
   onOpenMac?: (target: MacChatTarget) => void;
+  /// Optional explicit unsupported route override (for tests or hosts passing a non-hash route).
+  unsupportedRoute?: string | null;
 }
 
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
@@ -442,8 +482,9 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, onOpenMac, thread = null, linkedChat = false, feed = [], briefStorage, unsupportedRoute, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
+  const [routeCheck, clearUnsupportedRoute] = useUnsupportedRoute(linkedChat, unsupportedRoute);
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
   // It starts as the one kept across a reload (item 344c). A kept id the person is not in, or that has not loaded yet, only falls back
@@ -669,6 +710,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // A pinned view is a root of its own: no Back.
   const parent = tab?.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
   const onTab = (to: TabId) => {
+    clearUnsupportedRoute();
     setVia(null);
     go(to === "home" ? "today" : to === "manut" ? "chat" : to === "more" ? "more" : (PINNABLE[to.slice(4)] ?? "more"));
   };
@@ -875,6 +917,50 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
       />
     ) : null;
 
+  const unsupportedBanner = !routeCheck.supported ? (
+    <div className="pf-notes" data-testid="shell-unsupported-route" role="alert">
+      <section className="pf-card-box">
+        <p className="pf-flat">
+          {routeCheck.kind === "deferred_link"
+            ? "This link isn't supported here yet. Open Home or Needs you to check what waits."
+            : "This page isn't available here. Return to Home to continue."}
+        </p>
+        {routeCheck.label && <p className="hint pf-flat pf-wrap">{routeCheck.label}</p>}
+        <div className="pf-offline-actions">
+          <Button
+            kind="primary"
+            onClick={() => {
+              clearUnsupportedRoute();
+              go("today");
+              focusTitle();
+            }}
+          >
+            {w.home}
+          </Button>
+          {signedIn && (
+            <Button
+              kind="secondary"
+              onClick={() => {
+                clearUnsupportedRoute();
+                go("needs");
+                focusTitle();
+              }}
+            >
+              {s.tabs.needs}
+            </Button>
+          )}
+        </div>
+      </section>
+    </div>
+  ) : null;
+  const combinedNotes =
+    unsupportedBanner || notes ? (
+      <>
+        {unsupportedBanner}
+        {notes}
+      </>
+    ) : undefined;
+
   return (
     <>
       <MobileShell
@@ -916,7 +1002,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             <HomeComposer words={{ "phone.askAnything": w.askAnything, "phone.cannotStart": w.cannotStart }} state={composerState(mayStart)} onStart={() => go("chat")} />
           ) : null
         }
-        notes={notes}
+        notes={combinedNotes}
         keyboard={keyboard}
         wide={wide}
         modal={drawerOpen || top !== null}

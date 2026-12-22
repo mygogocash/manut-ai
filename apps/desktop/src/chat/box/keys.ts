@@ -149,3 +149,38 @@ export function keysCaption(steers: boolean, agent: string, pref: FollowUp, mac 
   if (!steers) return t("box.keys.noSteer", { agent, mod });
   return t(pref === "queue" ? "box.keys.queue" : "box.keys.steer", { mod });
 }
+
+/** Structured follow-up plan naming the target (and optional compare lane), timing, and non-interrupting active-turn effect (UX E08, #1122). */
+export interface FollowUpPlan {
+  target: string;
+  compareOption: string | null;
+  enterMode: FollowUp;
+  cmdMode: FollowUp;
+  interrupts: false;
+  caption: string;
+}
+
+export function followUpPlan(opts: {
+  target: string;
+  compareOption?: string | null;
+  steers: boolean;
+  pref: FollowUp;
+  mac?: boolean;
+}): FollowUpPlan {
+  const mod = modLabel(opts.mac ?? onMac());
+  const option = opts.compareOption?.trim() ? opts.compareOption.trim() : null;
+  const targetLabel = option ? t("sq.target.compare", { target: opts.target, option }) : opts.target;
+  const enterMode = whileRunning("enter", opts.steers, opts.pref);
+  const cmdMode = whileRunning("cmd", opts.steers, opts.pref);
+  const caption = !opts.steers
+    ? t("sq.target.noSteer", { target: targetLabel, mod })
+    : t(opts.pref === "queue" ? "sq.target.queue" : "sq.target.steer", { target: targetLabel, mod });
+  return {
+    target: opts.target,
+    compareOption: option,
+    enterMode,
+    cmdMode,
+    interrupts: false,
+    caption,
+  };
+}

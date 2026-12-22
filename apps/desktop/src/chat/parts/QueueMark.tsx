@@ -53,3 +53,47 @@ export function QueueMark({
     </span>
   );
 }
+
+export type QueueActionMode = "steer" | "now" | "wait" | "unknown" | "unused";
+
+/** Plain-language summary of what the one-click actions beside a held message will do (UX E08, #1122). */
+export function queueActionSummary({
+  off = {},
+  unknown = false,
+  unused = false,
+}: {
+  off?: QueueOffReasons;
+  unknown?: boolean;
+  unused?: boolean;
+}): { mode: QueueActionMode; text: string } {
+  if (unknown) {
+    return unused
+      ? { mode: "unused", text: t("sq.unusedDetail") }
+      : { mode: "unknown", text: t("sq.unknownDetail") };
+  }
+  const go: QueueChoice = off.steer ? "now" : "steer";
+  if (off[go]) {
+    return { mode: "wait", text: off[go] || t("sq.labelHanded") };
+  }
+  return go === "steer"
+    ? { mode: "steer", text: t("sq.labelSteer") }
+    : { mode: "now", text: t("sq.labelNow") };
+}
+
+/** Plain-language follow-up status line drawn beside/under a held message without altering the × ↵ ↓ buttons. */
+export function QueueExplain({
+  off = {},
+  unknown = false,
+  unused = false,
+}: {
+  off?: QueueOffReasons;
+  unknown?: boolean;
+  unused?: boolean;
+}) {
+  const summary = queueActionSummary({ off, unknown, unused });
+  return (
+    <div className="sq-explain" data-testid="queue-action-label" data-mode={summary.mode}>
+      {summary.text}
+    </div>
+  );
+}

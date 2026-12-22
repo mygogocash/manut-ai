@@ -8,6 +8,7 @@
 // settles once). Closing a sheet, however it is closed, changes nothing but what is on the phone's screen.
 import type { ApprovalAsk, AskState, ChatRow, MacRemote, MacView, Machines } from "@manut/machine-client";
 import { dayOffset, formatClock } from "@manut/format";
+import { maskSecrets } from "@manut/mask-secrets";
 
 type Paired = Extract<MacView, { phase: "paired" }>;
 
@@ -144,13 +145,119 @@ export interface ApprovalOffer {
 export function approvalOffer(ask: ApprovalAsk, state: AskState | null, remote: Pick<MacRemote, "may">, live: boolean): ApprovalOffer {
   const once = ask.offers.includes("once") && remote.may("allow");
   const no = ask.offers.includes("deny") && remote.may("reply", { no: true });
+  // A closed ask is already settled and must never offer answer buttons, even before AskState receives a local note.
+  const settled = !ask.open || state?.note === "allowed" || state?.note === "declined";
   return {
     once,
     no,
-    answerable: live && !ask.needsUpdate && (once || no),
-    settled: state?.note === "allowed" || state?.note === "declined",
+    answerable: live && ask.open && !settled && !ask.needsUpdate && (once || no),
+    settled,
     busy: state?.busy ?? null,
   };
+}
+
+/** Canonical channel separation between cloud workspace approvals and paired-Mac capabilities (UX X03, #1127). */
+export type ApprovalChannel = "cloud_workspace" | "paired_mac";
+
+/** Maps a mobile approval source to its strict authorization channel so cloud and paired-Mac flows never mix. */
+export function approvalChannelOf(source: "cloud" | "paired_mac"): ApprovalChannel {
+  return source === "cloud" ? "cloud_workspace" : "paired_mac";
+}
+
+/** Verifies whether a paired-Mac action (`allow` or `deny`) is allowed for `source`. Cloud workspace approvals never
+ *  invoke paired-Mac remote capabilities, and paired-Mac actions still require the Mac grant floor on `remote`. */
+export function canUsePairedMacAction(
+  source: "cloud" | "paired_mac",
+  remote: Pick<MacRemote, "may"> | null | undefined,
+  action: "allow" | "deny",
+): boolean {
+  if (approvalChannelOf(source) !== "paired_mac" || !remote) return false;
+  return action === "allow" ? remote.may("allow") : remote.may("reply", { no: true });
+}
+
+/** Classification of a mobile route or incoming link while `#1006`, `#1007`, and `#1012` deep links stay separate. */
+export type MobileRouteClassification =
+  | { readonly supported: true }
+  | { readonly supported: false; readonly kind: "deferred_link" | "unknown_route"; readonly label: string };
+
+const SUPPORTED_ROUTE_NAMES: ReadonlySet<string> = new Set([
+  "today",
+  "home",
+  "needs",
+  "manut",
+  "chat",
+  "more",
+  "mac",
+  "shops",
+  "scheduled",
+  "customize",
+  "sites",
+  "data",
+  "new",
+]);
+
+const DEFERRED_LINK_PREFIXES: readonly string[] = [
+  "approval",
+  "approvals",
+  "approve",
+  "task",
+  "tasks",
+  "job",
+  "jobs",
+  "activity",
+  "history",
+  "link",
+  "deep",
+  "open",
+  "handoff",
+  "review",
+  "decision",
+];
+
+const MAX_ROUTE_LABEL = 80;
+
+/** Strips query strings, fragments, secret tokens, opaque path tokens, and control characters so URL secrets never show in UI. */
+function safeRouteLabel(raw: string): string {
+  const noQuery = raw.split(/[?&#=]/, 1)[0] ?? "";
+  // Preserve leading `#` when raw started with `#`, removing only query, fragment, or key-value suffixes.
+  const trimmed = raw.startsWith("#") ? `#${raw.slice(1).split(/[?&#=]/, 1)[0] ?? ""}` : noQuery;
+  const masked = maskSecrets(trimmed)
+    // Redact long opaque URL path tokens (e.g., /approve/<24+ char secret token>) while keeping short readable ids.
+    .replace(/\/[A-Za-z0-9_.-]{24,}(?=\/|$)/g, "/[redacted]")
+    .replace(/[\u0000-\u001F\u007F]/g, "")
+    .trim();
+  return masked.length > MAX_ROUTE_LABEL ? `${masked.slice(0, MAX_ROUTE_LABEL - 1)}...` : masked;
+}
+
+/** Classifies a hash, path, or custom-scheme route into supported existing navigation vs explicit unsupported routes.
+ *  Keeps `#1006`, `#1007`, and `#1012` deferred deep links visibly unsupported instead of activating them early. */
+export function classifyMobileRoute(raw: string | null | undefined): MobileRouteClassification {
+  const input = (raw ?? "").trim();
+  if (input === "" || input === "#" || input === "/" || input === "/app" || input === "/app/" || input === "/app/index.html") {
+    return { supported: true };
+  }
+  if (input.startsWith("#pair=") || input.startsWith("pair=")) {
+    return { supported: true };
+  }
+  if (input.startsWith("/app/chat/")) {
+    return { supported: true };
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input)) {
+    return { supported: false, kind: "deferred_link", label: safeRouteLabel(input) };
+  }
+  let normalized = input;
+  if (normalized.startsWith("#")) normalized = normalized.slice(1);
+  if (normalized.startsWith("/app/")) normalized = normalized.slice("/app/".length);
+  else if (normalized.startsWith("/")) normalized = normalized.slice(1);
+  const pathOnly = (normalized.split(/[?&]/, 1)[0] ?? "").replace(/\/+$/, "").toLowerCase();
+  if (pathOnly === "" || SUPPORTED_ROUTE_NAMES.has(pathOnly)) {
+    return { supported: true };
+  }
+  const firstSegment = pathOnly.split("/", 1)[0] ?? "";
+  if (DEFERRED_LINK_PREFIXES.includes(firstSegment)) {
+    return { supported: false, kind: "deferred_link", label: safeRouteLabel(input) };
+  }
+  return { supported: false, kind: "unknown_route", label: safeRouteLabel(input) };
 }
 
 /** Whether the chat on screen is answerable from here: the link is up and the Mac has answered for this chat on it. A kept

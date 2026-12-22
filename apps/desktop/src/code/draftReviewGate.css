@@ -1,0 +1,158 @@
+/* Issue-to-draft review gate bar (UX E11, #1162): keeps source issue, repository, base, branch, head, attributed diff,
+   local check status, CI status, and review state visually separated and scannable above the draft review panel. */
+.dg-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  margin: 0 10px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-subtle);
+  font-size: var(--fs-13);
+}
+
+.dg-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dg-heading {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dg-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dg-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 4px 12px;
+  margin: 0;
+  font-size: var(--fs-12-5);
+}
+
+.dg-meta-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dg-meta dt {
+  color: var(--aui-muted);
+}
+
+.dg-meta dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.dg-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dg-verdict-text {
+  font-size: var(--fs-12-5);
+  color: var(--ink);
+}
+
+.dg-verdict-text[data-ready="true"] {
+  color: var(--ok, var(--ink));
+  font-weight: 500;
+}
+
+.dg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dg-blockers {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+}
+
+.dg-alert {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+}
+
+.dg-note {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+
+.dg-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  font-size: var(--fs-12-5);
+}
+
+.dg-preview-h {
+  margin: 0;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.dg-preview-pre {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.dg-preview-files {
+  margin: 0;
+  padding-left: 18px;
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+}
+
+@media (max-width: 960px) {
+  .dg-bar {
+    padding: 6px 10px;
+    gap: 4px;
+    margin: 0 8px 4px;
+  }
+  .dg-meta {
+    gap: 2px 8px;
+  }
+}

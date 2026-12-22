@@ -90,6 +90,16 @@ import {
   restoreReturnContext,
   useReturnContext,
 } from "./returnContext";
+import {
+  compareLaneOverlaps,
+  getOverlapPanelOpen,
+  MAX_PATHS_PER_LANE,
+  setOverlapPanelOpen,
+  useOverlapPanelOpen,
+  type LaneChangedPath,
+  type LaneOverlapReport,
+} from "./laneOverlap";
+import { LaneOverlapPanelView } from "./LaneOverlapPanel";
 
 /** A lane's row key for its marks. */
 export const laneKey = (row: Pick<LaneRow, "id" | "rowKey">): string => row.rowKey ?? sessionRowKey({ id: row.id });
@@ -182,12 +192,21 @@ export interface LaneRow {
    *  agent reported (`live.mode`), else what the lane was started with, and only while the agent runs. None when the mode is
    *  another, or unknown: the row never guesses a mark. */
   skipMode?: string;
+  /** Repository root (`rec.cwd`) for strict single-repo overlap scoping (UX E06, #1120). */
+  repoRoot?: string;
+  /** Observed changed paths (with optional rename `from`), or null when path data has not been read yet. */
+  changedPaths?: readonly LaneChangedPath[] | null;
+  /** True when the observed changed-path list is known to be truncated or incomplete. */
+  pathsIncomplete?: boolean;
   /** The agent's id and the lane's title as a job's row names them are `agentId` and `title`. */
 }
 
 export interface LaneRowInput {
   rec: Pick<SessionRec, "id" | "agent" | "cwd" | "status"> & Partial<Pick<SessionRec, "title" | "modelTitle" | "agentTitle" | "promptTitle" | "error" | "effort" | "mode" | "lane" | "linkId" | "startedAt" | "job" | "helperOf">>;
   agent: string;
+  /** Observed changed paths from the lane's chat diffs (UX E06, #1120). */
+  changedPaths?: readonly LaneChangedPath[] | null;
+  pathsIncomplete?: boolean;
   /** A helper lane's lead's title, as its row names it (item 102h). */
   leadTitle?: string;
   live?: Pick<AgentLive, "branch"> & Partial<Pick<AgentLive, "effort" | "mode">>;
@@ -304,6 +323,9 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     ...(rec.helperOf ? { helper: { lead: rec.helperOf.lead, n: rec.helperOf.index + 1, leadTitle: i.leadTitle ?? "" } } : {}),
     ...(rec.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
     ...(lastAt !== undefined ? { lastAt } : {}),
+    ...(rec.cwd ? { repoRoot: rec.cwd } : {}),
+    ...(i.changedPaths !== undefined ? { changedPaths: i.changedPaths } : {}),
+    ...(i.pathsIncomplete ? { pathsIncomplete: true } : {}),
   };
 }
 
@@ -354,6 +376,12 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
     // a helper lane names its lead (item 102h)
     const lead = rec.helperOf ? ss.list.find((x) => x.id === rec.helperOf!.lead) : undefined;
     const lane = laneOf(key);
+    const diffs = changedFiles(app.chats[key]);
+    const observedPaths: readonly LaneChangedPath[] | null =
+      diffs.length > 0
+        ? diffs.slice(0, MAX_PATHS_PER_LANE).map((d) => ({ path: d.path, ...(d.from ? { from: d.from } : {}), kind: d.kind }))
+        : null;
+    const pathsIncomplete = diffs.length > MAX_PATHS_PER_LANE || diffs.some((d) => d.note === "left_out" || (d.more ?? 0) > 0);
     return [
       laneRowOf({
         rec,
@@ -362,9 +390,11 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
         live: ss.live[rec.id],
         lane,
         // the files the chat changed, which only the line of a lane whose last run passed says: the others do not walk the chat for it
-        ...(testState(lane) === "passed" ? { files: changedFiles(app.chats[key]).length } : {}),
+        ...(testState(lane) === "passed" ? { files: diffs.length } : {}),
         // the row's +N -M, read only for a lane with a folder of its own, since the others have no change of their own to count
-        ...(rec.lane ? { diff: diffCounts(changedFiles(app.chats[key])) } : {}),
+        ...(rec.lane ? { diff: diffCounts(diffs) } : {}),
+        changedPaths: observedPaths,
+        ...(pathsIncomplete ? { pathsIncomplete: true } : {}),
         turn: turn ? { status: turn.status, startedAt: turn.startedAt, plan: turn.plan } : null,
         // the ask as plain words: its command sits between backticks for a place that draws markdown
         asks: asks.filter((a) => a.bot === key).map((a) => maskSecrets(askText(a.item)).replaceAll("`", "")),
@@ -381,6 +411,7 @@ export function laneRowsFrom({ ss, app, backs, chatKey }: LaneStores, keep: (rec
 export function useLaneRows(root: string, away = false): LaneRow[] {
   const attentionFilter = useLaneAttentionFilter();
   useReturnContext();
+  useOverlapPanelOpen(root);
   const stores = useLaneStores();
   const sessions = getSessions();
   const here = pathKey(root);
@@ -504,6 +535,32 @@ export interface LanesProps {
   onJobView?: (job: string) => void;
   /** Optional explicit attention filter override for deterministic testing. */
   attentionFilter?: LaneAttentionFilter;
+  /** Optional advisory shared-path overlap report override for deterministic testing (UX E06, #1120). */
+  overlapReport?: LaneOverlapReport;
+}
+
+/** Build an advisory shared-path overlap report for `rows` scoped strictly to `root` (UX E06, #1120). */
+export function overlapReportForRows(rows: readonly LaneRow[], root: string | null | undefined): LaneOverlapReport {
+  return compareLaneOverlaps(
+    rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      branch: r.branch?.name ?? null,
+      repoRoot: r.repoRoot ?? root ?? null,
+      base: r.branch?.kind === "own" ? r.branch.base : null,
+      status: r.status,
+      merged: r.merged,
+      paths: r.changedPaths !== undefined ? r.changedPaths : null,
+      incomplete: r.pathsIncomplete,
+      movedOffBranch: r.branch?.kind === "moved",
+      incomparableBase: !r.branch || r.branch.kind !== "own",
+      startedAt: r.startedAt,
+      lastAt: r.lastAt,
+      added: r.added,
+      removed: r.removed,
+    })),
+    { repoRoot: root ?? null },
+  );
 }
 
 /** A job's lanes in the order they started, with the job's name: the first message's words, as each lane is titled. */
@@ -1077,7 +1134,7 @@ function LaneAttentionBar({
   );
 }
 
-export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed, attentionFilter }: LanesProps) {
+export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backOpen = null, onBack, below, marks = {}, away = false, onAway, machines, jobOpen = [], onJob, onJobView, detailsOpen = [], onDetails, view = "list", onView, removed, attentionFilter, overlapReport }: LanesProps) {
   if (rows.length === 0 && !onNew) return machines ?? null;
   const filter = attentionFilter ?? getLaneAttentionFilter();
   const metaOf = (r: LaneRow) => {
@@ -1204,6 +1261,18 @@ export function LanesView({ rows, root, now, onOpen, onPull, onFix, onNew, backO
           )}
         </div>
       )}
+      {(root !== undefined || overlapReport !== undefined) && rows.length >= 2 && (() => {
+        const report = overlapReport ?? overlapReportForRows(rows, root);
+        const repoKey = root ?? report.repoRoot;
+        return (
+          <LaneOverlapPanelView
+            report={report}
+            open={overlapReport !== undefined ? true : getOverlapPanelOpen(repoKey)}
+            onToggle={(next) => setOverlapPanelOpen(repoKey, next)}
+            onOpenLane={openFromRow}
+          />
+        );
+      })()}
       {machines}
     </>
   );

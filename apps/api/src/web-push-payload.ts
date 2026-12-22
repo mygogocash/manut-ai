@@ -27,6 +27,44 @@ export type PushKeys = { readonly p256dh: string; readonly auth: string };
 const RECORD_SIZE = 4096;
 /// The most a payload may be: one record, less the delimiter and AES-GCM's 16-byte tag. A workspace payload is some 30.
 const MAX_PLAINTEXT = RECORD_SIZE - 17;
+/// Strict byte cap matching the service worker parser (apps/web/src/app/swPush.ts) so no customer text, approval body,
+/// workspace name, or URL can ever be sealed into a Web Push body.
+export const MAX_MINIMAL_PAYLOAD_BYTES = 64;
+const MAX_WORKSPACE_PUSH_COUNT = 99;
+
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
+
+/// Checks that `plaintext` is either an empty relay nudge or the exact count-only workspace payload
+/// `{"v":1,"k":"workspace","n":<1..99>}` with no extra properties or free-form text (RT-11, UX X03 #1127).
+export function isMinimalPushPayload(plaintext: Uint8Array): boolean {
+  if (plaintext.byteLength === 0) return true;
+  if (plaintext.byteLength > MAX_MINIMAL_PAYLOAD_BYTES) return false;
+  let text: string;
+  try {
+    text = decoder.decode(plaintext);
+  } catch {
+    return false;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return false;
+  const record = parsed as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  if (keys.join(",") !== "k,n,v" || record.v !== 1 || record.k !== "workspace") return false;
+  const count = record.n;
+  return typeof count === "number" && Number.isInteger(count) && count >= 1 && count <= MAX_WORKSPACE_PUSH_COUNT;
+}
+
+/// Builds the canonical minimal UTF-8 workspace push payload carrying only the schema version, marker, and clamped count.
+export function encodeWorkspacePushPayload(count: number): Uint8Array {
+  const safe = Number.isFinite(count) ? Math.trunc(count) : 1;
+  const clamped = Math.max(1, Math.min(MAX_WORKSPACE_PUSH_COUNT, safe));
+  return encoder.encode(JSON.stringify({ v: 1, k: "workspace", n: clamped }));
+}
 
 /// Whether `value` holds subscription keys of the right shape: a 65-byte uncompressed point and a 16-byte secret, in
 /// base64url without padding.
@@ -88,9 +126,9 @@ export async function contentKeys(sharedSecret: Uint8Array, auth: Uint8Array, ua
 }
 
 /// `plaintext` sealed for the browser whose keys are `keys`, as the body of one `aes128gcm` push, or null when the keys
-/// cannot be used or the plaintext is too long for one record.
+/// cannot be used, the plaintext is not a minimal count-only nudge, or it is too long for one record.
 export async function encryptPayload(keys: PushKeys, plaintext: Uint8Array): Promise<Uint8Array | null> {
-  if (!pushKeysOk(keys) || plaintext.byteLength > MAX_PLAINTEXT) return null;
+  if (!pushKeysOk(keys) || plaintext.byteLength > MAX_PLAINTEXT || !isMinimalPushPayload(plaintext)) return null;
   try {
     const uaPublic = base64UrlDecode(keys.p256dh);
     const auth = base64UrlDecode(keys.auth);

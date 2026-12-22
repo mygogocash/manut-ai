@@ -40,7 +40,7 @@ const ONE_MAC: KeptDocument = {
   spent: [],
 };
 
-function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain>; api?: PhoneApi } = {}) {
+function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain>; api?: PhoneApi; initialRoute?: string | null } = {}) {
   const watch = new VaultWatch();
   const keychain = options.keychain ?? memoryKeychain();
   const setup = phoneSetup({
@@ -53,7 +53,7 @@ function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<t
     connect: neverOpens,
     ...(options.api ? { api: options.api } : {}),
   });
-  const view = render(<PhoneApp s={s} words={w} setup={setup} watch={watch} />);
+  const view = render(<PhoneApp s={s} words={w} setup={setup} watch={watch} {...(options.initialRoute !== undefined ? { initialRoute: options.initialRoute } : {})} />);
   return { keychain, view };
 }
 
@@ -155,6 +155,17 @@ describe("the app's screen", () => {
     }
     expect(m.revokeEverywhereAsked(2, 1)).toBe("Asked 2 machines to remove this phone. 1 machine was not connected and still lists it.");
     expect(m.failed.no_passkeys).toMatch(/Safari/);
+  });
+
+  it("shows an explicit unsupported-route notice for deferred deep links without activating them or exposing tokens (#1127)", async () => {
+    show({ initialRoute: "manut://approval/req-1?token=secret-999" });
+    const notice = await screen.findByTestId("phone-unsupported-route");
+    expect(notice.textContent).not.toContain("secret-999");
+    expect(notice.textContent).toMatch(/isn't supported|not supported|isn't available|not available/i);
+    // Dismissing returns cleanly to the normal pairing / app screen with no side effect.
+    fireEvent.click(within(notice).getByRole("button", { name: f["phone.home"] }));
+    await vi.waitFor(() => expect(screen.queryByTestId("phone-unsupported-route")).toBeNull());
+    expect(dialled).toEqual([]);
   });
 });
 

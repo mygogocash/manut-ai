@@ -9,6 +9,7 @@ import {
   FOLLOW_UP_USUAL,
   afterSend,
   followUp,
+  followUpPlan,
   keysCaption,
   pickedFollowUp,
   reloadBoxKeys,
@@ -160,5 +161,32 @@ describe("an open chat while its answer runs: wait for it, or add it now", () =>
     expect(keysCaption(true, "Kami", "queue", false)).toBe("Enter sends it when this answer is done · Ctrl+Enter adds it now");
     setLang("ja");
     expect(keysCaption(true, "Kami", "queue", true)).toContain("⌘Enter");
+  });
+
+  it("names target, compare option, timing and non-interrupting active-turn effect for defaults and swapped keys (#1122)", () => {
+    const q = followUpPlan({ target: "Claude Code", steers: true, pref: "queue", mac: true });
+    expect(q.enterMode).toBe("queue");
+    expect(q.cmdMode).toBe("steer");
+    expect(q.interrupts).toBe(false);
+    expect(q.caption).toContain("Claude Code");
+    expect(q.caption).toContain("⌘Enter");
+
+    const s = followUpPlan({ target: "Kami", steers: true, pref: "steer", mac: false });
+    expect(s.enterMode).toBe("steer");
+    expect(s.cmdMode).toBe("queue");
+    expect(s.interrupts).toBe(false);
+    expect(s.caption).toContain("Kami");
+    expect(s.caption).toContain("Ctrl+Enter");
+
+    // Compare-option identity hook for #1124
+    const cmp = followUpPlan({ target: "Codex", compareOption: "Option B", steers: true, pref: "queue", mac: true });
+    expect(cmp.compareOption).toBe("Option B");
+    expect(cmp.caption).toContain("Codex (Option B)");
+
+    // Agent without steer always waits without stopping the active turn
+    const noSteer = followUpPlan({ target: "DSH", steers: false, pref: "steer", mac: true });
+    expect(noSteer.enterMode).toBe("queue");
+    expect(noSteer.cmdMode).toBe("queue");
+    expect(noSteer.caption).toContain("DSH");
   });
 });

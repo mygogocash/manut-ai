@@ -35,6 +35,10 @@ import { fgName, TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
 import { boxStops, KeptHistory } from "./KeptHistory";
+import { activeAccountForAgent, classifyRecoveryState } from "./recoveryState";
+import { RecoveryBanner } from "./RecoveryBanner";
+import { handWords } from "../chat/parts/boxWords";
+import { setDraft } from "../app/drafts";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -194,11 +198,27 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
   const chips = boxChips(useCodeView(), isLaneChat(chatKey));
   const s = useStore();
   const ss = useSessions();
+  const accounts = useAccounts();
   const chat = s.chats[chatKey];
   // files go to a chat agent; an oh-my-hermes session's chat is Hermes', which takes files in a bot's main chat only
   const takesFiles = (ss.agents?.find((a) => a.id === rec.agent)?.mode ?? agentDef(rec.agent).mode) === "chat";
   const label = agentLabel(rec.agent, ss.agents);
   const ended = isEnded(rec);
+  const activeAccount = activeAccountForAgent(accounts.groups, rec.agent);
+  const recovery = classifyRecoveryState({
+    rec,
+    hasTurn: Boolean(chat?.turn),
+    queuedIds: chat?.queue,
+    historyTruncated: Boolean(chat?.older),
+    activeAccount,
+    hasTranscript: (chat?.items.length ?? 0) > 0,
+    hostReason: ss.notes[rec.id],
+  });
+  const openRecoveryDraft = (draftText: string) => {
+    const draftId = getSessions().draftChat(rec.agent, rec.cwd || undefined, true);
+    const draftKey = `agent:${draftId}`;
+    if (!handWords(draftKey, [draftText])) setDraft(draftKey, draftText);
+  };
   // The bot chat's parts take a Bot: this session's chat stands in for one. An agent that ended before it named a
   // model (an old version that never answered in chat mode) gets no "pick a model" hint: its end says why.
   const bot: Bot = {
@@ -250,6 +270,18 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         queue={queue}
         onEditLast={ss.live[rec.id]?.rewind && rec.status === "running" && !chat?.turn ? () => void getSessions().rewind(rec.id) : undefined}
       />
+      <RecoveryBanner
+        rec={rec}
+        summary={recovery}
+        items={chat?.items}
+        queuedIds={chat?.queue}
+        onResumeProcess={
+          recovery.canResumeProcess
+            ? () => void (rec.paused ? getSessions().resume(rec.id) : getSessions().restart(rec.id))
+            : undefined
+        }
+        onStartNewDraft={recovery.canOfferDraft && takesFiles ? openRecoveryDraft : undefined}
+      />
       {rec.paused ? <Paused rec={rec} /> : ended && <Ended rec={rec} />}
       {rec.historyMissing && <KeptHistory reconnecting={rec.reconnecting} stop={() => void getSessions().stopHistory(rec.id)} resume={() => void getSessions().resumeHistory(rec.id)} />}
       <OwnApprovals agent={rec.agent} />
@@ -262,7 +294,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       <Composer
         key={chatKey}
         bot={bot}
-        running={boxStops(!!chat?.turn, rec.reconnecting)}
+        running={recovery.allowStop && boxStops(!!chat?.turn, rec.reconnecting)}
         asking={asksIn(s, chatKey).length > 0}
         offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}
@@ -885,10 +917,35 @@ function PausedHistory({ rec }: { rec: SessionRec }) {
 /** A restored terminal session that is not running: no terminal is started until the person asks (Resume, or
  *  Restart once it has ended). A paused one shows what it showed before the restart. */
 function TerminalIdle({ rec }: { rec: SessionRec }) {
+  const ss = useSessions();
+  const accounts = useAccounts();
   const label = agentDef(rec.agent).label;
+  const activeAccount = activeAccountForAgent(accounts.groups, rec.agent);
+  const recovery = classifyRecoveryState({
+    rec,
+    activeAccount,
+    hasTranscript: Boolean(rec.paused || rec.keptSince),
+    hostReason: ss.notes[rec.id],
+  });
+  const canOpenChatDraft = opensAs(rec.agent, ss.agents).chat;
+  const openRecoveryDraft = (draftText: string) => {
+    const draftId = getSessions().draftChat(rec.agent, rec.cwd || undefined, true);
+    const draftKey = `agent:${draftId}`;
+    if (!handWords(draftKey, [draftText])) setDraft(draftKey, draftText);
+  };
   return (
     <div className="pane ss-chat ss-idle" data-testid="session-idle">
       {rec.paused ? <PausedHistory rec={rec} /> : <div className="chat-empty">{tr("ss.agentEnded", { agent: label })}</div>}
+      <RecoveryBanner
+        rec={rec}
+        summary={recovery}
+        onResumeProcess={
+          recovery.canResumeProcess
+            ? () => void (rec.paused ? getSessions().resume(rec.id) : getSessions().restart(rec.id))
+            : undefined
+        }
+        onStartNewDraft={recovery.canOfferDraft && canOpenChatDraft ? openRecoveryDraft : undefined}
+      />
       {rec.paused ? <Paused rec={rec} /> : <Ended rec={rec} />}
       {/* a bot's request waits here too: Deny, or Resume and send (termShare.ts) */}
       <TermShareCards sessionId={rec.id} title={pickTitle(rec, termFallbackName(rec, getSessions().getState().agents)).title} />

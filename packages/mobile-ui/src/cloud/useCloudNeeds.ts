@@ -15,17 +15,49 @@ import { outcomeWords, type Tone } from "./AskCard";
 import { askId, isAsk, outcomeSettles, readListing, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import type { WebAnswer } from "./companion";
-import { cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
+import { cloudNeedsApi, decideAsk, isOver, mayAnswer, readInFull, readNeeds, recheckAskBeforeAnswer, type Ask, type NeedsRead, type RecheckResult } from "./needs";
 import { offlineReadOf, workspaceOf, type KeepWords } from "./useWorkspaceReads";
 
 /** An answer kept in memory for the person's own decision, keyed by workspace and ask revision. */
 export type CloudAnswered = { ask: Ask; outcome: Outcome; tone: Tone; text: string; settled?: boolean };
+
+/** Maximum settled-revision watermarks kept in memory across workspaces (CodeRabbit bounded cache rule). */
+const MAX_SETTLED_WATERMARKS = 200;
 
 /** Workspace-scoped key for an approval revision so two workspaces with the same request id never collide. */
 export const scopedAskKey = (ask: Ask): string => `${ask.shop.id}/${askId(ask.approval)}`;
 
 /** The workspace and request id of a scoped key, without its revision, so two revisions of one request match. */
 const requestOf = (key: string): string => key.slice(0, key.lastIndexOf("@"));
+
+/** Workspace and request id key without revision, used for settled-revision watermarks. */
+const requestScopeKey = (shopId: string, requestId: string): string => `${shopId}/${requestId}`;
+
+/** Records the highest settled revision for `scopeKey` with oldest-first eviction at `MAX_SETTLED_WATERMARKS`. */
+function recordSettledWatermark(map: Map<string, number>, scopeKey: string, revision: number): void {
+  const prev = map.get(scopeKey);
+  if (prev !== undefined && prev >= revision) return;
+  map.delete(scopeKey);
+  map.set(scopeKey, revision);
+  while (map.size > MAX_SETTLED_WATERMARKS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+/** True only when `outcome` means this revision itself is over (not a role refusal like `not_permitted`, where a helper
+ *  must still see the open ask so they can pass it on to the workspace owner). */
+function isRevisionOver(outcome: Outcome): boolean {
+  return (
+    outcome.kind === "decided" ||
+    outcome.kind === "already" ||
+    outcome.kind === "changed" ||
+    outcome.kind === "superseded" ||
+    outcome.kind === "expired" ||
+    outcome.kind === "gone"
+  );
+}
 
 /** Retires finished cards after one complete read where their ask is no longer listed, while keeping delivery warnings,
  *  errors and in-progress deliveries until the session ends (matching `/app/`'s `reconcileAnswered`). */
@@ -69,8 +101,13 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
   const needs = needsState !== null && needsState.scope === wsKey ? needsState.read : null;
   const [answered, setAnswered] = useState<Map<string, CloudAnswered>>(() => new Map());
   const [busy, setBusy] = useState<{ shop: string; ask: string; effect: OptionEffect } | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const [readGeneration, setReadGeneration] = useState(0);
 
   const mounted = useRef(true);
+  // Bounded map of `${shopId}/${requestId}` -> highest settled revision so a lagging open listing never resurrects an
+  // approval already decided, expired, or superseded in this session (UX X03, #1127).
+  const settledWatermarks = useRef<Map<string, number>>(new Map());
   // Unique token for the active decision attempt so a stale pre-sign-out completion can never release a newer attempt's lock.
   const inFlight = useRef<symbol | null>(null);
   // The workspace the active decision belongs to, so a workspace that leaves the scope releases the lock it held.
@@ -351,8 +388,25 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       }
     }
     recoverOffline.current = false;
+    // Update settled-revision watermarks from fresh recent listings so lagging open listings never resurrect settled asks.
+    for (const entry of effectiveNext.recent) {
+      recordSettledWatermark(
+        settledWatermarks.current,
+        requestScopeKey(entry.shop.id, entry.approval.record.request.id),
+        entry.approval.record.request.revision,
+      );
+    }
+    const filteredAsks = effectiveNext.asks.filter((one) => {
+      const wm = settledWatermarks.current.get(requestScopeKey(one.shop.id, one.approval.record.request.id));
+      return wm === undefined || one.approval.record.request.revision > wm;
+    });
+    if (filteredAsks.length !== effectiveNext.asks.length) {
+      effectiveNext = { ...effectiveNext, asks: filteredAsks };
+    }
     lastReadRef.current = { seq, session, scopeKey, since };
     setNeedsState({ scope: scopeKey, read: effectiveNext });
+    setLastSyncedAt(clockRef.current());
+    setReadGeneration(seq);
     if (cleared.length > 0) {
       for (const key of cleared) unclearAt.current.delete(key);
       setAnswered((current) => {
@@ -377,16 +431,22 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
       inFlight.current = null;
       inFlightShop.current = null;
       unclearAt.current.clear();
+      settledWatermarks.current.clear();
       savedAsksRef.current = new WeakMap();
       lastReadRef.current = null;
       recoverOffline.current = false;
       setNeedsState(null);
       setAnswered(new Map());
       setBusy(null);
+      setLastSyncedAt(null);
       return;
     }
-    // Drop answers for workspaces the person is no longer in so a removed workspace's cards never linger.
+    // Drop answers and settled watermarks for workspaces the person is no longer in so removed scopes never linger.
     const ids = new Set(workspacesNow.current.map((w) => w.id));
+    for (const wmKey of [...settledWatermarks.current.keys()]) {
+      const shopId = wmKey.slice(0, wmKey.indexOf("/"));
+      if (!ids.has(shopId)) settledWatermarks.current.delete(wmKey);
+    }
     // A decision in flight for a workspace that has left the scope must not keep the lock against the next workspace's asks;
     // its own completion still cannot release a newer token (the check in `finally`).
     if (inFlightShop.current !== null && !ids.has(inFlightShop.current)) {
@@ -445,16 +505,52 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     }
   }, [live, wsKey, read]);
 
+  // Re-check active revisions and current workspace permissions whenever the mobile surface returns to the foreground.
+  useEffect(() => {
+    if (!live || wsKey === "" || typeof document === "undefined") return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && onlineNow.current && wsKeyNow.current !== "") {
+        void readRef.current(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [live, wsKey]);
+
   const answer = useCallback(
     async (ask: Ask, effect: OptionEffect): Promise<void> => {
       if (inFlight.current !== null || !onlineNow.current) return;
       if (!mayAnswer(ask)) return;
       const key = scopedAskKey(ask);
-      // Settle strictly once: an ask already settled in memory is never dispatched a second time.
+      const reqId = ask.approval.record.request.id;
+      const reqRev = ask.approval.record.request.revision;
+      const scopeReqKey = requestScopeKey(ask.shop.id, reqId);
+      // Settle strictly once: an ask already settled in memory or at/below the settled revision watermark is never dispatched again.
       if (outcomeSettles(answeredNow.current.get(key)?.outcome)) return;
+      const wm = settledWatermarks.current.get(scopeReqKey);
+      if (wm !== undefined && reqRev <= wm) return;
       // An answer that came back unclear may be recorded already: nothing more is sent until a read shows the ask still open.
       if (answeredNow.current.get(key)?.outcome.kind === "unclear" || unclearAt.current.has(key)) return;
-      if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.ready)) return;
+      // Verify current workspace membership, readiness, role, and account identity before dispatching.
+      const liveShop = workspacesNow.current.find(
+        (w) => w.id === ask.shop.id && w.ready && w.role === ask.shop.role && w.you === ask.shop.you,
+      );
+      if (!liveShop) return;
+      // If the latest read already observed a newer active revision for this request, refuse locally without dispatching stale revision.
+      const currentNeeds = needsNow.current;
+      if (currentNeeds?.ok) {
+        const latestOpen = currentNeeds.asks.find((one) => one.shop.id === ask.shop.id && one.approval.record.request.id === reqId);
+        if (latestOpen && latestOpen.approval.record.request.revision !== reqRev) {
+          const changedOutcome: Outcome = { kind: "changed" };
+          const words = outcomeWords(stringsRef.current, changedOutcome, ask, clockRef.current(), false);
+          setAnswered((current) => new Map(current).set(key, { ask, outcome: changedOutcome, ...words }));
+          return;
+        }
+        if (currentNeeds.settledIds.includes(scopeReqKey) && !latestOpen) {
+          recordSettledWatermark(settledWatermarks.current, scopeReqKey, reqRev);
+          return;
+        }
+      }
       const token = Symbol("decision");
       inFlight.current = token;
       inFlightShop.current = ask.shop.id;
@@ -494,6 +590,9 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
         }
         if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.role === ask.shop.role && w.you === ask.shop.you)) return;
         if (outcome.kind === "unclear") unclearAt.current.set(key, readSeq.current);
+        if (isRevisionOver(outcome)) {
+          recordSettledWatermark(settledWatermarks.current, scopeReqKey, reqRev);
+        }
         const words = outcomeWords(stringsRef.current, outcome, ask, clockRef.current(), false);
         setAnswered((current) => new Map(current).set(key, { ask, outcome, ...words }));
       } finally {
@@ -514,6 +613,21 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     [client, read],
   );
 
+  // Explicit on-demand recheck of an ask's active revision, workspace scope, and permission before answering (UX X03, #1127).
+  const recheck = useCallback(
+    async (ask: Ask): Promise<RecheckResult> => {
+      const session = sessionSeq.current;
+      const scopeKey = wsKeyNow.current;
+      const api = cloudNeedsApi(client, { reopen: false });
+      return recheckAskBeforeAnswer(api, ask, {
+        online: onlineNow.current,
+        workspaces: workspacesNow.current,
+        stillCurrent: () => mounted.current && session === sessionSeq.current && scopeKey === wsKeyNow.current,
+      });
+    },
+    [client],
+  );
+
   // Try again. A workspace whose session could not be opened is skipped by a plain read, so with one in the result the
   // account check runs first: it reopens workspace readiness (a changed list re-reads by itself) and then this reads
   // again. A listings-only read stays the answer for a transient failure in a ready workspace (CodeRabbit on #759).
@@ -527,7 +641,16 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, off
     }
     await readRef.current();
   }, []);
-  return { needs, answered, busy, retry, answer };
+  return { needs, answered, busy, lastSyncedAt, readGeneration, retry, answer, recheck };
 }
 
-export type CloudNeedsState = ReturnType<typeof useCloudNeeds>;
+export interface CloudNeedsState {
+  readonly needs: NeedsRead | null;
+  readonly answered: Map<string, CloudAnswered>;
+  readonly busy: { shop: string; ask: string; effect: OptionEffect } | null;
+  readonly lastSyncedAt?: number | null;
+  readonly readGeneration?: number;
+  readonly retry: () => Promise<void>;
+  readonly answer: (ask: Ask, effect: OptionEffect) => Promise<void>;
+  readonly recheck?: (ask: Ask) => Promise<RecheckResult>;
+}

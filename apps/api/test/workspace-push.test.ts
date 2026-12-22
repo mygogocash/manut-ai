@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKSPACE_ALERT_MANY, WORKSPACE_ALERT_ONE, WORKSPACE_ALERT_TITLE } from "../src/apns";
 import { tenantStub } from "../src/tenant-data";
 import { trustedTaskPut } from "./authenticated-fixtures";
-import { contentKeys, ecdh, encryptPayload } from "../src/web-push-payload";
+import { contentKeys, ecdh, encodeWorkspacePushPayload, encryptPayload, isMinimalPushPayload } from "../src/web-push-payload";
 import { pushTiming, sendPending, WORKSPACE_KINDS, type WorkspaceKind } from "../src/workspace-push";
 import {
   admin,
@@ -535,6 +535,31 @@ describe("the sealed payload (RFC 8291)", () => {
     expect(await open(sealed, to)).toBe('{"v":1,"k":"workspace","n":7}');
     await expect(open(sealed, { ...other, publicKey: to.publicKey, authBytes: to.authBytes })).rejects.toThrow();
     expect(await encryptPayload({ p256dh: "x", auth: to.auth }, encoder.encode("{}"))).toBeNull();
+  });
+
+  it("refuses any non-minimal Web Push payload carrying customer text, approval content, URLs, or extra fields (#1127)", async () => {
+    const to = await browser();
+    // Empty nudge and exact minimal workspace count payload succeed.
+    const emptySealed = await encryptPayload(to, new Uint8Array(0));
+    expect(emptySealed).not.toBeNull();
+    expect(await open(emptySealed!, to)).toBe("");
+    expect(isMinimalPushPayload(encodeWorkspacePushPayload(Number.NaN))).toBe(true);
+    expect(isMinimalPushPayload(encodeWorkspacePushPayload(Number.POSITIVE_INFINITY))).toBe(true);
+
+    // Every non-minimal payload must be refused at the encryption boundary so private content never leaves in a push.
+    for (const bad of [
+      '{"v":1,"k":"workspace","n":1,"text":"Customer message"}',
+      '{"v":1,"k":"workspace","n":1,"shop":"Baan Mali"}',
+      '{"v":1,"k":"workspace","n":1,"url":"/approve/secret-token"}',
+      '{"v":1,"k":"workspace","n":0}',
+      '{"v":1,"k":"workspace","n":100}',
+      '{"v":2,"k":"workspace","n":1}',
+      '{"v":1,"k":"approval","n":1}',
+      "Send refund of 500 THB to customer",
+      "{}",
+    ]) {
+      expect(await encryptPayload(to, encoder.encode(bad)), bad).toBeNull();
+    }
   });
 });
 

@@ -7,7 +7,7 @@
 // through `respondClarify`, and Stop through `interrupt`, for that chat.
 import { phonePlain } from "../chat/cards/plain";
 import { settleApproval, settleQuestionOutcome } from "../chat/cards/respond";
-import type { ClarifyAnswers } from "../lib/protocol";
+import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
 import { type AppState, type ApprovalItem, type ClarifyItem, type Store, askFrom, askOpen } from "../state/store";
 import type { ChatSource, SourceItem } from "./project";
 import type { ChatSources, MacActions } from "./serve";
@@ -109,17 +109,59 @@ function approvalItem(store: Pick<Store, "getState">, chat: string, ask: string)
   return item ?? null;
 }
 
+/** Outcome of re-checking a store approval's active revision, openness, workspace scope, and permission before answering. */
+export type StoreApprovalRecheck =
+  | { readonly ok: true; readonly item: ApprovalItem; readonly revision: number }
+  | { readonly ok: false; readonly reason: "gone" | "closed" | "not_permitted" | "outdated" | "wrong_workspace" | "not_offered" }
+  | { readonly ok: false; readonly reason: "changed"; readonly activeRevision: number };
+
+/** Re-checks a paired-Mac approval against the live desktop store before accepting a phone decision so closed, pass-on-only,
+ *  outdated, revised, or cross-workspace requests fail closed without dispatching a second or unauthorized action. */
+export function recheckStoreApproval(
+  store: Pick<Store, "getState">,
+  chat: string,
+  ask: string,
+  choice: ApprovalChoice,
+  expected?: { readonly revision?: number; readonly shopId?: string | null },
+): StoreApprovalRecheck {
+  const state = store.getState();
+  const chatState = state.chats[chat];
+  const item = chatState?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === ask) ?? null;
+  if (!chatState || !item) return { ok: false, reason: "gone" };
+  if (!askOpen(chatState.items, item)) return { ok: false, reason: "closed" };
+  if (item.outdated) return { ok: false, reason: "outdated" };
+  // A helper's pass-on-only ask cannot be decided from a paired phone even if raw choices still list options.
+  if (item.passOn) return { ok: false, reason: "not_permitted" };
+  const currentShop = state.shops?.current;
+  const targetShop = expected?.shopId ?? item.shop?.id;
+  if (targetShop !== undefined && targetShop !== null) {
+    if (item.shop && item.shop.id !== targetShop) return { ok: false, reason: "wrong_workspace" };
+    if (currentShop !== undefined && currentShop !== targetShop) return { ok: false, reason: "wrong_workspace" };
+  }
+  const activeRevision = item.revision ?? 1;
+  if (expected?.revision !== undefined && activeRevision !== expected.revision) {
+    return { ok: false, reason: "changed", activeRevision };
+  }
+  if (!item.choices.includes(choice)) return { ok: false, reason: "not_offered" };
+  return { ok: true, item, revision: activeRevision };
+}
+
 /** What a phone may have the Mac do, through the store. */
 export function storeActions(store: Pick<Store, "getState" | "actions">): MacActions {
+  const settlePhoneApproval = async (chat: string, ask: string, choice: "once" | "deny", by: string): Promise<string | null> => {
+    const item = approvalItem(store, chat, ask);
+    if (!item) return "gone";
+    // Fail closed before calling settleApproval when the ask is pass-on-only or requires a newer build.
+    if (item.passOn) return "not_offered";
+    if (item.outdated) return "outdated";
+    const currentShop = store.getState().shops?.current;
+    // Bind workspace-scoped asks to the active desktop workspace so switching shops blocks stale phone clicks.
+    const opts = item.shop && currentShop !== undefined ? { from: "phone" as const, shop: item.shop.id } : { from: "phone" as const };
+    return settleApproval(store, chat, item, choice, by, opts);
+  };
   return {
-    allowOnce: async (chat, ask, by) => {
-      const item = approvalItem(store, chat, ask);
-      return item ? settleApproval(store, chat, item, "once", by, { from: "phone" }) : "gone";
-    },
-    decline: async (chat, ask, by) => {
-      const item = approvalItem(store, chat, ask);
-      return item ? settleApproval(store, chat, item, "deny", by, { from: "phone" }) : "gone";
-    },
+    allowOnce: (chat, ask, by) => settlePhoneApproval(chat, ask, "once", by),
+    decline: (chat, ask, by) => settlePhoneApproval(chat, ask, "deny", by),
     answer: async (chat, ask, answer) => {
       const item = store.getState().chats[chat]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ask);
       if (!item) return "gone";

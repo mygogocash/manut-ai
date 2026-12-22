@@ -85,7 +85,11 @@ vi.mock("./splitState", async (original) => ({
   useSplit: () => ({ groups: [] }),
 }));
 vi.mock("../palette/places", () => ({ usePlace: () => undefined }));
-vi.mock("../tasks/pulls", () => ({ usePullsVersion: () => 0, useLanePulls: () => ({ open: new Map(), merged: new Set() }) }));
+vi.mock("../tasks/pulls", async (original) => ({
+  ...(await original<typeof import("../tasks/pulls")>()),
+  usePullsVersion: () => 0,
+  useLanePulls: () => ({ open: new Map(), merged: new Set() }),
+}));
 vi.mock("../code/chatPull", () => ({ useChatPullsVersion: () => 0, chatPullOf: () => undefined }));
 vi.mock("../settings/accounts/useAccounts", () => ({ useAccounts: () => ({ accounts: [], active: null }) }));
 vi.mock("../chat/suggestion", () => ({ useSuggestion: () => null, clearSuggestion: () => undefined }));
