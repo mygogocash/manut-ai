@@ -33,6 +33,8 @@ export const phoneWords = {
   unlock: "Unlock",
   vaultCancelled: "Your paired Macs stay locked until you unlock them with Face ID or your passcode.",
   vaultLocked: "Unlock this phone, then unlock your paired Macs.",
+  unsupportedLink: "This link isn't supported here yet. Open Home or Needs you to check what waits.",
+  unsupportedRoute: "This page isn't available here. Return to Home to continue.",
 };
 
 export type PhoneWords = typeof phoneWords;

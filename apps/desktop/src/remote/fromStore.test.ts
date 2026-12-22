@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore, selectAsks, type AppState, type ApprovalItem, type Store } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { settleApproval } from "../chat/cards/respond";
-import { fromStore, sourceOf, storeActions } from "./fromStore";
+import { fromStore, recheckStoreApproval, sourceOf, storeActions } from "./fromStore";
 
 const PHONE = "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F";
 
@@ -166,5 +166,40 @@ describe("the store as a phone sees it", () => {
       expect(byId(id).queued, id).toBeUndefined();
     }
     expect(byId("file")).toMatchObject({ files: [{ name: "notes.txt" }] });
+  });
+
+  it("refuses passOn-only, outdated, and wrong-workspace approvals on the paired phone without dispatching respondApproval (#1127)", async () => {
+    const items = [
+      { kind: "approval", id: "approval-pass", ts: 1, request_id: "r-pass", title: "Pay", command: "pay", choices: ["once", "deny"], passOn: true, shop: { id: "s1", name: "Ton's", owner: "Ton", role: "helper" } },
+      { kind: "approval", id: "approval-old", ts: 2, request_id: "r-old", title: "Old", command: "old", choices: ["once", "deny"], outdated: true },
+      { kind: "approval", id: "approval-shop", ts: 3, request_id: "r-shop", title: "Reply", command: "reply", choices: ["once", "deny"], revision: 2, shop: { id: "s1", name: "Ton's", owner: "Ton", role: "owner" } },
+    ];
+    const { store, calls } = recordingStore({
+      shops: { current: "s2", list: [] } as unknown as AppState["shops"],
+      chats: { buddy: { items, turn } } as unknown as AppState["chats"],
+    });
+    const actions = storeActions(store);
+
+    // Helper pass-on-only ask must never be settled by paired phone even if choices includes once/deny.
+    expect(await actions.allowOnce("buddy", "r-pass", PHONE)).toBe("not_offered");
+    expect(await actions.decline("buddy", "r-pass", PHONE)).toBe("not_offered");
+    // Outdated ask must fail closed before calling respondApproval.
+    expect(await actions.allowOnce("buddy", "r-old", PHONE)).toBe("outdated");
+    // Active workspace switched to s2 while the ask belongs to s1: must fail closed with zero dispatch.
+    expect(await actions.allowOnce("buddy", "r-shop", PHONE)).not.toBeNull();
+    expect(calls).toEqual([]);
+
+    // Explicit recheck catches revision drift, wrong workspace, passOn-only permission, and closed items.
+    expect(recheckStoreApproval(store, "buddy", "r-pass", "once")).toEqual({ ok: false, reason: "not_permitted" });
+    expect(recheckStoreApproval(store, "buddy", "r-old", "once")).toEqual({ ok: false, reason: "outdated" });
+    expect(recheckStoreApproval(store, "buddy", "r-shop", "once", { revision: 2, shopId: "s1" })).toEqual({ ok: false, reason: "wrong_workspace" });
+
+    // Switching back to s1 validates revision mismatch vs active revision match cleanly.
+    const { store: activeS1 } = recordingStore({
+      shops: { current: "s1", list: [] } as unknown as AppState["shops"],
+      chats: { buddy: { items, turn } } as unknown as AppState["chats"],
+    });
+    expect(recheckStoreApproval(activeS1, "buddy", "r-shop", "once", { revision: 1, shopId: "s1" })).toEqual({ ok: false, reason: "changed", activeRevision: 2 });
+    expect(recheckStoreApproval(activeS1, "buddy", "r-shop", "once", { revision: 2, shopId: "s1" })).toMatchObject({ ok: true, revision: 2 });
   });
 });

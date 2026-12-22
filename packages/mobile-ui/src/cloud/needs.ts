@@ -3,7 +3,7 @@
 // workspace it was not asked in. Nothing here keeps anything: what was read lives in memory until the next read.
 import { isUnknown, mayDecide, type OptionEffect, type WireDecision } from "@manut/approval-core";
 import type { Who } from "../strings/app";
-import { answerable, isAsk, optionFor, readDecision, readListing, type Left, type Outcome, type ShopApproval } from "./asks";
+import { answerable, isAsk, optionFor, readDecision, readListing, verifyAskFreshness, type Left, type Outcome, type ShopApproval } from "./asks";
 import type { CloudAnswer, CloudClient, CloudResult, CloudWorkspace } from "./client";
 import type { WebAnswer } from "./companion";
 import { endsSession } from "./reads";
@@ -280,4 +280,141 @@ export function whoDecided(decision: WireDecision, shop: CloudWorkspace): Who {
 /** Whether an outcome means the request is over, so the workspace is read again and the ask leaves Needs you. */
 export function isOver(outcome: Outcome): boolean {
   return ["decided", "already", "changed", "superseded", "expired", "gone", "left"].includes(outcome.kind);
+}
+
+/** Options controlling pre-answer identity, workspace, revision, and online freshness rechecks (UX X03, #1127). */
+export interface RecheckOptions {
+  /** False while the device is offline: fails closed with nothing queued and zero network requests. */
+  readonly online?: boolean;
+  /** Current known workspace memberships for validating active role, account, readiness, and workspace scope. */
+  readonly workspaces?: readonly CloudWorkspace[];
+  /** Checked after every async step so a sign-out or workspace switch mid-recheck aborts cleanly. */
+  readonly stillCurrent?: () => boolean;
+}
+
+/** Outcome of re-checking an approval's active revision and current permission before answering. */
+export type RecheckResult =
+  | { readonly ok: true; readonly ask: Ask }
+  | {
+      readonly ok: false;
+      readonly reason: "offline" | "wrong_workspace" | "not_permitted" | "changed" | "already_decided" | "expired" | "superseded" | "outdated" | "gone" | "left" | "session_ended" | "unavailable";
+      readonly outcome: Outcome;
+      readonly latest?: ShopApproval;
+    };
+
+/** Re-checks workspace membership, current role permission, online state, and active server revision before deciding.
+ *  Fails closed on offline, wrong/removed workspace, role downgrade, stale revision, or prior settlement. */
+export async function recheckAskBeforeAnswer(
+  api: NeedsApi,
+  ask: Ask,
+  options: RecheckOptions = {},
+): Promise<RecheckResult> {
+  if (options.online === false) {
+    return { ok: false, reason: "offline", outcome: { kind: "unclear" } };
+  }
+  if (options.stillCurrent && !options.stillCurrent()) {
+    return { ok: false, reason: "session_ended", outcome: { kind: "session_ended" } };
+  }
+  let currentShop = ask.shop;
+  if (options.workspaces !== undefined) {
+    const found = options.workspaces.find((w) => w.id === ask.shop.id);
+    if (!found) {
+      return { ok: false, reason: "wrong_workspace", outcome: { kind: "gone" } };
+    }
+    if (!found.ready) {
+      return { ok: false, reason: "session_ended", outcome: { kind: "session_ended" } };
+    }
+    if (ask.shop.you !== null && found.you !== ask.shop.you) {
+      return { ok: false, reason: "session_ended", outcome: { kind: "session_ended" } };
+    }
+    currentShop = found;
+  }
+  const kind = ask.approval.record.request.kind;
+  if (isUnknown(kind)) {
+    return { ok: false, reason: "outdated", outcome: { kind: "not_offered" } };
+  }
+  if (!mayDecide(currentShop.role, kind)) {
+    return { ok: false, reason: "not_permitted", outcome: { kind: "not_permitted" } };
+  }
+  if (answerable(ask.approval) === null) {
+    return { ok: false, reason: "outdated", outcome: { kind: "not_offered" } };
+  }
+
+  let openAnswer: WebAnswer;
+  try {
+    openAnswer = await api.approvals(currentShop.id, "open");
+  } catch (err) {
+    if (err instanceof CloudOfflineError) return { ok: false, reason: "offline", outcome: { kind: "unclear" } };
+    return { ok: false, reason: "unavailable", outcome: { kind: "unclear" } };
+  }
+  if (options.stillCurrent && !options.stillCurrent()) {
+    return { ok: false, reason: "session_ended", outcome: { kind: "session_ended" } };
+  }
+  const openListing = readListing(openAnswer);
+  if (!openListing.ok) {
+    if (openListing.why === "left") return { ok: false, reason: "left", outcome: { kind: "left", left: openListing.left } };
+    if (openListing.why === "session_ended") return { ok: false, reason: "session_ended", outcome: { kind: "session_ended" } };
+    return { ok: false, reason: "unavailable", outcome: { kind: "unclear" } };
+  }
+
+  const openCheck = verifyAskFreshness(ask.approval, openListing.approvals);
+  if (openCheck.state === "fresh") {
+    const refreshedAsk: Ask = { shop: currentShop, approval: openCheck.latest };
+    if (!mayAnswer(refreshedAsk)) {
+      return { ok: false, reason: "not_permitted", outcome: { kind: "not_permitted" }, latest: openCheck.latest };
+    }
+    return { ok: true, ask: refreshedAsk };
+  }
+  if (openCheck.state === "changed") {
+    return { ok: false, reason: "changed", outcome: { kind: "changed" }, latest: openCheck.latest };
+  }
+  if (openCheck.state === "outdated") {
+    return { ok: false, reason: "outdated", outcome: { kind: "not_offered" }, latest: openCheck.latest };
+  }
+
+  // Not listed as open: check recent listings to report whether another device already settled, expired, or withdrew it.
+  let recentApprovals: ShopApproval[] = [];
+  try {
+    const recentAnswer = await api.approvals(currentShop.id, "recent");
+    if (options.stillCurrent && !options.stillCurrent()) {
+      return { ok: false, reason: "session_ended", outcome: { kind: "session_ended" } };
+    }
+    const recentListing = readListing(recentAnswer);
+    if (!recentListing.ok && recentListing.why === "left") {
+      return { ok: false, reason: "left", outcome: { kind: "left", left: recentListing.left } };
+    }
+    if (recentListing.ok) recentApprovals = recentListing.approvals;
+  } catch (err) {
+    if (err instanceof CloudOfflineError) return { ok: false, reason: "offline", outcome: { kind: "unclear" } };
+  }
+
+  const settledCheck = verifyAskFreshness(ask.approval, [], recentApprovals);
+  if (settledCheck.state === "already_decided") {
+    return {
+      ok: false,
+      reason: "already_decided",
+      outcome: { kind: "already", decision: settledCheck.decision, action: null },
+      latest: settledCheck.latest,
+    };
+  }
+  if (settledCheck.state === "expired") {
+    return { ok: false, reason: "expired", outcome: { kind: "expired", at: settledCheck.at }, latest: settledCheck.latest };
+  }
+  if (settledCheck.state === "superseded") {
+    return { ok: false, reason: "superseded", outcome: { kind: "superseded", reason: settledCheck.reason }, latest: settledCheck.latest };
+  }
+  return { ok: false, reason: "gone", outcome: { kind: "gone" } };
+}
+
+/** Re-checks active revision, workspace scope, permission, and online state before submitting a cloud approval decision.
+ *  Never dispatches POST /decision when the request has changed, settled elsewhere, or permission was revoked. */
+export async function decideAskWithRecheck(
+  api: NeedsApi,
+  ask: Ask,
+  effect: OptionEffect,
+  options: RecheckOptions = {},
+): Promise<Outcome> {
+  const checked = await recheckAskBeforeAnswer(api, ask, options);
+  if (!checked.ok) return checked.outcome;
+  return decideAsk(api, checked.ask, effect, options.stillCurrent);
 }

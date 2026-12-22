@@ -4,8 +4,8 @@
 // ("Try without a Mac", so App Review needs no Mac, docs/ios-design.md question 9), and a way to ask for Face ID again
 // after the person closed it.
 import { Button } from "@manut/ui-kit";
-import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { AppStrings } from "@manut/mobile-ui";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { classifyMobileRoute, type AppStrings } from "@manut/mobile-ui";
 import { useColorScheme } from "@manut/ui-kit";
 import { BareFrame, PhoneFrame } from "./host";
 import { createPhonePrefsStore } from "./prefs";
@@ -14,7 +14,18 @@ import type { PhoneWords } from "./strings";
 
 type Practice = ReturnType<PhoneSetup["practice"]>;
 
-export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; words: PhoneWords; setup: PhoneSetup; watch: VaultWatch; clock?: () => number }) {
+function readInitialUnsupportedRoute(initialRoute?: string | null): string | null {
+  if (initialRoute !== undefined) {
+    if (!initialRoute) return null;
+    return classifyMobileRoute(initialRoute).supported ? null : initialRoute;
+  }
+  if (typeof window === "undefined") return null;
+  const hash = window.location.hash;
+  if (hash && !classifyMobileRoute(hash).supported) return hash;
+  return null;
+}
+
+export function PhoneApp({ s, words, setup, watch, clock, initialRoute }: { s: AppStrings; words: PhoneWords; setup: PhoneSetup; watch: VaultWatch; clock?: () => number; initialRoute?: string | null }) {
   const scheme = useColorScheme();
   const vault = useSyncExternalStore(watch.subscribe, watch.get);
   const live = setup.live;
@@ -23,7 +34,28 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
   // Each Unlock, and each new practice, is a new mount of the frame: the live frame then reads the vault again, which asks
   // for Face ID again, and a new pretend Mac starts from its pairing screen.
   const [round, setRound] = useState(0);
-  const same = clock ? { clock } : {};
+  // Explicit unsupported-route tracking keeps deferred deep links (#1006, #1007, #1012) calm and visible without activating them.
+  const [unsupportedRoute, setUnsupportedRoute] = useState<string | null>(() => readInitialUnsupportedRoute(initialRoute));
+  useEffect(() => {
+    if (initialRoute !== undefined) {
+      setUnsupportedRoute(readInitialUnsupportedRoute(initialRoute));
+      return;
+    }
+    const onHash = () => setUnsupportedRoute(readInitialUnsupportedRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [initialRoute]);
+  const dismissUnsupportedRoute = () => {
+    setUnsupportedRoute(null);
+    if (typeof window !== "undefined" && window.location.hash && !classifyMobileRoute(window.location.hash).supported) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  };
+  const same = {
+    ...(clock ? { clock } : {}),
+    ...(unsupportedRoute !== null ? { unsupportedRoute, onDismissUnsupportedRoute: dismissUnsupportedRoute } : {}),
+  };
+  const routeCheck = classifyMobileRoute(unsupportedRoute);
   // The pins: kept on this phone for a real session, and in memory only in Practice mode, which writes nothing (src/prefs.ts).
   const livePrefs = useMemo(() => createPhonePrefsStore(), []);
   const practicePrefs = useMemo(() => createPhonePrefsStore({ practice: true }), []);
@@ -40,6 +72,15 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
     // The vault was not opened, so the pages would only say the Macs could not be read. This says why, and asks again.
     body = (
       <BareFrame>
+        {!routeCheck.supported && (
+          <section className="pf-card-box" data-testid="phone-unsupported-route" role="alert">
+            <p>{routeCheck.kind === "deferred_link" ? words.unsupportedLink : words.unsupportedRoute}</p>
+            {routeCheck.label && <p className="hint">{routeCheck.label}</p>}
+            <Button kind="secondary" onClick={dismissUnsupportedRoute}>
+              {words.frame["phone.home"]}
+            </Button>
+          </section>
+        )}
         <section className="pf-card-box" data-testid="phone-locked">
           <p role="alert">{vault.refusal === "locked" ? words.vaultLocked : words.vaultCancelled}</p>
           <Button

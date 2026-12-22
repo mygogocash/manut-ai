@@ -5,20 +5,40 @@ import type { OptionEffect } from "@manut/approval-core";
 import {
   CloudOfflineError,
   decideAsk as decideShared,
+  decideAskWithRecheck as decideRecheckShared,
   isOver,
   mayAnswer,
   readInFull,
   readNeeds as readShared,
+  recheckAskBeforeAnswer as recheckShared,
+  scopedAskKey,
   searchableAsks,
+  verifyAskFreshness,
   whoDecided,
   type Ask,
+  type AskFreshness,
   type NeedsApi,
   type NeedsRead,
   type Outcome,
+  type RecheckOptions,
+  type RecheckResult,
 } from "@manut/mobile-ui";
 import { ApiError, type PilotApi, type WebShop } from "../api";
 
-export { isOver, mayAnswer, readInFull, searchableAsks, whoDecided, type Ask, type NeedsRead };
+export {
+  isOver,
+  mayAnswer,
+  readInFull,
+  scopedAskKey,
+  searchableAsks,
+  verifyAskFreshness,
+  whoDecided,
+  type Ask,
+  type AskFreshness,
+  type NeedsRead,
+  type RecheckOptions,
+  type RecheckResult,
+};
 
 function routes(api: PilotApi): NeedsApi {
   return {
@@ -51,3 +71,18 @@ export const decideAsk = (
   effect: OptionEffect,
   stillCurrent?: () => boolean,
 ): Promise<Outcome> => decideShared(routes(api), ask, effect, stillCurrent);
+
+/** Re-checks active revision, workspace scope, role permission, and online state before web approval dispatch (#1127). */
+export const recheckAskBeforeAnswer = (
+  api: PilotApi,
+  ask: Ask,
+  options?: RecheckOptions,
+): Promise<RecheckResult> => recheckShared(routes(api), ask, options);
+
+/** Re-checks freshness and permission before calling `decideAsk` so stale or revoked requests never dispatch (#1127). */
+export const decideAskWithRecheck = (
+  api: PilotApi,
+  ask: Ask,
+  effect: OptionEffect,
+  options?: RecheckOptions,
+): Promise<Outcome> => decideRecheckShared(routes(api), ask, effect, options);

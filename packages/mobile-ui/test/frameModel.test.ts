@@ -8,10 +8,13 @@ import {
   FOLD_LINES,
   SWIPE_PX,
   allClear,
+  approvalChannelOf,
   approvalOffer,
   byDay,
+  canUsePairedMacAction,
   chatLive,
   chatsOf,
+  classifyMobileRoute,
   firstChat,
   folds,
   forgetSheets,
@@ -271,6 +274,37 @@ describe("what an approval offers this phone", () => {
     expect(approvalOffer(approval("a"), null, mayOnly("reply"), true)).toMatchObject({ once: false, no: true, answerable: true });
     expect(approvalOffer(approval("a"), null, mayOnly("allow"), true)).toMatchObject({ once: true, no: false, answerable: true });
     expect(approvalOffer(approval("a"), null, mayOnly(), true)).toMatchObject({ once: false, no: false, answerable: false });
+    // A closed ask is never answerable even before AskState receives a local note (#1127).
+    expect(approvalOffer(approval("a", { open: false }), null, ALL, true)).toMatchObject({ answerable: false, settled: true });
+  });
+
+  it("keeps paired-Mac capabilities strictly separated from cloud workspace asks (#1127)", () => {
+    expect(approvalChannelOf("cloud")).toBe("cloud_workspace");
+    expect(approvalChannelOf("paired_mac")).toBe("paired_mac");
+    expect(canUsePairedMacAction("paired_mac", ALL, "allow")).toBe(true);
+    expect(canUsePairedMacAction("paired_mac", ALL, "deny")).toBe(true);
+    expect(canUsePairedMacAction("cloud", ALL, "allow")).toBe(false);
+    expect(canUsePairedMacAction("cloud", ALL, "deny")).toBe(false);
+    expect(canUsePairedMacAction("paired_mac", null, "allow")).toBe(false);
+  });
+
+  it("classifies supported routes vs deferred deep links and unknown routes while stripping secrets (#1127)", () => {
+    for (const ok of ["", "#", "#today", "#home", "#needs", "#manut", "#chat", "#more", "#mac", "#shops", "#scheduled", "#customize", "#sites", "#data", "#pair=abc"]) {
+      expect(classifyMobileRoute(ok), ok).toEqual({ supported: true });
+    }
+    // Deferred deep-link routes (#1006, #1007, #1012) are explicitly unsupported and never carry query/token secrets.
+    const approvalLink = classifyMobileRoute("#approval/req-99?token=secret123");
+    expect(approvalLink).toEqual({ supported: false, kind: "deferred_link", label: "#approval/req-99" });
+    expect(classifyMobileRoute("manut://approval/req-1?secret=xyz")).toEqual({ supported: false, kind: "deferred_link", label: "manut://approval/req-1" });
+    expect(classifyMobileRoute("/app/task/t-1?code=999999")).toEqual({ supported: false, kind: "deferred_link", label: "/app/task/t-1" });
+    // Long opaque approval link tokens and API secrets in the URL path are redacted cleanly.
+    const opaqueToken = "aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0";
+    const redactedPath = classifyMobileRoute(`/app/approve/${opaqueToken}`);
+    expect(redactedPath).toEqual({ supported: false, kind: "deferred_link", label: "/app/approve/[redacted]" });
+    const secretInPath = classifyMobileRoute("#approval/sk-1234567890abcdefghij");
+    expect(secretInPath.supported).toBe(false);
+    if (!secretInPath.supported) expect(secretInPath.label).not.toContain("sk-1234567890abcdefghij");
+    expect(classifyMobileRoute("#unknown-tab?k=v")).toEqual({ supported: false, kind: "unknown_route", label: "#unknown-tab" });
   });
 
   it("offers only what the Mac offers for this ask", () => {
