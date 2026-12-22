@@ -162,15 +162,39 @@ function unlearnWaiting(bot: string, state: AppState): void {
   }
 }
 
+/** A deliberate sign-out (item 377, reducer.ts `drafts.cleared`) takes the rows of messages that never went, or whose going is not known:
+ *  held ones, steers on their way or whose answer never came, and messages on their way out not handed over yet. Each learned row it took,
+ *  one `prev` shows and `state` does not, leaves the history, as it left its chat (CodeRabbit on #1180). A row its chat stopped showing
+ *  before the sign-out (the chat was read again) went, and stays. An entry goes only when no learned row that is left stands for it, so
+ *  the same words sent for real elsewhere stay. */
+function unlearnCleared(state: AppState, prev: AppState): void {
+  const gone: Logged[] = [];
+  for (const [mark, entry] of [...learned]) {
+    const cut = mark.indexOf("\n");
+    const bot = mark.slice(0, cut);
+    const id = mark.slice(cut + 1);
+    if (!rowOf(prev.chats[bot]?.items, id) || rowOf(state.chats[bot]?.items, id)) continue;
+    learned.delete(mark);
+    gone.push(entry);
+  }
+  for (const entry of gone) if (!standsFor(entry)) forget(entry);
+}
+
 /** The store's tap after each action: when a message the person typed has just been sent, keep its words. The actions that
  *  change what was sent are a message typed (`local.user`, held or not) and those that let a held one go or take it
- *  away (`queue.take`, `queue.steered`, `queue.drop`) or put one whose steer never got an answer back to waiting
- *  (`queue.resend`), and the chat's own word that Stop threw a waiting one away unread (`message.dropped`, which a coding
- *  agent's chat says after its queue let the row go); for each the row is read from the new state and asked the same
- *  question its own chat asks (`wasSent`). So a message typed to steer into the running turn is history at once, and leaves
- *  it again when the agent refuses the steer and it waits among the held ones, as in its own chat, with every steer queued
- *  behind it. A row a card posted (`posted`) holds words the person did not type, and is never learned. */
-export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): void {
+ *  away (`queue.take`, `queue.steered`, `queue.drop`, and `queue.unsent` for one a deliberate sign-out stopped on its way out)
+ *  or put one whose steer never got an answer back to waiting (`queue.resend`), and the chat's own word that Stop threw a
+ *  waiting one away unread (`message.dropped`, which a coding agent's chat says after its queue let the row go); for each the
+ *  row is read from the new state and asked the same question its own chat asks (`wasSent`). So a message typed to steer into
+ *  the running turn is history at once, and leaves it again when the agent refuses the steer and it waits among the held ones,
+ *  as in its own chat, with every steer queued behind it. A row a card posted (`posted`) holds words the person did not type,
+ *  and is never learned. A deliberate sign-out (`drafts.cleared`) takes many rows at once, which `prev`, the state before the
+ *  action, tells (`unlearnCleared`); every caller passes it, so no store can leave a sign-out's words in the history. */
+export function learnPrompt(a: Action, state: AppState, prev: AppState, nowMs = Date.now()): void {
+  if (a.type === "drafts.cleared") {
+    unlearnCleared(state, prev);
+    return;
+  }
   let bot: string;
   let id: string;
   if (a.type === "event") {
@@ -181,7 +205,7 @@ export function learnPrompt(a: Action, state: AppState, nowMs = Date.now()): voi
   } else {
     if (a.type === "local.user") {
       if (a.replay) return;
-    } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop" && a.type !== "queue.resend") return;
+    } else if (a.type !== "queue.take" && a.type !== "queue.steered" && a.type !== "queue.drop" && a.type !== "queue.resend" && a.type !== "queue.unsent") return;
     bot = a.bot;
     id = a.id;
   }

@@ -146,6 +146,11 @@ export function announceDraftGen(): void {
   clears.emitSnapshot();
 }
 
+/** Tells `fn` at each deliberate sign-out's last step (`announceDraftGen`), for what keeps words outside React; gives back how to stop. */
+export function onDraftGen(fn: () => void): () => void {
+  return clears.subscribe(fn);
+}
+
 /** A number that changes when a deliberate sign-out has cleared what was half done: every box is made again with it. */
 export function useDraftGen(): number {
   return useSyncExternalStore(clears.subscribe, draftGen, () => 0);

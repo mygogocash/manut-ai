@@ -72,6 +72,10 @@ export const APPROVAL_LINK_TTL_MS = 24 * 3600 * 1000;
 /// owner confirmation it names expires at the same instant.
 export const DELETION_LINK_TTL_MS = 24 * 3600 * 1000;
 
+/// How long a deletion link mailed to the owner from Settings lives: 1 hour
+/// (docs/design/redesign/flows/weblinks.md, "Links for deletes last 1 hour").
+export const MAILED_DELETION_TTL_MS = 3600 * 1000;
+
 export type ApprovalClaim = {
   tenant: string;
   taskId: string;
@@ -97,7 +101,10 @@ export type LinkError = "link_invalid" | "link_expired";
 
 export type ApprovalCheck = { ok: true; claim: ApprovalClaim } | { ok: false; error: LinkError };
 
-export type DeletionCheck = { ok: true; claim: DeletionClaim } | { ok: false; error: LinkError };
+export type DeletionCheck =
+  | { ok: true; claim: DeletionClaim }
+  | { ok: false; error: "link_invalid" }
+  | { ok: false; error: "link_expired"; claim: DeletionClaim };
 
 function base64url(bytes: Uint8Array): string {
   let binary = "";
@@ -302,6 +309,7 @@ export async function checkDeletionToken(
   if (!bounded(tenant) || !bounded(confirmationId) || !validExpiry(expiresAtMs)) {
     return { ok: false, error: "link_invalid" };
   }
-  if (nowMs >= expiresAtMs) return { ok: false, error: "link_expired" };
-  return { ok: true, claim: { tenant, confirmationId, expiresAtMs } };
+  const claim: DeletionClaim = { tenant, confirmationId, expiresAtMs };
+  if (nowMs >= expiresAtMs) return { ok: false, error: "link_expired", claim };
+  return { ok: true, claim };
 }

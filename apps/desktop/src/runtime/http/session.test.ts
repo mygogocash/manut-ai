@@ -583,7 +583,8 @@ describe("the hook for a sign-out the person chose", () => {
     expect((await swap.session.signIn(IDENTITY, NONCE)).kind).toBe("signed_in");
     const before = [...swap.log];
     answer.release();
-    expect((await deleting).kind).toBe("deleted");
+    // told apart from a deletion of the sign-in held now, so Settings changes nothing on this computer for it
+    expect(await deleting).toEqual({ kind: "deleted_after_end" });
     // the answer ran nothing: no second clear of what was half done, no end, and the new sign-in is held here and in the keychain
     expect(swap.log).toEqual(before);
     expect(swap.log.filter((l) => l === "on purpose")).toEqual(["on purpose"]);
@@ -597,7 +598,7 @@ describe("the hook for a sign-out the person chose", () => {
     await vi.waitFor(() => expect(out.api.to("POST", "/v1/account/deletion")).toHaveLength(1));
     await out.session.signOut();
     later.release();
-    expect((await asked).kind).toBe("deleted");
+    expect((await asked).kind).toBe("deleted_after_end");
     expect(out.log).toEqual(["POST /v1/account/deletion", "on purpose", "ended", "DELETE /v1/auth/session"]);
     expect(out.session.state).toEqual({ kind: "signed_out" });
   });

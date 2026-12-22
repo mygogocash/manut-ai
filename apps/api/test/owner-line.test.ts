@@ -111,7 +111,7 @@ const manutPushes = (to?: string) => lineCalls.filter((entry) => entry.url === P
 const briefsTo = (to: string) => manutPushes(to).filter((entry) =>
   String((entry.body.messages as { altText?: string }[])[0]?.altText ?? "").includes("yesterday"));
 const cardsTo = (to: string) => manutPushes(to).filter((entry) =>
-  String((entry.body.messages as { altText?: string }[])[0]?.altText ?? "").includes("drafted a reply"));
+  String((entry.body.messages as { altText?: string }[])[0]?.altText ?? "") === "Something needs you");
 const replies = () => lineCalls.filter((entry) => entry.url === REPLY);
 const replyTexts = () => replies().map((entry) => (entry.body.messages as { text: string }[])[0]!.text);
 
@@ -464,7 +464,11 @@ describe("approval cards", () => {
     // The shop's first owner link is link 1, and the key names it, so a later owner's card is never taken for this one.
     expect(card.headers.get("x-line-retry-key")).toBe(await lineRetryKey("owner-card", shop.tenant, proposed.actionId, "1"));
     const [message] = card.body.messages as { type: string; altText: string }[];
-    expect(message).toMatchObject({ type: "flex", altText: "Baan Somtam: Nam drafted a reply to Somchai. It waits for your OK." });
+    expect(message).toMatchObject({ type: "flex", altText: "Something needs you" });
+    expect(message!.altText).not.toContain("Somchai");
+    expect(message!.altText).not.toContain("Baan Somtam");
+    expect(message!.altText).not.toContain("พรุ่งนี้เปิดกี่โมงคะ");
+    expect(message!.altText).not.toContain("เปิด 9 โมงค่ะ");
     const json = JSON.stringify(message);
     expect(json).toContain("พรุ่งนี้เปิดกี่โมงคะ");
     expect(json).toContain("เปิด 9 โมงค่ะ");
