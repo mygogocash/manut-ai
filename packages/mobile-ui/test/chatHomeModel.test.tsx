@@ -5,10 +5,13 @@ import { MobileHostProvider } from "../src/host";
 import { MobileShell, type ShellWords } from "../src/shell/MobileShell";
 import { HomeComposer, HomeScreen } from "../src/screens/home/HomeScreen";
 import {
+  canCompareWorkScopes,
   clearMobileHomeContexts,
   clearMobileWorkspaceDrafts,
+  countMobileUnreadResults,
   dropMobileWorkspaceDraft,
   keepMobileHomeContext,
+  markMobileResultRead,
   MAX_KEPT_MOBILE_DRAFTS,
   MAX_KEPT_MOBILE_WORKSPACES,
   mobileSafeExcerpt,
@@ -216,6 +219,26 @@ describe("chatHomeModel (UX H01, #1150)", () => {
     const out = mobileSafeExcerpt(`Token sk-secretvalue1234567890abcdef1234567890 ${"ข".repeat(160)}`);
     expect(out.length).toBeLessThanOrEqual(140);
     expect(out).not.toContain("sk-secretvalue");
+  });
+
+  it("compares mobile work scopes strictly by shop, role, and refreshSeq and tracks unread results independently", () => {
+    const a = makeContext().scope;
+    const same = { ...a };
+    const diffShop = { ...a, shopId: "shop-b" };
+    const diffRole = { ...a, role: "helper" as const };
+    const diffSeq = { ...a, refreshSeq: a.refreshSeq + 1 };
+
+    expect(canCompareWorkScopes(a, same)).toBe(true);
+    expect(canCompareWorkScopes(a, diffShop)).toBe(false);
+    expect(canCompareWorkScopes(a, diffRole)).toBe(false);
+    expect(canCompareWorkScopes(a, diffSeq)).toBe(false);
+
+    expect(countMobileUnreadResults("shop-a", ["r1", "r1", "r2"])).toBe(2);
+    expect(markMobileResultRead("shop-a", "r1")).toBe(true);
+    expect(countMobileUnreadResults("shop-a", ["r1", "r2"])).toBe(1);
+    expect(countMobileUnreadResults("shop-b", ["r1", "r2"])).toBe(2);
+    clearMobileHomeContexts();
+    expect(countMobileUnreadResults("shop-a", ["r1", "r2"])).toBe(2);
   });
 });
 

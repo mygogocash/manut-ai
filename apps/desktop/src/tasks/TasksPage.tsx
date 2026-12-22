@@ -17,6 +17,7 @@ import { Icon, type IconName } from "../ui/icons";
 /** Each scope's icon of the set (item 122: every switch led by an icon). */
 const SCOPE_ICON: Record<"repo" | "me" | "pulls", IconName> = { repo: "folder", me: "user", pulls: "git-pull-request" };
 import { BotChip } from "../pages/kit";
+import { WorkProjectionPanel } from "../pages/RecentWork";
 import { CopyButton } from "../chat/parts/Copy";
 import { getTermPanel } from "../terminal/state";
 import { taskHost } from "./host";
@@ -158,6 +159,7 @@ export function TasksPage() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [q, setQ] = useState("");
+  const [workView, setWorkView] = useState(false);
   const [sel, setSel] = useState<TaskItem | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [starting, setStarting] = useState(false);
@@ -261,13 +263,35 @@ export function TasksPage() {
         <span className="head-title">{t("tasks.title")}</span>
         <div className="tk-seg tk-scope" role="group" aria-label={t("tasks.scope")}>
           {(["repo", "me", "pulls"] as const).map((sc) => (
-            <button key={sc} type="button" className={tk.scope === sc ? "on" : undefined} aria-pressed={tk.scope === sc} onClick={() => setScope(sc)} data-testid={`tasks-scope-${sc}`}>
+            <button
+              key={sc}
+              type="button"
+              className={!workView && tk.scope === sc ? "on" : undefined}
+              aria-pressed={!workView && tk.scope === sc}
+              onClick={() => {
+                setWorkView(false);
+                setScope(sc);
+              }}
+              data-testid={`tasks-scope-${sc}`}
+            >
               <Icon name={SCOPE_ICON[sc]} className="tk-seg-ic" />
               {sc === "repo" ? t("tasks.scope.repo") : sc === "me" ? t("tasks.scope.me") : t("tasks.scope.pulls")}
             </button>
           ))}
         </div>
-        {tk.scope === "repo" && <nav className="tk-src" aria-label={t("tasks.sources")}>
+        <div className="tk-seg tk-scope-work" role="group" aria-label={t("hchat.tasks.tab")}>
+          <button
+            type="button"
+            className={workView ? "on" : undefined}
+            aria-pressed={workView}
+            onClick={() => setWorkView(true)}
+            data-testid="tasks-scope-work"
+          >
+            <Icon name="check" className="tk-seg-ic" />
+            {t("hchat.tasks.tab")}
+          </button>
+        </div>
+        {!workView && tk.scope === "repo" && <nav className="tk-src" aria-label={t("tasks.sources")}>
           {SOURCES.map((src) => (
             <button key={src} type="button" className={`tk-src-b${tk.source === src ? " on" : ""}`} aria-pressed={tk.source === src} onClick={() => setSource(src)} data-testid={`tasks-src-${src}`}>
               <SourceMark source={src} size={12} />
@@ -281,7 +305,9 @@ export function TasksPage() {
           </IconButton>
         </div>
       </header>
-      {tk.scope === "me" ? (
+      {workView ? (
+        <WorkProjectionPanel />
+      ) : tk.scope === "me" ? (
         <MeView />
       ) : tk.scope === "pulls" ? (
         <PullsView host={host} merge={getHost()} />
