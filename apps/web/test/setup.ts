@@ -7,10 +7,38 @@ import { afterEach, vi } from "vitest";
 // a passing wait returns as soon as it holds, so only a wait that would fail anyway takes longer.
 configure({ asyncUtilTimeout: 3_000 });
 
+function defaultMatchMedia(query: string): MediaQueryList {
+  return {
+    matches: false,
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  };
+}
+
+function resetMatchMedia(): void {
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    writable: true,
+    value: defaultMatchMedia,
+  });
+}
+
+// jsdom 31.3 added a default window.matchMedia evaluated at 1024x768, which puts OwnerShell and PhoneFrame into tablet
+// sidebar layout instead of the phone layout these tests expect, while shrinking innerWidth would flip the web
+// console's max-width queries into narrow cards. Defaulting every media query to non-matching preserves both defaults
+// and lets individual tests stub matchMedia for tablet, narrow, dark, or reduced-motion cases.
+resetMatchMedia();
+
 // Globals are off, so testing-library cannot register its own cleanup.
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  resetMatchMedia();
   sessionStorage.clear();
   localStorage.clear();
   window.history.replaceState(null, "", "/");

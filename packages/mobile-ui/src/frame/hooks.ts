@@ -70,7 +70,8 @@ export function useBackOnline(machines: Machines | null, back: () => void): void
  *  differs by this query (PhoneFrame.tsx), so frame.css has no query of its own to keep in step with it. */
 export const TABLET = "(min-width: 600px)";
 
-/** Whether the screen is a tablet's now, following it as it turns. A page with no `matchMedia` (the tests' jsdom) is a phone. */
+/** Whether the screen is a tablet's now, following it as it turns. A page with no `matchMedia`, or one where the tablet
+ *  query does not match (as in jsdom tests by default), is a phone. */
 export function useWide(): boolean {
   const [wide, setWide] = useState(() => typeof matchMedia === "function" && matchMedia(TABLET).matches);
   useEffect(() => {
