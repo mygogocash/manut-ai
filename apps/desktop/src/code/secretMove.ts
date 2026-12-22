@@ -97,12 +97,15 @@ class MockSecretMover implements SecretMover {
       seen.add(chosen);
     }
     const masked = maskSecrets("ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8");
-    const items: MoveItem[] = list.map((chosen, i) => ({
-      line: i + 1,
-      name: chosen,
-      before: `const key${i + 1} = "${masked}";`,
-      after: `const key${i + 1} = (process.env.${chosen} ?? "");`,
-    }));
+    const items: MoveItem[] = list.map((chosen, i) => {
+      const lhs = i === 0 ? "stripeKey" : `key${i + 1}`;
+      return {
+        line: i + 1,
+        name: chosen,
+        before: `const ${lhs} = "${masked}";`,
+        after: `const ${lhs} = (process.env.${chosen} ?? "");`,
+      };
+    });
     const first = items[0]!;
     const a: MoveAsk = { id: `move-${++this.n}`, file, line: first.line, name: first.name, before: first.before, after: first.after, items };
     this.asks.set(a.id, a);
