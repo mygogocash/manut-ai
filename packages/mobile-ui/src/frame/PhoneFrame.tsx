@@ -1843,7 +1843,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
             ? { label: activeChat.row.title, onRun: () => go({ kind: "chat", place: placeOf(activeChat) }, true) }
             : null,
       reviewRoute: {
-        label: totalWaiting > 0 ? fill(f["phone.needsYouCount"], { count: totalWaiting }) : f["phone.needsYou"],
+        label: f["phone.needsYou"],
         count: totalWaiting,
         onOpen: () => (waiting.length > 0 && macWaitingCount === 0 ? go({ kind: "manut" }) : go({ kind: "needs" })),
       },

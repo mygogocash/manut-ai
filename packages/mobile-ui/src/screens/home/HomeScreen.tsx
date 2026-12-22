@@ -266,7 +266,12 @@ export function HomeScreen(props: HomeScreenProps) {
                       onClick={props.workspaceContext.reviewRoute.onOpen}
                       data-testid="mobile-review-route"
                     >
-                      {props.workspaceContext.reviewRoute.label}
+                      <span>{props.workspaceContext.reviewRoute.label}</span>
+                      {props.workspaceContext.reviewRoute.count > 0 && (
+                        <span className="hs-ws-count" data-testid="mobile-review-count">
+                          {props.workspaceContext.reviewRoute.count}
+                        </span>
+                      )}
                     </button>
                   )}
                 </div>
