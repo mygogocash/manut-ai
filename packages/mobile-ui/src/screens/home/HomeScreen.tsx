@@ -157,7 +157,7 @@ export function HomeScreen(props: HomeScreenProps) {
                   <button
                     type="button"
                     className="hs-ws-dest active"
-                    aria-current="page"
+                    aria-pressed="true"
                     onClick={props.workspaceContext.destinations.onChat}
                     data-testid="mobile-dest-chat"
                   >

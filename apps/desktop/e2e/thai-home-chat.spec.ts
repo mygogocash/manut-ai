@@ -183,7 +183,7 @@ test.describe("UX H01 (#1150): Thai-first Home chat on desktop and phone", () =>
     const nav = page.getByTestId("home-destinations");
     await expect(nav).toBeVisible();
     await expect(page.getByTestId("dest-chat")).toHaveText("แชต");
-    await expect(page.getByTestId("dest-chat")).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("dest-chat")).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByTestId("dest-jobs")).toContainText("งาน");
     await expect(page.getByTestId("dest-results")).toContainText("ผลงาน");
     await expect(page.getByTestId("dest-code")).toHaveText("Code");

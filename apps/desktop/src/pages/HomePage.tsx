@@ -234,7 +234,7 @@ export function HomeView(p: HomeViewProps) {
                   )}
                 </span>
                 <nav className="hc-nav" aria-label={t("hchat.nav")} data-testid="home-destinations">
-                  <button type="button" className="hc-dest active" aria-current="page" data-testid="dest-chat">
+                  <button type="button" className="hc-dest active" aria-pressed="true" data-active="true" data-testid="dest-chat">
                     {t("hchat.dest.chat")}
                   </button>
                   <button

@@ -821,7 +821,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 onPick: () => go("chat"),
               },
           destinations: {
-            navLabel: w.tabs,
+            navLabel: `${webShopName} · ${w.home}`,
             onChat: () => go("today"),
             onJobs: () => go("needs"),
             onResults: () => go("chat"),
