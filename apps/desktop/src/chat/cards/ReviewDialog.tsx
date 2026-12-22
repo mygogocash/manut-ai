@@ -13,7 +13,9 @@ import { composing } from "../../lib/ime";
 import { maskCommand, maskSecrets, revealHidden } from "../../lib/secrets";
 import { AccessChangedNotice } from "../../pages/AccessChangedNotice";
 import {
+  cachedHelperPlace,
   canActOnApproval,
+  canEditApproval,
   denialMessage,
   deriveStoreAccessSnapshot,
   useCachedHelperPlace,
@@ -198,10 +200,37 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   }, [editing, isEnded, wrongShop, accessBlocked]);
 
   const seenRevision = shown.revision ?? 1;
-  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${exactText}:${editing ? "edit" : "review"}`;
+  const confirmKey = `${openedShop ?? ""}:${shown.request_id}@${seenRevision}:${shown.recipient ?? ""}:${exactText}:${editing ? "edit" : "review"}`;
+
+  // Re-evaluate live workspace and helper usual-hours access synchronously at action time (`Date.now()`)
+  // so crossing a boundary between 5-second UI ticks can never dispatch a stale edit or approval.
+  const liveAccessOf = (liveItem: ApprovalItem): HelperAccessSnapshot | null => {
+    const liveShops = getStore().getState().shops;
+    const liveShopId = liveItem.shop?.id ?? openedShop;
+    if (!liveShopId || !liveShops) return null;
+    return deriveStoreAccessSnapshot(liveShops, liveShopId, {
+      place: cachedHelperPlace(liveShopId),
+      nowMs: Date.now(),
+      ...(liveItem.shop
+        ? { fallbackShop: { name: liveItem.shop.name, owner: liveItem.shop.owner, role: liveItem.shop.role } }
+        : {}),
+    });
+  };
 
   const handleSaveEdit = async () => {
     if (!canonical || busy !== null || !canEditNow) return;
+    const latestState = getStore().getState();
+    const liveItem = latestState.chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === canonical.id) ?? null;
+    if (!liveItem || liveItem.resolved || liveItem.expired) return;
+    if (openedShop !== null && latestState.shops?.current !== undefined && latestState.shops.current !== openedShop) return;
+    const latestAccess = liveAccessOf(liveItem);
+    const latestDecision = canEditApproval(latestAccess, liveItem);
+    if (!latestDecision.allowed) {
+      setEditing(false);
+      setDraft("");
+      setErr(denialMessage(latestDecision.reason, latestAccess));
+      return;
+    }
     const mine = ++genRef.current;
     setBusy("revise");
     setErr(null);
@@ -209,7 +238,7 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
       const outcome = await reviseOnly(
         getStore(),
         bot,
-        { id: canonical.id, request_id: canonical.request_id, ask_gen: canonical.ask_gen, revision: canonical.revision ?? 1, shop: canonical.shop },
+        { id: liveItem.id, request_id: liveItem.request_id, ask_gen: liveItem.ask_gen, revision: liveItem.revision ?? 1, shop: liveItem.shop },
         draft,
         { from: "card", ...(openedShop !== null ? { shop: openedShop } : {}) },
       );
@@ -230,18 +259,30 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
     if (!canonical || busy !== null || isEnded || wrongShop) return;
     if (choice === "once" && !canApproveNow) return;
     if (choice === "deny" && !canDeclineNow) return;
+    const latestState = getStore().getState();
+    const liveItem = latestState.chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === canonical.id) ?? null;
+    if (!liveItem || liveItem.resolved || liveItem.expired) return;
+    if (openedShop !== null && latestState.shops?.current !== undefined && latestState.shops.current !== openedShop) return;
+    const latestAccess = liveAccessOf(liveItem);
+    const latestDecision = canActOnApproval(latestAccess, liveItem);
+    if (!latestDecision.allowed) {
+      setErr(denialMessage(latestDecision.reason, latestAccess));
+      return;
+    }
     const mine = ++genRef.current;
     const expectedRev = canonical.revision;
     const expectedWords = canonical.words;
+    const expectedRecipient = canonical.recipient;
     setBusy(choice === "once" ? "approve" : "decline");
     setErr(null);
     try {
-      const settled = await settleApprovalOutcome(getStore(), bot, canonical, choice, undefined, {
+      const settled = await settleApprovalOutcome(getStore(), bot, liveItem, choice, undefined, {
         from: "card",
         ...(openedShop !== null ? { shop: openedShop } : {}),
         seen: (live) => {
           if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
           if (expectedWords !== undefined && live.words !== expectedWords) return "changed";
+          if (expectedRecipient !== undefined && live.recipient !== expectedRecipient) return "changed";
           return null;
         },
       });

@@ -236,6 +236,51 @@ describe("ReviewDialog focused approval review (#1152)", () => {
     expect(text(q("review-ended"))).toContain("Timed out");
   });
 
+  it("synchronously rechecks helper usual hours at Date.now() between 5s ticks and disarms on recipient change", async () => {
+    let nowMs = bkk(16, 59) + 58_000;
+    vi.spyOn(Date, "now").mockImplementation(() => nowMs);
+    rememberHelperPlace({ shop: SHOP_HELPER.id, hours: { from: "09:00", to: "17:00" }, mayHours: true });
+    const ask = makeAsk({ shop: { id: SHOP_HELPER.id, name: SHOP_HELPER.name, owner: SHOP_HELPER.owner, role: "helper" } });
+    seed(ask, [SHOP_HELPER], SHOP_HELPER.id);
+
+    await act(async () => root.render(<ReviewDialog bot="nam" item={ask} returnFocusTo={trigger} onClose={() => {}} />));
+    expect(q("review-confirm-step1")).not.toBeNull();
+
+    // Changing recipient while Step 1 is armed synchronously disarms confirmation.
+    act(() => q("review-confirm-step1")!.click());
+    expect(q("review-confirm-step2")).not.toBeNull();
+    await act(async () => {
+      seed({ ...ask, recipient: "คุณเมย์ (LINE)" }, [SHOP_HELPER], SHOP_HELPER.id);
+    });
+    expect(q("review-confirm-step2")).toBeNull();
+
+    // Re-arm Step 1 inside usual hours (16:59:58), then advance Date.now() past 17:00:01 without triggering the 5s tick.
+    act(() => q("review-confirm-step1")!.click());
+    expect(q("review-confirm-step2")).not.toBeNull();
+    nowMs = bkk(17, 0) + 1_000;
+
+    await act(async () => {
+      q("review-confirm-step2")!.click();
+    });
+    expect(respondApproval).not.toHaveBeenCalled();
+    expect(q("review-error")).not.toBeNull();
+
+    // Fresh review opened inside hours (16:59:59): open Edit, then cross 17:00:01 before Save -> refused synchronously without calling reviseApproval.
+    act(() => root.unmount());
+    root = createRoot(host);
+    nowMs = bkk(16, 59) + 59_000;
+    await act(async () => root.render(<ReviewDialog bot="nam" item={ask} returnFocusTo={trigger} onClose={() => {}} />));
+    act(() => q("review-edit")!.click());
+    const box = q("review-edit-words") as HTMLTextAreaElement;
+    expect(box).not.toBeNull();
+    nowMs = bkk(17, 0) + 1_000;
+    await act(async () => {
+      q("review-edit-save")!.click();
+    });
+    expect(reviseApproval).not.toHaveBeenCalled();
+    expect(q("review-error")).not.toBeNull();
+  });
+
   it("traces open -> revise (17.00 -> 17.30) -> stale revision 1 rejected (changed) -> revision 2 settled once through @manut/approval-core", () => {
     const options = [
       { id: "approve", label: "Approve", effect: "approve" as const },
