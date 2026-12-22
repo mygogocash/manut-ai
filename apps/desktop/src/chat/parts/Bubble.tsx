@@ -1,5 +1,7 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
-import type { MessageItem } from "../../state/store";
+import { memo, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { getStore, type MessageItem } from "../../state/store";
+import { getDraft } from "../../app/drafts";
+import { openSpecialistPath, resolveSignedSpecialist, takeReturnRestore } from "../../pages/specialistPath";
 import { Avatar, SourceIcon } from "../../ui";
 import { LiveFace } from "./Typing";
 import { Markdown } from "./Markdown";
@@ -54,7 +56,7 @@ export const Bubble = memo(function Bubble({
   cost,
   queuedFor,
 }: {
-  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "job">>;
+  item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "kept" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "partial"> & Partial<Pick<MessageItem, "id" | "job">>;
   streaming?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
@@ -112,6 +114,7 @@ export const Bubble = memo(function Bubble({
   // early return.
   const prevBtn = useRef<HTMLButtonElement>(null);
   const nextBtn = useRef<HTMLButtonElement>(null);
+  const signedLinkBtn = useRef<HTMLButtonElement>(null);
   const handOver = useRef<"prev" | "next" | null>(null);
   const at = flip?.n;
   useLayoutEffect(() => {
@@ -119,6 +122,20 @@ export const Bubble = memo(function Bubble({
     handOver.current = null;
     (to === "next" ? nextBtn : to === "prev" ? prevBtn : null)?.current?.focus();
   }, [at]);
+  // Restore exact scroll offset and keyboard focus onto the signed-reply link when returning from the specialist panel (UX C03, #1157).
+  const msgId = item.id ?? null;
+  const hasSignedJob = item.kind === "assistant" && !streaming && Boolean(item.job);
+  useEffect(() => {
+    if (!hasSignedJob || !bot) return;
+    const shop = getStore().getState().shops.current;
+    const restore = takeReturnRestore(shop, bot, msgId);
+    if (!restore) return;
+    if (restore.scrollTop !== null) {
+      const scroller = signedLinkBtn.current?.closest<HTMLElement>(".thread");
+      if (scroller) scroller.scrollTop = restore.scrollTop;
+    }
+    signedLinkBtn.current?.focus();
+  }, [hasSignedJob, bot, msgId]);
   const step = (dir: -1 | 1) => {
     if (!flip) return;
     const to = flip.n + dir;
@@ -327,6 +344,8 @@ export const Bubble = memo(function Bubble({
         {/* an answer about one of the team's jobs: its draft as a card, or See the steps, each opening the canvas beside the chat (item 325) */}
         {/* the card names the draft's writer when the job says who it is (Connected: Nam's draft in Manut's thread), else the chat's member */}
         {item.job && !streaming && <JobCard job={item.job} who={item.job.who ?? who ?? ""} />}
+        {/* signed specialist reply attribution (UX C03, #1157): connects the reply directly to its specialist panel, job, and source thread */}
+        {item.job && !streaming && <SignedReplyLink btnRef={signedLinkBtn} job={item.job} bot={bot} who={who} messageId={msgId} />}
         {/* the words kept from a turn the person stopped: marked, so they are never taken for a whole answer */}
         {item.partial === "stopped" && !streaming && (
           <div className="msg-stopped" data-testid="answer-stopped">
@@ -358,6 +377,71 @@ export const Bubble = memo(function Bubble({
     </>
   );
 });
+
+/** Signed specialist reply attribution under a job-backed answer (UX C03, #1157): opens the specialist's team panel while
+ *  keeping Manut as the main conversation, and saves the source thread, message, scroll, and draft for Back restoration. */
+function SignedReplyLink({
+  btnRef,
+  job,
+  bot,
+  who,
+  messageId,
+}: {
+  btnRef: React.RefObject<HTMLButtonElement | null>;
+  job: NonNullable<MessageItem["job"]>;
+  bot?: string;
+  who?: string;
+  messageId: string | null;
+}) {
+  const store = getStore();
+  const state = store.getState();
+  const signed = resolveSignedSpecialist({
+    job,
+    chatBot: bot,
+    bots: state.bots,
+    who,
+  });
+  if (!signed) return null;
+  const open = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const sourceChat = bot || "buddy";
+    const leadBot = state.bots.find((b) => b.name === sourceChat) ?? state.bots.find((b) => b.name === "buddy");
+    const sourceLabel = leadBot?.display_name || who || "Manut";
+    const scroller = e.currentTarget.closest<HTMLElement>(".thread");
+    openSpecialistPath({
+      shopId: state.shops.current,
+      sourceChat,
+      sourceLabel,
+      messageId,
+      jobId: signed.jobId,
+      signedMemberId: signed.memberId,
+      signedMemberName: signed.displayName,
+      signedMemberRole: signed.role,
+      scrollTop: scroller ? scroller.scrollTop : null,
+      draftText: getDraft(sourceChat),
+      returnFocusSelector: messageId
+        ? `[data-row="${messageId}"] [data-testid="signed-reply-link"]`
+        : '[data-testid="signed-reply-link"]',
+    });
+    store.actions.openMemberPage(signed.memberId);
+  };
+  return (
+    <div className="msg-reply" data-testid="signed-reply-row">
+      <button
+        ref={btnRef}
+        type="button"
+        className="lk"
+        onClick={open}
+        aria-label={t("member.signedOpen", { name: signed.displayName })}
+        data-testid="signed-reply-link"
+        data-member={signed.memberId}
+        data-job={signed.jobId ?? ""}
+        data-msg={messageId ?? ""}
+      >
+        {t("member.signedBy", { name: signed.displayName })} · {t("member.viewSpecialist")}
+      </button>
+    </div>
+  );
+}
 
 /** The reply text the bubble shows: without the manut-agent blocks of a chat that turns them into chips. */
 function draftless(text: string, chatKey: string, streaming: boolean): string {

@@ -17,7 +17,14 @@ import { ChatTitle } from "../chat/ChatTitle";
 import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
 import { CloudChatPage, FeedCard } from "../cloud/CloudPages";
-import { companionShopOf, type SessionEndWhy } from "../cloud/ManutThread";
+import {
+  companionShopOf,
+  disambiguateMobileSpecialist,
+  SpecialistFollowProvider,
+  type MobileSpecialistFollow,
+  type MobileSpecialistSummary,
+  type SessionEndWhy,
+} from "../cloud/ManutThread";
 import { appStringsFrom, PhoneManutThread } from "../cloud/PhoneManutThread";
 import { readInFull } from "../cloud/needs";
 import { useCloudNeeds } from "../cloud/useCloudNeeds";
@@ -120,6 +127,8 @@ export interface FrameProps {
   unsupportedRoute?: string | null;
   /** Called when the person leaves the explicit unsupported-route notice for Home or Needs you. */
   onDismissUnsupportedRoute?: () => void;
+  /** Optional specialist summaries surfaced when following a signed reply in the Manut thread (UX C03, #1157). */
+  specialists?: readonly MobileSpecialistSummary[];
 }
 
 /** The frame before there is a chat to open: the brand's mark and name where the title is, and the page's own content. */
@@ -210,7 +219,7 @@ export function PhoneFrame(props: FrameProps) {
   );
 }
 
-function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired, unsupportedRoute = null, onDismissUnsupportedRoute }: FrameProps) {
+function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired, unsupportedRoute = null, onDismissUnsupportedRoute, specialists = [] }: FrameProps) {
   const m = s.mac;
   const f = words.frame;
   const shellWords = shellWordsOf(f);
@@ -1230,6 +1239,94 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     restoreLostFocus();
   }, [cloudNeedsState.needs, cloudNeedsState.answered, restoreLostFocus]);
 
+  // Connected specialist panel opened from a signed reply in ManutThread (UX C03, #1157).
+  // Kept above early returns to satisfy Rules of Hooks; ManutThread stays mounted so scroll, message, and draft survive Back.
+  const [specialistFollow, setSpecialistFollow] = useState<MobileSpecialistFollow | null>(null);
+  const [specialistReturn, setSpecialistReturn] = useState<{ readonly messageKey: string; readonly seq: number } | null>(null);
+  const specialistBackRef = useRef<HTMLButtonElement>(null);
+  const specialistPrevRole = useRef<"owner" | "helper" | null>(null);
+  const [specialistAccessChanged, setSpecialistAccessChanged] = useState(false);
+
+  const closeSpecialistPanel = useCallback(() => {
+    setSpecialistFollow((open) => {
+      if (!open) return null;
+      setSpecialistReturn((prev) => ({ messageKey: open.messageKey, seq: (prev?.seq ?? 0) + 1 }));
+      return null;
+    });
+    setSpecialistAccessChanged(false);
+  }, []);
+
+  useEffect(() => {
+    if (!specialistFollow) return;
+    specialistBackRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeSpecialistPanel();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [specialistFollow, closeSpecialistPanel]);
+
+  const activeWsRole = workspace?.role ?? null;
+  useEffect(() => {
+    const prev = specialistPrevRole.current;
+    specialistPrevRole.current = activeWsRole;
+    if (specialistFollow && prev === "owner" && activeWsRole === "helper") {
+      setSpecialistAccessChanged(true);
+    }
+    if (specialistFollow && (activeWsId === null || specialistFollow.shopId !== activeWsId)) {
+      setSpecialistFollow(null);
+      setSpecialistAccessChanged(false);
+    }
+  }, [activeWsId, activeWsRole, specialistFollow]);
+
+  const specialistFollowCtx = useMemo(
+    () => ({
+      specialists,
+      onFollow: (follow: MobileSpecialistFollow) => {
+        setSpecialistAccessChanged(false);
+        setSpecialistFollow(follow);
+      },
+      returnTo: specialistReturn,
+    }),
+    [specialists, specialistReturn],
+  );
+
+  const specialistDetail = useMemo(() => {
+    if (!specialistFollow) return null;
+    const match = specialists.find((sp) => sp.id === specialistFollow.specialistId) ?? null;
+    const displayName = match ? disambiguateMobileSpecialist(match, specialists) : specialistFollow.specialistName;
+    const role = match?.role || specialistFollow.specialistRole;
+    const status = match?.status ?? "removed";
+    const isHelper = workspace?.role === "helper";
+    const ownerName = workspace?.ownerName || "Owner";
+    const historyLabel =
+      status === "reassigned"
+        ? `Reassigned: ${specialistFollow.specialistName} signed this reply; ${match?.reassignedTo || "another specialist"} now handles this job.`
+        : status === "removed"
+          ? "Removed from the team. Past replies and job history stay kept here."
+          : status === "paused"
+            ? "Paused. Past replies stay here; starts nothing new until resumed."
+            : null;
+    const permitted = !isHelper || (match?.permitted !== false && !specialistAccessChanged);
+    const canActOnQuestion = Boolean(match?.openQuestion?.canAct && !isHelper && online);
+    return {
+      follow: specialistFollow,
+      match,
+      displayName,
+      role,
+      status,
+      isHelper,
+      ownerName,
+      historyLabel,
+      permitted,
+      canActOnQuestion,
+      leadName: match?.leadName || f["phone.manut"],
+    };
+  }, [specialistFollow, specialists, workspace?.role, workspace?.ownerName, specialistAccessChanged, online, f]);
+
   const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
   const barePractice = pill ? { words: shellWords, note: pill } : null;
   // Classify incoming routes explicitly so deferred deep links (#1006, #1007, #1012) show a calm notice with safe
@@ -2164,30 +2261,99 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       }
     >
       {cloudOn && session && page !== null && (
-        // Keeps the lifelong Manut thread mounted while signed in so switching to Home or More never drops an in-flight
-        // send, failed retry, attached file, or earlier-message scroll position (item 342c). Sign-out unmounts it cleanly.
-        <div style={{ display: cloudManut ? "contents" : "none" }} data-testid="companion-slot">
-          <PhoneManutThread
-            s={appS}
-            client={session.client}
-            workspaces={workspaces}
-            needsState={cloudNeedsState}
-            live={cloudLive}
-            visible={cloudManut}
-            now={now}
-            briefs={cloudBriefs}
-            offline={copy}
-            offlineWorkspaceId={workspace?.id ?? null}
-            keepWords={keepWords}
-            reason={offlineEn.reason}
-            ended={ended}
-            clock={clock}
-            call={{ on: calling && cloudManut, set: setCalling }}
-            onCanSend={onCloudCanSend}
-          />
+        // Keeps the lifelong Manut thread mounted while signed in so switching to Home, More, or a specialist panel never
+        // drops an in-flight send, failed retry, attached file, composer draft, or scroll position (item 342c, UX C03 #1157).
+        <div style={{ display: cloudManut && !specialistDetail ? "contents" : "none" }} data-testid="companion-slot">
+          <SpecialistFollowProvider value={specialistFollowCtx}>
+            <PhoneManutThread
+              s={appS}
+              client={session.client}
+              workspaces={workspaces}
+              needsState={cloudNeedsState}
+              live={cloudLive}
+              visible={cloudManut && !specialistDetail}
+              now={now}
+              briefs={cloudBriefs}
+              offline={copy}
+              offlineWorkspaceId={workspace?.id ?? null}
+              keepWords={keepWords}
+              reason={offlineEn.reason}
+              ended={ended}
+              clock={clock}
+              call={{ on: calling && cloudManut && !specialistDetail, set: setCalling }}
+              onCanSend={onCloudCanSend}
+            />
+          </SpecialistFollowProvider>
         </div>
       )}
-      {content}
+      {specialistDetail ? (
+        <section className="pf-scroll" role="region" aria-label={specialistDetail.displayName} data-testid="phone-specialist-panel">
+          <div className="pf-page" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+            <div>
+              <button
+                ref={specialistBackRef}
+                type="button"
+                className="btn"
+                style={{ minHeight: 44, minWidth: 44 }}
+                onClick={closeSpecialistPanel}
+                data-testid="phone-specialist-back"
+              >
+                {`Back to ${specialistDetail.leadName}`}
+              </button>
+            </div>
+            {specialistAccessChanged && (
+              <div className="banner warn" role="status" data-testid="phone-specialist-access-changed">
+                <span className="grow">Your access changed. Unavailable details and owner controls were removed.</span>
+              </div>
+            )}
+            <div className="box" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }} data-testid="phone-specialist-name">
+                {specialistDetail.displayName}
+              </h2>
+              {specialistDetail.role && (
+                <p className="mut" style={{ margin: 0 }} data-testid="phone-specialist-role">
+                  {specialistDetail.role}
+                </p>
+              )}
+              {specialistDetail.historyLabel && (
+                <p className="hint" role="status" style={{ margin: 0 }} data-testid="phone-specialist-history" data-history={specialistDetail.status}>
+                  {specialistDetail.historyLabel}
+                </p>
+              )}
+              <p className="mut" style={{ margin: 0 }} data-testid="phone-specialist-lead">
+                {`Main conversation: ${specialistDetail.leadName}`}
+              </p>
+              {specialistDetail.permitted && specialistDetail.match?.currentWork && (
+                <p style={{ margin: 0 }} data-testid="phone-specialist-work">
+                  {`Current work: ${specialistDetail.match.currentWork}`}
+                </p>
+              )}
+              {specialistDetail.permitted && specialistDetail.match?.jobTitle && (
+                <p className="mut" style={{ margin: 0 }} data-testid="phone-specialist-job">
+                  {`Linked job: ${specialistDetail.match.jobTitle}`}
+                </p>
+              )}
+              {specialistDetail.permitted && specialistDetail.match?.openQuestion && (
+                <div data-testid="phone-specialist-question">
+                  <p style={{ margin: 0 }}>{specialistDetail.match.openQuestion.summary}</p>
+                  <p className="mut" style={{ margin: 0 }} data-testid="phone-specialist-question-actor">
+                    {specialistDetail.canActOnQuestion
+                      ? specialistDetail.match.openQuestion.actorLabel
+                      : `Only ${specialistDetail.ownerName} can answer this question.`}
+                  </p>
+                </div>
+              )}
+              {specialistDetail.isHelper && (
+                <p className="hint" style={{ margin: 0 }} data-testid="phone-specialist-helper-note">
+                  {`Showing only permitted tasks for your role. Contact ${specialistDetail.ownerName} for owner controls.`}
+                </p>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : (
+        content
+      )}
     </MobileShell>
     </MobileHostProvider>
   );
