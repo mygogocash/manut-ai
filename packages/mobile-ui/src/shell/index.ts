@@ -27,7 +27,35 @@ export * from "../controls";
 // The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.
 export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
 export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";
-export { HomeComposer, HomeScreen, briefCard, composerState, greetName, leadWith, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
+export {
+  HomeComposer,
+  HomeScreen,
+  THAI_SURFACE_LABELS,
+  briefCard,
+  clearMobileHomeContexts,
+  clearMobileWorkspaceDrafts,
+  composerState,
+  dropMobileWorkspaceDraft,
+  greetName,
+  keepMobileHomeContext,
+  leadWith,
+  mobileSafeExcerpt,
+  mobileShopDisambiguator,
+  partOfDay,
+  readMobileHomeContext,
+  readMobileWorkspaceDraft,
+  resolveMobileHomeContext,
+  saveMobileWorkspaceDraft,
+  type HomeCard,
+  type HomeScreenProps,
+  type MobileDraftHold,
+  type MobileHomeContext,
+  type MobileHomeSignedReply,
+  type SourceReturnTarget,
+  type SurfaceFreshness,
+  type WorkCounts,
+  type WorkspaceSurfaceScope,
+} from "../screens/home";
 // The shared lifelong Manut thread and inline approval cards (item 342c).
 export {
   COMPANION_MESSAGE_MAX, companionShopOf, ManutThread, manutThreadApi, PASS_ON_MAX_CHARS, passable, timelineOf,

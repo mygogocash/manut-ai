@@ -40,6 +40,15 @@ import { SearchOverlay } from "../settings/SearchOverlay";
 import { SettingsSheet } from "../settings/SettingsSheet";
 import { useSettingsPrefs } from "../settings/useLook";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
+import {
+  clearMobileHomeContexts,
+  clearMobileWorkspaceDrafts,
+  keepMobileHomeContext,
+  mobileSafeExcerpt,
+  mobileShopDisambiguator,
+  resolveMobileHomeContext,
+  type MobileHomeContext,
+} from "../screens/home/chatHomeModel";
 import { pinTab, popOff, pushOnto, rootOf, topOf, type PinnedTab, type Stack, type TabId } from "../shell/model";
 import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
@@ -246,6 +255,20 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     if (askCard && active !== askCard) askCard.focus();
   }, []);
   const online = useOnline(handOffBeforeOffline);
+  const latestLiveHome = useRef<MobileHomeContext | null>(null);
+  // Clear retained mobile Home contexts and preserved drafts when the cloud session ends so private data is never left behind,
+  // and persist the latest live returning Home context outside the render phase.
+  useEffect(() => {
+    if (sessionOver) {
+      latestLiveHome.current = null;
+      clearMobileHomeContexts();
+      clearMobileWorkspaceDrafts();
+      return;
+    }
+    if (latestLiveHome.current && online && latestLiveHome.current.kind === "returning") {
+      keepMobileHomeContext(latestLiveHome.current);
+    }
+  });
   const appS = useMemo(() => appStringsFrom(s, f), [s, f]);
   const check = session?.account.check;
   const clearSession = session?.account.accountDeleted;
@@ -1767,6 +1790,93 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       cloudOn && cloudNeedsState.needs !== null && (!cloudNeedsState.needs.ok || cloudNeedsState.needs.problems.length > 0 || cloudNeedsState.needs.unreadable > 0)
         ? { offline: !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline" }
         : null;
+    // Project the Thai-first workspace Home chat context (UX H01, #1150) for the active cloud workspace or local Mac host.
+    const phoneShopId = workspace?.id ?? (machines.entries[0]?.id ? `mac:${machines.entries[0].id}` : "local");
+    const firstMacView = machines.entries[0]?.remote.view;
+    const firstMacName = firstMacView?.phase === "paired" ? firstMacView.machine?.status.name : undefined;
+    const phoneShopName = workspace?.name ?? firstMacName ?? f["phone.home"];
+    const phoneDisambiguator = workspace
+      ? mobileShopDisambiguator(
+          workspace.id,
+          workspace.name,
+          workspaces.map((w) => ({ id: w.id, name: w.name })),
+        )
+      : null;
+    const macWaitingCount = chats.filter((c) => c.row.state === "needs_you").length;
+    const totalWaiting = waiting.length + macWaitingCount;
+    const activeChat = chats[0] ?? null;
+    const hasReturning = Boolean(totalWaiting > 0 || activeChat || briefShown);
+    const liveWorkspaceContext: MobileHomeContext = {
+      scope: {
+        shopId: phoneShopId,
+        shopName: phoneShopName,
+        role: workspace?.role === "helper" ? "helper" : "owner",
+        refreshSeq: Math.floor(now / 1000),
+        refreshedAt: now,
+        status: !online ? "stale" : asksFailed ? "failed" : hasReturning ? "live" : "empty",
+        disambiguator: phoneDisambiguator,
+      },
+      counts: {
+        waitingJobs: totalWaiting + chats.filter((c) => c.row.state === "working").length,
+        openDecisions: totalWaiting,
+        unreadResults: briefShown ? 1 : 0,
+      },
+      kind: hasReturning ? "returning" : "empty",
+      currentThread: activeChat
+        ? {
+            title: activeChat.row.title,
+            target: { shopId: phoneShopId, chatKey: activeChat.row.chat },
+            onOpen: () => go({ kind: "chat", place: placeOf(activeChat) }, true),
+          }
+        : briefShown
+          ? {
+              title: f["phone.manut"],
+              target: { shopId: phoneShopId, chatKey: "manut" },
+              onOpen: () => go({ kind: "manut" }),
+            }
+          : null,
+      signedReply: briefShown ? { senderName: f["phone.manut"], excerpt: mobileSafeExcerpt(briefShown.card.text) } : null,
+      nextAction:
+        totalWaiting > 0
+          ? { label: f["phone.needsYou"], onRun: () => (cloudNeeds ? cloudNeeds.open() : go({ kind: "needs" })) }
+          : activeChat
+            ? { label: activeChat.row.title, onRun: () => go({ kind: "chat", place: placeOf(activeChat) }, true) }
+            : null,
+      reviewRoute: {
+        label: f["phone.needsYou"],
+        count: totalWaiting,
+        onOpen: () => (waiting.length > 0 && macWaitingCount === 0 ? go({ kind: "manut" }) : go({ kind: "needs" })),
+      },
+      starter: hasReturning
+        ? null
+        : {
+            label: f["phone.home"],
+            text: f["phone.askAnything"],
+            onPick: () => go({ kind: "manut" }),
+          },
+      destinations: {
+        navLabel: `${phoneShopName} · ${f["phone.home"]}`,
+        onChat: () => go({ kind: "home" }),
+        onJobs: () => go({ kind: "needs" }),
+        onResults: () => (briefShown ? openFeed() : go({ kind: "manut" })),
+        onCode: () => go({ kind: "more" }),
+        codeLabel: "Code",
+      },
+      retainedNotice: !online || asksFailed ? (asksFailed?.offline || !online ? cloudReadsEn.offline : cloudReadsEn.failed) : null,
+    };
+    latestLiveHome.current = !online || asksFailed ? null : liveWorkspaceContext;
+    const phoneWorkspaceContext = sessionOver
+      ? null
+      : resolveMobileHomeContext({
+          shopId: phoneShopId,
+          switching: false,
+          offline: !online || Boolean(asksFailed?.offline),
+          refreshFailed: Boolean(asksFailed && !asksFailed.offline),
+          live: liveWorkspaceContext,
+          retainedNotice: !online || asksFailed ? (asksFailed?.offline || !online ? cloudReadsEn.offline : cloudReadsEn.failed) : null,
+          retainedAt: now,
+          persist: false,
+        });
     const unread = asksFailed ? (
       <div className="pf-flat" data-testid="cloud-asks-failed">
         <p className="hint" role="status">{asksFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed}</p>
@@ -1777,7 +1887,8 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     ) : null;
     content = (
       <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go}
-        feed={unread ? <>{unread}{feed}</> : feed} cloudNeeds={cloudNeeds} cloudUnread={asksUnread} brief={briefShown} openFeed={openFeed} />
+        feed={unread ? <>{unread}{feed}</> : feed} cloudNeeds={cloudNeeds} cloudUnread={asksUnread} brief={briefShown} openFeed={openFeed}
+        workspaceContext={phoneWorkspaceContext} />
     );
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;

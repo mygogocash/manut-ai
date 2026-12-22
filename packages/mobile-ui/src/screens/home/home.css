@@ -155,3 +155,189 @@
   outline: 2px solid var(--aui-focus);
   outline-offset: -2px;
 }
+
+/* Thai-first workspace chat surface (UX H01, #1150): kit tokens only, 44px touch targets, Thai-safe 1.5 line-height. */
+.hs-ws {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.hs-ws-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+.hs-ws-shop {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.hs-ws-shop-name {
+  overflow-wrap: anywhere;
+}
+.hs-ws-tag {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--soft);
+  color: var(--mut);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  line-height: 1.5;
+}
+.hs-ws-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+.hs-ws-dest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.5;
+  transition: background-color var(--tr-hover);
+}
+.hs-ws-dest.active {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+.hs-ws-dest:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.hs-ws-count {
+  padding: 0 6px;
+  border-radius: var(--rad-pill);
+  background: var(--soft);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.hs-ws-retained {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-ws-provider,
+.hs-ws-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  min-width: 0;
+}
+.hs-ws-provider-msg {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-ws-thread {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+.hs-ws-thread:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.hs-ws-thread-title {
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-ws-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  background: var(--soft);
+  min-width: 0;
+}
+.hs-ws-reply-by {
+  color: var(--mut);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.5;
+}
+.hs-ws-reply-text {
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-ws-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.hs-ws-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--bg);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  font-weight: 500;
+  line-height: 1.5;
+  transition: background-color var(--tr-hover);
+}
+.hs-ws-btn.primary {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+.hs-ws-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pf-card.hs-ws-starter {
+  min-height: 44px;
+  gap: 4px;
+  padding: 12px 14px;
+  text-align: left;
+}
