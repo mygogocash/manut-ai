@@ -16,6 +16,7 @@ import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { AgentBoxTools, BuddySkipMark, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
+import { sendWords } from "../chat/box/sendWords";
 import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
@@ -103,7 +104,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offlineText={conn.trouble ? t("states.trouble.say") : away ? t("chat.connecting") : undefined}
           away={conn.away}
           maxChars={boxLimit()}
-          onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
+          // words alone go only while the box's own workspace is shown, as a main chat's (item 375)
+          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how))}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./chat` (or its old name `./thread`) here opens a sibling thread under the same bot, as it does in the bot's main chat
           onNewThread={bot.host || bot.status === "offline" ? undefined : (first) => void s.newThreadWith(bot.name, first)}

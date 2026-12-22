@@ -13,6 +13,7 @@ import { BuddyMayReach } from "../jobs/MayReach";
 import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "./box/AgentBox";
 import { slots } from "../features";
 import { chatScope } from "./box/scope";
+import { sendWords } from "./box/sendWords";
 import { canPickTeamModel, helpedShop } from "../lib/shops";
 import { BUDDY } from "../lib/lead";
 import { FirstRunAskCard } from "../onboarding/FirstRunAskCard";
@@ -111,7 +112,9 @@ export function Chat() {
           // the + menu lists a bot's plugins only when the runtime has any (and a Plugins page to manage them on)
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
-          onSend={(text, how) => void s.send(text, how)}
+          // words alone go only while the box's own workspace is shown: during a switch, or once another is shown, the box keeps them and
+          // says why (item 375)
+          onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how))}
           // the box's own workspace goes with it: its files are checked after Send, and a switch meanwhile must not send them to the
           // member of the same name in the workspace shown by then (item 375)
           onSendFiles={(text, files, how, _key, _taken, shop) => s.sendWithFiles(text, files, how, bot.name, shop)}
