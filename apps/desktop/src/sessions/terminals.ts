@@ -38,7 +38,7 @@ import { t as tr } from "../i18n";
 import type { SessionNote } from "../lib/notify";
 import { ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
 import { errText } from "./sessionErrors";
-import { SAID_MAX, OUT_MARK_MS, utf8, newConversationId, TERM_CONTINUES, SWITCH_KEEPS, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
+import { SAID_MAX, OUT_MARK_MS, utf8, newConversationId, TERM_CONTINUES, terminalResumeId, CODEX_ID_FIRST_MS, CODEX_ID_EVERY_MS } from "./sessionPure";
 import type { SessionsState, Term, TermIo } from "./sessionTypes";
 
 export type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
@@ -394,13 +394,13 @@ export function createTerminals(d: TerminalsDeps) {
     // the terminal view of a chat session does not decide the session's status; the chat does
     const ofChat = sessionMode(d.agents(), r) !== "terminal";
     // a TERMINALS Claude Code or Codex session that has its own conversation continues it: put back after a restart
-    // (by itself, once) and on Restart; Claude Code's terminal view of a chat continues the chat's conversation
+    // (by itself, once) and on Restart; a SWITCH_KEEPS chat's terminal view continues the chat's conversation
     if (!ofChat) termAgain.delete(id);
     const again = !ofChat && !!r.agentSession && TERM_CONTINUES.includes(r.agent);
     // a TERMINALS oh-my-hermes terminal is told its row's link (MANUT_TERMINAL_LINK): `omh` reopens by itself the
     // session it dropped in this terminal (after manut restarted, or on Restart), and no other program is told it
     const link = !ofChat && r.agent === "omh" && isLinkId(r.linkId) ? r.linkId : undefined;
-    let resume = again ? r.agentSession : r.agentSession && ofChat && SWITCH_KEEPS.includes(r.agent) ? r.agentSession : undefined;
+    let resume = terminalResumeId(r.agent, r.agentSession, ofChat);
     // any other Claude Code terminal starts a new conversation under an id manut makes, kept (once it started) so a
     // restart continues it
     let sessionId = !ofChat && !resume && r.agent === "claude" ? newConversationId() : undefined;

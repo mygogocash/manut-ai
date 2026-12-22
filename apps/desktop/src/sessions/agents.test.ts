@@ -47,7 +47,11 @@ describe("session agents", () => {
     // the Terminal toggle says whether the terminal view continues the conversation or starts fresh
     expect(terminalNote("claude")).toMatch(/continuing this conversation/);
     expect(terminalNote("codex")).toMatch(/continuing this conversation/);
-    expect(terminalNote("grok")).toMatch(/starts Grok fresh/i);
+    expect(terminalNote("opencode")).toMatch(/continuing this conversation \(--session\)/);
+    expect(terminalNote("grok")).toMatch(/continuing this conversation \(--resume\)/);
+    expect(terminalNote("gemini")).toMatch(/continuing this conversation \(--resume\)/);
+    expect(terminalNote("grok", false)).toMatch(/starts Grok fresh/i);
+    expect(terminalNote("omp")).toMatch(/starts oh-my-pi fresh/i);
     expect(terminalNote("omh")).toMatch(/new terminal/);
   });
 

@@ -256,11 +256,14 @@ pub fn dsh_turn_args(patch: &Path, session: Option<&str>) -> Result<Vec<OsString
 
 /// The arguments a TERMINALS session of agent `id` starts with, besides none: `--session-id <uuid>` for a new Claude
 /// Code conversation whose id manut made (`new_session`), so the same conversation can be continued after manut
-/// restarts; `--resume <uuid>` (Claude Code) or `resume <uuid>` (Codex, a thread id it wrote) to continue one; and
-/// the chat-era `--session <uuid>` for OmO ([`resume_args`]; an OmO terminal never starts since item 170, [`launch_with`]).
-/// Never both; every id must be a UUID; any other agent or shape is refused. oh-my-pi's terminal starts in its asking mode
-/// as its chat does ([`OMP_ASKS`], item 139): the app starts that program itself, and omp's own default would run every
-/// tool unasked in its own screen too. Its dialogs are then omp's own, which the person answers there.
+/// restarts; `--resume <uuid>` (Claude Code, Grok, Gemini CLI), `resume <uuid>` (Codex, a thread id it wrote),
+/// `--session <id>` (OpenCode, its `ses_...` conversation id) to continue one; and the chat-era `--session <uuid>` for
+/// OmO ([`resume_args`]; an OmO terminal never starts since item 170, [`launch_with`]). Never both; every id is checked
+/// strictly for that agent's shape (UUID for Claude Code, Codex, Grok and Gemini CLI; `ses_` plus safe ASCII characters
+/// for OpenCode) so no option flag or hostile text can enter argv. Any other agent or shape is refused. oh-my-pi's
+/// terminal starts in its asking mode as its chat does ([`OMP_ASKS`], item 139): the app starts that program itself,
+/// and omp's own default would run every tool unasked in its own screen too. Its dialogs are then omp's own, which the
+/// person answers there.
 pub fn terminal_args(id: &str, new_session: Option<&str>, resume: Option<&str>) -> Result<Vec<OsString>, String> {
     match (new_session, resume) {
         (None, None) if id == "omp" => Ok(vec![OMP_ASKS.into()]),
@@ -280,6 +283,18 @@ pub fn terminal_args(id: &str, new_session: Option<&str>, resume: Option<&str>) 
                 return Err("not a conversation id".into());
             }
             Ok(vec!["resume".into(), r.into()])
+        }
+        (None, Some(r)) if id == "opencode" => {
+            if !is_opencode_session_id(r) {
+                return Err("not a conversation id".into());
+            }
+            Ok(vec!["--session".into(), r.into()])
+        }
+        (None, Some(r)) if matches!(id, "grok" | "gemini") => {
+            if !is_uuid(r) {
+                return Err("not a conversation id".into());
+            }
+            Ok(vec!["--resume".into(), r.into()])
         }
         (None, Some(r)) => resume_args(id, r),
     }
@@ -305,6 +320,13 @@ pub fn is_uuid(s: &str) -> bool {
     let parts: Vec<&str> = s.split('-').collect();
     parts.len() == 5
         && parts.iter().zip([8, 4, 4, 4, 12]).all(|(p, n)| p.len() == n && p.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// An OpenCode conversation id (`ses_` followed by 1 to 124 ASCII letters, digits, `_` or `-`, matching
+/// `crate::acp_chat::is_acp_session_id`'s 128-byte cap while ruling out leading `-` flags and arbitrary words).
+pub fn is_opencode_session_id(s: &str) -> bool {
+    s.strip_prefix("ses_")
+        .is_some_and(|rest| (1..=124).contains(&rest.len()) && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
 }
 
 /// The allow-list entry for `id` (a built-in, else a generic ACP agent's row), or `None` for anything else (paths,
@@ -1330,9 +1352,9 @@ impl Sessions {
 
     /// Start allow-listed agent `agent` in `cwd`. Anything not in [`AGENTS`] is refused before a process
     /// exists. `account_env` is `accounts::session_env` for that agent: the chosen account's home variable,
-    /// or nothing. `new_session` (Claude Code) names the new conversation, `resume` (Claude Code, Codex) continues
-    /// one in the agent's own terminal UI ([`terminal_args`]); `link` (oh-my-hermes only) is the row's link id,
-    /// passed as `MANUT_TERMINAL_LINK` ([`terminal_env`]).
+    /// or nothing. `new_session` (Claude Code) names the new conversation, `resume` (Claude Code, Codex,
+    /// OpenCode, Grok, Gemini CLI) continues one in the agent's own terminal UI ([`terminal_args`]); `link`
+    /// (oh-my-hermes only) is the row's link id, passed as `MANUT_TERMINAL_LINK` ([`terminal_env`]).
     pub fn start_agent<F>(
         &self,
         agent_id: &str,
@@ -2566,15 +2588,20 @@ mod tests {
 
     /// A New session may open any agent as its terminal (the person picks Chat or Terminal), so `start_agent` takes
     #[test]
-    fn terminal_args_take_only_a_new_claude_id_or_a_claude_or_codex_one_to_continue() {
+    fn terminal_args_take_only_a_new_claude_id_or_a_supported_agent_one_to_continue() {
         for s in test_backends() {
         let id = "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70";
         let x = "01a1d060-4ab7-72b2-b02b-1dbee1d5f52c";
+        let oc = "ses_e34e28c01ffeKlpLA61p3XV1cy";
         let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
         assert_eq!(terminal_args("claude", None, None).unwrap(), Vec::<OsString>::new());
         assert_eq!(terminal_args("claude", Some(id), None).unwrap(), os(&["--session-id", id]));
         assert_eq!(terminal_args("claude", None, Some(id)).unwrap(), os(&["--resume", id]));
         assert_eq!(terminal_args("codex", None, Some(x)).unwrap(), os(&["resume", x]));
+        // item 258d: OpenCode, Grok and Gemini CLI continue their chat conversation in their own terminal
+        assert_eq!(terminal_args("opencode", None, Some(oc)).unwrap(), os(&["--session", oc]));
+        assert_eq!(terminal_args("grok", None, Some(x)).unwrap(), os(&["--resume", x]));
+        assert_eq!(terminal_args("gemini", None, Some(id)).unwrap(), os(&["--resume", id]));
         // item 139: oh-my-pi's terminal starts in its asking mode, written as the one argument its help prints; no other
         // agent's terminal gets it, and none gets a mode that skips asks
         assert_eq!(terminal_args("omp", None, None).unwrap(), os(&["--approval-mode=always-ask"]));
@@ -2582,20 +2609,62 @@ mod tests {
             assert_eq!(terminal_args(agent, None, None).unwrap(), Vec::<OsString>::new(), "{agent}");
         }
         // never both, and a new id only for Claude Code
-        assert!(terminal_args("claude", Some(id), Some(id)).is_err());
+        for agent in ["claude", "codex", "opencode", "grok", "gemini"] {
+            assert!(terminal_args(agent, Some(id), Some(id)).is_err(), "{agent}");
+        }
         for agent in ["codex", "grok", "pi", "omp", "omh", "opencode", "shell", "gemini"] {
             assert!(terminal_args(agent, Some(id), None).is_err(), "{agent}");
         }
-        for agent in ["grok", "pi", "omp", "omh", "opencode", "shell", "gemini"] {
+        for agent in ["pi", "omp", "omh", "shell", "qwen", "kimi", "copilot", "cline"] {
             assert!(terminal_args(agent, None, Some(id)).is_err(), "{agent}");
         }
-        for bad in ["", "--yolo", "x", "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f7", "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70 --yolo", "../0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70", "0e2c5a8e6c1b4f7e9a3d2b1c4d5e6f70"] {
-            assert!(terminal_args("claude", Some(bad), None).is_err(), "{bad:?}");
-            assert!(terminal_args("claude", None, Some(bad)).is_err(), "{bad:?}");
-            assert!(terminal_args("codex", None, Some(bad)).is_err(), "{bad:?}");
+        let too_long_oc = format!("ses_{}", "a".repeat(125));
+        let max_oc = format!("ses_{}", "a".repeat(124));
+        assert_eq!(terminal_args("opencode", None, Some(&max_oc)).unwrap(), os(&["--session", &max_oc]));
+        for bad in [
+            "",
+            "ses_",
+            "--yolo",
+            "-s",
+            "latest",
+            "5",
+            "x",
+            id,
+            "ses_abc --yolo",
+            "../ses_abc",
+            "ses_abc/def",
+            "ses_abc;rm",
+            "ses_abc\n",
+            "ses_é",
+            too_long_oc.as_str(),
+        ] {
+            assert!(terminal_args("opencode", None, Some(bad)).is_err(), "opencode {bad:?}");
+        }
+        for bad in [
+            "",
+            "--yolo",
+            "--always-approve",
+            "latest",
+            "5",
+            "x",
+            "my session title",
+            oc,
+            "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f7",
+            "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70 --yolo",
+            "../0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70",
+            "0e2c5a8e6c1b4f7e9a3d2b1c4d5e6f70",
+        ] {
+            assert!(terminal_args("claude", Some(bad), None).is_err(), "claude new {bad:?}");
+            assert!(terminal_args("claude", None, Some(bad)).is_err(), "claude resume {bad:?}");
+            assert!(terminal_args("codex", None, Some(bad)).is_err(), "codex {bad:?}");
+            assert!(terminal_args("grok", None, Some(bad)).is_err(), "grok {bad:?}");
+            assert!(terminal_args("gemini", None, Some(bad)).is_err(), "gemini {bad:?}");
         }
         assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], 80, 24, |_| {}).is_err());
         assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("opencode", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("grok", &std::env::temp_dir(), None, Some("--always-approve"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("gemini", &std::env::temp_dir(), None, Some("latest"), None, &[], 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
         }
     }

@@ -40,10 +40,18 @@ export function newConversationId(): string {
 
 /** TERMINALS agents that continue their own conversation after manut restarts (`claude --resume`, `codex resume`). */
 export const TERM_CONTINUES: readonly AgentId[] = ["claude", "codex"];
-/** Chat agents whose Terminal view continues the chat's own conversation and whose chat takes it back (item 258): Claude Code
- *  (`--resume <id>`) and Codex (`codex resume <id>`, read from `codex resume --help`: "Session id (UUID)"). No other agent's CLI
- *  was confirmed to take a session flag its chat's id fits, so theirs start fresh and the switch's words say so. */
-export const SWITCH_KEEPS: readonly AgentId[] = ["claude", "codex"];
+/** Chat agents whose Terminal view continues the chat's own conversation and whose chat takes it back (items 258,
+ *  258d): Claude Code (`--resume <uuid>`), Codex (`codex resume <uuid>`), OpenCode (`--session <ses_...>`), Grok
+ *  (`--resume <uuid>`) and Gemini CLI (`--resume <uuid>`), each confirmed from its own CLI help. Unconfirmed agents
+ *  still start fresh and the switch's tooltip says so. */
+export const SWITCH_KEEPS: readonly AgentId[] = ["claude", "codex", "opencode", "grok", "gemini"];
+/** Conversation id passed as `resume` when starting a terminal for `agent`: a continuing TERMINALS session (`!ofChat`)
+ *  uses `TERM_CONTINUES`, while a chat's terminal view (`ofChat`) uses `SWITCH_KEEPS`. */
+export function terminalResumeId(agent: AgentId, agentSession: string | undefined, ofChat: boolean): string | undefined {
+  if (!agentSession) return undefined;
+  if (!ofChat) return TERM_CONTINUES.includes(agent) ? agentSession : undefined;
+  return SWITCH_KEEPS.includes(agent) ? agentSession : undefined;
+}
 /** TERMINALS agents that reopen their own dropped session after manut restarts with no id from manut: oh-my-hermes
  *  (`omh`) is told its row's link (`MANUT_TERMINAL_LINK`, rule 11) and reopens the session it dropped under that
  *  terminal by itself (OMH's auto-resume), so it needs no conversation id. */
