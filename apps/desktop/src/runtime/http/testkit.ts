@@ -3,7 +3,7 @@
 // They stand where the desktop shell's `api_request`, `api_session_*` and `shop_cache_*` commands stand in the app
 // (shell.ts), so the tests run without a shell or a network.
 import { createCipheriv, createDecipheriv, webcrypto } from "node:crypto";
-import { openTransition, decideTransition, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
+import { openTransition, decideTransition, isNightWindow, type ApprovalRecord, decodeDecision, decodeRecord, encodeRecord, encodeStanding } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type ActionKind, type Trigger } from "@manut/routine-rules";
 import { confirm as confirmFact, correct as correctFact, emptyState, forget as forgetFact, notUsedReason, pick as pickFact, propose, remember as rememberFact, type Fact, type FactSource, type MemoryState, type Result } from "@manut/shop-memory";
 import { vi } from "vitest";
@@ -1515,7 +1515,7 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
         createdAt: iso(now()),
         lastRun: null,
         allowance: null,
-        allowable: routine.action === "reply" && routine.trigger.kind === "window" && routine.trigger.from > routine.trigger.to,
+        allowable: routine.action === "reply" && routine.trigger.kind === "window" && isNightWindow(routine.trigger.from, routine.trigger.to),
       };
       w.routines.push(view);
       if (createId !== undefined) {
@@ -1538,7 +1538,7 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       if (!routine) return { status: 404, json: { error: "not_found" } };
       const trigger = routine.trigger as { kind?: string; from?: string; to?: string };
       if (routine.action !== "reply") return { status: 409, json: { error: "not_a_reply_routine" } };
-      if (trigger.kind !== "window" || !trigger.from || !trigger.to || trigger.from <= trigger.to) return { status: 409, json: { error: "not_a_night_window" } };
+      if (trigger.kind !== "window" || !isNightWindow(trigger.from, trigger.to)) return { status: 409, json: { error: "not_a_night_window" } };
       routine.allowance ??= { id: "al-0001", scope: "order_status_reply", from: trigger.from, to: trigger.to, timeZone: routine.timeZone, grantedAt: iso(now()) };
       return { status: 200, json: { routine } };
     }),

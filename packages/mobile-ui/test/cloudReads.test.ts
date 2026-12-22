@@ -106,6 +106,28 @@ describe("reading the answers", () => {
     expect(feedSentence(WORDS, feed!.posts[0]!)).toBe("Pim answered 3 order questions overnight.");
   });
 
+  it("reads night morning-note counts for quiet nights, waiting replies, and failed sends", () => {
+    const feed = feedOf({
+      posts: [
+        { id: "n1", kind: "night.replied", member: "nam", at: "2026-12-05T01:00:00Z", opens: { routine: "r1" }, params: { routineId: "r1", count: 0 } },
+        { id: "n2", kind: "night.replied", member: "nam", at: "2026-12-05T01:01:00Z", opens: { routine: "r1" }, params: { routineId: "r1", count: 2, waiting: 1 } },
+        { id: "n3", kind: "night.replied", member: "nam", at: "2026-12-05T01:02:00Z", opens: { routine: "r1" }, params: { routineId: "r1", count: 2, waiting: 3 } },
+        { id: "n4", kind: "night.replied", member: "nam", at: "2026-12-05T01:03:00Z", opens: { routine: "r1" }, params: { routineId: "r1", count: 0, waiting: 1 } },
+        { id: "n5", kind: "night.replied", member: "nam", at: "2026-12-05T01:04:00Z", opens: { routine: "r1" }, params: { routineId: "r1", count: 0, failed: 1, waiting: -2 } },
+        { id: "n6", kind: "night.replied", member: "nam", at: "2026-12-05T01:05:00Z", opens: { routine: "r1" }, params: { routineId: "r1", count: 2, waiting: 1, failed: 2 } },
+      ],
+      next: null,
+    });
+    expect(feed?.posts.map((p) => feedSentence(WORDS, p))).toEqual([
+      "Nobody wrote last night.",
+      "Answered 2 last night. 1 is waiting for you.",
+      "Answered 2 last night. 3 are waiting for you.",
+      "1 is waiting for you from last night.",
+      "1 reply couldn't be confirmed last night. Open to check.",
+      "Answered 2 last night. 1 is waiting for you. 2 replies couldn't be confirmed last night. Open to check.",
+    ]);
+  });
+
   it("ends the session on any 401 and a 403 that is not the route's owner-only rule", () => {
     expect(endsSession({ status: 401, body: { error: "signed_out" } })).toBe(true);
     expect(endsSession({ status: 403, body: { error: "removed" } })).toBe(true);

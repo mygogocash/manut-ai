@@ -66,7 +66,7 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.night.isOn": "{from}から{to}までは、プロジェクト状況の返信を自動で送ります。それ以外は先に確認します。",
   "routines.night.turnOff": "オフにする",
   "routines.night.err.notReply": "夜間の自動返信は、お客様に返信するルーティンだけで使えます。",
-  "routines.night.err.notNight": "夜間の自動返信は、21:00から08:00のように日付をまたぐ時間帯で動くルーティンだけで使えます。",
+  "routines.night.err.notNight": "夜間の自動返信は、21:00から08:00のように日付をまたぐ12時間以内の時間帯で動くルーティンだけで使えます。",
   "routines.words.label": "新しいルーティンを自分の言葉で",
   "routines.words.read": "読み取る",
   "routines.words.reading": "読み取り中",

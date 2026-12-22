@@ -31,6 +31,14 @@ export const cloudReadsEn = {
   replyLabel: "Reply in this chat",
   replyUnknown: "We couldn't confirm this was sent. Check the chat before you send it again.",
   showEarlierUpdates: "Show earlier updates",
+  /** Morning-note fallback copy for night replies (item 374) when a host's FeedWords omits the optional mfeed.night.* keys. */
+  nightQuiet: "Nobody wrote last night.",
+  nightAnsweredWaitingOne: "Answered {count} last night. 1 is waiting for you.",
+  nightAnsweredWaitingMany: "Answered {count} last night. {waiting} are waiting for you.",
+  nightWaitingOne: "1 is waiting for you from last night.",
+  nightWaitingMany: "{waiting} are waiting for you from last night.",
+  nightFailedOne: "1 reply couldn't be confirmed last night. Open to check.",
+  nightFailedMany: "{failed} replies couldn't be confirmed last night. Open to check.",
   /** A post that opens a place says so to a screen reader, by the sentence it already shows and where it goes. */
   opensManut: "Opens Manut",
   opensMore: "Opens More",

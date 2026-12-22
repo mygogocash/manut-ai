@@ -24,14 +24,37 @@ export function whoOf(bots: readonly Pick<Bot, "name" | "display_name">[], post:
   return memberName(bots, memberOf(post));
 }
 
-const num = (v: string | number | undefined): number => (typeof v === "number" ? v : 0);
+const num = (v: string | number | undefined): number => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : 0);
+
+/** Main sentence and optional red-word error tail for a post (item 374: a failed night reply is shown in red words inside the
+ *  same morning note button, so keyboard and screen-reader users still read one sentence per post). */
+export function sentenceParts(post: UpdatePost, who: string): { main: string; error: string | null } {
+  // A daily summary says Manut's own words (item 333b), which the API masked and capped; every other kind its fixed sentence.
+  if (post.kind === "summary") return { main: post.text ?? "", error: null };
+  const count = num(post.params.count);
+  if (post.kind === "night.replied") {
+    const waiting = num(post.params.waiting);
+    const failed = num(post.params.failed);
+    if (count === 0 && waiting === 0 && failed === 0) return { main: t("mfeed.night.quiet"), error: null };
+    let main = "";
+    if (count > 0 && waiting > 0) {
+      main = waiting === 1 ? t("mfeed.night.answeredWaitingOne", { count }) : t("mfeed.night.answeredWaitingMany", { count, waiting });
+    } else if (count > 0) {
+      main = t("mfeed.kind.night.replied", { who, count });
+    } else if (waiting > 0) {
+      main = waiting === 1 ? t("mfeed.night.waitingOne") : t("mfeed.night.waitingMany", { waiting });
+    }
+    const error = failed > 0 ? (failed === 1 ? t("mfeed.night.failedOne") : t("mfeed.night.failedMany", { failed })) : null;
+    return { main, error };
+  }
+  const key = `mfeed.kind.${post.kind}` as Key;
+  return { main: t(key, { who, count, hours: num(post.params.hours), percent: num(post.params.percent) }), error: null };
+}
 
 /** The one sentence a post says, from the dictionaries, with the member's name and its counts. */
 export function sentence(post: UpdatePost, who: string): string {
-  // A daily summary says Manut's own words (item 333b), which the API masked and capped; every other kind its fixed sentence.
-  if (post.kind === "summary") return post.text ?? "";
-  const key = `mfeed.kind.${post.kind}` as Key;
-  return t(key, { who, count: num(post.params.count), hours: num(post.params.hours), percent: num(post.params.percent) });
+  const { main, error } = sentenceParts(post, who);
+  return main && error ? `${main} ${error}` : main || error || "";
 }
 
 /** The daily summary's line on what it spends (item 333b): the most one day can cost, in baht to the satang, from the call's token

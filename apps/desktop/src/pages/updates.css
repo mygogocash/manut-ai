@@ -45,6 +45,9 @@
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+.mpage .mfeed-night-err {
+  color: var(--danger);
+}
 .mpage .mfeed-when,
 .mpage .mfeed-seen {
   margin: 0;

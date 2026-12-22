@@ -5,7 +5,7 @@ import { standInProvider } from "../src/model-provider";
 import { PAUSED_REMINDER_MS, routineStateKey } from "../src/routine-store";
 import { nightOf, nightReplyKey, type RoutineView } from "../src/routines";
 import { tenantCall, tenantStub } from "../src/tenant-data";
-import { MAX_POSTS, type UpdateDraft, type UpdatePost } from "../src/update-store";
+import { dayCounts, MAX_POSTS, type UpdateDraft, type UpdatePost } from "../src/update-store";
 import { runWorker } from "../src/workers";
 import { tenantSession } from "./authenticated-fixtures";
 import {
@@ -94,6 +94,8 @@ describe("the store", () => {
       { ...jobDone(at), params: { taskId: "Khun Nok asked where" } },
       { kind: "job.failed", member: "ton", at, opens: { task: "t-1" }, params: { reason: "The customer said no" } },
       { kind: "night.replied", member: "nam", at, opens: { routine: "rt-1" }, params: { count: "three" } },
+      { kind: "night.replied", member: "nam", at, opens: { routine: "rt-1" }, params: { count: 0, waiting: -1 } },
+      { kind: "night.replied", member: "nam", at, opens: { routine: "rt-1" }, params: { count: 0, failed: "one" } },
       { kind: "budget.near", member: "manut", at, opens: { page: "budget" }, params: { percent: 180, month: "2026-12" } },
       { ...jobDone(at), kind: "message.said" },
       { ...jobDone(at), member: "Nok" },
@@ -182,6 +184,29 @@ describe("the store", () => {
     await post(shop.tenant, night(after));
     const posts = (await feed(owner)).body.posts;
     expect(posts.map((one) => [one.at, one.params.count])).toEqual([[new Date(after).toISOString(), 1], [new Date(before).toISOString(), 1]]);
+  });
+
+  it("merges answered, waiting, failed and quiet-night counts on one night.replied line and counts only answers for daily summary", async () => {
+    const { shop, owner } = await ownedShop();
+    const at = Date.UTC(2026, 11, 5, 15, 0, 0);
+    const merge = nightReplyKey("rt-night", at);
+    const base = { kind: "night.replied", member: "nam", opens: { routine: "rt-night" }, merge };
+    // Quiet night first (0 answered), then 2 answered, 1 waiting, and 1 failed merge into one morning note.
+    expect((await post(shop.tenant, { ...base, at, params: { routineId: "rt-night", count: 0 } })).status).toBe(200);
+    expect((await post(shop.tenant, { ...base, at: at + 60_000, params: { routineId: "rt-night", count: 0 } })).status).toBe(200);
+    let posts = (await feed(owner)).body.posts;
+    expect(posts.map((one) => [one.kind, one.params])).toEqual([["night.replied", { routineId: "rt-night", count: 0 }]]);
+    // Quiet night alone contributes 0 to daily summary counts.
+    expect(dayCounts(posts, at - 1000, at + 120_000)).toEqual({});
+
+    expect((await post(shop.tenant, { ...base, at: at + 120_000, params: { routineId: "rt-night", count: 2 } })).status).toBe(200);
+    expect((await post(shop.tenant, { ...base, at: at + 180_000, params: { routineId: "rt-night", count: 0, waiting: 1 } })).status).toBe(200);
+    expect((await post(shop.tenant, { ...base, at: at + 240_000, params: { routineId: "rt-night", count: 0, failed: 1 } })).status).toBe(200);
+    posts = (await feed(owner)).body.posts;
+    expect(posts.map((one) => [one.kind, one.params])).toEqual([
+      ["night.replied", { routineId: "rt-night", count: 2, waiting: 1, failed: 1 }],
+    ]);
+    expect(dayCounts(posts, at - 1000, at + 300_000)).toEqual({ "night.replied": 2 });
   });
 
   it("keeps a page's boundary where it was when a post above it moves, so the next page repeats and hides nothing", async () => {

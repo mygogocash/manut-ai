@@ -741,7 +741,7 @@ async function nightShop(): Promise<{ s: Owned; routine: RoutineView; messageId:
   expect((await admin("POST", "/v1/admin/pilot/payments", { tenant: s.shop.tenant, orderRef: "ORD-1042",
     amountSatang: 45_000, promptPayId: "0812345678" })).status).toBe(200);
   const made = await asSession<{ routine: RoutineView }>(s.owner, "POST", "/v1/routines",
-    { name: "Answer order questions", action: "reply", trigger: { kind: "window", from: "12:02", to: "11:58" } });
+    { name: "Answer order questions", action: "reply", trigger: { kind: "window", from: "21:00", to: "08:00" } });
   expect(made.status, JSON.stringify(made.body)).toBe(200);
   const routine = made.body.routine;
   expect((await asSession(s.owner, "POST", "/v1/routines/allowance",

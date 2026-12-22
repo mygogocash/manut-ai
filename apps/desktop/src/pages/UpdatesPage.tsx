@@ -34,7 +34,7 @@ import {
   memberOf,
   readable,
   rememberItWasMe,
-  sentence,
+  sentenceParts,
   UPDATES_SHOWN,
   whenOf,
   whoOf,
@@ -119,7 +119,7 @@ function OfferCard({ row, o }: { row: RoutineRow; o: OfferCardsProps }) {
 
 function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
   const who = whoOf(p.bots, post);
-  const said = sentence(post, who);
+  const parts = sentenceParts(post, who);
   const device = post.kind === "device.new";
   const rested = device && p.seen.has(post.id);
   return (
@@ -128,7 +128,13 @@ function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
         <Avatar bot={memberOf(post)} size={28} />
         <div className="mfeed-body">
           <button type="button" className="mfeed-open" onClick={() => p.onOpen(destinationOf(post))} data-testid="upd-open">
-            {said}
+            {parts.main}
+            {parts.main && parts.error ? " " : null}
+            {parts.error && (
+              <span className="mfeed-night-err" data-testid="upd-night-err">
+                {parts.error}
+              </span>
+            )}
           </button>
           <time className="mfeed-when" dateTime={new Date(post.at).toISOString()}>
             {whenOf(post.at, p.nowMs)}
