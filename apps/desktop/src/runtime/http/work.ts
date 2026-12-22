@@ -207,14 +207,16 @@ const WORKER_TASK = /^worker-task-./;
 const BOOKS_TITLE = "Books to Google Sheets for ";
 
 /** Why the job named `id` cannot be done again with a note, as the API would refuse it, or null when it can: `not_found` for no
- *  such job in the read, `running` while its newest run can act or waits on the owner's answer, `not_redoable` for a task that is
- *  not a member's job, and for Ton's append. Whether the person owns the shop is the host's to check. */
-export function redoRefusal(s: ShopSnapshot, id: string, nowMs: number): "not_found" | "running" | "not_redoable" | null {
+ *  such job in the read, `unconfirmed` when an external action's outcome is unknown (reconcile first so nothing duplicates),
+ *  `running` while its newest run can act, waits on the owner's answer, or an approved send is dispatching, and `not_redoable`
+ *  for a task that is not a member's job or Ton's append. Whether the person owns the shop is the host's to check. */
+export function redoRefusal(s: ShopSnapshot, id: string, nowMs: number): "not_found" | "unconfirmed" | "running" | "not_redoable" | null {
   const task = shownTasks(s).find((x) => x.id === id);
   if (!task) return "not_found";
   if (!WORKER_TASK.test(task.id) || memberOf(task) === TEAM || task.title.startsWith(BOOKS_TITLE)) return "not_redoable";
+  if (mayHaveGone(task)) return "unconfirmed";
   const last = task.attempts.at(-1);
-  if (taskRunning(task, nowMs) || last?.outcome === "awaiting_owner") return "running";
+  if (taskRunning(task, nowMs) || last?.outcome === "awaiting_owner" || task.actions.some((a) => a.state === "dispatching")) return "running";
   return null;
 }
 

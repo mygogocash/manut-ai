@@ -25,9 +25,16 @@ export interface BackgroundStopEntry {
   status: BackgroundStopStatus;
 }
 
+/** Confirmed Stop fence recorded per workspace and job so late or out-of-order reads never resurrect a stopped job (#1156). */
+export interface StoppedJobFence {
+  readonly at: number;
+  readonly rev: number | null;
+}
+
 // `attempt` is the next send's attempt number: a Stop deferred mid-retry keeps its place so the retry limit is not restarted.
 const queued = new Map<string, { runtime: string; shop: string; jobId: string; attempt: number }>();
 const statuses = new Map<string, { runtime: string; shop: string; jobId: string; status: BackgroundStopStatus }>();
+const stoppedFences = new Map<string, { runtime: string; shop: string; jobId: string; fence: StoppedJobFence }>();
 // Stop requests on their way, one per runtime, workspace and job and holding the session epoch they began in. The canvas and the host
 // both send Stops, and a job reopened while the host's request is out would otherwise start a second one beside it.
 const flights = new Map<string, number>();
@@ -219,7 +226,42 @@ export function stopStatusesForShop(shop: string | null): BackgroundStopEntry[] 
   return out;
 }
 
-/** Clears every queued stop, held background status, and pending background retry timer (sign-out and test teardown). */
+/** Records that `(shop, jobId)` was confirmed stopped at `(at, rev)` so stale polls cannot resurrect it across unmounts (#1156). */
+export function recordStoppedFence(shop: string | null, jobId: string, at: number, rev: number | null = null): void {
+  const runtime = runtimeKind();
+  const target = normShop(shop);
+  const key = keyOf(runtime, target, jobId);
+  const prev = stoppedFences.get(key)?.fence;
+  const nextFence: StoppedJobFence = prev
+    ? {
+        at: Math.max(prev.at, at),
+        rev:
+          rev !== null && prev.rev !== null
+            ? Math.max(prev.rev, rev)
+            : (rev ?? prev.rev),
+      }
+    : { at, rev };
+  if (stoppedFences.has(key)) {
+    stoppedFences.delete(key);
+  } else {
+    let scoped = 0;
+    let oldest: string | undefined;
+    for (const [k, entry] of stoppedFences) {
+      if (entry.runtime !== runtime || entry.shop !== target) continue;
+      scoped += 1;
+      if (oldest === undefined) oldest = k;
+    }
+    if (scoped >= STOP_QUEUE_MAX && oldest !== undefined) stoppedFences.delete(oldest);
+  }
+  stoppedFences.set(key, { runtime, shop: target, jobId, fence: nextFence });
+}
+
+/** Reads the confirmed Stop fence for `(shop, jobId)` on the active runtime, or null if none is recorded. */
+export function getStoppedFence(shop: string | null, jobId: string): StoppedJobFence | null {
+  return stoppedFences.get(keyOf(runtimeKind(), shop, jobId))?.fence ?? null;
+}
+
+/** Clears every queued stop, held background status, stop fence, and pending background retry timer (sign-out and test teardown). */
 export function resetStopQueue(): void {
   // A Stop request still on its way from the closed session answers nobody: its holder compares this epoch after the await.
   stopEpoch += 1;
@@ -227,6 +269,7 @@ export function resetStopQueue(): void {
   for (const timer of bgTimers.values()) clearTimeout(timer);
   bgTimers.clear();
   flights.clear();
+  stoppedFences.clear();
   if (queued.size > 0) queued.clear();
   if (statuses.size > 0) statuses.clear();
   if (changed) notify();

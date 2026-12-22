@@ -475,3 +475,117 @@
 .draft-steps {
   margin-top: 6px;
 }
+
+/* Plan review before starting, live status metadata, and middle-step recovery (#1156). */
+.cv-updated,
+.cv-version {
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+}
+.cv-source-back {
+  font-size: var(--fs-13);
+}
+.cv-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+}
+.cv-plan-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cv-plan-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.cv-plan-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.4;
+}
+.cv-plan-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--fs-13);
+}
+.cv-plan-sections,
+.cv-plan-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.cv-plan-block,
+.cv-plan-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.cv-plan-label {
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+.cv-plan-text {
+  margin: 0;
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.cv-plan-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-13);
+}
+.cv-plan-item {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cv-plan-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cv-recovery {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cv-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  font-size: var(--fs-13);
+}
+.cv-evidence-title {
+  font-weight: 600;
+}
+.cv-evidence-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--aui-muted);
+}
