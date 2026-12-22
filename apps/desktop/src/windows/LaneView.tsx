@@ -1,10 +1,10 @@
-import { Button, Checkbox } from "@manut/ui-kit";
+import { Banner, Button, Checkbox, Tag } from "@manut/ui-kit";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
 import type { WindowBridge } from "./bridge";
-import { askKey, CLOSING_NOTES, withCore, type CoreAskNote, type CoreFeed, type FeedState, type HeldView } from "./coreFeed";
+import { askKey, CLOSING_NOTES, feedRecoveryInfo, withCore, type CoreAskNote, type CoreFeed, type FeedState, type HeldView } from "./coreFeed";
 import { createHeldSends, type HeldList, type HeldSends } from "./heldSends";
 import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
@@ -672,6 +672,7 @@ function Box({ state, waiting, actions }: { state: LaneState; waiting: boolean; 
  *  developer's view shows the pane at once, from what main already published. */
 export function LaneView({ view, state, waiting, actions, pane, scope = "lane", codeView, core = null, acts = false, heldList = NO_HELD_LIST, heldSends = null }: { view: LaneSnapshot; state: LaneState; waiting: boolean; actions: LaneActions; pane?: PaneActions | null; scope?: string; codeView: CodeView; core?: CoreCards | null; acts?: boolean; heldList?: HeldList; heldSends?: HeldSends | null }) {
   const withPane = showsCode(codeView) && !!pane && !!view.side;
+  const recovery = feedRecoveryInfo(core?.state ?? null, waiting, heldList.items.length);
   // When main switches from Developer to Simple while focus was inside the detached pane, move focus cleanly to the composer
   // (or Return button) so keyboard focus is never left on document.body (UX G05, #1113).
   const hadPane = useRef(withPane);
@@ -701,6 +702,34 @@ export function LaneView({ view, state, waiting, actions, pane, scope = "lane", 
         <p className="lane-banner" role="status" data-testid="second-waiting">
           {t(acts ? "second.noteWaitingCore" : "second.noteWaiting")}
         </p>
+      )}
+      {recovery.showNotice && !waiting && (
+        <div className="lane-recovery" data-testid="second-recovery" data-recovery={recovery.kind} data-history={recovery.history}>
+          <Banner
+            tone={recovery.kind === "interrupted" ? "bad" : recovery.kind === "reconnecting" ? "info" : "warn"}
+            testId="second-recovery-banner"
+          >
+            <Tag
+              tone={recovery.kind === "queued" ? "wait" : recovery.kind === "interrupted" ? "bad" : recovery.kind === "reconnecting" ? "work" : "wait"}
+              testId="second-recovery-tag"
+            >
+              {recovery.kind === "reconnecting"
+                ? t("resume.state.reconnecting")
+                : recovery.kind === "queued"
+                  ? `${t("resume.state.queued")} #1/${recovery.queuedCount}`
+                  : recovery.kind === "interrupted"
+                    ? t("resume.state.interrupted")
+                    : t("resume.history.truncated")}
+            </Tag>{" "}
+            {recovery.kind === "reconnecting"
+              ? t("resume.second.reconnecting")
+              : recovery.kind === "queued"
+                ? t("resume.second.queued", { pos: 1, total: recovery.queuedCount })
+                : recovery.kind === "interrupted"
+                  ? t("resume.detail.interrupted")
+                  : t("resume.second.truncated")}
+          </Banner>
+        </div>
       )}
       <div className={withPane ? "lane-body with-pane" : "lane-body"} data-code-view={codeView}>
         <div className="lane-col">

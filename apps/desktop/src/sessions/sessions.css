@@ -2158,3 +2158,110 @@ body.split-dragging .xterm {
   font-weight: 600;
   white-space: nowrap;
 }
+
+/* Restart survival and safe recovery banner (UX E07, #1121). */
+.ss-recovery {
+  width: min(var(--thread-w), calc(100% - 56px));
+  margin: 0 auto 8px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ss-recovery-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.ss-recovery-proc {
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--ink);
+}
+.ss-recovery-detail {
+  display: block;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  color: var(--body);
+  overflow-wrap: anywhere;
+}
+.ss-recovery-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ss-recovery-link:focus-visible,
+.ss-recovery-draft-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .ss-recovery-link:hover {
+    color: var(--ink);
+  }
+}
+.ss-recovery-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--raise1);
+}
+.ss-recovery-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ss-recovery-draft-title {
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--ink);
+}
+.ss-recovery-link {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.ss-recovery-draft-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 108px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  resize: vertical;
+}
+.ss-recovery-draft-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ss-recovery-draft-note {
+  flex: 1 1 200px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  line-height: 1.4;
+}
+.ss-recovery-notice {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--muted);
+}

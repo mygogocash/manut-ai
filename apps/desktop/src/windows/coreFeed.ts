@@ -936,3 +936,26 @@ export function withCore(items: readonly ViewItem[], rows: readonly ViewItem[]):
   }
   return [...older, ...merged, ...asks].slice(-FEED_ROWS);
 }
+
+export interface FeedRecoveryInfo {
+  readonly kind: "live" | "reconnecting" | "queued" | "interrupted";
+  readonly history: "complete" | "truncated";
+  readonly queuedCount: number;
+  readonly showNotice: boolean;
+}
+
+/** Derive restart/reconnection and history-truncation recovery state for a detached lane window (UX E07, #1121). */
+export function feedRecoveryInfo(feed: Pick<FeedState, "status" | "cut" | "older"> | null, waiting: boolean, heldCount: number): FeedRecoveryInfo {
+  const safeHeld = Math.max(0, Math.min(50, heldCount));
+  const history: FeedRecoveryInfo["history"] = feed && (feed.cut || feed.older === "in_main") ? "truncated" : "complete";
+  if (waiting || feed?.status === "reading") {
+    return { kind: "reconnecting", history, queuedCount: safeHeld, showNotice: true };
+  }
+  if (feed?.status === "failed") {
+    return { kind: "interrupted", history, queuedCount: safeHeld, showNotice: true };
+  }
+  if (safeHeld > 0) {
+    return { kind: "queued", history, queuedCount: safeHeld, showNotice: true };
+  }
+  return { kind: "live", history, queuedCount: 0, showNotice: history === "truncated" };
+}
