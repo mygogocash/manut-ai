@@ -7,6 +7,7 @@ import type { AgentBox, Bot } from "../lib/protocol";
 import type { AgentId } from "../sessions/agents";
 import { askText, type Actions, type ApprovalItem, type Ask, type BoxChange, type Chat, type ClarifyItem, type OutFile } from "../state/store";
 import { riskOf } from "../chat/cards/risk";
+import { parsePhotoReadAsk, PHOTO_READ_OPERATION } from "../computer/photoReadGrant";
 import { maskCommand, revealHidden, showCommand } from "../lib/secrets";
 import { asksOf, memberStatus } from "./team";
 
@@ -187,9 +188,19 @@ export function newChatBox(box: AgentBox, pick: BoxChange): AgentBox {
  *  (item 121: not one shown as it is because it may hold a key, nor one that holds hidden characters). Every other ask is
  *  settled on its card, after Look first.
  *  Either way it goes through the one approval path the card uses (chat/cards/respond.ts). */
+function isPhotoReadApproval(item: ApprovalItem): boolean {
+  return (
+    item.approvalKind === PHOTO_READ_OPERATION ||
+    item.command.startsWith(`${PHOTO_READ_OPERATION}:`) ||
+    (item.tool?.kind === "read" && item.tool.name === PHOTO_READ_OPERATION) ||
+    parsePhotoReadAsk(item) !== null
+  );
+}
+
 export function canApproveHere(item: ApprovalItem | ClarifyItem): item is ApprovalItem {
   return (
     item.kind === "approval" &&
+    !isPhotoReadApproval(item) &&
     item.choices.includes("once") &&
     item.command.trim() !== "" &&
     !item.plan &&
@@ -214,6 +225,16 @@ function plainCommand(item: ApprovalItem): boolean {
  *  question. */
 export function askLines(item: ApprovalItem | ClarifyItem): { title: string; action: string | null; whole: boolean } {
   if (item.kind === "clarify") return { title: askText(item), action: null, whole: false };
+  if (isPhotoReadApproval(item)) {
+    const parsed = parsePhotoReadAsk(item);
+    return {
+      title: parsed ? parsed.purpose : revealHidden(item.title) || t("folderPerm.photo.title"),
+      action: parsed
+        ? `${t("folderPerm.photo.operationValue")} · ${parsed.folderName}`
+        : t("folderPerm.photo.operationValue"),
+      whole: false,
+    };
+  }
   // as its card shows it: a browser write's sentence exactly as typed, any other command whole with only its keys masked
   // (maskCommand, item 117), each with every character that does not show as a visible mark (item 121)
   const action = item.command.trim() ? (item.whole ? revealHidden(item.command) : maskCommand(item.command)) : null;

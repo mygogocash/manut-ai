@@ -25,7 +25,8 @@ import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, buttonId, checkApprovalStatus, EXPIRED_LABEL, expiredLabel, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { getOperationRecord, subscribeOperationLedger } from "./reconcileOp";
-import { shopAskLines } from "../../lib/shops";
+import { helpedShop, shopAskLines } from "../../lib/shops";
+import { cachedHelperPlace, deriveStoreAccessSnapshot } from "../../pages/helperAccess";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
 import { t } from "../../i18n";
@@ -628,25 +629,51 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // Scoped single-use photo-read approval (item #1161, UX I01): renders PhotoReadCard with member, purpose,
   // exact folder, operation, duration/expiry, unsupported-platform disabled Allow, and approval-core + Rust boundary.
   if (photoAsk) {
-    const shopRow = item.shop ? state.shops.list.find((r) => r.id === item.shop?.id) : null;
-    const shopLeft = item.shop ? state.shops.left.some((l) => l.id === item.shop?.id) : false;
-    const photoActor: PhotoReadActor = item.shop
-      ? state.shops.loaded && (!shopRow || shopLeft)
-        ? { id: "removed", role: "helper", authorized: false }
-        : {
-            id: shopRow?.role === "owner" || item.shop.role === "owner" ? "owner" : "helper",
-            role: (shopRow?.role ?? item.shop.role) === "owner" ? "owner" : "helper",
-            authorized: !kept && !outdated && !elsewhere && (shopRow?.role ?? item.shop.role) === "owner",
-          }
-      : { id: "owner", role: "owner", authorized: !kept && !outdated && !elsewhere };
+    const derivePhotoActor = (st: { readonly shops: typeof state.shops }, target: ApprovalItem): PhotoReadActor => {
+      const blocked = kept || !!target.outdated || elsewhere || !!target.resolved || !!target.expired;
+      if (target.shop) {
+        const left = st.shops.left.some((l) => l.id === target.shop!.id);
+        const wrongShop = st.shops.current !== null && st.shops.current !== target.shop.id;
+        if (left || wrongShop) return { id: "blocked", role: "helper", authorized: false };
+        const snap = deriveStoreAccessSnapshot(st.shops, target.shop.id, {
+          place: cachedHelperPlace(target.shop.id),
+          nowMs: Date.now(),
+          fallbackShop: { name: target.shop.name, owner: target.shop.owner, role: target.shop.role },
+        });
+        const isOwner = snap !== null && snap.role === "owner" && !snap.left && !snap.refreshFailed;
+        return { id: isOwner ? "owner" : "helper", role: isOwner ? "owner" : "helper", authorized: !blocked && isOwner };
+      }
+      if (helpedShop(st.shops) !== null) {
+        return { id: "helper", role: "helper", authorized: false };
+      }
+      if (st.shops.current !== null && st.shops.left.some((l) => l.id === st.shops.current)) {
+        return { id: "removed", role: "helper", authorized: false };
+      }
+      return { id: "owner", role: "owner", authorized: !blocked };
+    };
+    const photoActor = derivePhotoActor(state, item);
+    const expectedRev = item.revision ?? 1;
+    const expectedCmd = item.command;
+    const resolveLivePhotoActor = (): PhotoReadActor => {
+      const liveState = getStore().getState();
+      const liveItem = liveState.chats[bot]?.items.find((i): i is ApprovalItem => i.kind === "approval" && i.id === item.id);
+      if (!liveItem || (liveItem.revision ?? 1) !== expectedRev || liveItem.command !== expectedCmd) {
+        return { id: "stale", role: "helper", authorized: false };
+      }
+      return derivePhotoActor(liveState, liveItem);
+    };
     return (
       <>
         <PhotoReadCard
           ask={photoAsk}
           actor={photoActor}
+          resolveLiveActor={resolveLivePhotoActor}
           onSettled={(res) => {
             if (res.ok) {
-              void settleApproval(getStore(), bot, item, res.kind === "read_once" ? "once" : "deny", undefined, { from: "card" });
+              void settleApproval(getStore(), bot, item, res.kind === "read_once" ? "once" : "deny", undefined, {
+                from: "card",
+                ...(item.shop?.id ? { shop: item.shop.id } : {}),
+              });
             }
           }}
         />

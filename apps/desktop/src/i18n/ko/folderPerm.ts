@@ -14,6 +14,7 @@ export const folderPerm: Record<keyof typeof en, string> = {
   "folderPerm.photo.durationOnce": "1회 읽기 · 최대 {minutes}분 · 만료 {expires}",
   "folderPerm.photo.scopeNote": "하나의 작업과 하나의 폴더에만 적용됩니다. 1회 읽기 직후 접근이 종료되며 백그라운드 접근이나 원본 이미지 보관은 없습니다.",
   "folderPerm.photo.allowDisabled": "1회 읽기 허용",
+  "folderPerm.photo.confirmAllow": "1회 읽기 확정",
   "folderPerm.photo.decline": "거절",
   "folderPerm.photo.defer": "나중에 결정",
   "folderPerm.photo.reopen": "요청 다시 열기",

@@ -774,12 +774,12 @@ export function ActivityPage() {
       exportBusy={exportBusy}
       onExport={onExport}
       onDownload={() => {
-        if (state.kind !== "ready" || saving.current) return;
+        if (viewLoad.kind !== "ready" || saving.current) return;
         saving.current = true;
         setExportBusy(true);
         const gen = exportGen.current;
         const targetShop = shopId;
-        const events = state.value.events;
+        const events = viewLoad.value.events;
         const snapshot = exporting;
         void (async () => {
           try {

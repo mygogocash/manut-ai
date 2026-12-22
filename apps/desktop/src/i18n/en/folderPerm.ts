@@ -12,6 +12,7 @@ export const folderPerm = {
   "folderPerm.photo.durationOnce": "Single read · up to {minutes} min · expires {expires}",
   "folderPerm.photo.scopeNote": "One job and one folder only. Access ends immediately after one read, with no background access and no saved raw images.",
   "folderPerm.photo.allowDisabled": "Allow one read",
+  "folderPerm.photo.confirmAllow": "Confirm one read",
   "folderPerm.photo.decline": "Decline",
   "folderPerm.photo.defer": "Decide later",
   "folderPerm.photo.reopen": "Reopen request",

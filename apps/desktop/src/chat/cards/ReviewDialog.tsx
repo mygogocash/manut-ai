@@ -154,7 +154,12 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
 
   const shopId = shown.shop?.id ?? openedShop;
   const cachedPlace = useCachedHelperPlace(shopId);
-  const nowMs = useNow(cachedPlace?.hours != null, 5_000);
+  const photoAsk = parsePhotoReadAsk(shown);
+  const isResolvedPre = Boolean(canonical?.resolved);
+  const isExpiredPre = Boolean(canonical?.expired);
+  const isEndedPre = canonical === null || isResolvedPre || isExpiredPre;
+  // Tick for helper usual-hours boundaries AND while a photo-read review dialog is open so expiry updates live for owners too (#1161).
+  const nowMs = useNow(cachedPlace?.hours != null || (photoAsk !== null && !isEndedPre), 5_000);
   const accessSnap =
     shown.shop && store.shops
       ? deriveStoreAccessSnapshot(store.shops, shown.shop.id, {
@@ -169,7 +174,6 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   const [busy, setBusy] = useState<"approve" | "decline" | "revise" | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const stillSending = useStillSending(busy === "approve");
-  const photoAsk = parsePhotoReadAsk(shown);
   const photoReqId = photoAsk?.requestId;
   const photoRev = photoAsk?.revision;
   const photoDurationMs = photoAsk?.durationMs;
@@ -240,7 +244,9 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
   const isExpired = Boolean(canonical?.expired);
   const isEnded = gone || isResolved || isExpired;
 
-  const accessDecision = canonical ? canActOnApproval(accessSnap, canonical) : ({ allowed: false, reason: "not_offered" } as const);
+  // Map photo_read to approval-core's owner-only "command" kind so workspace owners are never locked out by unknown approvalKind (#1161).
+  const accessTarget = canonical && photoAsk ? { ...canonical, approvalKind: "command" } : canonical;
+  const accessDecision = accessTarget ? canActOnApproval(accessSnap, accessTarget) : ({ allowed: false, reason: "not_offered" } as const);
   const accessBlocked = !isEnded && !wrongShop && !accessDecision.allowed;
   const photoUnsupported = photoAsk !== null && photoCap !== null && !photoCap.supported;
   const photoCapPending = photoAsk !== null && photoCap === null;
@@ -334,7 +340,9 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
     if (!liveItem || liveItem.resolved || liveItem.expired) return;
     if (openedShop !== null && latestState.shops?.current !== undefined && latestState.shops.current !== openedShop) return;
     const latestAccess = liveAccessOf(liveItem);
-    const latestDecision = canActOnApproval(latestAccess, liveItem);
+    const livePhotoAsk = parsePhotoReadAsk(liveItem);
+    const latestAccessTarget = livePhotoAsk ? { ...liveItem, approvalKind: "command" } : liveItem;
+    const latestDecision = canActOnApproval(latestAccess, latestAccessTarget);
     if (!latestDecision.allowed) {
       setErr(denialMessage(latestDecision.reason, latestAccess));
       return;
@@ -343,11 +351,25 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
     const expectedRev = canonical.revision;
     const expectedWords = canonical.words;
     const expectedRecipient = canonical.recipient;
+    const expectedCommand = canonical.command;
+    // Fail closed BEFORE touching the photo FS boundary if revision, command, or photo scope drifted since review opened (#1161).
+    if (
+      (expectedRev !== undefined && liveItem.revision !== expectedRev) ||
+      liveItem.command !== expectedCommand ||
+      (photoAsk !== null &&
+        (!livePhotoAsk ||
+          livePhotoAsk.jobId !== photoAsk.jobId ||
+          livePhotoAsk.folderPath !== photoAsk.folderPath ||
+          livePhotoAsk.expiresAt !== photoAsk.expiresAt ||
+          livePhotoAsk.revision !== photoAsk.revision))
+    ) {
+      setErr(t("rt.ask.changed"));
+      return;
+    }
     setBusy(choice === "once" ? "approve" : "decline");
     setErr(null);
     try {
       // Scoped photo_read asks must settle through approval-core + the single-use Rust/controlled FS boundary first (#1161).
-      const livePhotoAsk = parsePhotoReadAsk(liveItem);
       if (livePhotoAsk) {
         const photoRole = latestAccess ? (latestAccess.role === "owner" ? "owner" : "helper") : "owner";
         const photoAuthorized = latestAccess ? latestAccess.role === "owner" && !latestAccess.left && !latestAccess.refreshFailed : true;
@@ -367,6 +389,7 @@ export function ReviewDialog({ bot, item, returnFocusTo, onClose }: ReviewDialog
           if (expectedRev !== undefined && live.revision !== expectedRev) return "changed";
           if (expectedWords !== undefined && live.words !== expectedWords) return "changed";
           if (expectedRecipient !== undefined && live.recipient !== expectedRecipient) return "changed";
+          if (live.command !== expectedCommand) return "changed";
           return null;
         },
       });

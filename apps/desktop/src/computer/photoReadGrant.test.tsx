@@ -7,15 +7,20 @@
 // - Helpers are refused via approval-core owner-only policy (`mayDecide("helper", "command") === false`).
 // - History retains minimal metadata ONLY (zero raw images, zero full paths, never implies background access)
 //   and wipes cleanly on draftGen / sign-out.
-import { act } from "react";
+import { act, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import { setLang } from "../i18n";
-import type { ApprovalItem } from "../state/store";
+import type { ShopRow } from "../lib/protocol";
+import { askLines, canApproveHere } from "../pages/home";
+import { blankState } from "../state/blank";
+import { askText } from "../state/selectors";
+import type { AppState, ApprovalItem } from "../state/store";
 import { PhotoReadCard } from "./PhotoReadCard";
 import {
   clearPhotoReadHistory,
+  clearPhotoReadSessions,
   createSyntheticPhotoReadAdapter,
   listPhotoReadHistory,
   parsePhotoReadAsk,
@@ -28,6 +33,40 @@ import {
 } from "./photoReadGrant";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const storeBox = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  return {
+    listeners,
+    state: null as unknown,
+    snapshot: null as unknown,
+    actions: {} as Record<string, unknown>,
+    subscribe: (l: () => void) => {
+      listeners.add(l);
+      return () => void listeners.delete(l);
+    },
+  };
+});
+
+vi.mock("../state/store", async (original) => {
+  const actual = await original<typeof import("../state/store")>();
+  return {
+    ...actual,
+    useStore: () => useSyncExternalStore(storeBox.subscribe, () => storeBox.snapshot) as never,
+    getStore: () => ({ getState: () => storeBox.state, actions: storeBox.actions }) as never,
+  };
+});
+
+const { ReviewDialog } = await import("../chat/cards/ReviewDialog");
+
+const SHOP_OWNER: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "owner" };
+const SHOP_HELPER: ShopRow = { id: "pilot:shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" };
+
+function setStoreState(patch: Partial<AppState>): void {
+  storeBox.state = { ...(storeBox.state as AppState), ...patch };
+  storeBox.snapshot = { ...(storeBox.state as AppState), ...storeBox.actions };
+  for (const l of storeBox.listeners) l();
+}
 
 const NOW = Date.UTC(2026, 11, 22, 10, 0, 0);
 const FOLDER = "/Users/owner/Pictures/menu-photos";
@@ -63,7 +102,11 @@ const text = (el: Element | null) => (el?.textContent ?? "").replace(/\s+/g, " "
 beforeEach(() => {
   setLang("en");
   clearPhotoReadHistory();
+  clearPhotoReadSessions();
   setPhotoReadAdapterForTest(null);
+  storeBox.actions = { respondApproval: vi.fn(async () => ({ ok: true })) };
+  storeBox.state = { ...blankState(), botsRead: "read" };
+  storeBox.snapshot = { ...(storeBox.state as AppState), ...storeBox.actions };
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
@@ -73,7 +116,9 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   clearPhotoReadHistory();
+  clearPhotoReadSessions();
   setPhotoReadAdapterForTest(null);
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -345,5 +390,128 @@ describe("PhotoReadCard UI (#1161 UX I01)", () => {
     expect(text(q("photo-read-settled-ok"))).toContain("2 photo(s)");
     expect(adapter.stats.readCount).toBe(1);
     expect(adapter.stats.previewCount).toBe(0);
+  });
+
+  it("blocks cross-surface Decline -> Allow split on same requestId, blocks Home 1-click approve, and strips raw paths from askLines/askText", async () => {
+    const adapter = createSyntheticPhotoReadAdapter({
+      supported: true,
+      folders: { [FOLDER]: ["pad-thai.jpg"] },
+      now: () => NOW,
+    });
+    const revokeSpy = vi.spyOn(adapter, "revoke");
+    setPhotoReadAdapterForTest(adapter);
+
+    // 1. Cross-surface Decline on session A blocks Allow on a freshly created session B for the same requestId (0 reads).
+    const ask = makeAsk({ requestId: "req-cross-surface" });
+    const sessionA = new PhotoReadGrantSession(ask, adapter, () => NOW);
+    expect(sessionA.decline(OWNER)).toEqual({ ok: true, kind: "declined" });
+    const sessionB = new PhotoReadGrantSession(ask, adapter, () => NOW);
+    expect(await sessionB.allowOnce(OWNER)).toEqual({ ok: false, reason: "already_decided" });
+    expect(adapter.stats.readCount).toBe(0);
+
+    // 2. draftGen / sign-out revokes active adapter grants and clears shared sessions.
+    raiseDraftGen();
+    announceDraftGen();
+    expect(revokeSpy).toHaveBeenCalledWith({ revokeAll: true });
+
+    // 3. HomePage 1-click bypass blocked and Home/Needs/Sidebar lines never leak raw JSON or full folderPath.
+    const item: ApprovalItem = {
+      kind: "approval",
+      id: "approval-photo-home",
+      ts: Math.floor(NOW / 1000),
+      request_id: "req-photo-home",
+      revision: 1,
+      approvalKind: "photo_read",
+      title: "Inspect menu photos",
+      command: `photo_read:${JSON.stringify({ jobId: "job-home", folderPath: FOLDER, purpose: "Pick menu photo", durationMs: 300_000 })}`,
+      choices: ["once", "deny"],
+      member: "Pim",
+    };
+    expect(canApproveHere(item)).toBe(false);
+    const lines = askLines(item);
+    expect(lines.title).toBe("Pick menu photo");
+    expect(lines.action).toBe("Inspect photos once (photo_read) · menu-photos");
+    expect(JSON.stringify(lines)).not.toContain("/Users/owner");
+    expect(JSON.stringify(lines)).not.toContain("photo_read:{");
+    const summary = askText(item);
+    expect(summary).toBe("Inspect photos once (photo_read) · menu-photos");
+    expect(summary).not.toContain("/Users/owner");
+    expect(summary).not.toContain("photo_read:{");
+  });
+
+  it("ReviewDialog permits workspace owner on approvalKind 'photo_read', blocks drifted scope before reading, and ticks live expiry", async () => {
+    vi.useFakeTimers({ now: NOW });
+    const adapter = createSyntheticPhotoReadAdapter({
+      supported: true,
+      folders: { [FOLDER]: ["pad-thai.jpg"], [OTHER_FOLDER]: ["secret.jpg"] },
+      now: () => Date.now(),
+    });
+    setPhotoReadAdapterForTest(adapter);
+
+    const makePhotoItem = (over: Partial<ApprovalItem> = {}, folder = FOLDER, expiresAt = NOW + 4_000): ApprovalItem => ({
+      kind: "approval",
+      id: "approval-rv-photo",
+      ts: Math.floor(NOW / 1000),
+      request_id: "req-rv-photo",
+      revision: 1,
+      approvalKind: "photo_read",
+      title: "Inspect menu photos",
+      command: `photo_read:${JSON.stringify({ jobId: "job-rv", folderPath: folder, purpose: "Pick menu photo", durationMs: 60_000, createdAt: NOW, expiresAt })}`,
+      choices: ["once", "deny"],
+      member: "Pim",
+      shop: { id: SHOP_OWNER.id, name: SHOP_OWNER.name, owner: SHOP_OWNER.owner, role: "owner" },
+      ...over,
+    });
+
+    const seedItem = (it: ApprovalItem, shopRow: ShopRow = SHOP_OWNER) =>
+      setStoreState({
+        botsRead: "read",
+        bots: [{ name: "pim", display_name: "Pim", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }],
+        chats: { pim: { items: [it], loaded: true, openError: null } as unknown as AppState["chats"][string] },
+        shops: { ...blankState().shops, list: [shopRow], current: shopRow.id, left: [], loaded: true },
+      });
+
+    // 1. Owner is NOT locked out on workspace photo_read ask; helper IS blocked.
+    const ownerItem = makePhotoItem({}, FOLDER, NOW + 60_000);
+    seedItem(ownerItem, SHOP_OWNER);
+    await act(async () => {
+      root.render(<ReviewDialog bot="pim" item={ownerItem} onClose={() => {}} />);
+    });
+    expect(document.body.querySelector('[data-testid="review-blocked"]')).toBeNull();
+    expect(document.body.querySelector('[data-testid="review-confirm-step1"]')).not.toBeNull();
+
+    // 2. Scope drift right before Step 2 click fails closed with 0 disk reads.
+    act(() => {
+      document.body.querySelector<HTMLElement>('[data-testid="review-confirm-step1"]')!.click();
+    });
+    // Mutate live store item silently (without triggering React re-render of ReviewDialog's reviewed scope) to a different folder.
+    (storeBox.state as AppState).chats.pim!.items = [makePhotoItem({ revision: 2 }, OTHER_FOLDER, NOW + 60_000)];
+    await act(async () => {
+      document.body.querySelector<HTMLElement>('[data-testid="review-confirm-step2"]')!.click();
+    });
+    expect(adapter.stats.readCount).toBe(0);
+    expect(document.body.querySelector('[data-testid="review-error"]')).not.toBeNull();
+
+    // 3. Helper is blocked on photo_read in ReviewDialog.
+    const helperItem = makePhotoItem({ request_id: "req-rv-helper", shop: { id: SHOP_HELPER.id, name: SHOP_HELPER.name, owner: SHOP_HELPER.owner, role: "helper" } }, FOLDER, NOW + 60_000);
+    seedItem(helperItem, SHOP_HELPER);
+    await act(async () => {
+      root.render(<ReviewDialog bot="pim" item={helperItem} onClose={() => {}} />);
+    });
+    expect(document.body.querySelector('[data-testid="review-confirm-step1"]')).toBeNull();
+
+    // 4. Live expiry clock ticks for owners while ReviewDialog stays open past expiresAt.
+    const shortItem = makePhotoItem({ request_id: "req-rv-exp" }, FOLDER, NOW + 4_000);
+    seedItem(shortItem, SHOP_OWNER);
+    await act(async () => {
+      root.render(<ReviewDialog bot="pim" item={shortItem} onClose={() => {}} />);
+    });
+    expect(document.body.querySelector('[data-testid="review-confirm-step1"]')).not.toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(5_500);
+    });
+    expect(document.body.querySelector('[data-testid="review-photo-expired"]')).not.toBeNull();
+    expect(document.body.querySelector('[data-testid="review-confirm-step1"]')).toBeNull();
+    expect(adapter.stats.readCount).toBe(0);
   });
 });

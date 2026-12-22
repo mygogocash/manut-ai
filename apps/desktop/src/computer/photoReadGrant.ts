@@ -299,17 +299,21 @@ const tauriPhotoReadAdapter: PhotoReadAdapter = {
   async issueGrant(req) {
     if (!inTauri()) throw new Error("unsupported_platform");
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<IssuedPhotoGrant>("photo_read_grant_issue", { req });
+    // Never pass client `nowMs` over Tauri IPC; Rust enforces authoritative wall time.
+    const { nowMs: _ignored, ...ipcReq } = req;
+    return await invoke<IssuedPhotoGrant>("photo_read_grant_issue", { req: ipcReq });
   },
   async consumeGrant(req) {
     if (!inTauri()) throw new Error("unsupported_platform");
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<PhotoReadOutcome>("photo_read_grant_consume", { req });
+    const { nowMs: _ignored, ...ipcReq } = req;
+    return await invoke<PhotoReadOutcome>("photo_read_grant_consume", { req: ipcReq });
   },
   async revoke(req) {
     if (!inTauri()) return { revokedCount: 0, jobClosed: Boolean(req.closeJob) };
     const { invoke } = await import("@tauri-apps/api/core");
-    return await invoke<RevokeGrantOutcome>("photo_read_grant_revoke", { req });
+    const { nowMs: _ignored, ...ipcReq } = req;
+    return await invoke<RevokeGrantOutcome>("photo_read_grant_revoke", { req: ipcReq });
   },
 };
 
@@ -477,6 +481,26 @@ export function createSyntheticPhotoReadAdapter(opts: {
   };
 }
 
+// ---- Shared per-request approval-core settlement state (prevents cross-surface Decline/Allow splits, #1161) ---------
+
+export const MAX_SHARED_RECORDS = 256;
+const sharedRecords = new Map<string, ApprovalRecord>();
+
+function saveSharedRecord(requestId: string, record: ApprovalRecord): void {
+  sharedRecords.delete(requestId);
+  sharedRecords.set(requestId, record);
+  while (sharedRecords.size > MAX_SHARED_RECORDS) {
+    const oldest = sharedRecords.keys().next().value;
+    if (oldest === undefined) break;
+    sharedRecords.delete(oldest);
+  }
+}
+
+/** Clears shared in-memory approval-core records for photo-read requests (called on sign-out, draftGen, and tests). */
+export function clearPhotoReadSessions(): void {
+  sharedRecords.clear();
+}
+
 // ---- approval-core backed single-use photo-read session -------------------------------------------------------------
 
 export class PhotoReadGrantSession {
@@ -492,6 +516,11 @@ export class PhotoReadGrantSession {
     private readonly adapter: PhotoReadAdapter = getPhotoReadAdapter(),
     private readonly now: () => number = Date.now,
   ) {
+    const existing = sharedRecords.get(ask.requestId);
+    if (existing) {
+      this.record = existing;
+      return;
+    }
     const opened = openTransition(
       undefined,
       {
@@ -520,10 +549,19 @@ export class PhotoReadGrantSession {
       ask.revision > 1
         ? { status: "pending", request: { ...opened.result.request, revision: ask.revision } }
         : opened.next;
+    saveSharedRecord(ask.requestId, this.record);
+  }
+
+  private currentRecord(): ApprovalRecord {
+    const shared = sharedRecords.get(this.ask.requestId);
+    if (shared && shared.status !== "pending") {
+      this.record = shared;
+    }
+    return this.record;
   }
 
   get approvalRecord(): ApprovalRecord {
-    return this.record;
+    return this.currentRecord();
   }
 
   get deferred(): boolean {
@@ -536,13 +574,13 @@ export class PhotoReadGrantSession {
 
   /** Defers the decision without touching approval-core or filesystem: 0 reads, 0 previews. */
   defer(): void {
-    if (this.record.status !== "pending") return;
+    if (this.currentRecord().status !== "pending") return;
     this.deferredFlag = true;
   }
 
   /** Reopens the deferred ask on the exact same pending approval-core record and revision. */
   reopen(): void {
-    if (this.record.status !== "pending") return;
+    if (this.currentRecord().status !== "pending") return;
     this.deferredFlag = false;
   }
 
@@ -553,7 +591,7 @@ export class PhotoReadGrantSession {
     }
     const at = this.now();
     const res = decideTransition(
-      this.record,
+      this.currentRecord(),
       {
         requestId: this.ask.requestId,
         optionId: "decline",
@@ -568,6 +606,7 @@ export class PhotoReadGrantSession {
       return { ok: false, reason: refused === "expired" ? "expired" : refused === "changed" ? "changed" : "already_decided" };
     }
     this.record = res.next;
+    saveSharedRecord(this.ask.requestId, res.next);
     this.deferredFlag = false;
     recordPhotoReadHistory({
       id: `photo:${this.ask.requestId}:declined`,
@@ -619,7 +658,7 @@ export class PhotoReadGrantSession {
       }
 
       const settled = decideTransition(
-        this.record,
+        this.currentRecord(),
         {
           requestId: this.ask.requestId,
           optionId: "allow_once",
@@ -644,6 +683,7 @@ export class PhotoReadGrantSession {
         };
       }
       this.record = settled.next;
+      saveSharedRecord(this.ask.requestId, settled.next);
       this.deferredFlag = false;
 
       const issued = await this.adapter.issueGrant({
@@ -839,8 +879,12 @@ export function photoReadHistoryToActivityEvents(entries: readonly PhotoReadHist
 
 onDraftGen(() => {
   clearPhotoReadHistory();
+  clearPhotoReadSessions();
+  void getPhotoReadAdapter().revoke({ revokeAll: true }).catch(() => undefined);
 });
 
 onForgetShop(() => {
   clearPhotoReadHistory();
+  clearPhotoReadSessions();
+  void getPhotoReadAdapter().revoke({ revokeAll: true }).catch(() => undefined);
 });

@@ -14,6 +14,7 @@ export const folderPerm: Record<keyof typeof en, string> = {
   "folderPerm.photo.durationOnce": "1回限り · 最大 {minutes} 分 · 期限 {expires}",
   "folderPerm.photo.scopeNote": "1つのジョブと1つのフォルダのみ対象です。1回の読み取り直後にアクセスは終了し、バックグラウンドアクセスや元画像の保存は行いません。",
   "folderPerm.photo.allowDisabled": "1回読み取りを許可",
+  "folderPerm.photo.confirmAllow": "1回読み取りを確定",
   "folderPerm.photo.decline": "許可しない",
   "folderPerm.photo.defer": "あとで決める",
   "folderPerm.photo.reopen": "リクエストをもう一度開く",

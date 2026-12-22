@@ -148,11 +148,39 @@ export function selectAsks(state: AppState): Ask[] {
 }
 
 
+/** Safe basename-only summary for a `photo_read` approval so sidebar/Home/Needs never display raw JSON envelopes or full paths (#1161). */
+function photoReadAskText(it: ApprovalItem): string | null {
+  const tagged =
+    it.approvalKind === "photo_read" ||
+    it.command.startsWith("photo_read:") ||
+    (it.tool?.kind === "read" && it.tool.name === "photo_read");
+  if (!tagged) return null;
+  let folderPath = it.tool?.paths?.[0] || it.tool?.cwd || it.cwd || "";
+  if (it.command.startsWith("photo_read:")) {
+    try {
+      const parsed = JSON.parse(it.command.slice("photo_read:".length)) as Record<string, unknown>;
+      if (typeof parsed.folderPath === "string") folderPath = parsed.folderPath;
+      else if (typeof parsed.folder === "string") folderPath = parsed.folder;
+    } catch {
+      /* malformed envelope still stays hidden */
+    }
+  }
+  const base = folderPath.split(/[\\/]+/).filter(Boolean).pop() ?? "";
+  const safeBase = base ? revealHidden(base) : "";
+  return safeBase
+    ? `${tr("folderPerm.photo.operationValue")} · ${safeBase}`
+    : tr("folderPerm.photo.operationValue");
+}
+
 /** One plain line for an ask: "Allow `rm -rf build/`?" or the (first) question. A command's keys are masked as on its
  *  card (maskCommand), never anything else in it; a browser write's sentence is as typed. Every character that does not
  *  show, or that reorders what does, is a visible mark, as on the card (item 121). */
 export function askText(it: ApprovalItem | ClarifyItem): string {
-  if (it.kind === "approval") return it.command ? tr("ask.allowCmd", { cmd: `\`${it.whole ? revealHidden(it.command) : maskCommand(it.command)}\`` }) : revealHidden(it.title) || tr("ask.allowThis");
+  if (it.kind === "approval") {
+    const photo = photoReadAskText(it);
+    if (photo) return photo;
+    return it.command ? tr("ask.allowCmd", { cmd: `\`${it.whole ? revealHidden(it.command) : maskCommand(it.command)}\`` }) : revealHidden(it.title) || tr("ask.allowThis");
+  }
   const n = it.questions?.length ?? 0;
   return revealHidden(n > 1 ? tr("ask.questions", { n, first: it.questions![0].question }) : it.question);
 }

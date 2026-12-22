@@ -14,6 +14,7 @@ export const folderPerm: Record<keyof typeof en, string> = {
   "folderPerm.photo.durationOnce": "单次读取 · 最长 {minutes} 分钟 · 过期时间 {expires}",
   "folderPerm.photo.scopeNote": "仅限单个任务和单个文件夹。读取一次后访问立即结束，无后台访问，也不保留原始图片。",
   "folderPerm.photo.allowDisabled": "允许读取一次",
+  "folderPerm.photo.confirmAllow": "确认读取一次",
   "folderPerm.photo.decline": "拒绝",
   "folderPerm.photo.defer": "稍后决定",
   "folderPerm.photo.reopen": "重新打开请求",

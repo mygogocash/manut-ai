@@ -23,13 +23,15 @@ import {
 export interface PhotoReadCardProps {
   readonly ask: PhotoReadAsk;
   readonly actor: PhotoReadActor;
+  /** Optional synchronous live-actor resolver checked immediately before allowOnce/decline so mid-flight workspace/role changes fail closed. */
+  readonly resolveLiveActor?: () => PhotoReadActor;
   readonly adapter?: PhotoReadAdapter;
   readonly now?: () => number;
   /** Optional hook invoked after a terminal decision (`read_once` or `declined`) so chat cards can settle their backing ask. */
   readonly onSettled?: (result: PhotoDecisionResult) => void | Promise<void>;
 }
 
-export function PhotoReadCard({ ask, actor, adapter, now, onSettled }: PhotoReadCardProps) {
+export function PhotoReadCard({ ask, actor, resolveLiveActor, adapter, now, onSettled }: PhotoReadCardProps) {
   const effectiveAdapter = adapter ?? getPhotoReadAdapter();
   const titleId = useId();
   const summaryId = useId();
@@ -93,7 +95,8 @@ export function PhotoReadCard({ ask, actor, adapter, now, onSettled }: PhotoRead
     if (busy || result !== null) return;
     setBusy(true);
     try {
-      const outcome = session.decline(actor);
+      const liveActor = resolveLiveActor ? resolveLiveActor() : actor;
+      const outcome = session.decline(liveActor);
       if (!mounted.current) return;
       setResult(outcome);
       if (outcome.ok) await onSettled?.(outcome);
@@ -106,7 +109,8 @@ export function PhotoReadCard({ ask, actor, adapter, now, onSettled }: PhotoRead
     if (busy || result !== null || !supported || !isOwner || expired) return;
     setBusy(true);
     try {
-      const outcome = await session.allowOnce(actor);
+      const liveActor = resolveLiveActor ? resolveLiveActor() : actor;
+      const outcome = await session.allowOnce(liveActor);
       if (!mounted.current) return;
       setResult(outcome);
       if (outcome.ok) await onSettled?.(outcome);
@@ -218,7 +222,7 @@ export function PhotoReadCard({ ask, actor, adapter, now, onSettled }: PhotoRead
                 holdingLabel={t("card.review.holding")}
                 releaseLabel={t("card.review.release")}
                 stepOneLabel={t("folderPerm.photo.allowDisabled")}
-                stepTwoLabel={t("folderPerm.photo.allowDisabled")}
+                stepTwoLabel={t("folderPerm.photo.confirmAllow")}
                 cancelLabel={t("card.review.cancelConfirm")}
                 cancelledLabel={t("card.review.cancelled")}
                 disarmedLabel={t("card.review.disarmed")}

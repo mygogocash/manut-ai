@@ -41,6 +41,7 @@ pub struct PhotoReadCapability {
 }
 
 /// Request to issue a single-use photo-read grant after `approval-core` settled an owner's Allow decision.
+/// Wall time is always read authoritatively on the Rust side (`unix_now_ms()`); clients cannot supply `now_ms`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueGrantRequest {
@@ -52,8 +53,6 @@ pub struct IssueGrantRequest {
     pub member: String,
     pub purpose: String,
     pub expires_at_ms: u64,
-    #[serde(default)]
-    pub now_ms: Option<u64>,
 }
 
 /// Minimal metadata returned when a grant is issued (never leaks full filesystem path).
@@ -70,6 +69,7 @@ pub struct IssuedGrant {
 }
 
 /// Request to consume a single-use photo-read grant once.
+/// Wall time is always read authoritatively on the Rust side (`unix_now_ms()`); clients cannot supply `now_ms`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsumeGrantRequest {
@@ -78,8 +78,6 @@ pub struct ConsumeGrantRequest {
     pub revision: u64,
     pub folder_path: String,
     pub operation: String,
-    #[serde(default)]
-    pub now_ms: Option<u64>,
 }
 
 /// Minimal metadata returned from a single scoped photo-folder inspection.
@@ -100,6 +98,7 @@ pub struct PhotoReadOutcome {
 }
 
 /// Request to revoke a single grant, close a job, or revoke all active photo-read grants.
+/// Wall time is always read authoritatively on the Rust side (`unix_now_ms()`).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevokeGrantRequest {
@@ -111,8 +110,6 @@ pub struct RevokeGrantRequest {
     pub close_job: bool,
     #[serde(default)]
     pub revoke_all: bool,
-    #[serde(default)]
-    pub now_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -261,9 +258,14 @@ impl PhotoReadGrantStore {
         }
     }
 
-    /// Issues an active single-use grant bound to one job, canonical folder, revision, operation, and expiry.
+    /// Issues an active single-use grant using authoritative Rust wall time (`unix_now_ms()`).
     pub fn issue(&self, req: IssueGrantRequest) -> Result<IssuedGrant, GrantError> {
-        let now_ms = req.now_ms.unwrap_or_else(unix_now_ms);
+        self.issue_at(req, unix_now_ms())
+    }
+
+    /// Deterministic clock helper for internal tests; never exposed over Tauri IPC.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn issue_at(&self, req: IssueGrantRequest, now_ms: u64) -> Result<IssuedGrant, GrantError> {
         if req.job_id.trim().is_empty()
             || req.request_id.trim().is_empty()
             || req.revision == 0
@@ -330,11 +332,16 @@ impl PhotoReadGrantStore {
         })
     }
 
-    /// Atomically consumes a grant at most once and performs one non-recursive, metadata-only photo folder inspection.
+    /// Atomically consumes a grant at most once using authoritative Rust wall time (`unix_now_ms()`).
+    pub fn consume(&self, req: ConsumeGrantRequest) -> Result<PhotoReadOutcome, GrantError> {
+        self.consume_at(req, unix_now_ms())
+    }
+
+    /// Deterministic clock helper for internal tests; never exposed over Tauri IPC.
     /// The `Active -> Consumed` state transition happens inside the mutex BEFORE any filesystem read so racing
     /// threads or clients can trigger at most one read.
-    pub fn consume(&self, req: ConsumeGrantRequest) -> Result<PhotoReadOutcome, GrantError> {
-        let now_ms = req.now_ms.unwrap_or_else(unix_now_ms);
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn consume_at(&self, req: ConsumeGrantRequest, now_ms: u64) -> Result<PhotoReadOutcome, GrantError> {
         if req.grant_id.trim().is_empty() || req.job_id.trim().is_empty() || req.revision == 0 {
             return Err(GrantError::InvalidRequest);
         }
@@ -421,7 +428,12 @@ impl PhotoReadGrantStore {
 
     /// Revokes one grant, closes a job (ending all its active grants), or revokes all active grants on access loss.
     pub fn revoke(&self, req: RevokeGrantRequest) -> RevokeGrantOutcome {
-        let now_ms = req.now_ms.unwrap_or_else(unix_now_ms);
+        self.revoke_at(req, unix_now_ms())
+    }
+
+    /// Deterministic clock helper for internal tests; never exposed over Tauri IPC.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn revoke_at(&self, req: RevokeGrantRequest, now_ms: u64) -> RevokeGrantOutcome {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut revoked_count = 0usize;
         let mut job_closed = false;
@@ -698,7 +710,6 @@ mod tests {
             member: "Pim".to_string(),
             purpose: "Inspect one photo folder for today's menu post".to_string(),
             expires_at_ms,
-            now_ms: Some(NOW),
         }
     }
 
@@ -707,14 +718,16 @@ mod tests {
         let store = PhotoReadGrantStore::new();
         let dir = make_fixture_dir("ungranted");
         let err = store
-            .consume(ConsumeGrantRequest {
-                grant_id: "prg-missing".to_string(),
-                job_id: "job-1".to_string(),
-                revision: 1,
-                folder_path: dir.to_string_lossy().to_string(),
-                operation: PHOTO_READ_OP.to_string(),
-                now_ms: Some(NOW + 1_000),
-            })
+            .consume_at(
+                ConsumeGrantRequest {
+                    grant_id: "prg-missing".to_string(),
+                    job_id: "job-1".to_string(),
+                    revision: 1,
+                    folder_path: dir.to_string_lossy().to_string(),
+                    operation: PHOTO_READ_OP.to_string(),
+                },
+                NOW + 1_000,
+            )
             .unwrap_err();
         assert_eq!(err, GrantError::UnknownGrant);
         assert!(!err.code().contains(&dir.to_string_lossy().to_string()));
@@ -725,19 +738,21 @@ mod tests {
     fn single_use_grant_reads_only_immediate_photos_once_and_refuses_second_attempt() {
         let store = PhotoReadGrantStore::new();
         let dir = make_fixture_dir("once");
-        let issued = store.issue(issue_req("job-1", &dir, NOW + 300_000)).unwrap();
+        let issued = store.issue_at(issue_req("job-1", &dir, NOW + 300_000), NOW).unwrap();
         assert_eq!(issued.operation, PHOTO_READ_OP);
         assert!(!issued.folder_label.contains(std::path::MAIN_SEPARATOR));
 
         let res = store
-            .consume(ConsumeGrantRequest {
-                grant_id: issued.grant_id.clone(),
-                job_id: "job-1".to_string(),
-                revision: 1,
-                folder_path: dir.to_string_lossy().to_string(),
-                operation: PHOTO_READ_OP.to_string(),
-                now_ms: Some(NOW + 1_000),
-            })
+            .consume_at(
+                ConsumeGrantRequest {
+                    grant_id: issued.grant_id.clone(),
+                    job_id: "job-1".to_string(),
+                    revision: 1,
+                    folder_path: dir.to_string_lossy().to_string(),
+                    operation: PHOTO_READ_OP.to_string(),
+                },
+                NOW + 1_000,
+            )
             .unwrap();
         assert_eq!(res.files_inspected, 2);
         assert_eq!(res.photo_names, vec!["mango-rice.png", "pad-thai.jpg"]);
@@ -751,14 +766,16 @@ mod tests {
 
         // Second attempt on same grant MUST fail closed.
         let second = store
-            .consume(ConsumeGrantRequest {
-                grant_id: issued.grant_id,
-                job_id: "job-1".to_string(),
-                revision: 1,
-                folder_path: dir.to_string_lossy().to_string(),
-                operation: PHOTO_READ_OP.to_string(),
-                now_ms: Some(NOW + 2_000),
-            })
+            .consume_at(
+                ConsumeGrantRequest {
+                    grant_id: issued.grant_id,
+                    job_id: "job-1".to_string(),
+                    revision: 1,
+                    folder_path: dir.to_string_lossy().to_string(),
+                    operation: PHOTO_READ_OP.to_string(),
+                },
+                NOW + 2_000,
+            )
             .unwrap_err();
         assert_eq!(second, GrantError::AlreadyConsumed);
         std::fs::remove_dir_all(&dir).unwrap();
@@ -768,7 +785,7 @@ mod tests {
     fn simultaneous_threads_racing_same_grant_execute_at_most_one_read() {
         let store = Arc::new(PhotoReadGrantStore::new());
         let dir = make_fixture_dir("race");
-        let issued = store.issue(issue_req("job-race", &dir, NOW + 300_000)).unwrap();
+        let issued = store.issue_at(issue_req("job-race", &dir, NOW + 300_000), NOW).unwrap();
 
         let workers = 12usize;
         let barrier = Arc::new(Barrier::new(workers));
@@ -780,14 +797,16 @@ mod tests {
             let folder_path = dir.to_string_lossy().to_string();
             handles.push(thread::spawn(move || {
                 barrier.wait();
-                store.consume(ConsumeGrantRequest {
-                    grant_id,
-                    job_id: "job-race".to_string(),
-                    revision: 1,
-                    folder_path,
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 500),
-                })
+                store.consume_at(
+                    ConsumeGrantRequest {
+                        grant_id,
+                        job_id: "job-race".to_string(),
+                        revision: 1,
+                        folder_path,
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 500,
+                )
             }));
         }
 
@@ -813,60 +832,68 @@ mod tests {
         let store = PhotoReadGrantStore::new();
         let dir_a = make_fixture_dir("scope-a");
         let dir_b = make_fixture_dir("scope-b");
-        let issued = store.issue(issue_req("job-a", &dir_a, NOW + 300_000)).unwrap();
+        let issued = store.issue_at(issue_req("job-a", &dir_a, NOW + 300_000), NOW).unwrap();
 
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: issued.grant_id.clone(),
-                    job_id: "job-b".to_string(),
-                    revision: 1,
-                    folder_path: dir_a.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 1_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: issued.grant_id.clone(),
+                        job_id: "job-b".to_string(),
+                        revision: 1,
+                        folder_path: dir_a.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 1_000,
+                )
                 .unwrap_err(),
             GrantError::WrongJob
         );
 
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: issued.grant_id.clone(),
-                    job_id: "job-a".to_string(),
-                    revision: 2,
-                    folder_path: dir_a.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 1_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: issued.grant_id.clone(),
+                        job_id: "job-a".to_string(),
+                        revision: 2,
+                        folder_path: dir_a.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 1_000,
+                )
                 .unwrap_err(),
             GrantError::RevisionMismatch
         );
 
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: issued.grant_id.clone(),
-                    job_id: "job-a".to_string(),
-                    revision: 1,
-                    folder_path: dir_a.to_string_lossy().to_string(),
-                    operation: "file_write".to_string(),
-                    now_ms: Some(NOW + 1_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: issued.grant_id.clone(),
+                        job_id: "job-a".to_string(),
+                        revision: 1,
+                        folder_path: dir_a.to_string_lossy().to_string(),
+                        operation: "file_write".to_string(),
+                    },
+                    NOW + 1_000,
+                )
                 .unwrap_err(),
             GrantError::WrongOperation
         );
 
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: issued.grant_id.clone(),
-                    job_id: "job-a".to_string(),
-                    revision: 1,
-                    folder_path: dir_b.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 1_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: issued.grant_id.clone(),
+                        job_id: "job-a".to_string(),
+                        revision: 1,
+                        folder_path: dir_b.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 1_000,
+                )
                 .unwrap_err(),
             GrantError::TargetChanged
         );
@@ -891,23 +918,25 @@ mod tests {
         let _ = std::fs::remove_file(&link_folder);
         symlink(&outside, &link_folder).unwrap();
         assert_eq!(
-            store.issue(issue_req("job-sym", &link_folder, NOW + 300_000)).unwrap_err(),
+            store.issue_at(issue_req("job-sym", &link_folder, NOW + 300_000), NOW).unwrap_err(),
             GrantError::SymlinkNotAllowed
         );
         let _ = std::fs::remove_file(&link_folder);
 
         // 2. Symlink file inside the granted folder pointing outside is skipped and never returned.
         symlink(&outside_photo, dir.join("escaped.jpg")).unwrap();
-        let issued = store.issue(issue_req("job-sym-in", &dir, NOW + 300_000)).unwrap();
+        let issued = store.issue_at(issue_req("job-sym-in", &dir, NOW + 300_000), NOW).unwrap();
         let out = store
-            .consume(ConsumeGrantRequest {
-                grant_id: issued.grant_id,
-                job_id: "job-sym-in".to_string(),
-                revision: 1,
-                folder_path: dir.to_string_lossy().to_string(),
-                operation: PHOTO_READ_OP.to_string(),
-                now_ms: Some(NOW + 1_000),
-            })
+            .consume_at(
+                ConsumeGrantRequest {
+                    grant_id: issued.grant_id,
+                    job_id: "job-sym-in".to_string(),
+                    revision: 1,
+                    folder_path: dir.to_string_lossy().to_string(),
+                    operation: PHOTO_READ_OP.to_string(),
+                },
+                NOW + 1_000,
+            )
             .unwrap();
         assert_eq!(out.skipped_symlinks, 1);
         assert!(!out.photo_names.iter().any(|n| n == "escaped.jpg"));
@@ -917,19 +946,21 @@ mod tests {
         let swap_dir = make_fixture_dir("swap-target");
         let swap_backup = swap_dir.parent().unwrap().join(format!("manut-swap-bak-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&swap_backup);
-        let swap_grant = store.issue(issue_req("job-swap", &swap_dir, NOW + 300_000)).unwrap();
+        let swap_grant = store.issue_at(issue_req("job-swap", &swap_dir, NOW + 300_000), NOW).unwrap();
         std::fs::rename(&swap_dir, &swap_backup).unwrap();
         std::fs::create_dir_all(&swap_dir).unwrap();
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: swap_grant.grant_id,
-                    job_id: "job-swap".to_string(),
-                    revision: 1,
-                    folder_path: swap_dir.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 1_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: swap_grant.grant_id,
+                        job_id: "job-swap".to_string(),
+                        revision: 1,
+                        folder_path: swap_dir.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 1_000,
+                )
                 .unwrap_err(),
             GrantError::TargetChanged
         );
@@ -948,79 +979,130 @@ mod tests {
         // Rejects persistent / overly long duration (> 15 min).
         assert_eq!(
             store
-                .issue(issue_req("job-long", &dir, NOW + MAX_GRANT_DURATION_MS + 1))
+                .issue_at(issue_req("job-long", &dir, NOW + MAX_GRANT_DURATION_MS + 1), NOW)
                 .unwrap_err(),
             GrantError::DurationTooLong
         );
 
         // Expired grant cannot be consumed.
-        let exp_grant = store.issue(issue_req("job-exp", &dir, NOW + 60_000)).unwrap();
+        let exp_grant = store.issue_at(issue_req("job-exp", &dir, NOW + 60_000), NOW).unwrap();
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: exp_grant.grant_id,
-                    job_id: "job-exp".to_string(),
-                    revision: 1,
-                    folder_path: dir.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 60_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: exp_grant.grant_id,
+                        job_id: "job-exp".to_string(),
+                        revision: 1,
+                        folder_path: dir.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 60_000,
+                )
                 .unwrap_err(),
             GrantError::Expired
         );
 
         // Closing job ends active grant and blocks future grants for that job.
-        let close_grant = store.issue(issue_req("job-close", &dir, NOW + 60_000)).unwrap();
-        let closed = store.revoke(RevokeGrantRequest {
-            grant_id: None,
-            job_id: Some("job-close".to_string()),
-            close_job: true,
-            revoke_all: false,
-            now_ms: Some(NOW + 5_000),
-        });
+        let close_grant = store.issue_at(issue_req("job-close", &dir, NOW + 60_000), NOW).unwrap();
+        let closed = store.revoke_at(
+            RevokeGrantRequest {
+                grant_id: None,
+                job_id: Some("job-close".to_string()),
+                close_job: true,
+                revoke_all: false,
+            },
+            NOW + 5_000,
+        );
         assert_eq!(closed.revoked_count, 1);
         assert!(closed.job_closed);
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: close_grant.grant_id,
-                    job_id: "job-close".to_string(),
-                    revision: 1,
-                    folder_path: dir.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 6_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: close_grant.grant_id,
+                        job_id: "job-close".to_string(),
+                        revision: 1,
+                        folder_path: dir.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 6_000,
+                )
                 .unwrap_err(),
             GrantError::JobClosed
         );
         assert_eq!(
-            store.issue(issue_req("job-close", &dir, NOW + 60_000)).unwrap_err(),
+            store.issue_at(issue_req("job-close", &dir, NOW + 60_000), NOW).unwrap_err(),
             GrantError::JobClosed
         );
 
         // Revoking access ends active grant immediately.
-        let rev_grant = store.issue(issue_req("job-rev", &dir, NOW + 60_000)).unwrap();
-        let revoked = store.revoke(RevokeGrantRequest {
-            grant_id: None,
-            job_id: None,
-            close_job: false,
-            revoke_all: true,
-            now_ms: Some(NOW + 7_000),
-        });
+        let rev_grant = store.issue_at(issue_req("job-rev", &dir, NOW + 60_000), NOW).unwrap();
+        let revoked = store.revoke_at(
+            RevokeGrantRequest {
+                grant_id: None,
+                job_id: None,
+                close_job: false,
+                revoke_all: true,
+            },
+            NOW + 7_000,
+        );
         assert_eq!(revoked.revoked_count, 1);
         assert_eq!(
             store
-                .consume(ConsumeGrantRequest {
-                    grant_id: rev_grant.grant_id,
-                    job_id: "job-rev".to_string(),
-                    revision: 1,
-                    folder_path: dir.to_string_lossy().to_string(),
-                    operation: PHOTO_READ_OP.to_string(),
-                    now_ms: Some(NOW + 8_000),
-                })
+                .consume_at(
+                    ConsumeGrantRequest {
+                        grant_id: rev_grant.grant_id,
+                        job_id: "job-rev".to_string(),
+                        revision: 1,
+                        folder_path: dir.to_string_lossy().to_string(),
+                        operation: PHOTO_READ_OP.to_string(),
+                    },
+                    NOW + 8_000,
+                )
                 .unwrap_err(),
             GrantError::AccessRevoked
         );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn spoofed_client_now_ms_in_ipc_json_cannot_bypass_expiry_or_max_duration() {
+        let store = PhotoReadGrantStore::new();
+        let dir = make_fixture_dir("clock-spoof");
+        let real_now = unix_now_ms();
+
+        // 1. Far-future expiresAtMs with spoofed far-future nowMs MUST still fail DurationTooLong against real wall clock.
+        let far_future = real_now.saturating_add(365 * 24 * 60 * 60 * 1_000);
+        let spoof_issue_json = serde_json::json!({
+            "jobId": "job-spoof-long",
+            "requestId": "req-spoof-long",
+            "revision": 1,
+            "folderPath": dir.to_string_lossy(),
+            "operation": PHOTO_READ_OP,
+            "member": "Pim",
+            "purpose": "Inspect",
+            "expiresAtMs": far_future,
+            "nowMs": far_future - 10_000,
+        });
+        let parsed_issue: IssueGrantRequest = serde_json::from_value(spoof_issue_json).unwrap();
+        assert_eq!(store.issue(parsed_issue).unwrap_err(), GrantError::DurationTooLong);
+
+        // 2. Grant issued in the past (already expired relative to real wall clock) CANNOT be consumed by spoofing nowMs: 0.
+        let past_start = real_now.saturating_sub(120_000);
+        let expired_grant = store
+            .issue_at(issue_req("job-spoof-exp", &dir, past_start + 60_000), past_start)
+            .unwrap();
+        let spoof_consume_json = serde_json::json!({
+            "grantId": expired_grant.grant_id,
+            "jobId": "job-spoof-exp",
+            "revision": 1,
+            "folderPath": dir.to_string_lossy(),
+            "operation": PHOTO_READ_OP,
+            "nowMs": 0,
+        });
+        let parsed_consume: ConsumeGrantRequest = serde_json::from_value(spoof_consume_json).unwrap();
+        assert_eq!(store.consume(parsed_consume).unwrap_err(), GrantError::Expired);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }
