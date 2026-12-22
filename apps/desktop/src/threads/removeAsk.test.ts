@@ -135,4 +135,63 @@ describe("the removal approval confirmation", () => {
     expect(seen[0]).toBe(C.thread);
     expect(seen.at(-1)).toBeNull();
   });
+
+  it("stops a running turn before scheduling deferred delete, and keeps the question open if stop fails", async () => {
+    const order: string[] = [];
+    const actions = {
+      open: vi.fn(async () => A as typeof A | null),
+      decide: vi.fn(async () => {}),
+      remove: vi.fn(async () => {}),
+      isRunning: vi.fn(() => true),
+      stop: vi.fn(async () => {
+        order.push("stop");
+      }),
+      schedule: vi.fn(() => {
+        order.push("schedule");
+      }),
+    };
+    const q = new RemoveAsk(actions);
+    const runningRef: ConversationRef = { ...C, running: true };
+    q.ask(runningRef);
+    await q.confirm();
+    expect(order).toEqual(["stop", "schedule"]);
+    expect(actions.stop).toHaveBeenCalledExactlyOnceWith(runningRef);
+    expect(actions.schedule).toHaveBeenCalledExactlyOnceWith(runningRef, A);
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.remove).not.toHaveBeenCalled();
+    expect(q.get().asked).toBeNull();
+
+    // If stopping fails, the question stays open with the error and never schedules or deletes.
+    actions.stop.mockRejectedValueOnce(new Error("Could not stop the turn."));
+    q.ask(runningRef);
+    await q.confirm();
+    expect(q.get()).toEqual({ asked: runningRef, busy: false, error: "Could not stop the turn." });
+    expect(actions.schedule).toHaveBeenCalledTimes(1);
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.remove).not.toHaveBeenCalled();
+  });
+
+  it("resets cleanly on scope change without settling a late in-flight open or stop into the new scope", async () => {
+    let resolveStop!: () => void;
+    const actions = {
+      open: vi.fn(async () => A as typeof A | null),
+      decide: vi.fn(async () => {}),
+      remove: vi.fn(async () => {}),
+      isRunning: () => true,
+      stop: vi.fn(() => new Promise<void>((res) => { resolveStop = res; })),
+      schedule: vi.fn(),
+    };
+    const q = new RemoveAsk(actions);
+    q.ask({ ...C, running: true });
+    const confirming = q.confirm();
+    await Promise.resolve();
+    await Promise.resolve();
+    q.resetForScopeChange(false);
+    expect(q.get().asked).toBeNull();
+    resolveStop();
+    await confirming;
+    expect(actions.schedule).not.toHaveBeenCalled();
+    expect(actions.decide).not.toHaveBeenCalled();
+    expect(actions.remove).not.toHaveBeenCalled();
+  });
 });

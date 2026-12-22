@@ -61,6 +61,11 @@
 .rm-b {
   margin: 0;
 }
+/* Emphasizes the running-turn warning inside the removal confirmation while keeping body scale >= 12px (item 368). */
+.rm-running {
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+}
 .rm-err {
   margin: 8px 0 0;
   font-size: var(--fs-12);

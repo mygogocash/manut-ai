@@ -655,10 +655,19 @@ export interface AppState {
   replyTo: Record<string, ReplyChip | null>;
   /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
   threads: Record<string, ThreadRow[]>;
+  /** Threads hidden locally during the 8-second delete Undo window, keyed by `threadKey(bot, thread)` (item 368). */
+  hiddenThreads?: Record<string, HiddenThread>;
   /** The start, or a switch of shop, is still reading the members' lists: the sidebar draws quiet bars where the chats will be. It
    *  ends with those reads, whether a list came, the read failed, or none was asked for (an offline member's). A list that is
    *  absent says nothing about whether it is still coming, so this is its own state and not read from `threads`. */
   threadsLoading: boolean;
   shops: ShopsState;
   ui: Ui;
+}
+
+/** A thread row stashed during the 8-second delete Undo window so Undo or a failed commit restores it in place (item 368). */
+export interface HiddenThread {
+  bot: string;
+  row: ThreadRow;
+  index: number;
 }

@@ -42,9 +42,14 @@ export const thread: Record<keyof typeof en, string> = {
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "채팅",
   "thread.kind.task": "Team's work",
-  // the question before a conversation is deleted for good (item 102l-6)
+  // the question before a conversation is deleted for good (item 102l-6, item 368)
   "thread.chatRemoveTitle": "이 채팅을 삭제할까요?",
   "thread.chatRemoveName": "“{title}”",
   "thread.chatRemoveBody": "이 채팅의 모든 메시지가 영구적으로 삭제되며 되돌릴 수 없어요.",
   "thread.chatRemoveYes": "채팅 삭제",
+  "thread.chatRemoveRunningTitle": "작업을 멈추고 이 채팅을 삭제할까요?",
+  "thread.chatRemoveRunningBody": "이 채팅은 아직 작업 중이에요. 먼저 진행 중인 작업을 멈춘 뒤 모든 메시지를 삭제해요.",
+  "thread.chatRemoveStopYes": "멈추고 삭제",
+  "thread.chatDeleted": "채팅을 삭제했어요",
+  "thread.chatDeleteFailed": "삭제하지 못했어요. 다시 시도해 주세요.",
 };
