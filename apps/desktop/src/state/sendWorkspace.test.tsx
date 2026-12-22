@@ -602,6 +602,60 @@ describe("a new thread made across a workspace switch (item 375)", () => {
     expect(store.getState().agentBox[threadKey("kami", "t1")]).toMatchObject({ model: "m2" });
   });
 
+  // The thread is made by the store's own `actions.newThread`, as the store calls itself, which is the seam the browser tests hold open or make
+  // fail (e2e/home-box.spec.ts): whatever stands there, a switch while it waits stops the send.
+  const standIn = (store: Awaited<ReturnType<typeof shownA>>["store"], answer?: string | null) => {
+    const real = store.actions.newThread;
+    const calls: unknown[][] = [];
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    store.actions.newThread = async (...a: Parameters<typeof real>) => {
+      calls.push(a);
+      await gate;
+      return answer === undefined ? real.apply(store.actions, a) : answer;
+    };
+    return { calls, open };
+  };
+
+  it("makes no thread when the switch came while the store's own newThread was held", async () => {
+    const { w, store } = await shownA();
+    const held = standIn(store);
+    const making = store.actions.newThreadWith("kami", "hello", false, { shop: "a" });
+    await tick();
+    expect(held.calls).toHaveLength(1);
+    await store.actions.switchShop("b");
+    held.open();
+    await expect(making).rejects.toThrow(t("chat.notSentMoved"));
+    // nothing reached either workspace: the thread was not asked for in the one shown by then
+    expect(w.writes).toEqual([]);
+    expect((store.getState().threads.kami ?? []).map((r) => r.thread)).toEqual([]);
+  });
+
+  it("says the switch, and not that no thread was made, when a stand-in for newThread fails after a switch came", async () => {
+    const { w, store } = await shownA();
+    const held = standIn(store, null);
+    const making = store.actions.newThreadWith("kami", "hello", false, { shop: "a" });
+    await tick();
+    await store.actions.switchShop("b");
+    held.open();
+    await expect(making).rejects.toThrow(t("chat.notSentMoved"));
+    expect(w.writes).toEqual([]);
+  });
+
+  it("goes on through the store's own newThread when no switch comes", async () => {
+    const { w, store } = await shownA();
+    const held = standIn(store);
+    const making = store.actions.newThreadWith("kami", "hello", false, { shop: "a" });
+    await tick();
+    held.open();
+    await expect(making).resolves.toBe("t1");
+    expect(held.calls).toHaveLength(1);
+    expect(w.writes).toEqual([
+      ["thread.create", "a"],
+      ["chat.send", "a"],
+    ]);
+  });
+
   it("sends nothing to a thread made before a switch there and back, once its file was attached", async () => {
     const { w, store } = await shownA();
     const held = w.hold("thread.create");

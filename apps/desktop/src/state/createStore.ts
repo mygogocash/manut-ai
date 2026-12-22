@@ -1439,8 +1439,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  `scope`: the send that makes it (`newThreadWith`, item 375). The runtime makes the thread in the workspace it shows when the request
    *  arrives, so once a switch began while it was out nothing of it is listed, opened or shown in the workspace shown by then: the look after
    *  the answer rejects instead, outside the failure's catch, so the box that sent it says why and no banner is put up in the other workspace.
-   *  A failure that came because the workspace moved is said as that move. */
-  const makeThread = async (bot: string, away: boolean, scope?: SendScope): Promise<string | null> => {
+   *  A failure that came because the workspace moved is said as that move. It is the store's `newThread`, which `newThreadWith` calls through
+   *  `actions` with its scope, as the store calls itself; a scope is looked at before the request too, since a caller may have waited. */
+  const makeThread = async (bot: string, away = false, scope?: SendScope): Promise<string | null> => {
+    scope?.look();
     let made: ThreadOps["thread.create"]["result"];
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
@@ -2419,7 +2421,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     restartScope: (bot) => bridge.request("bots.restart_scope", { bot }),
     reloadPlugins: (bot, name) => bridge.request("plugins.reload", name ? { bot, name } : { bot }),
     loadThreads,
-    newThread: (bot, away = false) => makeThread(bot, away),
+    newThread: makeThread,
     async newThreadWith(bot, first, away = false, extra) {
       const files = extra?.files ?? [];
       const choice = extra?.choice && Object.keys(extra.choice).length ? extra.choice : null;
@@ -2431,7 +2433,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // keeps them and shows why
       const attached = files.length ? await attachAll(bot, files, scope) : [];
       scope.look();
-      const thread = await makeThread(bot, away, scope);
+      // Through `actions`, as the store calls itself, so whatever stands in for `newThread` there (the browser tests hold it open, or make it
+      // fail, e2e/home-box.spec.ts) makes this thread too. The scope goes with it, and is looked at once it answers, whatever answered.
+      const thread = await (actions.newThread as typeof makeThread)(bot, away, scope);
+      scope.look();
       if (!thread) return null;
       // What was picked before the thread existed is set before its first message goes, so that message is answered as picked. `agent.set`
       // names the thread and not the workspace, so it goes only while the thread's workspace is shown, and the message only if it still is.

@@ -46,7 +46,9 @@ describe("the one way round approvals (item 302)", () => {
     // goes by `sendAway`, which is that `sendIn` without the chat box's "Reply there" chip: a replay of words already in the chat is not
     // the next message the chip was set for (item 324). The chip-off behaviour itself is pinned where the store is tested (store.test.ts
     // and steerQueue.test.ts, a replay with a chip set)
-    expect(main).toContain("onSend={(text, how) => void s.send(text, how)}");
+    // The box's words go by `sendWords`, which only asks the store whether the box's workspace is still shown (item 375) and then hands
+    // them to that same send: it sends nothing of its own and asks for no approval
+    expect(main).toContain("onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.send(text, how))}");
     expect(main).toContain("onRegenerate={(text) => void s.sendAway(bot.name, text)}");
     // the answer row's Regenerate and a failed turn's Try again are one handler, so neither can take the chip alone
     expect(timeline).toContain("onRegenerate={regen?.answer === it.id ? () => regenerateAnswer(regen) : undefined}");
@@ -60,10 +62,13 @@ describe("the one way round approvals (item 302)", () => {
     expect(away).not.toMatch(/guardedSend|bridge|approv\w*\(/);
     // a thread's box has no Reply there chip, so its replay has nothing to leave alone and goes by the thread's own send
     expect(thread).not.toMatch(/reply=|onClearReply|replyTo/);
-    expect(thread).toContain("onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}");
+    expect(thread).toContain("onSend={(text, how, _key, shop) => sendWords(s, shop, () => void s.threadSend(bot.name, thread, text, how))}");
     expect(thread).toContain("onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}");
     const mine = readFileSync(new URL("./regenerate.ts", import.meta.url), "utf8");
     expect(mine).not.toMatch(/approv\w*\(|bridge|request\(/);
+    const words = readFileSync(new URL("../box/sendWords.ts", import.meta.url), "utf8");
+    expect(words).toContain("go();");
+    expect(words).not.toMatch(/approv\w*\(|bridge|request\(/);
   });
 });
 
