@@ -76,7 +76,10 @@ try {
   const scriptPath = join(bundleScratch, "index.js");
   await build({ entryPoints: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
     outfile: scriptPath, bundle: true, format: "esm", platform: "neutral",
-    target: "es2024", keepNames: true, external: ["cloudflare:*"], logLevel: "silent" });
+    target: "es2024", keepNames: true, external: ["cloudflare:*"], logLevel: "silent",
+    // Resolve packages for workerd as Wrangler does, so a dependency with a Workers build (posthog-node) is bundled
+    // from it rather than from its Node build.
+    conditions: ["workerd", "worker", "browser"] });
   await runContracts(scriptPath);
 } finally {
   stop();

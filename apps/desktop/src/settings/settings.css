@@ -1629,6 +1629,24 @@ select.vc-select:disabled {
 .st-del-done p {
   margin: 0;
 }
+/* The page's one polite status under its heading (DeleteAccount.tsx `Status`): there and empty before any answer comes, it takes room only
+   once it says something, so an empty one leaves the page as it was. A deletion answered after its sign-in ended (item 377) is news and not
+   a failure, so its line and Apple's are the page's own text, as the done step's are, spaced as the dialog spaces its lines. */
+.st-del-status {
+  max-width: 560px;
+  padding: 0 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: var(--fs-14);
+  color: var(--body);
+}
+.st-del-status:not(:empty) {
+  margin: 0 0 16px;
+}
+.st-del-status p {
+  margin: 0;
+}
 .st-del-dialog .st-del-acts {
   justify-content: flex-end;
 }

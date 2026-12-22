@@ -10,7 +10,7 @@
 ///   through the deletion record and wipe that exist (pilot.ts, `decideDeletionByLink`). The link is in the mail alone:
 ///   never in an answer, a log line or a URL this Worker logs.
 
-import { mintDeletionToken, usableSecret } from "./approval-link";
+import { MAILED_DELETION_TTL_MS, mintDeletionToken, usableSecret } from "./approval-link";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { EmailSendError, senderFor, type CodeEmail, type SenderEnv } from "./email-sender";
@@ -27,15 +27,15 @@ import {
 } from "./people";
 import { keptName } from "./people-store";
 import { openOwnerDeletionLink, originOf, type PilotEnv } from "./pilot";
-import type { DeletionMailAnswer } from "./pilot-store";
+import type { DeletionLifetimeHours, DeletionMailAnswer } from "./pilot-store";
 import { authCall, tenantCall } from "./tenant-data";
 
 export const RENAME_PATH = "/v1/shops/rename";
 export const WORKSPACE_DELETION_PATH = "/v1/shops/deletion";
 
-/// How long a mailed link lasts: an hour, as the canvas says ("Links for deletes last 1 hour"), where the operator's lasts a
-/// day (approval-link.ts, `DELETION_LINK_TTL_MS`). The owner asked for it a moment ago, from the app in front of them.
-export const MAILED_DELETION_TTL_MS = 3600 * 1000;
+/// Re-exported from approval-link.ts so callers and tests keep the same name: an hour, as the canvas says
+/// ("Links for deletes last 1 hour"), where the operator's lasts a day (approval-link.ts, `DELETION_LINK_TTL_MS`).
+export { MAILED_DELETION_TTL_MS };
 
 const MAX_BODY_BYTES = 4 * 1024;
 
@@ -156,7 +156,7 @@ async function deletionRoute(request: Request, url: URL, env: WorkspaceEnv): Pro
   const token = await mintDeletionToken(env.APPROVAL_LINK_SECRET, { tenant, confirmationId: opened.confirmationId,
     expiresAtMs: opened.expiresAtMs });
   const email = deletionEmail(person.email, opened.shopName, `${webOrigin}/delete/${token}`, expiresAt,
-    `workspace-deletion/${opened.confirmationId}/${claim.nonce}`);
+    `workspace-deletion/${opened.confirmationId}/${claim.nonce}`, opened.lifetimeHours);
   const sent = await send(sender, email);
   if (sent === "sent") {
     // The mark is for the record only: the claim already stops a second mail, so a mark that fails changes nothing.
@@ -205,9 +205,20 @@ async function send(sender: { send(email: CodeEmail): Promise<void> }, email: Co
 
 /// The mail: what the link does, how long it works, and that nothing goes unless they confirm on the page. The workspace's
 /// name is the one its confirmation keeps, with any control character taken out, since a subject is a header line.
-export function deletionEmail(to: string, workspace: string, link: string, expiresAt: string, idempotencyKey: string):
-  CodeEmail {
+export function deletionEmail(
+  to: string,
+  workspace: string,
+  link: string,
+  expiresAt: string,
+  idempotencyKey: string,
+  lifetimeHours?: DeletionLifetimeHours,
+): CodeEmail {
   const name = workspace.replace(/\p{Cc}/gu, " ").trim();
+  const expiryLine = lifetimeHours === 1
+    ? `The link works once, for one hour (until ${expiresAt}).`
+    : lifetimeHours === 24
+      ? `The link works once, for 24 hours (until ${expiresAt}).`
+      : `The link works once, until ${expiresAt}.`;
   return {
     to,
     idempotencyKey,
@@ -218,7 +229,7 @@ export function deletionEmail(to: string, workspace: string, link: string, expir
       "To delete it, open this link and type the workspace's name:",
       link,
       "",
-      `The link works once, for one hour (until ${expiresAt}).`,
+      expiryLine,
       "Nothing is deleted unless you confirm on that page. If you did not ask for this, ignore this email.",
     ].join("\n"),
   };

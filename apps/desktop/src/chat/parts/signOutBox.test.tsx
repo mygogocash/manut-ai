@@ -13,9 +13,27 @@ import { clearHalfDone } from "../../app/signOutClear";
 import { intoChat, reloadStash, setDraftFiles, stashDraft, stashed, takeDraft, takeHanded, takeLoose } from "../../app/stash";
 import { carry, getCarried, noteChip } from "../box/carry";
 import { getStore, type OutFile } from "../../state/store";
+import { snapshotAnsweredForTests } from "../../computer/snapshot";
 import { Composer } from "./Composer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** The shell's side of a sign-out, for the one test that runs as the desktop app does (`__TAURI_INTERNALS__`): it gives each sign-out a
+ *  number above the page's, as it does a page whose storage refused an earlier sign-out's (snap.rs `Snap::signed_out`), and each answer
+ *  waits for the test. Every other command answers nothing. */
+const shell = vi.hoisted(() => ({ held: [] as (() => void)[], asked: [] as (() => void)[] }));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: async (command: string, args?: Record<string, unknown>) => {
+    if (command !== "snapshot_cleared") return null;
+    const page = typeof args?.cleared === "number" ? args.cleared : 0;
+    const answer = new Promise((resolve) => shell.held.push(() => resolve(page + 1)));
+    for (const told of shell.asked.splice(0)) told();
+    return answer;
+  },
+}));
+/** Resolves once the shell holds an answer to a sign-out. */
+const shellAsked = () => new Promise<void>((resolve) => (shell.held.length ? resolve() : shell.asked.push(resolve)));
 
 const bot = (name: string): Bot => ({ name, display_name: name, is_default: false, model: "", provider: "", description: "", status: "online", running: false });
 /** What the app does when the runtime says which workspace every page shows (`loadShops`): a switch, a sign-out (none) and a sign-in. */
@@ -339,6 +357,37 @@ describe("the box and a deliberate sign-out", () => {
       expect(send.onSendFiles).not.toHaveBeenCalled();
       expect(unsentWordsOf("buddy")).toBe("");
     });
+  });
+
+  // CodeRabbit on #1180, its fourth round: the shell's number for a sign-out can be above the page's own count (a page loaded again after a
+  // sign-out its storage refused). The snapshots take it up alone (computer/snapshot.ts `fence`), so the box the cleanup made again is not
+  // made once more when that number comes: a file attached to it meanwhile keeps its chip, and goes with the message.
+  it("keeps a file attached after the sign-out when the shell's own number for it comes, above the page's", async () => {
+    probing();
+    const onSendFiles = vi.fn(async (_text: string, _files: OutFile[]) => true);
+    const app = window as { __TAURI_INTERNALS__?: unknown };
+    app.__TAURI_INTERNALS__ = {};
+    try {
+      await inShop("shop-a");
+      await draw("buddy", { onSendFiles });
+      await signOut();
+      await shellAsked();
+      await paste(new File(["hello"], "notes.txt"));
+      expect(chips()).toEqual(["notes.txt"]);
+      await act(async () => {
+        for (const answer of shell.held.splice(0)) answer();
+        await snapshotAnsweredForTests();
+      });
+      expect(chips()).toEqual(["notes.txt"]);
+      await type("see attached");
+      await press("Enter");
+      expect(onSendFiles).toHaveBeenCalledTimes(1);
+      const [text, files] = onSendFiles.mock.calls[0]!;
+      expect(text).toBe("see attached");
+      expect(files.map((f) => f.name)).toEqual(["notes.txt"]);
+    } finally {
+      delete app.__TAURI_INTERNALS__;
+    }
   });
 
   it("takes nothing out of the box made after the sign-out when a send that began before it ends", async () => {

@@ -299,12 +299,20 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   thread's removal, Ask several's start, or a window snapshot being read or opened that ends after the sign-out puts
   nothing back, and a coding chat in a window of its own goes back to the main window at the window's next check, about
   a second later (`WATCH_MS`), or, while an operation main runs for that window is under way, once it ends or after at
-  most five seconds (`RETURN_WAIT_MS`). A deletion whose answer comes after that sign-in has ended here (Sign out
-  pressed meanwhile, the API ending the session, or another sign-in) runs no cleanup of its own and ends no session. A
+  most five seconds (`RETURN_WAIT_MS`). A message held to go after a running answer, in a bot's chat or a coding chat, is
+  not handed over after the sign-out, even when it had already left its queue and waited on its files, and its row goes at
+  once; the shell forgets the messages a coding chat's own window held for main, refuses from then on what the window open
+  then sends it before its lane goes back, and main's page sends none it took before, settling each not sent. A request already handed to the bot or the agent is not called back, a file attached before the
+  sign-out stays where the bot keeps attachments, and a message the person sent directly, not held, is on its way and
+  goes. A deletion whose answer comes after that sign-in has ended here (Sign out pressed meanwhile, the API ending the
+  session, or another sign-in) runs no cleanup of its own, ends no session and changes nothing on this computer: the
+  runtime for the next start and General's row stay as they are, and the page says the account is deleted. Any other
+  answer about that sign-in shows none of its workspaces or errors, and the page starts again. A
   session that ends without the person's word keeps all of it, as the redesign draws ("Signed out while away: Typing is
   kept."): one the API ended, a new sign-in over the one held, a helper's removal from a shop, and Settings moving the
   choice off the shop, which leaves the session in the keychain, so moving back finds the typing. A deliberate sign-out
-  keeps the prompt history that Up walks (what was sent) and the chats themselves. Each call is in
+  keeps the prompt history that Up walks (what was sent, less the words of a message the sign-out kept from going) and the
+  chats themselves. Each call is in
   `docs/decisions/377-signout-clears-drafts.md`.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop

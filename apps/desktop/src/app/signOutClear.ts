@@ -13,6 +13,7 @@ import { forgetWaiting } from "../chat/box/later";
 import { snapshotCleared } from "../computer/snapshot";
 import { onSignOutOnPurpose } from "../runtime/http";
 import { getStore } from "../state/store";
+import { laneCleared } from "../sessions/windowHeld";
 import { resetHeld } from "../tasks/pullNotes";
 import { announceDraftGen, raiseDraftGen } from "./draftScope";
 import { forgetDrafts } from "./drafts";
@@ -24,7 +25,10 @@ import { forgetStash } from "./stash";
  *  1. What is under way writes nothing from now on (`draftGen`): a send, a Set aside, a read of a draft's files, a Bring, a thread's removal,
  *     a window snapshot or a message sent when a limit reset that ends later puts back no words and no files, whichever box or chat it would
  *     have reached. The shell is told too (computer/snapshot.ts `snapshotCleared`), so a window it is reading for a press of the snapshot's
- *     key, the person's who pressed it, is never handed to this page; one it handed over before it heard is dropped here.
+ *     key, the person's who pressed it, is never handed to this page; one it handed over before it heard is dropped here. The shell gives
+ *     the sign-out a number of its own, which the page takes up, and no press is opened until it has. And the shell refuses from now on
+ *     every send of the lane window open now and forgets the messages a lane's own window held for main (sessions/windowHeld.ts
+ *     `laneCleared`), so none is taken for a later sign-in; one this page took before is settled not sent.
  *  2. Every place that keeps part of a message not sent is emptied: each chat's draft, its mark and its unsent files' words (app/drafts.ts);
  *     the Drafts list of every workspace with the saved copies of its files, the draft whose Undo is offered, the drafts handed to a chat,
  *     and the files that wait in memory for a box (app/stash.ts); the chips each box carries (chat/box/carry.ts) and the notes on a pull
@@ -39,6 +43,7 @@ import { forgetStash } from "./stash";
 export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): void } = getStore()): void {
   raiseDraftGen();
   snapshotCleared();
+  laneCleared();
   store.dispatch({ type: "drafts.cleared" });
   forgetDrafts();
   forgetStash();
