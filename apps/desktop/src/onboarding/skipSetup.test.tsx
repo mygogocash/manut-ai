@@ -4058,6 +4058,122 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(isActiveChatgptAutoOffer("shop-c", BUDDY)).toBe(true);
   });
 
+  it("advances listShown on signed_out failure so an older in-flight shops.list success cannot overwrite sign-out or trigger showShop", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    let resolveList1!: (v: {
+      shops: { id: string; name: string; owner: string; role: "owner" }[];
+      current: string;
+      left: never[];
+    }) => void;
+    let listCalls = 0;
+    let countBots = false;
+    let botsCallsAfterSignOut = 0;
+    const shops = [{ id: "shop-a", name: "A", owner: "Fon", role: "owner" as const }];
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "shops.list") {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return new Promise((res) => {
+            resolveList1 = res as unknown as typeof resolveList1;
+          }) as ReturnType<typeof origReq>;
+        }
+        return Promise.reject({ code: "signed_out", message: "signed out" }) as ReturnType<typeof origReq>;
+      }
+      if (op === "bots.list" && countBots) botsCallsAfterSignOut += 1;
+      return origReq(op, params);
+    });
+
+    let onAnyCb!: (ev: unknown) => void;
+    const origOnAny = rt.onAny.bind(rt);
+    vi.spyOn(rt, "onAny").mockImplementation((fn) => {
+      onAnyCb = fn as (ev: unknown) => void;
+      return origOnAny(fn);
+    });
+
+    const s = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    const initPromise = s.actions.init();
+    await drainMicrotasks();
+    // Read 2 fails with signed_out while read 1 is still in flight.
+    onAnyCb({ event: "shops.update" });
+    await drainMicrotasks();
+    expect(s.getState().shops.loaded).toBe(true);
+    expect(s.getState().shops.current).toBeNull();
+    expect(s.getState().shops.list).toEqual([]);
+
+    // Older read 1 now resolves with shops -> must be ignored (no overwrite, no showShop/bots.list)!
+    countBots = true;
+    resolveList1({ shops, current: "shop-a", left: [] });
+    await initPromise;
+    await drainMicrotasks();
+    expect(s.getState().shops.current).toBeNull();
+    expect(s.getState().shops.list).toEqual([]);
+    expect(botsCallsAfterSignOut).toBe(0);
+  });
+
+  it("allows a post-refused-switch unlisted peekAsks to run even while a pre-switch peek for the same bot is still in flight", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    const shops = [
+      { id: "shop-a", name: "A", owner: "Fon", role: "owner" as const },
+      { id: "shop-b", name: "B", owner: "Fon", role: "owner" as const },
+    ];
+    let resolvePeek1!: (v: {
+      session_id: string;
+      model: string;
+      provider: string;
+      reasoning: string;
+      running: boolean;
+      messages: never[];
+    }) => void;
+    let peekCalls = 0;
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      const p = params as { bot?: string; existing_only?: boolean } | undefined;
+      if (op === "chat.open" && p?.bot === "ghost" && p?.existing_only) {
+        peekCalls += 1;
+        if (peekCalls === 1) {
+          return new Promise((res) => {
+            resolvePeek1 = res as unknown as typeof resolvePeek1;
+          }) as ReturnType<typeof origReq>;
+        }
+        return Promise.resolve({
+          session_id: "s-ghost-2",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [],
+        }) as ReturnType<typeof origReq>;
+      }
+      if (op === "bots.list") {
+        return Promise.resolve({
+          bots: [
+            { name: BUDDY, status: "running", model: "", provider: "", skills: [] },
+            { name: "ghost", status: "running", model: "", provider: "", skills: [] },
+          ],
+        }) as unknown as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.switch") return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      if (op === "shops.list") return Promise.resolve({ shops, current: "shop-a", left: [] }) as ReturnType<typeof origReq>;
+      return origReq(op, params);
+    });
+
+    // firstRoster: "default" puts only BUDDY on the sidebar so "ghost" is unlisted and peeked on init().
+    const s = createStore(rt, { firstRoster: "default", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    const initPromise = s.actions.init();
+    await drainMicrotasks();
+    expect(peekCalls).toBe(1);
+
+    // Refused switchShop lifts hold back on shop-a while pre-switch peek #1 for "ghost" is still hanging:
+    // generation-keyed peeking MUST allow peek #2 to run instead of being suppressed by peek #1!
+    await s.actions.switchShop("shop-b");
+    await drainMicrotasks();
+    expect(peekCalls).toBe(2);
+
+    resolvePeek1({ session_id: "s-ghost-1", model: "", provider: "", reasoning: "", running: false, messages: [] });
+    await initPromise;
+  });
+
   it("ignores replayed message events when no turn is active, keeping manut.chatgptOffer pending until a real live result completes", async () => {
     const store = getStore();
     localStorage.setItem(ONBOARDED_KEY, "1");

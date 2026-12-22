@@ -194,7 +194,12 @@ function dedupePendingExplicit(entries: readonly PendingExplicitEntry[]): Pendin
     }
     kept.push(entry);
   }
-  return kept.length > MAX_PENDING_EXPLICIT_SCOPES ? kept.slice(-MAX_PENDING_EXPLICIT_SCOPES) : kept;
+  if (kept.length > MAX_PENDING_EXPLICIT_SCOPES) {
+    const dropCount = kept.length - MAX_PENDING_EXPLICIT_SCOPES;
+    for (let i = 0; i < dropCount; i += 1) pendingRetryTarget.delete(pendingEntryKey(kept[i]!));
+    return kept.slice(dropCount);
+  }
+  return kept;
 }
 
 function readPendingExplicit(): PendingExplicitEntry[] {

@@ -634,13 +634,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const interrupting = new Set<string>();
   const MAX_LOCAL_CREATED_AT = 200;
   const MAX_DROPPED_UNKNOWN_LOCALS = 200;
+  const MAX_CHAT_SNAPSHOT_SINCE = 200;
   const localMetaById = new Map<string, { createdMs: number; shop: string | null }>();
   const droppedUnknownLocalIds = new Map<string, { shop: string | null; bot: string; createdMs: number }>();
   const chatSnapshotSinceMs = new Map<string, number>();
   const recordChatSnapshotSince = (chatKey: string, sinceMs: number) => {
     if (chatSnapshotSinceMs.has(chatKey)) chatSnapshotSinceMs.delete(chatKey);
     chatSnapshotSinceMs.set(chatKey, sinceMs);
-    while (chatSnapshotSinceMs.size > MAX_LOCAL_CREATED_AT) {
+    while (chatSnapshotSinceMs.size > MAX_CHAT_SNAPSHOT_SINCE) {
       const oldest = chatSnapshotSinceMs.keys().next().value;
       if (oldest === undefined) break;
       chatSnapshotSinceMs.delete(oldest);
@@ -1165,11 +1166,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  replays them as approval/clarify events, which reach Needs you; the chat itself is not kept, the bot is not
    *  listed, and a bot with no Bot Chat yet gets none (`existing_only`; it answers not_found, which is fine).
    *  One peek per bot at a time. */
-  const peeking = new Set<string>();
+  const peeking = new Map<string, number>();
   const peekAsks = async (bot: string) => {
-    if (peeking.has(bot)) return;
-    peeking.add(bot);
     const movesAtSend = shopMoves;
+    if (peeking.get(bot) === movesAtSend) return;
+    peeking.set(bot, movesAtSend);
     const shopAtSend = state.shops.current;
     try {
       const res = await bridge.request("chat.open", { bot, existing_only: true });
@@ -1178,7 +1179,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     } catch {
       /* no Bot Chat, or it cannot start: nothing can be waiting in it */
     } finally {
-      peeking.delete(bot);
+      if (peeking.get(bot) === movesAtSend) peeking.delete(bot);
     }
   };
   /** Every bot outside the list whose chat is not loaded: asked at start, after a reconnect (events were missed),
@@ -1480,6 +1481,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // them (a deleted account's shop above all, item 124). Confirmed signed-out or `unknown_op` workspace-less runtimes also
       // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
       const code = (e as { code?: unknown } | null)?.code;
+      if (code === "signed_out") listShown = seq;
       if (
         (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
         (code === "unknown_op" && !state.shops.loaded)
@@ -1511,14 +1513,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       for (const b of selectSidebarBots(state)) {
         if (online(b) && needsRead(state.chats[b.name])) {
           rereadBots.add(b.name);
-          void loadChat(b.name).catch(fail);
+          void loadChat(b.name).catch(b.name === state.selectedBot ? fail : () => {});
         }
       }
       if (state.selectedBot && !rereadBots.has(state.selectedBot) && needsRead(state.chats[state.selectedBot])) {
         void loadChat(state.selectedBot).catch(fail);
       }
       if (state.ui.thread && state.selectedBot) {
-        const tKey = threadRoute(state.selectedBot, state.ui.thread);
+        const tKey = threadKey(state.selectedBot, state.ui.thread);
         if (needsRead(state.chats[tKey])) void loadThread(state.selectedBot, state.ui.thread);
       }
       void Promise.allSettled(peekUnlisted());
