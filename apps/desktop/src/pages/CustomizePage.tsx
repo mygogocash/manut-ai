@@ -33,7 +33,7 @@ import { ShopOutpostsPane, useConnections, VaultPane, type ConnectionsProps } fr
 import { GooglePane, useGoogle, type GoogleProps } from "./GooglePane";
 import { thisMacRecord } from "./connections";
 import { OutpostPane, useOutpost, type OutpostPaneProps } from "./OutpostPane";
-import { asksAgain, correctionReady, groupFacts, keptLooksPrivate, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
+import { asksAgain, correctionReady, groupFacts, keptPrivateReason, MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, notUsedText, rememberReady, sourceLine, withoutFact, type MemoryAction, type MemoryDo, type MemoryUi } from "./memory";
 import { factNear, focusAfterForget, focusFact, focusInFact } from "./memoryFocus";
 import {
   formProblem,
@@ -123,6 +123,10 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
   const cancel = () => dispatch({ type: "cancel" });
   // Escape closes the question; an Enter or Escape that only finishes or cancels a composition does nothing (formKeys.ts).
   const keys = formKeys(cancel);
+  // Why the team does not use the fact (item 378): the API's word, and on a side of a disagreement this build's reading of its
+  // words besides, since a pick of words that look private is refused whatever the API said. Such a side is then drawn as one
+  // the API names, in every part of its row: the reason, Forget naming it, and Forget's question.
+  const effectiveNotUsed = fact.notUsed ?? (kind === "pair" ? keptPrivateReason(fact.text) : null);
 
   // Correct: the fact's own words in a field, in its row. Nothing changes until Save.
   if (ask?.kind === "correct") {
@@ -163,9 +167,10 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <div className="strong">
             <Words text={fact.text} />
           </div>
-          {/* A fact the team does not use (item 378) is not one it stops using, so its question says what Forget changes for it. */}
+          {/* A fact the team does not use (item 378) is not one it stops using, so its question says what Forget changes for it,
+              and says to leave the password or number out only when the reason is one this build knows. */}
           <p className="mut small" data-testid="forget-question">
-            {t(fact.notUsed === null ? "memory.forgetAsk" : "memory.notUsed.forgetAsk")}
+            {t(effectiveNotUsed === null ? "memory.forgetAsk" : effectiveNotUsed === "other" ? "memory.notUsed.forgetAskOther" : "memory.notUsed.forgetAsk")}
           </p>
         </div>
         <button type="button" className="btn danger solid" disabled={ui.busy} onClick={() => p.onForget(fact.id)} data-testid="forget-yes">
@@ -179,7 +184,7 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
 
   // Why the team does not use the fact (item 378), said beside it in its own row, so the reason and Forget stand together, and
   // Forget names the reason to a screen reader too.
-  const whyNotUsed = fact.notUsed === null ? undefined : `not-used-${fact.id}`;
+  const whyNotUsed = effectiveNotUsed === null ? undefined : `not-used-${fact.id}`;
   const forgetButton = (
     <button type="button" className={kind === "check" ? "lk" : "btn"} disabled={ui.busy} onClick={() => dispatch({ type: "forget", fact: fact.id })} aria-label={`${t("memory.forget")}: ${fact.text}`} aria-describedby={whyNotUsed} data-testid="fact-forget">
       {t("memory.forget")}
@@ -194,18 +199,18 @@ function FactRow({ fact, p, kind }: { fact: MemoryFact; p: MemoryPaneProps; kind
           <Words text={fact.text} />
         </div>
         <div className={waiting ? "small" : "mut small"}>{sourceLine(fact, p.nowMs)}</div>
-        {fact.notUsed !== null && (
+        {effectiveNotUsed !== null && (
           <p className="small" id={whyNotUsed} data-testid="fact-not-used-why">
-            {notUsedText(fact.notUsed)}
+            {notUsedText(effectiveNotUsed)}
           </p>
         )}
       </div>
       {kind === "pair" ? (
         // Words kept before item 364 that look private are never picked (the package refuses the pick), and one side of a
         // disagreement cannot be corrected, so such a side offers Forget in place of This one, here, where both sides may look
-        // private. The API's word that the team does not use the fact counts as much as this build's reading of its words, so a
-        // newer reading than this build's still offers Forget and no pick that would be refused.
-        fact.notUsed === null && !keptLooksPrivate(fact.text) ? (
+        // private. `effectiveNotUsed` holds the API's word and this build's reading alike, so a newer reading than this build's still
+        // offers Forget and no pick that would be refused.
+        effectiveNotUsed === null ? (
           <button type="button" className="btn dark" disabled={ui.busy} onClick={() => p.onPick(fact.id)} aria-label={t("memory.doubt.pickLabel", { text: fact.text })} data-testid="fact-pick">
             {t("memory.doubt.pick")}
           </button>
@@ -860,6 +865,10 @@ export function CustomizePage() {
   };
 
   const forgetIntent = useRef<RemovalIntent | null>(null);
+  /** The question whose Forget is on its way, held in a ref as well as in `busy`: two presses in one frame both read `busy` from
+   *  before either, so the second would ask the intent again while the first holds it, and that refusal would clear `busy` while
+   *  the first is still on its way. A press on a newer question (another shop's) is not held up by an older one. */
+  const forgetting = useRef<RemovalIntent | null>(null);
   useEffect(() => () => {
     void forgetIntent.current?.cancel().catch(() => undefined);
     forgetIntent.current = null;
@@ -903,7 +912,8 @@ export function CustomizePage() {
   };
 
   const forget = async (fact: string) => {
-    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy) return;
+    if (memoryUi.ask?.kind !== "forget" || memoryUi.ask.fact !== fact || !forgetIntent.current || memoryUi.busy || forgetting.current === forgetIntent.current) return;
+    forgetting.current = forgetIntent.current;
     const intent = forgetIntent.current;
     // The shop whose list the question was asked on, and the one shown: a fact found gone is taken off that list only.
     const listed = facts.kind === "ready" ? facts.value.shop : undefined;
@@ -955,6 +965,8 @@ export function CustomizePage() {
       }
       memoryDispatch({ type: "failed", message });
       focusInFact(fact, "forget-keep");
+    } finally {
+      if (forgetting.current === intent) forgetting.current = null;
     }
   };
 
@@ -972,7 +984,9 @@ export function CustomizePage() {
     if (viewingRef.current !== at) return;
     setFacts({ kind: "ready", value: { shop, items: step.facts } });
     memoryDispatch(step.action);
-    if (todo.what === "forget" && step.action.type === "done") forgetIntent.current = null;
+    // A forget that went has used its question's ask, and one that found the fact gone closed its question (`closed`), so
+    // nothing is left for the ask to answer either.
+    if (todo.what === "forget" && (step.action.type === "done" || step.action.type === "closed")) forgetIntent.current = null;
     // Forget it holds its button while it is on its way: once the row is gone the focus goes beside it, and while its question
     // stays (a refusal), to the question's Keep.
     if (todo.what === "forget") {

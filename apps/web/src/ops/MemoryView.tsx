@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, useApi, type Fact, type Memory, type Shop } from "../api";
 import { isCustomerFact, notUsedReasonOf, withoutCustomerWords, withoutNotUsedWords } from "./console/redact";
 import { useLoad } from "./useLoad";
-import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorText, memoryWords as W, notUsedText } from "./words";
+import { confirmErrorText, errorText, factSourceText, forgetAskNotUsedText, isAuthError, memoryErrorText, memoryWords as W, notUsedText } from "./words";
 
 /// The Memory page: what Buddy's team knows about one shop, as the API keeps it (`GET /v1/admin/memory`), laid out as
 /// the design canvas's "Customize: memory and routines" board. "What your team knows" lists each fact with where it came
@@ -23,7 +23,9 @@ import { confirmErrorText, errorText, factSourceText, isAuthError, memoryErrorTe
 /// owner's say over words they cannot read.
 ///
 /// The owner has no account in the pilot, so the operator relays the owner's word, and the page says so. Forget asks once
-/// more in its row, because the words are gone for good once it is answered. One change runs at a time: every button
+/// more in its row, because the words are gone for good once it is answered. Its question takes the focus on its Keep it, Escape
+/// or Keep it closes it and gives the focus back to the Forget that opened it, and a row that is forgotten hands the focus to the
+/// row beside it, or to the Remember box when it was the only one in its list. One change runs at a time: every button
 /// waits while one is on its way, so a double press sends one request, and a fact that is already gone answers
 /// not_found and the list is read again. The shop is chosen on the page, starting from the one in the side menu, so the
 /// page stays open while the operator looks through several shops.
@@ -282,9 +284,21 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
   const [draft, setDraft] = useState(fact.text);
   // Once Forget is answered the row says so and shows nothing of the words, until the list is read again and drops it.
   const [gone, setGone] = useState(false);
+  // Where the focus goes once the row is drawn again: the question's Keep it when it opens or its Forget is refused, and the
+  // Forget that opened it when it closes unanswered. It waits for the render that enables that button, since a disabled button
+  // takes no focus (as ShopDataTab's form does).
+  const [focusNext, setFocusNext] = useState<"keep" | "opener" | null>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const rowRef = useRef<HTMLLIElement>(null);
   const textId = `fact-${fact.id}`;
   const working = busy === fact.id;
   const locked = busy !== null;
+  useEffect(() => {
+    if (locked || focusNext === null) return;
+    (focusNext === "keep" ? keepButton.current : opener.current)?.focus();
+    setFocusNext(null);
+  }, [focusNext, locked]);
   const trimmed = draft.trim();
   const length = [...trimmed].length;
   const tooLong = length > MAX_TEXT;
@@ -314,7 +328,7 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
   // says why, which names a kind of thing and never the words.
   if (isCustomerFact(fact) && reason !== null) {
     return (
-      <li className="rowl" style={frame}>
+      <li className="rowl" style={frame} tabIndex={-1}>
         <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
           <div className="mut">{W.customerNotUsed}</div>
           {why}
@@ -327,7 +341,7 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
   }
   if (isCustomerFact(fact)) {
     return (
-      <li className="rowl" style={frame}>
+      <li className="rowl" style={frame} tabIndex={-1}>
         <div className="grow mut" style={{ minWidth: 0 }}>
           {W.customerFact(group === "known", ownerName)}
         </div>
@@ -345,8 +359,35 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
     if (await onCorrect(trimmed)) setMode("view");
   }
 
+  function askForget() {
+    setFocusNext("keep");
+    setMode("forget");
+  }
+
+  function keepIt() {
+    setFocusNext("opener");
+    setMode("view");
+  }
+
+  async function forgetIt() {
+    if (!(await onForget())) {
+      // Refused: the question stays, with why above it, and its Keep it takes the focus back once nothing waits.
+      setFocusNext("keep");
+      return;
+    }
+    // A row no longer on the page went with its shop's board (another shop was picked while the Forget was on its way): the
+    // page now drawn is another shop's, whose Remember box has the same id, so a late answer moves no focus there.
+    const row = rowRef.current;
+    if (!row?.isConnected) return;
+    // Forgotten: the focus goes to the row beside it first, since this row's buttons go once it says so.
+    const near = (row.nextElementSibling ?? row.previousElementSibling) as HTMLElement | null;
+    (near ?? document.getElementById("memory-new"))?.focus();
+    setGone(true);
+  }
+
+  // A row takes the focus (never by Tab) when the row beside it is forgotten, so the focus is not lost with that row.
   return (
-    <li className="rowl" style={frame}>
+    <li className="rowl" style={frame} ref={rowRef} tabIndex={-1}>
       <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
         {mode === "correct" ? (
           <>
@@ -390,18 +431,20 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
           </div>
         )}
         {mode === "forget" && (
-          <div className="banner warn">
-            <span className="grow">{group === "notUsed" ? W.forgetAskNotUsed(ownerName) : W.forgetAsk(ownerName)}</span>
-            <button
-              type="button"
-              className="btn danger"
-              disabled={locked}
-              aria-busy={working ? true : undefined}
-              onClick={() => void onForget().then((done) => done && setGone(true))}
-            >
+          // Escape closes the question unanswered, as Keep it does, but not while its Forget is on its way.
+          <div
+            className="banner warn"
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || locked) return;
+              event.preventDefault();
+              keepIt();
+            }}
+          >
+            <span className="grow">{reason !== null ? forgetAskNotUsedText(reason, ownerName) : W.forgetAsk(ownerName)}</span>
+            <button type="button" className="btn danger" disabled={locked} aria-busy={working ? true : undefined} onClick={() => void forgetIt()}>
               {W.forgetYes}
             </button>
-            <button type="button" className="btn ghost" disabled={locked} onClick={() => setMode("view")}>
+            <button ref={keepButton} type="button" className="btn ghost" disabled={locked} onClick={keepIt}>
               {W.forgetNo}
             </button>
           </div>
@@ -438,7 +481,7 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
           >
             {W.confirm}
           </button>
-          <button type="button" className="btn" disabled={locked} aria-describedby={textId} onClick={() => setMode("forget")}>
+          <button ref={opener} type="button" className="btn" disabled={locked} aria-describedby={textId} onClick={askForget}>
             {W.forget}
           </button>
         </>
@@ -448,7 +491,7 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
           <span className="tag" style={{ background: "var(--bg)" }}>
             {W.notUsedTag}
           </span>
-          <button type="button" className="btn" disabled={locked} aria-describedby={`${textId} ${whyId}`} onClick={() => setMode("forget")}>
+          <button ref={opener} type="button" className="btn" disabled={locked} aria-describedby={`${textId} ${whyId}`} onClick={askForget}>
             {W.forget}
           </button>
         </>
@@ -468,7 +511,7 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
           >
             {W.correct}
           </button>
-          <button type="button" className="lk" style={quiet} disabled={locked} aria-describedby={textId} onClick={() => setMode("forget")}>
+          <button ref={opener} type="button" className="lk" style={quiet} disabled={locked} aria-describedby={textId} onClick={askForget}>
             {W.forget}
           </button>
         </>

@@ -73,10 +73,12 @@ export interface ControlsWords {
   looksLikeIdNumberKept: string;
   /** A fact Manut keeps but does not use (item 378): the tag on its card, its reason when the API names one this build does not
    *  know (the kept words above say the others), and Forget's question for it, `{text}` being its exact words, which never says
-   *  Manut stops using what it already does not use, nor that saying it again teaches it, since item 364 refuses the words. */
+   *  Manut stops using what it already does not use, nor that saying it again teaches it, since item 364 refuses the words.
+   *  `forgetAskNotUsedOther` is that question for a reason this build does not know, which names no password or number. */
   notUsed: string;
   notUsedOther: string;
   forgetAskNotUsed: string;
+  forgetAskNotUsedOther: string;
   full: string;
   factGone: string;
   factChanged: string;

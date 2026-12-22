@@ -223,6 +223,18 @@ describe("a shop's memory and its first-week answers without the words the team 
     expect(JSON.stringify(kept)).not.toMatch(PRIVATE);
     expect(before.questions[0]!.answer!.text).toBe("Door PIN 4821, prices on the wall");
   });
+
+  it("empties the words of an answer whose reason it cannot read, one it does not know or one that is not words, as not used", () => {
+    const before: ShopQuestions = { tenant: "t1", template: "handmade", questions: [
+      { id: "q1", text: "What is your price list?", answer: { factId: "f1", text: "Door PIN 4821, prices on the wall", answeredAt: AT, notUsed: "looks_like_bank_account" } },
+      { id: "q2", text: "How do customers pay?", answer: { factId: "f2", text: "Card 4111 1111 1111 1111", answeredAt: AT, notUsed: 7 as unknown as string } },
+    ] };
+    const kept = withoutNotUsedAnswerWords(before);
+    expect(kept.questions.map((question) => question.answer?.text)).toEqual(["", ""]);
+    expect(kept.questions.map((question) => question.answer?.notUsed)).toEqual(["looks_like_bank_account", 7]);
+    expect(kept.questions.map((question) => question.text)).toEqual(["What is your price list?", "How do customers pay?"]);
+    expect(JSON.stringify(kept)).not.toMatch(PRIVATE);
+  });
 });
 
 describe("a shop's people without the notes helpers passed on", () => {

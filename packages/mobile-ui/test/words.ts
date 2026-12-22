@@ -90,6 +90,7 @@ export const controlsWords: ControlsWords = {
   notUsed: "Not used",
   notUsedOther: "Manut keeps this fact but doesn't use it.",
   forgetAskNotUsed: "Forget “{text}”? Manut already doesn't use it.",
+  forgetAskNotUsedOther: "Forget “{text}”? Manut keeps it unused.",
   full: "Manut already holds {max} facts.",
   factGone: "That fact is gone already.",
   factChanged: "That fact changed while you were looking.",

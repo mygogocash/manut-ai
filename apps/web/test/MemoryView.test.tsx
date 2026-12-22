@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type Fact, type Memory, type PilotApi, type Shop } from "../src/api";
 import { createFakeApi } from "../src/api/fake";
@@ -359,6 +359,87 @@ describe("Forget", () => {
   });
 });
 
+describe("where the focus goes on Forget (item 378's review)", () => {
+  const owner = [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }];
+  const focused = () => document.activeElement;
+
+  it("takes the question's Keep it, goes back to the row's Forget on Keep it or Escape, and to the next row once forgotten", async () => {
+    memoryView();
+    await screen.findByRole("list", { name: KNOWN });
+    const forgetOf = () => within(rowWith(KNOWN, WRAPPING)).getByRole("button", { name: "Forget" });
+    fireEvent.click(forgetOf());
+    await waitFor(() => expect(focused()?.textContent).toBe("Keep it"));
+    fireEvent.click(within(rowWith(KNOWN, WRAPPING)).getByRole("button", { name: "Keep it" }));
+    await waitFor(() => expect(focused()).toBe(forgetOf()));
+    fireEvent.click(forgetOf());
+    await waitFor(() => expect(focused()?.textContent).toBe("Keep it"));
+    fireEvent.keyDown(focused()!, { key: "Escape" });
+    await waitFor(() => expect(focused()).toBe(forgetOf()));
+    expect(within(rowWith(KNOWN, WRAPPING)).queryByRole("button", { name: "Keep it" })).toBeNull();
+    const rows = rowsOf(KNOWN);
+    const at = rows.findIndex((row) => (row.textContent ?? "").includes(WRAPPING));
+    const beside = rows[at + 1] ?? rows[at - 1];
+    fireEvent.click(forgetOf());
+    fireEvent.click(within(rowWith(KNOWN, WRAPPING)).getByRole("button", { name: "Yes, forget it" }));
+    expect((await screen.findByRole("status")).textContent).toBe("Forgotten.");
+    expect(focused()).toBe(beside);
+    await waitFor(() => expect(document.body.textContent).not.toContain(WRAPPING));
+    expect(focused()).toBe(beside);
+  });
+
+  it("goes to the Remember box when the row forgotten was the only one in its list", async () => {
+    let memory: Memory = { tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 };
+    const forgetFact = vi.fn(async () => {
+      memory = { ...memory, facts: [], forgottenCount: 1 };
+      return { id: "f1" };
+    });
+    memoryView(stubApi({ getMemory: async () => memory, forgetFact }), owner, "t1");
+    await screen.findByRole("list", { name: WAITING });
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Forget" }));
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Yes, forget it" }));
+    await waitFor(() => expect(focused()?.id).toBe("memory-new"));
+  });
+
+  it("gives the focus back to Keep it when the Forget is refused, and holds Escape while it is on its way", async () => {
+    const answer = deferred<{ id: string }>();
+    const forgetFact = vi.fn(() => answer.promise);
+    memoryView(stubApi({ getMemory: async () => ({ tenant: "t1", facts: [WAITING_OWN("f1")], forgottenCount: 0 }), forgetFact }), owner, "t1");
+    await screen.findByRole("list", { name: WAITING });
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Forget" }));
+    const yes = within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Yes, forget it" });
+    // As a keyboard user presses it: the focus is on Yes, which is disabled while the Forget is on its way.
+    yes.focus();
+    fireEvent.click(yes);
+    fireEvent.keyDown(yes, { key: "Escape" });
+    expect(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Keep it" })).toBeTruthy();
+    answer.reject(new ApiError(500, "internal"));
+    await waitFor(() => expect(focused()?.textContent).toBe("Keep it"));
+    expect(within(rowWith(WAITING, "Waiting words")).getByRole("alert")).toBeTruthy();
+  });
+
+  // A Forget still on its way when the operator picks another shop answers after its row went with that shop's board, so it
+  // must move no focus in the page drawn for the other shop (whose Remember box has the same id).
+  it("moves no focus in another shop's page when a Forget answers after the shop was changed", async () => {
+    const answer = deferred<{ id: string }>();
+    const shops = [...owner, { tenant: "t2", name: "Willow Bakery", ownerName: "Dao", consent: false }];
+    const getMemory = vi.fn(async (tenant: string) => ({ tenant, facts: [WAITING_OWN(`${tenant}-f1`)], forgottenCount: 0 }));
+    memoryView(stubApi({ getMemory, forgetFact: vi.fn(() => answer.promise) }), shops, "t1");
+    await screen.findByRole("list", { name: WAITING });
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Forget" }));
+    fireEvent.click(within(rowWith(WAITING, "Waiting words")).getByRole("button", { name: "Yes, forget it" }));
+    const picker = document.getElementById("memory-shop") as HTMLSelectElement;
+    fireEvent.change(picker, { target: { value: "t2" } });
+    await waitFor(() => expect(getMemory).toHaveBeenLastCalledWith("t2"));
+    const forgetHere = await within(await screen.findByRole("list", { name: WAITING })).findByRole("button", { name: "Forget" });
+    forgetHere.focus();
+    // The late answer runs through promises alone, so emptying the microtask queue runs it to its end.
+    await act(async () => answer.resolve({ id: "t1-f1" }));
+    for (let i = 0; i < 12; i++) await act(async () => { await Promise.resolve(); });
+    expect(focused()).toBe(forgetHere);
+    expect(focused()?.id).not.toBe("memory-new");
+  });
+});
+
 describe("what goes wrong", () => {
   const owner = [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }];
 
@@ -512,5 +593,20 @@ describe("a fact kept before item 364 whose words look private (item 378)", () =
     expect(texts(NOT_USED)).toEqual([0, 1].map(() => expect.stringContaining("The team still keeps it but doesn't use it, for a reason this console can't show.")));
     for (const row of texts(NOT_USED)) expect(row).toContain(HIDDEN);
     expect(document.body.innerHTML).not.toMatch(/Odd(er)? one/);
+  });
+
+  // Item 378's review: the not-used question's last line names a password or a number, which a reason the console cannot read
+  // may not be about, so such a fact's Forget asks without it.
+  it("asks Forget of a fact whose reason it cannot read without naming a password or a number that may not be there", async () => {
+    const facts = [fact("f1", "Odd one", { notUsed: "looks_like_bank_account" }), fact("f2", "Odder one", { notUsed: 7 as unknown as string })];
+    memoryView(stubApi({ getMemory: async () => ({ tenant: "t1", facts, forgottenCount: 0 }) }), [{ tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: false }], "t1");
+    await screen.findByRole("list", { name: NOT_USED });
+    const other = "Forget this fact? The team already doesn't use it, and forgetting removes it for good.";
+    for (const row of rowsOf(NOT_USED)) {
+      fireEvent.click(within(row).getByRole("button", { name: "Forget" }));
+      expect(within(row).getByText(other)).toBeTruthy();
+      expect(row.textContent).not.toMatch(/password|number/);
+      fireEvent.click(within(row).getByRole("button", { name: "Keep it" }));
+    }
   });
 });

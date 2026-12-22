@@ -1,7 +1,7 @@
 // Customize (src/controls/CustomizePage.tsx, item 344a): what Manut remembers, and the three-step Forget. The host's API is a
 // stand-in that records every call in order, so the tests can say which step was sent, in what order, and that closing, Keep and a
 // refused step never reach the next one.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { notUsedOf, orderedFacts, type CustomizeApi, type Done, type FactItem } from "../src/controls/model";
 import { CustomizePage } from "../src/controls/CustomizePage";
@@ -258,6 +258,143 @@ describe("Forget, in three steps", () => {
   });
 });
 
+describe("one request at a time, a fact found gone, and where the focus goes (item 378's review)", () => {
+  const button = (id: string, testId: string) => within(fact(id)).getByTestId(testId) as HTMLButtonElement;
+  /** A step that waits until the test answers it. */
+  function held<T>() {
+    let answer: (value: Done<T>) => void = () => {};
+    const promise = new Promise<Done<T>>((resolve) => {
+      answer = resolve;
+    });
+    return { promise, answer };
+  }
+
+  it("sends one request for two presses of Forget in one frame, and one yes for two presses of Forget it", async () => {
+    const { api, calls } = host();
+    await draw(api);
+    // Both presses land before the page draws the first one's busy state.
+    act(() => {
+      button("f1", "fact-forget").click();
+      button("f1", "fact-forget").click();
+    });
+    await within(fact("f1")).findByTestId("forget-ask");
+    const yes = button("f1", "forget-yes");
+    await act(async () => {
+      yes.click();
+      yes.click();
+    });
+    await waitFor(() => expect(document.querySelector('[data-fact="f1"]')).toBeNull());
+    expect(calls).toEqual(["list", "openForget", "decideForget", "forget"]);
+  });
+
+  it("closes nothing on Escape while the yes is on its way, and forgets once it is answered", async () => {
+    const { api } = host();
+    const yes = held<null>();
+    api.decideForget.mockImplementationOnce(() => yes.promise);
+    await draw(api);
+    fireEvent.click(button("f1", "fact-forget"));
+    fireEvent.click(await within(fact("f1")).findByTestId("forget-yes"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(fact("f1")).getByTestId("forget-ask")).toBeTruthy();
+    await act(async () => yes.answer(ok(null)));
+    await waitFor(() => expect(document.querySelector('[data-fact="f1"]')).toBeNull());
+    expect(api.forget).toHaveBeenCalledWith(closed, ASK);
+  });
+
+  it("never forgets when the page is left before the yes answers", async () => {
+    const { api } = host();
+    const yes = held<null>();
+    api.decideForget.mockImplementationOnce(() => yes.promise);
+    const view = await draw(api);
+    fireEvent.click(button("f1", "fact-forget"));
+    fireEvent.click(await within(fact("f1")).findByTestId("forget-yes"));
+    view.unmount();
+    await act(async () => yes.answer(ok(null)));
+    expect(api.decideForget).toHaveBeenCalledWith(ASK, true);
+    expect(api.forget).not.toHaveBeenCalled();
+  });
+
+  it("holds every other row's buttons, the ask's and Remember while one row's request is on its way", async () => {
+    const { api } = host();
+    const confirmed = held<FactItem & { status: "confirmed" }>();
+    await draw(api);
+    fireEvent.change(screen.getByTestId("remember-field"), { target: { value: "We open at nine." } });
+    fireEvent.click(button("f1", "fact-forget"));
+    await within(fact("f1")).findByTestId("forget-ask");
+    api.confirm.mockImplementationOnce(() => confirmed.promise);
+    fireEvent.click(button("f3", "fact-confirm"));
+    for (const [id, testId] of [["f1", "forget-yes"], ["f1", "forget-keep"], ["f1", "fact-forget"], ["f2", "fact-forget"], ["f2", "fact-correct"]] as const)
+      expect(button(id, testId).disabled, `${id} ${testId}`).toBe(true);
+    expect((screen.getByTestId("remember") as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => confirmed.answer(ok({ ...guess, status: "confirmed" as const })));
+    expect(button("f1", "forget-yes").disabled).toBe(false);
+    expect(button("f1", "forget-keep").disabled).toBe(false);
+  });
+
+  it("takes away the row of a fact found gone on opening its ask, says so, reads the list again and gives the focus to the next row", async () => {
+    const { api } = host();
+    await draw(api);
+    api.list.mockImplementation(async () => ok([free, guess]));
+    api.openForget.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    const opener = button("f1", "fact-forget");
+    opener.focus();
+    fireEvent.click(opener);
+    await waitFor(() => expect(document.querySelector('[data-fact="f1"]')).toBeNull());
+    expect(screen.getByTestId("customize-said").textContent).toBe(w.factGone);
+    expect(document.activeElement).toBe(fact("f2"));
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId("fact-error")).toBeNull();
+  });
+
+  it("takes away the row of a fact found gone on Forget it, and of one the API kept not using, never leaving its words", async () => {
+    const pin: FactItem = { id: "f4", text: "Ships in 2 days, door PIN 4821", status: "confirmed", source: "You told Manut", corrected: false, notUsed: "looks_like_password" };
+    const { api } = host([closed, pin]);
+    await draw(api);
+    api.list.mockImplementation(async () => ok([closed]));
+    api.forget.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    fireEvent.click(button("f4", "fact-forget"));
+    fireEvent.click(await within(fact("f4")).findByTestId("forget-yes"));
+    await waitFor(() => expect(document.querySelector('[data-fact="f4"]')).toBeNull());
+    expect(screen.getByTestId("customize-said").textContent).toBe(w.factGone);
+    await waitFor(() => expect(api.list).toHaveBeenCalledTimes(2));
+    expect(document.body.textContent).not.toContain("4821");
+  });
+
+  it("gives the focus back to the row's Forget after Keep it or Escape", async () => {
+    const { api } = host();
+    await draw(api);
+    fireEvent.click(button("f1", "fact-forget"));
+    const keep = await within(fact("f1")).findByTestId("forget-keep");
+    keep.focus();
+    fireEvent.click(keep);
+    await waitFor(() => expect(within(fact("f1")).queryByTestId("forget-ask")).toBeNull());
+    expect(document.activeElement).toBe(button("f1", "fact-forget"));
+    await waitFor(() => expect(api.decideForget).toHaveBeenCalledWith(ASK, false));
+    fireEvent.click(button("f1", "fact-forget"));
+    (await within(fact("f1")).findByTestId("forget-yes")).focus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(within(fact("f1")).queryByTestId("forget-ask")).toBeNull());
+    expect(document.activeElement).toBe(button("f1", "fact-forget"));
+  });
+
+  it("hands the focus of a forgotten row to the next row, or the one before, or the Remember box when none is left", async () => {
+    const { api } = host([closed, free]);
+    await draw(api);
+    fireEvent.click(button("f1", "fact-forget"));
+    const yes = await within(fact("f1")).findByTestId("forget-yes");
+    yes.focus();
+    fireEvent.click(yes);
+    await waitFor(() => expect(document.querySelector('[data-fact="f1"]')).toBeNull());
+    expect(document.activeElement).toBe(fact("f2"));
+    fireEvent.click(button("f2", "fact-forget"));
+    const last = await within(fact("f2")).findByTestId("forget-yes");
+    last.focus();
+    fireEvent.click(last);
+    await waitFor(() => expect(document.querySelector('[data-fact="f2"]')).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("remember-field"));
+  });
+});
+
 describe("a fact Manut keeps but does not use (item 378)", () => {
   // Facts kept before memory refused words that look private (made-up numbers), as the API names them.
   const pin: FactItem = { id: "f4", text: "Ships in 2 days, door PIN 4821", status: "confirmed", source: "You told Manut", corrected: false, notUsed: "looks_like_password" };
@@ -308,6 +445,14 @@ describe("a fact Manut keeps but does not use (item 378)", () => {
     expect(api.decideForget).toHaveBeenCalledWith(ASK, true);
     expect(document.body.textContent).not.toContain("4821");
     expect(screen.getByTestId("customize-said").textContent).toBe(w.forgotten);
+  });
+
+  it("asks Forget of a fact whose reason it cannot show without naming a password or number", async () => {
+    await draw(host([closed, odd]).api);
+    fireEvent.click(within(fact("f6")).getByTestId("fact-forget"));
+    const ask = await screen.findByTestId("forget-ask");
+    expect(ask.querySelector("p")?.textContent).toBe(fill(w.forgetAskNotUsedOther, { text: odd.text }));
+    expect(fill(en.controls.forgetAskNotUsedOther, { text: odd.text })).toBe("Forget “Words a newer reading holds back”? Manut already doesn't use it, and forgetting removes it for good.");
   });
 
   // The words the phone and the web's /app/ show. Saying the same words again would be refused (item 364), so the question says

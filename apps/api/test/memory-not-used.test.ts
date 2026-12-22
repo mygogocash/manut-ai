@@ -283,4 +283,25 @@ describe("a first-week answer kept before item 364 whose words look private", ()
     const facts = await usableFacts(bindings, tenant);
     expect(facts.ok && facts.facts.map((f) => f.text)).toEqual(["We ship in two days."]);
   });
+
+  // Item 378's review: once the operator relays the owner's Forget of such an answer, the question reads as one whose answer
+  // was forgotten (`text: null`), with nothing left to say it is not used, since nothing of it is kept.
+  it("reads as forgotten once the operator relays its Forget, with no words and no notUsed left", async () => {
+    const created = await admin<{ tenant: string }>("POST", "/v1/admin/pilot/shops", { name: "Baan Qz Two", ownerName: "Fon", template: "handmade" });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const tenant = created.body.tenant;
+    const first = await admin<{ question: Asked }>("POST", "/v1/admin/questions/answer", { tenant, questionId: "q1", text: "Candles are 290 baht." });
+    expect(first.status).toBe(200);
+    const oldId = first.body.question.answer!.factId;
+    await rewordFromBefore(tenant, oldId, CARD);
+    const before = await admin<{ questions: Asked[] }>("GET", `/v1/admin/questions?tenant=${enc(tenant)}`);
+    expect(before.body.questions[0]!.answer).toMatchObject({ factId: oldId, notUsed: "looks_like_card_number" });
+
+    expect(await admin("POST", "/v1/admin/memory/forget", { tenant, id: oldId })).toEqual({ status: 200, body: { id: oldId } });
+    const after = await admin<{ questions: Asked[] }>("GET", `/v1/admin/questions?tenant=${enc(tenant)}`);
+    expect(after.status).toBe(200);
+    expect(after.body.questions[0]!.answer).toEqual({ factId: oldId, text: null, answeredAt: expect.any(String) });
+    expect(after.body.questions[0]!.answer).not.toHaveProperty("notUsed");
+    expect(JSON.stringify(after.body)).not.toMatch(LEAKS);
+  });
 });
