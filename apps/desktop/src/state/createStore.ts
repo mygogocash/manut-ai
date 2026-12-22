@@ -1479,8 +1479,20 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
     // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
     // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
-    if (switching !== null && switching === asked) holdSwitch(null);
-    if (before.loaded && before.current !== state.shops.current) await showShop();
+    const lifted = switching !== null && switching === asked;
+    if (lifted) holdSwitch(null);
+    if (before.loaded && before.current !== state.shops.current) {
+      await showShop();
+    } else if (lifted) {
+      // If the switch settled back on the same workspace (`showShop()` did not run), re-read whichever visible chat or thread
+      // is still unloaded after `shopMoves += 1` dropped any in-flight `loadChat`/`loadThread` answer.
+      if (state.ui.thread && state.selectedBot) {
+        const tKey = threadRoute(state.selectedBot, state.ui.thread);
+        if (!state.chats[tKey]?.loaded && !state.chats[tKey]?.openError) void loadThread(state.selectedBot, state.ui.thread);
+      } else if (state.selectedBot && !state.chats[state.selectedBot]?.loaded && !state.chats[state.selectedBot]?.openError) {
+        void loadChat(state.selectedBot).catch(fail);
+      }
+    }
   };
 
   /** Reads every page again for the shop now shown, as the start reads them: the team, the chat open with its asks, the
@@ -1923,7 +1935,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       holdSwitch(mine);
       await writesDone();
       if (switching !== mine) return;
-      const prevShop = state.shops.current;
       shopMoves += 1;
       // The shop moves here, so every write still out is one `whileShown` will refuse the answer of, and none is this shop's to wait for: a
       // write that never answers would otherwise hold every later switch for `TEAM_WRITE_WAIT_MS` again (CodeRabbit, 5 Dec 2026).
@@ -1940,16 +1951,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       mine.answered = true;
       await loadShops();
       clearChatgptAutoOfferOnScopeChange(state.shops.current);
-      // If the switch settled back on the same workspace (`showShop()` did not run), re-read whichever visible chat or thread
-      // is still unloaded after `shopMoves += 1` dropped any in-flight `loadChat`/`loadThread` answer.
-      if (state.shops.current === prevShop) {
-        if (state.ui.thread && state.selectedBot) {
-          const tKey = threadRoute(state.selectedBot, state.ui.thread);
-          if (!state.chats[tKey]?.loaded && !state.chats[tKey]?.openError) void loadThread(state.selectedBot, state.ui.thread);
-        } else if (state.selectedBot && !state.chats[state.selectedBot]?.loaded && !state.chats[state.selectedBot]?.openError) {
-          void loadChat(state.selectedBot).catch(fail);
-        }
-      }
     },
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });

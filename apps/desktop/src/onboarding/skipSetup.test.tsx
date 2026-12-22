@@ -26,6 +26,7 @@ import { DICT, LANGS, setLang } from "../i18n";
 import { BUDDY } from "../lib/lead";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
+import { folderKey } from "../state/chatKeys";
 import { applyOpened, emptyChat, hydratedLocalPairs } from "../state/helpers";
 import { createStore, getStore, type MessageItem } from "../state/store";
 import { FIRST_RUN_ASK_KEY, ONBOARDED_KEY, startFlow } from "./flow";
@@ -3161,8 +3162,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     }
 
     // (g) PRRT_kwDOV4SctM7HY88I: loaded chat, stale chat.opened(since=1_150_000) arrives AFTER a resent row handed off
-    //     at t=1200 (createdMs >= since). Skip snapshot pairing on local-1 -> R1 so reconcileExplicitChatgptOfferId does
-    //     NOT wipe E2@1200; reconcilePendingExplicitChatgptOffers dismisses R1 via E1 and keeps E2@1200 so next chat.opened dismisses R2!
+    //     at t=1200 (createdMs >= since). reconcileExplicitChatgptOfferId persists R1 and retires E1@1000 while keeping
+    //     newer E2@1200 pending, and reconcilePendingExplicitChatgptOffers skips unbound E2@1200 until a fresh snapshot dismisses R2!
     {
       localStorage.removeItem("manut.chatgptOffer.dismissed");
       localStorage.removeItem("manut.chatgptOffer.pendingExplicit");
@@ -3193,8 +3194,8 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       s.dispatch({ type: "local.handoff", bot: BUDDY, id: "local-1", now: clockMs, sent: prompt });
 
       // Stale chat.opened (since=1_150_000 <= createdMs 1_200_000) returns [R1@1100]:
-      // hydratedLocalPairs pairs local-1(1200) -> R1(1100) since 1100 >= 1200 - 120, so without pairedMs >= a.since,
-      // reconcileExplicitChatgptOfferId would delete E2@1200!
+      // hydratedLocalPairs pairs local-1(1200) -> R1(1100); reconcileExplicitChatgptOfferId dismisses R1 and retires
+      // E1@1000 while keeping newer E2@1200 pending for the next fresh snapshot!
       s.dispatch({
         type: "chat.opened",
         bot: BUDDY,
@@ -3437,7 +3438,7 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
       messages: [{ id: "msg-late-t", role: "user", text: prompt, ts: 100 }],
     });
     await threadPromise;
-    expect(Boolean(s.getState().chats[`${BUDDY}::t-late`]?.loaded)).toBe(false);
+    expect(Boolean(s.getState().chats[folderKey(BUDDY, "t-late")]?.loaded)).toBe(false);
   });
 
   it("retains a boundScope retry entry when dismissed storage throws during same-run hydration of an unloaded-chat dismissal", () => {
@@ -3710,6 +3711,129 @@ describe("UX G01 (#1110): skip optional setup and non-blocking inline ChatGPT im
     expect(chatOpenCalls).toBe(2);
     expect(Boolean(s.getState().chats[BUDDY]?.loaded)).toBe(true);
     expect(s.getState().chats[BUDDY]?.items.some((i) => i.id === "msg-reloaded-a")).toBe(true);
+    expect(s.getState().chats[BUDDY]?.items.some((i) => i.id === "msg-stale-a")).toBe(false);
+
+    // 4. Open-thread branch: refused switchShop while thread.open is in flight re-reads the visible unloaded thread cleanly.
+    let resolveFirstThread!: (v: {
+      thread: string;
+      model: string;
+      provider: string;
+      reasoning: string;
+      running: boolean;
+      messages: { id: string; role: string; text: string; ts: number }[];
+    }) => void;
+    let threadOpenCalls = 0;
+    const origSpyImpl = vi.spyOn(rt, "request");
+    origSpyImpl.mockImplementation((op, params) => {
+      if ((op as string) === "thread.open") {
+        threadOpenCalls += 1;
+        if (threadOpenCalls === 1) {
+          return new Promise((res) => {
+            resolveFirstThread = res as unknown as typeof resolveFirstThread;
+          }) as ReturnType<typeof origReq>;
+        }
+        return Promise.resolve({
+          thread: "t-refused",
+          model: "",
+          provider: "",
+          reasoning: "",
+          running: false,
+          messages: [{ id: "msg-thread-reloaded", role: "user", text: "Thread fresh", ts: 101 }],
+        }) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.switch") return Promise.reject(new Error("switch refused")) as ReturnType<typeof origReq>;
+      if (op === "shops.list") {
+        return Promise.resolve({
+          shops: [
+            { id: "shop-a", name: "A", owner: "Fon", role: "owner" },
+            { id: "shop-b", name: "B", owner: "Fon", role: "owner" },
+          ],
+          current: "shop-a",
+          left: [],
+        }) as ReturnType<typeof origReq>;
+      }
+      return origReq(op, params);
+    });
+    const firstThread = s.actions.openThread(BUDDY, "t-refused");
+    expect(threadOpenCalls).toBe(1);
+    await s.actions.switchShop("shop-b");
+    resolveFirstThread({
+      thread: "t-refused",
+      model: "",
+      provider: "",
+      reasoning: "",
+      running: false,
+      messages: [{ id: "msg-thread-stale", role: "user", text: "Stale thread", ts: 98 }],
+    });
+    await firstThread;
+    await drainMicrotasks();
+    const tKey = folderKey(BUDDY, "t-refused");
+    expect(threadOpenCalls).toBe(2);
+    expect(Boolean(s.getState().chats[tKey]?.loaded)).toBe(true);
+    expect(s.getState().chats[tKey]?.items.some((i) => i.id === "msg-thread-reloaded")).toBe(true);
+    expect(s.getState().chats[tKey]?.items.some((i) => i.id === "msg-thread-stale")).toBe(false);
+  });
+
+  it("does not fire a premature chat.open when an older refused switchShop's shops.list resolves while a newer switchShop is in flight", async () => {
+    const rt = new MockRuntime(new MockHost({ now: () => 100 }));
+    const origReq = rt.request.bind(rt);
+    let chatOpenCalls = 0;
+    let resolveList1!: (v: {
+      shops: { id: string; name: string; owner: string; role: "owner" }[];
+      current: string;
+      left: never[];
+    }) => void;
+    let resolveSwitch2!: () => void;
+    const shops = [
+      { id: "shop-a", name: "A", owner: "Fon", role: "owner" as const },
+      { id: "shop-b", name: "B", owner: "Fon", role: "owner" as const },
+      { id: "shop-c", name: "C", owner: "Fon", role: "owner" as const },
+    ];
+    vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "chat.open" && (params as { bot?: string; existing_only?: boolean })?.bot === BUDDY && !(params as { existing_only?: boolean })?.existing_only) {
+        chatOpenCalls += 1;
+        return new Promise(() => {}) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.switch") {
+        const target = (params as { shop?: string })?.shop;
+        if (target === "shop-b") return Promise.reject(new Error("refused b")) as ReturnType<typeof origReq>;
+        return new Promise<unknown>((res) => {
+          resolveSwitch2 = () => res({ ok: true });
+        }) as ReturnType<typeof origReq>;
+      }
+      if (op === "shops.list") {
+        return new Promise((res) => {
+          resolveList1 = res as unknown as typeof resolveList1;
+        }) as ReturnType<typeof origReq>;
+      }
+      return origReq(op, params);
+    });
+
+    const s = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null, now: () => 100_000 });
+    s.dispatch({ type: "shops", list: shops, current: "shop-a", left: [] });
+
+    // 1. BUDDY is selected and unloaded (chat.open #1 in flight).
+    void s.actions.selectBot(BUDDY);
+    expect(chatOpenCalls).toBe(1);
+
+    // 2. Switch #1 ("shop-b") is refused -> enters loadShops() (shops.list #1 in flight).
+    const switch1 = s.actions.switchShop("shop-b");
+    await drainMicrotasks();
+
+    // 3. Switch #2 ("shop-c") starts while shops.list #1 is still in flight -> hold now belongs to switch #2.
+    const switch2 = s.actions.switchShop("shop-c");
+    await drainMicrotasks();
+
+    // 4. Switch #1's shops.list resolves with "shop-a": hold was NOT lifted (switch #2 is active), so NO premature chat.open may fire!
+    resolveList1({ shops, current: "shop-a", left: [] });
+    await switch1;
+    await drainMicrotasks();
+
+    expect(chatOpenCalls).toBe(1);
+    expect(Boolean(s.getState().chats[BUDDY]?.loaded)).toBe(false);
+    // Clean up switch2's pending promise (let switch2 finish settling without hanging).
+    resolveSwitch2();
+    void switch2;
   });
 
   it("dismisses paired durable copy AND retains newer post-queue.resend pending entry when a stale chat.opened arrives after handoff", () => {
