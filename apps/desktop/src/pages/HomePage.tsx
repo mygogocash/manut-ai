@@ -54,7 +54,8 @@ import {
   modeLabel,
   offeredModes,
   settledAsks,
-  type Sent,
+  startedHere,
+  type Started,
   workingMembers,
   type DoneHere,
   type HomeMode,
@@ -418,8 +419,13 @@ export function HomePage() {
   const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
   // A mode that is no longer offered (Kit left the team, or the agent signed out) gives way to the first one.
   const mode = modes.includes(picked) ? picked : FIRST_MODE;
-  // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went.
-  const [started, setStarted] = useState<{ sent: Exclude<Sent, { to: "lane" }>; words: string } | null>(null);
+  // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went. The line is the
+  // workspace's it was sent in (item 375): it is never drawn on another workspace's Home (`startedHere`), and a switch lets it go.
+  const [started, setStarted] = useState<Started | null>(null);
+  const startedShown = startedHere(started, s.shops.current ?? null);
+  useEffect(() => {
+    if (started && !startedShown) setStarted(null);
+  }, [started, startedShown]);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
@@ -489,18 +495,18 @@ export function HomePage() {
           // words the person typed: a note or another chat's context the box carried goes first in the message, and is not
           // what names it (`bareText`, as a thread's title is named)
           onSent={(sent, words, stay) => {
-            if (stay && sent.to !== "lane") setStarted({ sent, words: firstWords(bareText(words) || words) });
+            if (stay && sent.to !== "lane") setStarted({ sent, words: firstWords(bareText(words) || words), shop: getStore().getState().shops.current ?? null });
           }}
         />
       }
       // a draft taken into Home's box: its words after what the box holds, its files in the box (app/stash.ts)
       drafts={<HomeDrafts s={s} nowMs={now} here={(e) => intoChat(getStore(), HOME_BOX, e)} />}
       started={
-        started && {
-          name: nameOf(started.sent.bot),
-          words: started.words,
+        startedShown && {
+          name: nameOf(startedShown.sent.bot),
+          words: startedShown.words,
           open: () => {
-            const to = started.sent;
+            const to = startedShown.sent;
             void (to.to === "thread" ? s.openThread(to.bot, to.thread) : s.selectBot(to.bot));
           },
         }

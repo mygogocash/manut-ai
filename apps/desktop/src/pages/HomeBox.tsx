@@ -25,6 +25,7 @@ import { modLabel, staysHome, type AfterSend } from "../chat/box/keys";
 import { dropUnsentWords, getDraft, onDraftChange, setDraft, unsentWordsOf, wordsBack } from "../app/drafts";
 import { stashDraft } from "../app/stash";
 import { onNewChat } from "../app/newChat";
+import { shopOf } from "../app/draftScope";
 import type { Away } from "../app/connection";
 import { boxLimit } from "../chat/parts/length";
 import { t } from "../i18n";
@@ -46,7 +47,8 @@ export interface HomeBoxProps {
   away?: Away;
   /** a send begins: the line that said where the last one went is no longer news */
   onBegin?: () => void;
-  /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so) */
+  /** an ask went: where, its words, and whether the person stayed on Home (Cmd+Enter, or Enter when Settings says so). Told only while the
+   *  workspace the box was opened in is the one shown, with no switch on its way (item 375): what it started is that workspace's. */
   onSent: (sent: Sent, words: string, stay: boolean) => void;
 }
 
@@ -173,7 +175,10 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // leave a box that opened again showing the words that went.
       settle?.();
       setPicks({});
-      onSent(to, sent, stay);
+      // A switch since Send was pressed (item 375): the send went in the workspace the box was opened in, and what it started is that
+      // workspace's, so this Home neither says where it went nor offers to open it. The words went all the same, and are settled above.
+      const moved = shop !== undefined && (store.getState().shops.switching !== null || shopOf(shop) !== shopOf());
+      if (!moved) onSent(to, sent, stay);
       return true;
     } finally {
       going.current = false;

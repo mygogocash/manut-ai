@@ -112,6 +112,14 @@ export function askRoute(mode: HomeMode, home: string | null, kit: string | null
 /** Where a send from Home went: the member's main chat, the thread it started, or the lane (its session's id). */
 export type Sent = { to: "main"; bot: string } | { to: "thread"; bot: string; thread: string } | { to: "lane"; lane: string };
 
+/** The line Home shows after a send that left the person there (Cmd+Enter, item 95): where it went, its words, and the workspace shown
+ *  when it was sent (`shops.current`, null for none). */
+export type Started = { sent: Exclude<Sent, { to: "lane" }>; words: string; shop: string | null };
+
+/** The started line to show on Home while workspace `shown` is the one on screen: only one sent there (item 375). A line of another
+ *  workspace says where a send of that workspace went, and its Open would open that workspace's chat in this one. */
+export const startedHere = (started: Started | null, shown: string | null): Started | null => (started && started.shop === shown ? started : null);
+
 /** What starts a lane: the Code page's own box does (`startNextLane`, code/NextStep.tsx), handed in here because the Code page
  *  reaches this file back through the chat box, and these rules stay free of it. Its answer is the session's id, or null when
  *  nothing was started. */

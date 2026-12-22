@@ -347,7 +347,8 @@ export interface Actions {
   loadModels(bot?: string, quiet?: boolean): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
   loadAgentBox(bot: string, thread?: string): Promise<void>;
-  /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). */
+  /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). An answer that comes once a
+   *  switch of workspace began, or while one is on its way, is not put on the box shown (item 375). */
   setAgentBox(change: BoxChange, bot: string, thread?: string): Promise<string | null>;
   peek(sessionId: string, limit?: number, bot?: string): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
@@ -1083,9 +1084,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Bypass goes only after its card was confirmed for this very chat in this workspace (item 356, chat/box/buddySkip.ts): a new
     // thread handed Home's picks, or any other caller, is refused here and the chat stays as it was
     if (!mayPick(state.shops?.current ?? null, thread ? folderKey(bot, thread) : bot, change.approval)) return tr("box.skip.refused");
+    // `agent.set` names the chat and not the workspace (item 375): an answer that comes once a switch began, or while one is on its way, may
+    // be the box of the chat of that name in the other workspace, and is not put on the box of the one shown.
+    const at = shopMoves;
     try {
       const { box } = await bridge.request("agent.set", { ...(thread ? { bot, session: thread } : { bot }), ...change });
-      dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
+      if (shopMoves === at && state.shops.switching === null) dispatch({ type: "agentBox", key: thread ? folderKey(bot, thread) : bot, box });
       return null;
     } catch (e) {
       return errText(e);

@@ -25,6 +25,8 @@ import {
   offeredModes,
   sendAsk,
   settledAsks,
+  startedHere,
+  type Started,
   type StartLane,
   workingMembers,
 } from "./home";
@@ -497,5 +499,25 @@ describe("how an ask's action is drawn", () => {
     expect(actClass("rm -rf build && pnpm test", false)).toBe("act");
     expect(isQuote("git commit -m fix", false)).toBe(false);
     expect(actClass("printf 'Status: \"ok\"'", false)).toBe("act");
+  });
+});
+
+// Item 375: the line Home shows after Cmd+Enter says where a send of one workspace went, so it is drawn only on that workspace's Home.
+describe("the line that says where a send went", () => {
+  const line: Started = { sent: { to: "thread", bot: "kami", thread: "t1" }, words: "Explain yesterday", shop: "shop-a" };
+
+  it("is drawn on the Home of the workspace it was sent in", () => {
+    expect(startedHere(line, "shop-a")).toBe(line);
+  });
+
+  it("is drawn on no other workspace's Home, nor on a Home that shows none", () => {
+    expect(startedHere(line, "shop-b")).toBeNull();
+    expect(startedHere(line, null)).toBeNull();
+  });
+
+  it("is drawn where no workspace is known, for a send made where none was", () => {
+    const noShop: Started = { ...line, shop: null };
+    expect(startedHere(noShop, null)).toBe(noShop);
+    expect(startedHere(noShop, "shop-a")).toBeNull();
   });
 });

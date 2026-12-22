@@ -121,7 +121,7 @@ function twoWorkspaces() {
         case "agent.set":
           writes.push([op, shown]);
           await pass(op);
-          return { box: null };
+          return { box: { agent: "claude", label: "Claude Code", models: [], model: String(params.model ?? ""), running: "", efforts: [], effort: "", approvals: [], approval: "" } };
         case "elsewhere.list":
           return { sessions: [] };
         case "routines.list":
@@ -592,6 +592,14 @@ describe("a new thread made across a workspace switch (item 375)", () => {
       ["thread.create", "a"],
       ["agent.set", "a"],
     ]);
+    // the box the runtime answered with is the other workspace's chat's now, and is put on no box shown
+    expect(store.getState().agentBox[threadKey("kami", "t1")]).toBeUndefined();
+  });
+
+  it("puts the picks the runtime set on the new thread's box when no switch comes", async () => {
+    const { store } = await shownA();
+    await expect(store.actions.newThreadWith("kami", "hello", false, { shop: "a", choice: { model: "m2" } })).resolves.toBe("t1");
+    expect(store.getState().agentBox[threadKey("kami", "t1")]).toMatchObject({ model: "m2" });
   });
 
   it("sends nothing to a thread made before a switch there and back, once its file was attached", async () => {
@@ -751,6 +759,48 @@ describe("a member's chat box whose files are checked across a switch (item 375)
     // what the send took is the box's again, as after any send that did not go
     expect(box().value).toBe("see attached");
     expect(chips()).toEqual(["notes.txt"]);
+  });
+
+  it("keeps its words and file and says a switch began, when a switch the runtime refused came while its file was attached", async () => {
+    const { w, store } = await shownA();
+    slice = vi.spyOn(Blob.prototype, "slice").mockImplementation(() => ({ arrayBuffer: async () => new ArrayBuffer(1) }) as unknown as Blob);
+    const held = w.holdAttach();
+    await act(async () => {
+      root.render(
+        <Composer
+          key="kami"
+          bot={kami}
+          running={false}
+          offline={false}
+          onSend={() => undefined}
+          onStop={() => undefined}
+          onSendFiles={(text, files, how, _key, _taken, shop) => store.actions.sendWithFiles(text, files, how, "kami", shop)}
+        />,
+      );
+    });
+    await paste(new File(["hello"], "notes.txt"));
+    await type("see attached");
+    await enter();
+    await held.arrived;
+    const refused = w.holdSwitch(true);
+    let switching!: Promise<void>;
+    await act(async () => {
+      switching = store.actions.switchShop("b");
+      await refused.arrived;
+    });
+    await act(async () => {
+      refused.open();
+      await switching;
+    });
+    // the same workspace is shown, so the box was not made again, and it says why the message did not go
+    expect(store.getState().shops).toMatchObject({ current: "a", switching: null });
+    await act(async () => held.open());
+    await act(async () => tick());
+    expect(w.writes).toEqual([["chat.attach", "a"]]);
+    expect(userRows(store)).toEqual([]);
+    expect(box().value).toBe("see attached");
+    expect(chips()).toEqual(["notes.txt"]);
+    expect(host.querySelector('[data-testid="attach-error"]')?.textContent).toBe(t("chat.notSentSwitchBegan"));
   });
 
   // Words alone, as a member's chat and a thread's wire their box (Chat.tsx, ThreadChat.tsx).
