@@ -179,6 +179,7 @@ import { tailscale } from "./ja/tailscale";
 import { tasks } from "./ja/tasks";
 import { team } from "./ja/team";
 import { term } from "./ja/term";
+import { testRepair } from "./ja/testRepair";
 import { termpanel } from "./ja/termpanel";
 import { think } from "./ja/think";
 import { thread } from "./ja/thread";
@@ -387,6 +388,7 @@ export const ja: Record<Key, string> = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

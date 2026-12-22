@@ -585,3 +585,145 @@
 .lf-action label { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .lf-action p, .lf-conflict p { overflow-wrap: anywhere; }
 .lf-edit .lf-bar { align-items: center; }
+
+/* Test source inspection, editable repair prompt, and trusted rerun controls (UX E03, #1117). */
+.lpane .lp-repair {
+  gap: 8px;
+}
+.lpane .lp-repair-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.lpane .lp-repair-title {
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  color: var(--ink);
+}
+.lpane .lp-repair-lane {
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.lpane .lp-repair-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.lpane .lp-repair-select {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-12-5);
+}
+.lpane .lp-repair-select:focus-visible,
+.lpane .lp-draft-input:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+.lpane .lp-repair-note {
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.lpane .lp-repair-err {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-danger);
+  overflow-wrap: anywhere;
+}
+.lpane .lp-repair-wait {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-warn);
+  overflow-wrap: anywhere;
+}
+.lpane .lp-repair-ok {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--aui-success);
+  overflow-wrap: anywhere;
+}
+.lpane .lp-repair-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.lpane .lp-repair-badge {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--rad-pill);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  background: var(--aui-subtle);
+  color: var(--ink);
+}
+.lpane .lp-repair-badge[data-verdict="retry_passed"] {
+  background: color-mix(in srgb, var(--aui-success) 16%, transparent);
+  color: var(--aui-success);
+}
+.lpane .lp-repair-badge[data-verdict="initial_failure"],
+.lpane .lp-repair-badge[data-verdict="failed"] {
+  background: color-mix(in srgb, var(--aui-danger) 14%, transparent);
+  color: var(--aui-danger);
+}
+.lpane .lp-repair-badge[data-verdict="stale"],
+.lpane .lp-repair-badge[data-verdict="unconfirmed"],
+.lpane .lp-repair-badge[data-verdict="waiting_rerun"] {
+  background: color-mix(in srgb, var(--aui-warn) 16%, transparent);
+  color: var(--aui-warn);
+}
+.lpane .lp-fail-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-family: var(--aui-font-sans, inherit);
+}
+.lpane .lp-src-link,
+.lpane .lp-draft-act {
+  font-size: var(--fs-12);
+}
+.lpane .lp-path-fallback {
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+.lpane .lp-draft-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.lpane .lp-draft-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  resize: vertical;
+}
+.lpane .lp-draft-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

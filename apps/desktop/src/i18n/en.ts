@@ -180,6 +180,7 @@ import { tailscale } from "./en/tailscale";
 import { tasks } from "./en/tasks";
 import { team } from "./en/team";
 import { term } from "./en/term";
+import { testRepair } from "./en/testRepair";
 import { termpanel } from "./en/termpanel";
 import { think } from "./en/think";
 import { thread } from "./en/thread";
@@ -388,6 +389,7 @@ export const en = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,

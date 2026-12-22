@@ -179,6 +179,7 @@ import { tailscale } from "./zh/tailscale";
 import { tasks } from "./zh/tasks";
 import { team } from "./zh/team";
 import { term } from "./zh/term";
+import { testRepair } from "./zh/testRepair";
 import { termpanel } from "./zh/termpanel";
 import { think } from "./zh/think";
 import { thread } from "./zh/thread";
@@ -387,6 +388,7 @@ export const zh: Record<Key, string> = {
   ...tasks,
   ...team,
   ...term,
+  ...testRepair,
   ...termpanel,
   ...think,
   ...thread,
