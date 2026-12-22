@@ -491,6 +491,22 @@ describe("Kit's dial on a commit or a push whose key the read of the folder does
       expect([line, (await s.ask(`p${n}`, RUN, line)).resolved]).toEqual([line, "once"]);
   });
 
+  // gh reads a short option bundled after a flag, or its value joined to it, as it reads it alone (the review of #1221)
+  const BUNDLED = ["gh pr create -dF .env -t x", "gh pr create -fF body.md -t x", "gh pr create -dT tpl.md -t x", "gh pr create -dF.env -t x"];
+
+  it("asks before a body read from a file however gh's options are bundled, while its plain twin goes", async () => {
+    const s = await session(async () => clean);
+    for (const [n, line] of BUNDLED.entries()) expect([line, (await s.ask(`b${n}`, RUN, line)).resolved]).toEqual([line, undefined]);
+    expect((await s.ask("bp", RUN, "gh pr create -d -t x -b y")).resolved).toBe("once");
+  });
+
+  it("asks before such a body under a kept rule for `gh pr create`, which lets its plain twin go", async () => {
+    updateKitProjects((p) => addRule(setLevel(p, ROOT, "asks_every_time"), ROOT, { words: ["gh", "pr", "create"], action: "push" }));
+    const s = await session(async () => clean);
+    for (const [n, line] of BUNDLED.entries()) expect([line, (await s.ask(`k${n}`, RUN, line)).resolved]).toEqual([line, undefined]);
+    expect((await s.ask("kp", RUN, "gh pr create -d -t x -b y")).resolved).toBe("once");
+  });
+
   it("asks before a push whose commits hold a key the folder no longer does, in an added line or a message, and names them", async () => {
     for (const [name, files] of [
       ["a line", ["notes.txt"]],

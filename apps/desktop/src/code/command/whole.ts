@@ -8,17 +8,20 @@ import { lex, type Lexed, type Simple } from "./shell";
 import { classify } from "./classify";
 import { IN_GIT_DIR, OPAQUE_PROGRAMS, RUNTIMES, SAFE_VAR } from "./programs";
 import { gitConfigFile, guardedPath } from "./protected";
-import { PM_OWN, PM_VALUE } from "./packages";
+import { PM_OWN, pmNext, strangePmOption } from "./packages";
 
 /** The places a word can name: the word itself; after an option's `=`, or after the `=` of a `name=value` the program
  *  reads (`make OUT=…`, `dd of=…`), its value; and a path joined to a short option (`-o/Users/me/.zshenv`, bundled after
  *  others as in `-fsSLo~/.zshenv`). A program reads a short option's value from the letter after it, so the path starts
  *  wherever a part of the word reads as one. A value may itself be a `name=value` its program reads again (helm's
  *  `--set-file=key=/abs`, kubectl's `--output=go-template-file=/abs`, docker's `--build-context=name=/abs`), so what
- *  follows every `=` is a place, not only the first (item 234b). */
+ *  follows every `=` is a place, not only the first (item 234b). A word that starts with `-` is a place too when what comes
+ *  before its first `=` holds a `/` or a `\`, which no option's name does: after `--` it is a file's name (item 287b, the
+ *  second review of #1221: `cat -- --x/../../../../etc/passwd` reads /etc/passwd, and `tee -a -- --x/../../.zshrc` writes
+ *  the home folder's .zshrc), and before it the program refuses it or it names a place all the same (`-I/abs`). */
 function valuesIn(w: string): string[] {
   const out: string[] = [];
-  if (!w.startsWith("-")) out.push(w);
+  if (!w.startsWith("-") || /[\\/]/.test(w.split("=")[0])) out.push(w);
   for (let eq = w.indexOf("="); eq >= 0; eq = w.indexOf("=", eq + 1)) out.push(w.slice(eq + 1));
   if (/^-[^-]./.test(w)) {
     for (let k = 2; k < w.length; k++) {
@@ -363,11 +366,15 @@ export function scriptRun(line: string): string | null {
   const words = cmds[0].words;
   const pm = (words[0] ?? "").split(/[\\/]/).pop() ?? "";
   if (!["pnpm", "npm", "yarn", "bun"].includes(pm)) return null;
-  if (has(words, "--filter", "-F", "-C", "--dir", "--prefix", "-r", "--recursive", "--workspace", "-w", "--cwd", "--workspaces")) return null;
-  const ops = operands(words, 1, PM_VALUE);
+  if (has(words, "--filter", "-F", "-C", "--dir", "--prefix", "-r", "--recursive", "--workspace", "-w", "--workspace-root", "--cwd", "--workspaces")) return null;
+  const ops = operands(words, 1, pmNext(pm));
   const sub = ops.length ? words[ops[0]] : undefined;
   if (sub === undefined) return null;
-  if (sub === "run" || sub === "run-script") return ops.length > 1 ? words[ops[1]] : null;
+  // An option before the script's name that the manager may read otherwise than its list does leaves which script runs
+  // unknown, and the card would show another script's text (item 287b, the third review of #1221): `npm -L test publish`
+  // publishes, since npm's `-L` takes `test` as its value.
+  if (strangePmOption(words, 1, ops[0], pm, true) || (pm === "npm" && strangePmOption(words, 1, words.length, pm, true))) return null;
+  if (sub === "run" || sub === "run-script") return ops.length > 1 && !strangePmOption(words, ops[0] + 1, ops[1], pm, true) ? words[ops[1]] : null;
   if (["test", "t", "tst"].includes(sub)) return pm === "bun" ? null : "test";
   if (pm === "npm") return ["start", "stop", "restart"].includes(sub) ? sub : null;
   return PM_OWN.has(sub) ? null : sub;

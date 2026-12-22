@@ -2152,6 +2152,9 @@ describe("steps that ask, wait or choose (item 273)", () => {
 });
 
 describe("a workflow's own level (item 273)", () => {
+  // The change each case asks is `mkdir src/qr`, with no option: `kitAsks.ts` reads the tools as GNU's on a Linux machine
+  // (`gnuHere`, from `navigator.platform`), where a file program takes no option since item 287b, so `mkdir -p` would ask
+  // on CI's Linux runner and go alone on a Mac. These cases are about the level, not the platform.
   const ask = (request_id: string, command: string) => ({ event: "approval.request", request_id, title: "Run this command?", command, cwd: LANE, choices: ["deny", "once", "session"] });
   const approvals = (t: Awaited<ReturnType<typeof setup>>) => t.inputs.filter((i) => i.kind === "approve").map((i) => (i as { request_id: string }).request_id);
 
@@ -2163,7 +2166,7 @@ describe("a workflow's own level (item 273)", () => {
     const sid = t.live()!.session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)).toMatchObject({ workflow: "Nightly tests", workflowLevel: "edits_and_safe_commands" });
     await t.emit(sid, { event: "turn.start" });
-    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    await t.emit(sid, ask("w1", "mkdir src/qr"));
     // an install is above its level, and the project's kept rule for it is not the lane's
     await t.emit(sid, ask("w2", "pnpm add qrcode"));
     expect(approvals(t)).toEqual(["w1"]);
@@ -2176,7 +2179,7 @@ describe("a workflow's own level (item 273)", () => {
     await t.settle();
     const sid = t.live()!.session!;
     await t.emit(sid, { event: "turn.start" });
-    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    await t.emit(sid, ask("w1", "mkdir src/qr"));
     expect(approvals(t)).toEqual([]);
   });
 
@@ -2188,7 +2191,7 @@ describe("a workflow's own level (item 273)", () => {
     const sid = t.live()!.session!;
     expect(t.ss.getState().list.find((r) => r.id === sid)?.workflowLevel).toBeUndefined();
     await t.emit(sid, { event: "turn.start" });
-    await t.emit(sid, ask("w1", "mkdir -p src/qr"));
+    await t.emit(sid, ask("w1", "mkdir src/qr"));
     expect(approvals(t)).toEqual([]);
   });
 });
