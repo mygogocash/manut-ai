@@ -99,8 +99,11 @@ export interface RunRec {
   digest?: string;
   /** item 272: how many steps ended done. A step reached but not done was in flight. */
   done?: number;
-  /** item 272: the 1-based step in which the agent first asked before doing something. Written as the ask arrives, before
-   *  anyone can answer it, so a step that may have sent, posted or paid is known to have asked even if the app closes at once. */
+  /** item 272: the 1-based step in which the agent first asked before doing something. Written in the task the ask arrives in,
+   *  before the person, or Kit's dial after it reads the saved changes or the git settings, can answer it, so a step that may have
+   *  sent, posted or paid is known to have asked even if the app closes at once; an answer the dial gives at once goes a moment
+   *  earlier in that same task (item 272c's decisions). Item 272c: an ask Kit reads as a read inside the lane (askVerdict.ts),
+   *  which sends, posts and pays nothing, is not counted. */
   asked?: number;
   /** item 272: the person pressed Stop after this step while the run went. Kept with the run, so a restart in the middle of that
    *  step ends the run when it ends, as the person asked, and does not send the next. */
@@ -198,7 +201,11 @@ export type ResumePlan = { go: "wait"; step: number } | { go: "send"; step: numb
  *
  * The rule that settles it is the one promise: a step that sends, posts or pays is never run twice. Every such action goes
  * through an ask first (CLAUDE.md, "Approvals settle once"), and a workflow's lane asks before every change (item 89), so a step
- * whose turn never asked did nothing public and can be sent again. A step that did ask may have acted, and is not.
+ * whose turn never asked did nothing public and can be sent again. A step that did ask may have acted, and is not. An ask Kit
+ * reads as a read inside the lane is not counted as one (item 272c, askVerdict.ts): by Kit's rules such a read may look something
+ * up on the project's host or registry, read the machine's state or one of git's settings, and judges a shell command's paths by
+ * their text, but it sends, posts and pays nothing, so a step whose only asks were such reads is planned as one that never asked.
+ * A check (the tests) still counts, since Kit reads it as a check, which runs the project's code.
  *
  * - A turn still running is the step itself, kept going by the helper: the run waits for its end as before the restart.
  * - The last step sent had ended done: the next one goes, which is the run's last finished step and no further.
