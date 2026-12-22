@@ -724,11 +724,12 @@ impl StreamState {
     }
 }
 
-/// Whether `line` is a PEM private key body or header line continuing an open key block (matching `mask_stream::block_body`).
+/// Whether `line` is a PEM private key body or header line continuing an open key block (matching `mask_stream::block_body`,
+/// blanks after the line's words included, as most PEM readers ignore them).
 fn is_key_block_body(line: &str) -> bool {
     static BODY: OnceLock<regex::Regex> = OnceLock::new();
     BODY.get_or_init(|| {
-        regex::Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$")
+        regex::Regex::new(r"^[ \t]*(?:(?:[A-Za-z0-9+/=]+|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)[ \t]*)?\r?\n?$")
             .expect("key block body regex")
     })
     .is_match(line)
@@ -2367,6 +2368,20 @@ mod tests {
         );
         assert!(!state.lines.iter().any(|l| l.contains(body_a) || l.contains("Proc-Type")));
         assert_eq!(state.url_lines(), vec!["http://localhost:5173/".to_string()]);
+    }
+
+    /// A body line with blanks after its base64, which most PEM readers ignore, keeps the key block open (CodeRabbit on #1092):
+    /// it and the body line after it are masked. Refused, the padded line ended the block, and both showed.
+    #[test]
+    fn stream_state_keeps_a_key_block_open_across_a_body_line_padded_with_blanks() {
+        let mut state = StreamState::new(Box::new(|_| {}), 0);
+        let begin = ["-----BEGIN ", "RSA PRIVATE KEY-----"].concat();
+        let body_a = "MIIEowIBAAKCAQEA7V5k9exampleSecretBodyLineOne1234";
+        let body_b = "MIIEowIBAAKCAQEA7V5k9exampleSecretBodyLineTwo5678";
+
+        let out = state.record_lines(&[begin.clone(), format!("{body_a}  \t"), body_b.to_string()]);
+        assert_eq!(out, vec![crate::mask::mask_secrets(&begin), "••••".to_string(), "••••".to_string()]);
+        assert!(!state.lines.iter().any(|l| l.contains("SecretBodyLine")));
     }
 
     #[test]
