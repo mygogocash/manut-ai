@@ -22,7 +22,7 @@ import "./customize.css";
 import { t } from "../i18n";
 import { can } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
-import type { RoutineRow } from "../runtime/routines";
+import { mergeRecentRuns, RECENT_RUNS_LIMIT, type RoutineRow } from "../runtime/routines";
 import { MenuIcon, OnGlyph } from "../sidebar/menuIcons";
 import { getStore, useStore } from "../state/store";
 import { formKeys } from "./formKeys";
@@ -39,8 +39,10 @@ import {
   formProblem,
   nameLine,
   nightWindow,
+  offReasonLine,
   whenLine,
   nextLine,
+  routineMemberName,
   ROUTINES_START,
   routineCallsFor,
   routineDo,
@@ -354,6 +356,8 @@ export interface RoutinesPaneProps {
   };
   /** the zone the last runs are said in; left out, this computer's own (tests pin one) */
   viewerZone?: string;
+  /** custom display names of the team's members (from the store's bots), so off-reasons name them as the owner named them */
+  memberNames?: Readonly<Record<string, string>>;
 }
 
 /** The words box and the card Manut answers with (item 237t). */
@@ -465,7 +469,7 @@ function LastRun({ row, p, busy }: { row: RoutineRow; p: RoutinesPaneProps; busy
           )}
         </div>
       )}
-      {run && row.removable && row.enabled && (
+      {run && row.removable && row.enabled && !row.pausedWithEveryone && (
         <div className="chips">
           <button type="button" className="lk" disabled={busy || pressing} onClick={() => run.onRun(row)} aria-label={`${row.lastRun && typeof row.lastRun === "object" ? t("routines.run.again") : t("routines.run.now")}: ${row.name}`} data-testid="routine-run">
             {row.lastRun && typeof row.lastRun === "object" ? t("routines.run.again") : t("routines.run.now")}
@@ -522,9 +526,70 @@ function NightReplies({ row, p, busy }: { row: RoutineRow; p: RoutinesPaneProps;
   );
 }
 
+/** An opened routine's details and up to its last 10 runs (item 365; API keeps 30 in storage). */
+function RoutineDetails({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
+  const who = routineMemberName(row.member, p.memberNames);
+  const runs = row.recentRuns ? row.recentRuns.slice(0, RECENT_RUNS_LIMIT) : undefined;
+  return (
+    <div id={`routine-runs-${row.id}`} className="routine-history" data-testid="routine-runs">
+      {who && (
+        <div className="mut small" data-testid="routine-member">
+          {t("routines.detail.who", { who })}
+        </div>
+      )}
+      {runs === undefined ? (
+        row.lastRun === "unknown" ? (
+          <p className="small last bad" data-testid="routine-runs-unknown">
+            {t("routines.runs.unknown")}
+          </p>
+        ) : null
+      ) : runs.length === 0 ? (
+        <p className="mut small" data-testid="routine-runs-empty">
+          {t("routines.runs.empty")}
+        </p>
+      ) : (
+        <>
+          <div className="small strong" data-testid="routine-runs-heading">
+            {runs.length === 1 ? t("routines.runs.one") : t("routines.runs.title", { count: runs.length })}
+          </div>
+          <ol className="runs-list" data-testid="routine-runs-list">
+            {runs.map((item, index) => {
+              const line = lastRunLine(item, p.viewerZone);
+              if (!line) return null;
+              return (
+                <li key={`${item.at}:${item.job ?? index}`} className={line.bad ? "small last bad" : "mut small last"} data-testid="routine-run-item">
+                  <span>{line.text}</span>
+                  {line.job && p.run && (
+                    <>
+                      {" "}
+                      <button
+                        type="button"
+                        className="lk"
+                        aria-label={`${t("routines.last.see")}: ${line.text}`}
+                        onClick={() => p.run!.onSee(line.job!)}
+                        data-testid="routine-run-see"
+                      >
+                        {t("routines.last.see")}
+                      </button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </>
+      )}
+    </div>
+  );
+}
+
 function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
   const next = nextLine(row, p.nowMs);
+  const offReason = offReasonLine(row, p.memberNames);
   const busy = p.ui.saving || p.ui.switching !== null || p.ui.removing !== null;
+  const switching = p.ui.switching === row.id;
+  const canOpen = row.lastRun !== undefined || row.recentRuns !== undefined || routineMemberName(row.member, p.memberNames) !== null;
+  const open = canOpen && p.ui.open === row.id;
   const keep = () => p.dispatch({ type: "keep" });
   // Remove: a question in its row, with the routine still shown and the safe answer holding the focus. Nothing is removed until
   // the owner says so. The two rows are keyed apart, so the question is a new row: React would otherwise reuse the row's buttons for
@@ -546,14 +611,52 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
         </button>
       </div>
     );
+  const rowCls = !row.enabled || row.pausedWithEveryone ? "tr off" : "tr";
   return (
-    <div key="row" className="tr" data-testid="routine" data-routine={row.id}>
+    <div key="row" className={rowCls} data-testid="routine" data-routine={row.id}>
       <div className="grow">
-        <div className="mut small">{whenLine(row, p.nowMs)}</div>
-        <div className="strong">{nameLine(row)}</div>
-        {!row.enabled ? <div className="mut small">{t("routines.paused")}</div> : next && <div className="mut small">{next}</div>}
+        {canOpen ? (
+          <button
+            type="button"
+            className="routine-open"
+            aria-expanded={open}
+            aria-controls={open ? `routine-runs-${row.id}` : undefined}
+            title={open ? t("routines.runs.hide") : t("routines.runs.show")}
+            onClick={() => p.dispatch({ type: "toggleOpen", routine: row.id })}
+            data-testid="routine-open"
+          >
+            <span className="mut small">{whenLine(row, p.nowMs)}</span>
+            <span className="strong">{nameLine(row)}</span>
+          </button>
+        ) : (
+          <>
+            <div className="mut small">{whenLine(row, p.nowMs)}</div>
+            <div className="strong">{nameLine(row)}</div>
+          </>
+        )}
+        {row.waitingForYou && (
+          <div className="chips">
+            <span className="tag wait" data-testid="routine-waiting">
+              {t("routines.waitingForYou")}
+            </span>
+          </div>
+        )}
+        {offReason ? (
+          <div className="mut small" data-testid="routine-off-reason">
+            {offReason}
+          </div>
+        ) : !row.enabled ? (
+          <div className="mut small">{t("routines.paused")}</div>
+        ) : row.pausedWithEveryone ? (
+          <div className="mut small" data-testid="routine-paused-everyone">
+            {t("routines.pausedWithEveryone")}
+          </div>
+        ) : (
+          next && <div className="mut small">{next}</div>
+        )}
         <LastRun row={row} p={p} busy={busy} />
         {row.nightRepliesAllowable && <NightReplies row={row} p={p} busy={busy} />}
+        {open && <RoutineDetails row={row} p={p} />}
       </div>
       {row.removable && (
         <button type="button" className="lk" disabled={busy} onClick={() => p.dispatch({ type: "remove", routine: row.id })} aria-label={`${t("routines.remove")}: ${row.name}`} data-testid="routine-remove">
@@ -562,9 +665,10 @@ function RoutineLine({ row, p }: { row: RoutineRow; p: RoutinesPaneProps }) {
       )}
       <button
         type="button"
-        className="sw"
+        className={switching ? "sw busy" : "sw"}
         role="switch"
         aria-checked={row.enabled}
+        aria-busy={switching || undefined}
         aria-label={row.name}
         disabled={busy}
         onClick={() => p.onSwitch(row)}
@@ -1072,9 +1176,25 @@ export function CustomizePage() {
     if (outcome.kind === "ran") {
       changes.current += 1;
       setRows((now) => (now.kind === "ready" && now.value.shop === shop
-        ? { kind: "ready", value: { shop, items: now.value.items.map((r) => (r.id === row.id && !(r.lastRun && r.lastRun !== "unknown" && r.lastRun.at > outcome.run.at) ? { ...r, lastRun: outcome.run } : r)) } }
+        ? {
+            kind: "ready",
+            value: {
+              shop,
+              items: now.value.items.map((r) => {
+                if (r.id !== row.id) return r;
+                const keepLast = r.lastRun && r.lastRun !== "unknown" && r.lastRun.at > outcome.run.at;
+                return {
+                  ...r,
+                  ...(keepLast ? {} : { lastRun: outcome.run }),
+                  recentRuns: mergeRecentRuns(r.recentRuns, outcome.run),
+                };
+              }),
+            },
+          }
         : now));
       setRunNote({ routine: row.id, ...ranNote(outcome.run, row.name) });
+      // Refresh the list after a run so live states like "Waiting for you" (for an asks-first run) appear immediately.
+      void rereadRows(at);
       return;
     }
     setRunNote({ routine: row.id, text: outcome.message, bad: true });
@@ -1128,11 +1248,13 @@ export function CustomizePage() {
       void readFacts().then((r) => viewingRef.current === at && setFacts(r));
     },
   };
+  const memberNames = Object.fromEntries(s.bots.map((b) => [b.name, b.display_name]));
   const routines: RoutinesPaneProps = {
     state: itemsOf(rows),
     ui: routinesUi,
     nowMs: Date.now(),
     dispatch: routineQuestion,
+    memberNames,
     onAdd: () => {
       const form = routinesUi.form;
       if (!form) return;

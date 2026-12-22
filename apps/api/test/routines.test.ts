@@ -2,11 +2,11 @@ import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { createRoutine, nextRun, type Routine, type Trigger } from "@manut/routine-rules";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
-import { runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
-import { PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT } from "../src/routine-store";
+import { routinesRoute, runRoutineOccurrence, type RoutineRun, type RoutinesView, type RoutineView, type TeamView } from "../src/routines";
+import { PRESS_SKEW_MS, PRESS_TTL_MS, PRESSES_KEPT, RECENT_RUNS_LIMIT, routineTenantRoute, RUNS_KEPT } from "../src/routine-store";
 import { latestRoutineInstant, type ScheduleJSON, type ScheduleObject } from "../src/schedule-object";
 import type { ActionProposalJSON, DraftJSON } from "../src/task-object";
-import { scheduleStub, tenantCall } from "../src/tenant-data";
+import { scheduleStub, tenantCall, tenantStub } from "../src/tenant-data";
 import { tenantSession } from "./authenticated-fixtures";
 import {
   admin,
@@ -1028,6 +1028,248 @@ describe("a press of Run it again expires, and an expired press never starts aga
       .toEqual({ status: 400, body: { error: "invalid_request" } });
     expect(await call("/routines/claim", { instant: now, late: false, gate: null, nowMs: now, pressedAt: now }))
       .toEqual({ status: 400, body: { error: "invalid_request" } });
+  });
+});
+
+describe("item 365: last 10 runs, pause everyone state, progress and disabling on member removal", () => {
+  it("exposes at most RECENT_RUNS_LIMIT (10) newest runs while keeping RUNS_KEPT (30) in storage", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } });
+    const id = created.body.routine.id;
+    expect(created.body.routine.recentRuns).toEqual([]);
+    const emptyRuns = await asSession<{ routineId: string; runs: RoutineRun[] }>(owner, "GET",
+      `/v1/routines/runs?routineId=${enc(id)}`);
+    expect(emptyRuns).toEqual({ status: 200, body: { routineId: id, runs: [] } });
+
+    const baseMs = Math.floor(Date.now() / 1000) * 1000 - 40 * MINUTE;
+    const recordRun = async (i: number) => {
+      const instant = baseMs + i * 2000;
+      const claimed = await tenantCall(bindings, s.tenant, "/routines/claim", { method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, late: false, gate: "routines_off", nowMs: instant }) });
+      expect(claimed.status).toBe(200);
+    };
+
+    // Exactly 10 runs: all 10 exposed newest first.
+    for (let i = 1; i <= RECENT_RUNS_LIMIT; i += 1) await recordRun(i);
+    const atTen = await asSession<RoutinesView>(owner, "GET", "/v1/routines");
+    expect(atTen.body.routines[0]!.recentRuns).toHaveLength(RECENT_RUNS_LIMIT);
+    expect(atTen.body.routines[0]!.recentRuns[0]!.instant).toBe(new Date(baseMs + RECENT_RUNS_LIMIT * 2000).toISOString());
+
+    // Limit + 1 (11 runs): view and /v1/routines/runs cap at 10 while storage keeps 11.
+    await recordRun(RECENT_RUNS_LIMIT + 1);
+    expect(await runsOf(s.tenant, id)).toHaveLength(RECENT_RUNS_LIMIT + 1);
+    const atEleven = await asSession<RoutinesView>(owner, "GET", "/v1/routines");
+    expect(atEleven.body.routines[0]!.recentRuns).toHaveLength(RECENT_RUNS_LIMIT);
+    expect(atEleven.body.routines[0]!.recentRuns[0]!.instant).toBe(new Date(baseMs + (RECENT_RUNS_LIMIT + 1) * 2000).toISOString());
+    expect(atEleven.body.routines[0]!.recentRuns.at(-1)!.instant).toBe(new Date(baseMs + 2 * 2000).toISOString());
+
+    // Storage limit + 1 (31 runs): storage caps at 30 while view and /v1/routines/runs expose newest 10.
+    for (let i = RECENT_RUNS_LIMIT + 2; i <= RUNS_KEPT + 1; i += 1) await recordRun(i);
+    expect(await runsOf(s.tenant, id)).toHaveLength(RUNS_KEPT);
+    const atThirtyOne = await asSession<{ routineId: string; runs: RoutineRun[] }>(owner, "GET",
+      `/v1/routines/runs?routineId=${enc(id)}`);
+    expect(atThirtyOne.status).toBe(200);
+    expect(atThirtyOne.body.runs).toHaveLength(RECENT_RUNS_LIMIT);
+    expect(atThirtyOne.body.runs[0]!.instant).toBe(new Date(baseMs + (RUNS_KEPT + 1) * 2000).toISOString());
+    expect(atThirtyOne.body.runs.at(-1)!.instant).toBe(new Date(baseMs + (RUNS_KEPT + 1 - RECENT_RUNS_LIMIT + 1) * 2000).toISOString());
+
+    // Route guards: bad id, unknown id, other shop, helper, invalid internal limit.
+    expect(await asSession(owner, "GET", "/v1/routines/runs?routineId=bad")).toEqual({ status: 400, body: { error: "invalid_request" } });
+    expect(await asSession(owner, "GET", "/v1/routines/runs?routineId=rt-0000-none")).toEqual({ status: 404, body: { error: "not_found" } });
+    const helper = await joinHelper(s);
+    expect(await asSession(helper.headers, "GET", `/v1/routines/runs?routineId=${enc(id)}`))
+      .toEqual({ status: 403, body: { error: "owner_only" } });
+    const otherOwner = await tenantSession((await shop()).tenant);
+    expect(await asSession(otherOwner, "GET", `/v1/routines/runs?routineId=${enc(id)}`))
+      .toEqual({ status: 404, body: { error: "not_found" } });
+    for (const badLimit of ["0", "-1", String(RUNS_KEPT + 1), "abc"]) {
+      const bad = await tenantCall(bindings, s.tenant,
+        `/routines/runs?tenant=${enc(s.tenant)}&routineId=${enc(id)}&limit=${enc(badLimit)}`);
+      expect([badLimit, bad.status]).toEqual([badLimit, 400]);
+    }
+  });
+
+  it("reports pausedWithEveryone for enabled routines while team is paused, never for manually paused ones", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const active = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" } })).body.routine;
+    const manualOff = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Weekly post", action: "draft", member: "pim", trigger: { kind: "daily", at: "09:00" } })).body.routine;
+    await asSession(owner, "POST", "/v1/routines/pause", { routineId: manualOff.id });
+
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines
+      .map((r) => [r.id, r.paused, r.pausedWithEveryone, r.next !== null])).toEqual([
+      [active.id, false, false, true],
+      [manualOff.id, true, false, false],
+    ]);
+
+    expect((await asSession(owner, "POST", "/v1/team/pause", {})).status).toBe(200);
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines
+      .map((r) => [r.id, r.paused, r.pausedWithEveryone, r.next])).toEqual([
+      [active.id, false, true, null],
+      [manualOff.id, true, false, null],
+    ]);
+
+    expect((await asSession(owner, "POST", "/v1/team/resume", {})).status).toBe(200);
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines
+      .map((r) => [r.id, r.paused, r.pausedWithEveryone, r.next !== null])).toEqual([
+      [active.id, false, false, true],
+      [manualOff.id, true, false, false],
+    ]);
+  });
+
+  it("records and validates partial run progress on finish", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const id = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Payment reminders", action: "send", trigger: { kind: "daily", at: "10:00" } })).body.routine.id;
+    const instant = Math.floor(Date.now() / 1000) * 1000 - MINUTE;
+    const claimed = await tenantCall(bindings, s.tenant, "/routines/claim", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, late: false, gate: null, nowMs: instant }) });
+    expect(((await claimed.json()) as ClaimOutcome).outcome).toBe("claimed");
+
+    for (const bad of [{ sent: -1, total: 3 }, { sent: 4, total: 3 }, { sent: 0, total: 0 }, { sent: 1.5, total: 3 },
+      { sent: 1, total: 3, extra: 1 }, "2/3", null]) {
+      const refused = await tenantCall(bindings, s.tenant, "/routines/finish", { method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, status: "done", progress: bad, nowMs: instant + 5000 }) });
+      expect([bad, refused.status]).toEqual([bad, 400]);
+    }
+
+    const finished = await tenantCall(bindings, s.tenant, "/routines/finish", { method: "POST",
+      headers: { "content-type": "application/json", "x-routines": "1" },
+      body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, status: "done", progress: { sent: 2, total: 3 }, nowMs: instant + 5000 }) });
+    expect(finished.status).toBe(200);
+    const listed = await asSession<RoutinesView>(owner, "GET", "/v1/routines");
+    expect(listed.body.routines[0]!.lastRun).toMatchObject({ status: "done", progress: { sent: 2, total: 3 } });
+    expect(listed.body.routines[0]!.recentRuns[0]).toMatchObject({ status: "done", progress: { sent: 2, total: 3 } });
+  });
+
+  it("turns off a removed member's enabled routines with reason, keeps others intact, and refuses resume until re-added", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const tonOn = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", member: "ton", trigger: { kind: "daily", at: "08:00" } })).body.routine;
+    const tonOff = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Weekly recap", action: "brief", member: "ton", trigger: { kind: "daily", at: "09:00" } })).body.routine;
+    await asSession(owner, "POST", "/v1/routines/pause", { routineId: tonOff.id });
+    const pimOn = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Daily post", action: "draft", member: "pim", trigger: { kind: "daily", at: "10:00" } })).body.routine;
+
+    // Remove Ton through the shared removal approval.
+    const ask = (await asSession<{ request: { id: string; revision: number } }>(owner, "POST", "/v1/team/removal", { member: "ton" })).body.request;
+    expect((await asSession(owner, "POST", "/v1/team/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve: true })).status).toBe(200);
+    expect((await asSession(owner, "POST", "/v1/team/remove", { member: "ton", approval: ask.id })).status).toBe(200);
+
+    const afterRemove = (await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines;
+    expect(afterRemove.find((r) => r.id === tonOn.id)).toMatchObject({ paused: true, pausedReason: "member_removed", next: null });
+    expect(afterRemove.find((r) => r.id === tonOff.id)).toMatchObject({ paused: true, next: null });
+    expect(afterRemove.find((r) => r.id === tonOff.id)!.pausedReason).toBeUndefined();
+    expect(afterRemove.find((r) => r.id === pimOn.id)).toMatchObject({ paused: false });
+    expect(afterRemove.find((r) => r.id === pimOn.id)!.next).not.toBeNull();
+
+    // Audit log recorded the automatic pause with reason member_removed for tonOn only.
+    const autoPaused = (await auditEntries(s.tenant)).filter((e) => e.action === "routine.paused" && e.reason === "member_removed");
+    expect(autoPaused.map((e) => e.subject)).toEqual([{ routineId: tonOn.id }]);
+
+    // Resuming Ton's routine while Ton is still off the team is refused 409 member_off and keeps pausedReason.
+    expect(await asSession(owner, "POST", "/v1/routines/resume", { routineId: tonOn.id }))
+      .toEqual({ status: 409, body: { error: "member_off" } });
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines.find((r) => r.id === tonOn.id))
+      .toMatchObject({ paused: true, pausedReason: "member_removed" });
+
+    // Re-adding Ton leaves the routine safely off until the owner switches it back on, which clears pausedReason.
+    expect((await asSession(owner, "POST", "/v1/team/add", { member: "ton" })).status).toBe(200);
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.routines.find((r) => r.id === tonOn.id))
+      .toMatchObject({ paused: true, pausedReason: "member_removed" });
+    const resumed = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines/resume", { routineId: tonOn.id });
+    expect(resumed.status).toBe(200);
+    expect(resumed.body.routine).toMatchObject({ paused: false });
+    expect(resumed.body.routine.pausedReason).toBeUndefined();
+    expect(resumed.body.routine.next).not.toBeNull();
+  });
+
+  it("rolls back routine disabling atomically when member removal hits a storage failure", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const tonOn = (await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines",
+      { name: "Morning brief", action: "brief", member: "ton", trigger: { kind: "daily", at: "08:00" } })).body.routine;
+    const ask = (await asSession<{ request: { id: string; revision: number } }>(owner, "POST", "/v1/team/removal", { member: "ton" })).body.request;
+    expect((await asSession(owner, "POST", "/v1/team/removal/decision", { approval: ask.id, seenRevision: ask.revision, approve: true })).status).toBe(200);
+
+    await runInDurableObject(tenantStub(bindings, s.tenant), async (_instance, state) => {
+      const storage = { kv: state.storage.kv, transactionSync: (fn: () => unknown) => state.storage.transactionSync(() => {
+        fn(); throw new Error("fixture storage failure");
+      }) } as unknown as DurableObjectStorage;
+      const url = new URL("https://tenant/routines/team/remove");
+      const request = new Request(url, { method: "POST", headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, member: "ton", approval: ask.id, owner: "owner-session", actor: { kind: "owner" } }) });
+      await expect(routineTenantRoute(storage, request, url)).rejects.toThrow("fixture storage failure");
+    });
+
+    const afterFail = await asSession<RoutinesView>(owner, "GET", "/v1/routines");
+    expect(afterFail.body.team.members).toContain("ton");
+    expect(afterFail.body.routines.find((r) => r.id === tonOn.id)).toMatchObject({ paused: false });
+    expect(afterFail.body.routines.find((r) => r.id === tonOn.id)!.pausedReason).toBeUndefined();
+  });
+
+  it("serves GET /v1/routines/runs from a single Durable Object read without a second /routines/runs round-trip", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const created = await asSession<{ routine: RoutineView }>(owner, "POST", "/v1/routines", {
+      name: "Morning brief",
+      action: "brief",
+      trigger: { kind: "daily", at: "08:00" },
+    });
+    const id = created.body.routine.id;
+    const base = Math.floor(Date.now() / 1000) * 1000 - 15 * MINUTE;
+    for (let i = 0; i < 12; i += 1) {
+      const instant = base + i * MINUTE;
+      await tenantCall(bindings, s.tenant, "/routines/claim", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, late: false, gate: null, nowMs: instant }),
+      });
+      await tenantCall(bindings, s.tenant, "/routines/finish", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-routines": "1" },
+        body: JSON.stringify({ tenant: s.tenant, routineId: id, instant, status: "done", nowMs: instant + 1000 }),
+      });
+    }
+
+    const routinePaths: string[] = [];
+    const wrappedTenant = {
+      idFromName: (name: string) => bindings.TENANT.idFromName(name),
+      get: (doId: DurableObjectId) => {
+        const stub = bindings.TENANT.get(doId);
+        return new Proxy(stub, {
+          get(target, prop, receiver) {
+            if (prop === "fetch") {
+              return (input: RequestInfo | URL, init?: RequestInit) => {
+                const reqUrl = typeof input === "string" ? new URL(input) : input instanceof URL ? input : new URL(input.url);
+                if (reqUrl.pathname.startsWith("/routines")) routinePaths.push(reqUrl.pathname);
+                return target.fetch(input as never, init);
+              };
+            }
+            return Reflect.get(target, prop, receiver);
+          },
+        });
+      },
+    } as unknown as DurableObjectNamespace;
+
+    const url = new URL(`https://api.example.test/v1/routines/runs?routineId=${enc(id)}`);
+    const req = new Request(url, { method: "GET", headers: owner });
+    const res = await routinesRoute(req, url, { ...bindings, TENANT: wrappedTenant } as unknown as Env, { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext);
+    expect(res!.status).toBe(200);
+    const body = (await res!.json()) as { routineId: string; runs: RoutineRun[] };
+    expect(body.routineId).toBe(id);
+    expect(body.runs).toHaveLength(RECENT_RUNS_LIMIT);
+    expect(routinePaths).toEqual(["/routines"]);
   });
 });
 

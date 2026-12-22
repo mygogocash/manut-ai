@@ -6,6 +6,7 @@
 // disagree with the runtime, and nothing here runs a routine.
 import { createRoutine, mustAskFirst, type RoutineRefusal, type Trigger } from "@manut/routine-rules";
 import { lang, locale, t } from "../i18n";
+import { MEMBER_TEMPLATES } from "../runtime/mission";
 import { MAX_ROUTINES, problemWords, type NewRoutine, type RoutineRow } from "../runtime/routines";
 import { unavailable } from "./load";
 import { trimEndWhitespaceAndChars } from "../lib/linearText";
@@ -38,13 +39,26 @@ function dayNumber(ms: number, timeZone: string | undefined): number {
 
 const yearOf = (ms: number, timeZone: string | undefined) => new Intl.DateTimeFormat("en", { timeZone, year: "numeric" }).format(new Date(ms));
 
+/** The display name of the team member a routine belongs to, or null when unknown. */
+export function routineMemberName(member: string | null | undefined, customNames?: Readonly<Record<string, string>>): string | null {
+  if (!member) return null;
+  return customNames?.[member] || MEMBER_TEMPLATES[member]?.name || null;
+}
+
+/** Why a routine is currently off, in words (item 365): names the removed member when the system turned it off on member removal. */
+export function offReasonLine(row: Pick<RoutineRow, "enabled" | "pausedReason" | "member">, customNames?: Readonly<Record<string, string>>): string | null {
+  if (row.enabled || row.pausedReason !== "member_removed") return null;
+  const who = routineMemberName(row.member, customNames);
+  return who ? t("routines.offMemberRemoved", { member: who }) : t("routines.offMemberRemovedGeneric");
+}
+
 /** "Next: Monday 08:00", said quietly under the routine. Today says Today; the days ahead say the day's name for six days, and
  *  after that the date, so that a weekday never means two different days. The clock is the 24-hour one, and the day is the
- *  routine's own, in its own zone, which is named when it is not this computer's. A routine that is off, or has no next run (an event such as stock), has no line. Nor has one
+ *  routine's own, in its own zone, which is named when it is not this computer's. A routine that is off, paused with everyone, or has no next run (an event such as stock), has no line. Nor has one
  *  whose next run has already gone by: the connected runtime shows the last good read of the shop while the API cannot be
  *  reached, which can be days old, and "Next: Friday 08:30" would name a day that is over. */
-export function nextLine(row: Pick<RoutineRow, "next" | "enabled" | "timeZone">, nowMs: number): string | null {
-  if (!row.enabled || row.next === null) return null;
+export function nextLine(row: Pick<RoutineRow, "next" | "enabled" | "pausedWithEveryone" | "timeZone">, nowMs: number): string | null {
+  if (!row.enabled || row.pausedWithEveryone || row.next === null) return null;
   const at = row.next * 1000;
   if (at < nowMs) return null;
   const zone = zoneOf(row.timeZone);
@@ -163,10 +177,12 @@ export interface RoutinesUi {
   /** the routine whose "Turn on night replies" confirm is open in its card: turning it on is never one press, since it lets a reply
    *  go to a customer without asking */
   night: string | null;
+  /** the routine currently opened to show its details and last 10 runs (item 365) */
+  open?: string | null;
   error: string | null;
 }
 
-export const ROUTINES_START: RoutinesUi = { form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, error: null };
+export const ROUTINES_START: RoutinesUi = { form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, open: null, error: null };
 
 export type RoutinesAction =
   | { type: "open" }
@@ -174,6 +190,8 @@ export type RoutinesAction =
   | { type: "set"; patch: Partial<RoutineForm> }
   | { type: "weekday"; day: number }
   | { type: "problem"; reason: RoutineRefusal }
+  /** open or close one routine's details and last 10 runs (item 365) */
+  | { type: "toggleOpen"; routine: string }
   /** ask whether to remove this routine, in its row */
   | { type: "remove"; routine: string }
   /** the answer that keeps it */
@@ -212,6 +230,8 @@ export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
     }
     case "problem":
       return s.saving ? s : { ...s, problem: a.reason };
+    case "toggleOpen":
+      return { ...s, open: s.open === a.routine ? null : a.routine };
     // One question at a time: asking about a routine closes the form, so what is on the page is one thing the owner is deciding.
     case "remove":
       return busy(s) ? s : { ...s, ask: a.routine, night: null, form: null, problem: null, error: null };
@@ -234,7 +254,8 @@ export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
     case "done":
       if (a.what === "save") return { ...s, form: null, problem: null, saving: false, error: null };
       if (a.what === "night") return { ...s, switching: null, night: null, error: null };
-      return a.what === "switch" ? { ...s, switching: null, error: null } : { ...s, ask: null, removing: null, error: null };
+      return a.what === "switch" ? { ...s, switching: null, error: null }
+        : { ...s, ask: null, removing: null, ...(s.open === s.removing ? { open: null } : {}), error: null };
     case "failed":
       return { ...s, saving: false, switching: null, removing: null, error: a.message };
     case "reset":
@@ -247,6 +268,7 @@ export function routinesReduce(s: RoutinesUi, a: RoutinesAction): RoutinesUi {
  *  that did not answer) is shown in the runtime's own words, which it says in the app's language. */
 export function refusalText(code: string, message: string): string {
   if (code === "full") return t("routines.err.full", { max: MAX_ROUTINES });
+  if (code === "member_off") return t("routines.err.memberOff");
   if (code === "not_found") return t("rt.notFound");
   return problemWords(code) ?? message;
 }

@@ -320,6 +320,33 @@ test.describe("in Practice", () => {
     expect(seen.api).toEqual([]);
     expect(seen.outside).toEqual([]);
   });
+
+  test("opens a routine to show its details and run history, and marks an asks-first run Waiting for you (item 365)", async ({ page }) => {
+    const seen = requests(page);
+    await openCustomize(page);
+    const brief = routine(page, "Morning brief");
+    await brief.getByTestId("routine-open").click();
+    await expect(brief.getByTestId("routine-runs")).toBeVisible();
+    await expect(brief.getByTestId("routine-member")).toHaveText("Member: Ton");
+    await expect(brief.getByTestId("routine-runs-empty")).toHaveText("No runs yet.");
+    // Running it adds the run to the opened history with timestamp and See the run.
+    await brief.getByTestId("routine-run").click();
+    await expect(brief.getByTestId("routine-runs-heading")).toHaveText("Last run");
+    await expect(brief.getByTestId("routine-run-item")).toHaveCount(1);
+    await expect(brief.getByTestId("routine-run-item").first()).toContainText("Ran 24 Nov, 10:00");
+    // Keyboard toggle closes the routine details and keeps focus on the toggle button.
+    await brief.getByTestId("routine-open").focus();
+    await page.keyboard.press("Enter");
+    await expect(brief.getByTestId("routine-runs")).toHaveCount(0);
+    await expect(brief.getByTestId("routine-open")).toBeFocused();
+    // Running an asks-first routine opens an approval in Needs you and marks the row Waiting for you.
+    const books = routine(page, "Send the books to FlowAccount");
+    await books.getByTestId("routine-run").click();
+    await expect(books.getByTestId("routine-waiting")).toHaveText("Waiting for you");
+    expect(await fits(page)).toBe(true);
+    expect(seen.api).toEqual([]);
+    expect(seen.outside).toEqual([]);
+  });
 });
 
 // ---- over a stubbed desktop shell -----------------------------------------------------------------------------------------------

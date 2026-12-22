@@ -46,7 +46,7 @@ import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/type
 import type { MemoryFact, MemorySource } from "../memory";
 import { madeNameRefusal, pageOf, type MadeItem, type MadeStatus } from "../made";
 import type { ActivityEvent, Job, JobNextAct, JobStage, PausedJob, TeamState } from "../mission";
-import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, type NewRoutineRefusal, type RoutineLastRun, type RoutineRow } from "../routines";
+import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, RECENT_RUNS_LIMIT, type NewRoutineRefusal, type RoutineLastRun, type RoutinePausedReason, type RoutineRow, type RunProgress } from "../routines";
 import { proposeFromWords, type WordsRefusal } from "./routineWords";
 import {
   ACTIVITY_KEPT_MONTHS,
@@ -230,15 +230,22 @@ const ROUTINE_REFUSAL: Record<NewRoutineRefusal, string> = {
   must_ask_first: "A routine that replies, sends, pays or deletes always asks first.",
 };
 
+/** Runs kept per routine in Practice storage, matching the API's `RUNS_KEPT = 30`. */
+const PRACTICE_RUNS_KEPT = 30;
+
 /** A routine and whether it is switched on. The routine is the package's own, so it can never be one that breaks its rules. */
 interface StoredRoutine {
   routine: Routine;
   enabled: boolean;
+  /** why the routine was turned off automatically (item 365) */
+  pausedReason?: RoutinePausedReason;
   /** the owner's night-replies allowance, off until granted. Practice only remembers it: nothing is ever sent in Practice, so
    *  this never settles a reply, it only lets the page show how the real switch behaves. */
   allowance?: StandingAllowance;
   /** its newest run (item 237t), absent until it first runs. Practice's routines run only when the owner presses Run it again. */
   lastRun?: RoutineLastRun;
+  /** up to `PRACTICE_RUNS_KEPT` (30) past runs, newest first (item 365: `routineView` exposes the newest 10). */
+  runs?: RoutineLastRun[];
   /** what counts towards offering that allowance (item 237p, `@manut/member-grants`' offer.ts) */
   offer?: OfferTally;
 }
@@ -1046,13 +1053,33 @@ export class MockHost {
 
   // ---- the team's routines -----------------------------------------------------------------------------------------
 
+  /** Enriches a Practice run with partial delivery progress when its job has recipients and some (not all) were delivered. */
+  private practiceRunView(run: RoutineLastRun): RoutineLastRun {
+    let progress: RunProgress | undefined = run.progress ?? undefined;
+    if (!progress && run.job) {
+      const job = this.jobs.find((j) => j.id === run.job);
+      if (job && job.recipients.length > 1) {
+        const total = job.recipients.length;
+        const sent = job.recipients.filter((r) => r.status === "delivered").length;
+        if (sent > 0 && sent < total) progress = { sent, total };
+      }
+    }
+    return { ...run, ...(progress ? { progress } : {}) };
+  }
+
   /** A routine as the runtime reports it now. A routine that is off has no next run, and the package gives none to an event
    *  (stock); it counts milliseconds and the protocol seconds. */
   private routineView(stored: StoredRoutine): RoutineRow {
     const { routine, enabled, allowance, offer } = stored;
-    const next = enabled ? nextRun(routine, this.nowMs()) : null;
+    const pausedWithEveryone = enabled && this.paused !== null;
+    const next = enabled && !pausedWithEveryone ? nextRun(routine, this.nowMs()) : null;
     const on = allowance && allowance.revokedAt === undefined ? allowance : null;
     const grant = this.grantNight(routine);
+    const rawRuns = stored.runs ?? (stored.lastRun ? [stored.lastRun] : []);
+    const recentRuns = rawRuns.slice(0, RECENT_RUNS_LIMIT).map((r) => this.practiceRunView(r));
+    const lastRun = recentRuns[0] ?? (stored.lastRun ? this.practiceRunView(stored.lastRun) : null);
+    const openAskJobs = new Set([...this.jobAsks.values()].map((a) => a.job));
+    const waitingForYou = recentRuns.some((r) => r.job !== null && openAskJobs.has(r.job));
     return {
       id: routine.id,
       name: routine.name,
@@ -1066,7 +1093,12 @@ export class MockHost {
       nightReplies: on && { from: on.window.from, to: on.window.to, timeZone: on.window.timeZone, since: on.grantedAt / 1000 },
       nightRepliesAllowable: grant !== null,
       nightWindow: grant && { from: grant.window.from, to: grant.window.to },
-      lastRun: stored.lastRun ? { ...stored.lastRun } : null,
+      lastRun,
+      recentRuns,
+      member: RUN_MEMBER[routine.action],
+      pausedReason: !enabled && stored.pausedReason ? stored.pausedReason : null,
+      pausedWithEveryone,
+      waitingForYou,
       // A reply routine is Nam's, as the API gives it when none is named (routine-setup.ts, `defaultMember`). Practice has one
       // person, the owner.
       allowanceOffer: allowanceOffer({ role: "owner", routine: { ...routine, member: routine.action === "reply" ? "nam" : "ton" },
@@ -1115,6 +1147,7 @@ export class MockHost {
     else this.moveJob(job, "drafted", at);
     const run: RoutineLastRun = { status: "done", at, reason: null, job: job.id };
     stored.lastRun = run;
+    stored.runs = [run, ...(stored.runs ?? [])].slice(0, PRACTICE_RUNS_KEPT);
     this.runPresses.set(memory, { run, at: pressedAt });
     if (this.runPresses.size > RUN_PRESSES_MAX) this.runPresses.delete(this.runPresses.keys().next().value!);
     return { run: { ...run } };
@@ -1163,15 +1196,21 @@ export class MockHost {
    *  so its name says what it does (as on the connected runtime). */
   private automationView(stored: StoredRoutine): Automation {
     const row = this.routineView(stored);
+    const last = row.lastRun && row.lastRun !== "unknown" && (row.lastRun.status === "done" || row.lastRun.status === "failed") ? row.lastRun : null;
     return {
       id: row.id,
       name: row.name,
       schedule: row.when,
       next_run_at: row.next,
-      last_run_at: null,
-      last_status: null,
+      last_run_at: last ? last.at : null,
+      last_status: last ? last.status : null,
       enabled: row.enabled,
       time_zone: row.timeZone,
+      ...(row.pausedReason ? { paused_reason: row.pausedReason } : {}),
+      ...(row.pausedWithEveryone ? { paused_with_everyone: true } : {}),
+      ...(row.waitingForYou ? { waiting_for_you: true } : {}),
+      ...(row.lastRun && row.lastRun !== "unknown" && row.lastRun.progress ? { last_progress: row.lastRun.progress } : {}),
+      ...(row.recentRuns !== undefined ? { recent_runs: row.recentRuns } : {}),
       bot: "buddy",
       paused: !row.enabled,
       prompt: "",
@@ -1189,6 +1228,7 @@ export class MockHost {
     const stored = this.routines.find((r) => r.routine.id === key);
     if (!stored) throw new OpError("not_found", "No such routine.");
     stored.enabled = enabled;
+    if (enabled) delete stored.pausedReason;
     return this.routineView(stored);
   }
 
