@@ -1,5 +1,33 @@
 import type { LaneRow } from "./Lanes";
+import type { LaneOverlapReport } from "./laneOverlap";
 import { bucketLanes } from "./switcherCycle";
+
+export interface BoardOverlapBadge {
+  sharedCount: number;
+  unknown: boolean;
+  viaRename: boolean;
+}
+
+/** Advisory per-lane overlap summary for List and Board views (UX E06, #1120).
+ *  Read-only: never alters column placement, ordering, or merge availability. */
+export function overlapBadgesByLane(report: LaneOverlapReport): Map<string, BoardOverlapBadge> {
+  const out = new Map<string, BoardOverlapBadge>();
+  for (const ov of report.overlaps) {
+    for (const hit of ov.lanes) {
+      const cur = out.get(hit.laneId) ?? { sharedCount: 0, unknown: false, viaRename: false };
+      out.set(hit.laneId, {
+        sharedCount: cur.sharedCount + 1,
+        unknown: cur.unknown,
+        viaRename: cur.viaRename || ov.viaRename,
+      });
+    }
+  }
+  for (const u of report.unknownLanes) {
+    const cur = out.get(u.laneId) ?? { sharedCount: 0, unknown: false, viaRename: false };
+    out.set(u.laneId, { ...cur, unknown: true });
+  }
+  return out;
+}
 
 const BOARD_COLUMNS = ["needs", "unseen", "working", "checked", "review", "merged", "removed"] as const;
 type BoardColumn = typeof BOARD_COLUMNS[number];
