@@ -108,7 +108,7 @@ and a handover. Instead, while a program is on the alternate screen (modes 47, 1
   shadow holds a head drawn before the handover as cells, so its tail drawn after is masked;
 - a handover inside a control sequence carries where the scanner stood (the manifest session's `scanning`: the state,
   and a CSI's or an escape's parameters, never an OSC's or a device string's payload), so the successor reads the rest
-  of that sequence as the page does (item 205f);
+  of that sequence as the reader does, for both a terminal's output (item 205f) and a running lane's stderr (item 205g);
 - the shadows' cells of all live terminals together are bounded at 2 Mi cells (about 256 MiB at the worst), which Open,
   resize and adoption check, beside each terminal's own 1 Mi.
 
@@ -166,4 +166,10 @@ From item 205: the core's masker masks about 150 MiB/s at opt-level 3, 0.40 to 0
   text (205c's question); three mutants in `check-mask-mutations.py`. Left: a tail drawn more than a hold before its
   head (the owner's call on masking text that only looks like a key), hyperlinks, blink and strike-through on the
   alternate screen (vt100 keeps none of them), the optimised build's speed, and a try with vim, less and htop.
+- **205g. Lane stderr scanner across handover.** Built (23 Dec 2026, `docs/decisions/205g-stderr-scanner-handover.md`):
+  a running lane's stderr `StreamMasker` now carries its scanner state in the same optional `ManifestSession.scanning`
+  field (with no text and no OSC/string payload, sanitized to `valid_scanning` and omitted in text or once exited),
+  restores it in `Terminals::adopt`, strips unfinished trailing control sequences when resuming line continuation from
+  the masked ring, preserves an open masked value across a resumed OSC terminator, and adds three mutants to
+  `check-mask-mutations.py`. The >8 ms tail rule stays with the owner.
 - **205e. Showing keys on purpose.** Only if the owner wants it: an approval that shows one terminal's keys for a time.
