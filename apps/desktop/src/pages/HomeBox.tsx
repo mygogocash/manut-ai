@@ -144,8 +144,9 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
   }, []);
 
   /** Send what the box holds where the mode says. A thread that could not be made, or a file that could not be attached, sends
-   *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. */
-  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void): Promise<boolean> => {
+   *  nothing and says false (or throws, for the box to show), so the box keeps the words and the files. `shop`: the workspace the box was
+   *  opened in, which the send goes to only while it is still the one shown (item 375). */
+  const go = async (text: string, files: OutFile[], key: "enter" | "cmd" = "enter", settle?: () => void, shop?: string): Promise<boolean> => {
     const sent = text.trim();
     if (!route || going.current || (!sent && !files.length)) return false;
     const stay = staysHome(key, after);
@@ -159,7 +160,7 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // what was picked for a chat not made yet goes with its first message, checked again against what the agent lists now
       const choice = fresh && box ? liveChoice(box, picks) : undefined;
       // a lane is started the way the Code page's box starts one, and nothing of it goes to the team's runtime
-      const to = await sendAsk(s, route, sent, stay, { files, choice }, (p) => startNextLane(getSessions(), p));
+      const to = await sendAsk(s, route, sent, stay, { files, choice, shop }, (p) => startNextLane(getSessions(), p));
       if (!to) {
         setSendError(store.getState().lastError || t("card.notTaken"));
         return false;
@@ -208,8 +209,8 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
             ? t("home.sendLane", { folder: folderName(lane.folder), agent: lane.agentWord })
             : t(after === "stay" ? "home.sendStays" : "home.sendOpens", { mod: modLabel() })
         }
-        onSend={(text, _how, key, _shop, settle) => go(text, [], key, settle)}
-        onSendFiles={lane ? undefined : (text, files, _how, key, _taken, _shop, settle) => go(text, files, key, settle)}
+        onSend={(text, _how, key, shop, settle) => go(text, [], key, settle, shop)}
+        onSendFiles={lane ? undefined : (text, files, _how, key, _taken, shop, settle) => go(text, files, key, settle, shop)}
         onSendingFiles={(on) => {
           checking.current = on;
           // after the Composer's own failure handling, which has put a failed send's words back as the draft

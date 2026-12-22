@@ -199,9 +199,22 @@ describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
     const startLane = vi.fn<StartLane>(() => "s7");
     expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, {}, startLane)).toEqual({ to: "main", bot: "buddy" });
     expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, {}, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
-    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined);
+    // no files, and no workspace named (the box names one, below)
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, undefined);
     expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, {});
     expect(startLane).not.toHaveBeenCalled();
+  });
+
+  // Item 375: the store sends only while the workspace the box was opened in is the one shown (state/sendWorkspace.test.tsx).
+  it("hands each of the team's routes the workspace the box was opened in", async () => {
+    const a = spies();
+    const extra = { shop: "shop-a" };
+    await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, extra);
+    await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", true, extra);
+    await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, extra);
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
+    expect(a.sendAway).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined, "shop-a");
+    expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, { shop: "shop-a" });
   });
 });
 

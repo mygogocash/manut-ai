@@ -122,6 +122,8 @@ export type StartLane = (p: { agent: AgentId; folder: string; text: string; acco
 export interface AskExtra {
   files?: OutFile[];
   choice?: BoxChange;
+  /** The workspace the box was opened in (item 375): what is sent goes there only while it is still the one shown. */
+  shop?: string;
 }
 
 /** Sends `text` where `route` says, through the store's own actions: `sendTo` opens a member's main chat and sends
@@ -145,7 +147,7 @@ export async function sendAsk(
     return lane === null ? null : { to: "lane", lane };
   }
   if (route.to === "main") {
-    await (stay ? actions.sendAway(route.bot, text, extra.files) : actions.sendTo(route.bot, text, extra.files));
+    await (stay ? actions.sendAway(route.bot, text, extra.files, extra.shop) : actions.sendTo(route.bot, text, extra.files, extra.shop));
     return { to: "main", bot: route.bot };
   }
   const thread = await actions.newThreadWith(route.bot, text, stay, extra);

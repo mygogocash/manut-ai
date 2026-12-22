@@ -112,7 +112,9 @@ export function Chat() {
           plugins={can("plugins")}
           history={promptsOf(chat?.items)}
           onSend={(text, how) => void s.send(text, how)}
-          onSendFiles={(text, files, how) => s.sendWithFiles(text, files, how, bot.name)}
+          // the box's own workspace goes with it: its files are checked after Send, and a switch meanwhile must not send them to the
+          // member of the same name in the workspace shown by then (item 375)
+          onSendFiles={(text, files, how, _key, _taken, shop) => s.sendWithFiles(text, files, how, bot.name, shop)}
           // Buddy's own coding agent takes no message mid-answer (buddy_chat.rs refuses a steer); a member's chat does
           steers={!box}
           onStop={() => void s.interrupt()}
