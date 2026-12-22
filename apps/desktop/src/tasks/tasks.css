@@ -195,7 +195,7 @@
   gap: 8px;
   flex: none;
 }
-.tk-work-btn {
+.tk-work-act {
   position: relative;
   display: inline-flex;
   align-items: center;
@@ -211,23 +211,23 @@
   font-weight: 500;
   cursor: pointer;
 }
-.tk-work-btn::after {
+.tk-work-act::after {
   content: "";
   position: absolute;
   inset: -4px 0;
 }
-.tk-work-btn.primary {
+.tk-work-act.primary {
   border-color: var(--aui-primary);
   background: var(--aui-primary);
   color: var(--aui-on-primary);
 }
 @media (hover: hover) {
-  .tk-work-btn:not(.primary):hover {
+  .tk-work-act:not(.primary):hover {
     background: var(--hov);
     border-color: var(--line-strong);
   }
 }
-.tk-work-btn:focus-visible {
+.tk-work-act:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }

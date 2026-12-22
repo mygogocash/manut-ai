@@ -267,7 +267,7 @@ export function WorkProjectionView(p: WorkProjectionViewProps) {
                   {job.source ? (
                     <button
                       type="button"
-                      className="tk-work-btn"
+                      className="tk-work-act"
                       onClick={() => job.source && p.onReturnSource(job.source, sourceFocusId)}
                       data-testid={sourceFocusId}
                     >
@@ -281,7 +281,7 @@ export function WorkProjectionView(p: WorkProjectionViewProps) {
                   {job.bucket === "deferred" ? (
                     <button
                       type="button"
-                      className="tk-work-btn"
+                      className="tk-work-act"
                       onClick={() => p.onResume(job.id)}
                       data-testid={`tasks-job-resume-${job.id}`}
                     >
@@ -290,7 +290,7 @@ export function WorkProjectionView(p: WorkProjectionViewProps) {
                   ) : job.bucket !== "finished" ? (
                     <button
                       type="button"
-                      className="tk-work-btn"
+                      className="tk-work-act"
                       onClick={() => p.onDefer(job.id)}
                       data-testid={`tasks-job-defer-${job.id}`}
                     >
@@ -299,7 +299,7 @@ export function WorkProjectionView(p: WorkProjectionViewProps) {
                   ) : null}
                   <button
                     type="button"
-                    className="tk-work-btn primary"
+                    className="tk-work-act primary"
                     onClick={() => p.onOpenJob(job.id, openFocusId)}
                     data-testid={openFocusId}
                   >
