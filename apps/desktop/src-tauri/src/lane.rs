@@ -2386,7 +2386,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_project_word_is_one_plain_name() {
-        for (folder, word) in [("web-app", "web-app"), ("Baan Mali (pre-order)", "Baan-Mali-pre-order"), ("..", "project"), (".hidden", "hidden"), ("-x-", "x"), ("ร้าน", "project"), ("a..b", "a..b")] {
+        for (folder, word) in [("web-app", "web-app"), ("Northlight Studio (portal)", "Northlight-Studio-portal"), ("..", "project"), (".hidden", "hidden"), ("-x-", "x"), ("ร้าน", "project"), ("a..b", "a..b")] {
             assert_eq!(project_word(&Path::new("/code").join(folder)), word, "{folder}");
         }
         assert_eq!(project_word(Path::new(&format!("/code/{}", "x".repeat(60)))).len(), 40);

@@ -173,7 +173,7 @@ const TABLE: Record<string, Row[]> = {
     ["gh repo view --json name,description", "alone"],
     ["gh search issues checkout --state open", "alone"],
     ["gh search prs --author fon --merged", "alone"],
-    ["gh status -o baanmali", "alone"],
+    ["gh status -o northlight", "alone"],
     // gh's own jq sees its environment (go-gh's `WithEnvironLoader`), so `$ENV` and `env` print every key it was given
     ["gh pr list --json number --jq '$ENV'", "ask"],
     ["gh pr view 12 --json title -q 'env.GH_TOKEN'", "ask"],

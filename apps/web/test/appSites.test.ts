@@ -218,7 +218,7 @@ describe("Data controls over practice", () => {
   it("saves the export as a file named for the workspace and the day", async () => {
     const saved: { name: string; body: string }[] = [];
     const got = await data(await practice(), { save: (name, body) => saved.push({ name, body }), now: () => Date.parse("2026-12-05T01:00:00Z") }).exportData();
-    expect(got).toEqual({ ok: true, value: "manut-ai-export-shop-baanmali-2026-12-05.json" });
+    expect(got).toEqual({ ok: true, value: "manut-ai-export-shop-northlight-2026-12-05.json" });
     expect(JSON.parse(saved[0]!.body).tenant).toBe(OWNER);
     expect(exportName("pilot:practice-khao-soi-nimman", 0)).toBe("manut-ai-export-pilot-practice-khao-soi-nimman-1970-01-01.json");
   });

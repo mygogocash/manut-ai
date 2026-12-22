@@ -429,16 +429,16 @@ mod tests {
 
     #[test]
     fn an_account_is_the_project_hashed_and_the_name() {
-        let a = account(Path::new("/Users/fon/baanmali"), "PROMPTPAY_SHOP_ID");
+        let a = account(Path::new("/Users/fon/northlight"), "PROMPTPAY_SHOP_ID");
         let (hash, name) = a.split_once('/').unwrap();
         assert_eq!((hash.len(), name), (32, "PROMPTPAY_SHOP_ID"));
         assert!(hash.bytes().all(|b| b.is_ascii_hexdigit()));
         // the same project gives the same item; another project, or another name, another
-        assert_eq!(a, account(Path::new("/Users/fon/baanmali"), "PROMPTPAY_SHOP_ID"));
+        assert_eq!(a, account(Path::new("/Users/fon/northlight"), "PROMPTPAY_SHOP_ID"));
         assert_ne!(a, account(Path::new("/Users/fon/other"), "PROMPTPAY_SHOP_ID"));
-        assert_ne!(a, account(Path::new("/Users/fon/baanmali"), "STRIPE_KEY"));
+        assert_ne!(a, account(Path::new("/Users/fon/northlight"), "STRIPE_KEY"));
         // the item names no folder
-        assert!(!a.contains("baanmali"));
+        assert!(!a.contains("northlight"));
     }
 
     #[test]

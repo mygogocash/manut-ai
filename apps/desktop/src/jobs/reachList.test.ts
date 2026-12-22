@@ -75,7 +75,7 @@ describe("the list", () => {
     const good = listOf("Receipt layout", "Team chat")[0];
     const back = parseEntries([
       good,
-      { ...good, n: 2, ref: JSON.stringify({ kind: "thread", bot: "buddy", thread: "t1" }), scope: { shop: "baanmali" } },
+      { ...good, n: 2, ref: JSON.stringify({ kind: "thread", bot: "buddy", thread: "t1" }), scope: { shop: "northlight" } },
       { ...good, n: 3 },
       { ...good, n: 0, ref: s("s7") },
       { ...good, n: 4, ref: { kind: "nope" } },

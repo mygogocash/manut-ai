@@ -32,7 +32,7 @@ const PASSWORD = `pw-owner-${crypto.randomUUID()}`;
 const OPERATOR_PASSWORD = `pw-operator-${crypto.randomUUID()}`;
 const SITE = "Shopee Seller Centre";
 const ORIGINS = ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"];
-const USERNAME = "baan.mali@example.com";
+const USERNAME = "northlight@example.com";
 /// What the desktop's Add a sign-in sends.
 const NEW_SIGN_IN = { site: SITE, origins: ORIGINS, username: USERNAME, password: PASSWORD, members: ["nam", "ton"] };
 
@@ -438,7 +438,7 @@ describe("the owner choosing who may use a sign-in", () => {
     const atB = await linkedOwner(b, person);
     const signInB = (await operatorAdd(b.tenant, NEW_SIGN_IN)).body.signIn!;
 
-    // Baan Mali's session names Baan Mali, so Ran Pa Noi's sign-in is not there for it, and what it adds is Baan Mali's.
+    // Northlight Studio's session names Northlight Studio, so Ran Pa Noi's sign-in is not there for it, and what it adds is Northlight Studio's.
     expect(await choose(atA.headers, { signInId: signInB.id, members: ["kit"] }))
       .toEqual({ status: 404, body: { error: "sign_in_not_found" } });
     const addedAtA = await add(atA.headers, NEW_SIGN_IN);

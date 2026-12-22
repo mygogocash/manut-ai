@@ -383,7 +383,7 @@ describe("what making a shop refuses", () => {
     const ownerSession = { authorization: `Bearer ${made.body.session.accessToken}` };
     const asOwner = await make({ headers: ownerSession }, shopBody("From a shop session", null));
     expect(asOwner).toEqual({ status: 401, body: { error: "unauthorized" } });
-    const helper = await joinHelper(await setupShop("Baan Mali"));
+    const helper = await joinHelper(await setupShop("Northlight Studio"));
     const asHelper = await make({ headers: helper.headers }, shopBody("From a helper session", null));
     expect(asHelper).toEqual({ status: 401, body: { error: "unauthorized" } });
     expect((await consoleShops()).some((shop) => shop.name.startsWith("From a "))).toBe(false);

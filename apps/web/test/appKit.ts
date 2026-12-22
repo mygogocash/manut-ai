@@ -59,7 +59,7 @@ export function listing(state: "open" | "recent", ...approvals: unknown[]): WebA
   return { status: 200, body: { state, approvals } };
 }
 
-export const OWNED: WebShop = { id: "pilot:baan-mali", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true };
+export const OWNED: WebShop = { id: "pilot:northlight", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-fon", ready: true };
 export const HELPED: WebShop = { id: "pilot:khao-soi", name: "Noi Photography", ownerName: "Lek", role: "helper", you: "helper-noi",
   ready: true };
 

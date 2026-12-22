@@ -238,7 +238,7 @@ describe("Settings › Storage", () => {
 });
 
 describe("signing out", () => {
-  const WORKSPACES = { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] };
+  const WORKSPACES = { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] };
 
   function cloud(signOut: () => { status: number; body: unknown } | { error: "offline" }, signedIn = true) {
     const jar = { signedIn };
@@ -456,7 +456,7 @@ describe("review answers on pull request 557", () => {
     const transport: CloudTransport = {
       send: (request) =>
         request.path === "/v1/web/shops"
-          ? Promise.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] } })
+          ? Promise.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] } })
           : new Promise((resolve) => (drop = () => ((jar.signedIn = false), resolve({ error: "offline" })))),
       forget: async () => true,
       mayHaveSession: async () => jar.signedIn,
@@ -477,7 +477,7 @@ describe("review answers on pull request 557", () => {
     const transport: CloudTransport = {
       send: async (request) =>
         request.path === "/v1/web/shops"
-          ? { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] } }
+          ? { status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] } }
           : { status: 200, body: {} },
       forget: async () => false,
       mayHaveSession: async () => true,

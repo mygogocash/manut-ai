@@ -379,7 +379,7 @@ describe("the shop's export, from the owner's session", () => {
     const exported = (await response.json()) as Record<string, unknown> & { tenant: string;
       people: { ownerAccount: { id: string } | null }; pilot: { shop: { name: string } } };
     expect(exported.tenant).toBe(shop.tenant);
-    expect(exported.pilot.shop.name).toBe("Baan Mali");
+    expect(exported.pilot.shop.name).toBe("Northlight Studio");
     expect(exported.people.ownerAccount).toMatchObject({ id: owner.accountId });
     // The same parts as the operator's export of the shop.
     const operators = await admin("GET", `/v1/admin/pilot/export?tenant=${enc(shop.tenant)}`);
@@ -433,7 +433,7 @@ describe("the shop's helpers, from the owner's session", () => {
       invites: [], away: null, removed: [] } });
 
     // The owner invites Mint by email and is given the link to send her: the API sends nothing.
-    const email = `mint-${crypto.randomUUID()}@baanmali.example`;
+    const email = `mint-${crypto.randomUUID()}@northlight.example`;
     const made = await asSession<{ invite: { id: string }; inviteUrl: string }>(owner.headers, "POST", "/v1/people/invites",
       { name: "Mint", identity: { kind: "email", address: email } });
     expect(made).toMatchObject({ status: 200, body: { invite: { name: "Mint", status: "pending",
@@ -458,7 +458,7 @@ describe("the shop's helpers, from the owner's session", () => {
       body: { away: null } });
     // An invite for Beam's LINE account, revoked before he uses it.
     const beam = await asSession<{ invite: { id: string } }>(owner.headers, "POST", "/v1/people/invites",
-      { name: "Beam", identity: { kind: "line", id: "Ubeambaanmali" } });
+      { name: "Beam", identity: { kind: "line", id: "Ubeamnorthlight" } });
     expect(beam.status).toBe(200);
     expect(await asSession(owner.headers, "POST", "/v1/people/invites/revoke", { inviteId: beam.body.invite.id }))
       .toMatchObject({ status: 200, body: { invite: { id: beam.body.invite.id, name: "Beam", status: "revoked" } } });
@@ -483,7 +483,7 @@ describe("the shop's helpers, from the owner's session", () => {
     for (const entry of changes) expect(entry.actor).toEqual({ kind: "owner", id: owner.accountId });
     expect(changes[0]?.subject).toEqual({ helperId: helper.id });
     const log = JSON.stringify(await auditEntries(shop.tenant));
-    for (const kept of ["Mint", "Beam", email, "Ubeambaanmali", owner.person.tenant]) expect(log).not.toContain(kept);
+    for (const kept of ["Mint", "Beam", email, "Ubeamnorthlight", owner.person.tenant]) expect(log).not.toContain(kept);
     expect(line.outbound().length).toBe(before);
   });
 
@@ -491,12 +491,12 @@ describe("the shop's helpers, from the owner's session", () => {
     const shop = await setupShop();
     const other = await setupShop("Khao Hom");
     const owner = await linkedOwner(shop);
-    const identity = { kind: "email", address: "pim@baanmali.example" };
+    const identity = { kind: "email", address: "pim@northlight.example" };
     for (const [path, body] of [
       ["/v1/people/invites", { name: "Pim", identity, tenant: other.tenant }],
       ["/v1/people/invites", { name: "Pim", identity, role: "owner" }],
       ["/v1/people/invites", { name: "Pim", identity: { ...identity, role: "owner" } }],
-      ["/v1/people/invites", { name: "Pim", identity: { kind: "line", id: "Upim", address: "pim@baanmali.example" } }],
+      ["/v1/people/invites", { name: "Pim", identity: { kind: "line", id: "Upim", address: "pim@northlight.example" } }],
       ["/v1/people/invites", { name: "Pim", identity: { kind: "phone", number: "0812345678" } }],
       ["/v1/people/invites", { name: "Pim" }],
       ["/v1/people/invites/revoke", { inviteId: "inv-1", tenant: other.tenant }],
@@ -584,7 +584,7 @@ describe("the shop's helpers, from the owner's session", () => {
     const shop = await setupShop();
     const own = await tenantSession(shop.tenant);
     const made = await asSession<{ invite: { id: string } }>(own, "POST", "/v1/people/invites",
-      { name: "Mint", identity: { kind: "line", id: "Umintbaanmali" } });
+      { name: "Mint", identity: { kind: "line", id: "Umintnorthlight" } });
     expect(made.status).toBe(200);
     expect((await auditEntries(shop.tenant)).find((entry) => entry.action === "invite.created")).toMatchObject({
       actor: { kind: "owner", id: "owner-session" }, subject: { inviteId: made.body.invite.id } });
@@ -592,7 +592,7 @@ describe("the shop's helpers, from the owner's session", () => {
     const person = await signIn();
     expect(await asSession(person.headers, "GET", "/v1/people")).toEqual({ status: 404, body: { error: "not_found" } });
     expect(await asSession(person.headers, "POST", "/v1/people/invites", { name: "Mint",
-      identity: { kind: "line", id: "Umintbaanmali" } })).toEqual({ status: 404, body: { error: "not_found" } });
+      identity: { kind: "line", id: "Umintnorthlight" } })).toEqual({ status: 404, body: { error: "not_found" } });
   });
 });
 

@@ -31,8 +31,8 @@ const LAST_MOMENT_OF_DAY_14 = "2026-12-20T16:59:59.999Z";
 
 function input(overrides: Partial<GateShopInput> = {}): GateShopInput {
   return {
-    tenant: "pilot:baan-mali",
-    name: "Baan Mali",
+    tenant: "pilot:northlight",
+    name: "Northlight Studio",
     trialStartedAt: START,
     decisions: [],
     subscriptionPayments: [],
@@ -41,7 +41,7 @@ function input(overrides: Partial<GateShopInput> = {}): GateShopInput {
 }
 
 function payment(amountSatang: number, confirmedAt: string): SubscriptionPayment {
-  return { id: `sub-${crypto.randomUUID()}`, tenant: "pilot:baan-mali", amountSatang, slipRef: crypto.randomUUID(),
+  return { id: `sub-${crypto.randomUUID()}`, tenant: "pilot:northlight", amountSatang, slipRef: crypto.randomUUID(),
     confirmedAt };
 }
 
@@ -83,8 +83,8 @@ describe("the gate's rules", () => {
     expect(gateShop(input(), at(LAST_MOMENT_OF_DAY_14))).toMatchObject({ day: 14, trialEnded: false });
     expect(gateShop(input(), at(DAY_15_BEGINS))).toMatchObject({ day: 15, trialEnded: true });
     expect(gateShop(input({ trialStartedAt: null }), at(DAY_15_BEGINS))).toEqual({
-      tenant: "pilot:baan-mali",
-      name: "Baan Mali",
+      tenant: "pilot:northlight",
+      name: "Northlight Studio",
       trialStartedAt: null,
       day: null,
       trialEnded: false,
@@ -496,7 +496,7 @@ async function listedShop(tenant: string) {
 
 describe("a shop's trial start", () => {
   it("is its first LINE connection, never its creation, and a new connection never moves it", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     expect(await shopRecord(tenant)).not.toHaveProperty("trialStartedAt");
     expect(await gateRow(tenant)).toMatchObject({ trialStartedAt: null, day: null, trialEnded: false });
 
@@ -513,7 +513,7 @@ describe("a shop's trial start", () => {
   });
 
   it("of a shop connected before trial starts were recorded is its first connection in the vault, even a revoked one", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const first = await connectLine(tenant);
     const second = await connectLine(tenant); // revokes the first
     await editShop(tenant, ({ trialStartedAt: _dropped, ...shop }) => shop);
@@ -540,7 +540,7 @@ describe("a shop's trial start", () => {
 
 describe("subscription payments", () => {
   it("records the shop's payment to Manut AI in integer satang against a slip, and lists them newest first", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const first = await paySubscription({ tenant, amountSatang: 24900, slipRef: "  KB-20261221-0001 ",
       slipNote: "KBank 21 Dec 10:02" });
     expect(first).toEqual({ status: 200, body: { id: expect.any(String), tenant, amountSatang: 24900,
@@ -559,7 +559,7 @@ describe("subscription payments", () => {
   });
 
   it("refuses anything but a positive whole number of satang, a slip reference and a short note", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const good = { tenant, amountSatang: SUBSCRIPTION_PRICE_SATANG, slipRef: "KB-1" };
     for (const bad of [{ amountSatang: 0 }, { amountSatang: -49900 }, { amountSatang: 499.5 }, { amountSatang: "49900" },
       { amountSatang: undefined }, { amountSatang: 2 ** 53 }, { slipRef: "" }, { slipRef: "   " }, { slipRef: undefined },
@@ -573,7 +573,7 @@ describe("subscription payments", () => {
   });
 
   it("counts a slip once: the same reference again is refused, whatever its spaces and capitals", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     expect((await paySubscription({ tenant, amountSatang: 25000, slipRef: "KB-20261221-0001" })).status).toBe(200);
     for (const slipRef of ["KB-20261221-0001", " kb-20261221-0001", "KB-2026 1221-0001"]) {
       expect(await paySubscription({ tenant, amountSatang: 25000, slipRef }))
@@ -589,7 +589,7 @@ describe("GET /v1/admin/pilot/gate", () => {
   // its own shops' rows exactly and the cohort by what its shops added to it.
   it("measures every shop from its own records and counts only those past day 14", async () => {
     const before = await readGate();
-    const paidActive = await newShop("Baan Mali");
+    const paidActive = await newShop("Northlight Studio");
     const activeOnly = await newShop("Sabai Tea");
     const quiet = await newShop("Khao Man Gai Lek");
     const midTrial = await newShop("Som Tam Nua");
@@ -610,7 +610,7 @@ describe("GET /v1/admin/pilot/gate", () => {
 
     const gate = await readGate();
     const row = (tenant: string) => gate.shops.find((shop) => shop.tenant === tenant);
-    expect(row(paidActive)).toEqual({ tenant: paidActive, name: "Baan Mali",
+    expect(row(paidActive)).toEqual({ tenant: paidActive, name: "Northlight Studio",
       trialStartedAt: new Date(paidActiveStart).toISOString(), day: 21, trialEnded: true, paid: true, paidAt,
       paidSatang: 49900, activeOnDay14: "yes", lastDecisionAt: new Date(paidActiveStart + 9 * DAY_MS).toISOString(),
       inCohort: true });
@@ -639,7 +639,7 @@ describe("GET /v1/admin/pilot/gate", () => {
   });
 
   it("counts an owner's decline through the approval link as activity", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     const connectionId = await connectLine(tenant);
     const stored = await tenantCall(bindings, tenant, "/pilot/messages", {
       method: "POST",
@@ -663,7 +663,7 @@ describe("GET /v1/admin/pilot/gate", () => {
   });
 
   it("answers 503 rather than leave a shop out of the cohort or guess its trial start", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     await connectLine(tenant);
     // A shop connected before trial starts were recorded.
     await editShop(tenant, ({ trialStartedAt: _dropped, ...shop }) => shop);
@@ -750,10 +750,10 @@ describe("the gate and a shop's deletion", () => {
   });
 
   it("keeps counting a shop whose owner said no, and leaves alone one that never went live", async () => {
-    const kept = await newShop("Baan Mali");
+    const kept = await newShop("Northlight Studio");
     await connectLine(kept);
     await startedDaysAgo(kept, 15);
-    const asked = await askToDelete(kept, "Baan Mali");
+    const asked = await askToDelete(kept, "Northlight Studio");
     expect((await decideDeletion(deletionToken(asked.body.confirmUrl), false)).body.state).toBe("declined");
     // Never connected and never consented: the operator deletes it alone, nobody said yes, and it never counted.
     const neverLive = await newShop("Kanom Jeen");
@@ -827,7 +827,7 @@ describe("subscription payments with the shop's other data", () => {
   });
 
   it("count among the payment records a live shop's owner is told will go, and the trial start is exported", async () => {
-    const tenant = await newShop("Baan Mali");
+    const tenant = await newShop("Northlight Studio");
     await connectLine(tenant);
     expect((await admin("POST", "/v1/admin/pilot/payments", { tenant, orderRef: "ORD-1", amountSatang: 15000,
       promptPayId: "0812345678" })).status).toBe(200);
@@ -837,7 +837,7 @@ describe("subscription payments with the shop's other data", () => {
     expect(exported.body.pilot.shop.trialStartedAt).toEqual(expect.any(String));
 
     const asked = await admin<{ confirmUrl: string }>("POST", "/v1/admin/pilot/deletions",
-      { tenant, confirmName: "Baan Mali" });
+      { tenant, confirmName: "Northlight Studio" });
     expect(asked.status).toBe(202);
     const view = await call(`/v1/pilot/deletions/${asked.body.confirmUrl.split("/delete/")[1]}`);
     expect(((await view.json()) as { goes: Record<string, unknown> }).goes).toEqual({ messages: 0, replies: 0,

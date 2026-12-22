@@ -13,7 +13,7 @@ const post: ChatItem = { id: "cht-1", title: "What should I post this week?", me
 const late: ChatItem = { id: "cht-2", title: "Reply to the late parcels", messageCount: 6 };
 const ASK: RemovalAsk = { id: "ask-1", revision: 1 };
 const OWNED: OwnedConfirmation = [
-  { shop: "pilot:a", name: "Baan Mali" },
+  { shop: "pilot:a", name: "Northlight Studio" },
   { shop: "pilot:b", name: "Sabai Tea" },
 ];
 
@@ -195,7 +195,7 @@ describe("deleting the account", () => {
     await draw(api);
     const button = screen.getByTestId("account-delete") as HTMLButtonElement;
     expect(button.disabled).toBe(true);
-    typeName("Baan Mali", "Baan Mali");
+    typeName("Northlight Studio", "Northlight Studio");
     expect(button.disabled).toBe(true);
     typeName("Sabai Tea", "sabai tea");
     expect(button.disabled).toBe(true);
@@ -208,13 +208,13 @@ describe("deleting the account", () => {
   it("sends the names typed, then after deletion_incomplete sends the very same confirmation again", async () => {
     const { api, calls } = host();
     await draw(api);
-    typeName("Baan Mali", "Baan Mali");
+    typeName("Northlight Studio", "Northlight Studio");
     typeName("Sabai Tea", "Sabai Tea ");
     fireEvent.click(screen.getByTestId("account-delete"));
     await waitFor(() => expect(screen.getByTestId("account-error").textContent).toBe(w.deletionIncomplete));
     const first = calls.find((c) => c.name === "deleteAccount")!.args[0];
     expect(first).toEqual([
-      { shop: "pilot:a", name: "Baan Mali" },
+      { shop: "pilot:a", name: "Northlight Studio" },
       { shop: "pilot:b", name: "Sabai Tea" },
     ]);
     // The typed fields are gone: only the held confirmation can be sent now.
@@ -225,8 +225,8 @@ describe("deleting the account", () => {
   });
 
   it("offers Finish deleting on opening when a stopped deletion is held, with no names to type", async () => {
-    const { api, calls, hold } = host([{ shop: "pilot:a", name: "Baan Mali (renamed)" }]);
-    const original: OwnedConfirmation = [{ shop: "pilot:a", name: "Baan Mali" }];
+    const { api, calls, hold } = host([{ shop: "pilot:a", name: "Northlight Studio (renamed)" }]);
+    const original: OwnedConfirmation = [{ shop: "pilot:a", name: "Northlight Studio" }];
     hold(original);
     await draw(api);
     expect(screen.queryByTestId("account-name")).toBeNull();

@@ -15,7 +15,7 @@ import { sitesWords as w } from "./words";
 
 const SECRET = "hunter2-Practice-Only";
 
-const shopee: SignInItem = { id: "si1", site: "Seller Centre", origins: ["https://seller.example.co.th"], username: "baanmali", members: ["nam", "ton"], broken: false,
+const shopee: SignInItem = { id: "si1", site: "Seller Centre", origins: ["https://seller.example.co.th"], username: "northlight", members: ["nam", "ton"], broken: false,
   passwordSetAt: "2026-11-15T03:00:00.000Z" };
 const lazada: SignInItem = { id: "si2", site: "Lazada", origins: ["https://sellercenter.lazada.co.th"], username: "fon", members: ["pim"], broken: true,
   passwordSetAt: "2026-10-01T03:00:00.000Z" };
@@ -114,7 +114,7 @@ describe("what it shows", () => {
   it("lists each sign-in's site, account and who may use it, and that a password is set, never one", async () => {
     await draw(host().api);
     expect(card("si1").textContent).toContain("Seller Centre");
-    expect(card("si1").textContent).toContain("baanmali");
+    expect(card("si1").textContent).toContain("northlight");
     expect(within(card("si1")).getByTestId("sign-in-members").textContent).toBe("Used by Nam, Ton");
     expect(within(card("si1")).getByTestId("sign-in-password").textContent).toMatch(/^Password set /);
     expect(within(card("si2")).getByTestId("sign-in-password").textContent).toContain(w.broken);
@@ -193,11 +193,11 @@ describe("a password", () => {
     const { api, calls } = host();
     const view = await draw(api);
     fireEvent.click(within(card("si1")).getByTestId("sign-in-change-open"));
-    fireEvent.change(screen.getByTestId("change-username"), { target: { value: "baanmali2" } });
+    fireEvent.change(screen.getByTestId("change-username"), { target: { value: "northlight2" } });
     fireEvent.change(screen.getByTestId("password-field"), { target: { value: SECRET } });
     fireEvent.click(screen.getByTestId("change-save"));
     await waitFor(() => expect(calls.some((c) => c.name === "change")).toBe(true));
-    expect(calls.find((c) => c.name === "change")!.args).toEqual(["si1", ["https://seller.example.co.th"], "baanmali2", SECRET]);
+    expect(calls.find((c) => c.name === "change")!.args).toEqual(["si1", ["https://seller.example.co.th"], "northlight2", SECRET]);
     expectGone(view.container);
     await waitFor(() => expect(screen.queryByTestId("sign-in-change-form")).toBeNull());
     fireEvent.click(within(card("si1")).getByTestId("sign-in-change-open"));
@@ -237,7 +237,7 @@ describe("who may use it, renaming and removing", () => {
     const { api, sent } = host();
     await draw(api);
     fireEvent.click(within(card("si1")).getByTestId("sign-in-remove"));
-    expect(screen.getByTestId("sign-in-remove-ask").textContent).toContain("Seller Centre (baanmali)");
+    expect(screen.getByTestId("sign-in-remove-ask").textContent).toContain("Seller Centre (northlight)");
     fireEvent.click(screen.getByTestId("remove-keep"));
     fireEvent.click(within(card("si1")).getByTestId("sign-in-remove"));
     fireEvent.keyDown(document, { key: "Escape" });

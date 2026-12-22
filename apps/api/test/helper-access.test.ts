@@ -243,7 +243,7 @@ describe("at most three helpers", () => {
       await joinHelper(shop, "Mint");
       await joinHelper(shop, "Ice");
       const third = await asSession<{ invite: { id: string } }>(owner.headers, "POST", "/v1/people/invites",
-        { name: "Beam", identity: { kind: "email", address: "beam@baanmali.example" } });
+        { name: "Beam", identity: { kind: "email", address: "beam@northlight.example" } });
       expect(third.status).toBe(200);
       const fourth = { name: "Nok", identity: { kind: "line", id: "Unok" } };
       expect(await asSession(owner.headers, "POST", "/v1/people/invites", fourth)).toEqual({ status: 409,
@@ -259,7 +259,7 @@ describe("at most three helpers", () => {
     const shop = await setupShop();
     await joinHelper(shop, "Mint");
     await joinHelper(shop, "Ice");
-    const email = "beam@baanmali.example";
+    const email = "beam@northlight.example";
     const made = await invite(shop, "Beam", { kind: "email", address: email });
     expect(made.status).toBe(200);
     // A third helper written straight into the record, as a shop could hold one from before the limit, so the invite

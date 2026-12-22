@@ -435,7 +435,7 @@ describe("a ticket", () => {
   });
 
   it("for one shop opens nothing at another, even with the other's name on it, and hears only its own", async () => {
-    const mali = await setupShop("Baan Mali");
+    const mali = await setupShop("Northlight Studio");
     const noi = await setupShop("Ran Pa Noi");
     const owner = await linkedOwner(mali);
     const ticket = await ticketFor(owner.headers);
@@ -644,7 +644,7 @@ describe("pings", () => {
       ["an attention item", () => attention(shop)],
       ["the team paused", async () => expect((await asSession(owner.headers, "POST", "/v1/team/pause", {})).status).toBe(200)],
       ["a helper invited", async () =>
-        expect((await invite(shop, "Beam", { kind: "email", address: `beam-${crypto.randomUUID()}@baanmali.example` })).status)
+        expect((await invite(shop, "Beam", { kind: "email", address: `beam-${crypto.randomUUID()}@northlight.example` })).status)
           .toBe(200)],
     ];
     for (const [what, write] of writes) {

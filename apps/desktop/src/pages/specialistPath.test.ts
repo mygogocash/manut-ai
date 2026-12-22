@@ -266,26 +266,26 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
   it("names who can act on unanswered questions and enforces live helper permission restrictions via helperAccess", () => {
     const ownerSnap = buildAccessSnapshot({
       shop: "shop-a",
-      row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "owner" },
+      row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "owner" },
       nowMs: NOW,
     });
     const helperInsideSnap = buildAccessSnapshot({
       shop: "shop-a",
-      row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "helper" },
+      row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" },
       place: { hours: { from: "08:00", to: "18:00" }, mayHours: false, sees: { sales: false, chats: true } },
       nowMs: NOW,
       timeZone: "UTC",
     });
     const helperOutsideSnap = buildAccessSnapshot({
       shop: "shop-a",
-      row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "helper" },
+      row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" },
       place: { hours: { from: "20:00", to: "23:00" }, mayHours: false, sees: { sales: false, chats: true } },
       nowMs: NOW,
       timeZone: "UTC",
     });
     const helperRevokedChatsSnap = buildAccessSnapshot({
       shop: "shop-a",
-      row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "helper" },
+      row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" },
       place: { hours: { from: "08:00", to: "18:00" }, mayHours: false, sees: { sales: false, chats: false } },
       nowMs: NOW,
       timeZone: "UTC",
@@ -293,7 +293,7 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
     const removedHelperSnap = buildAccessSnapshot({
       shop: "shop-a",
       row: null,
-      left: { id: "shop-a", name: "Baan Mali", owner: "Fon", why: "removed", at: null },
+      left: { id: "shop-a", name: "Northlight Studio", owner: "Fon", why: "removed", at: null },
       nowMs: NOW,
     });
 
@@ -311,7 +311,7 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
           choices: ["once", "deny"],
           approvalKind: "money",
           member: "Nok",
-          shop: { id: "shop-a", name: "Baan Mali", role: "helper", owner: "Fon" },
+          shop: { id: "shop-a", name: "Northlight Studio", role: "helper", owner: "Fon" },
         },
       },
       {
@@ -327,7 +327,7 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
           choices: ["once", "deny"],
           approvalKind: "reply",
           member: "Nok",
-          shop: { id: "shop-a", name: "Baan Mali", role: "helper", owner: "Fon" },
+          shop: { id: "shop-a", name: "Northlight Studio", role: "helper", owner: "Fon" },
         },
       },
     ];
@@ -404,7 +404,7 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
     });
     const helperSnap = buildAccessSnapshot({
       shop: "shop-a",
-      row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "helper" },
+      row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" },
       place: { hours: { from: "20:00", to: "23:00" }, mayHours: false, sees: { sales: false, chats: true } },
       nowMs: NOW,
       timeZone: "UTC",
@@ -483,14 +483,14 @@ describe("specialist path from signed replies (UX C03, #1157)", () => {
     try {
       const permittedSnap = buildAccessSnapshot({
         shop: "shop-a",
-        row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "helper" },
+        row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" },
         place: { hours: { from: "08:00", to: "18:00" }, mayHours: false, sees: { sales: true, chats: true } },
         nowMs: NOW,
         timeZone: "UTC",
       });
       const revokedSnap = buildAccessSnapshot({
         shop: "shop-a",
-        row: { id: "shop-a", name: "Baan Mali", owner: "Fon", role: "helper" },
+        row: { id: "shop-a", name: "Northlight Studio", owner: "Fon", role: "helper" },
         place: { hours: { from: "08:00", to: "18:00" }, mayHours: false, sees: { sales: false, chats: false } },
         nowMs: NOW,
         timeZone: "UTC",

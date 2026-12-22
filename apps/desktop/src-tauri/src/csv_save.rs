@@ -219,18 +219,18 @@ mod tests {
 
     #[test]
     fn suggests_a_plain_json_name_for_the_workspace_export_and_writes_it_to_the_picked_path() {
-        assert_eq!(suggested_name_as("manut-baan-mali.json", "json", "manut-workspace"), "manut-baan-mali.json");
+        assert_eq!(suggested_name_as("manut-northlight.json", "json", "manut-workspace"), "manut-northlight.json");
         assert_eq!(suggested_name_as("../x/export", "json", "manut-workspace"), "export.json");
         assert_eq!(suggested_name_as(".json", "json", "manut-workspace"), "manut-workspace.json");
         let dir = scratch("json");
         let picked = dir.join("copy.json");
         let asked = RefCell::new(String::new());
-        let got = save_json_with("manut-baan-mali", "{\"a\":1}", |n| {
+        let got = save_json_with("manut-northlight", "{\"a\":1}", |n| {
             *asked.borrow_mut() = n.to_string();
             Some(picked.clone())
         });
         assert_eq!(got, Ok(Saved::Saved));
-        assert_eq!(asked.into_inner(), "manut-baan-mali.json");
+        assert_eq!(asked.into_inner(), "manut-northlight.json");
         assert_eq!(std::fs::read_to_string(&picked).unwrap(), "{\"a\":1}");
         let big = "x".repeat(MAX_BYTES + 1);
         assert_eq!(save_json_with("x", &big, |_| panic!("the dialog must not open")), Err("too_large".into()));

@@ -23,7 +23,7 @@ vi.mock("../runtime", async (original) => ({
   }),
 }));
 
-const SHOP = "pilot:baan-mali";
+const SHOP = "pilot:northlight";
 const dev = (id: string) => ({ id, kind: "app" as const, signedInAt: 1, lastSeenAt: 2 });
 const list = (...ids: string[]): ShopSecurity => ({ shop: SHOP, helpers: [{ id: "helper-mint", name: "Mint", devices: ids.map(dev) }] });
 const ids = (p: SecurityProps) => (p.state.kind === "ready" ? p.state.value.helpers[0]!.devices.map((d) => d.id) : p.state.kind);

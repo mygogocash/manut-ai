@@ -169,7 +169,7 @@ describe("shop templates", () => {
   });
 
   it("turns the owner's answer into the owner's own fact, and reads it back on the shop", async () => {
-    const tenant = await shopFrom("handmade", "Baan Mali");
+    const tenant = await shopFrom("handmade", "Northlight Studio");
     const text = "Candles are ฿290, soap bars ฿120, and gift sets start at ฿650.";
     const answered = await answer(tenant, "q1", text);
     expect(answered.status).toBe(200);

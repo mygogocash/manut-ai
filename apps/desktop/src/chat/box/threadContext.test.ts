@@ -106,7 +106,7 @@ function reader(over: Partial<ContextReader> = {}): ContextReader & { reads: str
     ask: (key) => (key === "agent:s4" ? "Allow `git push`?" : null),
     // a diff file carries its lines too: they must never be read
     lane: async (ref) => (ref.kind === "session" ? { files: [{ path: "src/receipt.ts", added: 3, removed: 1, lines: ["+ SECRET_LINE_CONTENT"] } as never], moreFiles: 2 } : null),
-    scope: (key) => (key.startsWith("agent:") ? { account: "claude:work" } : { shop: "baan-mali" }),
+    scope: (key) => (key.startsWith("agent:") ? { account: "claude:work" } : { shop: "northlight" }),
     ...over,
   };
 }
@@ -116,7 +116,7 @@ describe("reading another chat", () => {
     const r = reader();
     const got = await gatherContext({ kind: "thread", bot: "buddy", thread: "t1" }, r);
     expect(got.key).toBe("fold:buddy:t1");
-    expect(got.scope).toEqual({ shop: "baan-mali" });
+    expect(got.scope).toEqual({ shop: "northlight" });
     expect(got.text).toContain("First message: Plan the QR receipt");
     expect(got.text).not.toContain("old quote");
     expect(got.text).toContain("Last answer: Both done.");
@@ -175,9 +175,9 @@ describe("bringing it into a box", () => {
 
   it("adds one chip with the chat's title and exactly the text that goes", async () => {
     const b = box();
-    expect(await bringContext({ kind: "thread", bot: "buddy", thread: "t1" }, { key: "buddy", scope: { shop: "baan-mali" } }, reader(), b.put)).toBeNull();
+    expect(await bringContext({ kind: "thread", bot: "buddy", thread: "t1" }, { key: "buddy", scope: { shop: "northlight" } }, reader(), b.put)).toBeNull();
     expect(b.list).toHaveLength(1);
-    expect(b.list[0]).toMatchObject({ kind: "thread", ref: "thread:buddy:t1", title: "Thread t1", scope: { shop: "baan-mali" } });
+    expect(b.list[0]).toMatchObject({ kind: "thread", ref: "thread:buddy:t1", title: "Thread t1", scope: { shop: "northlight" } });
     expect((b.list[0] as { text: string }).text).toContain("Last answer: Both done.");
   });
 

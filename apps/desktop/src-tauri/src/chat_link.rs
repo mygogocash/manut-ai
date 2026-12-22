@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn takes_only_a_chat_link_with_well_formed_ids() {
         assert_eq!(chat_link(&format!("manut://chat/pilot:2b0c6f1e-7d3a-4c55-9e0f-1a2b3c4d5e6f/{CHAT}")), Some(link("pilot:2b0c6f1e-7d3a-4c55-9e0f-1a2b3c4d5e6f")));
-        assert_eq!(chat_link(&format!(" manut://chat/shop_baanmali/{CHAT}/ ")), Some(link("shop_baanmali")));
+        assert_eq!(chat_link(&format!(" manut://chat/shop_northlight/{CHAT}/ ")), Some(link("shop_northlight")));
         assert_eq!(chat_link(&format!("manut://chat/{}/{CHAT}", "a".repeat(128))), Some(link(&"a".repeat(128))));
         let long = "a".repeat(129);
         for bad in [

@@ -61,7 +61,7 @@ describe("Practice's people", () => {
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Beam again", identity: { kind: "line", id: "beam.northlight" } }))).toBe("already_invited");
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Mint again", identity: { kind: "email", address: "MINT@example.com" } }))).toBe("already_helper");
     // Mint, Beam's invite and Tum's take the three places, invites that wait included (item 237i)
-    const beamB = { shop: OWN_SHOP, name: "Beam B", identity: { kind: "line" as const, id: "Beam.Baanmali" } };
+    const beamB = { shop: OWN_SHOP, name: "Beam B", identity: { kind: "line" as const, id: "Beam.Northlight" } };
     expect(await refusal(rt.request("people.invite", beamB))).toBe("helper_limit");
     await rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: invite.id });
     // a LINE ID is compared exactly

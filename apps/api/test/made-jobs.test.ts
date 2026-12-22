@@ -48,7 +48,7 @@ function answering(text: string, stopReason = "end_turn"): { provider: ModelProv
 }
 
 /// A workspace with the owner's consent to cloud work and the owner's own session.
-async function workspace(name = "Baan Mali"): Promise<{ shop: Shop; owner: { authorization: string } }> {
+async function workspace(name = "Northlight Studio"): Promise<{ shop: Shop; owner: { authorization: string } }> {
   const shop = await setupShop(name);
   expect((await tenantCall(bindings, shop.tenant, "/consent", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenant: shop.tenant, cloudWork: true }) })).status).toBe(200);
@@ -203,7 +203,7 @@ describe("Pim's page and Ton's price list, kept in Artifacts", () => {
   });
 
   it("is the workspace's: neither another workspace's owner nor its helper reads it", async () => {
-    const a = await workspace("Baan Mali");
+    const a = await workspace("Northlight Studio");
     const b = await workspace("Somtam Corner");
     expect((await run(a.shop, "pim", { kind: "page", topic: "hours" }, answering("# Hours").provider)).ok).toBe(true);
     expect(await listed(a.owner)).toHaveLength(1);

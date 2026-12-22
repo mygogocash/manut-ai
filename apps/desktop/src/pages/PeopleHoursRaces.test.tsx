@@ -33,15 +33,15 @@ vi.mock("../runtime", async (original) => ({
   },
 }));
 
-const SHOP = "pilot:baan-mali";
-const ROW: ShopRow = { id: SHOP, name: "Baan Mali", owner: "Ploy", role: "helper" };
+const SHOP = "pilot:northlight";
+const ROW: ShopRow = { id: SHOP, name: "Northlight Studio", owner: "Ploy", role: "helper" };
 
 describe("a helper's own hours, with answers in a different order", () => {
   let host: HTMLDivElement;
   let root: Root;
   let page: PeopleProps;
   const Probe = () => {
-    page = usePeople(SHOP, ROW, "Baan Mali")!;
+    page = usePeople(SHOP, ROW, "Northlight Studio")!;
     return null;
   };
   const take = (op: string): Pending => {

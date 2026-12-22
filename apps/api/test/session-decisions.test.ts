@@ -288,7 +288,7 @@ describe("the shop's own session", () => {
 
 describe("one shop's helper", () => {
   it("never decides another shop's request, even one planted in its own shop's index", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const other = await setupShop("Another shop");
     const helper = await joinHelper(shop, "Mint");
     const theirs = await proposeReply(other, "Not yours to approve.");

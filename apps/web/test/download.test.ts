@@ -6,9 +6,9 @@ const AT = "2026-11-23T03:00:00Z";
 
 describe("the export's file name", () => {
   it("is the workspace's name and the export's day on the workspace's calendar", () => {
-    expect(exportFileName("Northlight Studio", "shop_baanmali", AT)).toBe("northlight-studio-export-2026-11-23.json");
+    expect(exportFileName("Northlight Studio", "shop_northlight", AT)).toBe("northlight-studio-export-2026-11-23.json");
     // 00:30 on 24 November in Bangkok is still 23 November in UTC.
-    expect(exportFileName("Northlight Studio", "shop_baanmali", "2026-11-23T17:30:00Z")).toBe(
+    expect(exportFileName("Northlight Studio", "shop_northlight", "2026-11-23T17:30:00Z")).toBe(
       "northlight-studio-export-2026-11-24.json",
     );
   });
@@ -21,7 +21,7 @@ describe("the export's file name", () => {
   });
 
   it("uses the day it is now when the export carries no time it can read", () => {
-    expect(exportFileName("Northlight Studio", "shop_baanmali", "", Date.parse(AT))).toBe(
+    expect(exportFileName("Northlight Studio", "shop_northlight", "", Date.parse(AT))).toBe(
       "northlight-studio-export-2026-11-23.json",
     );
   });
@@ -32,7 +32,7 @@ describe("downloading a file", () => {
     const { blobs, revoked, downloads } = captureDownloads();
     vi.useFakeTimers();
 
-    downloadText("northlight-studio-export-2026-11-23.json", '{"tenant":"shop_baanmali"}', "application/json");
+    downloadText("northlight-studio-export-2026-11-23.json", '{"tenant":"shop_northlight"}', "application/json");
 
     expect(downloads).toEqual([
       { name: "northlight-studio-export-2026-11-23.json", href: "blob:https://web.test/download-1", attached: true },
@@ -44,6 +44,6 @@ describe("downloading a file", () => {
 
     vi.useRealTimers();
     expect(blobs[0]!.type).toBe("application/json");
-    expect(await blobs[0]!.text()).toBe('{"tenant":"shop_baanmali"}');
+    expect(await blobs[0]!.text()).toBe('{"tenant":"shop_northlight"}');
   });
 });

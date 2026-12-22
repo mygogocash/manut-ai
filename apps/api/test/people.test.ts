@@ -76,11 +76,11 @@ describe("invites", () => {
   it("makes an invite for one identity that lasts 7 days, with a link to copy that the API never sends", async () => {
     const shop = await setupShop();
     const before = line.outbound().length;
-    const made = await invite(shop, "  Mint  ", { kind: "email", address: "Mint@BaanMali.example" });
+    const made = await invite(shop, "  Mint  ", { kind: "email", address: "Mint@Northlight.example" });
     expect(made.status).toBe(200);
     const { invite: created, inviteUrl } = made.body;
     expect(created).toMatchObject({ name: "Mint", status: "pending",
-      identity: { kind: "email", address: "Mint@BaanMali.example" } });
+      identity: { kind: "email", address: "Mint@Northlight.example" } });
     expect(Date.parse(created.expiresAt) - Date.parse(created.createdAt)).toBe(7 * DAY);
     expect(inviteUrl.startsWith(`${WEB}/join/`)).toBe(true);
     // Nothing was sent anywhere: the operator copies the link.
@@ -120,13 +120,13 @@ describe("invites", () => {
 
   it("joins the account the invite was sent to, once, and gives that device a helper session", async () => {
     const shop = await setupShop();
-    const made = await invite(shop, "Mint", { kind: "email", address: "mint@baanmali.example" });
+    const made = await invite(shop, "Mint", { kind: "email", address: "mint@northlight.example" });
     const token = inviteToken(made.body.inviteUrl);
-    const mint = await signIn("MINT@baanmali.example");
+    const mint = await signIn("MINT@northlight.example");
     const joined = await accept(mint, token);
     expect(joined.status).toBe(200);
     const body = joined.body as unknown as Joined;
-    expect(body).toMatchObject({ answer: "joined", shop: { id: shop.tenant, name: "Baan Mali", ownerName: "Fon" },
+    expect(body).toMatchObject({ answer: "joined", shop: { id: shop.tenant, name: "Northlight Studio", ownerName: "Fon" },
       helper: { name: "Mint" } });
     expect(body.session.accessToken.startsWith("mhs1.")).toBe(true);
     expect(Date.parse(body.session.expiresAt) - Date.now()).toBeGreaterThan(29 * DAY);
@@ -134,7 +134,7 @@ describe("invites", () => {
     expect(await accept(mint, token)).toMatchObject({ status: 409, body: { answer: "already_used" } });
     const listed = await people(shop);
     expect(listed.helpers).toEqual([{ id: body.helper.id, name: "Mint",
-      identity: { kind: "email", address: "mint@baanmali.example" }, joinedAt: expect.any(String), devices: 1,
+      identity: { kind: "email", address: "mint@northlight.example" }, joinedAt: expect.any(String), devices: 1,
       lastSeenAt: expect.any(String), hours: null, grants: { hours: false }, sees: { sales: false, chats: false } }]);
     expect(listed.invites[0]).toMatchObject({ status: "used" });
     expect(listed.invites[0]).not.toHaveProperty("inviteUrl");
@@ -148,25 +148,25 @@ describe("invites", () => {
 
   it("tells the wrong account which shop and which kind of account, never the address, and keeps the invite", async () => {
     const shop = await setupShop();
-    const byEmail = await invite(shop, "Mint", { kind: "email", address: "mint@baanmali.example" });
-    const byLine = await invite(shop, "Beam", { kind: "line", id: "Ubeambaanmali" });
+    const byEmail = await invite(shop, "Mint", { kind: "email", address: "mint@northlight.example" });
+    const byLine = await invite(shop, "Beam", { kind: "line", id: "Ubeamnorthlight" });
     const stranger = await signIn("beam.k@example.test");
     expect(await accept(stranger, inviteToken(byEmail.body.inviteUrl))).toEqual({ status: 403, body: {
-      answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" } });
+      answer: "wrong_account", shop: { name: "Northlight Studio", ownerName: "Fon" }, invitedOn: "email" } });
     // Nothing signs in as a LINE account yet, so a LINE invite is the wrong account for every Apple session.
     expect(await accept(stranger, inviteToken(byLine.body.inviteUrl))).toMatchObject({ status: 403,
       body: { answer: "wrong_account", invitedOn: "line" } });
     // A session whose email Apple did not verify is no one's account.
     expect((await accept(await signIn(), inviteToken(byEmail.body.inviteUrl))).body).toMatchObject({
       answer: "wrong_account" });
-    expect((await accept(await signIn("mint@baanmali.example"), inviteToken(byEmail.body.inviteUrl))).status).toBe(200);
+    expect((await accept(await signIn("mint@northlight.example"), inviteToken(byEmail.body.inviteUrl))).status).toBe(200);
   });
 
   it("answers expired, revoked and unknown with nothing about the shop", async () => {
     const shop = await setupShop();
-    const mint = await signIn("mint@baanmali.example");
+    const mint = await signIn("mint@northlight.example");
     // Revoked.
-    const revoked = await invite(shop, "Mint", { kind: "email", address: "mint@baanmali.example" });
+    const revoked = await invite(shop, "Mint", { kind: "email", address: "mint@northlight.example" });
     const revocation = await admin("POST", "/v1/admin/people/invites/revoke", { tenant: shop.tenant,
       inviteId: revoked.body.invite.id });
     expect(revocation).toMatchObject({ status: 200, body: { invite: { status: "revoked" } } });
@@ -176,7 +176,7 @@ describe("invites", () => {
     expect(await admin("POST", "/v1/admin/people/invites/revoke", { tenant: shop.tenant, inviteId: "inv-nope" }))
       .toMatchObject({ status: 404, body: { error: "unknown_invite" } });
     // Expired: an invite made 8 days ago, as the shop's record would hold it.
-    const old = await invite(shop, "Mint", { kind: "email", address: "mint@baanmali.example" });
+    const old = await invite(shop, "Mint", { kind: "email", address: "mint@northlight.example" });
     await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
       const key = `people:${encodeURIComponent(shop.tenant)}`;
       const record = (await state.storage.get<PeopleRecord>(key))!;
@@ -208,14 +208,14 @@ describe("invites", () => {
 
   it("needs a signed-in session to join, and the operator key is not one", async () => {
     const shop = await setupShop();
-    const made = await invite(shop, "Mint", { kind: "email", address: "mint@baanmali.example" });
+    const made = await invite(shop, "Mint", { kind: "email", address: "mint@northlight.example" });
     const token = inviteToken(made.body.inviteUrl);
     expect(await accept({ headers: {} }, token)).toMatchObject({ status: 401, body: { error: "unauthorized" } });
     expect((await accept({ headers: { authorization: "Bearer test-key" } }, token)).status).toBe(401);
     // A helper session is not a sign-in either.
     const helper = await joinHelper(shop, "Beam");
     expect((await accept(helper, token)).status).toBe(401);
-    expect((await asSession((await signIn("mint@baanmali.example")).headers, "POST", "/v1/people/accept",
+    expect((await asSession((await signIn("mint@northlight.example")).headers, "POST", "/v1/people/accept",
       { token, role: "owner" })).status).toBe(400);
   });
 });
@@ -461,9 +461,9 @@ describe("the shop's record", () => {
 
   it("keeps an invited email without outer spaces, and still matches it without case", async () => {
     const shop = await setupShop();
-    const made = await invite(shop, "Mint", { kind: "email", address: "  Mint@BaanMali.example  " });
-    expect(made.body.invite).toMatchObject({ identity: { kind: "email", address: "Mint@BaanMali.example" } });
-    expect((await accept(await signIn("mint@baanmali.example"), inviteToken(made.body.inviteUrl))).status).toBe(200);
+    const made = await invite(shop, "Mint", { kind: "email", address: "  Mint@Northlight.example  " });
+    expect(made.body.invite).toMatchObject({ identity: { kind: "email", address: "Mint@Northlight.example" } });
+    expect((await accept(await signIn("mint@northlight.example"), inviteToken(made.body.inviteUrl))).status).toBe(200);
   });
 
   it("fails the shop's approvals rather than listing them without the notes passed on", async () => {
@@ -570,7 +570,7 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
     const helper = await joinHelper(shop, "Beam");
     // Helpers cannot open or decide invite approvals.
     expect(await asSession(helper.headers, "POST", "/v1/people/invites/approval", {
-      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" },
+      name: "Mint", identity: { kind: "email", address: "mint@northlight.example" },
     })).toEqual({ status: 403, body: { error: "owner_only" } });
     // Preflight refuses an existing helper or bad identity before opening an approval.
     expect(await asSession(owner, "POST", "/v1/people/invites/approval", {
@@ -584,14 +584,14 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
     const opened = await asSession<{
       request: { id: string; revision: number; kind: string; detail: Record<string, unknown>; options: { id: string; effect: string }[] };
     }>(
-      owner, "POST", "/v1/people/invites/approval", { name: "  Mint  ", identity: { kind: "email", address: "  Mint@BaanMali.example  " } },
+      owner, "POST", "/v1/people/invites/approval", { name: "  Mint  ", identity: { kind: "email", address: "  Mint@Northlight.example  " } },
     );
     expect(opened.status).toBe(200);
     const ask = opened.body.request;
     expect(ask).toMatchObject({
       kind: "message",
       revision: 1,
-      detail: { action: "people.invite", tenant: shop.tenant, name: "Mint", identity: { kind: "email", address: "Mint@BaanMali.example" } },
+      detail: { action: "people.invite", tenant: shop.tenant, name: "Mint", identity: { kind: "email", address: "Mint@Northlight.example" } },
       options: [
         expect.objectContaining({ id: "approve", effect: "approve" }),
         expect.objectContaining({ id: "decline", effect: "decline" }),
@@ -601,7 +601,7 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
 
     // Cannot consume before settling.
     expect(await asSession(owner, "POST", "/v1/people/invites", {
-      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+      name: "Mint", identity: { kind: "email", address: "mint@northlight.example" }, approval: ask.id,
     })).toEqual({ status: 409, body: { error: "approval_required" } });
 
     // Step 2: settle once; second decision refuses 409.
@@ -616,21 +616,21 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
 
     // Mismatched name or identity cannot consume this approval.
     expect(await asSession(owner, "POST", "/v1/people/invites", {
-      name: "Someone Else", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+      name: "Someone Else", identity: { kind: "email", address: "mint@northlight.example" }, approval: ask.id,
     })).toEqual({ status: 409, body: { error: "approval_mismatch" } });
     expect(await asSession(owner, "POST", "/v1/people/invites", {
-      name: "Mint", identity: { kind: "email", address: "other@baanmali.example" }, approval: ask.id,
+      name: "Mint", identity: { kind: "email", address: "other@northlight.example" }, approval: ask.id,
     })).toEqual({ status: 409, body: { error: "approval_mismatch" } });
 
     // Step 3: consume atomically with case-insensitive email match; replay returns approval_consumed and PII is blanked.
     const invited = await asSession<{ invite: { id: string; name: string }; inviteUrl: string }>(owner, "POST", "/v1/people/invites", {
-      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+      name: "Mint", identity: { kind: "email", address: "mint@northlight.example" }, approval: ask.id,
     });
     expect(invited.status).toBe(200);
     expect(invited.body.invite.name).toBe("Mint");
     expect(invited.body.inviteUrl).toContain("/join/");
     expect(await asSession(owner, "POST", "/v1/people/invites", {
-      name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" }, approval: ask.id,
+      name: "Mint", identity: { kind: "email", address: "mint@northlight.example" }, approval: ask.id,
     })).toEqual({ status: 409, body: { error: "approval_consumed" } });
     // Consumed approval record retains no proposed name or email PII in storage.
     const consumedStored = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>

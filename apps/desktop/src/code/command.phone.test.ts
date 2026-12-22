@@ -17,11 +17,11 @@ const TO_A_PHONE = [
   "adb -d install-multiple base.apk split.apk",
   "adb -H localhost -P 5037 install-multi-package a.apk b.apk",
   "adb uninstall com.northlight.portal",
-  "xcrun devicectl device install app --device 00008120-001A2B3C4D5E6F70 build/Baanmali.app",
-  "xcrun devicectl --timeout 60 device install app --device phone build/Baanmali.app",
+  "xcrun devicectl device install app --device 00008120-001A2B3C4D5E6F70 build/Northlight.app",
+  "xcrun devicectl --timeout 60 device install app --device phone build/Northlight.app",
   "xcrun devicectl device uninstall app --device phone com.northlight.portal",
-  "xcrun altool --upload-app -f build/Baanmali.ipa -t ios --apiKey KEY --apiIssuer ISSUER",
-  "xcrun altool --upload-package build/Baanmali.ipa --apple-id 123",
+  "xcrun altool --upload-app -f build/Northlight.ipa -t ios --apiKey KEY --apiIssuer ISSUER",
+  "xcrun altool --upload-package build/Northlight.ipa --apple-id 123",
   "xcrun --sdk iphoneos altool --upload-asset-pack pack.aar --apple-id 123",
   "pnpm test && adb install app-debug.apk",
 ];
@@ -50,7 +50,7 @@ describe("a command that installs on a real phone or sends an app to a store", (
 });
 
 describe("sending an app to Apple without publishing it", () => {
-  it.each(["xcrun notarytool submit build/Baanmali.zip --keychain-profile notary --wait", "xcrun altool --validate-app build/Baanmali.ipa -t ios"])("%s is read as sending", (line) => {
+  it.each(["xcrun notarytool submit build/Northlight.zip --keychain-profile notary --wait", "xcrun altool --validate-app build/Northlight.ipa -t ios"])("%s is read as sending", (line) => {
     expect(read(line)).toMatchObject({ action: "unknown", say: { key: "kit.say.send" }, rule: null });
   });
 });
@@ -58,7 +58,7 @@ describe("sending an app to Apple without publishing it", () => {
 describe("the rest of those tools", () => {
   it.each([
     "xcrun simctl boot 0A1B2C3D-4E5F-4061-8293-A4B5C6D7E8F9",
-    "xcrun simctl install booted build/Baanmali.app",
+    "xcrun simctl install booted build/Northlight.app",
     "xcrun simctl erase all",
     "xcrun devicectl list devices",
     "xcrun devicectl device info details --device phone",

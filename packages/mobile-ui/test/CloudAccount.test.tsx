@@ -37,7 +37,7 @@ function cloud(routes: Partial<Record<string, (request: CloudRequest) => CloudRe
 
 const WORKSPACES = {
   shops: [
-    { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: SECRET },
+    { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: SECRET },
     { id: "t_2", name: "Khao Soi Nimman", ownerName: "Lek", role: "helper", you: "helper-1", ready: false },
   ],
 };
@@ -88,7 +88,7 @@ describe("the cloud account card", () => {
     // The sixth digit signs in with no extra press.
     fireEvent.change(screen.getByLabelText(w.codeLabel), { target: { value: "123 456" } });
     const list = await screen.findByTestId("cloud-workspaces");
-    expect(within(list).getByText("Baan Mali")).toBeTruthy();
+    expect(within(list).getByText("Northlight Studio")).toBeTruthy();
     expect(within(list).getByText(w.owner)).toBeTruthy();
     expect(within(list).getByText(`${w.helperOf("Lek")} · ${w.notReady}`)).toBeTruthy();
     expect(c.sent.map((r) => [r.path, r.body])).toEqual([

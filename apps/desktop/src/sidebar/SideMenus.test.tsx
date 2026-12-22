@@ -61,7 +61,7 @@ describe("the workspace switcher", () => {
   });
 
   it("puts the workspace's first letter in its square, and M for one with no name yet", () => {
-    expect(workspaceInitial("baan mali")).toBe("B");
+    expect(workspaceInitial("northlight studio")).toBe("N");
     expect(workspaceInitial("  บ้านขนมแดง")).toBe("บ");
     expect(workspaceInitial("")).toBe("M");
   });

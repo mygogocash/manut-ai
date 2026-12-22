@@ -24,8 +24,8 @@ beforeEach(() => setLang("en"));
 describe("Practice's own workspace", () => {
   it("renames the person's own workspace, shown in the switcher until the page is reset", async () => {
     const { rt, host } = await open();
-    expect(await rt.request("workspace.rename", { shop: OWN_SHOP, name: " Baan Mali " })).toEqual({ shop: OWN_SHOP, name: "Baan Mali" });
-    expect((await rt.request("shops.list", {})).shops.find((s) => s.id === OWN_SHOP)?.name).toBe("Baan Mali");
+    expect(await rt.request("workspace.rename", { shop: OWN_SHOP, name: " Northlight Studio " })).toEqual({ shop: OWN_SHOP, name: "Northlight Studio" });
+    expect((await rt.request("shops.list", {})).shops.find((s) => s.id === OWN_SHOP)?.name).toBe("Northlight Studio");
     host.reset();
     expect((await rt.request("shops.list", {})).shops.find((s) => s.id === OWN_SHOP)?.name).toBe("");
   });

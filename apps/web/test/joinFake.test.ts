@@ -5,7 +5,7 @@ import { createFakeApi, DEMO_JOIN_SHOP, DEMO_JOIN_TOKENS, PRACTICE_SIGN_IN_CODE 
 const NOW = Date.parse("2026-11-24T03:00:00Z");
 const MINUTE = 60 * 1000;
 const DAY = 24 * 60 * MINUTE;
-const BAAN_MALI = "shop_baanmali";
+const NORTHLIGHT = "shop_northlight";
 const DEVICE = "web-practice";
 
 function memory() {
@@ -191,7 +191,7 @@ describe("the practice fake, accepting an invite", () => {
 
   it("answers a practice invite's own link from its shop's people, and joining makes a helper the People page lists", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-    const made = await api.createInvite({ tenant: BAAN_MALI, name: "Ploy", identity: { kind: "email", address: "Ploy@northlight.example" } });
+    const made = await api.createInvite({ tenant: NORTHLIGHT, name: "Ploy", identity: { kind: "email", address: "Ploy@northlight.example" } });
     const token = made.inviteUrl.split("/join/")[1]!;
     expect(token).toBe(`practice-${made.invite.id}`);
 
@@ -202,9 +202,9 @@ describe("the practice fake, accepting an invite", () => {
 
     const ploy = await signIn(api, "ploy@northlight.example");
     const joined = await api.acceptInvite({ accessToken: ploy, inviteToken: token });
-    expect(joined).toMatchObject({ answer: "joined", shop: { id: BAAN_MALI, name: "Northlight Studio", ownerName: "Fon" }, helper: { name: "Ploy" } });
+    expect(joined).toMatchObject({ answer: "joined", shop: { id: NORTHLIGHT, name: "Northlight Studio", ownerName: "Fon" }, helper: { name: "Ploy" } });
     if (joined.answer !== "joined") throw new Error("expected joined");
-    const people = await api.getPeople(BAAN_MALI);
+    const people = await api.getPeople(NORTHLIGHT);
     expect(people.helpers.find((helper) => helper.id === joined.helper.id))
       .toMatchObject({ name: "Ploy", identity: { kind: "email", address: "Ploy@northlight.example" }, devices: 1 });
     expect(people.invites.find((invite) => invite.id === made.invite.id)?.status).toBe("used");
@@ -212,8 +212,8 @@ describe("the practice fake, accepting an invite", () => {
 
     // Ending the device's session leaves the helper a helper, with no device, and the log says both, by ids only.
     await api.endShopSession(joined.session.accessToken);
-    expect((await api.getPeople(BAAN_MALI)).helpers.find((helper) => helper.id === joined.helper.id)?.devices).toBe(0);
-    const log = (await api.listAudit(BAAN_MALI, { limit: 5 })).entries;
+    expect((await api.getPeople(NORTHLIGHT)).helpers.find((helper) => helper.id === joined.helper.id)?.devices).toBe(0);
+    const log = (await api.listAudit(NORTHLIGHT, { limit: 5 })).entries;
     expect(log.slice(0, 2).map(({ actor, action, subject }) => ({ actor, action, subject }))).toEqual([
       { actor: { kind: "helper", id: joined.helper.id }, action: "helper.session_ended", subject: { helperId: joined.helper.id } },
       { actor: { kind: "helper", id: joined.helper.id }, action: "helper.joined",
@@ -230,7 +230,7 @@ describe("the practice fake, accepting an invite", () => {
       invitedOn: "line" });
     expect(await accept("practice-inv-tum")).toEqual({ answer: "revoked" });
     expect(await accept("practice-inv-mint")).toEqual({ answer: "already_used" });
-    const old = await api.createInvite({ tenant: BAAN_MALI, name: "Som", identity: { kind: "email", address: "som@northlight.example" } });
+    const old = await api.createInvite({ tenant: NORTHLIGHT, name: "Som", identity: { kind: "email", address: "som@northlight.example" } });
     now += 7 * DAY;
     expect(await accept(`practice-${old.invite.id}`)).toEqual({ answer: "expired" });
   });
@@ -238,7 +238,7 @@ describe("the practice fake, accepting an invite", () => {
   it("never saves a code, a sign-in or a helper session with the practice world, and Reset forgets them", async () => {
     const kept = memory();
     const api = createFakeApi({ now: () => NOW, storage: kept.storage, webOrigin: "https://web.test" });
-    const made = await api.createInvite({ tenant: BAAN_MALI, name: "Ploy", identity: { kind: "email", address: "ploy@northlight.example" } });
+    const made = await api.createInvite({ tenant: NORTHLIGHT, name: "Ploy", identity: { kind: "email", address: "ploy@northlight.example" } });
     const access = await signIn(api, "ploy@northlight.example");
     const joined = await api.acceptInvite({ accessToken: access, inviteToken: `practice-${made.invite.id}` });
     if (joined.answer !== "joined") throw new Error("expected joined");

@@ -43,7 +43,7 @@ async function rejection(promise: Promise<unknown>): Promise<ApiError> {
 
 const JOINED = {
   answer: "joined",
-  shop: { id: "pilot:baan-mali", name: "Northlight Studio", ownerName: "Fon" },
+  shop: { id: "pilot:northlight", name: "Northlight Studio", ownerName: "Fon" },
   helper: { id: "helper-1", name: "Mint" },
   session: { accessToken: "mhs1.cGlsb3Q.abc", expiresAt: "2026-12-24T10:00:00.000Z" },
 };
@@ -54,7 +54,7 @@ describe("the API client, for the join page", () => {
       url.endsWith("/email/code") ? json({ sent: true, expiresIn: 600, resendIn: 60 })
         : url.endsWith("/exchange") ? json({ accessToken: ACCESS, refreshToken: "r", csrf: "c", expiresIn: 3600, tenant: "email:ab" })
         : url.endsWith("/accept") ? json(JOINED)
-        : url.endsWith("/session/end") ? json({ ended: { shop: "pilot:baan-mali", role: "helper" } })
+        : url.endsWith("/session/end") ? json({ ended: { shop: "pilot:northlight", role: "helper" } })
         : json({ revoked: true }));
 
     expect(await api.requestEmailCode("mint@northlight.example")).toEqual({ sent: true, expiresIn: 600, resendIn: 60 });

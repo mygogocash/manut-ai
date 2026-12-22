@@ -111,12 +111,12 @@ async function openIds(headers: Headers): Promise<string[]> {
   return listed.body.approvals.map((entry) => entry.record.request.id).sort();
 }
 
-/// Fon, signed in with Apple: the operator linked her account as the owner of Baan Mali and of Khao Hom, and Ran Pa
+/// Fon, signed in with Apple: the operator linked her account as the owner of Northlight Studio and of Khao Hom, and Ran Pa
 /// Noi's owner invited her as a helper, which she accepted.
 async function fonsShops() {
   const fonEmail = `fon-${crypto.randomUUID()}@example.test`;
   const fon = await signIn(fonEmail);
-  const mali = await setupShop("Baan Mali");
+  const mali = await setupShop("Northlight Studio");
   const khaoHom = await setupShop("Khao Hom");
   const paNoi = await setupShop("Ran Pa Noi");
   const maliAccount = await linkAsOwner(mali, fon);
@@ -134,8 +134,8 @@ describe("one person in several shops", () => {
   it("lists the shops they own and the one they help, each with its role", async () => {
     const { fon, mali, khaoHom, paNoi } = await fonsShops();
     expect(await myShops(fon)).toEqual({ status: 200, body: { shops: [
-      { id: mali.tenant, name: "Baan Mali", ownerName: "Fon", role: "owner" },
       { id: khaoHom.tenant, name: "Khao Hom", ownerName: "Fon", role: "owner" },
+      { id: mali.tenant, name: "Northlight Studio", ownerName: "Fon", role: "owner" },
       { id: paNoi.tenant, name: "Ran Pa Noi", ownerName: "Fon", role: "helper" },
     ] } });
     // Someone else who signs in is in no shop.
@@ -159,7 +159,7 @@ describe("one person in several shops", () => {
     const { fon, mali, paNoi, maliAccount, helperId } = await fonsShops();
     const asOwner = await openShop(fon, mali.tenant);
     expect(asOwner.status).toBe(200);
-    expect(asOwner.body).toMatchObject({ shop: { id: mali.tenant, name: "Baan Mali", ownerName: "Fon" }, role: "owner",
+    expect(asOwner.body).toMatchObject({ shop: { id: mali.tenant, name: "Northlight Studio", ownerName: "Fon" }, role: "owner",
       account: { id: maliAccount } });
     expect(asOwner.body.session.accessToken.startsWith("mos1.")).toBe(true);
     expect(Date.parse(asOwner.body.session.expiresAt) - Date.now()).toBeGreaterThan(29 * DAY);
@@ -196,7 +196,7 @@ describe("one person in several shops", () => {
     expect(await openIds(asOwnerOfKhaoHom)).toEqual([khaoHomRefund]);
     expect(await openIds(asHelperAtPaNoi)).toEqual([paNoiRefund, paNoiReply.actionId].sort());
 
-    // Baan Mali's session decides Baan Mali's refund as its owner, named by the linked account.
+    // Northlight Studio's session decides Northlight Studio's refund as its owner, named by the linked account.
     expect(await decide(asOwnerOfMali, maliRefund, DECLINE)).toMatchObject({ status: 200, body: { result: { ok: true,
       decision: { decidedBy: maliAccount, role: "owner" } }, action: "rejected" } });
     expect((await auditEntries(mali.tenant)).find((entry) => entry.action === "approval.decided")).toMatchObject({
@@ -291,7 +291,7 @@ describe("removing them as a helper", () => {
         body: { error: "removed" } });
     }
     expect((await asSession(asOwnerOfMali, "GET", "/v1/approvals?state=open")).status).toBe(200);
-    expect((await myShops(fon)).body.shops.map((shop) => shop.id)).toEqual([mali.tenant, khaoHom.tenant]);
+    expect((await myShops(fon)).body.shops.map((shop) => shop.id)).toEqual([khaoHom.tenant, mali.tenant]);
     expect(await openShop(fon, paNoi.tenant)).toEqual({ status: 404, body: { error: "not_found" } });
   });
 });
@@ -330,8 +330,8 @@ describe("signing out of a shop session", () => {
     }
     // Her other device of the same shop, her other shops, her helper session and her own sign-in carry on.
     for (const headers of [laptop, asOwnerOfKhaoHom, asHelperAtPaNoi, joinedSession]) expect(await worksOnApprovals(headers)).toBe(200);
-    expect((await myShops(fon)).body.shops.map((shop) => [shop.id, shop.role])).toEqual([[mali.tenant, "owner"],
-      [khaoHom.tenant, "owner"], [paNoi.tenant, "helper"]]);
+    expect((await myShops(fon)).body.shops.map((shop) => [shop.id, shop.role])).toEqual([[khaoHom.tenant, "owner"],
+      [mali.tenant, "owner"], [paNoi.tenant, "helper"]]);
     expect((await devices(mali)).owner).toBe(1);
     // Signing out is not unlinking: she opens the shop again with her sign-in, and the new session works.
     expect(await worksOnApprovals(await shopSession(fon, mali, "owner"))).toBe(200);
@@ -532,7 +532,7 @@ describe("the operator's link", () => {
       expect(await linkOwner(paNoi, never)).toEqual({ status: 404, body: { error: "unknown_code" } });
     }
     expect(await linkOwner(paNoi, 12345678)).toEqual({ status: 400, body: { error: "invalid_request" } });
-    expect((await myShops(fon)).body.shops.map((shop) => shop.id)).toEqual([mali.tenant, khaoHom.tenant]);
+    expect((await myShops(fon)).body.shops.map((shop) => shop.id)).toEqual([khaoHom.tenant, mali.tenant]);
   });
 
   it("keeps one owner account per shop: another waits for an unlink, and the same one is kept and listed again", async () => {
@@ -729,7 +729,7 @@ describe("the owner's routines", () => {
       expect(created.status).toBe(200);
       const id = created.body.routine.id;
       expect(await routineIds(asOwnerOfMali)).toContain(id);
-      // Khao Hom's session, Fon's too, neither sees nor changes Baan Mali's routine.
+      // Khao Hom's session, Fon's too, neither sees nor changes Northlight Studio's routine.
       expect(await routineIds(asOwnerOfKhaoHom)).not.toContain(id);
       expect(await asSession(asOwnerOfKhaoHom, "POST", "/v1/routines/pause", { routineId: id })).toEqual({ status: 404,
         body: { error: "not_found" } });

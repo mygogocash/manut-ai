@@ -90,7 +90,7 @@ describe("the console's owner on LINE", () => {
     fireEvent.click(within(within(panel).getByRole("group", { name: "Unlink Fon?" })).getByRole("button",
       { name: "Unlink Fon" }));
     await within(panel).findByText("Fon is not linked yet.");
-    expect(unlink).toHaveBeenCalledWith("shop_baanmali");
+    expect(unlink).toHaveBeenCalledWith("shop_northlight");
     expect(await screen.findByText("Owner not linked on LINE")).toBeTruthy();
   });
 

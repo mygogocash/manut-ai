@@ -14,7 +14,7 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "shop_baanmali", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_baanmali", consent: false },
+  { tenant: "shop_northlight", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_northlight", consent: false },
   { tenant: "shop_sabaitea", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
@@ -42,7 +42,7 @@ function fakeApi(operatorKey?: () => string | null) {
   return createFakeApi({ ...(operatorKey ? { operatorKey } : {}), now: () => NOW, webOrigin: "https://web.test" });
 }
 
-function memoryView(api: PilotApi = fakeApi(), shops: Shop[] = SHOPS, tenant: string | null = "shop_baanmali", onForget = () => {}) {
+function memoryView(api: PilotApi = fakeApi(), shops: Shop[] = SHOPS, tenant: string | null = "shop_northlight", onForget = () => {}) {
   renderWithApi(<MemoryView shops={shops} tenant={tenant} onForget={onForget} />, api);
   return api;
 }
@@ -165,7 +165,7 @@ describe("telling Manut something to remember", () => {
     fireEvent.click(save);
 
     expect((await screen.findByRole("status")).textContent).toBe("Remembered.");
-    expect(remember).toHaveBeenCalledWith({ tenant: "shop_baanmali", text: typed });
+    expect(remember).toHaveBeenCalledWith({ tenant: "shop_northlight", text: typed });
     expect(box.value).toBe("");
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
     expect(texts(KNOWN)[0]).toContain(typed);
@@ -265,7 +265,7 @@ describe("Correct", () => {
     fireEvent.click(within(rowWith(KNOWN, JASMINE_SOURCE)).getByRole("button", { name: "Save correction" }));
 
     expect((await screen.findByRole("status")).textContent).toBe("Corrected.");
-    expect(correct).toHaveBeenCalledWith({ tenant: "shop_baanmali", id: "f4", text: "Brand identity is our most asked for project" });
+    expect(correct).toHaveBeenCalledWith({ tenant: "shop_northlight", id: "f4", text: "Brand identity is our most asked for project" });
     await waitFor(() => expect(rowWith(KNOWN, "most asked for")).toBeTruthy());
     const row = rowWith(KNOWN, "most asked for");
     expect(row.textContent).toContain("Corrected");
@@ -337,7 +337,7 @@ describe("Forget", () => {
     fireEvent.click(within(rowWith(KNOWN, WRAPPING)).getByRole("button", { name: "Forget" }));
     fireEvent.click(within(rowWith(KNOWN, WRAPPING)).getByRole("button", { name: "Yes, forget it" }));
     expect((await screen.findByRole("status")).textContent).toBe("Forgotten.");
-    expect(forget).toHaveBeenCalledWith({ tenant: "shop_baanmali", id: "f1" });
+    expect(forget).toHaveBeenCalledWith({ tenant: "shop_northlight", id: "f1" });
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(4));
     expect(document.body.textContent).not.toContain(WRAPPING);
     expect(screen.getByText("1 text was forgotten. Only a fingerprint of it is kept, so the team does not learn it again.")).toBeTruthy();
@@ -488,7 +488,7 @@ describe("what goes wrong", () => {
   it("starts again from the newest when refreshed or when another workspace is chosen, and says when there are no workspaces", async () => {
     const api = memoryView();
     await screen.findByRole("list", { name: KNOWN });
-    await api.rememberFact({ tenant: "shop_baanmali", text: "Added somewhere else" });
+    await api.rememberFact({ tenant: "shop_northlight", text: "Added somewhere else" });
     expect(texts(KNOWN)).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(texts(KNOWN)).toHaveLength(6));
@@ -522,10 +522,10 @@ describe("a fact kept before item 364 whose words look private (item 378)", () =
     const kept = new Map<string, string>();
     const storage = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) };
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test", storage });
-    await api.getMemory("shop_baanmali");
+    await api.getMemory("shop_northlight");
     const [key, raw] = [...kept.entries()][0]!;
     const world = JSON.parse(raw) as { memory: Record<string, { facts: Fact[]; nextId: number }> };
-    const memory = world.memory.shop_baanmali!;
+    const memory = world.memory.shop_northlight!;
     const ids = staged.map((_, i) => `f${memory.nextId + i}`);
     staged.forEach((one, i) => memory.facts.push(fact(ids[i]!, `Fact ${i}`, { createdAt: NOW - 30_000, updatedAt: NOW - 30_000, ...one })));
     memory.nextId += staged.length;
@@ -579,7 +579,7 @@ describe("a fact kept before item 364 whose words look private (item 378)", () =
     fireEvent.click(within(rowWith(NOT_USED, PIN_WHY)).getByRole("button", { name: "Yes, forget it" }));
     expect((await screen.findByRole("status")).textContent).toBe("Forgotten.");
     // The relay names the shop and the fact, and nothing of the words the console never held.
-    expect(forget.mock.calls).toEqual([[{ tenant: "shop_baanmali", id: ids[0] }]]);
+    expect(forget.mock.calls).toEqual([[{ tenant: "shop_northlight", id: ids[0] }]]);
     await waitFor(() => expect(screen.queryByRole("list", { name: NOT_USED })).toBeNull());
     expect(document.body.innerHTML).not.toMatch(WORDS);
     expect(texts(KNOWN)).toEqual(known);

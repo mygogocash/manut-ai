@@ -44,7 +44,7 @@ async function kept(shop: Shop, made: Omit<NewMade, "attemptId">, attemptId = `a
   return answer.item as Item;
 }
 
-async function owned(name = "Baan Mali"): Promise<{ shop: Shop; owner: Headers }> {
+async function owned(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Headers }> {
   const shop = await setupShop(name);
   return { shop, owner: (await linkedOwner(shop)).headers };
 }
@@ -190,7 +190,7 @@ describe("listing what the team made", () => {
   });
 
   it("keeps two workspaces apart: one never lists, renames or deletes the other's", async () => {
-    const a = await owned("Baan Mali");
+    const a = await owned("Northlight Studio");
     const b = await owned("Cafe Lek");
     const item = await kept(a.shop, page());
     expect((await listOf(b.owner)).body.items).toEqual([]);

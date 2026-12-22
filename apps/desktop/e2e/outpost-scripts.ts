@@ -163,7 +163,7 @@ const PAGES: Record<string, string> = {
       });
     </script>`),
   // A sign-in on one page: the right password signs in (no password field left); a wrong one empties the field where it
-  // was; a code is asked for when the account is "otp@baanmali".
+  // was; a code is asked for when the account is "otp@northlight".
   "/login": html(`
     <form id="login"><input name="email" autocomplete="username"><input type="password" name="pw"><button>Sign in</button></form>
     <script>
@@ -171,7 +171,7 @@ const PAGES: Record<string, string> = {
         e.preventDefault();
         const f = e.target;
         if (f.pw.value !== "right-pw") { f.pw.value = ""; return; }
-        document.body.innerHTML = f.email.value === "otp@baanmali"
+        document.body.innerHTML = f.email.value === "otp@northlight"
           ? '<form><input autocomplete="one-time-code" inputmode="numeric"><button>Verify</button></form>' : "<p>Welcome</p>";
       });
     </script>`),
@@ -188,7 +188,7 @@ const PAGES: Record<string, string> = {
       });
     </script>`),
   // A sign-in over two pages on one page that swaps its form a moment after the account's name is sent, or that, for
-  // "robot@baanmali", asks whether you are a person instead, or that sends you back to the first page on a wrong password.
+  // "robot@northlight", asks whether you are a person instead, or that sends you back to the first page on a wrong password.
   "/swap": html(`
     <form id="f">
       <div id="first"><input type="email" autocomplete="username"><button type="button">Next</button></div>
@@ -203,7 +203,7 @@ const PAGES: Record<string, string> = {
         const [email, pw] = f.querySelectorAll("input");
         if (!document.getElementById("first").hidden) {
           setTimeout(() => {
-            if (email.value === "robot@baanmali") { document.body.innerHTML = '<p>Show that you are a person</p><input name="answer">'; return; }
+            if (email.value === "robot@northlight") { document.body.innerHTML = '<p>Show that you are a person</p><input name="answer">'; return; }
             document.getElementById("first").hidden = true;
             document.getElementById("second").hidden = false;
           }, 300);
@@ -597,40 +597,40 @@ export function outpostScriptCases(): void {
       expect(await run(p, TYPE, { o, u, p: pw })).toEqual({ r: "typed" });
       return () => run(p, CHECK, { o, a: `${ORIGIN}/login` });
     };
-    await expect.poll(await signIn("fon@baanmali", "right-pw")).toEqual({ s: "in" });
-    await expect.poll(await signIn("fon@baanmali", "wrong-pw")).toEqual({ s: "refused" });
-    await expect.poll(await signIn("otp@baanmali", "right-pw")).toEqual({ s: "code" });
+    await expect.poll(await signIn("fon@northlight", "right-pw")).toEqual({ s: "in" });
+    await expect.poll(await signIn("fon@northlight", "wrong-pw")).toEqual({ s: "refused" });
+    await expect.poll(await signIn("otp@northlight", "right-pw")).toEqual({ s: "code" });
     // Typed into a sign-in inside a web component's open shadow root, as into the page's own.
     await p.goto(`${ORIGIN}/shadow-login`);
-    expect(await run(p, TYPE, { o, u: "fon@baanmali", p: "right-pw" })).toEqual({ r: "typed" });
-    expect(await p.evaluate(() => document.body.dataset.signed)).toBe("fon@baanmali");
+    expect(await run(p, TYPE, { o, u: "fon@northlight", p: "right-pw" })).toEqual({ r: "typed" });
+    expect(await p.evaluate(() => document.body.dataset.signed)).toBe("fon@northlight");
     // Off the sign-in's origins nothing is typed.
     await p.goto(`${ORIGIN}/login`);
-    expect(await run(p, TYPE, { o: JSON.stringify(["https://elsewhere.test"]), u: "fon@baanmali", p: "right-pw" })).toEqual({ r: "origin" });
+    expect(await run(p, TYPE, { o: JSON.stringify(["https://elsewhere.test"]), u: "fon@northlight", p: "right-pw" })).toEqual({ r: "origin" });
     expect(await value(p, "input[name=email]")).toBe("");
   });
 
   test("signs in over two pages, typing the password only once a page asks for it", async ({ page: p }) => {
     await serve(p);
     await p.goto(`${ORIGIN}/identifier`);
-    expect(await run(p, TYPE_USER, { o, u: "fon@baanmali" })).toEqual({ r: "typed" });
+    expect(await run(p, TYPE_USER, { o, u: "fon@northlight" })).toEqual({ r: "typed" });
     // The site moved to its password page, which knows the account from what the first page sent.
-    await p.waitForURL(`${ORIGIN}/password?email=fon%40baanmali`);
+    await p.waitForURL(`${ORIGIN}/password?email=fon%40northlight`);
     await expect.poll(async () => (await run(p, NEXT, { o })).s).toBe("password");
-    expect(await p.textContent("#who")).toBe("fon@baanmali");
+    expect(await p.textContent("#who")).toBe("fon@northlight");
     const typed = await run(p, TYPE_PASS, { o, p: "right-pw" });
     expect(typed).toEqual({ r: "typed", a: `${ORIGIN}/password` });
     await expect.poll(async () => (await run(p, CHECK, { o, a: typed.a })).s).toBe("in");
     // A first page's script finds a page that asks for a password already: it types nothing there.
     await p.goto(`${ORIGIN}/login`);
-    expect(await run(p, TYPE_USER, { o, u: "fon@baanmali" })).toEqual({ r: "form" });
+    expect(await run(p, TYPE_USER, { o, u: "fon@northlight" })).toEqual({ r: "form" });
     expect(await value(p, "input[name=email]")).toBe("");
   });
 
   test("signs in over two pages on a page that swaps its form, and says what came between", async ({ page: p }) => {
     await serve(p);
     await p.goto(`${ORIGIN}/swap`);
-    expect(await run(p, TYPE_USER, { o, u: "fon@baanmali" })).toEqual({ r: "typed" });
+    expect(await run(p, TYPE_USER, { o, u: "fon@northlight" })).toEqual({ r: "typed" });
     // The first page still showing while the site decides, then the password field in its place.
     expect((await run(p, NEXT, { o })).s).toBe("user");
     await expect.poll(async () => (await run(p, NEXT, { o })).s).toBe("password");
@@ -642,7 +642,7 @@ export function outpostScriptCases(): void {
     await expect.poll(async () => (await run(p, CHECK, { o, a: typed.a })).s).toBe("user");
     // A site that asks whether you are a person between the pages: other, and no password field anywhere.
     await p.goto(`${ORIGIN}/swap`);
-    expect(await run(p, TYPE_USER, { o, u: "robot@baanmali" })).toEqual({ r: "typed" });
+    expect(await run(p, TYPE_USER, { o, u: "robot@northlight" })).toEqual({ r: "typed" });
     await expect.poll(async () => (await run(p, NEXT, { o })).s).toBe("other");
     expect(await run(p, TYPE_PASS, { o, p: "right-pw" })).toEqual({ r: "form" });
     expect((await run(p, NEXT, { o: JSON.stringify(["https://elsewhere.test"]) })).s).toBe("away");

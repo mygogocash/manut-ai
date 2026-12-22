@@ -152,7 +152,7 @@ describe("the phone's cloud transport", () => {
           signedIn = true;
           return { status: 200, body: "{\"signedIn\":true}" };
         case "/v1/web/shops":
-          return { status: 200, body: "{\"shops\":[{\"id\":\"t_1\",\"name\":\"Baan Mali\",\"ownerName\":\"Fon\",\"role\":\"owner\",\"you\":\"o\",\"ready\":true}]}" };
+          return { status: 200, body: "{\"shops\":[{\"id\":\"t_1\",\"name\":\"Northlight Studio\",\"ownerName\":\"Fon\",\"role\":\"owner\",\"you\":\"o\",\"ready\":true}]}" };
         case "/v1/web/sign-out":
           return { status: 200, body: "{\"signedOut\":true,\"shopsEnded\":1}" };
         default:

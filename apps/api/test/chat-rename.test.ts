@@ -55,7 +55,7 @@ async function directTitle(headers: Record<string, string>, body: unknown,
   return { status: response!.status, body: (await response!.json()) as { thread?: Thread; generated?: boolean; error?: string; costSatang?: number } };
 }
 
-async function chattingShop(name = "Baan Mali") {
+async function chattingShop(name = "Northlight Studio") {
   const shop = await setupShop(name);
   const owner = await linkedOwner(shop);
   await shopConsents(shop.tenant);

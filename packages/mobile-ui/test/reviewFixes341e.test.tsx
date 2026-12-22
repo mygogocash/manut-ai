@@ -22,7 +22,7 @@ import {
 import { Composer } from "../src/chat/Composer";
 import { useCloudAccount } from "../src/cloud/CloudAccount";
 
-const OWNER: CloudWorkspace = { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+const OWNER: CloudWorkspace = { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
 const HELPER: CloudWorkspace = { id: "t_2", name: "Khao Soi", ownerName: "Lek", role: "helper", you: "h-1", ready: true };
 const iso = (n: number) => new Date(Date.UTC(2026, 11, 5, 3, n)).toISOString();
 

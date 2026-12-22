@@ -25,7 +25,7 @@ const PAGE = `<!doctype html>\n<h1>Somtam Northlight Studio</h1>\n${Array.from({
 const ASK: ShareAsk = {
   asker: "s1",
   path: "pages/menu.html",
-  plan: { shop: "pilot:baanmali", title: "Menu", kind: "html", text: PAGE, bytes: utf8Bytes(PAGE) },
+  plan: { shop: "pilot:northlight", title: "Menu", kind: "html", text: PAGE, bytes: utf8Bytes(PAGE) },
   expiresAt: 0,
 };
 

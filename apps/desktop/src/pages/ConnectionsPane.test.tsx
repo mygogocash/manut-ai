@@ -53,7 +53,7 @@ const PASSWORD = "typed-pw-c0ffee-91";
 const signIn = (over: Partial<VaultSignIn> = {}): VaultSignIn => ({
   id: "signin-shopee",
   site: "Shopee Seller Centre",
-  username: "baan.mali@example.com",
+  username: "northlight@example.com",
   origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"],
   members: ["nam", "ton"],
   state: "working",
@@ -65,13 +65,13 @@ const signIn = (over: Partial<VaultSignIn> = {}): VaultSignIn => ({
   createdAt: at(3, 9, 0),
   ...over,
 });
-const carrier = signIn({ id: "signin-carrier", site: "Carrier portal", username: "baanmali", origins: ["https://track.carrier.example"], members: ["nam"],
+const carrier = signIn({ id: "signin-carrier", site: "Carrier portal", username: "northlight", origins: ["https://track.carrier.example"], members: ["nam"],
   state: "broken", brokenAt: at(24, 9, 2), brokenBy: "nam" });
 /** Change opened on the carrier portal's row, as its Change button opens it. */
-const OPEN_CARRIER: ConnAction = { type: "change", signIn: "signin-carrier", username: "baanmali", origins: ["https://track.carrier.example"] };
+const OPEN_CARRIER: ConnAction = { type: "change", signIn: "signin-carrier", username: "northlight", origins: ["https://track.carrier.example"] };
 const mac: ShopOutpost = { id: "outpost-mac", name: "Front desk Mac", kind: "this_mac", online: true, lastSeenAt: at(24, 9, 59), createdAt: at(3, 9, 0) };
 const cloud: ShopOutpost = { id: "outpost-cloud", name: "Cloud outpost", kind: "cloud", online: false, lastSeenAt: null, createdAt: at(1, 8, 0) };
-const DATA: ShopConnections = { shop: "pilot:baan-mali", signIns: [signIn(), carrier], outposts: [mac, cloud] };
+const DATA: ShopConnections = { shop: "pilot:northlight", signIns: [signIn(), carrier], outposts: [mac, cloud] };
 
 const props = (over: Partial<ConnectionsProps> = {}): ConnectionsProps => ({
   state: { kind: "ready", value: DATA },
@@ -163,7 +163,7 @@ describe("the Vault box", () => {
       ["lk", "Remove: Carrier portal"],
     ]);
     // The row shows the canvas's lines: the account and the addresses are for Change and Remove's question, not the row.
-    expect(words(html)).not.toContain("baan.mali@example.com");
+    expect(words(html)).not.toContain("northlight@example.com");
     // The states board's two rows: working, with a quiet Change; refused, with a warning tag and a button.
     const [shopee, refused] = byTestId(VaultPane({ p: props() }), "signin-change");
     expect([shopee?.props.className, refused?.props.className]).toEqual(["lk", "btn"]);
@@ -258,7 +258,7 @@ describe("the shop's outposts", () => {
 describe("the typed password", () => {
   it("leaves the page's state the moment Save is pressed, and is not put back when the send fails", () => {
     const typing = reduce(OPEN_CARRIER, { type: "field", field: "password", text: PASSWORD });
-    const opened = { username: "baanmali", addresses: ["https://track.carrier.example"] };
+    const opened = { username: "northlight", addresses: ["https://track.carrier.example"] };
     expect(typing.ask).toEqual({ kind: "change", signIn: "signin-carrier", draft: { ...opened, password: PASSWORD } });
     const sending = connReduce(typing, { type: "begin" });
     expect(sending).toEqual({ ask: { kind: "change", signIn: "signin-carrier", draft: { ...opened, password: "" } }, busy: true, at: "vault", error: null,
@@ -285,7 +285,7 @@ describe("the typed password", () => {
       remove: async (_shop, outpost) => ({ outpost }),
     };
     const done = await connectionsDo(calls, DATA, { what: "password", signIn: "signin-carrier", password: PASSWORD });
-    expect(sent).toEqual([["pilot:baan-mali", "signin-carrier", PASSWORD]]);
+    expect(sent).toEqual([["pilot:northlight", "signin-carrier", PASSWORD]]);
     expect(done.data.signIns[1]).toMatchObject({ id: "signin-carrier", state: "working" });
     expect(done.action).toEqual({ type: "done", notice: t("vault.saved") });
     expect(JSON.stringify(done)).not.toContain(PASSWORD);
@@ -356,7 +356,7 @@ describe("renaming and removing, step by step", () => {
 
   it("lets nothing new be asked while a change is on its way", () => {
     const busy = connReduce(reduce({ type: "remove", outpost: "outpost-cloud" }), { type: "begin" });
-    expect(connReduce(busy, { type: "change", signIn: "signin-shopee", username: "baan.mali@example.com", origins: ["https://seller.shopee.co.th"] })).toBe(busy);
+    expect(connReduce(busy, { type: "change", signIn: "signin-shopee", username: "northlight@example.com", origins: ["https://seller.shopee.co.th"] })).toBe(busy);
     expect(connReduce(busy, { type: "removeSignIn", signIn: "signin-shopee" })).toBe(busy);
     expect(connReduce(busy, { type: "cancel" })).toBe(busy);
     expect(connReduce(busy, { type: "rename", outpost: "outpost-mac", name: "x" })).toBe(busy);
@@ -492,7 +492,7 @@ describe("this Mac, folded into its own row", () => {
 const adding = (draft: Partial<AddDraft>, over: Partial<ConnectionsProps> = {}) =>
   props({ ui: { ...CONN_START, ask: { kind: "add", draft: { ...addStart(), ...draft } }, at: "vault" }, ...over });
 /** Everything a new sign-in needs, as an owner types it: a page's address pasted whole, a space a paste brought. */
-const READY: AddDraft = { site: "Carrier portal", addresses: ["https://track.carrier.example/parcels?id=1"], username: "baan.mali ", password: PASSWORD, members: ["nam"] };
+const READY: AddDraft = { site: "Carrier portal", addresses: ["https://track.carrier.example/parcels?id=1"], username: "northlight ", password: PASSWORD, members: ["nam"] };
 type Change = (e: { target: { value: string } }) => void;
 const submit = (form: ReactElement<Record<string, unknown>> | undefined) => (form!.props.onSubmit as (e: { preventDefault(): void }) => void)({ preventDefault() {} });
 const escape = (form: ReactElement<Record<string, unknown>> | undefined) =>
@@ -572,7 +572,7 @@ describe("Add a sign-in", () => {
     expect(addFields({ ...READY, site: " Carrier portal ", addresses: ["https://track.carrier.example/parcels", "", "https://login.carrier.example"] })).toEqual({
       site: "Carrier portal",
       origins: ["https://track.carrier.example", "https://login.carrier.example"],
-      username: "baan.mali",
+      username: "northlight",
       password: PASSWORD,
       members: ["nam"],
     });
@@ -631,7 +631,7 @@ describe("Add a sign-in", () => {
       { type: "add" },
       { type: "field", field: "site", text: "Carrier portal" },
       { type: "address", index: 0, text: "https://track.carrier.example" },
-      { type: "field", field: "username", text: "baan.mali" },
+      { type: "field", field: "username", text: "northlight" },
       { type: "field", field: "password", text: PASSWORD },
       { type: "member", member: "nam" },
     );
@@ -640,7 +640,7 @@ describe("Add a sign-in", () => {
     expect(words(vault(props({ ui: typing })))).not.toContain(PASSWORD);
     const sending = connReduce(typing, { type: "begin" });
     expect(sending).toEqual({
-      ask: { kind: "add", draft: { site: "Carrier portal", addresses: ["https://track.carrier.example"], username: "baan.mali", password: "", members: ["nam"] } },
+      ask: { kind: "add", draft: { site: "Carrier portal", addresses: ["https://track.carrier.example"], username: "northlight", password: "", members: ["nam"] } },
       busy: true,
       at: "vault",
       error: null,
@@ -665,9 +665,9 @@ describe("Add a sign-in", () => {
         return { signIn: made };
       },
     };
-    const fields = addFields({ site: "Carrier portal", addresses: ["https://track.carrier.example"], username: "baan.mali", password: PASSWORD, members: ["nam"] })!;
+    const fields = addFields({ site: "Carrier portal", addresses: ["https://track.carrier.example"], username: "northlight", password: PASSWORD, members: ["nam"] })!;
     const step = await connectionsDo(calls, DATA, { what: "add", fields });
-    expect(sent).toEqual([["pilot:baan-mali", { site: "Carrier portal", origins: ["https://track.carrier.example"], username: "baan.mali", password: PASSWORD, members: ["nam"] }]]);
+    expect(sent).toEqual([["pilot:northlight", { site: "Carrier portal", origins: ["https://track.carrier.example"], username: "northlight", password: PASSWORD, members: ["nam"] }]]);
     expect(step.data.signIns.map((s) => s.id)).toEqual(["signin-shopee", "signin-carrier", "signin-new"]);
     expect(step.action).toEqual({ type: "done", notice: "Added Carrier portal to saved sign-ins. Nam may use it from now on." });
     expect(JSON.stringify(step)).not.toContain(PASSWORD);
@@ -746,7 +746,7 @@ describe("Rename a sign-in's site", () => {
       },
     };
     const step = await connectionsDo(calls, DATA, { what: "renameSignIn", signIn: "signin-shopee", site: "Shopee" });
-    expect(sent).toEqual([["pilot:baan-mali", "signin-shopee", "Shopee"]]);
+    expect(sent).toEqual([["pilot:northlight", "signin-shopee", "Shopee"]]);
     expect(step.data.signIns.map((s) => s.site)).toEqual(["Shopee", "Carrier portal"]);
     expect(step.action).toEqual({ type: "done", notice: "Renamed to Shopee." });
     const gone = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "sign_in_not_found", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
@@ -818,7 +818,7 @@ describe("Who uses it", () => {
       },
     };
     const step = await connectionsDo(calls, DATA, { what: "members", signIn: "signin-shopee", members: ["nam", "kit"] });
-    expect(sent).toEqual([["pilot:baan-mali", "signin-shopee", ["nam", "kit"]]]);
+    expect(sent).toEqual([["pilot:northlight", "signin-shopee", ["nam", "kit"]]]);
     expect(step.data.signIns.map((s) => [s.id, s.members])).toEqual([["signin-shopee", ["nam", "kit"]], ["signin-carrier", ["nam"]]]);
     expect(step.action).toEqual({ type: "done", notice: "Saved. Nam and Kit may use Shopee Seller Centre from now on." });
     const refusing = (code: string): ConnectionsCalls => ({ ...noCalls, members: () => Promise.reject({ code, message: "runtime words" }) });
@@ -859,9 +859,9 @@ const NEW_ADDRESS = "https://seller-centre.shopee.co.th/portal/sale?type=toship"
 describe("Change, with the sign-in's account and addresses", () => {
   it("opens with the account and addresses as the vault has them, no password, and Save waiting for something new", () => {
     const opened = reduce({ type: "change", signIn: "signin-shopee", username: shopee.username, origins: shopee.origins });
-    expect(opened.ask).toEqual({ kind: "change", signIn: "signin-shopee", draft: { username: "baan.mali@example.com", addresses: shopee.origins, password: "" } });
+    expect(opened.ask).toEqual({ kind: "change", signIn: "signin-shopee", draft: { username: "northlight@example.com", addresses: shopee.origins, password: "" } });
     const box = VaultPane({ p: props({ ui: opened }) });
-    expect(byTestId(box, "change-username")[0]?.props).toMatchObject({ type: "text", value: "baan.mali@example.com", spellCheck: false });
+    expect(byTestId(box, "change-username")[0]?.props).toMatchObject({ type: "text", value: "northlight@example.com", spellCheck: false });
     expect(byTestId(box, "change-address").map((e) => e.props.value)).toEqual(shopee.origins);
     expect(byTestId(box, "change-save")[0]?.props.disabled).toBe(true);
     expect(changeTodo(shopee, changeStart(shopee))).toBeNull();
@@ -891,7 +891,7 @@ describe("Change, with the sign-in's account and addresses", () => {
       expect(byTestId(VaultPane({ p: changing({ ...draft, password: PASSWORD }) }), "change-save")[0]?.props.disabled).toBe(false);
     }
     expect(changeTodo(shopee, { ...changeStart(shopee), addresses: [NEW_ADDRESS], password: PASSWORD })).toEqual({ what: "change", signIn: "signin-shopee",
-      change: { origins: ["https://seller-centre.shopee.co.th"], username: "baan.mali@example.com", password: PASSWORD } });
+      change: { origins: ["https://seller-centre.shopee.co.th"], username: "northlight@example.com", password: PASSWORD } });
   });
 
   it("takes addresses away with no password, keeping at least one", () => {
@@ -918,9 +918,9 @@ describe("Change, with the sign-in's account and addresses", () => {
 
   it("reads the account without a paste's spaces, and keeps one the vault holds with a space at an end", () => {
     expect(changedUsername(shopee, { username: "  orders@northlight.example " })).toBe("orders@northlight.example");
-    const spaced = signIn({ username: "baan.mali " });
-    expect(changedUsername(spaced, { username: "baan.mali" })).toBe("baan.mali ");
-    expect(changeTodo(spaced, { ...changeStart(spaced), username: "baan.mali" })).toBeNull();
+    const spaced = signIn({ username: "northlight " });
+    expect(changedUsername(spaced, { username: "northlight" })).toBe("northlight ");
+    expect(changeTodo(spaced, { ...changeStart(spaced), username: "northlight" })).toBeNull();
   });
 
   it("says under each field what the vault would not keep, and saves nothing while one is wrong", () => {
@@ -972,7 +972,7 @@ describe("Change, with the sign-in's account and addresses", () => {
     };
     const change = { origins: ["https://seller-centre.shopee.co.th"], username: shopee.username, password: PASSWORD };
     const done = await connectionsDo(calls, DATA, { what: "change", signIn: "signin-shopee", change });
-    expect(sent).toEqual([["pilot:baan-mali", "signin-shopee", change]]);
+    expect(sent).toEqual([["pilot:northlight", "signin-shopee", change]]);
     expect(done.data.signIns[0]).toEqual(moved);
     expect(done.action).toEqual({ type: "done", notice: "Saved. Sign-ins to Shopee Seller Centre use this account and these addresses from now on." });
     expect(JSON.stringify(done)).not.toContain(PASSWORD);
@@ -1003,7 +1003,7 @@ describe("Removing a sign-in", () => {
     const onRemove = vi.fn();
     const p = props({ ui: asking, onRemove, dispatch });
     expect(words(vault(p))).toContain(
-      "Carrier portal Remove the sign-in to Carrier portal as baanmali? Your team can no longer sign in there. " +
+      "Carrier portal Remove the sign-in to Carrier portal as northlight? Your team can no longer sign in there. " +
         "This cannot be undone: to use it again, add it again with its password. Remove Keep",
     );
     const box = VaultPane({ p });
@@ -1031,7 +1031,7 @@ describe("Removing a sign-in", () => {
       },
     };
     const done = await connectionsDo(calls, DATA, { what: "removeSignIn", signIn: "signin-carrier" });
-    expect(sent).toEqual([["pilot:baan-mali", "signin-carrier"]]);
+    expect(sent).toEqual([["pilot:northlight", "signin-carrier"]]);
     expect(done).toEqual({ data: { ...DATA, signIns: [shopee] }, action: { type: "done", notice: "Removed Carrier portal. Your team can no longer sign in there." } });
     const refusing = (code: string): ConnectionsCalls => ({ ...noCalls, removeSignIn: () => Promise.reject({ code, message: "runtime words" }) });
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
@@ -1053,8 +1053,8 @@ describe("Change and Remove in every language", () => {
       setLang(lang);
       asks.forEach((ui, i) => expect(drawn(ui), `${lang} ${i}`).not.toBe(english[i]));
       expect(drawn(asks[0]!)).toContain(t("vault.change.again"));
-      expect(drawn(asks[1]!)).toContain(t("vault.removeAsk", { site: "Carrier portal", account: "baanmali" }));
-      expect(drawn(asks[1]!)).toMatch(/Carrier portal.*baanmali|baanmali.*Carrier portal/);
+      expect(drawn(asks[1]!)).toContain(t("vault.removeAsk", { site: "Carrier portal", account: "northlight" }));
+      expect(drawn(asks[1]!)).toMatch(/Carrier portal.*northlight|northlight.*Carrier portal/);
     }
   });
 });

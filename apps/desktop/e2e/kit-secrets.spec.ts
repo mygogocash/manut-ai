@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code session in the project, running as a chat, started with `first`. */
 async function startIn(page: Page, first: string): Promise<string> {

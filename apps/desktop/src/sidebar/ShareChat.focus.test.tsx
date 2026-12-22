@@ -16,7 +16,7 @@ const REF: ConversationRef = { bot: "buddy", thread: "conv-1", title: "Christmas
 const state = (over: Partial<ShareState> = {}): ShareState => ({
   ref: REF,
   phase: "ready",
-  target: { shop: "pilot:baan-mali", title: "Christmas post", messages: 6 },
+  target: { shop: "pilot:northlight", title: "Christmas post", messages: 6 },
   details: false,
   error: null,
   url: null,

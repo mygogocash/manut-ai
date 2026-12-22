@@ -109,7 +109,7 @@ function cloud(role: "owner" | "helper" = "owner") {
     switch (`${r.method} ${r.path}`) {
       case "POST /v1/web/shops":
         return state.signedIn
-          ? { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role, you: role === "owner" ? "o-1" : "h-1", ready: true }] } }
+          ? { status: 200, body: { shops: [{ id: "t_1", name: "Northlight Studio", ownerName: "Fon", role, you: role === "owner" ? "o-1" : "h-1", ready: true }] } }
           : { status: 401, body: { error: "signed_out", emailSignIn: true } };
       case "GET /v1/web/chat/threads":
         if (state.threadsStatus !== 200) return { status: state.threadsStatus, body: { error: "unavailable" } };
@@ -189,7 +189,7 @@ function cloud(role: "owner" | "helper" = "owner") {
             { id: "keep", label: "Cancel", effect: "decline" },
           ],
           expiresAt: Date.now() + 10 * 60_000,
-          detail: { action: "chat.thread.remove", tenant: body.shop, shopName: "Baan Mali", threadId: body.id, title: body.title },
+          detail: { action: "chat.thread.remove", tenant: body.shop, shopName: "Northlight Studio", threadId: body.id, title: body.title },
         });
         if (!opened.ok) return { status: 409, body: { error: "approval_mismatch" } };
         removalThreads.set(id, { threadId: body.id, spent: false });
@@ -881,7 +881,7 @@ describe("UX H01 (#1150): Thai-first Home chat surface on phone", () => {
 
     const surface = await screen.findByTestId("mobile-home-surface");
     expect(surface.getAttribute("data-shop-id")).toBe("t_1");
-    expect(screen.getByTestId("mobile-current-shop").textContent).toContain("Baan Mali");
+    expect(screen.getByTestId("mobile-current-shop").textContent).toContain("Northlight Studio");
     expect(screen.getByTestId("mobile-dest-chat").textContent).toBe("แชต");
     expect(screen.getByTestId("mobile-dest-jobs").textContent).toContain("งาน");
     expect(screen.getByTestId("mobile-dest-results").textContent).toContain("ผลงาน");

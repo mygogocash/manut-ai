@@ -2080,8 +2080,8 @@ pub(crate) mod tests {
             }
         );
         // public only when chosen, said in the command too
-        let public = l.ask_repo(&home, &folder, "baanmali/shop-site", true).unwrap();
-        assert_eq!((public.visibility.as_str(), public.plan.as_str()), ("public", format!("gh repo create baanmali/shop-site --public --source {folder} --remote origin").as_str()));
+        let public = l.ask_repo(&home, &folder, "northlight/shop-site", true).unwrap();
+        assert_eq!((public.visibility.as_str(), public.plan.as_str()), ("public", format!("gh repo create northlight/shop-site --public --source {folder} --remote origin").as_str()));
         // gh was only asked whether it is signed in
         assert!(writes(&home, "gh").is_empty(), "{:?}", calls(&home, "gh"));
         // no push, ever, and nothing that forces or names another remote

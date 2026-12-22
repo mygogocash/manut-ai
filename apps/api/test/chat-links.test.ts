@@ -126,7 +126,7 @@ afterEach(async () => {
 
 describe("hiding details", () => {
   it("takes amounts of money and the people things go to out of the words, and leaves the rest", () => {
-    expect(hideDetails("Send ฿1,250.50 to somchai@example.com or 081-234-5678, LINE @baanmali, account 123-4-56789-0"))
+    expect(hideDetails("Send ฿1,250.50 to somchai@example.com or 081-234-5678, LINE @northlight, account 123-4-56789-0"))
       .toBe(`Send ${HIDDEN} to ${HIDDEN} or ${HIDDEN}, LINE ${HIDDEN}, account ${HIDDEN}`);
     expect(hideDetails("โอน 500 บาท ให้ +66 81 234 5678")).toBe(`โอน ${HIDDEN} ให้ ${HIDDEN}`);
     // Thai digits are digits too: an amount or an account number written with them is hidden, and 500 still is.

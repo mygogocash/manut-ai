@@ -13,7 +13,7 @@ import { PauseSwitchView, SECURITY_START, SecurityView, heldReadFailure, pending
 
 const NOW = new Date(2026, 11, 4, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
-const SHOP = "pilot:baan-mali";
+const SHOP = "pilot:northlight";
 
 const security = (): ShopSecurity => ({
   shop: SHOP,

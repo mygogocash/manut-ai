@@ -27,7 +27,7 @@ async function send(headers: Partial<Headers>, path: string, body?: unknown, met
   return { status: response.status, body: (await response.json()) as Record<string, any> };
 }
 
-async function owned(name = "Baan Mali"): Promise<{ shop: Shop; owner: Headers }> {
+async function owned(name = "Northlight Studio"): Promise<{ shop: Shop; owner: Headers }> {
   const shop = await setupShop(name);
   return { shop, owner: (await linkedOwner(shop)).headers };
 }
@@ -37,7 +37,7 @@ describe("promotional copy private acceptance vs separate public_post publicatio
     const { shop, owner } = await owned();
     const accepted = await send(owner, "/v1/made/draft/accept", {
       id: "teaser-post:draft",
-      text: "Weekend mango sticky rice special: 89 baht at Baan Mali.",
+      text: "Weekend mango sticky rice special: 89 baht at Northlight Studio.",
       imageVersion: "promo-img-v1",
       draftRevision: 1,
     });

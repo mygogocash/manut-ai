@@ -10,7 +10,7 @@ import { CloudManutPage } from "../src/cloud/CloudPages";
 import { cloudReadsEn } from "../src/strings/cloudReads";
 import { phoneStrings } from "./words";
 
-const HELPER: CloudWorkspace = { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "helper", you: "h-1", ready: true };
+const HELPER: CloudWorkspace = { id: "t_1", name: "Northlight Studio", ownerName: "Fon", role: "helper", you: "h-1", ready: true };
 const OTHER: CloudWorkspace = { id: "t_2", name: "Noi", ownerName: "Lek", role: "helper", you: "h-1", ready: true };
 const OWNER: CloudWorkspace = { ...HELPER, role: "owner", you: "o-1" };
 

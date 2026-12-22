@@ -35,7 +35,7 @@ describe("the Drafts page", () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" });
     // What the API holds as drafts for this shop, so the page can be held against it: it shows none of the words.
-    const held = (await api.listWorkerJobs("shop_baanmali", { limit: 25 })).jobs
+    const held = (await api.listWorkerJobs("shop_northlight", { limit: 25 })).jobs
       .flatMap((entry) => (entry.draft ? [entry.draft.text] : []));
     expect(held).toHaveLength(5);
     renderWithApi(<OpsConsole />, api);

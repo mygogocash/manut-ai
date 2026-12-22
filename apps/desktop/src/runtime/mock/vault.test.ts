@@ -90,12 +90,12 @@ describe("Practice's vault and outposts", () => {
 });
 
 describe("Practice adding a sign-in and choosing who may use one", () => {
-  const NEW_SIGN_IN = { site: " Accounting portal ", origins: ["https://books.example"], username: "baan.mali", password: PASSWORD, members: ["nam", "ton"] };
+  const NEW_SIGN_IN = { site: " Accounting portal ", origins: ["https://books.example"], username: "northlight", password: PASSWORD, members: ["nam", "ton"] };
 
   it("adds a sign-in by the vault's rules, working and never used, and keeps the password nowhere", async () => {
     const { rt, host } = await open();
     const { signIn } = await rt.request("connections.add", { shop: OWN_SHOP, ...NEW_SIGN_IN });
-    expect(signIn).toEqual({ id: "practice-signin-added-1", site: "Accounting portal", username: "baan.mali", origins: ["https://books.example"],
+    expect(signIn).toEqual({ id: "practice-signin-added-1", site: "Accounting portal", username: "northlight", origins: ["https://books.example"],
       members: ["nam", "ton"], state: "working", passwordSetAt: T0, brokenAt: null, brokenBy: null, lastUsedAt: null, lastUsedBy: null, createdAt: T0 });
     expect((await rt.request("connections.list", {})).signIns.map((s) => s.id)).toEqual(["practice-signin-board", "practice-signin-carrier", "practice-signin-added-1"]);
     expect(JSON.stringify(host)).not.toContain(PASSWORD);
@@ -188,8 +188,8 @@ describe("Practice changing a sign-in's account or addresses, and removing one",
     const { rt, host } = await open();
     const before = (await rt.request("connections.list", {})).signIns[1]!;
     const { signIn } = await rt.request("connections.change", { shop: OWN_SHOP, signIn: "practice-signin-carrier",
-      origins: ["https://portal.carrier.example"], username: "baan.mali", password: PASSWORD });
-    expect(signIn).toEqual({ ...before, origins: ["https://portal.carrier.example"], username: "baan.mali", state: "working", passwordSetAt: T0,
+      origins: ["https://portal.carrier.example"], username: "northlight", password: PASSWORD });
+    expect(signIn).toEqual({ ...before, origins: ["https://portal.carrier.example"], username: "northlight", state: "working", passwordSetAt: T0,
       brokenAt: null, brokenBy: null });
     expect(JSON.stringify(host)).not.toContain(PASSWORD);
     expect(JSON.stringify(await rt.request("connections.list", {}))).not.toContain(PASSWORD);

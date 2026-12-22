@@ -596,7 +596,7 @@ export const STATES: PageState[] = [
   {
     page: "open",
     name: "a chat link: opening, then the browser after two seconds",
-    path: "/open/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    path: "/open/chat/shop_northlight/cht-mq3k9x2ab-7fd-1a2b3c4d",
     shows: "If nothing happens:",
     buttons: [],
     links: ["Use the browser instead"],
@@ -612,7 +612,7 @@ export const STATES: PageState[] = [
   {
     page: "app",
     name: "one chat a link opened, after signing in",
-    path: "/app/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    path: "/app/chat/shop_northlight/cht-mq3k9x2ab-7fd-1a2b3c4d",
     reach: signIn,
     shows: "Ideas for the Songkran weekend",
     buttons: ["Copy link"],

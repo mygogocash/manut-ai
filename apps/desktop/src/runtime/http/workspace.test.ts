@@ -12,7 +12,7 @@ import { SECURITY_PATH } from "./people";
 import type { ShopAnswer } from "./shops";
 import { deletionAskedOf, EXPORT_MAX_BYTES, EXPORT_PATH, ownDevicesOf, RENAME_PATH, SIGN_OUT_MINE_PATH, SIGN_OUT_OTHERS_PATH, WORKSPACE_DELETION_PATH, workspaceHandlers } from "./workspace";
 
-const SHOP = "pilot:baan-mali";
+const SHOP = "pilot:northlight";
 const HELPED = "pilot:other";
 type Call = { method: string; shop: string | null; path: string; body?: unknown; once?: boolean };
 
@@ -40,11 +40,11 @@ beforeEach(() => setLang("en"));
 
 describe("workspace.rename", () => {
   it("renames the named workspace with its own session and reads the workspaces again", async () => {
-    const { link, calls } = fakeLink(() => ok({ shop: { id: SHOP, name: "Baan Mali Cafe" } }));
+    const { link, calls } = fakeLink(() => ok({ shop: { id: SHOP, name: "Northlight Studio Lab" } }));
     let reads = 0;
     const h = workspaceHandlers(link, { renamed: async () => void (reads += 1) });
-    expect(await h["workspace.rename"]({ shop: SHOP, name: "  Baan Mali Cafe " })).toEqual({ shop: SHOP, name: "Baan Mali Cafe" });
-    expect(calls).toEqual([{ method: "POST", shop: SHOP, path: RENAME_PATH, body: { name: "Baan Mali Cafe" } }]);
+    expect(await h["workspace.rename"]({ shop: SHOP, name: "  Northlight Studio Lab " })).toEqual({ shop: SHOP, name: "Northlight Studio Lab" });
+    expect(calls).toEqual([{ method: "POST", shop: SHOP, path: RENAME_PATH, body: { name: "Northlight Studio Lab" } }]);
     expect(reads).toBe(1);
   });
 

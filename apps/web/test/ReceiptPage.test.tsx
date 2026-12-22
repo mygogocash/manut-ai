@@ -178,7 +178,7 @@ describe("a live receipt", () => {
     amountSatang: 49900,
     currency: "thb",
     paidAt: "2026-12-04T07:05:00Z",
-    business: "Baan Mali",
+    business: "Northlight Studio",
   };
   const renderLive = (webReceipt: PilotApi["webReceipt"], token = TOKEN) =>
     renderWithApi(<ReceiptPage token={token} />, stubApi({ webReceipt }), "live");
@@ -195,7 +195,7 @@ describe("a live receipt", () => {
     ]);
     expect(within(card).getByText("Paid", { selector: ".tag" })).toBeTruthy();
     expect(within(card).getByText("Paid 4 Dec 2026 14:05")).toBeTruthy();
-    expect(within(card).getByText("Billed to Baan Mali")).toBeTruthy();
+    expect(within(card).getByText("Billed to Northlight Studio")).toBeTruthy();
     expect(within(card).getByText("Payment reference: sub-0abcdefgh-001-0a1b2c3d")).toBeTruthy();
     // No PDF is made for a live receipt, so none is offered, and nothing says one is coming.
     expect(screen.queryByRole("button", { name: "Download PDF" })).toBeNull();
@@ -273,7 +273,7 @@ describe("a live receipt", () => {
     await screen.findByRole("article", { name: "Receipt" });
     announceSessionEnded();
     await waitFor(() => expect(screen.queryByRole("article", { name: "Receipt" })).toBeNull());
-    expect(screen.queryByText("Billed to Baan Mali")).toBeNull();
+    expect(screen.queryByText("Billed to Northlight Studio")).toBeNull();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe(`/app/?next=%2Freceipt%2F${encodeURIComponent(TOKEN)}`);
   });

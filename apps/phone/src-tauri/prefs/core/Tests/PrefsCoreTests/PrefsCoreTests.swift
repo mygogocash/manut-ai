@@ -176,7 +176,7 @@ final class PrefsCoreTests: XCTestCase {
       "{\"pinnedIds\":[123]}",
       "{\"activeWorkspace\":\"\"}",
       "{\"activeWorkspace\":\"\(longWorkspaceId)\"}",
-      "{\"activeWorkspace\":\"Baan Mali\"}",
+      "{\"activeWorkspace\":\"Northlight Studio\"}",
       "{\"activeWorkspace\":\"https://manut.xyz\"}",
       "{\"activeWorkspace\":\"a/b\"}",
       "{\"activeWorkspace\":123}",

@@ -57,15 +57,15 @@ async function shopName(tenant: string): Promise<string | undefined> {
 
 describe("renaming the workspace", () => {
   it("renames it for its owner, from the session alone, and logs it without either name", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const other = await setupShop("Other Place");
     const owner = await linkedOwner(shop);
-    expect(await asSession(owner.headers, "POST", RENAME_PATH, { name: "  Baan Mali Studio  " }))
-      .toEqual({ status: 200, body: { shop: { id: shop.tenant, name: "Baan Mali Studio" } } });
-    expect(await shopName(shop.tenant)).toBe("Baan Mali Studio");
+    expect(await asSession(owner.headers, "POST", RENAME_PATH, { name: "  Northlight Studio Studio  " }))
+      .toEqual({ status: 200, body: { shop: { id: shop.tenant, name: "Northlight Studio Studio" } } });
+    expect(await shopName(shop.tenant)).toBe("Northlight Studio Studio");
     expect(await shopName(other.tenant)).toBe("Other Place");
     // The same name again records nothing more.
-    expect((await asSession(owner.headers, "POST", RENAME_PATH, { name: "Baan Mali Studio" })).status).toBe(200);
+    expect((await asSession(owner.headers, "POST", RENAME_PATH, { name: "Northlight Studio Studio" })).status).toBe(200);
     const renamed = (await auditEntries(shop.tenant)).filter((entry) => entry.action === "shop.renamed");
     expect(renamed.map((entry) => [entry.actor, entry.subject])).toEqual([[{ kind: "owner", id: owner.accountId }, {}]]);
     const log = JSON.stringify(await auditEntries(shop.tenant));
@@ -73,7 +73,7 @@ describe("renaming the workspace", () => {
   });
 
   it("refuses a body that names a workspace, a role or anything else, and leaves both workspaces as they were", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const other = await setupShop("Other Place");
     const owner = await linkedOwner(shop);
     for (const body of [{ name: "X", shop: other.tenant }, { name: "X", tenant: other.tenant }, { name: "X", role: "owner" },
@@ -83,12 +83,12 @@ describe("renaming the workspace", () => {
     }
     expect((await asSession(owner.headers, "POST", `${RENAME_PATH}?shop=${enc(other.tenant)}`, { name: "X" })).status)
       .toBe(400);
-    expect(await shopName(shop.tenant)).toBe("Baan Mali");
+    expect(await shopName(shop.tenant)).toBe("Northlight Studio");
     expect(await shopName(other.tenant)).toBe("Other Place");
   });
 
   it("takes exactly MAX_NAME code points and refuses one more, counting a Thai or emoji name in code points", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     const owner = await linkedOwner(shop);
     expect(MAX_NAME).toBe(80);
     // An emoji is two UTF-16 units and one code point: 80 of them is 160 units and still a name the record keeps.
@@ -105,14 +105,14 @@ describe("renaming the workspace", () => {
   });
 
   it("answers a helper owner_only and a missing session 401, and renames nothing", async () => {
-    const shop = await setupShop("Baan Mali");
+    const shop = await setupShop("Northlight Studio");
     await linkedOwner(shop);
     const helper = await joinHelper(shop);
     expect(await asSession(helper.headers, "POST", RENAME_PATH, { name: "Mint's place" })).toEqual({ status: 403,
       body: { error: "owner_only" } });
     expect(await asSession({}, "POST", RENAME_PATH, { name: "Nobody's" })).toEqual({ status: 401,
       body: { error: "unauthorized" } });
-    expect(await shopName(shop.tenant)).toBe("Baan Mali");
+    expect(await shopName(shop.tenant)).toBe("Northlight Studio");
   });
 });
 
@@ -147,9 +147,9 @@ async function decideDeletion(token: string, approve: boolean) {
     lifetimeHours?: number; error?: string } };
 }
 
-async function ownedWithEmail(name = "Baan Mali"): Promise<{ shop: Shop; email: string; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
+async function ownedWithEmail(name = "Northlight Studio"): Promise<{ shop: Shop; email: string; owner: Awaited<ReturnType<typeof linkedOwner>> }> {
   const shop = await setupShop(name);
-  const email = `owner-${crypto.randomUUID()}@baanmali.example`;
+  const email = `owner-${crypto.randomUUID()}@northlight.example`;
   const owner = await linkedOwner(shop, await signIn(email));
   return { shop, email, owner };
 }
@@ -166,15 +166,15 @@ describe("asking for the deletion link by mail", () => {
     const sent = mailsTo(email);
     expect(sent).toHaveLength(before + 1);
     expect(sent.at(-1)!.subject).toBe("Confirm deleting your Manut AI workspace");
-    expect(sent.at(-1)!.text).toContain('You asked to delete the workspace "Baan Mali" in Manut AI.');
+    expect(sent.at(-1)!.text).toContain('You asked to delete the workspace "Northlight Studio" in Manut AI.');
     expect(sent.at(-1)!.text).toContain("for one hour");
     const token = tokenIn(sent.at(-1)!.text);
     // Nothing is deleted yet: the workspace is all there, and the page waits for the owner.
-    expect(await shopName(shop.tenant)).toBe("Baan Mali");
+    expect(await shopName(shop.tenant)).toBe("Northlight Studio");
     const view = await deletionView(token);
     expect(view.status).toBe(200);
     expect(view.body.state).toBe("awaiting_owner");
-    expect(view.body.shopName).toBe("Baan Mali");
+    expect(view.body.shopName).toBe("Northlight Studio");
     expect(view.body.requestedBy).toBe("owner");
     expect(view.body.lifetimeHours).toBe(1);
     // The link lasts an hour, not the operator's day.
@@ -241,7 +241,7 @@ describe("asking for the deletion link by mail", () => {
     const token = tokenIn(mailsTo(email).at(-1)!.text);
     expect((await admin("POST", "/v1/admin/shops/owner/unlink", { tenant: shop.tenant })).status).toBe(200);
     expect(await decideDeletion(token, true)).toEqual({ status: 404, body: { error: "link_invalid" } });
-    expect(await shopName(shop.tenant)).toBe("Baan Mali");
+    expect(await shopName(shop.tenant)).toBe("Northlight Studio");
   });
 
   it("lets nobody decide once the hour is over", async () => {
@@ -270,7 +270,7 @@ describe("asking for the deletion link by mail", () => {
     });
     expect(await deletionView(expiredToken)).toEqual({ status: 410,
       body: { error: "link_expired", requestedBy: "owner", lifetimeHours: 1 } });
-    expect(await shopName(shop.tenant)).toBe("Baan Mali");
+    expect(await shopName(shop.tenant)).toBe("Northlight Studio");
     // A new ask opens a new confirmation and mails its link: the old claim was the old confirmation's.
     const before = mailsTo(email).length;
     expect((await askDeletion(owner.person.headers, shop.tenant)).status).toBe(202);
@@ -377,17 +377,17 @@ describe("asking for the deletion link by mail", () => {
   it("keeps an unknown deletion email lifetime duration-free while preserving 1-hour and 24-hour wording", () => {
     const expiresAt = "2026-12-21T12:00:00.000Z";
     const link = "https://web.example/delete/token";
-    const oneHour = deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-1", 1);
+    const oneHour = deletionEmail("owner@example.com", "Northlight Studio", link, expiresAt, "key-1", 1);
     expect(oneHour.text).toContain(`The link works once, for one hour (until ${expiresAt}).`);
     expect(oneHour.text).not.toContain("24 hours");
 
-    const oneDay = deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-24", 24);
+    const oneDay = deletionEmail("owner@example.com", "Northlight Studio", link, expiresAt, "key-24", 24);
     expect(oneDay.text).toContain(`The link works once, for 24 hours (until ${expiresAt}).`);
     expect(oneDay.text).not.toContain("one hour");
 
     for (const email of [
-      deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-omitted"),
-      deletionEmail("owner@example.com", "Baan Mali", link, expiresAt, "key-undefined", undefined),
+      deletionEmail("owner@example.com", "Northlight Studio", link, expiresAt, "key-omitted"),
+      deletionEmail("owner@example.com", "Northlight Studio", link, expiresAt, "key-undefined", undefined),
     ]) {
       expect(email.text).toContain(`The link works once, until ${expiresAt}.`);
       expect(email.text).not.toContain("one hour");

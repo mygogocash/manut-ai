@@ -40,12 +40,12 @@ describe("the in-memory fake", () => {
     let now = Date.parse("2026-11-23T03:00:00Z");
     const api = createFakeApi({ now: () => now, settleMs: 3000, webOrigin: "https://web.test" });
 
-    const messages = await api.listMessages("shop_baanmali");
+    const messages = await api.listMessages("shop_northlight");
     expect(messages.map((m) => m.receivedAt)).toEqual([...messages.map((m) => m.receivedAt)].sort().reverse());
     const arthit = messages.find((m) => m.displayName === "Arthit");
     expect(arthit?.replyActionId).toBeUndefined();
 
-    const proposed = await api.proposeReply({ tenant: "shop_baanmali", messageId: arthit!.id, text: "ขออภัยค่ะ" });
+    const proposed = await api.proposeReply({ tenant: "shop_northlight", messageId: arthit!.id, text: "ขออภัยค่ะ" });
     expect(proposed.approvalUrl.startsWith("https://web.test/approve/")).toBe(true);
     expect(Date.parse(proposed.expiresAt) - now).toBe(24 * 60 * 60 * 1000);
     const token = tokenOf(proposed.approvalUrl);
@@ -61,7 +61,7 @@ describe("the in-memory fake", () => {
     expect((await api.getApproval(token)).state).toBe("dispatching");
     now += 3000;
     expect((await api.getApproval(token)).state).toBe("confirmed");
-    const action = (await api.listActions("shop_baanmali")).find((a) => a.actionId === proposed.actionId);
+    const action = (await api.listActions("shop_northlight")).find((a) => a.actionId === proposed.actionId);
     expect(action).toMatchObject({ state: "confirmed", messageId: arthit!.id });
     expect(action?.dispatchedAt).toBeDefined();
   });
@@ -77,29 +77,29 @@ describe("the in-memory fake", () => {
 
   it("exports a workspace without secrets or link tokens, and deletes it only by its exact name once its owner says yes", async () => {
     const api = createFakeApi({ webOrigin: "https://web.test" });
-    const [message] = await api.listMessages("shop_baanmali");
-    const proposed = await api.proposeReply({ tenant: "shop_baanmali", messageId: message!.id, text: "ได้ค่ะ" });
+    const [message] = await api.listMessages("shop_northlight");
+    const proposed = await api.proposeReply({ tenant: "shop_northlight", messageId: message!.id, text: "ได้ค่ะ" });
     const token = tokenOf(proposed.approvalUrl);
 
-    const exported = await api.exportShop("shop_baanmali");
-    expect(exported.tenant).toBe("shop_baanmali");
+    const exported = await api.exportShop("shop_northlight");
+    expect(exported.tenant).toBe("shop_northlight");
     const saved = JSON.stringify(exported);
     expect(saved).toContain(message!.text);
     expect(saved).not.toContain(PRACTICE_CHANNEL_SECRET);
     expect(saved).not.toContain(token);
 
-    await expect(api.deleteShop({ tenant: "shop_baanmali", confirmName: "Baan" })).rejects.toMatchObject({
+    await expect(api.deleteShop({ tenant: "shop_northlight", confirmName: "Baan" })).rejects.toMatchObject({
       status: 409,
       code: "name_mismatch",
     });
     expect((await api.getApproval(token)).state).toBe("proposed");
 
-    const link = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     expect((await api.getApproval(token)).state).toBe("proposed");
     expect(await api.decideDeletion(deletionTokenOf(link.confirmUrl), true)).toMatchObject({ state: "deleted" });
     await expect(api.getApproval(token)).rejects.toMatchObject({ status: 404, code: "link_invalid" });
     expect((await api.listShops()).map((shop) => shop.tenant)).toEqual(["shop_sabaitea"]);
-    await expect(api.exportShop("shop_baanmali")).rejects.toMatchObject({ status: 404, code: "tenant_deleted" });
+    await expect(api.exportShop("shop_northlight")).rejects.toMatchObject({ status: 404, code: "tenant_deleted" });
   });
 
   it("refuses admin calls without an operator key", async () => {
@@ -143,13 +143,13 @@ describe("the fake, deleting workspaces as the API does", () => {
 
   it("asks the owner of a live workspace with one link, shows what goes, and deletes on their yes", async () => {
     const api = fake();
-    const link = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     expect(link).toEqual({ status: "awaiting_owner", confirmUrl: expect.stringMatching(/^https:\/\/web\.test\/delete\//),
       expiresAt: "2026-11-24T03:00:00.000Z" });
-    expect(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" })).toEqual(link);
-    expect((await api.listShops()).find((shop) => shop.tenant === "shop_baanmali")?.deletion).toEqual({
+    expect(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" })).toEqual(link);
+    expect((await api.listShops()).find((shop) => shop.tenant === "shop_northlight")?.deletion).toEqual({
       state: "awaiting_owner", confirmUrl: link.confirmUrl, expiresAt: link.expiresAt });
-    expect(await api.listMessages("shop_baanmali")).toHaveLength(7);
+    expect(await api.listMessages("shop_northlight")).toHaveLength(7);
 
     const token = deletionTokenOf(link.confirmUrl);
     expect(await api.getDeletion(token)).toEqual({ shopName: "Northlight Studio",
@@ -162,28 +162,28 @@ describe("the fake, deleting workspaces as the API does", () => {
     expect(await api.getDeletion(token)).toEqual(done);
     const second = await api.decideDeletion(token, false).catch((e: unknown) => e);
     expect(second).toMatchObject({ status: 409, code: "already_decided", deletionView: done });
-    await expect(api.listMessages("shop_baanmali")).rejects.toMatchObject({ code: "tenant_deleted" });
+    await expect(api.listMessages("shop_northlight")).rejects.toMatchObject({ code: "tenant_deleted" });
   });
 
   it("counts the owner's consent alone as live", async () => {
     const api = fake();
     const created = await api.createShop({ name: "Khao Man Gai", ownerName: "Lek" });
     expect(await api.deleteShop({ tenant: created.tenant, confirmName: "Khao Man Gai" })).toMatchObject({ tasksWiped: 0 });
-    const message = (await api.listMessages("shop_baanmali"))[0]!;
-    const reply = await api.proposeReply({ tenant: "shop_baanmali", messageId: message.id, text: "ได้ค่ะ" });
+    const message = (await api.listMessages("shop_northlight"))[0]!;
+    const reply = await api.proposeReply({ tenant: "shop_northlight", messageId: message.id, text: "ได้ค่ะ" });
     await api.giveConsent(tokenOf(reply.approvalUrl));
-    expect(isAwaitingOwner(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }))).toBe(true);
+    expect(isAwaitingOwner(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }))).toBe(true);
   });
 
   it("keeps the data when the owner says no, and a new request asks again with a new link", async () => {
     const api = fake();
-    const first = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const first = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     const kept = await api.decideDeletion(deletionTokenOf(first.confirmUrl), false);
     expect(kept).toMatchObject({ state: "declined", decidedAt: "2026-11-23T03:00:00.000Z" });
-    expect(await api.listMessages("shop_baanmali")).toHaveLength(7);
-    expect((await api.listShops()).find((shop) => shop.tenant === "shop_baanmali")?.deletion).toEqual({
+    expect(await api.listMessages("shop_northlight")).toHaveLength(7);
+    expect((await api.listShops()).find((shop) => shop.tenant === "shop_northlight")?.deletion).toEqual({
       state: "declined", confirmUrl: first.confirmUrl, expiresAt: first.expiresAt, decidedAt: kept.decidedAt });
-    const again = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const again = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     expect(again.confirmUrl).not.toBe(first.confirmUrl);
     expect((await api.getDeletion(deletionTokenOf(first.confirmUrl))).state).toBe("declined");
     expect((await api.getDeletion(deletionTokenOf(again.confirmUrl))).state).toBe("awaiting_owner");
@@ -192,21 +192,21 @@ describe("the fake, deleting workspaces as the API does", () => {
   it("lets a link expire with its confirmation, and then opens a new one", async () => {
     let now = NOW;
     const api = fake(() => now);
-    const first = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const first = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     now += 24 * 60 * 60 * 1000;
     await expect(api.getDeletion(deletionTokenOf(first.confirmUrl))).rejects.toMatchObject({ status: 410,
       code: "link_expired", deletionRequestedBy: "operator", deletionLifetimeHours: 24 });
     await expect(api.decideDeletion(deletionTokenOf(first.confirmUrl), true)).rejects.toMatchObject({ status: 410,
       deletionRequestedBy: "operator", deletionLifetimeHours: 24 });
-    expect((await api.listShops()).find((shop) => shop.tenant === "shop_baanmali")?.deletion?.state).toBe("expired");
-    const again = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    expect((await api.listShops()).find((shop) => shop.tenant === "shop_northlight")?.deletion?.state).toBe("expired");
+    const again = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     expect(again.confirmUrl).not.toBe(first.confirmUrl);
-    expect(await api.listMessages("shop_baanmali")).toHaveLength(7);
+    expect(await api.listMessages("shop_northlight")).toHaveLength(7);
   });
 
   it("keeps reply links and deletion links apart", async () => {
     const api = fake();
-    const link = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     await expect(api.getDeletion(DEMO_TOKENS.waiting)).rejects.toMatchObject({ status: 404, code: "link_invalid" });
     await expect(api.decideDeletion(DEMO_TOKENS.waiting, true)).rejects.toMatchObject({ code: "link_invalid" });
     await expect(api.getApproval(deletionTokenOf(link.confirmUrl))).rejects.toMatchObject({ code: "link_invalid" });
@@ -222,7 +222,7 @@ describe("the fake, deleting workspaces as the API does", () => {
       removeItem: (key: string) => void saved.delete(key),
     };
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test", storage });
-    const link = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     expect((await api.listShops()).map((shop) => shop.deleting)).toEqual([undefined, undefined]);
     // A practice wipe never stops part way, so the saved world is changed to hold two that did, as the API can
     // leave them: Fon said yes to Northlight Studio's, and Willow Tutoring's was recorded by an operator and went no further.
@@ -240,7 +240,7 @@ describe("the fake, deleting workspaces as the API does", () => {
     expect(await api.getDeletion(deletionTokenOf(link.confirmUrl))).toMatchObject({ state: "deleting" });
 
     expect(await api.deleteShop({ tenant: "shop_sabaitea", confirmName: "Willow Tutoring" })).toMatchObject({ tasksWiped: 0 });
-    expect(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" })).toMatchObject({ tasksWiped: 1 });
+    expect(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" })).toMatchObject({ tasksWiped: 1 });
     expect(await api.listShops()).toEqual([]);
     expect(await api.getDeletion(deletionTokenOf(link.confirmUrl))).toMatchObject({ state: "deleted" });
     // Willow Tutoring's record keeps who asked and when, as the API's does.
@@ -275,7 +275,7 @@ describe("the fake, deleting workspaces as the API does", () => {
       removeItem: (key: string) => void saved.delete(key),
     };
     const first = createFakeApi({ now: () => now, webOrigin: "https://web.test", storage });
-    const link = asked(await first.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const link = asked(await first.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     const token = deletionTokenOf(link.confirmUrl);
     // Strip requestedBy and lifetimeHours from the saved confirmation to simulate a pre-PR version-15 world.
     type SavedWorld = { confirmations: Record<string, unknown>[] };
@@ -338,8 +338,8 @@ describe("the in-memory fake, for practising the owner's page on long words and 
     const api = fake();
     // Not in the console's lists, nor among Northlight Studio's messages and replies.
     expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-    expect((await api.listMessages("shop_baanmali")).map((message) => message.id)).not.toContain("demo_msg_long_thai");
-    expect((await api.listActions("shop_baanmali")).map((action) => action.actionId)).not.toContain("act_demo_long_thai");
+    expect((await api.listMessages("shop_northlight")).map((message) => message.id)).not.toContain("demo_msg_long_thai");
+    expect((await api.listActions("shop_northlight")).map((action) => action.actionId)).not.toContain("act_demo_long_thai");
 
     // One shop's one-time permission is its own.
     await api.giveConsent(DEMO_TOKENS.longThai);
@@ -390,7 +390,7 @@ describe("the in-memory fake's LINE webhook", () => {
   it("stores a signed LINE message once and refuses a bad signature", async () => {
     const api = createFakeApi();
     const body = JSON.stringify({
-      destination: "Ubaanmalibot",
+      destination: "Unorthlightbot",
       events: [
         {
           type: "message",
@@ -403,12 +403,12 @@ describe("the in-memory fake's LINE webhook", () => {
     });
     const signature = await lineSignature(PRACTICE_CHANNEL_SECRET, body);
 
-    await expect(api.deliverLineWebhook("line_baanmali", body, "bad")).rejects.toMatchObject({ status: 401 });
+    await expect(api.deliverLineWebhook("line_northlight", body, "bad")).rejects.toMatchObject({ status: 401 });
     await expect(api.deliverLineWebhook("line_nope", body, signature)).rejects.toMatchObject({ status: 404 });
-    await api.deliverLineWebhook("line_baanmali", body, signature);
-    await api.deliverLineWebhook("line_baanmali", body, signature);
+    await api.deliverLineWebhook("line_northlight", body, signature);
+    await api.deliverLineWebhook("line_northlight", body, signature);
 
-    const stored = (await api.listMessages("shop_baanmali")).filter((m) => m.lineUserId === "Unew");
+    const stored = (await api.listMessages("shop_northlight")).filter((m) => m.lineUserId === "Unew");
     expect(stored).toHaveLength(1);
     expect(stored[0]?.text).toBe("ยังไม่ได้ไฟล์เลยค่ะ");
   });
@@ -443,7 +443,7 @@ describe("the fake's pilot gate, measured as the API measures it", () => {
     expect(gate.rules).toEqual({ trialDays: 14, priceSatang: 49900, activeWindowDays: 7 });
     expect(gate.asOf).toBe("2026-11-23T03:00:00.000Z");
     expect(gate.shops).toEqual([
-      { tenant: "shop_baanmali", name: "Northlight Studio", trialStartedAt: "2026-11-10T03:00:00.000Z", day: 14,
+      { tenant: "shop_northlight", name: "Northlight Studio", trialStartedAt: "2026-11-10T03:00:00.000Z", day: 14,
         trialEnded: false, paid: false, paidSatang: 0, activeOnDay14: "yes", lastDecisionAt: "2026-11-22T22:18:00.000Z",
         inCohort: true },
       { tenant: "shop_sabaitea", name: "Willow Tutoring", trialStartedAt: null, day: null, trialEnded: false, paid: false,
@@ -466,7 +466,7 @@ describe("the fake's pilot gate, measured as the API measures it", () => {
     expect(ended.cohort).toEqual({ counted: 1, paid: { count: 0, percent: 0, thresholdPercent: 25, met: false },
       active: { count: 1, percent: 100, thresholdPercent: 50, met: true }, status: "below_line" });
 
-    const payment = await api.recordSubscriptionPayment({ tenant: "shop_baanmali", amountSatang: 49900,
+    const payment = await api.recordSubscriptionPayment({ tenant: "shop_northlight", amountSatang: 49900,
       slipRef: "KB-1" });
     const paid = await api.getGate();
     expect(paid.shops[0]).toMatchObject({ paid: true, paidAt: payment.confirmedAt, paidSatang: 49900 });
@@ -507,40 +507,40 @@ describe("the fake's pilot gate, measured as the API measures it", () => {
   it("records subscription payments in integer satang against a slip, once per slip, newest first", async () => {
     let now = NOW;
     const api = createFakeApi({ now: () => now });
-    const first = await api.recordSubscriptionPayment({ tenant: "shop_baanmali", amountSatang: 24900,
+    const first = await api.recordSubscriptionPayment({ tenant: "shop_northlight", amountSatang: 24900,
       slipRef: "  KB-1 ", slipNote: "KBank 10:02" });
-    expect(first).toEqual({ id: expect.any(String), tenant: "shop_baanmali", amountSatang: 24900, slipRef: "KB-1",
+    expect(first).toEqual({ id: expect.any(String), tenant: "shop_northlight", amountSatang: 24900, slipRef: "KB-1",
       slipNote: "KBank 10:02", confirmedAt: "2026-11-23T03:00:00.000Z" });
     now += 60_000;
-    await api.recordSubscriptionPayment({ tenant: "shop_baanmali", amountSatang: 25000, slipRef: "SCB-7" });
+    await api.recordSubscriptionPayment({ tenant: "shop_northlight", amountSatang: 25000, slipRef: "SCB-7" });
     for (const bad of [{ amountSatang: 0 }, { amountSatang: -100 }, { amountSatang: 12.5 }, { amountSatang: Number.NaN },
       { slipRef: "  " }, { slipRef: "x".repeat(129) }, { slipNote: "x".repeat(1001) }]) {
-      await expect(api.recordSubscriptionPayment({ tenant: "shop_baanmali", amountSatang: 100, slipRef: "KB-9", ...bad }))
+      await expect(api.recordSubscriptionPayment({ tenant: "shop_northlight", amountSatang: 100, slipRef: "KB-9", ...bad }))
         .rejects.toMatchObject({ status: 400, code: "invalid_request" });
     }
-    await expect(api.recordSubscriptionPayment({ tenant: "shop_baanmali", amountSatang: 100, slipRef: " kb-1" }))
+    await expect(api.recordSubscriptionPayment({ tenant: "shop_northlight", amountSatang: 100, slipRef: " kb-1" }))
       .rejects.toMatchObject({ status: 409, code: "slip_already_recorded" });
     await expect(api.recordSubscriptionPayment({ tenant: "shop_nobody", amountSatang: 100, slipRef: "KB-2" }))
       .rejects.toMatchObject({ status: 404, code: "shop_not_found" });
-    expect((await api.listSubscriptionPayments("shop_baanmali")).map((payment) => payment.slipRef))
+    expect((await api.listSubscriptionPayments("shop_northlight")).map((payment) => payment.slipRef))
       .toEqual(["SCB-7", "KB-1"]);
     // Customers' order payments are a different ledger.
-    expect((await api.listPayments("shop_baanmali")).map((payment) => payment.orderRef)).toEqual(["NL-2301", "NL-2288"]);
+    expect((await api.listPayments("shop_northlight")).map((payment) => payment.orderRef)).toEqual(["NL-2301", "NL-2288"]);
     await expect(createFakeApi({ operatorKey: () => null }).getGate()).rejects.toMatchObject({ status: 403 });
   });
 
   it("exports subscription payments with the workspace, counts them in what a deletion takes, and deletes them", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-    await api.recordSubscriptionPayment({ tenant: "shop_baanmali", amountSatang: 49900, slipRef: "KB-1" });
-    const exported = await api.exportShop("shop_baanmali");
+    await api.recordSubscriptionPayment({ tenant: "shop_northlight", amountSatang: 49900, slipRef: "KB-1" });
+    const exported = await api.exportShop("shop_northlight");
     expect(exported.pilot).toMatchObject({ shop: { trialStartedAt: "2026-11-10T03:00:00.000Z" },
       subscriptionPayments: [expect.objectContaining({ slipRef: "KB-1", amountSatang: 49900 })] });
 
-    const link = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     const token = deletionTokenOf(link.confirmUrl);
     expect((await api.getDeletion(token)).goes).toEqual({ messages: 7, replies: 6, payments: 3, lineConnected: true });
     await api.decideDeletion(token, true);
-    await expect(api.listSubscriptionPayments("shop_baanmali")).rejects.toMatchObject({ code: "tenant_deleted" });
+    await expect(api.listSubscriptionPayments("shop_northlight")).rejects.toMatchObject({ code: "tenant_deleted" });
     expect((await api.getGate()).shops.map((shop) => shop.tenant)).toEqual(["shop_sabaitea"]);
   });
 
@@ -554,7 +554,7 @@ describe("the fake's pilot gate, measured as the API measures it", () => {
     };
     const api = createFakeApi({ now: () => NOW, storage });
     expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-    expect(await api.listSubscriptionPayments("shop_baanmali")).toEqual([]);
+    expect(await api.listSubscriptionPayments("shop_northlight")).toEqual([]);
     expect((await api.getGate()).shops).toHaveLength(2);
   });
 });
@@ -615,8 +615,8 @@ describe("the fake's audit log, kept as the API keeps it", () => {
 
   it("pages newest first with the API's cursor, and refuses a page it cannot read", async () => {
     const api = createFakeApi({ now: () => NOW });
-    const all = await api.listAudit("shop_baanmali");
-    expect(all.tenant).toBe("shop_baanmali");
+    const all = await api.listAudit("shop_northlight");
+    expect(all.tenant).toBe("shop_northlight");
     expect(all.missed).toBeNull();
     expect(all.entries.length).toBeGreaterThan(4);
     expect(all.entries.every((entry) => ENTRY_ID.test(entry.id))).toBe(true);
@@ -624,14 +624,14 @@ describe("the fake's audit log, kept as the API keeps it", () => {
     // The sample shop's history: the replies of its sample world, newest first.
     expect(all.entries[0]).toMatchObject({ action: "reply.proposed", subject: { actionId: "act_ploy" } });
 
-    const one = await api.listAudit("shop_baanmali", { limit: 2 });
+    const one = await api.listAudit("shop_northlight", { limit: 2 });
     expect(one.entries).toEqual(all.entries.slice(0, 2));
     expect(one.next).toBe(all.entries[1]!.id);
-    const two = await api.listAudit("shop_baanmali", { before: one.next!, limit: 2 });
+    const two = await api.listAudit("shop_northlight", { before: one.next!, limit: 2 });
     expect(two.entries).toEqual(all.entries.slice(2, 4));
 
     for (const query of [{ limit: 0 }, { limit: 201 }, { limit: 1.5 }, { before: "pay_2301" }]) {
-      await expect(api.listAudit("shop_baanmali", query)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+      await expect(api.listAudit("shop_northlight", query)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
     }
     await expect(api.listAudit("")).rejects.toMatchObject({ status: 400, code: "tenant_required" });
     expect(await api.listAudit("shop_nobody")).toEqual({ tenant: "shop_nobody", entries: [], next: null, missed: null });
@@ -639,22 +639,22 @@ describe("the fake's audit log, kept as the API keeps it", () => {
 
   it("records a deletion's request and its owner's answer, exports the log, and deletes it with the workspace", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-    const kept = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const kept = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(kept.confirmUrl), false);
-    const deletions = (await trail(api, "shop_baanmali")).filter((entry) => entry.action.startsWith("deletion."));
+    const deletions = (await trail(api, "shop_northlight")).filter((entry) => entry.action.startsWith("deletion."));
     expect(deletions).toEqual([
       { actor: operator, action: "deletion.requested", subject: { confirmationId: expect.any(String) },
         outcome: "awaiting_owner" },
       { actor: { kind: "owner" }, action: "deletion.decided", subject: { confirmationId: expect.any(String) },
         outcome: "declined" },
     ]);
-    const exported = await api.exportShop("shop_baanmali");
-    expect(exported.audit).toEqual({ entries: (await api.listAudit("shop_baanmali", { limit: 200 })).entries.reverse(),
+    const exported = await api.exportShop("shop_northlight");
+    expect(exported.audit).toEqual({ entries: (await api.listAudit("shop_northlight", { limit: 200 })).entries.reverse(),
       missed: null });
 
-    const again = asked(await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Northlight Studio" }));
+    const again = asked(await api.deleteShop({ tenant: "shop_northlight", confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(again.confirmUrl), true);
-    expect(await api.listAudit("shop_baanmali")).toEqual({ tenant: "shop_baanmali", entries: [], next: null,
+    expect(await api.listAudit("shop_northlight")).toEqual({ tenant: "shop_northlight", entries: [], next: null,
       missed: null });
   });
 
@@ -669,7 +669,7 @@ describe("the fake's audit log, kept as the API keeps it", () => {
     };
     const api = createFakeApi({ now: () => NOW, storage });
     expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-    expect((await api.listAudit("shop_baanmali")).entries.length).toBeGreaterThan(0);
+    expect((await api.listAudit("shop_northlight")).entries.length).toBeGreaterThan(0);
   });
 });
 
@@ -686,8 +686,8 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("starts Northlight Studio with what its sample world taught the team, a customer's two facts waiting, and Willow Tutoring with nothing", async () => {
     const api = fresh();
-    const memory = await api.getMemory("shop_baanmali");
-    expect(memory.tenant).toBe("shop_baanmali");
+    const memory = await api.getMemory("shop_northlight");
+    expect(memory.tenant).toBe("shop_northlight");
     expect(memory.facts.map((fact) => [fact.id, fact.status, fact.source.kind])).toEqual([
       ["f1", "confirmed", "owner"], ["f2", "confirmed", "document"], ["f3", "confirmed", "edits"],
       ["f4", "confirmed", "orders"], ["f5", "confirmed", "connection"], ["f6", "waiting", "customer"],
@@ -712,10 +712,10 @@ describe("the fake's memory, kept as the API keeps it", () => {
     await expect(api.rememberFact({ tenant, text: "Card 4111 1111 1111 1111" })).rejects.toMatchObject({ status: 400, code: "looks_like_card_number" });
     expect((await api.getMemory(tenant)).facts).toHaveLength(1);
     // A waiting fact is confirmed by saying it, not added twice.
-    const waiting = (await api.getMemory("shop_baanmali")).facts.find((fact) => fact.status === "waiting")!;
-    const confirmed = await api.rememberFact({ tenant: "shop_baanmali", text: waiting.text.toUpperCase() });
+    const waiting = (await api.getMemory("shop_northlight")).facts.find((fact) => fact.status === "waiting")!;
+    const confirmed = await api.rememberFact({ tenant: "shop_northlight", text: waiting.text.toUpperCase() });
     expect(confirmed).toMatchObject({ id: waiting.id, status: "confirmed" });
-    expect((await api.getMemory("shop_baanmali")).facts).toHaveLength(7);
+    expect((await api.getMemory("shop_northlight")).facts).toHaveLength(7);
   });
 
   it("holds at most 200 facts, and Forget makes room", async () => {
@@ -729,7 +729,7 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("says 'It's true' to a waiting fact, and answering a confirmed fact changes nothing", async () => {
     const api = fresh();
-    const tenant = "shop_baanmali";
+    const tenant = "shop_northlight";
     const first = await api.confirmFact({ tenant, id: "f6" });
     expect(first).toMatchObject({ id: "f6", status: "confirmed", updatedAt: NOW, source: { kind: "customer" } });
     expect(await api.confirmFact({ tenant, id: "f6" })).toEqual(first);
@@ -742,7 +742,7 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("corrects a fact: new words, confirmed, marked as corrected, keeping where it came from", async () => {
     const api = fresh();
-    const tenant = "shop_baanmali";
+    const tenant = "shop_northlight";
     const before = (await api.getMemory(tenant)).facts.find((fact) => fact.id === "f7")!;
     const corrected = await api.correctFact({ tenant, id: "f7", text: " Customers expect 15% off when they buy 5 sets " });
     expect(corrected).toEqual({ ...before, text: "Customers expect 15% off when they buy 5 sets", status: "confirmed", updatedAt: NOW, correctedAt: NOW });
@@ -754,7 +754,7 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("forgets by keeping only a fingerprint: gone from the memory, the export and the log, and not reused as an id", async () => {
     const api = fresh();
-    const tenant = "shop_baanmali";
+    const tenant = "shop_northlight";
     const text = (await api.getMemory(tenant)).facts.find((fact) => fact.id === "f2")!.text;
     expect(await api.forgetFact({ tenant, id: "f2" })).toEqual({ id: "f2" });
     await expect(api.forgetFact({ tenant, id: "f2" })).rejects.toMatchObject({ status: 404, code: "not_found" });
@@ -787,7 +787,7 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("gives each sample fact its entry, the waiting ones as waiting for the owner", async () => {
     const api = fresh();
-    const trail = await memoryTrail(api, "shop_baanmali");
+    const trail = await memoryTrail(api, "shop_northlight");
     expect(trail.map((entry) => [entry.action, entry.subject.factId, entry.outcome])).toEqual([
       ["memory.remembered", "f1", "ok"], ["memory.proposed", "f2", "ok"], ["memory.proposed", "f3", "ok"],
       ["memory.proposed", "f4", "ok"], ["memory.proposed", "f5", "ok"], ["memory.proposed", "f6", "awaiting_owner"],
@@ -798,7 +798,7 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("needs the operator key on every memory route, and a tenant", async () => {
     const api = createFakeApi({ operatorKey: () => null });
-    const tenant = "shop_baanmali";
+    const tenant = "shop_northlight";
     await expect(api.getMemory(tenant)).rejects.toMatchObject({ status: 403, code: "forbidden" });
     await expect(api.rememberFact({ tenant, text: "x" })).rejects.toMatchObject({ status: 403, code: "forbidden" });
     await expect(api.confirmFact({ tenant, id: "f6" })).rejects.toMatchObject({ status: 403, code: "forbidden" });
@@ -823,7 +823,7 @@ describe("the fake's memory, kept as the API keeps it", () => {
 
   it("exports the memory with the workspace, as the API's export does, and deletes it with the workspace", async () => {
     const api = fresh();
-    const tenant = "shop_baanmali";
+    const tenant = "shop_northlight";
     await api.forgetFact({ tenant, id: "f2" });
     const exported = (await api.exportShop(tenant)) as { memory?: unknown };
     expect(exported.memory).toEqual(await api.getMemory(tenant).then(({ facts, forgottenCount }) => ({ facts, forgottenCount })));
@@ -839,13 +839,13 @@ describe("the fake's memory, kept as the API keeps it", () => {
       removeItem: (key: string) => void saved.delete(key) };
     const api = createFakeApi({ now: () => NOW, storage });
     expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-    expect((await api.getMemory("shop_baanmali")).facts).toHaveLength(7);
+    expect((await api.getMemory("shop_northlight")).facts).toHaveLength(7);
   });
 });
 
 describe("the fake's model spend, answered as docs/model-gateway.md says", () => {
   const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 on 23 November in Bangkok
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
   const NO_CALLS = { ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 };
 
@@ -862,9 +862,9 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
   }
 
   it("gives Northlight Studio a believable month: ฿186 spent of its ฿300 cap, with one call in progress", async () => {
-    const usage = await createFakeApi({ now: () => NOW }).getModelUsage(BAAN_MALI);
+    const usage = await createFakeApi({ now: () => NOW }).getModelUsage(NORTHLIGHT);
     expect(usage).toMatchObject({
-      tenant: BAAN_MALI,
+      tenant: NORTHLIGHT,
       month: "2026-11",
       capSatang: 30000,
       capSource: "override",
@@ -914,33 +914,33 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
   it("reads the month's crossings from its calls against the cap as it now is: 80%, then all of it, none under zero", async () => {
     const api = createFakeApi({ now: () => NOW });
     // ฿186 of ฿300 is 62%.
-    expect((await api.getModelUsage(BAAN_MALI)).crossings).toEqual([]);
+    expect((await api.getModelUsage(NORTHLIGHT)).crossings).toEqual([]);
     // Of ฿200 it is 93%: the call that first took the spend to ฿160 is when 80% was reached.
-    await api.setModelCap({ tenant: BAAN_MALI, capSatang: 20000 });
-    const [near] = (await api.getModelUsage(BAAN_MALI)).crossings!;
+    await api.setModelCap({ tenant: NORTHLIGHT, capSatang: 20000 });
+    const [near] = (await api.getModelUsage(NORTHLIGHT)).crossings!;
     expect(near).toMatchObject({ percent: 80, capSatang: 20000 });
     expect(near!.spentMillisatang).toBeGreaterThanOrEqual(16_000_000);
     expect(near!.spentSatang * 1000).toBeGreaterThanOrEqual(near!.spentMillisatang);
-    const calls = (await api.getModelUsage(BAAN_MALI)).calls!;
+    const calls = (await api.getModelUsage(NORTHLIGHT)).calls!;
     expect(calls.map((call) => call.at)).toContain(near!.at);
     const before = calls.filter((call) => call.at < near!.at).reduce((sum, call) => sum + call.millisatang, 0);
     expect(before).toBeLessThan(16_000_000);
     // Of ฿180 the spend is past it too, and a cap of zero, a stop, notes nothing.
-    await api.setModelCap({ tenant: BAAN_MALI, capSatang: 18000 });
-    expect((await api.getModelUsage(BAAN_MALI)).crossings!.map((crossing) => crossing.percent)).toEqual([80, 100]);
-    await api.setModelCap({ tenant: BAAN_MALI, capSatang: 0 });
-    expect((await api.getModelUsage(BAAN_MALI)).crossings).toEqual([]);
+    await api.setModelCap({ tenant: NORTHLIGHT, capSatang: 18000 });
+    expect((await api.getModelUsage(NORTHLIGHT)).crossings!.map((crossing) => crossing.percent)).toEqual([80, 100]);
+    await api.setModelCap({ tenant: NORTHLIGHT, capSatang: 0 });
+    expect((await api.getModelUsage(NORTHLIGHT)).crossings).toEqual([]);
   });
 
   it("lists the workspaces near or at their caps, and writes the entries a lowered cap causes after the change's own", async () => {
     const api = createFakeApi({ now: () => NOW });
     expect(await api.getModelAlerts()).toEqual({ month: "2026-11", shops: [], truncated: false });
 
-    await api.setModelCap({ tenant: BAAN_MALI, capSatang: 18000 });
+    await api.setModelCap({ tenant: NORTHLIGHT, capSatang: 18000 });
     const listed = await api.getModelAlerts();
-    expect(listed.shops.map((shop) => [shop.tenant, shop.percent])).toEqual([[BAAN_MALI, 100]]);
+    expect(listed.shops.map((shop) => [shop.tenant, shop.percent])).toEqual([[NORTHLIGHT, 100]]);
     expect(listed.shops[0]!.crossings.map((crossing) => crossing.percent)).toEqual([80, 100]);
-    const log = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries.reverse().map(({ id: _id, at: _at, ...said }) => said);
+    const log = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries.reverse().map(({ id: _id, at: _at, ...said }) => said);
     expect(log.slice(-3)).toEqual([
       { actor: { kind: "operator", email: null }, action: "model.cap_set", subject: {}, outcome: "ok", amountSatang: 18000 },
       { actor: { kind: "system" }, action: "model.cap_near", subject: { month: "2026-11" }, outcome: "ok", amountSatang: 18000 },
@@ -949,9 +949,9 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
     ]);
 
     // Raised again, the shop is off the list, and a raise notes nothing.
-    await api.setModelCap({ tenant: BAAN_MALI, capSatang: 30000 });
+    await api.setModelCap({ tenant: NORTHLIGHT, capSatang: 30000 });
     expect((await api.getModelAlerts()).shops).toEqual([]);
-    const after = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries;
+    const after = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries;
     expect(after[0]).toMatchObject({ action: "model.cap_set", amountSatang: 30000 });
   });
 
@@ -965,16 +965,16 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
   it("reads any Bangkok month, which turns at midnight there, and refuses what is not a month", async () => {
     const api = createFakeApi({ now: () => NOW });
     // The cap is the shop's, not the month's: an earlier month has no calls but the same cap.
-    expect(await api.getModelUsage(BAAN_MALI, "2026-10")).toMatchObject({ month: "2026-10", capSatang: 30000,
+    expect(await api.getModelUsage(NORTHLIGHT, "2026-10")).toMatchObject({ month: "2026-10", capSatang: 30000,
       capSource: "override", spentSatang: 0, remainingSatang: 30000, counts: NO_CALLS, calls: [], holds: [] });
-    expect((await api.getModelUsage(BAAN_MALI, "2026-11")).spentSatang).toBe(18600);
+    expect((await api.getModelUsage(NORTHLIGHT, "2026-11")).spentSatang).toBe(18600);
 
     for (const [at, month] of [["2026-11-30T16:59:59Z", "2026-11"], ["2026-11-30T17:00:00Z", "2026-12"],
       ["2026-12-31T17:00:00Z", "2027-01"]] as const) {
       expect((await createFakeApi({ now: () => Date.parse(at) }).getModelUsage(SABAI_TEA)).month).toBe(month);
     }
     for (const bad of ["2026-13", "2026-00", "2026-1", "26-11", "november", "2026-11-01", " 2026-11", ""]) {
-      await expect(api.getModelUsage(BAAN_MALI, bad)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+      await expect(api.getModelUsage(NORTHLIGHT, bad)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
     }
     await expect(api.getModelUsage("")).rejects.toMatchObject({ status: 400, code: "tenant_required" });
   });
@@ -982,7 +982,7 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
   it("puts Northlight Studio's sample month inside whichever Bangkok month the practice world is made in", async () => {
     // Half an hour into December in Bangkok: the sample calls sit in December, not behind in November.
     const api = createFakeApi({ now: () => Date.parse("2026-11-30T17:30:00Z") });
-    expect(await api.getModelUsage(BAAN_MALI)).toMatchObject({ month: "2026-12", spentSatang: 18600,
+    expect(await api.getModelUsage(NORTHLIGHT)).toMatchObject({ month: "2026-12", spentSatang: 18600,
       counts: { ok: 49, failed: 1 } });
   });
 
@@ -997,8 +997,8 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
       capOverride: { capSatang: 15000, setBy: null }, remainingSatang: 15000 });
 
     // A cap under what is already spent is allowed and leaves nothing; zero is a real cap that stops every call.
-    await api.setModelCap({ tenant: BAAN_MALI, capSatang: 10000 });
-    expect(await api.getModelUsage(BAAN_MALI)).toMatchObject({ capSatang: 10000, spentSatang: 18600, remainingSatang: 0 });
+    await api.setModelCap({ tenant: NORTHLIGHT, capSatang: 10000 });
+    expect(await api.getModelUsage(NORTHLIGHT)).toMatchObject({ capSatang: 10000, spentSatang: 18600, remainingSatang: 0 });
     expect(await api.setModelCap({ tenant: SABAI_TEA, capSatang: 0 })).toMatchObject({ capSatang: 0, capSource: "override" });
     expect(await api.setModelCap({ tenant: SABAI_TEA, capSatang: 1_000_000_000 })).toMatchObject({ capSatang: 1_000_000_000 });
 
@@ -1016,12 +1016,12 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
         code: "invalid_request" });
     }
     // A body that forgot `capSatang` never clears a cap by accident.
-    await expect(api.setModelCap({ tenant: BAAN_MALI } as never)).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(api.setModelCap({ tenant: NORTHLIGHT } as never)).rejects.toMatchObject({ code: "invalid_request" });
     await expect(api.setModelCap({ tenant: "", capSatang: 100 })).rejects.toMatchObject({ status: 400, code: "tenant_required" });
     // The tenant is checked before the cap, as the API checks it.
     await expect(api.setModelCap({ tenant: "", capSatang: -1 })).rejects.toMatchObject({ code: "tenant_required" });
 
-    expect(await api.getModelUsage(BAAN_MALI)).toMatchObject({ capSatang: 30000, capOverride: { setBy: "ops@manut.test" } });
+    expect(await api.getModelUsage(NORTHLIGHT)).toMatchObject({ capSatang: 30000, capOverride: { setBy: "ops@manut.test" } });
     expect(await api.getModelUsage(SABAI_TEA)).toMatchObject({ capSatang: 20000, capSource: "default" });
     // Nothing was refused into the log either.
     const log = (await api.listAudit(SABAI_TEA, { limit: 200 })).entries;
@@ -1038,7 +1038,7 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
       { actor: { kind: "operator", email: null }, action: "model.cap_cleared", subject: {}, outcome: "ok" },
     ]);
     // Northlight Studio's sample log already holds the entry for the cap its sample world was given.
-    const sample = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries.find((entry) => entry.action === "model.cap_set");
+    const sample = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries.find((entry) => entry.action === "model.cap_set");
     expect(sample).toMatchObject({ actor: { kind: "operator", email: "ops@manut.test" }, outcome: "ok", amountSatang: 30000 });
   });
 
@@ -1055,13 +1055,13 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
     ];
     for (const [vars, setting] of cases) {
       const api = createFakeApi({ now: () => NOW, modelGateway: { vars } });
-      await expect(api.getModelUsage(BAAN_MALI)).rejects.toMatchObject({ status: 503, code: "not_configured", setting });
-      await expect(api.setModelCap({ tenant: BAAN_MALI, capSatang: 1000 })).rejects.toMatchObject({ status: 503,
+      await expect(api.getModelUsage(NORTHLIGHT)).rejects.toMatchObject({ status: 503, code: "not_configured", setting });
+      await expect(api.setModelCap({ tenant: NORTHLIGHT, capSatang: 1000 })).rejects.toMatchObject({ status: 503,
         code: "not_configured", setting });
     }
     // The cap is checked before the settings are read, as in the API.
     const broken = createFakeApi({ now: () => NOW, modelGateway: { vars: { MODEL_SATANG_PER_USD: "x" } } });
-    await expect(broken.setModelCap({ tenant: BAAN_MALI, capSatang: -1 })).rejects.toMatchObject({ code: "invalid_request" });
+    await expect(broken.setModelCap({ tenant: NORTHLIGHT, capSatang: -1 })).rejects.toMatchObject({ code: "invalid_request" });
   });
 
   it("takes the default cap from MODEL_DEFAULT_CAP_SATANG, and answers 503 meter_unavailable when the meter is down", async () => {
@@ -1074,8 +1074,8 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
     expect(await stopped.getModelUsage(SABAI_TEA)).toMatchObject({ capSatang: 0, remainingSatang: 0 });
 
     const down = createFakeApi({ now: () => NOW, modelGateway: { meterUnavailable: true } });
-    await expect(down.getModelUsage(BAAN_MALI)).rejects.toMatchObject({ status: 503, code: "meter_unavailable" });
-    await expect(down.setModelCap({ tenant: BAAN_MALI, capSatang: 1000 })).rejects.toMatchObject({ status: 503,
+    await expect(down.getModelUsage(NORTHLIGHT)).rejects.toMatchObject({ status: 503, code: "meter_unavailable" });
+    await expect(down.setModelCap({ tenant: NORTHLIGHT, capSatang: 1000 })).rejects.toMatchObject({ status: 503,
       code: "meter_unavailable" });
     // Refusals that need no meter still come first.
     await expect(down.getModelUsage("")).rejects.toMatchObject({ code: "tenant_required" });
@@ -1083,16 +1083,16 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
 
   it("refuses both routes without an operator key", async () => {
     const api = createFakeApi({ operatorKey: () => null });
-    await expect(api.getModelUsage(BAAN_MALI)).rejects.toMatchObject({ status: 403, code: "forbidden" });
-    await expect(api.setModelCap({ tenant: BAAN_MALI, capSatang: 1000 })).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    await expect(api.getModelUsage(NORTHLIGHT)).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    await expect(api.setModelCap({ tenant: NORTHLIGHT, capSatang: 1000 })).rejects.toMatchObject({ status: 403, code: "forbidden" });
   });
 
   it("takes a workspace's meter and its cap with it when the workspace is deleted", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-    const link = asked(await api.deleteShop({ tenant: BAAN_MALI, confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: NORTHLIGHT, confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(link.confirmUrl), true);
     // As the API's meter, wiped with the rest of the shop's object: an empty month on the default cap.
-    expect(await api.getModelUsage(BAAN_MALI)).toMatchObject({ capSatang: 20000, capSource: "default", capOverride: null,
+    expect(await api.getModelUsage(NORTHLIGHT)).toMatchObject({ capSatang: 20000, capSource: "default", capOverride: null,
       spentSatang: 0, heldSatang: 0, counts: NO_CALLS, calls: [], holds: [] });
   });
 
@@ -1114,7 +1114,7 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
       kept.saved.set("manut.pilot.fake.v1", JSON.stringify(saved));
       const api = createFakeApi({ now: () => NOW, storage: kept.storage });
       expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-      expect((await api.getModelUsage(BAAN_MALI)).spentSatang).toBe(18600);
+      expect((await api.getModelUsage(NORTHLIGHT)).spentSatang).toBe(18600);
     }
   });
 });
@@ -1124,7 +1124,7 @@ describe("the fake's model spend, answered as docs/model-gateway.md says", () =>
 describe("the fake's people, kept as the API keeps them", () => {
   const NOW = Date.parse("2026-11-23T03:00:00Z");
   const DAY = 24 * 60 * 60 * 1000;
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
   const fresh = (now = () => NOW) => createFakeApi({ now, webOrigin: "https://web.test" });
   const operator = { kind: "operator", email: null };
@@ -1158,8 +1158,8 @@ describe("the fake's people, kept as the API keeps them", () => {
 
   it("starts Northlight Studio with Fon, Mint covering for her, Beam invited and a note Mint passed on, and Willow Tutoring with Dao alone", async () => {
     const api = fresh();
-    expect(await api.getPeople(BAAN_MALI)).toEqual({
-      tenant: BAAN_MALI,
+    expect(await api.getPeople(NORTHLIGHT)).toEqual({
+      tenant: NORTHLIGHT,
       owner: { name: "Fon", account: { id: "owner-fon", linkedAt: "2026-11-12T03:00:00.000Z", devices: 2 } },
       helpers: [{ id: "helper-mint", name: "Mint", identity: mint, joinedAt: "2026-11-13T03:05:00.000Z", devices: 2 }],
       invites: [
@@ -1239,12 +1239,12 @@ describe("the fake's people, kept as the API keeps them", () => {
 
   it("refuses a second open invite for the same account and an invite for a current helper, comparing emails without case", async () => {
     const api = fresh();
-    await expect(api.createInvite({ tenant: BAAN_MALI, name: "Beam again", identity: beam })).rejects
+    await expect(api.createInvite({ tenant: NORTHLIGHT, name: "Beam again", identity: beam })).rejects
       .toMatchObject({ status: 409, code: "already_invited" });
     // A LINE account id is compared exactly, so another capitalisation is another account.
-    expect(await api.createInvite({ tenant: BAAN_MALI, name: "Beam B", identity: { kind: "line", id: "Beam.Baanmali" } }))
+    expect(await api.createInvite({ tenant: NORTHLIGHT, name: "Beam B", identity: { kind: "line", id: "Beam.Northlight" } }))
       .toMatchObject({ invite: { status: "pending" } });
-    await expect(api.createInvite({ tenant: BAAN_MALI, name: "Mint again",
+    await expect(api.createInvite({ tenant: NORTHLIGHT, name: "Mint again",
       identity: { kind: "email", address: " MINT@northlight.EXAMPLE " } })).rejects.toMatchObject({ status: 409, code: "already_helper" });
     await api.createInvite({ tenant: SABAI_TEA, name: "Kai", identity: kai });
     await expect(api.createInvite({ tenant: SABAI_TEA, name: "Kai again",
@@ -1267,53 +1267,53 @@ describe("the fake's people, kept as the API keeps them", () => {
 
   it("cancels an invite that waits, once, and refuses what the API refuses", async () => {
     const api = fresh();
-    const cancelled = await api.revokeInvite({ tenant: BAAN_MALI, inviteId: "inv-beam" });
+    const cancelled = await api.revokeInvite({ tenant: NORTHLIGHT, inviteId: "inv-beam" });
     expect(cancelled).toEqual({ invite: { id: "inv-beam", name: "Beam", identity: beam, status: "revoked",
       createdAt: "2026-11-23T01:00:00.000Z", expiresAt: "2026-11-30T01:00:00.000Z" } });
-    expect((await api.getPeople(BAAN_MALI)).invites.find((invite) => invite.id === "inv-beam")).toEqual(cancelled.invite);
+    expect((await api.getPeople(NORTHLIGHT)).invites.find((invite) => invite.id === "inv-beam")).toEqual(cancelled.invite);
     // Cancelled and used invites cannot be cancelled again; an id the shop does not hold is unknown.
     for (const inviteId of ["inv-beam", "inv-mint"]) {
-      await expect(api.revokeInvite({ tenant: BAAN_MALI, inviteId })).rejects.toMatchObject({ status: 409, code: "not_pending" });
+      await expect(api.revokeInvite({ tenant: NORTHLIGHT, inviteId })).rejects.toMatchObject({ status: 409, code: "not_pending" });
     }
-    await expect(api.revokeInvite({ tenant: BAAN_MALI, inviteId: "inv-nobody" })).rejects
+    await expect(api.revokeInvite({ tenant: NORTHLIGHT, inviteId: "inv-nobody" })).rejects
       .toMatchObject({ status: 404, code: "unknown_invite" });
     await expect(api.revokeInvite({ tenant: SABAI_TEA, inviteId: "inv-beam" })).rejects
       .toMatchObject({ status: 404, code: "unknown_invite" });
-    await expect(api.revokeInvite({ tenant: BAAN_MALI, inviteId: 5 as never })).rejects
+    await expect(api.revokeInvite({ tenant: NORTHLIGHT, inviteId: 5 as never })).rejects
       .toMatchObject({ status: 400, code: "invalid_request" });
-    expect((await peopleTrail(api, BAAN_MALI)).filter((entry) => entry.action === "invite.revoked")).toEqual([
+    expect((await peopleTrail(api, NORTHLIGHT)).filter((entry) => entry.action === "invite.revoked")).toEqual([
       { actor: fonDid, action: "invite.revoked", subject: { inviteId: "inv-tum" }, outcome: "ok" },
       { actor: operator, action: "invite.revoked", subject: { inviteId: "inv-beam" }, outcome: "ok" }]);
   });
 
   it("removes a helper, ending their cover and sessions in the same step, and keeps their name for the log", async () => {
     const api = fresh();
-    expect(await api.removeHelper({ tenant: BAAN_MALI, helperId: "helper-mint" })).toEqual({ removed: "helper-mint",
+    expect(await api.removeHelper({ tenant: NORTHLIGHT, helperId: "helper-mint" })).toEqual({ removed: "helper-mint",
       sessionsEnded: 2, invitesRevoked: [], coverEnded: true });
-    const people = await api.getPeople(BAAN_MALI);
+    const people = await api.getPeople(NORTHLIGHT);
     expect(people.helpers).toEqual([]);
     expect(people.away).toBeNull();
     expect(people.removed).toEqual([{ id: "helper-ice", name: "Ice" }, { id: "helper-mint", name: "Mint" }]);
     // What Mint passed on stays, with Mint's name.
     expect(people.passedOn).toEqual([expect.objectContaining({ by: "helper-mint", name: "Mint" })]);
-    await expect(api.removeHelper({ tenant: BAAN_MALI, helperId: "helper-mint" })).rejects
+    await expect(api.removeHelper({ tenant: NORTHLIGHT, helperId: "helper-mint" })).rejects
       .toMatchObject({ status: 404, code: "not_a_helper" });
-    await expect(api.removeHelper({ tenant: BAAN_MALI, helperId: 7 as never })).rejects
+    await expect(api.removeHelper({ tenant: NORTHLIGHT, helperId: 7 as never })).rejects
       .toMatchObject({ status: 400, code: "invalid_request" });
-    expect((await peopleTrail(api, BAAN_MALI)).filter((entry) => entry.action === "helper.removed")).toEqual([
+    expect((await peopleTrail(api, NORTHLIGHT)).filter((entry) => entry.action === "helper.removed")).toEqual([
       { actor: fonDid, action: "helper.removed", subject: { helperId: "helper-ice" }, outcome: "ok" },
       { actor: operator, action: "helper.removed", subject: { helperId: "helper-mint" }, outcome: "ok" }]);
     // A removed helper can be invited again, as a new helper.
-    expect(await api.createInvite({ tenant: BAAN_MALI, name: "Mint", identity: mint })).toMatchObject({ invite: { status: "pending" } });
+    expect(await api.createInvite({ tenant: NORTHLIGHT, name: "Mint", identity: mint })).toMatchObject({ invite: { status: "pending" } });
   });
 
   it("sets cover until a date in the future, says when it is over, and clears it, recording only what changed", async () => {
     let now = NOW;
     const api = fresh(() => now);
     const until = "2026-11-30T16:59:59.000Z";
-    expect(await api.setAway({ tenant: BAAN_MALI, helperId: "helper-mint", until })).toEqual({
+    expect(await api.setAway({ tenant: NORTHLIGHT, helperId: "helper-mint", until })).toEqual({
       away: { helperId: "helper-mint", name: "Mint", until, inForce: true } });
-    expect((await api.getPeople(BAAN_MALI)).away).toEqual({ helperId: "helper-mint", name: "Mint", until, inForce: true });
+    expect((await api.getPeople(NORTHLIGHT)).away).toEqual({ helperId: "helper-mint", name: "Mint", until, inForce: true });
 
     const refusals: [object, number, string][] = [
       [{ helperId: "helper-mint", until: "2026-11-23T03:00:00.000Z" }, 400, "bad_date"],
@@ -1324,19 +1324,19 @@ describe("the fake's people, kept as the API keeps them", () => {
       [{ helperId: 5, until }, 400, "invalid_request"],
     ];
     for (const [input, status, code] of refusals) {
-      await expect(api.setAway({ tenant: BAAN_MALI, ...input } as never)).rejects.toMatchObject({ status, code });
+      await expect(api.setAway({ tenant: NORTHLIGHT, ...input } as never)).rejects.toMatchObject({ status, code });
     }
-    expect((await api.getPeople(BAAN_MALI)).away).toMatchObject({ until });
+    expect((await api.getPeople(NORTHLIGHT)).away).toMatchObject({ until });
 
     // Cover holds until its date exactly, and stays on record, no longer in force, until it is cleared.
     now = Date.parse(until);
-    expect((await api.getPeople(BAAN_MALI)).away).toEqual({ helperId: "helper-mint", name: "Mint", until, inForce: false });
-    expect(await api.clearAway({ tenant: BAAN_MALI })).toEqual({ away: null });
-    expect((await api.getPeople(BAAN_MALI)).away).toBeNull();
-    const written = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries.length;
-    expect(await api.clearAway({ tenant: BAAN_MALI })).toEqual({ away: null });
-    expect((await api.listAudit(BAAN_MALI, { limit: 200 })).entries.length).toBe(written);
-    expect((await peopleTrail(api, BAAN_MALI)).filter((entry) => entry.action.startsWith("away."))).toEqual([
+    expect((await api.getPeople(NORTHLIGHT)).away).toEqual({ helperId: "helper-mint", name: "Mint", until, inForce: false });
+    expect(await api.clearAway({ tenant: NORTHLIGHT })).toEqual({ away: null });
+    expect((await api.getPeople(NORTHLIGHT)).away).toBeNull();
+    const written = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries.length;
+    expect(await api.clearAway({ tenant: NORTHLIGHT })).toEqual({ away: null });
+    expect((await api.listAudit(NORTHLIGHT, { limit: 200 })).entries.length).toBe(written);
+    expect((await peopleTrail(api, NORTHLIGHT)).filter((entry) => entry.action.startsWith("away."))).toEqual([
       // Ice's cover, set from the shop's own session and ended by Fon before Ice was removed, then Mint's from the sample.
       { actor: ownSession, action: "away.set", subject: { helperId: "helper-ice" }, outcome: "ok" },
       { actor: fonDid, action: "away.cleared", subject: { helperId: "helper-ice" }, outcome: "ok" },
@@ -1349,7 +1349,7 @@ describe("the fake's people, kept as the API keeps them", () => {
   it("starts the log with what the sample people did, by ids only", async () => {
     const api = fresh();
     const mintDid = { kind: "helper", id: "helper-mint" };
-    expect(await peopleTrail(api, BAAN_MALI)).toEqual([
+    expect(await peopleTrail(api, NORTHLIGHT)).toEqual([
       { actor: operator, action: "invite.created", subject: { inviteId: "inv-mint" }, outcome: "ok" },
       { actor: mintDid, action: "helper.joined", subject: { inviteId: "inv-mint", helperId: "helper-mint" }, outcome: "ok" },
       // Fon cancelled Tum's invite; an operator invited Ice, who joined, was set to cover from the shop's own session, had the
@@ -1367,36 +1367,36 @@ describe("the fake's people, kept as the API keeps them", () => {
       { actor: mintDid, action: "helper.session_ended", subject: { helperId: "helper-mint" }, outcome: "ok" },
       { actor: mintDid, action: "helper.session_opened", subject: { helperId: "helper-mint" }, outcome: "ok" },
       { actor: operator, action: "away.set", subject: { helperId: "helper-mint" }, outcome: "ok" },
-      { actor: mintDid, action: "request.passed_on", subject: { requestId: "req_refund", taskId: "task_shop_baanmali" },
+      { actor: mintDid, action: "request.passed_on", subject: { requestId: "req_refund", taskId: "task_shop_northlight" },
         outcome: "ok" },
       { actor: operator, action: "invite.created", subject: { inviteId: "inv-beam" }, outcome: "ok" },
     ]);
-    const written = JSON.stringify(await api.listAudit(BAAN_MALI, { limit: 200 }));
+    const written = JSON.stringify(await api.listAudit(NORTHLIGHT, { limit: 200 }));
     for (const private_ of ["Mint", "mint@northlight", "Beam", "beam.northlight", "broken jar", "Tum", "tum.northlight", "Ice",
       "ice@northlight"]) expect(written).not.toContain(private_);
     // The newest entry is still the newest reply of the sample world.
-    expect((await api.listAudit(BAAN_MALI)).entries[0]).toMatchObject({ action: "reply.proposed" });
+    expect((await api.listAudit(NORTHLIGHT)).entries[0]).toMatchObject({ action: "reply.proposed" });
   });
 
   it("exports the people with the workspace, and deletes them with it", async () => {
     const api = fresh();
-    const exported = await api.exportShop(BAAN_MALI);
+    const exported = await api.exportShop(NORTHLIGHT);
     expect(exported.people).toMatchObject({ names: { "helper-mint": "Mint", "inv-beam": "Beam" },
-      state: { shop: BAAN_MALI, ownerId: "owner", helpers: [expect.objectContaining({ id: "helper-mint" })] } });
+      state: { shop: NORTHLIGHT, ownerId: "owner", helpers: [expect.objectContaining({ id: "helper-mint" })] } });
     expect((await api.exportShop(SABAI_TEA)).people).toEqual({ names: {}, ownerAccount: null,
       state: { shop: SABAI_TEA, ownerId: "owner", helpers: [], invites: [], away: null, passedOn: [], removed: [] } });
-    const link = asked(await api.deleteShop({ tenant: BAAN_MALI, confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: NORTHLIGHT, confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(link.confirmUrl), true);
-    await expect(api.getPeople(BAAN_MALI)).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
+    await expect(api.getPeople(NORTHLIGHT)).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
   });
 
   it("keeps people changed in practice across a reload, and starts again on reset", async () => {
     const { storage } = kept();
-    await createFakeApi({ now: () => NOW, storage }).removeHelper({ tenant: BAAN_MALI, helperId: "helper-mint" });
+    await createFakeApi({ now: () => NOW, storage }).removeHelper({ tenant: NORTHLIGHT, helperId: "helper-mint" });
     const reloaded = createFakeApi({ now: () => NOW, storage });
-    expect((await reloaded.getPeople(BAAN_MALI)).helpers).toEqual([]);
+    expect((await reloaded.getPeople(NORTHLIGHT)).helpers).toEqual([]);
     reloaded.reset();
-    expect((await reloaded.getPeople(BAAN_MALI)).helpers).toHaveLength(1);
+    expect((await reloaded.getPeople(NORTHLIGHT)).helpers).toHaveLength(1);
   });
 
   it("replaces a practice world saved before people existed, whether it is a version behind or only lacks them", async () => {
@@ -1405,32 +1405,32 @@ describe("the fake's people, kept as the API keeps them", () => {
     for (const change of [{ version: 7, people: undefined }, { people: undefined }]) {
       const { saved, storage } = kept();
       const first = createFakeApi({ now: () => NOW, storage });
-      await first.removeHelper({ tenant: BAAN_MALI, helperId: "helper-mint" });
+      await first.removeHelper({ tenant: NORTHLIGHT, helperId: "helper-mint" });
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
       const api = createFakeApi({ now: () => NOW, storage });
       // The world was read as a fresh one: Mint is back, and the shops are the sample's.
       expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-      expect((await api.getPeople(BAAN_MALI)).helpers.map((helper) => helper.name)).toEqual(["Mint"]);
+      expect((await api.getPeople(NORTHLIGHT)).helpers.map((helper) => helper.name)).toEqual(["Mint"]);
     }
   });
 
   it("refuses every people route without an operator key", async () => {
     const api = createFakeApi({ operatorKey: () => null });
     for (const call of [
-      () => api.getPeople(BAAN_MALI),
-      () => api.createInvite({ tenant: BAAN_MALI, name: "Beam", identity: beam }),
-      () => api.revokeInvite({ tenant: BAAN_MALI, inviteId: "inv-beam" }),
-      () => api.removeHelper({ tenant: BAAN_MALI, helperId: "helper-mint" }),
-      () => api.setAway({ tenant: BAAN_MALI, helperId: "helper-mint", until: "2030-01-01T00:00:00.000Z" }),
-      () => api.clearAway({ tenant: BAAN_MALI }),
+      () => api.getPeople(NORTHLIGHT),
+      () => api.createInvite({ tenant: NORTHLIGHT, name: "Beam", identity: beam }),
+      () => api.revokeInvite({ tenant: NORTHLIGHT, inviteId: "inv-beam" }),
+      () => api.removeHelper({ tenant: NORTHLIGHT, helperId: "helper-mint" }),
+      () => api.setAway({ tenant: NORTHLIGHT, helperId: "helper-mint", until: "2030-01-01T00:00:00.000Z" }),
+      () => api.clearAway({ tenant: NORTHLIGHT }),
     ]) await expect(call()).rejects.toMatchObject({ status: 403, code: "forbidden" });
   });
 });
 
 describe("the fake's worker jobs, read as GET /v1/admin/workers/drafts reads them", () => {
   const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 on 23 November in Bangkok
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
   const JOB = /^worker-task-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -1447,8 +1447,8 @@ describe("the fake's worker jobs, read as GET /v1/admin/workers/drafts reads the
   }
 
   it("gives Northlight Studio a believable run of jobs, newest first, with each way a job can end that Nam, Pim and Ton reach", async () => {
-    const { tenant, jobs, next } = await createFakeApi({ now: () => NOW }).listWorkerJobs(BAAN_MALI);
-    expect(tenant).toBe(BAAN_MALI);
+    const { tenant, jobs, next } = await createFakeApi({ now: () => NOW }).listWorkerJobs(NORTHLIGHT);
+    expect(tenant).toBe(NORTHLIGHT);
     expect(next).toBeNull();
     expect(jobs).toHaveLength(7);
     expect(jobs.every((job) => JOB.test(job.taskId))).toBe(true);
@@ -1494,24 +1494,24 @@ describe("the fake's worker jobs, read as GET /v1/admin/workers/drafts reads the
 
   it("pages newest first by a job's task id, and refuses what the API refuses, in the API's order", async () => {
     const api = createFakeApi({ now: () => NOW });
-    const everything = (await api.listWorkerJobs(BAAN_MALI)).jobs;
-    const first = await api.listWorkerJobs(BAAN_MALI, { limit: 3 });
+    const everything = (await api.listWorkerJobs(NORTHLIGHT)).jobs;
+    const first = await api.listWorkerJobs(NORTHLIGHT, { limit: 3 });
     expect(first.jobs).toEqual(everything.slice(0, 3));
     expect(first.next).toBe(everything[2]!.taskId);
-    const second = await api.listWorkerJobs(BAAN_MALI, { limit: 3, before: first.next! });
+    const second = await api.listWorkerJobs(NORTHLIGHT, { limit: 3, before: first.next! });
     expect(second.jobs).toEqual(everything.slice(3, 6));
     expect(second.next).toBe(everything[5]!.taskId);
-    const third = await api.listWorkerJobs(BAAN_MALI, { limit: 3, before: second.next! });
-    expect(third).toEqual({ tenant: BAAN_MALI, jobs: everything.slice(6), next: null });
+    const third = await api.listWorkerJobs(NORTHLIGHT, { limit: 3, before: second.next! });
+    expect(third).toEqual({ tenant: NORTHLIGHT, jobs: everything.slice(6), next: null });
 
     await expect(api.listWorkerJobs("")).rejects.toMatchObject({ status: 400, code: "tenant_required" });
     for (const limit of [0, 26, 1.5, -1, Number.NaN]) {
-      await expect(api.listWorkerJobs(BAAN_MALI, { limit })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+      await expect(api.listWorkerJobs(NORTHLIGHT, { limit })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
     }
     for (const before of ["nope", "pilot-task-6a7c1f00-0000-4000-8000-000000000001", `${everything[0]!.taskId}\n`,
       // Well formed, but none of the shop's jobs.
       "worker-task-00000000-0000-4000-8000-000000000000"]) {
-      await expect(api.listWorkerJobs(BAAN_MALI, { before })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
+      await expect(api.listWorkerJobs(NORTHLIGHT, { before })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
     }
     // The page is checked before the shop is read, so a bad size for a tenant that is no shop is still a 400.
     await expect(api.listWorkerJobs("shop_nobody", { limit: 0 })).rejects.toMatchObject({ status: 400, code: "invalid_request" });
@@ -1519,19 +1519,19 @@ describe("the fake's worker jobs, read as GET /v1/admin/workers/drafts reads the
   });
 
   it("refuses the route without an operator key", async () => {
-    await expect(createFakeApi({ operatorKey: () => null }).listWorkerJobs(BAAN_MALI)).rejects.toMatchObject({ status: 403,
+    await expect(createFakeApi({ operatorKey: () => null }).listWorkerJobs(NORTHLIGHT)).rejects.toMatchObject({ status: 403,
       code: "forbidden" });
   });
 
   it("takes a workspace's jobs with it when the workspace is deleted", async () => {
     const kept = memory();
     const api = createFakeApi({ now: () => NOW, storage: kept.storage, webOrigin: "https://web.test" });
-    const link = asked(await api.deleteShop({ tenant: BAAN_MALI, confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: NORTHLIGHT, confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(link.confirmUrl), true);
-    await expect(api.listWorkerJobs(BAAN_MALI)).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
+    await expect(api.listWorkerJobs(NORTHLIGHT)).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
     // Gone from what is stored, not only hidden behind the missing shop.
     const world = JSON.parse(kept.saved.get("manut.pilot.fake.v1")!) as { workers: { tenant: string }[] };
-    expect(world.workers.filter((job) => job.tenant === BAAN_MALI)).toEqual([]);
+    expect(world.workers.filter((job) => job.tenant === NORTHLIGHT)).toEqual([]);
   });
 
   it("replaces a practice world saved before the workers' jobs were kept, whether it is a version behind or only lacks them", async () => {
@@ -1543,7 +1543,7 @@ describe("the fake's worker jobs, read as GET /v1/admin/workers/drafts reads the
       kept.saved.set("manut.pilot.fake.v1", JSON.stringify(saved));
       const api = createFakeApi({ now: () => NOW, storage: kept.storage });
       expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
-      expect((await api.listWorkerJobs(BAAN_MALI)).jobs).toHaveLength(7);
+      expect((await api.listWorkerJobs(NORTHLIGHT)).jobs).toHaveLength(7);
     }
   });
 });
@@ -1553,7 +1553,7 @@ describe("the fake's worker jobs, read as GET /v1/admin/workers/drafts reads the
 // exported with the shop and deleted with it. The practice world holds the codes an owner's app might have shown.
 describe("the fake's owner link, kept as the API keeps it", () => {
   const NOW = Date.parse("2026-11-23T03:00:00Z");
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
   const fresh = (now = () => NOW) => createFakeApi({ now });
   const operator = { kind: "operator", email: null };
@@ -1579,11 +1579,11 @@ describe("the fake's owner link, kept as the API keeps it", () => {
 
   it("starts Northlight Studio linked to Fon's account on two devices, and Willow Tutoring with no account, by ids only in the log", async () => {
     const api = fresh();
-    expect((await api.getPeople(BAAN_MALI)).owner).toEqual({ name: "Fon",
+    expect((await api.getPeople(NORTHLIGHT)).owner).toEqual({ name: "Fon",
       account: { id: "owner-fon", linkedAt: "2026-11-12T03:00:00.000Z", devices: 2 } });
     expect((await api.getPeople(SABAI_TEA)).owner).toEqual({ name: "Dao", account: null });
     const fonDid = { kind: "owner", id: "owner-fon" };
-    expect(await linkTrail(api, BAAN_MALI)).toEqual([
+    expect(await linkTrail(api, NORTHLIGHT)).toEqual([
       { actor: operator, action: "owner.linked", subject: { ownerAccountId: "owner-fon" }, outcome: "ok" },
       { actor: fonDid, action: "owner.session_opened", subject: { ownerAccountId: "owner-fon" }, outcome: "ok" },
       // A device that signed in and out again; the two still open are the first and the one of three days ago.
@@ -1592,8 +1592,8 @@ describe("the fake's owner link, kept as the API keeps it", () => {
       { actor: fonDid, action: "owner.session_opened", subject: { ownerAccountId: "owner-fon" }, outcome: "ok" },
     ]);
     // The newest entry is still the newest reply of the sample world, and the log never names the account itself.
-    expect((await api.listAudit(BAAN_MALI)).entries[0]).toMatchObject({ action: "reply.proposed" });
-    expect(JSON.stringify(await api.listAudit(BAAN_MALI, { limit: 200 }))).not.toContain("apple:");
+    expect((await api.listAudit(NORTHLIGHT)).entries[0]).toMatchObject({ action: "reply.proposed" });
+    expect(JSON.stringify(await api.listAudit(NORTHLIGHT, { limit: 200 }))).not.toContain("apple:");
   });
 
   it("links the account a code names, typed in any case with or without the dash, once, and logs only the link's id", async () => {
@@ -1638,32 +1638,32 @@ describe("the fake's owner link, kept as the API keeps it", () => {
   it("keeps one account per workspace: another's code is used up and refused, and the same account's changes and records nothing", async () => {
     const api = fresh();
     // Fon's account is already Northlight Studio's: her new code answers the link it has, and writes nothing.
-    expect(await api.linkOwner({ tenant: BAAN_MALI, code: fon })).toEqual({ tenant: BAAN_MALI,
+    expect(await api.linkOwner({ tenant: NORTHLIGHT, code: fon })).toEqual({ tenant: NORTHLIGHT,
       ownerAccount: { id: "owner-fon", linkedAt: "2026-11-12T03:00:00.000Z" } });
-    expect((await linkTrail(api, BAAN_MALI)).filter((entry) => entry.action === "owner.linked")).toHaveLength(1);
-    expect((await api.getPeople(BAAN_MALI)).owner.account?.devices).toBe(2);
+    expect((await linkTrail(api, NORTHLIGHT)).filter((entry) => entry.action === "owner.linked")).toHaveLength(1);
+    expect((await api.getPeople(NORTHLIGHT)).owner.account?.devices).toBe(2);
     // Another account's code is refused, and used up all the same.
-    await expect(api.linkOwner({ tenant: BAAN_MALI, code: guest })).rejects.toMatchObject({ status: 409, code: "already_linked" });
+    await expect(api.linkOwner({ tenant: NORTHLIGHT, code: guest })).rejects.toMatchObject({ status: 409, code: "already_linked" });
     await expect(api.linkOwner({ tenant: SABAI_TEA, code: guest })).rejects.toMatchObject({ status: 404, code: "unknown_code" });
-    expect((await api.getPeople(BAAN_MALI)).owner.account?.id).toBe("owner-fon");
-    expect((await linkTrail(api, BAAN_MALI)).filter((entry) => entry.action === "owner.linked")).toHaveLength(1);
+    expect((await api.getPeople(NORTHLIGHT)).owner.account?.id).toBe("owner-fon");
+    expect((await linkTrail(api, NORTHLIGHT)).filter((entry) => entry.action === "owner.linked")).toHaveLength(1);
   });
 
   it("unlinks the account, ending its sessions in the same step, and logs only the link's id", async () => {
     const api = fresh();
-    expect(await api.unlinkOwner({ tenant: BAAN_MALI })).toEqual({ tenant: BAAN_MALI, unlinked: "owner-fon", sessionsEnded: 2 });
-    expect((await api.getPeople(BAAN_MALI)).owner).toEqual({ name: "Fon", account: null });
-    expect((await linkTrail(api, BAAN_MALI)).filter((entry) => entry.action === "owner.unlinked")).toEqual([
+    expect(await api.unlinkOwner({ tenant: NORTHLIGHT })).toEqual({ tenant: NORTHLIGHT, unlinked: "owner-fon", sessionsEnded: 2 });
+    expect((await api.getPeople(NORTHLIGHT)).owner).toEqual({ name: "Fon", account: null });
+    expect((await linkTrail(api, NORTHLIGHT)).filter((entry) => entry.action === "owner.unlinked")).toEqual([
       { actor: operator, action: "owner.unlinked", subject: { ownerAccountId: "owner-fon" }, outcome: "ok" }]);
     // Unlinking again, or a shop never linked, finds nothing; the shop checks come first, as they do in the API.
-    await expect(api.unlinkOwner({ tenant: BAAN_MALI })).rejects.toMatchObject({ status: 404, code: "not_linked" });
+    await expect(api.unlinkOwner({ tenant: NORTHLIGHT })).rejects.toMatchObject({ status: 404, code: "not_linked" });
     await expect(api.unlinkOwner({ tenant: SABAI_TEA })).rejects.toMatchObject({ status: 404, code: "not_linked" });
     await expect(api.unlinkOwner({ tenant: "shop_nobody" })).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
     await expect(api.unlinkOwner({ tenant: "" })).rejects.toMatchObject({ status: 400, code: "tenant_required" });
     // Linking again makes a new link, with no device on it yet; the old one's sessions stay ended.
-    const again = await api.linkOwner({ tenant: BAAN_MALI, code: fon });
+    const again = await api.linkOwner({ tenant: NORTHLIGHT, code: fon });
     expect(again.ownerAccount.id).not.toBe("owner-fon");
-    expect((await api.getPeople(BAAN_MALI)).owner.account).toEqual({ id: again.ownerAccount.id,
+    expect((await api.getPeople(NORTHLIGHT)).owner.account).toEqual({ id: again.ownerAccount.id,
       linkedAt: "2026-11-23T03:00:00.000Z", devices: 0 });
   });
 
@@ -1672,23 +1672,23 @@ describe("the fake's owner link, kept as the API keeps it", () => {
     const linked = (await api.linkOwner({ tenant: SABAI_TEA, code: dao })).ownerAccount;
     await api.createInvite({ tenant: SABAI_TEA, name: "Kai", identity: { kind: "email", address: "kai@sabai.example" } });
     expect((await api.getPeople(SABAI_TEA)).owner.account).toMatchObject({ id: linked.id, devices: 0 });
-    await api.removeHelper({ tenant: BAAN_MALI, helperId: "helper-mint" });
-    await api.clearAway({ tenant: BAAN_MALI });
-    await api.revokeInvite({ tenant: BAAN_MALI, inviteId: "inv-beam" });
-    expect((await api.getPeople(BAAN_MALI)).owner.account).toEqual({ id: "owner-fon", linkedAt: "2026-11-12T03:00:00.000Z", devices: 2 });
+    await api.removeHelper({ tenant: NORTHLIGHT, helperId: "helper-mint" });
+    await api.clearAway({ tenant: NORTHLIGHT });
+    await api.revokeInvite({ tenant: NORTHLIGHT, inviteId: "inv-beam" });
+    expect((await api.getPeople(NORTHLIGHT)).owner.account).toEqual({ id: "owner-fon", linkedAt: "2026-11-12T03:00:00.000Z", devices: 2 });
   });
 
   it("exports the link with the workspace, with the account's subject as the API's export carries it, and deletes it with the workspace", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
-    expect((await api.exportShop(BAAN_MALI)).people).toMatchObject({ ownerAccount: { id: "owner-fon",
+    expect((await api.exportShop(NORTHLIGHT)).people).toMatchObject({ ownerAccount: { id: "owner-fon",
       subject: expect.stringMatching(/^apple:/), linkedAt: Date.parse("2026-11-12T03:00:00.000Z") } });
     expect((await api.exportShop(SABAI_TEA)).people).toMatchObject({ ownerAccount: null });
     // A count of devices is not part of the export, as the API never carries a session in it.
-    expect(JSON.stringify((await api.exportShop(BAAN_MALI)).people)).not.toContain("devices");
-    const link = asked(await api.deleteShop({ tenant: BAAN_MALI, confirmName: "Northlight Studio" }));
+    expect(JSON.stringify((await api.exportShop(NORTHLIGHT)).people)).not.toContain("devices");
+    const link = asked(await api.deleteShop({ tenant: NORTHLIGHT, confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(link.confirmUrl), true);
-    await expect(api.getPeople(BAAN_MALI)).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
-    await expect(api.unlinkOwner({ tenant: BAAN_MALI })).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
+    await expect(api.getPeople(NORTHLIGHT)).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
+    await expect(api.unlinkOwner({ tenant: NORTHLIGHT })).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
   });
 
   it("keeps a link made in practice across a reload, and starts again on reset", async () => {
@@ -1697,7 +1697,7 @@ describe("the fake's owner link, kept as the API keeps it", () => {
     const reloaded = createFakeApi({ now: () => NOW, storage });
     expect((await reloaded.getPeople(SABAI_TEA)).owner.account).toMatchObject({ devices: 0 });
     // The code that made it is used up for good, not given back by a reload.
-    await expect(reloaded.linkOwner({ tenant: BAAN_MALI, code: dao })).rejects.toMatchObject({ status: 404, code: "unknown_code" });
+    await expect(reloaded.linkOwner({ tenant: NORTHLIGHT, code: dao })).rejects.toMatchObject({ status: 404, code: "unknown_code" });
     reloaded.reset();
     expect((await reloaded.getPeople(SABAI_TEA)).owner.account).toBeNull();
     expect((await reloaded.linkOwner({ tenant: SABAI_TEA, code: dao })).ownerAccount.id).toMatch(/^owner-/);
@@ -1707,12 +1707,12 @@ describe("the fake's owner link, kept as the API keeps it", () => {
     for (const change of [{ version: 8 }, { ownerCodes: undefined }]) {
       const { saved, storage } = kept();
       const first = createFakeApi({ now: () => NOW, storage });
-      await first.unlinkOwner({ tenant: BAAN_MALI });
+      await first.unlinkOwner({ tenant: NORTHLIGHT });
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
       const api = createFakeApi({ now: () => NOW, storage });
       // The world was read as a fresh one: Fon's account is linked again.
-      expect((await api.getPeople(BAAN_MALI)).owner.account?.id).toBe("owner-fon");
+      expect((await api.getPeople(NORTHLIGHT)).owner.account?.id).toBe("owner-fon");
     }
   });
 
@@ -1720,7 +1720,7 @@ describe("the fake's owner link, kept as the API keeps it", () => {
     const api = createFakeApi({ operatorKey: () => null });
     for (const call of [
       () => api.linkOwner({ tenant: SABAI_TEA, code: dao }),
-      () => api.unlinkOwner({ tenant: BAAN_MALI }),
+      () => api.unlinkOwner({ tenant: NORTHLIGHT }),
     ]) await expect(call()).rejects.toMatchObject({ status: 403, code: "forbidden" });
   });
 });
@@ -1731,9 +1731,9 @@ describe("the fake's owner link, kept as the API keeps it", () => {
 // (docs/pilot-api.md, "Audit log"), and the sample people hold the history those entries are about.
 describe("the fake's sample audit log, for what the API added this week", () => {
   const NOW = Date.parse("2026-11-24T03:00:00Z");
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
-  const everything = async (tenant = BAAN_MALI) => {
+  const everything = async (tenant = NORTHLIGHT) => {
     const api = createFakeApi({ now: () => NOW });
     return { api, log: (await api.listAudit(tenant, { limit: 200 })).entries };
   };
@@ -1748,7 +1748,7 @@ describe("the fake's sample audit log, for what the API added this week", () => 
     const keys = new Set(apiList("AUDIT_SUBJECT_KEYS"));
     const ID = /^[A-Za-z0-9._:-]{1,256}$/;
     const CODE = /^[a-z][a-z0-9_]{0,63}$/;
-    for (const tenant of [BAAN_MALI, SABAI_TEA]) {
+    for (const tenant of [NORTHLIGHT, SABAI_TEA]) {
       const { log } = await everything(tenant);
       expect(log.length).toBeGreaterThan(0);
       for (const entry of log) {
@@ -1886,7 +1886,7 @@ describe("the fake's sample audit log, for what the API added this week", () => 
 
   it("keeps the people the sample entries are about: a cancelled invite and a removed helper still have their names", async () => {
     const { api, log } = await everything();
-    const people = await api.getPeople(BAAN_MALI);
+    const people = await api.getPeople(NORTHLIGHT);
     expect(people.removed).toEqual([{ id: "helper-ice", name: "Ice" }]);
     expect(people.invites.find((invite) => invite.id === "inv-tum")).toMatchObject({ name: "Tum", status: "revoked" });
     expect(people.invites.find((invite) => invite.id === "inv-ice")).toMatchObject({ name: "Ice", status: "used" });
@@ -1916,7 +1916,7 @@ describe("the fake's sample audit log, for what the API added this week", () => 
     expect(world.version).toBe(15);
     saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, version: 9, audit: [] }));
     const api = createFakeApi({ now: () => NOW, storage });
-    const log = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries;
+    const log = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries;
     expect(has(log, "vault.resealed")).toBe(true);
   });
 
@@ -1942,7 +1942,7 @@ describe("the fake's sample audit log, for what the API added this week", () => 
 describe("the fake's pilot gate cohort", () => {
   it("refuses a workspace an operator made, which is always counted", async () => {
     const api = createFakeApi({ now: () => Date.parse("2026-11-24T03:00:00Z") });
-    await expect(api.setGateCohort("shop_baanmali", true)).rejects.toMatchObject({ status: 409, code: "not_self_serve" });
+    await expect(api.setGateCohort("shop_northlight", true)).rejects.toMatchObject({ status: 409, code: "not_self_serve" });
     await expect(api.setGateCohort("shop_nobody", true)).rejects.toMatchObject({ status: 404 });
   });
 });
@@ -1951,7 +1951,7 @@ describe("the fake's pilot gate cohort", () => {
 // operator may do, answered as the API answers them.
 describe("the fake's vault, kept as the API keeps it", () => {
   const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 in Bangkok, and a whole number of 30-second beats
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
   const SHOPEE = "5d0e7c3a-2b41-4f6e-9a1d-7e8f9a0b1c2d";
   const CARRIER = "8a1b4c6d-3e52-4f70-b8c9-0d1e2f3a4b5c";
@@ -1984,7 +1984,7 @@ describe("the fake's vault, kept as the API keeps it", () => {
 
   it("starts Northlight Studio with the two sign-ins its log tells the story of, oldest first, and Willow Tutoring with none", async () => {
     const api = fresh();
-    expect(await api.listSignIns(BAAN_MALI)).toEqual([
+    expect(await api.listSignIns(NORTHLIGHT)).toEqual([
       {
         id: SHOPEE, site: "Project board", origins: ["https://board.example"], username: "northlight",
         members: ["nam", "pim"], state: "working", passwordSet: true, passwordSetAt: minutesAgo(1050), brokenAt: null,
@@ -2003,7 +2003,7 @@ describe("the fake's vault, kept as the API keeps it", () => {
 
   it("starts Northlight Studio with a cloud outpost that never beat and Fon's Mac, which beats, and Willow Tutoring with none", async () => {
     const api = fresh();
-    expect(await api.listOutposts(BAAN_MALI)).toEqual([
+    expect(await api.listOutposts(NORTHLIGHT)).toEqual([
       { id: CLOUD, name: "Cloud outpost", kind: "cloud", status: "asleep", lastHeartbeatAt: null, createdAt: minutesAgo(9 * 1440 - 20) },
       { id: MAC, name: "Fon's MacBook", kind: "this_mac", status: "online", lastHeartbeatAt: new Date(NOW).toISOString(),
         createdAt: minutesAgo(2 * 1440 - 40) },
@@ -2016,22 +2016,22 @@ describe("the fake's vault, kept as the API keeps it", () => {
     let now = NOW;
     const api = fresh(() => now);
     now = NOW + 17_000;
-    expect((await api.listOutposts(BAAN_MALI)).find((outpost) => outpost.id === MAC)).toMatchObject({
+    expect((await api.listOutposts(NORTHLIGHT)).find((outpost) => outpost.id === MAC)).toMatchObject({
       status: "online", lastHeartbeatAt: new Date(NOW).toISOString() });
     // An hour later it is still beating: the sample world was made an hour ago, and its Mac does not read as gone.
     now = NOW + 3_600_000 + 29_000;
-    expect((await api.listOutposts(BAAN_MALI)).find((outpost) => outpost.id === MAC)).toMatchObject({
+    expect((await api.listOutposts(NORTHLIGHT)).find((outpost) => outpost.id === MAC)).toMatchObject({
       status: "online", lastHeartbeatAt: new Date(NOW + 3_600_000).toISOString() });
     // The cloud outpost never beat, so it is asleep however late it is.
-    expect((await api.listOutposts(BAAN_MALI)).find((outpost) => outpost.id === CLOUD)).toMatchObject({
+    expect((await api.listOutposts(NORTHLIGHT)).find((outpost) => outpost.id === CLOUD)).toMatchObject({
       status: "asleep", lastHeartbeatAt: null });
   });
 
   it("keeps the sample vault and the sample log telling one story, to the minute", async () => {
     const api = fresh();
-    const log = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries;
+    const log = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries;
     const when = (action: string, signInId: string) => log.find((entry) => entry.action === action && entry.subject.signInId === signInId)?.at;
-    const [shopee, carrier] = await api.listSignIns(BAAN_MALI);
+    const [shopee, carrier] = await api.listSignIns(NORTHLIGHT);
     // Shopee broke, and Fon typed a new password: it works, and its password is as old as her change. It was last used by the redeem.
     expect(when("signin.created", SHOPEE)).toBe(shopee!.createdAt);
     expect(when("signin.password_replaced", SHOPEE)).toBe(shopee!.passwordSetAt);
@@ -2044,8 +2044,8 @@ describe("the fake's vault, kept as the API keeps it", () => {
     expect(log.some((entry) => entry.action === "signin.password_replaced" && entry.subject.signInId === CARRIER)).toBe(false);
     expect(carrier).toMatchObject({ state: "broken", brokenBy: "nam" });
     // Every sign-in and outpost the log names is in the vault, or is the one older Mac that was removed.
-    const signIns = new Set((await api.listSignIns(BAAN_MALI)).map((one) => one.id));
-    const outposts = new Set((await api.listOutposts(BAAN_MALI)).map((one) => one.id));
+    const signIns = new Set((await api.listSignIns(NORTHLIGHT)).map((one) => one.id));
+    const outposts = new Set((await api.listOutposts(NORTHLIGHT)).map((one) => one.id));
     for (const entry of log) {
       if (entry.subject.signInId !== undefined) expect(signIns.has(entry.subject.signInId), `${entry.action} ${entry.subject.signInId}`).toBe(true);
       const outpostId = entry.subject.outpostId;
@@ -2055,80 +2055,80 @@ describe("the fake's vault, kept as the API keeps it", () => {
 
   it("changes who may use a sign-in, in the order sent, changing nothing else about it, and records only its id", async () => {
     const api = fresh();
-    const before = await logLength(api, BAAN_MALI);
-    const [, carrier] = await api.listSignIns(BAAN_MALI);
-    const answer = await api.setSignInMembers({ tenant: BAAN_MALI, signInId: CARRIER, members: ["ton", "nam", "kit"] });
+    const before = await logLength(api, NORTHLIGHT);
+    const [, carrier] = await api.listSignIns(NORTHLIGHT);
+    const answer = await api.setSignInMembers({ tenant: NORTHLIGHT, signInId: CARRIER, members: ["ton", "nam", "kit"] });
     // Still broken, with when it broke and was last used: who may use it is all that changed.
     expect(answer).toEqual({ ...carrier, members: ["ton", "nam", "kit"] });
-    expect((await api.listSignIns(BAAN_MALI))[1]).toEqual(answer);
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "signin.members_changed", subject: { signInId: CARRIER },
+    expect((await api.listSignIns(NORTHLIGHT))[1]).toEqual(answer);
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "signin.members_changed", subject: { signInId: CARRIER },
       outcome: "ok" });
     // The other sign-in is not touched.
-    expect((await api.listSignIns(BAAN_MALI))[0]!.members).toEqual(["nam", "pim"]);
+    expect((await api.listSignIns(NORTHLIGHT))[0]!.members).toEqual(["nam", "pim"]);
   });
 
   it("refuses the members the vault refuses before it looks for the sign-in, and a sign-in that is not there after", async () => {
     const api = fresh();
-    const before = await logLength(api, BAAN_MALI);
+    const before = await logLength(api, NORTHLIGHT);
     const bad: unknown[] = [[], ["nam", "nam"], ["buddy"], ["Nam"], ["nam", "pim", "ton", "kit", "nam"], "nam", null, [7], [["nam"]]];
     for (const members of bad) {
       for (const signInId of [SHOPEE, "no-such-sign-in"]) {
-        await expect(api.setSignInMembers({ tenant: BAAN_MALI, signInId, members: members as never }), JSON.stringify(members))
+        await expect(api.setSignInMembers({ tenant: NORTHLIGHT, signInId, members: members as never }), JSON.stringify(members))
           .rejects.toMatchObject({ status: 400, code: "invalid_members" });
       }
     }
-    await expect(api.setSignInMembers({ tenant: BAAN_MALI, signInId: "no-such-sign-in", members: ["nam"] })).rejects
+    await expect(api.setSignInMembers({ tenant: NORTHLIGHT, signInId: "no-such-sign-in", members: ["nam"] })).rejects
       .toMatchObject({ status: 404, code: "sign_in_not_found" });
     // Another shop's sign-in is not this shop's.
     await expect(api.setSignInMembers({ tenant: SABAI_TEA, signInId: SHOPEE, members: ["nam"] })).rejects
       .toMatchObject({ status: 404, code: "sign_in_not_found" });
-    expect(await logLength(api, BAAN_MALI)).toBe(before);
-    expect((await api.listSignIns(BAAN_MALI)).map((one) => one.members)).toEqual([["nam", "pim"], ["nam"]]);
+    expect(await logLength(api, NORTHLIGHT)).toBe(before);
+    expect((await api.listSignIns(NORTHLIGHT)).map((one) => one.members)).toEqual([["nam", "pim"], ["nam"]]);
   });
 
   it("removes a sign-in, so it is not listed again, and says 404 when it is removed twice", async () => {
     const api = fresh();
-    expect(await api.removeSignIn({ tenant: BAAN_MALI, signInId: CARRIER })).toEqual({ removed: true, signInId: CARRIER });
-    expect((await api.listSignIns(BAAN_MALI)).map((one) => one.id)).toEqual([SHOPEE]);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "signin.removed", subject: { signInId: CARRIER }, outcome: "ok" });
-    const after = await logLength(api, BAAN_MALI);
-    await expect(api.removeSignIn({ tenant: BAAN_MALI, signInId: CARRIER })).rejects.toMatchObject({ status: 404, code: "sign_in_not_found" });
-    await expect(api.setSignInMembers({ tenant: BAAN_MALI, signInId: CARRIER, members: ["nam"] })).rejects
+    expect(await api.removeSignIn({ tenant: NORTHLIGHT, signInId: CARRIER })).toEqual({ removed: true, signInId: CARRIER });
+    expect((await api.listSignIns(NORTHLIGHT)).map((one) => one.id)).toEqual([SHOPEE]);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "signin.removed", subject: { signInId: CARRIER }, outcome: "ok" });
+    const after = await logLength(api, NORTHLIGHT);
+    await expect(api.removeSignIn({ tenant: NORTHLIGHT, signInId: CARRIER })).rejects.toMatchObject({ status: 404, code: "sign_in_not_found" });
+    await expect(api.setSignInMembers({ tenant: NORTHLIGHT, signInId: CARRIER, members: ["nam"] })).rejects
       .toMatchObject({ status: 404, code: "sign_in_not_found" });
     await expect(api.removeSignIn({ tenant: SABAI_TEA, signInId: SHOPEE })).rejects.toMatchObject({ status: 404, code: "sign_in_not_found" });
-    expect(await logLength(api, BAAN_MALI)).toBe(after);
+    expect(await logLength(api, NORTHLIGHT)).toBe(after);
   });
 
   it("removes an outpost, so it is not listed again; the practice world queues no work, so it refuses none", async () => {
     const api = fresh();
-    expect(await api.removeOutpost({ tenant: BAAN_MALI, outpostId: CLOUD })).toEqual({ removed: true, outpostId: CLOUD, stepsRefused: 0,
+    expect(await api.removeOutpost({ tenant: NORTHLIGHT, outpostId: CLOUD })).toEqual({ removed: true, outpostId: CLOUD, stepsRefused: 0,
       grantsRefused: 0 });
-    expect((await api.listOutposts(BAAN_MALI)).map((one) => one.id)).toEqual([MAC]);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "outpost.removed", subject: { outpostId: CLOUD }, outcome: "ok" });
-    const after = await logLength(api, BAAN_MALI);
-    await expect(api.removeOutpost({ tenant: BAAN_MALI, outpostId: CLOUD })).rejects.toMatchObject({ status: 404, code: "outpost_not_found" });
+    expect((await api.listOutposts(NORTHLIGHT)).map((one) => one.id)).toEqual([MAC]);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "outpost.removed", subject: { outpostId: CLOUD }, outcome: "ok" });
+    const after = await logLength(api, NORTHLIGHT);
+    await expect(api.removeOutpost({ tenant: NORTHLIGHT, outpostId: CLOUD })).rejects.toMatchObject({ status: 404, code: "outpost_not_found" });
     // An outpost that was removed earlier, in the sample's own story, and another shop's, are not there either.
-    await expect(api.removeOutpost({ tenant: BAAN_MALI, outpostId: OLD_MAC })).rejects.toMatchObject({ status: 404, code: "outpost_not_found" });
+    await expect(api.removeOutpost({ tenant: NORTHLIGHT, outpostId: OLD_MAC })).rejects.toMatchObject({ status: 404, code: "outpost_not_found" });
     await expect(api.removeOutpost({ tenant: SABAI_TEA, outpostId: MAC })).rejects.toMatchObject({ status: 404, code: "outpost_not_found" });
-    expect(await logLength(api, BAAN_MALI)).toBe(after);
+    expect(await logLength(api, NORTHLIGHT)).toBe(after);
   });
 
   it("gives an outpost a new credential the API would accept, and puts it to sleep until its holder beats", async () => {
     const api = fresh();
-    const answer = await api.replaceOutpostCredential({ tenant: BAAN_MALI, outpostId: MAC });
+    const answer = await api.replaceOutpostCredential({ tenant: NORTHLIGHT, outpostId: MAC });
     expect(answer.credential).toMatch(CREDENTIAL);
     expect(answer.outpost).toEqual({ id: MAC, name: "Fon's MacBook", kind: "this_mac", status: "asleep", lastHeartbeatAt: null,
       createdAt: minutesAgo(2 * 1440 - 40) });
     // The Mac no longer beats: nobody in practice holds the new credential, so it stays asleep, now and later.
-    expect((await api.listOutposts(BAAN_MALI)).find((outpost) => outpost.id === MAC)).toEqual(answer.outpost);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "outpost.credential_rotated", subject: { outpostId: MAC },
+    expect((await api.listOutposts(NORTHLIGHT)).find((outpost) => outpost.id === MAC)).toEqual(answer.outpost);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "outpost.credential_rotated", subject: { outpostId: MAC },
       outcome: "ok" });
     // Each is a new one, and the same outpost can be given another, which is also asleep.
-    const again = await api.replaceOutpostCredential({ tenant: BAAN_MALI, outpostId: MAC });
+    const again = await api.replaceOutpostCredential({ tenant: NORTHLIGHT, outpostId: MAC });
     expect(again.credential).toMatch(CREDENTIAL);
     expect(again.credential).not.toBe(answer.credential);
-    await expect(api.replaceOutpostCredential({ tenant: BAAN_MALI, outpostId: "no-such-outpost" })).rejects
+    await expect(api.replaceOutpostCredential({ tenant: NORTHLIGHT, outpostId: "no-such-outpost" })).rejects
       .toMatchObject({ status: 404, code: "outpost_not_found" });
     await expect(api.replaceOutpostCredential({ tenant: SABAI_TEA, outpostId: MAC })).rejects
       .toMatchObject({ status: 404, code: "outpost_not_found" });
@@ -2142,15 +2142,15 @@ describe("the fake's vault, kept as the API keeps it", () => {
   it("never keeps a credential: not in the saved world, the export, the log, a later answer or what a reload reads", async () => {
     const { saved, storage } = kept();
     const api = createFakeApi({ now: () => NOW, storage });
-    const { credential } = await api.replaceOutpostCredential({ tenant: BAAN_MALI, outpostId: MAC });
+    const { credential } = await api.replaceOutpostCredential({ tenant: NORTHLIGHT, outpostId: MAC });
     expect(credential).toMatch(CREDENTIAL);
     const everywhere = [
       [...saved.values()].join("\n"),
-      JSON.stringify(await api.exportShop(BAAN_MALI)),
-      JSON.stringify(await api.listAudit(BAAN_MALI, { limit: 200 })),
-      JSON.stringify(await api.listOutposts(BAAN_MALI)),
-      JSON.stringify(await api.listSignIns(BAAN_MALI)),
-      JSON.stringify(await createFakeApi({ now: () => NOW, storage }).listOutposts(BAAN_MALI)),
+      JSON.stringify(await api.exportShop(NORTHLIGHT)),
+      JSON.stringify(await api.listAudit(NORTHLIGHT, { limit: 200 })),
+      JSON.stringify(await api.listOutposts(NORTHLIGHT)),
+      JSON.stringify(await api.listSignIns(NORTHLIGHT)),
+      JSON.stringify(await createFakeApi({ now: () => NOW, storage }).listOutposts(NORTHLIGHT)),
     ];
     // Anything of the credential at all: the whole, and the part after its prefix, which is what a sloppy copy would keep.
     for (const text of everywhere) {
@@ -2162,9 +2162,9 @@ describe("the fake's vault, kept as the API keeps it", () => {
 
   it("carries the vault in the workspace's export, with no password, credential or digest, and deletes it with the workspace", async () => {
     const api = fresh();
-    const exported = await api.exportShop(BAAN_MALI);
-    expect(exported.signIns).toEqual(await api.listSignIns(BAAN_MALI));
-    expect(exported.outposts).toEqual(await api.listOutposts(BAAN_MALI));
+    const exported = await api.exportShop(NORTHLIGHT);
+    expect(exported.signIns).toEqual(await api.listSignIns(NORTHLIGHT));
+    expect(exported.outposts).toEqual(await api.listOutposts(NORTHLIGHT));
     expect((await api.exportShop(SABAI_TEA)).signIns).toEqual([]);
     expect((await api.exportShop(SABAI_TEA)).outposts).toEqual([]);
     expect(JSON.stringify([exported.signIns, exported.outposts])).not.toMatch(/password"|credential|sealed|hash|digest|secret/i);
@@ -2173,28 +2173,28 @@ describe("the fake's vault, kept as the API keeps it", () => {
       expect(Object.keys(signIn).sort()).toEqual(["brokenAt", "brokenBy", "createdAt", "id", "lastUsedAt", "lastUsedBy", "members", "origins",
         "passwordSet", "passwordSetAt", "site", "state", "username"]);
     }
-    const link = asked(await api.deleteShop({ tenant: BAAN_MALI, confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: NORTHLIGHT, confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(link.confirmUrl), true);
-    expect(await api.listSignIns(BAAN_MALI)).toEqual([]);
-    expect(await api.listOutposts(BAAN_MALI)).toEqual([]);
+    expect(await api.listSignIns(NORTHLIGHT)).toEqual([]);
+    expect(await api.listOutposts(NORTHLIGHT)).toEqual([]);
   });
 
   it("keeps a change across a reload, starts again on reset, and replaces a world saved before workspaces had a vault", async () => {
     const { saved, storage } = kept();
     const first = createFakeApi({ now: () => NOW, storage });
-    await first.removeSignIn({ tenant: BAAN_MALI, signInId: CARRIER });
-    await first.removeOutpost({ tenant: BAAN_MALI, outpostId: CLOUD });
+    await first.removeSignIn({ tenant: NORTHLIGHT, signInId: CARRIER });
+    await first.removeOutpost({ tenant: NORTHLIGHT, outpostId: CLOUD });
     const reloaded = createFakeApi({ now: () => NOW, storage });
-    expect((await reloaded.listSignIns(BAAN_MALI)).map((one) => one.id)).toEqual([SHOPEE]);
-    expect((await reloaded.listOutposts(BAAN_MALI)).map((one) => one.id)).toEqual([MAC]);
+    expect((await reloaded.listSignIns(NORTHLIGHT)).map((one) => one.id)).toEqual([SHOPEE]);
+    expect((await reloaded.listOutposts(NORTHLIGHT)).map((one) => one.id)).toEqual([MAC]);
     reloaded.reset();
-    expect((await reloaded.listSignIns(BAAN_MALI)).map((one) => one.id)).toEqual([SHOPEE, CARRIER]);
+    expect((await reloaded.listSignIns(NORTHLIGHT)).map((one) => one.id)).toEqual([SHOPEE, CARRIER]);
     // Version 11 is a world saved with no vault; one that says it is version 15 but lacks the vault is read as the half it holds.
     for (const change of [{ version: 11, vault: undefined }, { vault: undefined }]) {
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
       const api = createFakeApi({ now: () => NOW, storage });
-      expect((await api.listSignIns(BAAN_MALI)).map((one) => one.id)).toEqual([SHOPEE, CARRIER]);
+      expect((await api.listSignIns(NORTHLIGHT)).map((one) => one.id)).toEqual([SHOPEE, CARRIER]);
       expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
     }
   });
@@ -2202,12 +2202,12 @@ describe("the fake's vault, kept as the API keeps it", () => {
   it("refuses every vault route without an operator key, and without a tenant, as the API's admin gate and routes do", async () => {
     const locked = createFakeApi({ operatorKey: () => null });
     const calls: [string, (api: ReturnType<typeof createFakeApi>) => Promise<unknown>][] = [
-      ["listSignIns", (api) => api.listSignIns(BAAN_MALI)],
-      ["setSignInMembers", (api) => api.setSignInMembers({ tenant: BAAN_MALI, signInId: SHOPEE, members: ["nam"] })],
-      ["removeSignIn", (api) => api.removeSignIn({ tenant: BAAN_MALI, signInId: SHOPEE })],
-      ["listOutposts", (api) => api.listOutposts(BAAN_MALI)],
-      ["removeOutpost", (api) => api.removeOutpost({ tenant: BAAN_MALI, outpostId: MAC })],
-      ["replaceOutpostCredential", (api) => api.replaceOutpostCredential({ tenant: BAAN_MALI, outpostId: MAC })],
+      ["listSignIns", (api) => api.listSignIns(NORTHLIGHT)],
+      ["setSignInMembers", (api) => api.setSignInMembers({ tenant: NORTHLIGHT, signInId: SHOPEE, members: ["nam"] })],
+      ["removeSignIn", (api) => api.removeSignIn({ tenant: NORTHLIGHT, signInId: SHOPEE })],
+      ["listOutposts", (api) => api.listOutposts(NORTHLIGHT)],
+      ["removeOutpost", (api) => api.removeOutpost({ tenant: NORTHLIGHT, outpostId: MAC })],
+      ["replaceOutpostCredential", (api) => api.replaceOutpostCredential({ tenant: NORTHLIGHT, outpostId: MAC })],
     ];
     for (const [name, call] of calls) await expect(call(locked), name).rejects.toMatchObject({ status: 403, code: "forbidden" });
     const api = fresh();
@@ -2225,7 +2225,7 @@ describe("the fake's vault, kept as the API keeps it", () => {
 
 describe("the fake's routines, kept as the API keeps them", () => {
   const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 on Monday 23 November in Bangkok
-  const BAAN_MALI = "shop_baanmali";
+  const NORTHLIGHT = "shop_northlight";
   const SABAI_TEA = "shop_sabaitea";
   const MORNING = "rt-sample-morning-brief";
   const GROWTH = "rt-sample-growth-brief";
@@ -2253,12 +2253,12 @@ describe("the fake's routines, kept as the API keeps them", () => {
     return said;
   }
   const logLength = async (api: Api, tenant: string) => (await api.listAudit(tenant, { limit: 200 })).entries.length;
-  const routineOf = async (api: Api, id: string, tenant = BAAN_MALI) => (await api.getRoutines(tenant)).routines.find((one) => one.id === id)!;
+  const routineOf = async (api: Api, id: string, tenant = NORTHLIGHT) => (await api.getRoutines(tenant)).routines.find((one) => one.id === id)!;
 
   it("starts Northlight Studio with six routines in the order they were made, and Willow Tutoring with none and its team on", async () => {
     const api = fresh();
-    const view = await api.getRoutines(BAAN_MALI);
-    expect(view.tenant).toBe(BAAN_MALI);
+    const view = await api.getRoutines(NORTHLIGHT);
+    expect(view.tenant).toBe(NORTHLIGHT);
     expect(view.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"] });
     expect(view.routines.map((routine) => [routine.id, routine.name, routine.member, routine.asksFirst, routine.paused])).toEqual([
       [MORNING, "Morning brief", "ton", false, false],
@@ -2277,7 +2277,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     // The API's list does not look for the shop: its object answers the empty state for a tenant it has nothing for.
     expect(await api.getRoutines("shop_nobody")).toEqual({ tenant: "shop_nobody",
       team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
-    const before = await logLength(api, BAAN_MALI);
+    const before = await logLength(api, NORTHLIGHT);
     for (const call of [
       () => api.pauseRoutine({ tenant: "shop_nobody", routineId: MORNING }),
       () => api.resumeRoutine({ tenant: "shop_nobody", routineId: MORNING }),
@@ -2287,13 +2287,13 @@ describe("the fake's routines, kept as the API keeps them", () => {
       // The shop is looked for before the id's form, so a bad id for a shop that is not one is the shop's refusal.
       () => api.pauseRoutine({ tenant: "shop_nobody", routineId: "nope" }),
     ]) await expect(call()).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
-    expect(await logLength(api, BAAN_MALI)).toBe(before);
+    expect(await logLength(api, NORTHLIGHT)).toBe(before);
     expect((await api.getRoutines("shop_nobody")).team.paused).toBe(false);
   });
 
   it("says each routine's trigger and next run as @manut/routine-rules does, from the clock, in Bangkok's zone", async () => {
     const api = fresh();
-    const [morning, growth, replies, post, books, stock] = (await api.getRoutines(BAAN_MALI)).routines;
+    const [morning, growth, replies, post, books, stock] = (await api.getRoutines(NORTHLIGHT)).routines;
     expect([morning, growth, replies, post, books, stock].map((routine) => [routine!.when, routine!.next])).toEqual([
       ["Every day at 08:00", "2026-11-24T01:00:00.000Z"],
       ["Every Monday at 08:00", "2026-11-30T01:00:00.000Z"],
@@ -2307,7 +2307,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(stock!.waitsFor).toBe("stock_feed");
     expect(morning).not.toHaveProperty("waitsFor");
     // The words and the times are the package's, not the fake's own.
-    for (const routine of (await api.getRoutines(BAAN_MALI)).routines) {
+    for (const routine of (await api.getRoutines(NORTHLIGHT)).routines) {
       const rules = { id: routine.id, name: routine.name, action: routine.action, timeZone: routine.timeZone, trigger: routine.trigger,
         asksFirst: routine.asksFirst };
       expect(routine.when).toBe(describeTrigger(rules));
@@ -2316,12 +2316,12 @@ describe("the fake's routines, kept as the API keeps them", () => {
     }
     // The clock moves the next run on: at 09:00 on Tuesday the morning brief is due the next morning, not that one.
     const later = fresh(() => Date.parse("2026-11-24T02:00:00Z"));
-    expect((await later.getRoutines(BAAN_MALI)).routines[0]!.next).toBe("2026-11-25T01:00:00.000Z");
+    expect((await later.getRoutines(NORTHLIGHT)).routines[0]!.next).toBe("2026-11-25T01:00:00.000Z");
   });
 
   it("keeps each routine's newest run, placed at the latest start of its clock, with the reason the API would give", async () => {
     const api = fresh();
-    const runs = Object.fromEntries((await api.getRoutines(BAAN_MALI)).routines.map((routine) => [routine.id, routine.lastRun]));
+    const runs = Object.fromEntries((await api.getRoutines(NORTHLIGHT)).routines.map((routine) => [routine.id, routine.lastRun]));
     expect(runs[MORNING]).toEqual({ routineId: MORNING, instant: "2026-11-23T01:00:00.000Z", status: "done", member: "ton",
       taskId: "worker-task-6a7c1f00-0000-4000-8000-000000000001", at: "2026-11-23T01:02:00.000Z" });
     expect(runs[GROWTH]).toMatchObject({ instant: "2026-11-23T01:00:00.000Z", status: "failed", reason: "payments_unavailable",
@@ -2336,7 +2336,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(runs[REPLIES]).not.toHaveProperty("taskId");
     // The runs are placed the same whatever hour the world is made at: the latest start is always at or before now.
     const early = fresh(() => Date.parse("2026-11-23T00:30:00Z")); // 07:30, before the morning brief's start
-    expect((await early.getRoutines(BAAN_MALI)).routines[0]!.lastRun!.instant).toBe("2026-11-22T01:00:00.000Z");
+    expect((await early.getRoutines(NORTHLIGHT)).routines[0]!.lastRun!.instant).toBe("2026-11-22T01:00:00.000Z");
   });
 
   it("reads a routine's newest run by the instant it was meant for, whatever order the runs are kept in", async () => {
@@ -2345,7 +2345,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as { routines: Record<string, { runs: unknown[] }> };
     const run = (instant: string, status: string) => ({ routineId: MORNING, instant, status, member: "ton", at: instant });
     // The sample's own run for the routine is at 23 November; one is kept after it that is newer and one that is older still.
-    world.routines[BAAN_MALI]!.runs.push(run("2026-11-24T01:00:00.000Z", "failed"), run("2026-11-21T01:00:00.000Z", "missed"));
+    world.routines[NORTHLIGHT]!.runs.push(run("2026-11-24T01:00:00.000Z", "failed"), run("2026-11-21T01:00:00.000Z", "missed"));
     saved.set("manut.pilot.fake.v1", JSON.stringify(world));
     const api = createFakeApi({ now: () => NOW, storage });
     expect((await routineOf(api, MORNING)).lastRun).toMatchObject({ instant: "2026-11-24T01:00:00.000Z", status: "failed" });
@@ -2355,74 +2355,74 @@ describe("the fake's routines, kept as the API keeps them", () => {
 
   it("pauses a routine: it has no next run, its other routines are untouched, and only its id is logged, once", async () => {
     const api = fresh();
-    const before = await logLength(api, BAAN_MALI);
-    const answer = await api.pauseRoutine({ tenant: BAAN_MALI, routineId: MORNING });
+    const before = await logLength(api, NORTHLIGHT);
+    const answer = await api.pauseRoutine({ tenant: NORTHLIGHT, routineId: MORNING });
     expect(answer).toMatchObject({ id: MORNING, paused: true, next: null, when: "Every day at 08:00" });
     expect(await routineOf(api, MORNING)).toEqual(answer);
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "routine.paused", subject: { routineId: MORNING }, outcome: "ok" });
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "routine.paused", subject: { routineId: MORNING }, outcome: "ok" });
     expect((await routineOf(api, GROWTH)).paused).toBe(false);
     // Pausing a paused routine changes nothing and logs nothing; so does pausing the sample's own paused one.
-    expect(await api.pauseRoutine({ tenant: BAAN_MALI, routineId: MORNING })).toEqual(answer);
-    await api.pauseRoutine({ tenant: BAAN_MALI, routineId: POST });
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
+    expect(await api.pauseRoutine({ tenant: NORTHLIGHT, routineId: MORNING })).toEqual(answer);
+    await api.pauseRoutine({ tenant: NORTHLIGHT, routineId: POST });
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
   });
 
   it("resumes a routine: its next run is worked out from now, and resuming one that is on changes nothing and logs nothing", async () => {
     const api = fresh();
-    const before = await logLength(api, BAAN_MALI);
-    const answer = await api.resumeRoutine({ tenant: BAAN_MALI, routineId: POST });
+    const before = await logLength(api, NORTHLIGHT);
+    const answer = await api.resumeRoutine({ tenant: NORTHLIGHT, routineId: POST });
     expect(answer).toMatchObject({ id: POST, paused: false, next: "2026-11-27T03:00:00.000Z", when: "Every Friday at 10:00" });
     // Its newest run is still the one it skipped while it was paused: nothing is made up.
     expect(answer.lastRun).toMatchObject({ status: "skipped", reason: "routine_paused" });
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "routine.resumed", subject: { routineId: POST }, outcome: "ok" });
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
-    expect(await api.resumeRoutine({ tenant: BAAN_MALI, routineId: POST })).toEqual(answer);
-    await api.resumeRoutine({ tenant: BAAN_MALI, routineId: MORNING });
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "routine.resumed", subject: { routineId: POST }, outcome: "ok" });
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
+    expect(await api.resumeRoutine({ tenant: NORTHLIGHT, routineId: POST })).toEqual(answer);
+    await api.resumeRoutine({ tenant: NORTHLIGHT, routineId: MORNING });
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
   });
 
   it("removes a routine with its runs, logs only its id, and says not_found when it is removed twice or belongs to another workspace", async () => {
     const api = fresh();
-    expect(await api.removeRoutine({ tenant: BAAN_MALI, routineId: GROWTH })).toEqual({ removed: GROWTH });
-    expect((await api.getRoutines(BAAN_MALI)).routines.map((routine) => routine.id)).toEqual([MORNING, REPLIES, POST, BOOKS, STOCK]);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "routine.removed", subject: { routineId: GROWTH }, outcome: "ok" });
-    const after = await logLength(api, BAAN_MALI);
+    expect(await api.removeRoutine({ tenant: NORTHLIGHT, routineId: GROWTH })).toEqual({ removed: GROWTH });
+    expect((await api.getRoutines(NORTHLIGHT)).routines.map((routine) => routine.id)).toEqual([MORNING, REPLIES, POST, BOOKS, STOCK]);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "routine.removed", subject: { routineId: GROWTH }, outcome: "ok" });
+    const after = await logLength(api, NORTHLIGHT);
     for (const call of [
-      () => api.removeRoutine({ tenant: BAAN_MALI, routineId: GROWTH }),
-      () => api.pauseRoutine({ tenant: BAAN_MALI, routineId: GROWTH }),
-      () => api.resumeRoutine({ tenant: BAAN_MALI, routineId: GROWTH }),
+      () => api.removeRoutine({ tenant: NORTHLIGHT, routineId: GROWTH }),
+      () => api.pauseRoutine({ tenant: NORTHLIGHT, routineId: GROWTH }),
+      () => api.resumeRoutine({ tenant: NORTHLIGHT, routineId: GROWTH }),
       // Another shop's routine is not this shop's, even for a shop that has none at all.
       () => api.removeRoutine({ tenant: SABAI_TEA, routineId: MORNING }),
       () => api.pauseRoutine({ tenant: SABAI_TEA, routineId: MORNING }),
     ]) await expect(call()).rejects.toMatchObject({ status: 404, code: "not_found" });
-    expect(await logLength(api, BAAN_MALI)).toBe(after);
+    expect(await logLength(api, NORTHLIGHT)).toBe(after);
     // Its runs went with it: the export holds none of them.
-    const exported = (await api.exportShop(BAAN_MALI)) as unknown as { routines: { runs: { routineId: string }[] } };
+    const exported = (await api.exportShop(NORTHLIGHT)) as unknown as { routines: { runs: { routineId: string }[] } };
     expect(exported.routines.runs.map((run) => run.routineId).sort()).toEqual([BOOKS, MORNING, POST, REPLIES].sort());
   });
 
   it("pauses everyone since now and keeps when it began, and resuming puts the team back; each change is logged once, with no id", async () => {
     let now = NOW;
     const api = fresh(() => now);
-    const before = await logLength(api, BAAN_MALI);
-    expect(await api.pauseTeam({ tenant: BAAN_MALI })).toEqual({ paused: true, since: "2026-11-23T03:00:00.000Z",
+    const before = await logLength(api, NORTHLIGHT);
+    expect(await api.pauseTeam({ tenant: NORTHLIGHT })).toEqual({ paused: true, since: "2026-11-23T03:00:00.000Z",
       members: ["nam", "pim", "ton"] });
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "team.paused", subject: {}, outcome: "ok" });
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "team.paused", subject: {}, outcome: "ok" });
     // While everyone is paused no routine has a next run, and the team's own routine settings are as they were.
-    const paused = (await api.getRoutines(BAAN_MALI)).routines;
+    const paused = (await api.getRoutines(NORTHLIGHT)).routines;
     expect(paused.map((routine) => routine.next)).toEqual([null, null, null, null, null, null]);
     expect(paused.map((routine) => routine.paused)).toEqual([false, false, false, true, false, false]);
     // Pausing a paused team changes nothing, logs nothing, and keeps when it began.
     now += 3_600_000;
-    expect(await api.pauseTeam({ tenant: BAAN_MALI })).toMatchObject({ paused: true, since: "2026-11-23T03:00:00.000Z" });
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
+    expect(await api.pauseTeam({ tenant: NORTHLIGHT })).toMatchObject({ paused: true, since: "2026-11-23T03:00:00.000Z" });
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
 
-    expect(await api.resumeTeam({ tenant: BAAN_MALI })).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"] });
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "team.resumed", subject: {}, outcome: "ok" });
+    expect(await api.resumeTeam({ tenant: NORTHLIGHT })).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"] });
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "team.resumed", subject: {}, outcome: "ok" });
     expect((await routineOf(api, MORNING)).next).toBe("2026-11-24T01:00:00.000Z");
-    await api.resumeTeam({ tenant: BAAN_MALI });
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 2);
+    await api.resumeTeam({ tenant: NORTHLIGHT });
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 2);
   });
 
   it("makes a team on the first change for a workspace that has no routines, and a member who is off leaves that member's routines with no next run", async () => {
@@ -2435,9 +2435,9 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const { saved, storage } = kept();
     await createFakeApi({ now: () => NOW, storage }).listShops();
     const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as { routines: Record<string, { team: { members: string[] | null } }> };
-    world.routines[BAAN_MALI]!.team.members = ["nam"];
+    world.routines[NORTHLIGHT]!.team.members = ["nam"];
     saved.set("manut.pilot.fake.v1", JSON.stringify(world));
-    const fewer = await createFakeApi({ now: () => NOW, storage }).getRoutines(BAAN_MALI);
+    const fewer = await createFakeApi({ now: () => NOW, storage }).getRoutines(NORTHLIGHT);
     expect(fewer.team.members).toEqual(["nam"]);
     expect(fewer.routines.map((routine) => [routine.member, routine.next !== null])).toEqual([
       ["ton", false], ["ton", false], ["nam", true], ["pim", false], ["ton", false], ["ton", false]]);
@@ -2446,12 +2446,12 @@ describe("the fake's routines, kept as the API keeps them", () => {
   it("refuses every routine route without an operator key, and without a tenant, and an id that is not a routine's, as the API does", async () => {
     const locked = createFakeApi({ operatorKey: () => null });
     const calls: [string, (api: Api) => Promise<unknown>][] = [
-      ["getRoutines", (api) => api.getRoutines(BAAN_MALI)],
-      ["pauseRoutine", (api) => api.pauseRoutine({ tenant: BAAN_MALI, routineId: MORNING })],
-      ["resumeRoutine", (api) => api.resumeRoutine({ tenant: BAAN_MALI, routineId: MORNING })],
-      ["removeRoutine", (api) => api.removeRoutine({ tenant: BAAN_MALI, routineId: MORNING })],
-      ["pauseTeam", (api) => api.pauseTeam({ tenant: BAAN_MALI })],
-      ["resumeTeam", (api) => api.resumeTeam({ tenant: BAAN_MALI })],
+      ["getRoutines", (api) => api.getRoutines(NORTHLIGHT)],
+      ["pauseRoutine", (api) => api.pauseRoutine({ tenant: NORTHLIGHT, routineId: MORNING })],
+      ["resumeRoutine", (api) => api.resumeRoutine({ tenant: NORTHLIGHT, routineId: MORNING })],
+      ["removeRoutine", (api) => api.removeRoutine({ tenant: NORTHLIGHT, routineId: MORNING })],
+      ["pauseTeam", (api) => api.pauseTeam({ tenant: NORTHLIGHT })],
+      ["resumeTeam", (api) => api.resumeTeam({ tenant: NORTHLIGHT })],
     ];
     for (const [name, call] of calls) await expect(call(locked), name).rejects.toMatchObject({ status: 403, code: "forbidden" });
     const api = fresh();
@@ -2461,15 +2461,15 @@ describe("the fake's routines, kept as the API keeps them", () => {
       () => api.removeRoutine({ tenant: "", routineId: MORNING }), () => api.pauseTeam({ tenant: "" }),
       () => api.resumeTeam({ tenant: 7 as never }),
     ]) await expect(call()).rejects.toMatchObject({ status: 400, code: "tenant_required" });
-    const before = await logLength(api, BAAN_MALI);
+    const before = await logLength(api, NORTHLIGHT);
     for (const routineId of ["", "nope", "rt-", "RT-upper", "rt-has space", "rt-colon:1", `rt-${"a".repeat(65)}`, 7, null, ["rt-1"]]) {
-      const input = { tenant: BAAN_MALI, routineId: routineId as never };
+      const input = { tenant: NORTHLIGHT, routineId: routineId as never };
       for (const call of [() => api.pauseRoutine(input), () => api.resumeRoutine(input), () => api.removeRoutine(input)]) {
         await expect(call(), String(routineId)).rejects.toMatchObject({ status: 400, code: "invalid_request" });
       }
     }
-    expect(await logLength(api, BAAN_MALI)).toBe(before);
-    expect((await api.getRoutines(BAAN_MALI)).routines).toHaveLength(6);
+    expect(await logLength(api, NORTHLIGHT)).toBe(before);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toHaveLength(6);
   });
 
   it("makes a workspace from a template with the template's routines, each paused, its members on, and logs each one made", async () => {
@@ -2531,12 +2531,12 @@ describe("the fake's routines, kept as the API keeps them", () => {
   it("makes ids of the shape the API's store checks a routine's id against, read from the API's own source", async () => {
     expect(routineStoreSource).toContain("export const ROUTINE_ID = /^rt-[0-9a-z-]{1,64}$/;");
     const api = fresh();
-    for (const routine of (await api.getRoutines(BAAN_MALI)).routines) expect(routine.id).toMatch(/^rt-[0-9a-z-]{1,64}$/);
+    for (const routine of (await api.getRoutines(NORTHLIGHT)).routines) expect(routine.id).toMatch(/^rt-[0-9a-z-]{1,64}$/);
   });
 
   it("carries the team, the routines, the questions and the runs in the workspace's export, and deletes them with the workspace", async () => {
     const api = fresh();
-    const exported = (await api.exportShop(BAAN_MALI)) as unknown as {
+    const exported = (await api.exportShop(NORTHLIGHT)) as unknown as {
       routines: { team: unknown; routines: { id: string }[]; questions: unknown[]; runs: unknown[] } };
     expect(exported.routines.team).toEqual({ paused: false, since: null, members: null });
     expect(exported.routines.routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK]);
@@ -2546,31 +2546,31 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(Object.keys(exported.routines.routines[0]!).sort()).toEqual(
       ["action", "asksFirst", "createdAt", "id", "member", "name", "paused", "timeZone", "trigger"]);
     expect((await api.exportShop(SABAI_TEA)).routines).toEqual({ team: { paused: false, since: null, members: null }, routines: [], questions: [], runs: [] });
-    const link = asked(await api.deleteShop({ tenant: BAAN_MALI, confirmName: "Northlight Studio" }));
+    const link = asked(await api.deleteShop({ tenant: NORTHLIGHT, confirmName: "Northlight Studio" }));
     await api.decideDeletion(deletionTokenOf(link.confirmUrl), true);
-    expect((await api.getRoutines(BAAN_MALI)).routines).toEqual([]);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toEqual([]);
   });
 
   it("keeps a change across a reload, starts again on reset, and replaces a world saved before workspaces had routines", async () => {
     const { saved, storage } = kept();
     const first = createFakeApi({ now: () => NOW, storage });
-    await first.pauseRoutine({ tenant: BAAN_MALI, routineId: MORNING });
-    await first.removeRoutine({ tenant: BAAN_MALI, routineId: STOCK });
-    await first.pauseTeam({ tenant: BAAN_MALI });
+    await first.pauseRoutine({ tenant: NORTHLIGHT, routineId: MORNING });
+    await first.removeRoutine({ tenant: NORTHLIGHT, routineId: STOCK });
+    await first.pauseTeam({ tenant: NORTHLIGHT });
     const reloaded = createFakeApi({ now: () => NOW, storage });
-    const view = await reloaded.getRoutines(BAAN_MALI);
+    const view = await reloaded.getRoutines(NORTHLIGHT);
     expect(view.team.paused).toBe(true);
     expect(view.routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS]);
     expect(view.routines[0]!.paused).toBe(true);
     reloaded.reset();
-    expect((await reloaded.getRoutines(BAAN_MALI)).routines).toHaveLength(6);
-    expect((await reloaded.getRoutines(BAAN_MALI)).team.paused).toBe(false);
+    expect((await reloaded.getRoutines(NORTHLIGHT)).routines).toHaveLength(6);
+    expect((await reloaded.getRoutines(NORTHLIGHT)).team.paused).toBe(false);
     // Version 12 is a world saved with no routines; one that says it is version 15 but lacks them is read as the half it holds.
     for (const change of [{ version: 12, routines: undefined }, { routines: undefined }]) {
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
       const api = createFakeApi({ now: () => NOW, storage });
-      expect((await api.getRoutines(BAAN_MALI)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK]);
+      expect((await api.getRoutines(NORTHLIGHT)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK]);
       expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
     }
   });
@@ -2578,7 +2578,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
   // ---- making a routine ----------------------------------------------------------------------------------------------------------
 
   /// The routine the form hands over, every field given, for a test to change one field of.
-  const NEW: NewRoutine = { tenant: BAAN_MALI, name: "Evening stock check", action: "draft", member: "pim",
+  const NEW: NewRoutine = { tenant: NORTHLIGHT, name: "Evening stock check", action: "draft", member: "pim",
     trigger: { kind: "weekly", weekdays: [5, 1], at: "17:30" }, timeZone: "Asia/Bangkok", asksFirst: true };
   const ROUTINE_ID = /^rt-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 
@@ -2594,14 +2594,14 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(made.id).toMatch(ROUTINE_ID);
     expect(made).not.toHaveProperty("waitsFor");
     expect(made).not.toHaveProperty("template");
-    const list = (await api.getRoutines(BAAN_MALI)).routines;
+    const list = (await api.getRoutines(NORTHLIGHT)).routines;
     expect(list.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK, made.id]);
     expect(list[6]).toEqual(made);
     // Another shop's list is its own.
     expect((await api.getRoutines(SABAI_TEA)).routines).toEqual([]);
     // It can be paused, resumed and removed like any other: its id is the API's kind.
-    expect((await api.pauseRoutine({ tenant: BAAN_MALI, routineId: made.id })).paused).toBe(true);
-    expect(await api.removeRoutine({ tenant: BAAN_MALI, routineId: made.id })).toEqual({ removed: made.id });
+    expect((await api.pauseRoutine({ tenant: NORTHLIGHT, routineId: made.id })).paused).toBe(true);
+    expect(await api.removeRoutine({ tenant: NORTHLIGHT, routineId: made.id })).toEqual({ removed: made.id });
   });
 
   it("starts a workspace's first routine from nothing, for a workspace that has none", async () => {
@@ -2647,7 +2647,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
 
   it("decides what the body leaves out as the API does: Asia/Bangkok, asking for a reply and the rest not, Nam for a reply and Ton for the rest", async () => {
     const api = fresh();
-    const bare = (action: NewRoutine["action"]): NewRoutine => ({ tenant: BAAN_MALI, name: `A ${action}`, action, trigger: { kind: "daily", at: "08:00" } });
+    const bare = (action: NewRoutine["action"]): NewRoutine => ({ tenant: NORTHLIGHT, name: `A ${action}`, action, trigger: { kind: "daily", at: "08:00" } });
     const made = Object.fromEntries(await Promise.all((["brief", "draft", "reply", "send", "pay", "delete"] as const)
       .map(async (action) => [action, await api.createRoutine(bare(action))] as const)));
     expect(Object.entries(made).map(([action, routine]) => [action, routine.member, routine.asksFirst, routine.timeZone])).toEqual([
@@ -2664,12 +2664,12 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const api = fresh();
     expect((await api.createRoutine({ ...NEW, action: "brief", member: "ton", asksFirst: true })).asksFirst).toBe(true);
     expect((await api.createRoutine({ ...NEW, action: "draft", member: "pim", asksFirst: false })).asksFirst).toBe(false);
-    const before = (await api.getRoutines(BAAN_MALI)).routines.length;
+    const before = (await api.getRoutines(NORTHLIGHT)).routines.length;
     for (const [action, member] of [["reply", "nam"], ["send", "pim"], ["send", "ton"], ["pay", "ton"], ["delete", "ton"]] as const) {
       await expect(api.createRoutine({ ...NEW, action, member, asksFirst: false }), action)
         .rejects.toMatchObject({ status: 400, code: "must_ask_first" });
     }
-    expect((await api.getRoutines(BAAN_MALI)).routines).toHaveLength(before);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toHaveLength(before);
   });
 
   it("offers each member only the work the API gives them, and refuses another pair as wrong_member after refusing a stranger as unknown_member", async () => {
@@ -2727,12 +2727,12 @@ describe("the fake's routines, kept as the API keeps them", () => {
       ["asksFirst that is no boolean", { asksFirst: "yes" as never }, 400, "invalid_request"],
       ["asksFirst that is a number", { asksFirst: 1 as never }, 400, "invalid_request"],
     ];
-    const before = await logLength(api, BAAN_MALI);
+    const before = await logLength(api, NORTHLIGHT);
     for (const [fault, change, status, code] of faults) {
       await expect(api.createRoutine({ ...NEW, ...change } as NewRoutine), fault).rejects.toMatchObject({ status, code });
     }
-    expect((await api.getRoutines(BAAN_MALI)).routines).toHaveLength(6);
-    expect(await logLength(api, BAAN_MALI)).toBe(before);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toHaveLength(6);
+    expect(await logLength(api, NORTHLIGHT)).toBe(before);
     // 80 characters is allowed, and so are 80 characters that are each two code units long: the API counts what a person would.
     expect((await api.createRoutine({ ...NEW, name: eighty })).name).toBe(eighty);
     expect((await api.createRoutine({ ...NEW, name: "🌸".repeat(80) })).name).toBe("🌸".repeat(80));
@@ -2757,7 +2757,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     for (const [what, change, code] of order) {
       await expect(api.createRoutine({ ...NEW, ...change } as NewRoutine), what).rejects.toMatchObject({ code });
     }
-    expect((await api.getRoutines(BAAN_MALI)).routines).toHaveLength(6);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toHaveLength(6);
   });
 
   it("refuses without an operator key, as every admin route does, and for a tenant that is none", async () => {
@@ -2767,20 +2767,20 @@ describe("the fake's routines, kept as the API keeps them", () => {
       await expect(api.createRoutine({ ...NEW, tenant }), String(tenant)).rejects.toMatchObject({ status: 400, code: "tenant_required" });
     }
     await expect(api.createRoutine({ ...NEW, tenant: "shop_nobody" })).rejects.toMatchObject({ status: 404, code: "shop_not_found" });
-    expect(await logLength(api, BAAN_MALI)).toBe(await logLength(fresh(), BAAN_MALI));
+    expect(await logLength(api, NORTHLIGHT)).toBe(await logLength(fresh(), NORTHLIGHT));
   });
 
   it("refuses the routine after a workspace's 50th as full, makes nothing, and makes room again when one is removed", async () => {
     const api = fresh();
     for (let n = 7; n <= MAX_ROUTINES; n++) await api.createRoutine({ ...NEW, name: `Routine ${n}` });
-    expect((await api.getRoutines(BAAN_MALI)).routines).toHaveLength(50);
-    const before = await logLength(api, BAAN_MALI);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toHaveLength(50);
+    const before = await logLength(api, NORTHLIGHT);
     await expect(api.createRoutine({ ...NEW, name: "One too many" })).rejects.toMatchObject({ status: 409, code: "full" });
-    expect((await api.getRoutines(BAAN_MALI)).routines).toHaveLength(50);
-    expect(await logLength(api, BAAN_MALI)).toBe(before);
+    expect((await api.getRoutines(NORTHLIGHT)).routines).toHaveLength(50);
+    expect(await logLength(api, NORTHLIGHT)).toBe(before);
     // The limit is the shop's own, and a routine removed makes room for one.
     expect((await api.createRoutine({ ...NEW, tenant: SABAI_TEA, name: "Sabai's own" })).name).toBe("Sabai's own");
-    await api.removeRoutine({ tenant: BAAN_MALI, routineId: MORNING });
+    await api.removeRoutine({ tenant: NORTHLIGHT, routineId: MORNING });
     expect((await api.createRoutine({ ...NEW, name: "Room again" })).name).toBe("Room again");
     await expect(api.createRoutine({ ...NEW, name: "Full again" })).rejects.toMatchObject({ code: "full" });
   });
@@ -2794,11 +2794,11 @@ describe("the fake's routines, kept as the API keeps them", () => {
 
   it("logs routine.created by the operator with the routine's id, and never its name, once", async () => {
     const api = fresh();
-    const before = await logLength(api, BAAN_MALI);
+    const before = await logLength(api, NORTHLIGHT);
     const made = await api.createRoutine({ ...NEW, name: "Secret supplier chase" });
-    expect(await logLength(api, BAAN_MALI)).toBe(before + 1);
-    expect(await newest(api, BAAN_MALI)).toEqual({ actor: operator, action: "routine.created", subject: { routineId: made.id }, outcome: "ok" });
-    const entries = (await api.listAudit(BAAN_MALI, { limit: 200 })).entries;
+    expect(await logLength(api, NORTHLIGHT)).toBe(before + 1);
+    expect(await newest(api, NORTHLIGHT)).toEqual({ actor: operator, action: "routine.created", subject: { routineId: made.id }, outcome: "ok" });
+    const entries = (await api.listAudit(NORTHLIGHT, { limit: 200 })).entries;
     expect(JSON.stringify(entries)).not.toContain("Secret supplier chase");
     // The shop's words for the entry are the console's own: it names the routine by its id, as every routine entry does.
     expect(entries[0]!.action).toBe("routine.created");
@@ -2811,14 +2811,14 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const first = createFakeApi({ now: () => NOW, storage });
     const made = await first.createRoutine(NEW);
     const reloaded = createFakeApi({ now: () => NOW, storage });
-    expect((await reloaded.getRoutines(BAAN_MALI)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK, made.id]);
-    expect(await reloaded.removeRoutine({ tenant: BAAN_MALI, routineId: made.id })).toEqual({ removed: made.id });
+    expect((await reloaded.getRoutines(NORTHLIGHT)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK, made.id]);
+    expect(await reloaded.removeRoutine({ tenant: NORTHLIGHT, routineId: made.id })).toEqual({ removed: made.id });
     reloaded.reset();
-    expect((await reloaded.getRoutines(BAAN_MALI)).routines).toHaveLength(6);
+    expect((await reloaded.getRoutines(NORTHLIGHT)).routines).toHaveLength(6);
     // The saved world holds the routine as the API's shop object does: the stored fields, not its words or its next run.
     await first.createRoutine({ ...NEW, name: "Saved" });
     const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as { routines: Record<string, { routines: Record<string, unknown>[] }> };
-    const stored = world.routines[BAAN_MALI]!.routines.at(-1)!;
+    const stored = world.routines[NORTHLIGHT]!.routines.at(-1)!;
     expect(Object.keys(stored).sort()).toEqual(["action", "asksFirst", "createdAt", "id", "member", "name", "paused", "timeZone", "trigger"]);
   });
 
@@ -2830,7 +2830,7 @@ describe("the fake's routines, kept as the API keeps them", () => {
     const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
     saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, version: 13 }));
     const replaced = createFakeApi({ now: () => NOW, storage });
-    expect((await replaced.getRoutines(BAAN_MALI)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK]);
+    expect((await replaced.getRoutines(NORTHLIGHT)).routines.map((routine) => routine.id)).toEqual([MORNING, GROWTH, REPLIES, POST, BOOKS, STOCK]);
     expect((JSON.parse(saved.get("manut.pilot.fake.v1")!) as { version: number }).version).toBe(15);
   });
 
@@ -2858,10 +2858,10 @@ describe("the fake's routines, kept as the API keeps them", () => {
 
   it("answers no next run for a routine made while everyone is paused, as the list does", async () => {
     const api = fresh();
-    await api.pauseTeam({ tenant: BAAN_MALI });
+    await api.pauseTeam({ tenant: NORTHLIGHT });
     const made = await api.createRoutine(NEW);
     expect(made).toMatchObject({ paused: false, next: null });
-    await api.resumeTeam({ tenant: BAAN_MALI });
+    await api.resumeTeam({ tenant: NORTHLIGHT });
     expect((await routineOf(api, made.id)).next).toBe("2026-11-23T10:30:00.000Z");
   });
 
@@ -2891,8 +2891,8 @@ describe("the fake's routines, kept as the API keeps them", () => {
     expect(replay.id).toBe(first.id);
     await expect(api.createRoutine({ ...draftReq, name: "Changed" } as never)).rejects.toMatchObject({ status: 409, code: "create_id_reused" });
     // Pausing an already-paused draft preserves pausedReason; resuming clears it.
-    expect(await api.pauseRoutine({ tenant: BAAN_MALI, routineId: first.id })).toMatchObject({ paused: true, pausedReason: "draft" });
-    const resumed = await api.resumeRoutine({ tenant: BAAN_MALI, routineId: first.id });
+    expect(await api.pauseRoutine({ tenant: NORTHLIGHT, routineId: first.id })).toMatchObject({ paused: true, pausedReason: "draft" });
+    const resumed = await api.resumeRoutine({ tenant: NORTHLIGHT, routineId: first.id });
     expect(resumed.paused).toBe(false);
     expect(resumed.pausedReason).toBeUndefined();
     // Canonicalizes unsorted/duplicate weekdays and reordered trigger keys for createId replay.
@@ -2965,21 +2965,21 @@ describe("owner messages on LINE in practice mode", () => {
 
   it("sends a card for each reply proposed for a linked owner, and retries one that failed", async () => {
     const api = createFakeApi({ now: () => NOW });
-    const cards = async () => new Map((await api.listActions("shop_baanmali")).map((a) => [a.actionId, a.ownerCard]));
+    const cards = async () => new Map((await api.listActions("shop_northlight")).map((a) => [a.actionId, a.ownerCard]));
     const seeded = await cards();
     expect(seeded.get("act_ploy")).toMatchObject({ state: "sent" });
     expect(seeded.get("act_nok")).toMatchObject({ state: "failed", reason: "provider_429" });
     expect(seeded.get("act_tracking")).toMatchObject({ state: "unknown" });
 
-    expect(await api.retryOwnerCard("shop_baanmali", "act_nok")).toMatchObject({ state: "sent", attempts: 2,
+    expect(await api.retryOwnerCard("shop_northlight", "act_nok")).toMatchObject({ state: "sent", attempts: 2,
       sentAt: "2026-11-23T03:00:00.000Z" });
-    expect(await api.retryOwnerCard("shop_baanmali", "act_ploy")).toEqual(seeded.get("act_ploy"));
-    await expect(api.retryOwnerCard("shop_baanmali", "act_mai")).rejects.toMatchObject({ status: 409,
+    expect(await api.retryOwnerCard("shop_northlight", "act_ploy")).toEqual(seeded.get("act_ploy"));
+    await expect(api.retryOwnerCard("shop_northlight", "act_mai")).rejects.toMatchObject({ status: 409,
       code: "reply_not_waiting" });
-    await expect(api.retryOwnerCard("shop_baanmali", "nope")).rejects.toMatchObject({ status: 404, code: "reply_not_found" });
+    await expect(api.retryOwnerCard("shop_northlight", "nope")).rejects.toMatchObject({ status: 404, code: "reply_not_found" });
 
-    const [message] = (await api.listMessages("shop_baanmali")).filter((m) => !m.replyActionId);
-    const proposed = await api.proposeReply({ tenant: "shop_baanmali", messageId: message!.id, text: "ได้ค่ะ" });
+    const [message] = (await api.listMessages("shop_northlight")).filter((m) => !m.replyActionId);
+    const proposed = await api.proposeReply({ tenant: "shop_northlight", messageId: message!.id, text: "ได้ค่ะ" });
     expect((await cards()).get(proposed.actionId)).toEqual({ state: "sent", attempts: 1,
       lastTriedAt: "2026-11-23T03:00:00.000Z", sentAt: "2026-11-23T03:00:00.000Z" });
     await expect(api.retryOwnerCard("shop_sabaitea", "act_nok")).rejects.toMatchObject({ status: 409,
@@ -2990,12 +2990,12 @@ describe("owner messages on LINE in practice mode", () => {
     const api = createFakeApi({ now: () => NOW, ownerLineEnabled: false });
     expect((await api.getOwnerLine()).enabled).toBe(false);
     await expect(api.createOwnerLinkCode("shop_sabaitea")).rejects.toMatchObject({ status: 403, code: "feature_disabled" });
-    await expect(api.retryOwnerCard("shop_baanmali", "act_nok")).rejects.toMatchObject({ status: 403,
+    await expect(api.retryOwnerCard("shop_northlight", "act_nok")).rejects.toMatchObject({ status: 403,
       code: "feature_disabled" });
     await expect(says(api, DAO, "12345678")).rejects.toMatchObject({ status: 404 });
-    const [message] = (await api.listMessages("shop_baanmali")).filter((m) => !m.replyActionId);
-    const proposed = await api.proposeReply({ tenant: "shop_baanmali", messageId: message!.id, text: "ได้ค่ะ" });
-    expect((await api.listActions("shop_baanmali")).find((a) => a.actionId === proposed.actionId)?.ownerCard).toBeUndefined();
+    const [message] = (await api.listMessages("shop_northlight")).filter((m) => !m.replyActionId);
+    const proposed = await api.proposeReply({ tenant: "shop_northlight", messageId: message!.id, text: "ได้ค่ะ" });
+    expect((await api.listActions("shop_northlight")).find((a) => a.actionId === proposed.actionId)?.ownerCard).toBeUndefined();
   });
 
   it("keeps the API's own numbers for codes, guesses and a card's claim, and reads a code as the API does", () => {
@@ -3031,13 +3031,13 @@ describe("owner messages on LINE in practice mode", () => {
       const storage = { getItem: (key: string) => saved.get(key) ?? null,
         setItem: (key: string, value: string) => void saved.set(key, value), removeItem: (key: string) => void saved.delete(key) };
       const first = createFakeApi({ now: () => NOW, storage });
-      await first.unlinkOwnerLine("shop_baanmali");
-      expect(await linkedAt(first, "shop_baanmali")).toBeUndefined();
+      await first.unlinkOwnerLine("shop_northlight");
+      expect(await linkedAt(first, "shop_northlight")).toBeUndefined();
       const world = JSON.parse(saved.get("manut.pilot.fake.v1")!) as Record<string, unknown>;
       saved.set("manut.pilot.fake.v1", JSON.stringify({ ...world, ...change }));
       const api = createFakeApi({ now: () => NOW, storage });
       // The world was read as a fresh one: Fon is linked on LINE again.
-      expect(await linkedAt(api, "shop_baanmali")).toBeDefined();
+      expect(await linkedAt(api, "shop_northlight")).toBeDefined();
     }
   });
 
@@ -3059,18 +3059,18 @@ describe("owner messages on LINE in practice mode", () => {
     expect(JSON.stringify(log)).not.toContain(DAO);
     expect(JSON.stringify(log)).not.toContain(code);
     // Northlight Studio's sample log tells how Fon was linked, so the console's words for both show in practice.
-    expect((await api.listAudit("shop_baanmali", { limit: 200 })).entries.map((entry) => entry.action))
+    expect((await api.listAudit("shop_northlight", { limit: 200 })).entries.map((entry) => entry.action))
       .toEqual(expect.arrayContaining(["owner_line.code_issued", "owner_line.linked"]));
   });
 
   it("keeps cards per owner link as the API does: an unlink hides the old ones, and a new owner gets each waiting card once", async () => {
     const api = createFakeApi({ now: () => NOW });
-    const waitingCards = async () => (await api.listActions("shop_baanmali"))
+    const waitingCards = async () => (await api.listActions("shop_northlight"))
       .filter((action) => action.state === "proposed").map((action) => action.ownerCard);
     expect((await waitingCards()).length).toBeGreaterThan(0);
-    await api.unlinkOwnerLine("shop_baanmali");
-    expect((await api.listActions("shop_baanmali")).filter((action) => action.ownerCard !== undefined)).toEqual([]);
-    const { code } = await api.createOwnerLinkCode("shop_baanmali");
+    await api.unlinkOwnerLine("shop_northlight");
+    expect((await api.listActions("shop_northlight")).filter((action) => action.ownerCard !== undefined)).toEqual([]);
+    const { code } = await api.createOwnerLinkCode("shop_northlight");
     await says(api, DAO, code);
     const cards = await waitingCards();
     expect(cards.every((card) => card?.state === "sent")).toBe(true);
@@ -3079,9 +3079,9 @@ describe("owner messages on LINE in practice mode", () => {
     const attempts = cards.map((card) => card!.attempts);
     await says(api, DAO, code);
     expect((await waitingCards()).map((card) => card!.attempts)).toEqual(attempts);
-    const nok = (await api.listActions("shop_baanmali")).find((action) => action.actionId === "act_nok")!.ownerCard;
+    const nok = (await api.listActions("shop_northlight")).find((action) => action.actionId === "act_nok")!.ownerCard;
     expect(nok).toMatchObject({ state: "sent" });
-    expect(await api.retryOwnerCard("shop_baanmali", "act_nok")).toEqual(nok);
+    expect(await api.retryOwnerCard("shop_northlight", "act_nok")).toEqual(nok);
   });
 
   it("forgets a deleted workspace's code, and sets Manut AI's account without ever answering its secrets", async () => {

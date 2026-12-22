@@ -116,7 +116,7 @@ function cloudServer(opts: {
   const shops = opts.workspaces ?? [
     {
       id: "t_1",
-      name: "Baan Mali",
+      name: "Northlight Studio",
       role,
       threads: opts.threads ?? [
         { id: "cht-1", title: "Restock jasmine rice" },
