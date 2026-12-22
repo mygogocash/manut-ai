@@ -266,7 +266,9 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   prefix. Clearing the box and typing "Hi" or "Hi again" anew, replacing "Hi" in one edit with "Hi", "Hi again" or "High
   priority", or inserting ahead of "Hi" all keep the new message whole, while appending after "Hi" still takes out "Hi"
   and leaves what was added. Reopening once more still keeps a changed draft whole because `handSpent` checks the draft
-  revision left by the sending box against the one the reopened box read. A box that is still
+  revision left by the sending box against the one the reopened box read; any write in between, including a plain append,
+  counts as a changed draft, so reopening a third box after appending keeps the whole draft (including the sent words,
+  which a later Enter can send again), matching `settleSent` when no box is open. A box that is still
   open takes the sent words off the start of what it holds, as item 248 settled. Home's send asks its box to settle the draft
   once the send has gone, by the same rules, and Home's own leave still keeps what is left in Drafts. A file attached and not
   yet sent waits through a switch for the box of the same chat in the same shop, in memory only, so quitting loses it. Not
