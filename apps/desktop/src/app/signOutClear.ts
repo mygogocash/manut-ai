@@ -38,7 +38,7 @@ import { forgetStash } from "./stash";
  *  3. What is shown follows: every box is made again, empty, with none of its file chips, folders or other chips (chat/parts/Composer.tsx
  *     keys its box by `draftGen`), and a lane in a window of its own is given back to main (windows/owner.ts puts `draftGen` in its scope).
  *
- *  A second run (for example if clearHalfDone runs again while the first waits on the API) clears again what was typed between the two. `store` is the
+ *  A second run (for example confirming Sign out on another Settings page while the first waits on the API) clears again what was typed between the two. `store` is the
  *  app's, or a test's. */
 export function clearHalfDone(store: { dispatch(a: { type: "drafts.cleared" }): void } = getStore()): void {
   raiseDraftGen();
