@@ -1,6 +1,7 @@
 // Pure helper access transition detection, single-notice deduplication, and fail-closed approval recomputation
 // (item #1134, UX U06: Tell a helper when their access changes during a task).
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { announceDraftGen, raiseDraftGen } from "../app/draftScope";
 import { LANGS, setLang } from "../i18n";
 import type { ShopLeft, ShopRow } from "../lib/protocol";
 import type { ApprovalItem } from "../state/store";
@@ -195,6 +196,36 @@ describe("single-notice deduplication (AccessNoticeTracker)", () => {
     }
     expect(tracker.seen.length).toBeLessThanOrEqual(MAX_NOTIFIED_TRANSITIONS);
   });
+
+  it("re-arms single-switch sees_reduced notices after that switch recovers even while the other switch stays off", () => {
+    const chatsOnly = buildAccessSnapshot({
+      shop: SHOP_A.id,
+      row: SHOP_A,
+      place: { hours: null, mayHours: false, sees: { sales: false, chats: true } },
+      nowMs: bkk(10, 0),
+      timeZone: "Asia/Bangkok",
+    });
+    const bothOff = buildAccessSnapshot({
+      shop: SHOP_A.id,
+      row: SHOP_A,
+      place: { hours: null, mayHours: false, sees: { sales: false, chats: false } },
+      nowMs: bkk(10, 0),
+      timeZone: "Asia/Bangkok",
+    });
+
+    const firstTr = detectAccessTransition(chatsOnly, bothOff);
+    expect(firstTr).toMatchObject({ kind: "sees_reduced", lostSees: ["chats"], mustDismissReview: true });
+    let tracker = createNoticeTracker();
+    const first = recordNotice(tracker, firstTr, bothOff);
+    expect(first.notify).toEqual(firstTr);
+    tracker = first.tracker;
+
+    // Regaining chats (with sales still false) clears the chats-lost key so a second revocation notifies once again.
+    tracker = recordNotice(tracker, null, chatsOnly).tracker;
+    const secondTr = detectAccessTransition(chatsOnly, bothOff);
+    const second = recordNotice(tracker, secondTr, bothOff);
+    expect(second.notify).toEqual(secondTr);
+  });
 });
 
 describe("fail-closed approval authority recomputation", () => {
@@ -211,6 +242,8 @@ describe("fail-closed approval authority recomputation", () => {
     expect(canActOnApproval(helperIn, ask({ approvalKind: "public_post" }))).toEqual({ allowed: false, reason: "role_not_permitted" });
     expect(canActOnApproval(helperIn, ask({ approvalKind: "payment_confirmation" }))).toEqual({ allowed: false, reason: "role_not_permitted" });
     expect(canActOnApproval(helperIn, ask({ approvalKind: "command" }))).toEqual({ allowed: false, reason: "role_not_permitted" });
+    // Defense-in-depth: an item marked passOn is denied for helpers even if synthetic choices were left populated.
+    expect(canActOnApproval(helperIn, ask({ approvalKind: "reply", passOn: true }))).toEqual({ allowed: false, reason: "role_not_permitted" });
 
     const helperOut = buildAccessSnapshot({
       shop: SHOP_A.id,
@@ -269,6 +302,13 @@ describe("fail-closed approval authority recomputation", () => {
     });
     forgetHelperPlace(`pilot:cache-${MAX_NOTIFIED_TRANSITIONS + 9}`);
     expect(cachedHelperPlace(`pilot:cache-${MAX_NOTIFIED_TRANSITIONS + 9}`)).toBeNull();
+
+    // Deliberate sign-out clears cached helper places via onDraftGen so a shared machine never leaks them.
+    rememberHelperPlace({ shop: SHOP_A.id, hours: { from: "09:00", to: "17:00" }, mayHours: true, sees: { sales: true, chats: true } });
+    expect(cachedHelperPlace(SHOP_A.id)).not.toBeNull();
+    raiseDraftGen();
+    announceDraftGen();
+    expect(cachedHelperPlace(SHOP_A.id)).toBeNull();
 
     const transitions = [
       detectAccessTransition(snap(), buildAccessSnapshot({ shop: SHOP_A.id, row: null, left })),

@@ -16,6 +16,7 @@
 // the cards (needsHooks.ts); and with nothing waiting the page says how many asks the person answered today.
 import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Banner, Button, Skeleton } from "@manut/ui-kit";
+import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
 import { focusIfLost } from "../lib/focusLost";
 import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
@@ -394,12 +395,13 @@ export function NeedsPage() {
     (targetShop: string, isRetry = false) => {
       if (!targetShop || runtimeKind() === "websocket") return;
       const seq = (accessSeq.current += 1);
+      const startedGen = draftGen();
       if (isRetry) setRetryingAccess(true);
       let own: RuntimeAdapter | null = null;
       try {
         own = createRuntime();
       } catch {
-        if (accessSeq.current === seq) {
+        if (accessSeq.current === seq && draftGen() === startedGen) {
           setHelperPlace((prev) => ({ shop: targetShop, place: prev.shop === targetShop ? prev.place : null, failed: true, removed: false }));
           setRetryingAccess(false);
         }
@@ -412,12 +414,12 @@ export function NeedsPage() {
             await Promise.race([client.connect().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 0))]);
           }
           const place = await client.request("people.mine", {});
-          if (accessSeq.current === seq) {
-            rememberHelperPlace(place);
+          if (accessSeq.current === seq && draftGen() === startedGen) {
+            rememberHelperPlace(place, startedGen);
             setHelperPlace({ shop: targetShop, place, failed: false, removed: false });
           }
         } catch (e: unknown) {
-          if (accessSeq.current !== seq) return;
+          if (accessSeq.current !== seq || draftGen() !== startedGen) return;
           const code = typeof e === "object" && e !== null && "code" in e ? String((e as { code?: unknown }).code) : "";
           if (isDepartedCode(code)) {
             forgetHelperPlace(targetShop);

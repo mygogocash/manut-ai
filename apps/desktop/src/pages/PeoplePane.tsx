@@ -12,6 +12,7 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { createRuntime, runtimeKind, startedRuntime, type RuntimeAdapter } from "../runtime";
 import { useSignIn } from "../runtime/link";
+import { draftGen } from "../app/draftScope";
 import { t } from "../i18n";
 import { useStore, viewedShopName } from "../state/store";
 import type { Op, OpParams, OpResult, ShopLeft, ShopRow } from "../lib/protocol";
@@ -976,10 +977,11 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     return own.request(op, params);
   };
 
-  const applyHelperAccess = (place: HelperPlace | null, removed = false) => {
+  const applyHelperAccess = (place: HelperPlace | null, removed = false, startedGen?: number) => {
     if (!shop) return;
+    if (startedGen !== undefined && startedGen !== draftGen()) return;
     if (removed) forgetHelperPlace(shop);
-    else if (place) rememberHelperPlace(place);
+    else if (place) rememberHelperPlace(place, startedGen);
     const nextSnap = removed
       ? buildAccessSnapshot({
           shop,
@@ -1025,14 +1027,15 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     // The shop a person only helps at has no list to read: it is its owner's, and the page says so. What is read there is the
     // person's own usual hours, with their own helper session.
     if (only) {
+      const startedGen = draftGen();
       void load(() => ask("people.mine", {})).then((r) => {
-        if (!live) return;
+        if (!live || draftGen() !== startedGen) return;
         setMine(r);
         if (r.kind === "ready") {
-          applyHelperAccess(r.value, false);
+          applyHelperAccess(r.value, false, startedGen);
           if (r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
         } else if (r.kind === "unavailable" && isDepartedCode(r.code)) {
-          applyHelperAccess(null, true);
+          applyHelperAccess(null, true, startedGen);
         }
       });
       return () => {
@@ -1104,12 +1107,13 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const readMine = (visit: number) => {
     const newest = newestOnly(mineReads);
     const edits = mineEdits.current;
+    const startedGen = draftGen();
     setMineForm((f) => (f.stale ? { ...f, stale: false } : f));
     void load(() => ask("people.mine", {})).then((r) => {
-      if (visits.current !== visit || !newest()) return;
+      if (visits.current !== visit || !newest() || draftGen() !== startedGen) return;
       if (r.kind === "unavailable" && isDepartedCode(r.code)) {
         setMine(r);
-        applyHelperAccess(null, true);
+        applyHelperAccess(null, true, startedGen);
         return;
       }
       if (r.kind !== "ready" && mine.kind === "ready") {
@@ -1119,7 +1123,7 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       }
       setMine(r);
       if (r.kind === "ready") {
-        applyHelperAccess(r.value, false);
+        applyHelperAccess(r.value, false, startedGen);
         // The stored hours are shown either way, but the fields are replaced only if the helper has not typed since this read began.
         if (r.value.hours && mineEdits.current === edits) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
       }

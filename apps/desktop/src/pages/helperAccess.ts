@@ -4,8 +4,11 @@
 // Authority stays exclusively with `@manut/approval-core`'s `mayDecide` and the server (`apps/api/src/people.ts`,
 // `apps/api/src/approvals.ts`, `@manut/people-rules`). This module never widens access, never invents a second
 // permission table, and never falsely claims removal when a refresh fails.
+import { useSyncExternalStore } from "react";
 import { mayDecide, type ApprovalKind } from "@manut/approval-core";
+import { draftGen, onDraftGen } from "../app/draftScope";
 import { t } from "../i18n";
+import { changes } from "../lib/changes";
 import type { ShopLeft, ShopRole, ShopRow } from "../lib/protocol";
 import { workspaceZone } from "../lib/zone";
 import type { HelperPlace, HelperSees, UsualHours } from "../runtime/people";
@@ -22,10 +25,13 @@ export function isDepartedCode(code: string): boolean {
 }
 
 const placeCache = new Map<string, HelperPlace>();
+const placeCacheChanges = changes();
 
-/** Remembers the latest confirmed `people.mine` snapshot for a helper workspace (FIFO-bounded). */
-export function rememberHelperPlace(place: HelperPlace): void {
+/** Remembers the latest confirmed `people.mine` snapshot for a helper workspace (FIFO-bounded).
+ *  Drops writes whose `startedGen` predates a deliberate sign-out (`draftGen()`). */
+export function rememberHelperPlace(place: HelperPlace, startedGen?: number): void {
   if (!place.shop) return;
+  if (startedGen !== undefined && startedGen !== draftGen()) return;
   if (placeCache.has(place.shop)) placeCache.delete(place.shop);
   placeCache.set(place.shop, place);
   while (placeCache.size > MAX_NOTIFIED_TRANSITIONS) {
@@ -33,6 +39,7 @@ export function rememberHelperPlace(place: HelperPlace): void {
     if (oldest === undefined) break;
     placeCache.delete(oldest);
   }
+  placeCacheChanges.emitSnapshot();
 }
 
 /** Reads the last confirmed `people.mine` snapshot for `shop`, or null when none is cached. */
@@ -40,15 +47,30 @@ export function cachedHelperPlace(shop: string): HelperPlace | null {
   return shop ? (placeCache.get(shop) ?? null) : null;
 }
 
-/** Drops cached `people.mine` state for one workspace (e.g. after removal or role change). */
-export function forgetHelperPlace(shop: string): void {
-  if (shop) placeCache.delete(shop);
+/** Reactively subscribes to the cached `HelperPlace` for `shop` (used by `ChangeEditor` when `access` is omitted). */
+export function useCachedHelperPlace(shop: string | null): HelperPlace | null {
+  return useSyncExternalStore(
+    placeCacheChanges.subscribe,
+    () => (shop ? (placeCache.get(shop) ?? null) : null),
+    () => null,
+  );
 }
 
-/** Test helper: clears the in-memory `HelperPlace` cache between test cases. */
-export function clearHelperPlaceCache(): void {
-  placeCache.clear();
+/** Drops cached `people.mine` state for one workspace (e.g. after removal or role change). */
+export function forgetHelperPlace(shop: string): void {
+  if (shop && placeCache.delete(shop)) {
+    placeCacheChanges.emitSnapshot();
+  }
 }
+
+/** Clears all cached `HelperPlace` entries (wired to deliberate sign-out via `onDraftGen` and available to tests). */
+export function clearHelperPlaceCache(): void {
+  if (placeCache.size === 0) return;
+  placeCache.clear();
+  placeCacheChanges.emitSnapshot();
+}
+
+onDraftGen(clearHelperPlaceCache);
 
 /** Point-in-time access view for one workspace, read from existing workspace/helper state. */
 export interface HelperAccessSnapshot {
@@ -285,7 +307,12 @@ export function recordNotice(
       if (key === `${next.shop}:mayHours:off` && next.mayHours) return false;
       if (key === `${next.shop}:role:owner->helper` && next.role === "owner") return false;
       if (key.startsWith(`${next.shop}:removed:`) && next.role !== null && !next.left) return false;
-      if (key.startsWith(`${next.shop}:sees_reduced:`) && next.sees?.sales && next.sees?.chats) return false;
+      const seesPrefix = `${next.shop}:sees_reduced:`;
+      if (key.startsWith(seesPrefix) && next.sees) {
+        const lostPart = key.slice(seesPrefix.length).split(":")[0] ?? "";
+        const dims = lostPart.split(",").filter((d): d is "sales" | "chats" => d === "sales" || d === "chats");
+        if (dims.length > 0 && dims.every((d) => next.sees![d])) return false;
+      }
     }
     return true;
   });
@@ -301,7 +328,7 @@ export function recordNotice(
  *  Delegates role rules directly to `@manut/approval-core`'s `mayDecide`. */
 export function canActOnApproval(
   snapshot: HelperAccessSnapshot | null,
-  item: Pick<ApprovalItem, "shop" | "choices" | "approvalKind" | "outdated">,
+  item: Pick<ApprovalItem, "shop" | "choices" | "approvalKind" | "outdated" | "passOn">,
 ): AccessDecision {
   if (item.outdated) return { allowed: false, reason: "not_offered" };
   const choices = Array.isArray(item.choices) ? item.choices : null;
@@ -319,8 +346,9 @@ export function canActOnApproval(
     return choices !== null && choices.length > 0 ? { allowed: true } : { allowed: false, reason: "not_offered" };
   }
 
-  // Helper role: outside usual hours is read-only; approval kinds follow approval-core's `mayDecide`.
+  // Helper role: outside usual hours is read-only; approval kinds follow approval-core's `mayDecide` and passOn stays owner-only.
   if (snapshot.outsideHours) return { allowed: false, reason: "outside_hours" };
+  if (item.passOn) return { allowed: false, reason: "role_not_permitted" };
   if (item.approvalKind !== undefined && !mayDecide("helper", item.approvalKind as ApprovalKind)) {
     return { allowed: false, reason: "role_not_permitted" };
   }
@@ -331,7 +359,7 @@ export function canActOnApproval(
 /** Fail-closed check for editing and sending an approval via `ChangeEditor`. */
 export function canEditApproval(
   snapshot: HelperAccessSnapshot | null,
-  item: Pick<ApprovalItem, "shop" | "choices" | "approvalKind" | "outdated" | "revision" | "words">,
+  item: Pick<ApprovalItem, "shop" | "choices" | "approvalKind" | "outdated" | "passOn" | "revision" | "words">,
 ): AccessDecision {
   const base = canActOnApproval(snapshot, item);
   if (!base.allowed) return base;
@@ -345,7 +373,7 @@ export function canEditApproval(
  *  disabled in an honest error state (`dismiss: false`, `reason: "refresh_failed"`). */
 export function shouldDismissReview(
   snapshot: HelperAccessSnapshot | null,
-  item: Pick<ApprovalItem, "shop" | "choices" | "approvalKind" | "outdated" | "revision" | "words">,
+  item: Pick<ApprovalItem, "shop" | "choices" | "approvalKind" | "outdated" | "passOn" | "revision" | "words">,
 ): { readonly dismiss: boolean; readonly reason: ActionDenialReason | null } {
   const decision = canEditApproval(snapshot, item);
   if (decision.allowed) return { dismiss: false, reason: null };

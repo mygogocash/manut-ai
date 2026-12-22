@@ -10,16 +10,20 @@
 // the member makes a new one, with a new id, and the line says "Asked again" only once that new card is in the chat.
 import { useEffect, useRef, useState } from "react";
 import { Spinner } from "@manut/ui-kit";
+import { useNow } from "../../elsewhere/useNow";
 import { t } from "../../i18n";
 import { ASK_WORDS_MAX } from "../../lib/askWords";
 import { composing } from "../../lib/ime";
 import { focusIfLost } from "../../lib/focusLost";
 import { AccessChangedNotice } from "../../pages/AccessChangedNotice";
 import {
+  buildAccessSnapshot,
+  cachedHelperPlace,
   canEditApproval,
   denialMessage,
   deriveStoreAccessSnapshot,
   shouldDismissReview,
+  useCachedHelperPlace,
   type AccessTransition,
   type ActionDenialReason,
   type HelperAccessSnapshot,
@@ -99,11 +103,15 @@ export function ChangeEditor({
   onClose: () => void;
 }) {
   const storeShops = useStore().shops;
+  const cachedPlace = useCachedHelperPlace(access === undefined ? (item.shop?.id ?? null) : null);
+  const nowMs = useNow(access === undefined && cachedPlace?.hours != null, 5_000);
   const effectiveAccess =
     access !== undefined
       ? access
       : item.shop
         ? deriveStoreAccessSnapshot(storeShops, item.shop.id, {
+            place: cachedPlace,
+            nowMs,
             fallbackShop: { name: item.shop.name, owner: item.shop.owner, role: item.shop.role },
           })
         : null;
@@ -170,6 +178,8 @@ export function ChangeEditor({
         ? access
         : item.shop
           ? deriveStoreAccessSnapshot(getStore().getState().shops, item.shop.id, {
+              place: cachedHelperPlace(item.shop.id),
+              nowMs: Date.now(),
               fallbackShop: { name: item.shop.name, owner: item.shop.owner, role: item.shop.role },
             })
           : null;
@@ -276,13 +286,28 @@ export function ChangeEditor({
 }
 
 /** Whether the card offers Change: an open ask whose runtime sent its words and revision, which offers a yes once,
- *  and which the person's current access snapshot still permits editing (#1134). */
-export const canChange = (item: ApprovalItem, access?: HelperAccessSnapshot | null): boolean =>
-  item.revision !== undefined &&
-  item.words !== undefined &&
-  item.choices.includes("once") &&
-  !item.outdated &&
-  (access == null || canEditApproval(access, item).allowed);
+ *  and which the person's current access snapshot (or cached helper hours) still permits editing (#1134). */
+export const canChange = (item: ApprovalItem, access?: HelperAccessSnapshot | null): boolean => {
+  if (item.revision === undefined || item.words === undefined || !item.choices.includes("once") || item.outdated || item.passOn) {
+    return false;
+  }
+  if (access !== undefined) {
+    return access === null || canEditApproval(access, item).allowed;
+  }
+  if (item.shop?.role === "helper") {
+    const cached = cachedHelperPlace(item.shop.id);
+    if (cached) {
+      const snap = buildAccessSnapshot({
+        shop: item.shop.id,
+        row: { id: item.shop.id, name: item.shop.name, owner: item.shop.owner, role: item.shop.role },
+        place: cached,
+        nowMs: Date.now(),
+      });
+      return canEditApproval(snap, item).allowed;
+    }
+  }
+  return true;
+};
 
 /** Ask again on the line of an ask that timed out, when its runtime can prepare it again (`askAgain`). */
 export function AskAgain({ bot, item }: { bot: string; item: ApprovalItem }) {

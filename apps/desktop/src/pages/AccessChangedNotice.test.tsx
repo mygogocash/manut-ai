@@ -10,7 +10,7 @@ import { blankState } from "../state/blank";
 import type { AppState, ApprovalItem } from "../state/store";
 import * as respondMod from "../chat/cards/respond";
 import { AccessChangedNotice } from "./AccessChangedNotice";
-import { buildAccessSnapshot, cachedHelperPlace, clearHelperPlaceCache, detectAccessTransition, type HelperAccessSnapshot } from "./helperAccess";
+import { buildAccessSnapshot, cachedHelperPlace, clearHelperPlaceCache, detectAccessTransition, rememberHelperPlace, type HelperAccessSnapshot } from "./helperAccess";
 
 type PendingReq = { op: string; params: unknown; resolve: (v: unknown) => void; reject: (e: unknown) => void };
 const runtimeFixture = vi.hoisted(() => ({
@@ -60,7 +60,7 @@ vi.mock("../runtime", async (original) => ({
   }),
 }));
 
-const { ChangeEditor } = await import("../chat/cards/AskChange");
+const { canChange, ChangeEditor } = await import("../chat/cards/AskChange");
 const { NeedsPage, NeedsView } = await import("./NeedsPage");
 const { PeopleView, usePeople } = await import("./PeoplePane");
 import type { NeedRow } from "./NeedsPage";
@@ -449,6 +449,50 @@ describe("live store and runtime integration (#1134)", () => {
     });
     expect(setDraft).toHaveBeenCalledWith("");
     expect(q("card-change-words")).toBeNull();
+    expect(q("card-change-revoked")).not.toBeNull();
+    expect(settleSpy).not.toHaveBeenCalled();
+  });
+
+  it("ChangeEditor and canChange honor cachedHelperPlace when access prop is omitted (outside hours blocks and dismisses live)", async () => {
+    const settleSpy = vi.spyOn(respondMod, "changeAndSettle").mockResolvedValue({ kind: "accepted", choice: "once" });
+    const nowSpy = vi.spyOn(Date, "now").mockReturnValue(bkk(10, 0));
+    const setDraft = vi.fn();
+    const replyAsk = ask({ approvalKind: "reply" });
+    setStoreState({
+      shops: { ...blankState().shops, list: [SHOP_A], current: SHOP_A.id, left: [], loaded: true },
+    });
+
+    // Inside usual hours (10:00 in 09:00..17:00): Change is offered and ChangeEditor stays open.
+    rememberHelperPlace({ shop: SHOP_A.id, hours: { from: "09:00", to: "17:00" }, mayHours: true });
+    expect(canChange(replyAsk)).toBe(true);
+    await act(async () =>
+      root.render(<ChangeEditor bot="nam" item={replyAsk} draft="Editing inside hours" setDraft={setDraft} onClose={() => {}} />),
+    );
+    expect(q("card-change-words")).not.toBeNull();
+
+    // Cached usual hours narrow to 18:00..22:00 (10:00 Bangkok is now outside hours): reactively dismisses and clears draft.
+    await act(async () => {
+      rememberHelperPlace({ shop: SHOP_A.id, hours: { from: "18:00", to: "22:00" }, mayHours: true });
+    });
+    expect(canChange(replyAsk)).toBe(false);
+    expect(setDraft).toHaveBeenCalledWith("");
+    expect(q("card-change-words")).toBeNull();
+    expect(q("card-change-save")).toBeNull();
+    expect(q("card-change-revoked")).not.toBeNull();
+    expect(text(q("card-change-revoked"))).toContain("18:00");
+    expect(settleSpy).not.toHaveBeenCalled();
+
+    // Unmount and remount when already outside hours via cachedHelperPlace (18:00 in 09:00..17:00): dismissed immediately.
+    act(() => root.unmount());
+    nowSpy.mockReturnValue(bkk(18, 0));
+    rememberHelperPlace({ shop: SHOP_A.id, hours: { from: "09:00", to: "17:00" }, mayHours: true });
+    expect(canChange(replyAsk)).toBe(false);
+    setDraft.mockClear();
+    root = createRoot(host);
+    await act(async () =>
+      root.render(<ChangeEditor bot="nam" item={replyAsk} draft="Late edit" setDraft={setDraft} onClose={() => {}} />),
+    );
+    expect(setDraft).toHaveBeenCalledWith("");
     expect(q("card-change-revoked")).not.toBeNull();
     expect(settleSpy).not.toHaveBeenCalled();
   });
