@@ -1211,9 +1211,8 @@ change (`src/runtime/artifactAsks.ts`).
 - **No way round it.** `artifacts.publish` takes only an ask's id. The runtime takes that ask's own plan
   from approval-core (`takeSettled`) only when it was settled with a yes, only for its own kind of change, and only once; an
   ask that waits, was answered no, was withdrawn or expired, or was used already publishes nothing (`not_settled`). So what is
-  published is exactly what the person saw, with one exception for now: a page's `source` (item 1132a, "What the team made"
-  below) is held by the ask and published by its yes, but the ask does not show it until item 1132b draws it, so item 1132a
-  is not to reach `main` without item 1132b. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
+  published is exactly what the person saw, with no exception: when a page comes from something the team made, the ask draws
+  `shareSourceText` naming that item and version (item 1132b) before the owner answers. `artifacts.removal` and `artifacts.removalDecision` separately open and decide
   the server request. `artifacts.remove` takes only that request's id after its explicit yes. Both runtime and server check
   the binding, and the server consumes it transactionally with deletion, so the API itself cannot bypass the ask. An agent that asks to
   share a file is shown this same ask (item 246, below).
@@ -1260,11 +1259,22 @@ above with the item's own text (a sheet as a Markdown table, an HTML page as HTM
 off. That ask's plan also names the item and its version (`source`: the item's id and when it last changed, item 1132a), which
 the ask keeps by those two fields alone and words as `shareSourceText` (`src/runtime/artifactAsks.ts`); a yes publishes exactly
 that source, and the link then carries it in the owner's list, never on the public page. An item whose id or time the API
-would not take is shared without a source, as every page was before. The ask does not draw that line yet: the Artifacts page's
-ask and links are item 1132b's, and until it lands the source is the one thing a yes publishes that the ask does not show
-("No way round it", above).
+would not take is shared without a source, as every page was before. The publish ask (`AskPanel` in `src/pages/ArtifactsPage.tsx`)
+draws that line (`shareSourceText`) before the owner confirms, ending item 1132a's exception ("No way round it", above).
 Copy copies what the item shows (a sheet as tab-separated rows). A read for a workspace no longer shown is dropped, and a
 failed read is said, never shown as an empty list.
+
+For workspace owners, the Artifacts page reads up to `MAX_ARTIFACTS` (50) live links (`artifacts.list`) and marks each
+matching made item (`source.made === item.id`, `src/pages/madeLinks.ts`) with `"Shared · Anyone with the link"` (plus the
+link count when more than one, and `"Last known"` offline) inside the row's accessible name (item 1132b). Opening a shared
+item shows a Shared section listing each matching link's shared time and size, audience (`shr.anyone`), `"Until you stop it"`
+(`shr.noEnd`), `"This changed after it was shared"` strictly when `item.at > source.at`, and Open, Copy link and Stop sharing
+controls. Stop sharing opens the server-backed `RemovalIntent` ask for that link id alone (keeping the made item and any
+other links intact), holds back every other ask on the page while open, announces success only after `perform` resolves
+`true`, re-reads first (`reloadThenReport`) on unknown outcomes or `not_found`, and returns focus to that row's Stop sharing
+button on Escape (or Try again on refusal). Helpers (`owner_only`) see no marks and never `"Not shared"`, failed reads show
+`"Couldn't check sharing"`, Practice shows no marks, links without a `source` attach to no item and are counted with a link
+to Settings › Sharing, and workspace switches drop late reads and withdraw any open ask.
 
 The open item's menu (`src/pages/MadeList.tsx`, `src/pages/madeChanges.ts`) holds Rename, Download and Delete…. Rename and
 Delete… are offered for an item marked `changeable`: in Practice every sample item, on Connected an item the API keeps in a

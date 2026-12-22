@@ -236,3 +236,89 @@
   border: 1px solid var(--aui-border, var(--aui-subtle));
   border-radius: var(--rad);
 }
+
+/* Source line in the publish ask (item 1132b): identifies which made item and version is being published. */
+.mpage .art-source {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+
+/* Row mark and Shared section on an open made item (item 1132b). */
+.mpage .made-link-mark-wrap {
+  display: block;
+  margin-top: 4px;
+  max-width: 100%;
+}
+.mpage .made-link-mark-wrap .k-tag {
+  max-width: 100%;
+  white-space: normal;
+  padding-block: 3px;
+  line-height: 1.3;
+}
+.mpage .made-shared {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--aui-border, var(--aui-subtle));
+}
+.mpage .made-shared-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mpage .made-shared-title {
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.mpage .made-shared-offline {
+  margin: 0;
+}
+.mpage .made-shared-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  font-size: var(--fs-13);
+}
+.mpage .made-shared-facts dt {
+  color: var(--aui-muted);
+}
+.mpage .made-shared-facts dd {
+  margin: 0;
+}
+.mpage .made-shared-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mpage .made-shared-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--aui-border, var(--aui-subtle));
+  border-radius: var(--rad);
+}
+.mpage .made-shared-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.mpage .made-shared-changed {
+  color: var(--aui-warning);
+  font-size: var(--fs-12);
+}
+.mpage .made-shared-btns {
+  align-items: center;
+}
+.mpage .made-link-ask {
+  margin-top: 4px;
+}
