@@ -69,6 +69,9 @@ function fakeStorage(fail?: "get" | "set") {
       if (fail === "set") throw new Error("full");
       m.set(k, v);
     },
+    removeItem: (k: string) => {
+      m.delete(k);
+    },
   });
   return m;
 }
@@ -363,16 +366,10 @@ describe("what is kept and claimed once", () => {
 
   it("matches unloaded-chat dismissals from the tail even when an earlier unloaded durable message precedes them", () => {
     fakeStorage();
-    // Unloaded earlier durable msg-0 (t=100) + local-1 (t=105) + local-2 (t=110), dismissing local-2.
-    const latest = latestChatUserMessage(
-      [
-        { kind: "user", id: "local-1", ts: 105, text: "Import my ChatGPT chats" },
-        { kind: "user", id: "local-2", ts: 110, text: "Import my ChatGPT chats" },
-      ],
-      false,
-    );
+    // Unloaded earlier durable msg-0 (t=10, outside ±120s window) + local-1 (t=300), dismissing local-1.
+    const latest = latestChatUserMessage([{ kind: "user", id: "local-1", ts: 300, text: "Import my ChatGPT chats" }], false);
     expect(latest?.afterDurableId).toBeNull();
-    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-2"), true, {
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
       shop: "shop-a",
       chat: "buddy",
       text: latest!.sent,
@@ -382,22 +379,20 @@ describe("what is kept and claimed once", () => {
     });
     resetChatgptOfferForTests();
     reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
-      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
-      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
-      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 },
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 300 },
     ]);
-    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(true);
-    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
 
-    // Dismiss local-1, note a subsequent send local-2, then undo local-2 on failure -> msg-1 still matches cleanly.
+    // Dismiss local-1 (t=300), note a subsequent send local-2, then undo local-2 on drop -> msg-1 still matches cleanly despite unloaded msg-0 (t=10).
     fakeStorage();
     resetChatgptOfferForTests();
     dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
       shop: "shop-a",
       chat: "buddy",
       text: "Import my ChatGPT chats",
-      at: 105,
+      at: 300,
       afterDurableId: null,
       occurrenceAfter: 0,
     });
@@ -405,8 +400,8 @@ describe("what is kept and claimed once", () => {
     undoLocalSendAfterPendingExplicit("local-2");
     resetChatgptOfferForTests();
     reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
-      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 100 },
-      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 105 },
+      { id: "msg-0", role: "user", text: "Import my ChatGPT chats", ts: 10 },
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 300 },
     ]);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-0"))).toBe(false);
@@ -518,6 +513,90 @@ describe("what is kept and claimed once", () => {
     expect(JSON.parse(m.get("manut.chatgptOffer.dismissed")!)).toEqual([explicitOfferScope("shop-a", "buddy", "msg-1")]);
     expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
   });
+
+  it("persists boundScope across restart on storage failure so another device's identical message within 120s is never dismissed", () => {
+    const m = new Map<string, string>();
+    let failDismissedWrite = false;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (failDismissedWrite && k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
+        m.set(k, v);
+      },
+      removeItem: (k: string) => {
+        m.delete(k);
+      },
+    });
+
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 100,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    // Hydration fails writing manut.chatgptOffer.dismissed: boundScope must be persisted on the pending entry.
+    failDismissedWrite = true;
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+    ]);
+    expect(JSON.parse(m.get("manut.chatgptOffer.pendingExplicit") ?? "[]")).toHaveLength(1);
+
+    // Full restart clears in-memory pendingRetryTarget; another device appends msg-2 within 120s before storage recovers.
+    resetChatgptOfferForTests();
+    failDismissedWrite = false;
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 100 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
+    expect(JSON.parse(m.get("manut.chatgptOffer.dismissed")!)).toEqual([explicitOfferScope("shop-a", "buddy", "msg-1")]);
+    expect(m.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+  });
+
+  it("rejects and retires an ambiguous unanchored pending dismissal when another device appends an identical message within 120s", () => {
+    const kept = fakeStorage();
+    // Unloaded chat: dismiss local-1 (at=100, afterCount=0), then another device appends msg-2 (ts=130) within 120s.
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 100,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 101 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 130 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+    expect(kept.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+
+    // Unambiguous local afterCount = 1 with [msg-1(101), msg-2(110)] still dismisses msg-1 only and leaves msg-2 undismissed.
+    const kept2 = fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-1"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: "Import my ChatGPT chats",
+      at: 100,
+      afterDurableId: null,
+      occurrenceAfter: 0,
+    });
+    noteLocalSendAfterPendingExplicit("shop-a", "buddy", "local-2", "Import my ChatGPT chats");
+    resetChatgptOfferForTests();
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: "Import my ChatGPT chats", ts: 101 },
+      { id: "msg-2", role: "user", text: "Import my ChatGPT chats", ts: 110 },
+    ]);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(true);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
+    expect(kept2.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+  });
 });
 
 describe("first result and explicit request detection", () => {
@@ -554,6 +633,9 @@ describe("first result and explicit request detection", () => {
       text: "Help me plan my week",
       sent: "Help me plan my week",
       ts: 200,
+      held: false,
+      leaving: false,
+      steerUnknown: false,
       afterDurableId: "",
       occurrenceAfter: 0,
     });

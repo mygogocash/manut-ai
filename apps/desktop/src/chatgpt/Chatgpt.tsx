@@ -926,6 +926,9 @@ export function ChatgptInlineOffer({
   if (!visible) return null;
   const trigger: InlineOfferViewProps["trigger"] = showExplicit ? "explicit" : "first-result";
 
+  const isHeldUnsent =
+    latest !== null && (latest.held || latest.leaving) && !latest.steerUnknown && s.chats[chatKey]?.steering !== latest.id;
+
   const onNo = () => {
     hadFocusRef.current = false;
     openingDialogRef.current = false;
@@ -938,6 +941,7 @@ export function ChatgptInlineOffer({
         chat: chatKey,
         text: latest.sent,
         at: latest.ts,
+        held: isHeldUnsent,
         afterDurableId: latest.afterDurableId,
         occurrenceAfter: latest.occurrenceAfter,
       });
@@ -955,6 +959,7 @@ export function ChatgptInlineOffer({
         chat: chatKey,
         text: latest.sent,
         at: latest.ts,
+        held: isHeldUnsent,
         afterDurableId: latest.afterDurableId,
         occurrenceAfter: latest.occurrenceAfter,
       });

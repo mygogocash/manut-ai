@@ -21,9 +21,13 @@ import { draftGen, setDraftShop, shopOf } from "../app/draftScope";
 import {
   armChatgptOffer,
   clearChatgptAutoOfferOnScopeChange,
+  computePendingAnchor,
+  demotePendingExplicitToHeld,
   hasCompletedChatResult,
   isEphemeralMessageId,
+  MAX_DISMISSED_EXPLICIT_SCOPES,
   noteLocalSendAfterPendingExplicit,
+  promoteHeldExplicitDismissalToPending,
   reconcileExplicitChatgptOfferId,
   reconcilePendingExplicitChatgptOffers,
   recordLiveChatResult,
@@ -627,6 +631,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   // whether it has handed its message over yet.
   const flushing = new Map<string, { handed: boolean }>();
   const interrupting = new Set<string>();
+  const localCreatedAtMs = new Map<string, number>();
+  const recordLocalCreatedAt = (id: string, ms: number) => {
+    if (localCreatedAtMs.has(id)) localCreatedAtMs.delete(id);
+    localCreatedAtMs.set(id, ms);
+    while (localCreatedAtMs.size > MAX_DISMISSED_EXPLICIT_SCOPES) {
+      const oldest = localCreatedAtMs.keys().next().value;
+      if (oldest === undefined) break;
+      localCreatedAtMs.delete(oldest);
+    }
+  };
   const dispatch = (a: Action, remember = true) => {
     // what Settings › Report a problem lists (kept in memory only, one masked line each)
     if (a.type === "error" && a.message) recordError("chat", a.message);
@@ -667,28 +681,62 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     // Track local sends that arrive after an unanchored (chatLoaded === false) pending explicit dismissal so tail-relative
-    // reconciliation survives earlier unloaded messages, and clear confirmed unsent/dropped rows immediately. `send.failed`
-    // and `steerUnknown` drops are NOT cleared here because the message may have reached the runtime; `chat.opened` resolves them.
+    // reconciliation survives earlier unloaded messages, promote held dismissals only at handoff/steer start, and clear
+    // confirmed unsent/dropped rows immediately. `send.failed`, `steerUnknown`, and in-flight steers wait for delivery outcome.
     if (a.type === "local.user" && !a.replay) {
-      noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text);
+      recordLocalCreatedAt(a.id, a.now);
+      if (!a.held) noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text);
+    } else if ((a.type === "local.handoff" || a.type === "queue.steering") && a.id) {
+      const handoffId = a.id;
+      const chat = state.chats[a.bot];
+      const item = chat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === handoffId);
+      if (chat && item) {
+        recordLocalCreatedAt(handoffId, now());
+        // Increment earlier unanchored pending entries BEFORE promoting this row so it never increments its own afterCount.
+        noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, handoffId, item.sent ?? item.text);
+        const anchor = computePendingAnchor(chat.items, handoffId, Boolean(chat.loaded));
+        if (anchor) {
+          promoteHeldExplicitDismissalToPending(handoffId, {
+            afterDurableId: anchor.afterDurableId,
+            occurrenceAfter: anchor.occurrenceAfter,
+            at: item.ts,
+          });
+        }
+      }
+    } else if (a.type === "queue.steered") {
+      if (!a.ok && !a.unknown) {
+        const stillInChat = Boolean(state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id));
+        if (stillInChat) {
+          demotePendingExplicitToHeld(a.id);
+        } else {
+          undoLocalSendAfterPendingExplicit(a.id);
+          localCreatedAtMs.delete(a.id);
+        }
+      }
     } else if (a.type === "queue.drop") {
-      const dropped = prev.chats[a.bot]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
-      if (!dropped?.steerUnknown) undoLocalSendAfterPendingExplicit(a.id);
+      const prevChat = prev.chats[a.bot];
+      const dropped = prevChat?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
+      if (!dropped?.steerUnknown && prevChat?.steering !== a.id) {
+        undoLocalSendAfterPendingExplicit(a.id);
+        localCreatedAtMs.delete(a.id);
+      }
     } else if (a.type === "queue.unsent") {
       undoLocalSendAfterPendingExplicit(a.id);
+      localCreatedAtMs.delete(a.id);
     } else if (a.type === "drafts.cleared" || a.type === "shop.switched") {
       for (const chat of Object.values(prev.chats)) {
         for (const item of chat.items) {
-          if (item.kind === "user" && (item.held || item.leaving) && !item.steerUnknown) {
+          if (item.kind === "user" && (item.held || item.leaving) && !item.steerUnknown && chat.steering !== item.id) {
             undoLocalSendAfterPendingExplicit(item.id);
+            localCreatedAtMs.delete(item.id);
           }
         }
       }
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
     // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Errored local rows
-    // with no server twin are confirmed non-delivered so their pending fingerprints/afterCount bumps are cleared here while
-    // keeping their in-memory dismissal so the errored bubble stays suppressed on screen.
+    // with no server twin (when the snapshot postdates the send) are confirmed non-delivered so their pending fingerprints and
+    // afterCount bumps are cleared here while keeping their in-memory dismissal so the errored bubble stays suppressed on screen.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       if (prevItems?.length) {
@@ -696,11 +744,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         const matchedLocalIds = new Set<string>();
         for (const [localId, durableId] of pairs) {
           matchedLocalIds.add(localId);
+          localCreatedAtMs.delete(localId);
           reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId);
         }
         for (const item of prevItems) {
           if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
+            const createdMs = localCreatedAtMs.get(item.id) ?? item.ts * 1000;
+            if (a.since !== undefined && createdMs > a.since) continue;
             undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
+            localCreatedAtMs.delete(item.id);
           }
         }
       }
@@ -1615,8 +1667,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       // A deliberate sign-out while Hermes answered (item 377): the cleanup took this row and ended its steering, and a steer of the next
       // person's may be on its way now. This answer is about words that are gone, so it changes nothing: it would end that other steer's
-      // mark and steer its message a second time (CodeRabbit on #1180).
-      if (draftGen() !== p.gen) return;
+      // mark and steer its message a second time (CodeRabbit on #1180). If the steer was confirmed rejected, still clear any pending
+      // explicit ChatGPT dismissal that `drafts.cleared` preserved while steering was in flight.
+      if (draftGen() !== p.gen) {
+        if (!ok && !unknown) {
+          undoLocalSendAfterPendingExplicit(id);
+          localCreatedAtMs.delete(id);
+        }
+        return;
+      }
       dispatch({ type: "queue.steered", bot, id, ok, now: now(), ...(unknown ? { unknown } : {}) });
       // a message typed while this one was steering: steered next, in order
       if (ok) steerNext(bot);

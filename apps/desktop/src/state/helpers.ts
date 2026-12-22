@@ -255,23 +255,11 @@ export function replyChipFor(a: Away): ReplyChip | null {
 }
 const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord", telegram: "Telegram" };
 
-/** Matches a hydrated runtime user row to an earlier unhydrated local row (`local-N`) using `applyOpened`'s exact rule,
- *  skipping any durable server row id already claimed by an earlier local or durable row. */
-function findLocalTwin<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
-  localItem: MessageItem,
-  server: readonly T[],
-  claimed?: ReadonlySet<string>,
-): T | undefined {
-  const sent = localItem.sent ?? localItem.text;
-  return server.find(
-    (s) => (s.role === "user" || s.kind === "user") && !claimed?.has(s.id) && s.text === sent && s.ts >= localItem.ts - 120,
-  );
-}
-
-/** Shared two-pass 1-to-1 matcher pairing unhydrated `local-N` user rows in `prevItems` to durable rows in `server`.
- *  Durable user rows already in `prevItems` pre-claim their own server ids; Pass 1 matches non-errored local rows in
- *  arrival order so a failed send can never steal a newer successful send's server row; Pass 2 matches remaining errored
- *  local rows (e.g. a lost-answer send that actually reached the runtime) against unclaimed server rows. */
+/** Shared monotone 1-to-1 matcher pairing unhydrated `local-N` user rows in `prevItems` to durable rows in `server`.
+ *  Durable user rows already in `prevItems` pre-claim their own server ids; eligible locals are grouped by sent text,
+ *  prioritizing non-errored locals when fewer server rows exist and filling remaining slots from closest-timestamp errored
+ *  locals, then matched monotonically in arrival/server order via exact KxM DP maximizing matched count and minimizing
+ *  total timestamp distance (ties break toward earlier server indices). */
 function matchLocalTwins<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
   prevItems: readonly ChatItem[],
   server: readonly T[],
@@ -284,24 +272,124 @@ function matchLocalTwins<T extends { role?: string; kind?: string; id: string; t
       claimed.add(item.id);
     }
   }
-  for (const pass of [false, true] as const) {
-    for (const item of prevItems) {
-      if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
-      if (Boolean(item.error) !== pass) continue;
-      const twin = findLocalTwin(item, server, claimed);
-      if (twin && twin.id !== item.id) {
-        claimed.add(twin.id);
-        matched.set(item.id, twin);
+  const groups = new Map<string, { item: MessageItem; origIdx: number }[]>();
+  for (let origIdx = 0; origIdx < prevItems.length; origIdx += 1) {
+    const item = prevItems[origIdx];
+    if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
+    const sent = item.sent ?? item.text;
+    let list = groups.get(sent);
+    if (!list) {
+      list = [];
+      groups.set(sent, list);
+    }
+    list.push({ item, origIdx });
+  }
+
+  for (const [sent, groupLocals] of groups) {
+    const candidates = server.filter(
+      (s) => (s.role === "user" || s.kind === "user") && !claimed.has(s.id) && s.text === sent,
+    );
+    if (candidates.length === 0) continue;
+
+    const selectedGood = groupLocals.filter(
+      (g) => !g.item.error && candidates.some((c) => c.ts >= g.item.ts - 120 && c.id !== g.item.id),
+    );
+    const selected = [...selectedGood];
+    if (candidates.length > selectedGood.length) {
+      const remainingSlots = candidates.length - selectedGood.length;
+      const errored = groupLocals
+        .filter((g) => Boolean(g.item.error))
+        .map((g) => {
+          let minDist = Infinity;
+          for (const c of candidates) {
+            if (c.ts >= g.item.ts - 120 && c.id !== g.item.id) {
+              const dist = Math.abs(c.ts - g.item.ts);
+              if (dist < minDist) minDist = dist;
+            }
+          }
+          return { ...g, minDist };
+        })
+        .filter((g) => Number.isFinite(g.minDist))
+        .sort((a, b) => a.minDist - b.minDist || a.origIdx - b.origIdx);
+      for (const e of errored.slice(0, remainingSlots)) selected.push({ item: e.item, origIdx: e.origIdx });
+    }
+    if (selected.length === 0) continue;
+    selected.sort((a, b) => a.origIdx - b.origIdx);
+
+    const k = selected.length;
+    const m = candidates.length;
+    type Cell = { count: number; cost: number; sumIdx: number };
+    const better = (a: Cell, b: Cell): boolean =>
+      a.count !== b.count ? a.count > b.count : a.cost !== b.cost ? a.cost < b.cost : a.sumIdx < b.sumIdx;
+    const dp: Cell[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: m + 1 }, () => ({ count: 0, cost: 0, sumIdx: 0 })),
+    );
+    const choice: ("skipI" | "skipJ" | "match")[][] = Array.from({ length: k + 1 }, () =>
+      Array.from({ length: m + 1 }, () => "skipI"),
+    );
+
+    for (let i = 1; i <= k; i += 1) {
+      const localItem = selected[i - 1].item;
+      for (let j = 1; j <= m; j += 1) {
+        const candItem = candidates[j - 1];
+        let best = dp[i - 1][j];
+        let dir: "skipI" | "skipJ" | "match" = "skipI";
+        if (better(dp[i][j - 1], best)) {
+          best = dp[i][j - 1];
+          dir = "skipJ";
+        }
+        if (candItem.ts >= localItem.ts - 120 && candItem.id !== localItem.id) {
+          const prev = dp[i - 1][j - 1];
+          const paired: Cell = {
+            count: prev.count + 1,
+            cost: prev.cost + Math.abs(candItem.ts - localItem.ts),
+            sumIdx: prev.sumIdx + (j - 1),
+          };
+          if (better(paired, best)) {
+            best = paired;
+            dir = "match";
+          }
+        }
+        dp[i][j] = best;
+        choice[i][j] = dir;
       }
+    }
+
+    const groupPairs: [string, T][] = [];
+    let i = k;
+    let j = m;
+    while (i > 0 && j > 0) {
+      const dir = choice[i][j];
+      if (dir === "match") {
+        groupPairs.push([selected[i - 1].item.id, candidates[j - 1]]);
+        i -= 1;
+        j -= 1;
+      } else if (dir === "skipI") {
+        i -= 1;
+      } else {
+        j -= 1;
+      }
+    }
+    groupPairs.reverse();
+    for (const [localId, twin] of groupPairs) {
+      claimed.add(twin.id);
+      matched.set(localId, twin);
     }
   }
   return matched;
 }
 
-/** Returns 1-to-1 `[localId, durableId]` pairs for every unhydrated `local-N` user row in `prevItems` that `res.messages`
- *  replaces, matching non-errored rows before errored ones and claiming each durable row at most once. */
+/** Returns 1-to-1 `[localId, durableId]` pairs in arrival order for every unhydrated `local-N` user row in `prevItems`
+ *  that `res.messages` replaces, matching monotonically by timestamp and claiming each durable row at most once. */
 export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
-  return [...matchLocalTwins(prevItems, messages)].map(([localId, twin]) => [localId, twin.id]);
+  const matched = matchLocalTwins(prevItems, messages);
+  const pairs: [string, string][] = [];
+  for (const item of prevItems) {
+    if (item.kind !== "user") continue;
+    const twin = matched.get(item.id);
+    if (twin) pairs.push([item.id, twin.id]);
+  }
+  return pairs;
 }
 
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
