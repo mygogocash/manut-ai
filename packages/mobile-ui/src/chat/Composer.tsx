@@ -10,7 +10,7 @@
 // With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
 // box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
 // button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { SendIcon } from "../frame/icons";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
@@ -36,6 +36,8 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     /** The chat cannot yet say whether an ask waits (its approvals are not read in full): the microphone is withheld, and a
      *  listening already going is dropped, instead of dictating over an ask that may be there. The box itself stays as it is. */
     unsure?: boolean;
+    /** Optional workspace/chat scope key so switching chats or workspaces immediately cancels dictation and drops late callbacks. */
+    scopeKey?: string;
   };
   /** The most the box takes, where the one it sends to takes fewer than a coding chat does. */
   max?: number;
@@ -54,19 +56,39 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   const edits = useRef(0);
   const id = useId();
   const box = useRef<HTMLTextAreaElement>(null);
+  const placeCaret = useRef<number | null>(null);
   const ready = (text.trim() !== "" || hasFile) && !locked;
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
     enabled: mic !== undefined && !mic.unsure,
     text,
+    selection: () =>
+      box.current
+        ? {
+            start: box.current.selectionStart ?? text.length,
+            end: box.current.selectionEnd ?? text.length,
+          }
+        : null,
     // Words heard are edits too: a send that went must not clear them.
-    setText: (heard) => {
+    setText: (heard, caret) => {
       edits.current += 1;
+      if (caret !== undefined) placeCaret.current = caret;
       setText(heard);
     },
     asking: mic?.asking ?? false,
     max,
+    scopeKey: mic?.scopeKey,
   });
+  useLayoutEffect(() => {
+    if (placeCaret.current === null || !box.current) return;
+    const pos = Math.max(0, Math.min(text.length, placeCaret.current));
+    placeCaret.current = null;
+    try {
+      box.current.setSelectionRange(pos, pos);
+    } catch {
+      // ignore if textarea cannot set selection in headless environments
+    }
+  }, [text]);
   // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
   // refused as busy by the engine the box still held.
   const callOn = mic?.off ?? false;
@@ -97,12 +119,15 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
       setText("");
     }
   };
+  const isImeComposing = (e: KeyboardEvent) => e.nativeEvent.isComposing || e.keyCode === 229;
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
   };
   // Escape is read on the form, so it stops dictation wherever focus is inside it: the box, or the microphone that was started
   // with Enter or Space and keeps focus.
   const onFormKey = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (isImeComposing(e)) return;
     if (e.key === "Escape" && voice.on) voice.stop();
   };
   const form = (

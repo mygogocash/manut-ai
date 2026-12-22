@@ -10,6 +10,7 @@
 import {
   createMic,
   createVoiceMode,
+  isRetryableRefusal,
   OFF,
   planListen,
   readPrefs,
@@ -20,6 +21,7 @@ import {
   type ModeState,
   type Platform,
   type Refusal,
+  type TextSelection,
   type VoiceEngines,
 } from "@manut/voice";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -65,6 +67,8 @@ export interface Mic {
   stop: () => void;
   /** The box was typed in or sent: drop the listening at once, keep what is in the box. */
   cancel: () => void;
+  /** Explicit Cancel during dictation: drop listening and restore the pre-dictation draft. */
+  discard: () => void;
   /** The line over the box and the consent card; draw them next to the box. */
   line: ReactNode;
   card: ReactNode;
@@ -72,21 +76,44 @@ export interface Mic {
   on: boolean;
 }
 
-/** Dictation into a box: the words appear after what was typed, as they are heard, and nothing is sent. `asking` is true
+/** Dictation into a box: the words appear at the cursor/selection as they are heard, and nothing is sent. `asking` is true
  *  while a request waits in the chat the box belongs to: dictation stops at once and says the one sentence. */
-export function useMic({ enabled, text, setText, asking, max }: { enabled: boolean; text: string; setText: (text: string) => void; asking: boolean; max?: number }): Mic {
+export function useMic({
+  enabled,
+  text,
+  selection,
+  setText,
+  asking,
+  max,
+  scopeKey = "",
+}: {
+  enabled: boolean;
+  text: string;
+  selection?: () => TextSelection | null;
+  setText: (text: string, caret?: number) => void;
+  asking: boolean;
+  max?: number | undefined;
+  scopeKey?: string | undefined;
+}): Mic {
   const host = useVoiceHost();
   const engines = enabled ? (host?.engines ?? null) : null;
   const platform = host?.platform ?? "web";
   const [view, setView] = useState<MicView>({ kind: "off" });
   const [note, setNote] = useState<Refusal | null>(null);
+  const [interrupted, setInterrupted] = useState(false);
+  const [readyNote, setReadyNote] = useState<string | null>(null);
   const consent = useConsent();
   const now = useRef(text);
   now.current = text;
+  const sel = useRef(selection);
+  sel.current = selection;
   const set = useRef(setText);
   set.current = setText;
   const limit = useRef(max);
   limit.current = max;
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
+  const activeScope = useRef(scopeKey);
   const self = useRef<ReturnType<typeof createMic> | null>(null);
   const mic = useMemo(
     () =>
@@ -94,7 +121,9 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
         ? createMic({
             ears: engines.ears,
             text: () => now.current,
-            setText: (heard) => {
+            selection: () => sel.current?.() ?? null,
+            setText: (heard, caret) => {
+              if (activeScope.current !== scopeRef.current) return;
               // The box never holds more than it sends: the words that would pass the limit are cut, and listening stops there, since
               // anything more heard would be dropped without the person seeing it go.
               const cap = limit.current;
@@ -102,18 +131,36 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
               let t = over ? heard.slice(0, cap) : heard;
               if (over && /[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
               now.current = t;
-              set.current(t);
+              const clampedCaret = caret === undefined ? undefined : Math.min(caret, t.length);
+              set.current(t, clampedCaret);
               if (over) self.current?.stop();
             },
             onView: setView,
-            onRefusal: setNote,
+            onRefusal: (why) => {
+              if (activeScope.current !== scopeRef.current) return;
+              setReadyNote(null);
+              setInterrupted(false);
+              setNote(why);
+            },
+            onInterrupted: (why) => {
+              if (activeScope.current !== scopeRef.current) return;
+              setReadyNote(null);
+              setInterrupted(true);
+              setNote(why);
+            },
+            onReady: () => {
+              if (activeScope.current !== scopeRef.current) return;
+              setNote(null);
+              setInterrupted(false);
+              setReadyNote(voiceWords.readyDraft);
+            },
           })
         : null,
     [engines],
   );
   self.current = mic;
   // Each press that is still waiting (on the status read or on the consent card) holds a number; leaving the screen, an ask
-  // opening or the box being typed in moves the counter on, and a start whose number is old begins nothing.
+  // opening, switching chat/workspace, or typing moves the counter on, and a start whose number is old begins nothing.
   const attempt = useRef(0);
   const dismiss = useRef(consent.dismiss);
   dismiss.current = consent.dismiss;
@@ -121,6 +168,18 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
     attempt.current += 1;
     dismiss.current();
   };
+  // Switching chat or workspace immediately ends any pending/active dictation so a late transcript never crosses scopes.
+  const prevScope = useRef(scopeKey);
+  useLayoutEffect(() => {
+    if (prevScope.current === scopeKey) return;
+    prevScope.current = scopeKey;
+    activeScope.current = scopeKey;
+    drop();
+    setNote(null);
+    setInterrupted(false);
+    setReadyNote(null);
+    mic?.cancel();
+  }, [scopeKey, mic]);
   useEffect(
     () => () => {
       attempt.current += 1;
@@ -140,6 +199,7 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
     was.current = asking;
     if (!opened) return;
     drop();
+    setReadyNote(null);
     if (!mic || mic.view.kind === "off") return;
     mic.cancel();
     const lang = readPrefs().lang;
@@ -150,38 +210,76 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
     if (!mic || !engines || asking) return;
     if (mic.view.kind !== "off") return mic.stop();
     setNote(null);
+    setInterrupted(false);
+    setReadyNote(null);
     const lang = readPrefs().lang;
     // A card left open by an earlier press is withdrawn: that request ends as "not now" and saves no consent for a listen this
     // press has made stale.
     consent.dismiss();
     const mine = ++attempt.current;
+    const startScope = scopeRef.current;
+    activeScope.current = startScope;
     // The question is opened only for a press that is still the current one: a press cancelled while the status read was
     // pending must not put a card on the screen, whose "yes" would be saved as consent for a listen that never starts.
-    const ask = (words: ConsentWords) => (attempt.current === mine ? consent.ask(words) : Promise.resolve(false));
+    const ask = (words: ConsentWords) => (attempt.current === mine && scopeRef.current === startScope ? consent.ask(words) : Promise.resolve(false));
     planListen(engines.ears, lang, platform, ask).then(
       (plan) => {
-        if (attempt.current !== mine) return;
+        if (attempt.current !== mine || scopeRef.current !== startScope) return;
         if (plan.kind === "listen") void mic.start(lang, plan.apple);
         else if (plan.kind === "refuse") setNote(plan.why);
       },
       // A status read that failed (the plugin call threw) is said, as a refused start is, instead of failing silently.
       (error: unknown) => {
-        if (attempt.current === mine) setNote(refusalOf(error));
+        if (attempt.current === mine && scopeRef.current === startScope) setNote(refusalOf(error));
       },
     );
   };
+  const discard = () => {
+    drop();
+    setNote(null);
+    setInterrupted(false);
+    setReadyNote(null);
+    mic?.discard();
+  };
   const on = view.kind !== "off";
   const where = view.kind === "listening" || view.kind === "stopping" ? routeName(view.route, platform) : null;
+  const refusalLine = note !== null ? (interrupted ? voiceWords.interrupted : voiceWords.refusals[note]) : "";
+  const retryable = note !== null && (interrupted || isRetryableRefusal(note));
   const line =
     note !== null && !on ? (
-      <VoiceLine testId="voice-mic-line" text={voiceWords.refusals[note]} />
+      <VoiceLine
+        testId="voice-mic-line"
+        text={retryable ? refusalLine : `${refusalLine} ${voiceWords.keyboardFallback}`}
+        actions={retryable ? [{ label: voiceWords.retry, onClick: press, testId: "voice-retry" }] : undefined}
+      />
     ) : view.kind !== "off" ? (
-      <VoiceLine testId="voice-mic-line" text={where ? voiceWords.listening(langName(readPrefs().lang), where) : voiceWords.starting} />
+      <VoiceLine
+        testId="voice-mic-line"
+        text={view.kind === "stopping" ? voiceWords.stopping : where ? voiceWords.listening(langName(readPrefs().lang), where) : voiceWords.starting}
+        actions={[
+          { label: voiceWords.stop, onClick: () => mic?.stop(), testId: "voice-mic-stop" },
+          { label: voiceWords.cancel, onClick: discard, testId: "voice-mic-cancel" },
+        ]}
+      />
+    ) : readyNote ? (
+      <VoiceLine testId="voice-ready" text={readyNote} live="polite" />
     ) : null;
-  return { available: mic !== null && !asking, view, note, press, stop: () => mic?.stop(), cancel: () => {
+  return {
+    available: mic !== null && !asking,
+    view,
+    note,
+    press,
+    stop: () => mic?.stop(),
+    cancel: () => {
       drop();
+      setReadyNote(null);
       mic?.cancel();
-    }, line, card: consent.card, on };
+    },
+    discard,
+    line,
+    card: consent.card,
+    on,
+  };
 }
 
 /** What voice mode needs of the conversation it is bound to. */

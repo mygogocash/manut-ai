@@ -552,13 +552,20 @@ function ComposerBox({
     keepDraft(left);
   };
 
-  // the microphone's words land in the text with the caret after them; voice mode sends what was said as typed text would
+  // the microphone's words land at the caret/selection with the caret right after them; voice mode sends what was said as typed text would
   const vc = useBoxVoice({
     on: voice && voiceOffered(),
     chatKey: bot.name,
     text,
-    setText: (next) => {
-      placeCaret.current = next.length;
+    selection: () =>
+      ref.current
+        ? {
+            start: ref.current.selectionStart ?? nowText.current.length,
+            end: ref.current.selectionEnd ?? nowText.current.length,
+          }
+        : null,
+    setText: (next, caret) => {
+      placeCaret.current = caret ?? next.length;
       edit(next);
     },
     running,

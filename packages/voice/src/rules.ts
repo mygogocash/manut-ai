@@ -153,6 +153,9 @@ export function refusalOf(e: unknown): Refusal {
   return (REFUSALS as readonly string[]).includes(code) ?(code as Refusal) : "failed";
 }
 
+/** Whether a refusal can succeed after the user retries (fixing permission, mic, or network). */
+export const isRetryableRefusal = (why: Refusal): boolean => why !== "unsupported" && why !== "not-here";
+
 /** The box while the microphone listens: what was typed before it was pressed, then the words heard so far (which the
  *  recognizer revises as it goes, so each update replaces the last), after a space. */
 export function withHeard(base: string, heard: string): string {
@@ -160,6 +163,58 @@ export function withHeard(base: string, heard: string): string {
   if (!words) return base;
   if (!base.trim()) return words;
   return /\s$/.test(base) ? base + words : `${base} ${words}`;
+}
+
+/** A caret or text selection inside a draft box. */
+export interface TextSelection {
+  start: number;
+  end: number;
+}
+
+/** Updated draft text and resulting caret position after inserting dictated speech. */
+export interface InsertResult {
+  text: string;
+  caret: number;
+}
+
+/** True for UTF-16 trailing surrogates, Thai combining marks (above/below vowels, tone marks, thanthakhat),
+ *  or Thai following vowels (SARA AA 0x0e32, SARA AM 0x0e33) so an insertion boundary never splits a Thai cluster. */
+function isCombiningOrTrail(ch: number): boolean {
+  return (
+    (ch >= 0xdc00 && ch <= 0xdfff) ||
+    (ch >= 0x0e31 && ch <= 0x0e3a) ||
+    (ch >= 0x0e47 && ch <= 0x0e4e)
+  );
+}
+
+function safeBoundary(text: string, raw: number): number {
+  let idx = Math.max(0, Math.min(text.length, Math.floor(raw)));
+  // Advance past any Thai combining marks or trailing surrogate so existing Thai composition stays intact.
+  while (idx > 0 && idx < text.length && isCombiningOrTrail(text.charCodeAt(idx))) {
+    idx += 1;
+  }
+  return idx;
+}
+
+/** Insert dictated `heard` words into `base` at `selection` (defaulting to the end of `base`), preserving Thai combining
+ *  marks, surrounding whitespace, and returning the caret right after the inserted words so the draft remains editable. */
+export function insertHeard(base: string, heard: string, selection?: TextSelection | null): InsertResult {
+  const rawStart = selection ? selection.start : base.length;
+  const rawEnd = selection ? selection.end : rawStart;
+  const start = safeBoundary(base, Math.min(rawStart, rawEnd));
+  const end = safeBoundary(base, Math.max(rawStart, rawEnd));
+  const words = heard.trim();
+  if (!words) return { text: base, caret: start };
+  if (!base.trim()) return { text: words, caret: words.length };
+  const before = base.slice(0, start);
+  const after = base.slice(end);
+  const needBefore = before.length > 0 && !/\s$/.test(before);
+  const needAfter = after.length > 0 && !/^\s/.test(after);
+  const prefix = needBefore ? " " : "";
+  const suffix = needAfter ? " " : "";
+  const text = `${before}${prefix}${words}${suffix}${after}`;
+  const caret = before.length + prefix.length + words.length;
+  return { text, caret };
 }
 
 /** Replaces markdown images (`![alt](url)`) or links (`[label](url)`) with their label in O(n) without regex backtracking. */

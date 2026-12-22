@@ -14,10 +14,30 @@ export function MicButton({ on, onPress, testId }: { on: boolean; onPress: () =>
   );
 }
 
-/** What voice is doing, in one line a screen reader says too, with the words heard so far and a Stop where voice mode runs. */
-export function VoiceLine({ text, heard, stop, testId }: { text: string; heard?: string; stop?: { label: string; onStop: () => void } | null; testId: string }) {
+export interface VoiceLineAction {
+  label: string;
+  onClick: () => void;
+  testId: string;
+}
+
+/** What voice is doing, in one line a screen reader says too, with the words heard so far and actions (Stop, Cancel, Retry). */
+export function VoiceLine({
+  text,
+  heard,
+  stop,
+  actions,
+  live,
+  testId,
+}: {
+  text: string;
+  heard?: string;
+  stop?: { label: string; onStop: () => void } | null;
+  actions?: readonly VoiceLineAction[] | undefined;
+  live?: "polite" | "assertive" | undefined;
+  testId: string;
+}) {
   return (
-    <div className="vu-line" role="status" data-testid={testId}>
+    <div className="vu-line" role="status" aria-live={live} data-testid={testId}>
       <p className="vu-text">
         {text}
         {heard ? <span className="vu-heard">{` ${heard}`}</span> : null}
@@ -27,6 +47,11 @@ export function VoiceLine({ text, heard, stop, testId }: { text: string; heard?:
           {stop.label}
         </button>
       )}
+      {actions?.map((a) => (
+        <button key={a.testId} type="button" className="vu-stop" onClick={a.onClick} data-testid={a.testId}>
+          {a.label}
+        </button>
+      ))}
     </div>
   );
 }
