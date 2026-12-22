@@ -1,6 +1,6 @@
 import { changes } from "../lib/changes";
 import { boundWords, cutDraft, DRAFT_CAP, endOfPoints, MAX_OTHER_DRAFTS } from "./draftCut";
-import { isShopId, isUnfiled, onAdopt, onShopMoved, resetDraftShop, restoreDraftShop, shopOf, slotOf, splitSlot } from "./draftScope";
+import { isCodingKey, isShopId, isUnfiled, onAdopt, onShopMoved, resetDraftShop, restoreDraftShop, shopOf, slotOf, splitSlot } from "./draftScope";
 // Unsent composer text per chat (a bot's name, or a SESSIONS chat's key), kept under the workspace the chat belongs to (item 361): a
 // member's key is the same in every workspace, so the same key in another workspace is another draft. A coding chat (`agent:<id>`) belongs
 // to no workspace and is kept by its key alone (draftScope.ts, which also says which workspace is open and what none known means).
@@ -70,8 +70,8 @@ export function leftOfDraft(sent: string, now: string): string {
  *  after them is the next message: it stays, and its next Enter does not send the words that went a second time. The words are taken only
  *  as whole words at the start, so that they are followed by a space or a line break, or end the box, or end in a gap themselves. A message
  *  written over them that merely begins with the same letters is the person's, and none of it is cut (`High priority` over `Hi`; item 361,
- *  CodeRabbit on #1096). Composer checks that this prefix survived each edit first. A single replacement that preserves it
- *  and adds a gap looks like an append, so it still counts as one (item 324). */
+ *  CodeRabbit on #1096). Composer checks that this prefix survived each edit and tracks `beforeinput` edits that touch it, so a single-edit
+ *  replacement or insert ahead of it keeps the new words whole; reopening again still starts a new edit history. */
 export function leftOfReopened(sent: string, now: string): string {
   if (!sent.trim()) return now;
   if (now === sent) return "";
@@ -316,6 +316,30 @@ export function onDraftChange(fn: () => void): () => void {
   return fns.subscribe(fn);
 }
 
+/** What a workspace and the unfiled store each held for a chat right before the first workspace adopted unfiled drafts.
+ *  A box that stayed mounted through adoption reads this to merge the workspace's own words and truncation notice without
+ *  remounting or overwriting newer edits it has not flushed yet. */
+export interface AdoptedDraft {
+  readonly own: string;
+  readonly ownLeftOut: boolean;
+  readonly unfiled: string;
+  readonly unfiledLeftOut: boolean;
+}
+
+const adopted = new Map<string, AdoptedDraft>();
+const adoptFns = new Set<() => void>();
+
+/** What `key` held in the first workspace and under none right before adoption, if either side had a draft. */
+export function adoptedDraft(key: string): AdoptedDraft | undefined {
+  return adopted.get(key);
+}
+
+/** Tells `fn` once the first workspace has adopted unfiled drafts; returns how to stop listening. */
+export function onDraftAdopt(fn: () => void): () => void {
+  adoptFns.add(fn);
+  return () => void adoptFns.delete(fn);
+}
+
 // Every reader of a draft is told when another workspace is shown: the same key reads another draft now.
 onShopMoved(() => fns.emitSnapshot());
 
@@ -323,6 +347,16 @@ onShopMoved(() => fns.emitSnapshot());
 // and those kept before drafts knew their workspace. A draft typed under the workspace already (one kept for it, and one typed under none
 // since) keeps the workspace's own first and marks the draft if the joined words did not fit.
 onAdopt((shop) => {
+  const preOwn = new Map<string, { text: string; leftOut: boolean }>();
+  const preUnfiled = new Map<string, { text: string; leftOut: boolean }>();
+  for (const [slot, text] of drafts) {
+    if (isUnfiled(slot)) {
+      preUnfiled.set(slot, { text, leftOut: leftOut.has(slot) });
+    } else {
+      const s = splitSlot(slot);
+      if (s.shop === shop && !isCodingKey(s.key)) preOwn.set(s.key, { text, leftOut: leftOut.has(slot) });
+    }
+  }
   for (const [slot, text] of [...drafts]) {
     if (!isUnfiled(slot)) continue;
     drafts.delete(slot);
@@ -347,6 +381,18 @@ onAdopt((shop) => {
     for (const [owner, words] of owners) mine.set(owner, mine.has(owner) ? `${mine.get(owner)}\n\n${words}` : words);
     unsent.set(to, mine);
   }
+  adopted.clear();
+  for (const key of new Set([...preOwn.keys(), ...preUnfiled.keys()])) {
+    const own = preOwn.get(key);
+    const unfiled = preUnfiled.get(key);
+    adopted.set(key, {
+      own: own?.text ?? "",
+      ownLeftOut: own?.leftOut ?? false,
+      unfiled: unfiled?.text ?? "",
+      unfiledLeftOut: unfiled?.leftOut ?? false,
+    });
+  }
+  for (const fn of [...adoptFns]) fn();
 });
 
 /** A deliberate sign-out (item 377, app/signOutClear.ts): every draft kept on this computer goes, in every workspace, under none and in the
@@ -358,6 +404,7 @@ export function forgetDrafts(): void {
   revs.clear();
   leftOut.clear();
   unsent.clear();
+  adopted.clear();
   fns.emitSnapshot();
 }
 
@@ -367,5 +414,6 @@ export function clearDrafts(): void {
   revs.clear();
   leftOut.clear();
   unsent.clear();
+  adopted.clear();
   resetDraftShop();
 }

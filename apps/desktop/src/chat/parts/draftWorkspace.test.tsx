@@ -9,7 +9,7 @@ import { setLang } from "../../i18n";
 import type { Bot } from "../../lib/protocol";
 import { DRAFT_CAP } from "../../app/draftCut";
 import { draftShop } from "../../app/draftScope";
-import { clearDrafts, getDraft, leftOfDraft, setDraft } from "../../app/drafts";
+import { clearDrafts, draftLeftOut, getDraft, leftOfDraft, markLeftOut, setDraft } from "../../app/drafts";
 import { clearHalfDone } from "../../app/signOutClear";
 import { handLoose, intoChat, reloadStash, setDraftFiles, STASH_KEY, stashDraft, stashed, takeDraft, takeHanded, takeLoose } from "../../app/stash";
 import { getStore, type OutFile } from "../../state/store";
@@ -114,6 +114,77 @@ describe("a draft in the box stays with its workspace", () => {
     await draw();
     expect(host.querySelector('[data-testid="composer-left-out"]')?.getAttribute("role")).toBe("alert");
     await type("new text");
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+  });
+
+  it("reconciles a joined truncated draft and shows its alert while the box stays mounted, until the next edit", async () => {
+    const own = "a".repeat(DRAFT_CAP - 3);
+    setDraft("buddy", own, "shop-a");
+    setDraft("buddy", "xy");
+    await draw();
+    const before = box();
+    expect(before.value).toBe("xy");
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+    await inShop("shop-a");
+    expect(box()).toBe(before);
+    expect(box().value).toBe(`${own}\n\nx`);
+    expect(getDraft("buddy", "shop-a")).toBe(`${own}\n\nx`);
+    expect(draftLeftOut("buddy", "shop-a")).toBe(true);
+    expect(host.querySelector('[data-testid="composer-left-out"]')?.getAttribute("role")).toBe("alert");
+    await type("edited");
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+    expect(draftLeftOut("buddy", "shop-a")).toBe(false);
+  });
+
+  it("reconciles a non-truncating adopted draft while the box stays mounted without an alert", async () => {
+    setDraft("buddy", "own words", "shop-a");
+    setDraft("buddy", "xy");
+    await draw();
+    const before = box();
+    await inShop("shop-a");
+    expect(box()).toBe(before);
+    expect(box().value).toBe("own words\n\nxy");
+    expect(getDraft("buddy", "shop-a")).toBe("own words\n\nxy");
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+  });
+
+  it("shows a pre-existing workspace draft and its left-out alert when an empty mounted box adopts it", async () => {
+    setDraft("buddy", "earlier words", "shop-a");
+    markLeftOut("buddy", "shop-a");
+    await draw();
+    const before = box();
+    expect(before.value).toBe("");
+    await inShop("shop-a");
+    expect(box()).toBe(before);
+    expect(box().value).toBe("earlier words");
+    expect(draftLeftOut("buddy", "shop-a")).toBe(true);
+    expect(host.querySelector('[data-testid="composer-left-out"]')?.getAttribute("role")).toBe("alert");
+  });
+
+  it("preserves an unflushed edit when the first workspace arrives in the same act", async () => {
+    setDraft("buddy", "own", "shop-a");
+    await draw();
+    const before = box();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box(), "xyz");
+      box().dispatchEvent(new Event("input", { bubbles: true }));
+      getStore().dispatch({ type: "shops", list: [], current: "shop-a", left: [] });
+    });
+    expect(box()).toBe(before);
+    expect(box().value).toBe("own\n\nxyz");
+    expect(getDraft("buddy", "shop-a")).toBe("own\n\nxyz");
+    expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+  });
+
+  it("keeps a paste longer than the draft cap whole when adopting a workspace with no draft of its own", async () => {
+    const huge = "p".repeat(DRAFT_CAP + 5);
+    await draw();
+    const before = box();
+    await type(huge);
+    expect(before.value).toHaveLength(DRAFT_CAP + 5);
+    await inShop("shop-a");
+    expect(box()).toBe(before);
+    expect(box().value).toBe(huge);
     expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
   });
 
@@ -585,15 +656,76 @@ describe("a draft in the box stays with its workspace", () => {
       let end: (went: boolean) => void = () => undefined;
       const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
       /** "Hi" is sent from the box of shop-a, which is left and opened again while the send is slow: the box that opens reads "Hi". */
-      const sentAndBack = async () => {
+      const sentAndBack = async (more: Partial<Pick<ComponentProps<typeof Composer>, "maxChars">> = {}) => {
         await inShop("shop-a");
-        await draw("buddy", { onSend });
+        await draw("buddy", { onSend, ...more });
         await type("Hi");
         await enter();
         await inShop("shop-b");
         await inShop("shop-a");
         expect(box().value).toBe("Hi");
       };
+      const editWithBeforeInput = (start: number, endPos: number, inputType: string, nextValue: string) =>
+        act(async () => {
+          const el = box();
+          el.setSelectionRange(start, endPos);
+          const ev = new InputEvent("beforeinput", { inputType, bubbles: true, cancelable: true });
+          el.dispatchEvent(ev);
+          if (!ev.defaultPrevented) {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, nextValue);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+        });
+
+      it.each(["Hi again", "Hi"])("keeps %s whole when replaced in a single edit over the sent prefix", async (fresh) => {
+        await sentAndBack();
+        await editWithBeforeInput(0, 2, "insertFromPaste", fresh);
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe(fresh);
+        expect(getDraft("buddy", "shop-a")).toBe(fresh);
+      });
+
+      it("keeps Hi Hi whole when inserting before the sent prefix in a reopened box", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(0, 0, "insertText", "Hi Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi Hi");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi Hi");
+      });
+
+      it("still strips the sent prefix when appending after it in a reopened box", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(2, 2, "insertText", "Hi again");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("again");
+        expect(getDraft("buddy", "shop-a")).toBe("again");
+      });
+
+      it("does not clear the inherited prefix when beforeinput is prevented at maxChars", async () => {
+        await sentAndBack({ maxChars: 2 });
+        let prevented = false;
+        await act(async () => {
+          const el = box();
+          el.setSelectionRange(0, 0);
+          const ev = new InputEvent("beforeinput", { inputType: "insertText", data: "x", bubbles: true, cancelable: true });
+          el.dispatchEvent(ev);
+          prevented = ev.defaultPrevented;
+        });
+        expect(prevented).toBe(true);
+        // A later input without another beforeinput must not think the prevented edit touched the prefix.
+        await type("Hi again");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("again");
+        expect(getDraft("buddy", "shop-a")).toBe("again");
+      });
 
       it("leaves a message written over the words that went in the box that opened again, though it begins with the same letters", async () => {
         await sentAndBack();

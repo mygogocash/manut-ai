@@ -13,7 +13,7 @@ import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } 
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
+import { adoptedDraft, draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, putWordsBack, setDraft, setUnsentWords, settleSent } from "../../app/drafts";
 import { draftEpoch, draftGen, draftShop, isCodingKey, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -334,6 +334,7 @@ function ComposerBox({
   /** Words put back into a draft or joined to it on adoption did not all fit (app/drafts.ts):
    *  one line says so, from the moment the person comes back until they change the draft. */
   const [leftOut, setLeftOut] = useState(() => draftLeftOut(bot.name, home));
+  const leftOutRef = useCommittedRef(leftOut);
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
@@ -384,10 +385,14 @@ function ComposerBox({
   }, [text]);
   // Only the prefix that survived each edit can still belong to a send from an earlier box. Clearing and
   // retyping the same words is observable even though the final value alone cannot tell those edits apart.
+  // `pendingCut` records where an accepted `beforeinput` touched that prefix so single-edit replacements and
+  // inserts ahead of it trim `inherited` on native `input` before React's `onChange` runs.
   const inherited = useRef(text);
+  const pendingCut = useRef<number | null>(null);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
+    pendingCut.current = null;
     if (!next.startsWith(inherited.current)) {
       let i = 0;
       while (i < next.length && next[i] === inherited.current[i]) i++;
@@ -397,11 +402,63 @@ function ComposerBox({
     setForced(false);
     setAside(false);
     // the draft is no longer the one that came back short (the store forgets it as the text is written)
+    leftOutRef.current = false;
     setLeftOut(false);
     walkShort.current = false;
     nowText.current = next;
     setText(next);
   };
+  // The first workspace learnt adopts unfiled drafts without remounting an already-open box (draftScope.ts). Reconcile
+  // its words and truncation notice once here so the box keeps any unflushed edits and never loses a pre-existing workspace draft.
+  const reconciledAdopt = useRef(false);
+  const reconcileAdopted = useCommittedRef(() => {
+    if (reconciledAdopt.current || home !== "" || isCodingKey(bot.name) || cleared() || draftShop() === "") return;
+    reconciledAdopt.current = true;
+    const info = adoptedDraft(bot.name);
+    if (!info || !info.own) {
+      if (!recall.current && nowText.current === getDraft(bot.name, home)) {
+        const short = draftLeftOut(bot.name, home);
+        leftOutRef.current = short;
+        setLeftOut(short);
+      }
+      return;
+    }
+    const held = recall.current ? recall.current.draft : nowText.current;
+    const joined = held ? `${info.own}\n\n${held}` : info.own;
+    const kept = cutDraft(joined);
+    const wasShort = recall.current ? walkShort.current : held === info.unfiled ? info.unfiledLeftOut : leftOutRef.current;
+    const short = info.ownLeftOut || wasShort || kept !== joined;
+    if (held !== info.unfiled || recall.current) {
+      setDraft(bot.name, kept, home);
+      if (short) markLeftOut(bot.name, home);
+    }
+    front.current = "";
+    recall.current = null;
+    walkShort.current = false;
+    inherited.current = "";
+    pendingCut.current = null;
+    nowText.current = kept;
+    leftOutRef.current = short;
+    setForced(false);
+    setAside(false);
+    setText(kept);
+    setLeftOut(short);
+  });
+  useLayoutEffect(() => {
+    if (home !== "" || isCodingKey(bot.name)) return;
+    let live = true;
+    if (draftShop() !== "") {
+      reconcileAdopted.current();
+      return;
+    }
+    const off = onDraftAdopt(() => {
+      if (live) reconcileAdopted.current();
+    });
+    return () => {
+      live = false;
+      off();
+    };
+  }, [bot.name, home, reconcileAdopted]);
   /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
    *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
    *  does not come back with them. */
@@ -442,12 +499,31 @@ function ComposerBox({
   });
   useEffect(() => {
     const el = ref.current;
-    if (!el || !maxChars) return;
-    const refuse = (e: InputEvent) => {
-      if (refusesInsert(fullNow.current, e, el.selectionStart === el.selectionEnd)) e.preventDefault();
+    if (!el) return;
+    const onBeforeInput = (e: InputEvent) => {
+      pendingCut.current = null;
+      if (maxChars && refusesInsert(fullNow.current, e, el.selectionStart === el.selectionEnd)) {
+        e.preventDefault();
+        return;
+      }
+      if (e.defaultPrevented) return;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? start;
+      if (e.inputType === "deleteContentBackward" && start === 0 && end === 0) return;
+      if (start < inherited.current.length) pendingCut.current = start;
+      else if (e.inputType === "insertReplacementText" && start <= inherited.current.length) pendingCut.current = 0;
     };
-    el.addEventListener("beforeinput", refuse);
-    return () => el.removeEventListener("beforeinput", refuse);
+    const onNativeInput = () => {
+      if (pendingCut.current === null) return;
+      inherited.current = inherited.current.slice(0, pendingCut.current);
+      pendingCut.current = null;
+    };
+    el.addEventListener("beforeinput", onBeforeInput);
+    el.addEventListener("input", onNativeInput);
+    return () => {
+      el.removeEventListener("beforeinput", onBeforeInput);
+      el.removeEventListener("input", onNativeInput);
+    };
   }, [maxChars]);
   const countId = useId();
 
@@ -780,6 +856,7 @@ function ComposerBox({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
     takenDrafts.add(draft);
+    inherited.current = "";
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
@@ -820,6 +897,7 @@ function ComposerBox({
     if (!put.trim() || cleared()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     front.current = frontAfter(front.current, held, put);
+    inherited.current = "";
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
   });
   // This box listens as the one opened in `home`, here and for the spent words below: boxWords.ts reaches only the boxes of the workspace
@@ -1302,10 +1380,16 @@ function ComposerBox({
           edit(e.target.value);
           trackCaret(e.target);
         }}
-        onSelect={(e) => trackCaret(e.currentTarget)}
+        onSelect={(e) => {
+          pendingCut.current = null;
+          trackCaret(e.currentTarget);
+        }}
         onScroll={syncMirror}
         onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
+        onBlur={() => {
+          pendingCut.current = null;
+          setFocused(false);
+        }}
         onPaste={(e) => {
           const files = [...e.clipboardData.files];
           if (!files.length || !onSendFiles) return;

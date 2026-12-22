@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft, DRAFT_CAP, MAX_OTHER_DRAFTS } from "./draftCut";
 import { draftShop, setDraftShop } from "./draftScope";
-import { allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
+import { adoptedDraft, allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, draftRev, forgetDrafts, getDraft, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, putWordsBack, setDraft, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -591,6 +591,40 @@ describe("drafts by workspace (item 361)", () => {
       loadDrafts({ buddy: "kept under none" }, [], {}, { others: { "shop-a": { drafts: { buddy: "kept for a" } } } });
       setDraftShop("shop-a");
       expect(getDraft("buddy")).toBe("kept for a\n\nkept under none");
+    });
+
+    it("records pre-adoption drafts for listeners and clears them on forgetDrafts and clearDrafts", () => {
+      setDraft("buddy", "own a", "shop-a");
+      markLeftOut("buddy", "shop-a");
+      setDraft("buddy", "typed unfiled");
+      setDraft("kami", "own kami", "shop-a");
+      setDraft("friren", "only unfiled");
+      markLeftOut("friren");
+      setDraft("agent:s1", "coding stays out");
+      let seen: ReturnType<typeof adoptedDraft>[] = [];
+      let calls = 0;
+      const off = onDraftAdopt(() => {
+        calls += 1;
+        seen = [adoptedDraft("buddy"), adoptedDraft("kami"), adoptedDraft("friren"), adoptedDraft("agent:s1")];
+      });
+      setDraftShop("shop-a");
+      off();
+      expect(calls).toBe(1);
+      expect(seen).toEqual([
+        { own: "own a", ownLeftOut: true, unfiled: "typed unfiled", unfiledLeftOut: false },
+        { own: "own kami", ownLeftOut: false, unfiled: "", unfiledLeftOut: false },
+        { own: "", ownLeftOut: false, unfiled: "only unfiled", unfiledLeftOut: true },
+        undefined,
+      ]);
+      forgetDrafts();
+      expect(adoptedDraft("buddy")).toBeUndefined();
+      // clearDrafts also clears recorded adoptions
+      clearDrafts();
+      setDraft("buddy", "again", "shop-a");
+      setDraftShop("shop-a");
+      expect(adoptedDraft("buddy")).toEqual({ own: "again", ownLeftOut: false, unfiled: "", unfiledLeftOut: false });
+      clearDrafts();
+      expect(adoptedDraft("buddy")).toBeUndefined();
     });
 
     it("is still filed under the first workspace by a write from a box that was opened then and names none, whichever workspace is open by then", () => {
