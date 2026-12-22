@@ -65,6 +65,12 @@ pub struct Claude {
     error_kind: String,
     /// what the turn ending now used, from its `result` line's `usage` (item 247): said once on that turn's `turn.end`
     usage: Option<Value>,
+    /// model calls emitted in the running turn, keyed by `message.id` with their last emitted `(input, output)` counts
+    /// (item 247c). Claude Code emits one `assistant` line per content block of the same message id: tracking by id keeps
+    /// one row per model call and re-emits only when a later part updates the counts.
+    turn_calls: HashMap<String, (Option<u64>, Option<u64>)>,
+    /// fallback counter when an assistant message with usage omits `message.id`
+    turn_call_seq: u64,
     /// messages sent and not yet echoed back taken (`--replay-user-messages`)
     waiting: Waiting,
     /// its subagents (Agent/Task calls) by tool_use id
@@ -214,6 +220,8 @@ impl Claude {
         if !self.turn {
             self.turn = true;
             self.auto_turn = auto;
+            self.turn_calls.clear();
+            self.turn_call_seq = 0;
             step.emit(ev("turn.start", json!({})));
         }
     }
@@ -221,6 +229,8 @@ impl Claude {
         if self.turn {
             self.turn = false;
             self.auto_turn = false;
+            self.turn_calls.clear();
+            self.turn_call_seq = 0;
             // an ask of a background subagent still running outlives the turn: Claude Code keeps waiting for its
             // answer after `result` (claude-13-late-ask-inside.jsonl); every other ask ends with the turn
             let keep: Vec<String> = self.ask_subs.iter().filter(|(_, id)| self.bg_subs.contains(*id) && self.subs.open().contains(id)).map(|(r, _)| r.clone()).collect();
@@ -253,15 +263,22 @@ impl Claude {
     }
 }
 
+/// Whole non-negative token counts from a Claude Code `usage` object (new input plus prompt-cache reads and writes,
+/// and output tokens). Returns `None` when neither count is a whole non-negative integer.
+fn usage_counts(v: &Value) -> Option<(Option<u64>, Option<u64>)> {
+    let u = v.get("usage")?;
+    let n = |k: &str| u.get(k).and_then(Value::as_u64);
+    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| n(k)).reduce(|a, b| a.saturating_add(b));
+    let wrote = n("output_tokens");
+    (read.is_some() || wrote.is_some()).then_some((read, wrote))
+}
+
 /// What a turn used, from Claude Code's `result` line (item 247): every token the model read (new input, and the prompt cache's
 /// reads and writes, which it read all the same) and every token it wrote, as `{input_tokens, output_tokens}`. No cost: Claude
 /// Code runs on the person's own plan, and the dollars it estimates are not what anyone pays, so no satang is said. None when the
 /// line has no `usage` with a whole count in it.
 fn result_usage(v: &Value) -> Option<Value> {
-    let u = v.get("usage")?;
-    let n = |k: &str| u.get(k).and_then(Value::as_u64);
-    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| n(k)).reduce(|a, b| a.saturating_add(b));
-    let wrote = n("output_tokens");
+    let (read, wrote) = usage_counts(v)?;
     let mut out = serde_json::Map::new();
     if let Some(r) = read {
         out.insert("input_tokens".into(), json!(r));
@@ -269,7 +286,7 @@ fn result_usage(v: &Value) -> Option<Value> {
     if let Some(w) = wrote {
         out.insert("output_tokens".into(), json!(w));
     }
-    (!out.is_empty()).then_some(Value::Object(out))
+    Some(Value::Object(out))
 }
 
 /// A subagent's answer from Claude Code's hand-back: the text blocks of `tool_use_result.content` without the
@@ -709,6 +726,40 @@ impl Adapter for Claude {
                             }
                         }
                         _ => {}
+                    }
+                }
+                // item 247c: one trace row per model call, deduped by Claude Code's message.id across repeated content parts;
+                // never emits baht/satang estimates since Claude Code runs on the person's own plan
+                if self.turn {
+                    if let Some(counts) = usage_counts(msg) {
+                        let call_id = if !mid.is_empty() {
+                            mid.clone()
+                        } else {
+                            self.turn_call_seq += 1;
+                            format!("claude-call-{}", self.turn_call_seq)
+                        };
+                        if self.turn_calls.get(&call_id) != Some(&counts) {
+                            self.turn_calls.insert(call_id.clone(), counts);
+                            let raw_model = s(msg, "model");
+                            let model = if !raw_model.is_empty() {
+                                self.label(&raw_model)
+                            } else if !self.model.is_empty() {
+                                self.label(&self.model)
+                            } else {
+                                String::new()
+                            };
+                            let mut f = json!({"call_id": call_id});
+                            if !model.is_empty() {
+                                f["model"] = Value::String(model);
+                            }
+                            if let Some(r) = counts.0 {
+                                f["input_tokens"] = json!(r);
+                            }
+                            if let Some(w) = counts.1 {
+                                f["output_tokens"] = json!(w);
+                            }
+                            st.emit(ev("model.call", f));
+                        }
                     }
                 }
             }
@@ -2190,5 +2241,41 @@ mod tests {
         let out = s(&of(&st.events, "tool.end")[0], "output");
         assert_eq!(out, printed);
         assert!(out.contains("0 passing") && out.contains("40 failing"));
+    }
+
+    #[test]
+    fn claude_emits_one_model_call_per_message_id_and_dedupes_repeated_parts() {
+        // item 247c: Claude Code emits multiple `assistant` lines sharing one `message.id` across thinking, tool_use,
+        // and text parts, repeating `usage`. Identical repeats emit once; updated counts re-emit under the same call_id
+        // so the UI updates one row in place; a second message.id becomes a second row; no satang/cost is ever emitted.
+        let mut c = claude_up();
+        c.on_input(Input::send("fix it")).unwrap();
+        let st = run(&mut c, &[
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","model":"claude-sonnet-5-5","content":[{"type":"thinking","thinking":"..."}],"usage":{"input_tokens":10,"cache_read_input_tokens":900,"cache_creation_input_tokens":90,"output_tokens":20}}}"#.into(),
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","model":"claude-sonnet-5-5","content":[{"type":"tool_use","id":"t1","name":"Read","input":{"file_path":"/w/a.ts"}}],"usage":{"input_tokens":10,"cache_read_input_tokens":900,"cache_creation_input_tokens":90,"output_tokens":20}}}"#.into(),
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","model":"claude-sonnet-5-5","content":[{"type":"text","text":"Checked."}],"usage":{"input_tokens":10,"cache_read_input_tokens":900,"cache_creation_input_tokens":90,"output_tokens":45}}}"#.into(),
+            // subagent assistant line must not emit a main-turn model.call
+            r#"{"type":"assistant","parent_tool_use_id":"t_sub","message":{"id":"msg_sub","model":"claude-haiku-5-5","content":[{"type":"text","text":"sub"}],"usage":{"input_tokens":50,"output_tokens":10}}}"#.into(),
+            // malformed/negative usage is ignored
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_bad","model":"claude-sonnet-5-5","content":[],"usage":{"input_tokens":-5,"output_tokens":"12"}}}"#.into(),
+            // second model call in the same turn
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_2","model":"claude-sonnet-5-5","content":[{"type":"text","text":"Done."}],"usage":{"input_tokens":20,"cache_read_input_tokens":1100,"output_tokens":30}}}"#.into(),
+            r#"{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.12,"usage":{"input_tokens":30,"cache_read_input_tokens":2000,"cache_creation_input_tokens":90,"output_tokens":75}}"#.into(),
+        ]);
+        let calls = of(&st.events, "model.call");
+        assert_eq!(calls.len(), 3, "{calls:?}");
+        assert_eq!(calls[0], &json!({"event": "model.call", "call_id": "msg_1", "model": "Sonnet 5.5", "input_tokens": 1000, "output_tokens": 20}));
+        assert_eq!(calls[1], &json!({"event": "model.call", "call_id": "msg_1", "model": "Sonnet 5.5", "input_tokens": 1000, "output_tokens": 45}));
+        assert_eq!(calls[2], &json!({"event": "model.call", "call_id": "msg_2", "model": "Sonnet 5.5", "input_tokens": 1120, "output_tokens": 30}));
+        for call in &calls {
+            assert!(call.get("cost_satang").is_none() && call.get("total_cost_usd").is_none(), "{call:?}");
+        }
+        // next turn starts with a clean dedupe table so an identical message id in a later turn is not dropped
+        c.on_input(Input::send("again")).unwrap();
+        let st2 = run(&mut c, &[
+            r#"{"type":"assistant","parent_tool_use_id":null,"message":{"id":"msg_1","model":"claude-sonnet-5-5","content":[{"type":"text","text":"Ok."}],"usage":{"input_tokens":10,"cache_read_input_tokens":900,"cache_creation_input_tokens":90,"output_tokens":45}}}"#.into(),
+            r#"{"type":"result","subtype":"success","is_error":false}"#.into(),
+        ]);
+        assert_eq!(of(&st2.events, "model.call").len(), 1);
     }
 }

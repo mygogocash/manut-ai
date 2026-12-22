@@ -4,6 +4,7 @@
 import { useLanded } from "../parts/arrival";
 import { useState } from "react";
 import type { SlotProps } from "../../features";
+import type { ModelCall } from "../../lib/protocol";
 import { liveLabel, subagentEnded, THINKING, WORKING } from "../../state/store";
 import { CapsuleGlyph, ChevronRight, Spinner, capsuleOf } from "../../ui";
 import { elapsed } from "../../app/time";
@@ -41,6 +42,17 @@ const labelText = (l: Label) => (l.code ? `${l.verb} ${l.code}` : l.verb);
 /** How much of a command the live line shows: a glance, not the whole line across the chat (full text on hover). */
 const CODE_MAX = 24;
 const clipCode = (l: Label): Label => (l.code && l.code.length > CODE_MAX ? { ...l, code: `${l.code.slice(0, CODE_MAX - 1).trimEnd()}…` } : l);
+const groupDigits = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/** Token breakdown for one model-call trace row (item 247c). Never shows baht or currency estimates. */
+export function callTokensText(call: ModelCall): string {
+  if (call.input_tokens !== undefined && call.output_tokens !== undefined) {
+    return tr("act.callInOut", { in: groupDigits(call.input_tokens), out: groupDigits(call.output_tokens) });
+  }
+  if (call.input_tokens !== undefined) return tr("act.callIn", { n: groupDigits(call.input_tokens) });
+  if (call.output_tokens !== undefined) return tr("act.callOut", { n: groupDigits(call.output_tokens) });
+  return "";
+}
 
 function LabelView({ label }: { label: Label }) {
   return (
@@ -100,8 +112,10 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   const named = live && last?.name === "delegate_task" && last.endedAt === undefined && liveLabel(t).code === last.detail;
   const sub = named ? t.fanouts?.flatMap((f) => f.subs).find((x) => x.id === last.id && !subagentEnded(x)) : undefined;
   const shownTime = sub ? elapsed(rowMs(sub, now)) : total;
-  // what the details show: a delegate_task that handed out dag parts is one row per part
+  // what the details show: a delegate_task that handed out dag parts is one row per part; per-call model trace rows
+  // (item 247c) open inside the same developer-view trace drawer
   const n = stepCount(t);
+  const calls = t.calls ?? [];
   const state = turnLineState(t, live);
   // Kit's note (item 251c): in a lane's owner's view the line is one line of what the turn did and does not open. Its commands, file
   // diffs, thinking, todo list and subagents are the developer's to read, so none of them is drawn, folded or not. Only a lane has an
@@ -110,7 +124,7 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   // what the capsule says of a turn that is working; a turn that waits on a card takes the amber dot below before it, and one that failed or
   // ended has none (capsuleOf)
   const capsule = live ? capsuleOf(t) : null;
-  const canOpen = n > 0 && !owner;
+  const canOpen = (n > 0 || calls.length > 0) && !owner;
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
 
@@ -191,6 +205,24 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
         <div className="act-det" data-testid="activity-details" hidden={!shown} {...(finding ? { "data-find-folded": "", "data-fold": fold } : {})}>
           {t.steps.map((s) => (
             <StepRow key={s.id} step={s} live={live} now={now} />
+          ))}
+          {calls.map((call, idx) => (
+            <div
+              key={call.id}
+              className={`act-step act-call${idx === 0 && t.steps.length > 0 ? " act-call-first" : ""}`}
+              data-testid="activity-model-call"
+              data-call-id={call.id}
+            >
+              <span className="k">{tr("act.modelCall", { n: idx + 1 })}</span>
+              {call.model && (
+                <code className="v" title={call.model}>
+                  {call.model}
+                </code>
+              )}
+              <span className="s" data-testid="activity-model-call-tokens">
+                {callTokensText(call)}
+              </span>
+            </div>
           ))}
         </div>
       )}

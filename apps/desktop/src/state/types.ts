@@ -30,6 +30,7 @@ import type {
   ShopLeft,
   ShopRow,
   TurnUsage,
+  ModelCall,
   MsgJob,
 } from "../lib/protocol";
 import type { ChatSpent } from "./usage";
@@ -100,6 +101,8 @@ export interface Turn {
   share?: true;
   /** What the turn's model calls used, as its runtime reported on `turn.end` (item 247); absent when it reported nothing. */
   usage?: TurnUsage;
+  /** One trace row per model call in this turn, as its runtime reported on `model.call` (item 247c); absent when none arrived. */
+  calls?: ModelCall[];
   /** The number the session core gave this turn on its `turn.start` (items 221e and 221f, `session_core/turns.rs`): a lane's own
    *  window's Stop names it, so main stops this turn and no later one. Absent for a runtime whose turns the core does not number. */
   core?: number;
