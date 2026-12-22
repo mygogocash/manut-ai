@@ -22,7 +22,7 @@ import type { Job, JobNextAct } from "../runtime/mission";
 import { isBridgeError } from "../lib/protocol";
 import { canStopJobs, isWorkspaceOwner } from "../lib/shops";
 import { runtimeKind } from "../runtime";
-import { getStore, useStore } from "../state/store";
+import { chatTarget, getStore, useStore } from "../state/store";
 import type { CanvasRef } from "../state/types";
 import { IconButton } from "../ui";
 import { Composer } from "../chat/parts/Composer";
@@ -1338,7 +1338,7 @@ export function JobCanvas({
     if (res.job.stage === "cancelled") {
       recordStoppedFence(forShop, res.job.id, res.job.at, res.job.rev ?? null);
     }
-    if (!res.accepted && prev.kind === "ready") return prev;
+    if (!res.accepted && prev.kind === "ready" && res.job === prev.value) return prev;
     return { kind: "ready", value: res.job };
   }, []);
 
@@ -1807,11 +1807,12 @@ export function JobCanvas({
 
   const returnToSource = useCallback(
     (target: SourceReturnTarget) => {
-      if (target.threadId) {
-        const botName = target.chatKey.includes(":") ? target.chatKey.split(":")[0] : target.chatKey;
-        void s.openThread(botName, target.threadId);
+      const parsed = chatTarget(target.chatKey);
+      const threadId = target.threadId ?? parsed.session;
+      if (threadId) {
+        void s.openThread(parsed.bot, threadId);
       } else {
-        void s.selectBot(target.chatKey);
+        void s.selectBot(parsed.bot);
       }
       if (coversNow.current) s.closeCanvas();
     },
@@ -1881,9 +1882,15 @@ export function JobCanvas({
       })
     : undefined;
 
+  // When a `plan:` id is missing, evicted, or belongs to another workspace, show a clean unavailable state instead of hanging on Loading.
+  const effectiveLoad: Load<Job> =
+    planId !== null && activePlan === null
+      ? { kind: "unavailable", code: "not_found", message: t("rt.notFound") }
+      : state;
+
   return (
     <JobView
-      load={state}
+      load={effectiveLoad}
       kind={canvas.kind}
       onKind={(kind) => {
         if (kind !== "job") setScrubber(null);

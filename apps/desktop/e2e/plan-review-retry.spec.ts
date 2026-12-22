@@ -38,6 +38,17 @@ test.beforeEach(async ({ page }) => {
 async function openPractice(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("menu-team")).toBeVisible();
+  // Wait for shops.list to settle shops.current so workspace-scoped plan drafts register under the active shop id.
+  await expect
+    .poll(async () =>
+      page.evaluate(async () => {
+        const storeMod = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as {
+          getStore(): { getState(): { shops: { current: string | null } } };
+        };
+        return storeMod.getStore().getState().shops.current;
+      }),
+    )
+    .not.toBeNull();
 }
 
 test.describe("UX C02 (#1156): Plan review, monotonic guard, and middle-step recovery", () => {

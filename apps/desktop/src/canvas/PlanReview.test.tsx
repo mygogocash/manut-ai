@@ -475,4 +475,77 @@ describe("PlanReview and JobCanvas mounted recovery flows (jsdom)", () => {
     expect(q("plan-source-deleted")!.textContent).toContain("Original chat was deleted.");
     expect(q("plan-source-return")).toBeNull();
   });
+
+  it("renders a clean unavailable state instead of infinite Loading when a plan: id is missing or evicted (#1156)", async () => {
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: "plan:missing-plan" }} />));
+    await settle();
+    expect(q("job-loading")).toBeNull();
+    expect(q("job-unavailable")).not.toBeNull();
+    expect(q("canvas-close")).not.toBeNull();
+  });
+
+  it("applies synthesized cancelled state immediately when a stale working poll lands after Stop, and fences unversioned reopens at equal timestamp (#1156)", async () => {
+    const working = threeStepJob({ id: "job-stop-fence-1", stage: "working", rev: undefined, at: BASE_TIME });
+    // Unversioned fresh mount at equal timestamp must be fenced to cancelled.
+    recordStoppedFence("shop-a", working.id, working.at, null);
+    const reopenedUnversioned = applyMonotonicJobUpdate(null, working, {
+      shopId: "shop-a",
+      stoppedFence: getStoppedFence("shop-a", working.id),
+    });
+    expect(reopenedUnversioned.accepted).toBe(false);
+    expect(reopenedUnversioned.reason).toBe("stopped_fence");
+    expect(reopenedUnversioned.job.stage).toBe("cancelled");
+
+    // Mounted JobCanvas: missionStop confirms stop, then the post-stop read returns stale working -> transitions to Stopped immediately.
+    resetStopQueue();
+    const stopSpy = vi.spyOn(getStore().actions, "missionStop").mockResolvedValue({ job: working.id, already: false });
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(working);
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: working.id }} />));
+    await settle();
+    expect(q("canvas-tag")!.textContent).toBe("Working");
+
+    act(() => q("job-stop")!.click());
+    await settle();
+    expect(stopSpy).toHaveBeenCalledTimes(1);
+    expect(q("canvas-tag")!.textContent).toBe("Stopped");
+  });
+
+  it("routes Back to chat through chatTarget for fold:<bot>:<thread> keys instead of passing 'fold' as the bot (#1156)", async () => {
+    const plan = savePlanDraft(
+      syntheticPlan({
+        planId: "plan-fold-source",
+        shopId: "",
+        source: { shopId: "", chatKey: "fold:nam:t-99", threadId: "t-99" },
+      }),
+    );
+    const openThreadSpy = vi.spyOn(getStore().actions, "openThread").mockResolvedValue(true);
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: `plan:${plan.planId}` }} />));
+    await settle();
+    act(() => q("plan-source-return")!.click());
+    expect(openThreadSpy).toHaveBeenCalledWith("nam", "t-99");
+  });
+
+  it("masks secrets in caught Start error messages before returning or rendering them (#1156)", async () => {
+    const secret = `ghp_${"Z9y8X7w6".repeat(5)}`;
+    const plan = savePlanDraft(syntheticPlan({ planId: "plan-secret-err", shopId: "" }));
+    registerPlanStarter("", async () => {
+      throw new Error(`Rejected with token ${secret}`);
+    });
+
+    const outcome = await startPlanIdempotent(plan, 1, READY_AVAIL, async () => {
+      throw new Error(`Rejected with token ${secret}`);
+    });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.message).toContain(MASK);
+      expect(outcome.message).not.toContain(secret);
+    }
+
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: `plan:${plan.planId}` }} />));
+    await settle();
+    act(() => q("plan-start")!.click());
+    await settle();
+    expect(q("plan-start-error")!.textContent).toContain(MASK);
+    expect(q("plan-start-error")!.textContent).not.toContain(secret);
+  });
 });

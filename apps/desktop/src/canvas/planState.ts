@@ -600,12 +600,13 @@ export async function startPlanIdempotent(
       if (draftGen() === startGen && plansByShop.get(shop)?.has(latest.planId)) {
         savePlanDraft({ ...startingDraft, status: lost ? "unconfirmed_start" : "review" });
       }
-      const message =
+      const rawMessage =
         e instanceof Error
           ? e.message
           : typeof e === "object" && e !== null && "message" in e
             ? String((e as { message: unknown }).message)
-            : undefined;
+            : "";
+      const message = rawMessage ? cleanPlanText(rawMessage) : undefined;
       return {
         ok: false,
         reason: lost ? "start_unconfirmed" : "start_failed",
@@ -715,19 +716,14 @@ export function applyMonotonicJobUpdate(
   }
 
   // Confirmed Stop fence: a job confirmed stopped/cancelled NEVER resurrects to an active stage on the same job id
-  // from a stale poll or reopened read (restarting a stopped job creates a new job id). Across a fresh mount (`prev === null`),
-  // an incoming active payload is proven stale when it carries a non-advancing version (`rev <= fence.rev`) or an older
-  // timestamp (`at < fence.at`); within an active mount (`prev !== null`), any active payload at or before the fence is dropped.
+  // from a stale poll or reopened read (restarting a stopped job creates a new job id). Versioned payloads compare `rev`
+  // directly (immune to clock skew); unversioned payloads fence any active state at or before `stoppedFence.at`.
   if (opts.stoppedFence && ACTIVE_STAGES.has(next.stage)) {
-    const versionedStale =
-      opts.stoppedFence.rev !== null && next.rev !== undefined && next.rev <= opts.stoppedFence.rev;
-    const strictlyOlderTime = next.at < opts.stoppedFence.at;
-    const sameMountStale =
-      prev !== null &&
-      prev.id === next.id &&
-      (next.rev === undefined || opts.stoppedFence.rev === null || next.rev <= opts.stoppedFence.rev) &&
-      next.at <= opts.stoppedFence.at;
-    if (versionedStale || strictlyOlderTime || sameMountStale) {
+    const fencedOut =
+      opts.stoppedFence.rev !== null && next.rev !== undefined
+        ? next.rev <= opts.stoppedFence.rev
+        : next.at <= opts.stoppedFence.at;
+    if (fencedOut) {
       const fenced: Job =
         prev && prev.id === next.id && prev.stage === "cancelled"
           ? prev
