@@ -193,6 +193,9 @@ describe("reading", () => {
         command: "Send on LINE: “Your order ships tomorrow morning.”",
         choices: ["once", "deny"],
         kind: "reply",
+        member: "Manut",
+        recipient: "U-customer",
+        copy_text: "Your order ships tomorrow morning.",
       },
     ]);
   });

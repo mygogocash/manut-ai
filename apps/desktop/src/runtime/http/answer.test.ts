@@ -33,6 +33,13 @@ describe("an answer the API took", () => {
       words: "No reply from the API. Checking whether your answer arrived",
     });
   });
+
+  it("reports failed or unknown post-approval delivery honestly without rejecting the decision (item 363)", () => {
+    const failed: Answer = { kind: "ok", status: 200, json: { result: { ok: true, decision: decided({ decidedBy: "owner-session", role: "owner" }) }, action: "failed" } };
+    expect(outcomeOf(failed, ctx())).toEqual({ ok: true, delivery: "failed" });
+    const unknown: Answer = { kind: "ok", status: 200, json: { result: { ok: true, decision: decided({ decidedBy: "owner-session", role: "owner" }) }, action: "unknown" } };
+    expect(outcomeOf(unknown, ctx())).toEqual({ ok: true, delivery: "unknown" });
+  });
 });
 
 describe("a role that may not decide the kind", () => {

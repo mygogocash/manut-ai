@@ -36,6 +36,16 @@ export const EXPIRED_LABEL: Record<AskExpiry, Key> = {
   cancelled: "card.notAnswered",
 };
 
+/** Honest label for an expired approval card, naming phone or web link when known instead of generic "Answered elsewhere" (item 363). */
+export function expiredLabel(item: Pick<ApprovalItem, "expired" | "expiredNote" | "decidedVia">): string {
+  if (item.expiredNote) return item.expiredNote;
+  if (item.expired === "resolved") {
+    if (item.decidedVia === "phone") return t("card.answeredOnPhone");
+    if (item.decidedVia === "link") return t("card.answeredFromLink");
+  }
+  return item.expired ? t(EXPIRED_LABEL[item.expired]) : t("card.notAnswered");
+}
+
 
 /** Runs a respond action. The store marks a card answered only after the runtime said ok, so a card that is still
  *  open afterwards was not answered; then this returns the store's error text, or a plain fallback when the store
@@ -143,8 +153,16 @@ const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choi
 
 /** What an ask that is no longer open reads as: who settled it and how, or that it ended, in the words its closed card says. */
 function closed(item: ApprovalItem): Settlement {
-  if (item.resolved) return elsewhere("decided", t(ALLOW_LABEL[item.resolved]), { choice: item.resolved, ...(item.decidedBy ? { by: item.decidedBy } : {}) });
-  if (item.expired) return elsewhere(item.expired === "resolved" ? "decided" : "ended", item.expiredNote || t(EXPIRED_LABEL[item.expired]));
+  if (item.resolved) {
+    const words =
+      item.decidedVia === "phone"
+        ? t("card.answeredOnPhone")
+        : item.decidedVia === "link"
+          ? t("card.answeredFromLink")
+          : t(ALLOW_LABEL[item.resolved]);
+    return elsewhere("decided", words, { choice: item.resolved, ...(item.decidedBy ? { by: item.decidedBy } : {}) });
+  }
+  if (item.expired) return elsewhere(item.expired === "resolved" ? "decided" : "ended", expiredLabel(item));
   return elsewhere("ended", t("card.notAnswered"));
 }
 
@@ -266,7 +284,15 @@ async function oneAtATime(store: Store2, bot: string, item: Asked, check: () => 
     const first = await waiting;
     if (first.kind === "accepted") {
       const now = canonical(store, bot, item.id).item;
-      return elsewhere("decided", now?.resolved ? t(ALLOW_LABEL[now.resolved]) : t(ALLOW_LABEL[first.choice]), { choice: now?.resolved ?? first.choice, ...(now?.decidedBy ? { by: now.decidedBy } : {}) });
+      const words =
+        now?.decidedVia === "phone"
+          ? t("card.answeredOnPhone")
+          : now?.decidedVia === "link"
+            ? t("card.answeredFromLink")
+            : now?.resolved
+              ? t(ALLOW_LABEL[now.resolved])
+              : t(ALLOW_LABEL[first.choice]);
+      return elsewhere("decided", words, { choice: now?.resolved ?? first.choice, ...(now?.decidedBy ? { by: now.decidedBy } : {}) });
     }
     if (first.kind === "elsewhere" || first.kind === "unknown") return first;
   }

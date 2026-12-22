@@ -24,7 +24,7 @@ import { RECENT_RUNS_LIMIT, type RoutineLastRun } from "../routines";
 import { answerable, askId, choicesOf, detailOf, isAsk, shopAskId, type ShopApproval } from "./approvals";
 import { booksText, booksTitle, SHEETS_APPEND } from "./books";
 import { lastRunRow, routineWaitingForYou, runProgressOf, type RoutineRowContext } from "./customize";
-import { ROSTER_ORDER, type Attention, type ShopAction, type ShopAttempt, type ShopPart, type ShopSchedule, type ShopSnapshot, type ShopTask, type TeamRoutine } from "./shop";
+import { ROSTER_ORDER, type Attention, type ShopAction, type ShopAttempt, type ShopPart, type ShopSchedule, type ShopSnapshot, type ShopTask, type ShopTeam, type TeamRoutine } from "./shop";
 
 /** Buddy's profile name: the lead, whom the connected runtime always lists, and who stands for the team where the app
  *  is not told who else is on it. */
@@ -224,6 +224,50 @@ const briefOf = (a: ShopApproval): { brief?: string } => {
   return line === undefined ? {} : { brief: line };
 };
 
+/** The action of `task` that request `a` decides, when the task holds it. */
+function askAction(a: ShopApproval, task: ShopTask | undefined): ShopAction | undefined {
+  const detail = detailOf(a.record.request);
+  return task?.actions.find((x) => x.id === (detail.actionId ?? a.record.request.id));
+}
+
+/** The display name of the team member asking, resolved from Ton for books appends, the request's attempt or task executor,
+ *  and the owner's custom name when set. Returns undefined when no task or books context identifies a member (item 363). */
+function askMember(a: ShopApproval, task: ShopTask | undefined, shopTeam?: ShopTeam): string | undefined {
+  const display = (id: string) => (id !== TEAM && shopTeam?.names[id]) || memberName(id);
+  if (detailOf(a.record.request).books) return display("ton");
+  if (!task) return undefined;
+  const attemptId = a.record.request.attemptId;
+  const attempt = attemptId ? task.attempts.find((x) => x.id === attemptId) : undefined;
+  if (attempt && (ROSTER_ORDER as readonly string[]).includes(attempt.executor)) return display(attempt.executor);
+  const byTask = memberOf(task);
+  if (byTask !== TEAM) return display(byTask);
+  if (task.draft?.member && (ROSTER_ORDER as readonly string[]).includes(task.draft.member)) return display(task.draft.member);
+  return memberName(TEAM);
+}
+
+/** Who or what the action goes to (recipient, sheet title, or target resource), never substituting a LINE bot id as a customer (item 363). */
+function askRecipient(a: ShopApproval, task: ShopTask | undefined): string | undefined {
+  const detail = detailOf(a.record.request);
+  const action = askAction(a, task);
+  const isLine = (detail.operationType || action?.operationType) === "line.message.push";
+  const picked =
+    detail.recipient?.trim() ||
+    action?.recipients.find((r) => r.trim() !== "")?.trim() ||
+    detail.books?.sheet.title.trim() ||
+    (!isLine ? detail.targetResourceId?.trim() || action?.targetResourceId?.trim() : "");
+  return picked || undefined;
+}
+
+/** The plain text the person may copy if a send is refused after approval (item 363). */
+function askCopyText(a: ShopApproval, task: ShopTask | undefined): string | undefined {
+  const detail = detailOf(a.record.request);
+  if (typeof detail.text === "string" && detail.text.trim() !== "") return detail.text;
+  const action = askAction(a, task);
+  if (typeof action?.payload.text === "string" && action.payload.text.trim() !== "") return action.payload.text;
+  if (typeof action?.payload.title === "string" && action.payload.title.trim() !== "") return action.payload.title;
+  return undefined;
+}
+
 /** The exact action a request asks for, in words: a browser write's sentence, or a reply's own words, as its request
  *  carries them; else the action of its task it decides, which carries a worker's words; else what the request names, as
  *  the API wrote it. */
@@ -234,7 +278,7 @@ function askText(a: ShopApproval, task: ShopTask | undefined): string {
   if (sentence !== null) return sentence;
   if (detail.books) return booksText(detail.books);
   if (detail.operationType === "line.message.push" && detail.text !== undefined) return t("rt.op.linePush", { text: detail.text });
-  const action = task?.actions.find((x) => x.id === (detail.actionId ?? request.id));
+  const action = askAction(a, task);
   if (action) return actionText(action);
   const op = detail.operationType || (isUnknown(request.kind) ? request.kind.raw : request.kind);
   return detail.targetResourceId ? t("rt.op.other", { op, target: detail.targetResourceId }) : op;
@@ -246,8 +290,8 @@ const byAsked = (a: ShopApproval, b: ShopApproval) =>
 /** One shop's requests still waiting, as asks that name the shop (docs/several-shops.md, "One Needs you across the
  *  shops"). What each offers is the person's role there, as approval-core's `mayDecide` says: a request they may decide
  *  offers yes once and no; one they may not (a helper, and money, a public post, a payment or a command) offers none, and
- *  a helper may pass it on to the owner with a note instead, once. A shop session reads no tasks, so an ask says the
- *  exact action from its request alone. */
+ *  a helper may pass it on to the owner with a note instead, once. A helper's shop session reads no tasks, so an ask says
+ *  the exact action from its request alone; an owned shop's tasks and team names identify the requesting member (item 363). */
 function shopAsks(part: ShopPart): EventOf<"approval.request">[] {
   const { shop } = part;
   return part.approvals.filter(isAsk).map((a) => {
@@ -255,6 +299,10 @@ function shopAsks(part: ShopPart): EventOf<"approval.request">[] {
     const unreadable = unreadableBooks(a);
     const decides = !!request && !unreadable && mayDecide(shop.role, request.kind);
     const kind = a.record.request.kind;
+    const task = part.work?.tasks.find((x) => x.id === a.taskId);
+    const member = askMember(a, task, part.work?.team);
+    const recipient = askRecipient(a, task);
+    const copyText = askCopyText(a, task);
     return {
       event: "approval.request",
       bot: TEAM,
@@ -266,6 +314,9 @@ function shopAsks(part: ShopPart): EventOf<"approval.request">[] {
       choices: decides ? choicesOf(a) : [],
       ...(request && !unreadable ? {} : { outdated: true }),
       kind: isUnknown(kind) ? kind.raw : kind,
+      ...(member ? { member } : {}),
+      ...(recipient ? { recipient } : {}),
+      ...(copyText !== undefined ? { copy_text: copyText } : {}),
       shop: { id: shop.id, name: shop.name, owner: shop.owner, role: shop.role },
       asked_at: sec(a.record.request.createdAt),
       ...(request && !unreadable && !decides && shop.role === "helper" && !a.passedOn ? { pass_on: true } : {}),
@@ -288,6 +339,9 @@ export function pendingAsks(snapshot: ShopSnapshot): EventOf<"approval.request">
     .map((a) => {
       const task = snapshot.tasks.find((x) => x.id === a.taskId);
       const choices = unreadableBooks(a) ? [] : choicesOf(a);
+      const member = askMember(a, task, snapshot.team);
+      const recipient = askRecipient(a, task);
+      const copyText = askCopyText(a, task);
       return {
         event: "approval.request",
         bot: TEAM,
@@ -300,6 +354,9 @@ export function pendingAsks(snapshot: ShopSnapshot): EventOf<"approval.request">
         ...(choices.length ? {} : { outdated: true }),
         // a kind this build does not know is the text the API sent, and a notification offers no Approve for it
         kind: isUnknown(a.record.request.kind) ? a.record.request.kind.raw : a.record.request.kind,
+        ...(member ? { member } : {}),
+        ...(recipient ? { recipient } : {}),
+        ...(copyText !== undefined ? { copy_text: copyText } : {}),
       };
     });
 }

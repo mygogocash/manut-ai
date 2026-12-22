@@ -150,6 +150,9 @@ describe("what waits for the owner", () => {
         command: "Send on LINE: “Your order ships tomorrow morning.”",
         choices: ["once", "deny"],
         kind: "reply",
+        member: "Manut",
+        recipient: "U-customer",
+        copy_text: "Your order ships tomorrow morning.",
       },
     ]);
   });
@@ -179,7 +182,7 @@ describe("what waits for the owner", () => {
   it("asks a request of a kind this build does not know, and offers no answer: update the app to answer it", () => {
     const refund = approval({ id: "req-9", kind: "refund_partial", detail: {} });
     expect(pendingAsks(snap({ approvals: [refund] }))).toEqual([
-      { event: "approval.request", bot: TEAM, request_id: "req-9@1", title: "Reply to Khun Mali", command: "refund_partial", choices: [], outdated: true, kind: "refund_partial" },
+      { event: "approval.request", bot: TEAM, request_id: "req-9@1", title: "Reply to Khun Mali", command: "refund_partial", choices: [], outdated: true, kind: "refund_partial", member: "Manut" },
     ]);
     const unknownState = approval({ standing: { state: "paused_by_owner" } });
     expect(pendingAsks(snap({ approvals: [unknownState] }))).toEqual([expect.objectContaining({ request_id: "action-1@1", choices: [], outdated: true })]);
@@ -202,6 +205,59 @@ describe("what waits for the owner", () => {
   it("names every kind of action, and one it does not know by what the API calls it", () => {
     expect(actionText(action({ operationType: "linear.issue.create", payload: { title: "Fix the scale" } }))).toBe("Create a Linear issue: “Fix the scale”");
     expect(actionText(action({ operationType: "shopee.price.set", targetResourceId: "item-9" }))).toBe("shopee.price.set on item-9");
+  });
+
+  it("names the requesting member, the recipient, and the copyable text on Connected asks (item 363)", () => {
+    const namAttempt = {
+      id: "att-1",
+      executor: "nam",
+      status: "done",
+      outcome: "awaiting_owner",
+      reason: "",
+      claimedAt: T0,
+      finishedAt: T0 + 1_000,
+      deadline: null,
+      leaseUntil: null,
+      handedTo: null,
+      costSatang: null,
+      tokens: null,
+      model: "",
+      skippedAt: null,
+    };
+    const namTask = task({ attempts: [namAttempt] });
+    const teamWithCustom = { paused: false, since: null, members: ["nam", "pim", "ton"], names: { nam: "Nong Nam" }, faceRevs: {} };
+
+    // Uses the member's custom name when configured, else the roster name.
+    const [custom] = pendingAsks(snap({ tasks: [namTask], team: teamWithCustom, approvals: [approval({ attemptId: "att-1" })] }));
+    expect(custom).toMatchObject({ member: "Nong Nam", recipient: "U-customer", copy_text: "Your order ships tomorrow morning." });
+
+    const [defaultNam] = pendingAsks(snap({ tasks: [namTask], approvals: [approval({ attemptId: "att-1" })] }));
+    expect(defaultNam).toMatchObject({ member: "Nam", recipient: "U-customer", copy_text: "Your order ships tomorrow morning." });
+
+    // Multi-shop owned asks resolve member from that shop's tasks/team, while helper asks carry detail recipient and text without fabricating a member.
+    const ownedShop = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" as const };
+    const helperShop = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
+    const multi = pendingAsks(
+      snap({
+        shops: [
+          {
+            shop: ownedShop,
+            approvals: [approval({ id: "a-1", attemptId: "att-1" })],
+            work: { tasks: [namTask], schedules: [], attention: [], team: teamWithCustom, routines: [], questions: [] },
+          },
+          {
+            shop: helperShop,
+            approvals: [approval({ id: "b-1" })],
+          },
+        ],
+        viewing: ownedShop.id,
+      }),
+    );
+    const ownedAsk = multi.find((a) => a.request_id.endsWith("/a-1@1"))!;
+    const helperAsk = multi.find((a) => a.request_id.endsWith("/b-1@1"))!;
+    expect(ownedAsk).toMatchObject({ member: "Nong Nam", recipient: "U-customer", copy_text: "Your order ships tomorrow morning." });
+    expect(helperAsk).toMatchObject({ recipient: "U-customer", copy_text: "Your order ships tomorrow morning." });
+    expect(helperAsk.member).toBeUndefined();
   });
 
   it("tells the attention items in Manut's chat, oldest first, by what changed and where", () => {

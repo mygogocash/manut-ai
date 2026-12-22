@@ -2096,11 +2096,23 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
+        let outcome: OpMap["approval.respond"]["result"] | undefined;
         if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         // the revision goes only for an ask that has one, so every other ask's request keeps the exact shape it always had
-        else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(revision !== undefined ? { revision } : {}) });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
+        else outcome = await bridge.request("approval.respond", { bot: b, request_id: requestId, choice, ...(revision !== undefined ? { revision } : {}) });
+        const resolvedAt = typeof outcome?.resolved_at === "number" && Number.isFinite(outcome.resolved_at) && outcome.resolved_at > 0 ? outcome.resolved_at : now();
+        dispatch({
+          type: "approval.resolved",
+          bot: b,
+          request_id: requestId,
+          choice,
+          resolvedAt,
+          ...(by ? { by, via: "phone" as const } : {}),
+          ...(outcome?.delivery ? { delivery: outcome.delivery } : {}),
+          ...(outcome?.send_failed ? { sendFailed: outcome.send_failed } : {}),
+          ...(askGen !== undefined ? { ask_gen: askGen } : {}),
+        });
         return { ok: true };
       } catch (e) {
         fail(e);

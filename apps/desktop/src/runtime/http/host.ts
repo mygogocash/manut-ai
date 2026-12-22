@@ -70,7 +70,7 @@ import { isObj } from "../../lib/guards";
 import { factTextRefusal } from "../memory";
 import { OpError } from "../opError";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
-import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
+import { answerable, detailOf, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
 import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "./chatModel";
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
@@ -99,7 +99,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } 
 import type { OlderState, TeamState } from "../mission";
 import { isPressTime, MAX_ROUTINES, MAX_WORDS, newRoutineRefusal, problemWords, RECENT_RUNS_LIMIT, RUN_PRESS, runReasonWords, triggerBody, type RoutineLastRun, type RoutineRow } from "../routines";
 import { proposeThroughAllowance } from "./routineWords";
-import type { ApiSession, SignInState } from "./session";
+import type { Answer, ApiSession, SignInState } from "./session";
 import { decodeRun, decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine, type TeamRun } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
@@ -240,9 +240,13 @@ const teamNames = (team: ShopTeam | undefined): ReadonlyMap<string, string> => n
 /** The signature of the shops a read lists and the one it views, so a read that changed none of them stays quiet. */
 const shopsSig = (s: ShopSnapshot | null) => JSON.stringify([s?.shops?.map((p) => [p.shop.id, p.shop.name, p.shop.owner, p.shop.role]) ?? null, s?.viewing ?? null]);
 
+/** Maximum in-flight post-approval actions tracked for async delivery updates so memory stays bounded across long sessions. */
+const APPROVED_ACTIONS_MAX = 128;
+
 /** What an ask from one of several shops shows beyond its id, so a read that changed it (a note passed on since, a role
- *  that moved) sends the ask again and its card follows. */
-const askSig = (a: { choices: unknown; pass_on?: unknown; passed_on?: unknown; shop?: unknown; outdated?: unknown }) => JSON.stringify([a.choices, a.pass_on ?? null, a.passed_on ?? null, a.shop ?? null, a.outdated ?? null]);
+ *  that moved, or a renamed member) sends the ask again and its card follows. */
+const askSig = (a: { choices: unknown; pass_on?: unknown; passed_on?: unknown; shop?: unknown; outdated?: unknown; member?: unknown; recipient?: unknown }) =>
+  JSON.stringify([a.choices, a.pass_on ?? null, a.passed_on ?? null, a.shop ?? null, a.outdated ?? null, a.member ?? null, a.recipient ?? null]);
 
 /** What the two reads alone say of an ask that left the open approvals: how its card closes, and, when the request itself is no longer
  *  asked, which shop's recent requests may say more of how, with the request and the revision the card showed. A request asked again
@@ -278,7 +282,8 @@ function leftHow(askRef: string, now: ShopSnapshot): Gone {
   const ref = parseAskId(askRef);
   if (ref && now.approvals.some((a) => a.record.request.id === ref.id && isAsk(a))) return { closing: { reason: "cancelled", note: t("rt.ask.changed") } };
   const action = ref ? now.tasks.flatMap((task) => task.actions).find((a) => a.id === ref.id) : undefined;
-  const closing: Closing = { reason: !action ? "cancelled" : action.state === "expired" || action.state === "proposed" ? "timeout" : "resolved" };
+  const reason: Closing["reason"] = !action ? "cancelled" : action.state === "expired" || action.state === "proposed" ? "timeout" : "resolved";
+  const closing: Closing = { reason, ...(reason === "resolved" && action?.approvedBy === "owner-link" ? { via: "link" } : {}) };
   return ref ? { closing, over: { shop: "", asked: ref } } : { closing };
 }
 
@@ -406,6 +411,9 @@ export class HttpHost {
   /** How the card of an ask the person answered here closes, in the API's words, kept until the ask leaves the shop's
    *  open approvals (`emitLeft`). By ask id. */
   private closings = new Map<string, Closing>();
+  /** Approved actions that were still dispatching when the decide route answered, keyed by shop and action id so a later poll
+   *  can update the settled card to confirmed, refused, or unconfirmed without reopening it (item 363). */
+  private approvedActions = new Map<string, { askRef: string; line: boolean }>();
   /** Counts the times the host forgot the shop (it stopped, or the person signed out), so a read of recent requests that ends after
    *  one closes no card of a shop that is no longer shown (`closeFromRecent`). */
   private forgotten = 0;
@@ -490,6 +498,7 @@ export class HttpHost {
     this.snapshot = null;
     this.onDisk = null;
     this.closings.clear();
+    this.approvedActions.clear();
     this.chat.forget();
     this.forgotten += 1;
     for (const clear of this.onForget) clear();
@@ -511,6 +520,7 @@ export class HttpHost {
       this.snapshot = null;
       this.onDisk = null;
       this.closings.clear();
+      this.approvedActions.clear();
       this.chat.forget();
       this.forgotten += 1;
       for (const clear of this.onForget) clear();
@@ -659,6 +669,9 @@ export class HttpHost {
   private depart(left: readonly Left[], listed: readonly ShopRow[] = []): void {
     if (!left.length) return;
     this.feeds?.drop(left.map((l) => l.shop));
+    for (const key of this.approvedActions.keys()) {
+      if (left.some((l) => key.startsWith(`${l.shop}\0`))) this.approvedActions.delete(key);
+    }
     const was = this.snapshot;
     // when the shop shown is one the person left, another is shown instead, and a file held at it is dropped as at a switch
     if (left.some((l) => l.shop === (was?.viewing ?? this.viewing))) this.chat.dropFiles();
@@ -908,7 +921,14 @@ export class HttpHost {
 
   /** The event that closes an ask's card. */
   private emitClosing(id: string, closing: Closing): void {
-    this.emit({ event: "prompt.expired", bot: TEAM, request_id: id, reason: closing.reason, ...(closing.note ? { note: closing.note } : {}) });
+    this.emit({
+      event: "prompt.expired",
+      bot: TEAM,
+      request_id: id,
+      reason: closing.reason,
+      ...(closing.note ? { note: closing.note } : {}),
+      ...(closing.via ? { via: closing.via } : {}),
+    });
   }
 
   /** Closes the cards of asks whose requests are over, in how each was settled. Each shop that has such an ask has its recent
@@ -993,12 +1013,90 @@ export class HttpHost {
     else if (outcome.closing) this.closings.set(askRef, outcome.closing);
   }
 
+  /** Records an approved action that is still dispatching so a later read can report its delivery outcome on the card. */
+  private trackApprovedAction(key: string, info: { askRef: string; line: boolean }): void {
+    if (this.approvedActions.size >= APPROVED_ACTIONS_MAX) {
+      const oldest = this.approvedActions.keys().next().value;
+      if (oldest !== undefined) this.approvedActions.delete(oldest);
+    }
+    this.approvedActions.set(key, info);
+  }
+
+  /** Extracts delivery status and decision timestamp from a taken decision response, tracking dispatching actions for async updates (item 363). */
+  private decisionDelivery(
+    answered: Answer,
+    approval: ShopApproval,
+    choice: ApprovalChoice,
+    shop: string,
+    askRef: string,
+    forgotten: number,
+  ): OpMap["approval.respond"]["result"] {
+    const body = answered.kind === "ok" && isObj(answered.json) ? answered.json : {};
+    const result = isObj(body.result) ? body.result : {};
+    const decision = isObj(result.decision) ? result.decision : {};
+    const decidedAt = typeof decision.decidedAt === "number" && Number.isFinite(decision.decidedAt) && decision.decidedAt > 0 ? decision.decidedAt : this.now();
+    if (choice !== "once") return { resolved_at: decidedAt };
+    const action = typeof body.action === "string" ? body.action : undefined;
+    const detail = detailOf(approval.record.request);
+    const line = detail.operationType === "line.message.push";
+    if (action === "failed") {
+      return { delivery: "failed", send_failed: t(line ? "card.sendRefusedLine" : "card.sendRefused"), resolved_at: decidedAt };
+    }
+    if (action === "confirmed") return { delivery: "sent", resolved_at: decidedAt };
+    if (action === "unknown") return { delivery: "unknown", resolved_at: decidedAt };
+    // Never track into a newer session if sign-out or stop occurred while the decision write was in flight (CodeRabbit rules 1 and 4).
+    if ((action === "approved" || action === "dispatching") && this.forgotten === forgotten) {
+      const actionId = detail.actionId ?? approval.record.request.id;
+      this.trackApprovedAction(`${shop}\0${actionId}`, { askRef, line });
+    }
+    return { resolved_at: decidedAt };
+  }
+
+  /** Emits delivery updates for any approved actions that finished dispatching between reads (item 363). */
+  private emitApprovedDeliveries(now: ShopSnapshot): void {
+    if (this.approvedActions.size === 0) return;
+    const groups: { shop: string; tasks: ShopSnapshot["tasks"] }[] = now.shops
+      ? now.shops.map((p) => ({ shop: p.shop.id, tasks: p.work?.tasks ?? [] }))
+      : [{ shop: "", tasks: now.tasks }];
+    for (const { shop, tasks } of groups) {
+      for (const task of tasks) {
+        for (const a of task.actions) {
+          const key = `${shop}\0${a.id}`;
+          const tracked = this.approvedActions.get(key);
+          if (!tracked) continue;
+          if (a.state === "failed") {
+            this.approvedActions.delete(key);
+            this.emit({
+              event: "approval.delivery",
+              bot: TEAM,
+              request_id: tracked.askRef,
+              delivery: "failed",
+              reason: t(tracked.line ? "card.sendRefusedLine" : "card.sendRefused"),
+            });
+          } else if (a.state === "confirmed") {
+            this.approvedActions.delete(key);
+            this.emit({
+              event: "approval.delivery",
+              bot: TEAM,
+              request_id: tracked.askRef,
+              delivery: "sent",
+              ...(a.dispatchedAt !== null ? { at: a.dispatchedAt } : {}),
+            });
+          } else if (a.state === "unknown") {
+            this.approvedActions.delete(key);
+            this.emit({ event: "approval.delivery", bot: TEAM, request_id: tracked.askRef, delivery: "unknown" });
+          }
+        }
+      }
+    }
+  }
+
   /** The person's answer to an ask, sent to the decide route as exactly the option that does what they chose and the
    *  revision their card showed; the role is the session's, never sent. Refused here, with nothing sent, for an ask the
    *  shop no longer holds, one the shop has moved to another revision since the card showed it, one this build cannot
    *  answer, and a choice the request does not offer. Taken only when the API says it was decided; after any answer sent,
    *  whatever came back, the shop is read again. */
-  private async answer(askRef: string, choice: ApprovalChoice): Promise<Record<string, never>> {
+  private async answer(askRef: string, choice: ApprovalChoice): Promise<OpMap["approval.respond"]["result"]> {
     if (this.snapshot?.shops) return this.answerAtShop(this.snapshot, askRef, choice);
     const ref = parseAskId(askRef);
     const snapshot = this.snapshot;
@@ -1009,13 +1107,14 @@ export class HttpHost {
     if (!request) throw new OpError("update_app", t("rt.updateToAnswer"));
     const option = optionFor(request, choice);
     if (!option) throw new OpError("not_offered", t("rt.ask.notOffered"));
+    const forgotten = this.forgotten;
     const answered = await this.session.write(decisionPath(request.id), { optionId: option.id, seenRevision: ref.revision });
     const names = new Map(snapshot.approvals.flatMap((a) => (a.passedOn?.name ? [[a.passedOn.by, a.passedOn.name] as const] : [])));
     const outcome = outcomeOf(answered, { kind: request.kind, names, now: this.now(), members: teamNames(snapshot.team) });
     this.keepClosing(askRef, outcome);
     void this.refresh().catch(() => undefined);
     if (!outcome.ok) throw new OpError(outcome.code, outcome.words);
-    return {};
+    return this.decisionDelivery(answered, approval, choice, "", askRef, forgotten);
   }
 
   /** The ask `askRef` names among the shops of `snapshot`, with its shop: the shop its id names, never the one viewed.
@@ -1033,13 +1132,14 @@ export class HttpHost {
   /** An answer to an ask of one of several shops: as `answer` is, but sent with that shop's own session (shops.ts), and
    *  refused here, with nothing sent, when the person's role there may not decide the request's kind (approval-core's
    *  `mayDecide`, the rule the API decides with). */
-  private async answerAtShop(snapshot: ShopSnapshot, askRef: string, choice: ApprovalChoice): Promise<Record<string, never>> {
+  private async answerAtShop(snapshot: ShopSnapshot, askRef: string, choice: ApprovalChoice): Promise<OpMap["approval.respond"]["result"]> {
     const { part, approval, revision } = this.askAtShop(snapshot, askRef);
     const request = answerable(approval);
     if (!request) throw new OpError("update_app", t("rt.updateToAnswer"));
     if (!mayDecide(part.shop.role, request.kind)) throw new OpError("not_permitted", onlyOwnerWords(request.kind, part.shop.owner));
     const option = optionFor(request, choice);
     if (!option) throw new OpError("not_offered", t("rt.ask.notOffered"));
+    const forgotten = this.forgotten;
     const answered = await this.shopSessions.write(part.shop.id, decisionPath(request.id), { optionId: option.id, seenRevision: revision });
     if (answered.kind === "left") {
       this.depart([{ shop: part.shop.id, departure: answered.departure }]);
@@ -1052,7 +1152,7 @@ export class HttpHost {
     this.keepClosing(askRef, outcome);
     void this.refresh().catch(() => undefined);
     if (!outcome.ok) throw new OpError(outcome.code, outcome.words);
-    return {};
+    return this.decisionDelivery(answered, approval, choice, part.shop.id, askRef, forgotten);
   }
 
   /** A helper passing an ask of their shop on to its owner, with a note, through that shop's own session: exactly
@@ -1153,6 +1253,7 @@ export class HttpHost {
     // Buddy's questions: a new one is asked once and one that went is closed below.
     this.tellQuestions(was, now);
     this.emitLeft(was, now);
+    this.emitApprovedDeliveries(now);
     if (shopsSig(was) !== shopsSig(now)) this.emit({ event: "shops.update", bot: TEAM });
     const had = new Set(was.tasks.map((task) => task.id));
     const has = new Set(now.tasks.map((task) => task.id));

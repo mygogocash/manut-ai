@@ -317,6 +317,13 @@ describe("a read that does not say", () => {
       expect(cardOf(store, "action-1@1")).not.toHaveProperty("expiredNote");
     }
   });
+
+  it("marks decidedVia link on fallback when the task action says owner-link and recent does not list it (item 363)", async () => {
+    const { api, store } = await opened();
+    await minuteLater(api, [], { tasks: [taskJson({ actions: [actionJson({ state: "confirmed", approval: { by: "owner-link", at: iso(AT) } })] })] });
+    expect(cardOf(store, "action-1@1")).toMatchObject({ expired: "resolved", decidedVia: "link" });
+    expect(cardOf(store, "action-1@1")).not.toHaveProperty("expiredNote");
+  });
 });
 
 describe("when nothing is read", () => {

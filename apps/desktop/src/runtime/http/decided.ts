@@ -93,12 +93,13 @@ function effectOf(request: WireRequest, decision: WireDecision): Verb | null {
 
 function decidedClosing(request: WireRequest, decision: WireDecision, ctx: DecidedContext): Closing {
   const verb = effectOf(request, decision);
-  if (!verb) return { reason: "resolved", note: decidedWords(decision, ctx.names, ctx.now, ctx.owner) };
-  // With no time to say, "Approved" alone: who is not said either, as for "Already decided" (answer.ts).
-  if (!(decision.decidedAt > 0)) return { reason: "resolved", note: t(HOW[verb].none) };
   const who = whoDecided(decision, ctx.names, ctx.owner);
+  const via = who.kind === "link" ? { via: "link" as const } : {};
+  if (!verb) return { reason: "resolved", note: decidedWords(decision, ctx.names, ctx.now, ctx.owner), ...via };
+  // When a link decision has no timestamp, identify the link instead of falling back to generic wording (item 363).
+  if (!(decision.decidedAt > 0)) return who.kind === "link" ? { reason: "resolved", via: "link" } : { reason: "resolved", note: t(HOW[verb].none) };
   const time = dayTime(decision.decidedAt, ctx.now);
-  return { reason: "resolved", note: t(HOW[verb][who.kind], who.kind === "named" ? { time, name: who.name } : { time }) };
+  return { reason: "resolved", note: t(HOW[verb][who.kind], who.kind === "named" ? { time, name: who.name } : { time }), ...via };
 }
 
 /** The decision a record carries: where the request stands says it, and so does the record's own status. */

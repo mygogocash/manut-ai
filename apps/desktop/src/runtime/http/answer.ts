@@ -26,9 +26,10 @@ const OWNER_LINK = "owner-link";
 export interface Closing {
   reason: "timeout" | "cancelled" | "resolved";
   note?: string;
+  via?: "phone" | "link";
 }
 
-export type Outcome = { ok: true } | { ok: false; code: string; words: string; closing?: Closing };
+export type Outcome = { ok: true; delivery?: "failed" | "unknown" } | { ok: false; code: string; words: string; closing?: Closing };
 
 export interface AnswerContext {
   /** the kind of what was answered, which says who may decide it */
@@ -134,7 +135,10 @@ function over(code: string, words: string, reason: Closing["reason"]): Outcome {
 export function outcomeOf(answer: Answer, ctx: AnswerContext): Outcome {
   if (answer.kind === "ok") {
     const result = isObj(answer.json) ? answer.json.result : undefined;
-    return isObj(result) && result.ok === true ? { ok: true } : { ok: false, code: "unknown", words: t("rt.ask.noReply") };
+    if (!isObj(result) || result.ok !== true) return { ok: false, code: "unknown", words: t("rt.ask.noReply") };
+    // Preserve post-approval delivery failure or uncertainty so the card reports it honestly instead of claiming sent (item 363).
+    const action = isObj(answer.json) && typeof answer.json.action === "string" ? answer.json.action : undefined;
+    return action === "failed" || action === "unknown" ? { ok: true, delivery: action } : { ok: true };
   }
   if (answer.kind === "signed_out") return { ok: false, code: "signed_out", words: t("rt.signedOut") };
   if (answer.kind !== "refused") return { ok: false, code: "unknown", words: t("rt.ask.noReply") };
