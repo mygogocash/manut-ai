@@ -54,6 +54,8 @@ export interface MadeViewProps {
   changes?: ChangeProps;
   /** live artifact links on made items and their inline Stop sharing ask (item 1132b); absent draws no sharing marks */
   links?: MadeLinksProps;
+  /** Keyed unread result ids for the current workspace (UX C01, #1155); opening a result clears its unread state only. */
+  unreadIds?: ReadonlySet<string>;
 }
 
 export interface MadeLinksProps {
@@ -652,6 +654,11 @@ function Rows({ items, p, readyLinks }: { items: MadeItem[]; p: MadeViewProps; r
                 </span>
               )}
             </span>
+            {p.unreadIds?.has(item.id) && (
+              <span className="tag run" data-testid="made-unread">
+                {t("hchat.tasks.unreadTag")}
+              </span>
+            )}
             {item.status === "making" ? (
               <span className="made-ring" role="img" aria-label={t("made.status.making")} data-testid="made-tag" data-status="making" />
             ) : (
@@ -735,7 +742,14 @@ export function MadeView(p: MadeViewProps & { practice?: boolean }) {
   }, [s.kind]);
   return (
     <section ref={section} className="made" aria-labelledby="made-h" data-testid="made" data-state={s.kind} tabIndex={-1}>
-      <div className="band" id="made-h">{t("made.title")}</div>
+      <div className="band" id="made-h">
+        <span>{t("made.title")}</span>
+        {p.unreadIds && p.unreadIds.size > 0 && (
+          <span className="tag" data-testid="made-unread-count">
+            {t("hchat.tasks.unreadSummary", { n: p.unreadIds.size })}
+          </span>
+        )}
+      </div>
       <span className="vh" role="status" aria-live="polite" data-testid="made-live">{said ?? ""}</span>
       {/* One polite region for every change's outcome, there before any is said, so each is read once. It sits above the list and
           outside its branches, so it stays when the last item is deleted, and it is not in the canvas, which a delete takes away. */}

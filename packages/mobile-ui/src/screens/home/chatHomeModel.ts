@@ -40,6 +40,24 @@ export const THAI_SURFACE_LABELS = Object.freeze({
 export const MAX_KEPT_MOBILE_WORKSPACES = 20;
 export const MAX_KEPT_MOBILE_DRAFTS = 30;
 export const MAX_MOBILE_EXCERPT = 140;
+export const MAX_MOBILE_READ_RESULTS = 500;
+
+/** Mirrored Tasks status bucket contract shared with desktop #1155 / #1156. */
+export type MobileJobBucket = "waiting" | "in_progress" | "deferred" | "finished";
+
+export interface MobileProjectedJobSummary {
+  readonly id: string;
+  readonly title: string;
+  readonly bucket: MobileJobBucket;
+  readonly openQuestionCount: number;
+  readonly at: number;
+  readonly sourceDeleted: boolean;
+}
+
+/** Counts may only be compared when both snapshots belong to the exact same shop, role, and refresh boundary (#1155). */
+export function canCompareWorkScopes(a: WorkspaceSurfaceScope, b: WorkspaceSurfaceScope): boolean {
+  return a.shopId === b.shopId && a.role === b.role && a.refreshSeq === b.refreshSeq;
+}
 
 export interface MobileHomeSignedReply {
   readonly senderName: string;
@@ -102,6 +120,7 @@ export interface MobileDraftHold {
 
 const mobileDrafts = new Map<string, MobileDraftHold>();
 const mobileKeptContext = new Map<string, MobileHomeContext>();
+const mobileReadResults = new Map<string, Set<string>>();
 
 const draftSlot = (shopId: string, chatKey: string): string => `${shopId}\u0000${chatKey}`;
 
@@ -173,9 +192,40 @@ export function readMobileHomeContext(shopId: string): MobileHomeContext | null 
   return mobileKeptContext.get(shopId) ?? null;
 }
 
-/** Clear all retained mobile Home contexts (deliberate sign-out and tests). */
+/** Clear all retained mobile Home contexts and unread result markers (deliberate sign-out and tests). */
 export function clearMobileHomeContexts(): void {
   mobileKeptContext.clear();
+  mobileReadResults.clear();
+}
+
+/** Mark one result read for `shopId` on mobile: changes unread state only, never job or decision counts (#1155). */
+export function markMobileResultRead(shopId: string, resultId: string): boolean {
+  if (!shopId || !resultId) return false;
+  const existing = mobileReadResults.get(shopId);
+  if (existing?.has(resultId)) return false;
+  const set = existing ?? new Set<string>();
+  set.add(resultId);
+  while (set.size > MAX_MOBILE_READ_RESULTS) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+  putBounded(mobileReadResults, shopId, set, MAX_KEPT_MOBILE_WORKSPACES);
+  return true;
+}
+
+/** Count distinct unread result ids for `shopId` on mobile. */
+export function countMobileUnreadResults(shopId: string, resultIds: readonly string[]): number {
+  if (!shopId || resultIds.length === 0) return 0;
+  const seen = new Set<string>();
+  const read = mobileReadResults.get(shopId);
+  let unread = 0;
+  for (const id of resultIds) {
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (!read?.has(id)) unread += 1;
+  }
+  return unread;
 }
 
 /** Resolve the mobile Home context safely: suppresses content during a switch, retains per-shop context on offline/error. */

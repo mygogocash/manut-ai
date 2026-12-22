@@ -15,6 +15,7 @@ import type { Ask } from "../state/store";
 import type { Chat, MessageItem } from "../state/types";
 import type { ThreadRow } from "../threads/types";
 import type { JobRow, JobStage } from "../runtime/mission";
+import { countUnreadResults } from "./unreadResults";
 
 /** Freshness of a workspace's projected surface. */
 export type SurfaceFreshness = "live" | "partial" | "stale" | "failed" | "restricted" | "empty";
@@ -295,16 +296,23 @@ function latestThread(
 const ACTIVE_JOB_STAGES: ReadonlySet<JobStage> = new Set(["proposed", "approved", "working", "paused", "unconfirmed"]);
 const RESULT_JOB_STAGES: ReadonlySet<JobStage> = new Set(["sent", "checked", "drafted", "partly"]);
 
-function computeCounts(asks: readonly Ask[], jobs: readonly JobRow[]): WorkCounts {
+function computeCounts(shopId: string, asks: readonly Ask[], jobs: readonly JobRow[]): WorkCounts {
   const decisionIds = new Set<string>();
   const waitingJobIds = new Set<string>();
-  const resultIds = new Set<string>();
+  const resultIds: string[] = [];
+  const seenResultIds = new Set<string>();
   for (const ask of asks) {
     decisionIds.add(`${ask.bot}:${ask.item.id}`);
   }
   for (const job of jobs) {
     if (ACTIVE_JOB_STAGES.has(job.stage)) waitingJobIds.add(job.id);
-    if (RESULT_JOB_STAGES.has(job.stage)) resultIds.add(job.id);
+    if (RESULT_JOB_STAGES.has(job.stage)) {
+      const rid = `job:${job.id}`;
+      if (!seenResultIds.has(rid)) {
+        seenResultIds.add(rid);
+        resultIds.push(rid);
+      }
+    }
   }
   // If open asks exist without matching job rows (e.g. direct chat asks), count each distinct waiting chat as a waiting job.
   if (waitingJobIds.size === 0 && asks.length > 0) {
@@ -313,7 +321,7 @@ function computeCounts(asks: readonly Ask[], jobs: readonly JobRow[]): WorkCount
   return {
     waitingJobs: waitingJobIds.size,
     openDecisions: decisionIds.size,
-    unreadResults: resultIds.size,
+    unreadResults: countUnreadResults(shopId, resultIds),
   };
 }
 
@@ -324,7 +332,7 @@ export function buildHomeProjection(input: HomeProjectionInput): HomeChatSurface
   if (input.switching) return null;
   const shopId = input.shopId;
   const disambiguator = shopDisambiguator(shopId, input.shopName, input.shops);
-  const counts = computeCounts(input.asks, input.jobs);
+  const counts = computeCounts(shopId, input.asks, input.jobs);
   const signedReply = latestSignedReply(shopId, input.chats, input.nameOf);
   const currentThread = latestThread(shopId, input.threads, input.chats, signedReply, input.nameOf);
   const hasLiveData = Boolean(currentThread || signedReply || counts.openDecisions > 0 || counts.waitingJobs > 0 || counts.unreadResults > 0);

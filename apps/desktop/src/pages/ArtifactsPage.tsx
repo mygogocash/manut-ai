@@ -36,6 +36,7 @@ import { shareRefusal } from "../runtime/artifacts";
 import { MadeLoader, type MadeChip, type MadeState } from "./made";
 import { focusIfLost } from "../lib/focusLost";
 import { madeFocusAfterDelete, madeFocusFallback, MadeView } from "./MadeList";
+import { isResultUnread, markResultRead, useUnreadVersion } from "./unreadResults";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
 import { getHost } from "../sessions/host";
 import { agentLabel } from "../sessions/agents";
@@ -386,6 +387,8 @@ export function ArtifactsPage() {
   const settings = useArtifactSettings();
   // The shop the switcher shows: its links are the ones listed, read again when it changes.
   const viewing = useStore().shops.current;
+  useUnreadVersion();
+  const unreadShopId = viewing ?? "local";
   const setting = startedRuntime();
   const kind = runtimeKind(setting);
   const origin = kind === "http" && setting.mode === "connected" ? setting.origin : null;
@@ -1059,6 +1062,8 @@ export function ArtifactsPage() {
             }}
             onOpen={(id) => {
               copyGen.current += 1;
+              // Opening a result clears its unread marker only (UX C01, #1155), never mutating job or decision counts.
+              if (id) markResultRead(unreadShopId, id);
               // Opening another item closes a rename form or a removal ask of the one before, which changes nothing.
               const open = changes.current?.state;
               if (open && open.kind !== "idle" && open.id !== id) void changes.current?.cancel();
@@ -1067,6 +1072,11 @@ export function ArtifactsPage() {
               setMadeCopied(false);
               setMadeNote(null);
             }}
+            unreadIds={
+              made.kind === "ready"
+                ? new Set(made.items.filter((i) => isResultUnread(unreadShopId, i.id)).map((i) => i.id))
+                : undefined
+            }
             onRetry={() => void loader.current?.reload()}
             onMore={() => void loader.current?.more()}
             onChat={(item) => {
