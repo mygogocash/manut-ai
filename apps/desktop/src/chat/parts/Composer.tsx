@@ -13,7 +13,7 @@ import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } 
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
-import { adoptedDraft, draftLeftOut, draftRev, getDraft, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent } from "../../app/drafts";
+import { adoptedDraft, draftLeftOut, draftLineage, draftRev, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, markLeftOut, onDraftAdopt, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage } from "../../app/drafts";
 import { draftEpoch, draftGen, draftShop, isCodingKey, useDraftEpoch, useDraftGen } from "../../app/draftScope";
 import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
@@ -272,8 +272,10 @@ function ComposerBox({
     (shown: string) => {
       if (draftGen() !== bornGen) return;
       const typed = typedAfter(front.current, shown);
-      if (typed === null) setDraft(bot.name, shown, home);
-      else putWordsBack(bot.name, [front.current], typed, home);
+      if (typed === null) {
+        setDraft(bot.name, shown, home);
+        syncDraftLineage(bot.name, inheritedRevs.current, home, false);
+      } else putWordsBack(bot.name, [front.current], typed, home);
     },
     [bot.name, home, bornGen],
   );
@@ -385,21 +387,40 @@ function ComposerBox({
   useLayoutEffect(() => {
     nowText.current = text;
   }, [text]);
-  // Only the prefix that survived each edit can still belong to a send from an earlier box. Clearing and
-  // retyping the same words is observable even though the final value alone cannot tell those edits apart.
-  // `pendingCut` records how an accepted `beforeinput` touched that prefix (an index cut for replacements,
-  // transposes, and inserts, or the pre-edit caret and length for collapsed backward deletes) so native `input`
-  // trims `inherited` before React's `onChange` runs.
-  const inherited = useRef(text);
+  // Per-revision prefixes that survived each edit in this box (loaded from `draftLineage` so appends across multiple reopens
+  // still carry an earlier send's prefix while clearing or retyping drops it). `pendingCut` records how an accepted `beforeinput`
+  // touched any surviving prefix (an index cut for replacements, transposes, and inserts, or the pre-edit caret and length for
+  // collapsed backward deletes) so native `input` trims `inheritedRevs` and advances the stored revision even when React suppresses
+  // `onChange` on an identical replacement.
+  const [initLineage] = useState(() => draftLineage(bot.name, home));
+  const inheritedRevs = useRef(initLineage);
+  const maxInheritedLen = () => {
+    let max = 0;
+    for (const p of inheritedRevs.current.values()) if (p.length > max) max = p.length;
+    return max;
+  };
+  const cutInheritedAt = (at: number): boolean => {
+    let changed = false;
+    for (const [r, p] of [...inheritedRevs.current]) {
+      if (p.length <= at) continue;
+      changed = true;
+      if (at === 0) inheritedRevs.current.delete(r);
+      else inheritedRevs.current.set(r, p.slice(0, at));
+    }
+    return changed;
+  };
   const pendingCut = useRef<{ kind: "at"; at: number } | { kind: "backward"; start: number; len: number } | null>(null);
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
     pendingCut.current = null;
-    if (!next.startsWith(inherited.current)) {
-      let i = 0;
-      while (i < next.length && next[i] === inherited.current[i]) i++;
-      inherited.current = next.slice(0, i);
+    for (const [r, p] of [...inheritedRevs.current]) {
+      if (!next.startsWith(p)) {
+        let i = 0;
+        while (i < next.length && next[i] === p[i]) i++;
+        if (i === 0) inheritedRevs.current.delete(r);
+        else inheritedRevs.current.set(r, next.slice(0, i));
+      }
     }
     recall.current = null;
     setForced(false);
@@ -413,6 +434,8 @@ function ComposerBox({
   };
   // The first workspace learnt adopts unfiled drafts without remounting an already-open box (draftScope.ts). Reconcile
   // its words and truncation notice once here so the box keeps any unflushed edits and never loses a pre-existing workspace draft.
+  // `adoptedOwn` remembers the workspace draft prepended to this box so a send or Set aside started beforehand still settles its tail.
+  const adoptedOwn = useRef<string | null>(null);
   const reconciledAdopt = useRef(false);
   const reconcileAdopted = useCommittedRef(() => {
     if (reconciledAdopt.current || home !== "" || isCodingKey(bot.name) || cleared() || draftShop() === "") return;
@@ -426,6 +449,7 @@ function ComposerBox({
       }
       return;
     }
+    adoptedOwn.current = info.own;
     const held = recall.current ? recall.current.draft : nowText.current;
     const joined = held ? `${info.own}\n\n${held}` : info.own;
     const kept = cutDraft(joined);
@@ -438,7 +462,7 @@ function ComposerBox({
     front.current = "";
     recall.current = null;
     walkShort.current = false;
-    inherited.current = "";
+    inheritedRevs.current.clear();
     pendingCut.current = null;
     nowText.current = kept;
     leftOutRef.current = short;
@@ -464,9 +488,10 @@ function ComposerBox({
   }, [bot.name, home, reconcileAdopted]);
   /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
    *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
-   *  does not come back with them. */
-  const spend = (taken: string) => {
-    const left = leftOfDraft(taken, nowText.current);
+   *  does not come back with them. When `prependedOwn` is set, adoption prepended a workspace draft after Send was pressed. */
+  const spend = (taken: string, prependedOwn?: string) => {
+    const left = prependedOwn ? leftOfAdopted(prependedOwn, taken, nowText.current) : leftOfDraft(taken, nowText.current);
+    if (prependedOwn && left === nowText.current) return;
     edit(left);
     // Written now, and not as the box next draws: a send that ends in the task that leaves the page (Home's opens the chat it started) takes
     // the box away before it draws, and the draft must not be left holding the words that went, which Home's Drafts would then keep.
@@ -512,7 +537,7 @@ function ComposerBox({
       if (e.defaultPrevented) return;
       const start = el.selectionStart ?? 0;
       const end = el.selectionEnd ?? start;
-      const pref = inherited.current.length;
+      const pref = maxInheritedLen();
       if (pref === 0) return;
       if (e.inputType === "insertReplacementText") {
         if (start <= pref) pendingCut.current = { kind: "at", at: 0 };
@@ -533,15 +558,16 @@ function ComposerBox({
       const cut = pendingCut.current;
       if (!cut) return;
       pendingCut.current = null;
+      if (draftGen() !== bornGen) return;
+      let at: number;
       if (cut.kind === "at") {
-        inherited.current = inherited.current.slice(0, cut.at);
+        at = cut.at;
       } else {
         const removed = cut.len - el.value.length;
-        if (removed > 0) {
-          const from = Math.max(0, cut.start - removed);
-          if (from < inherited.current.length) inherited.current = inherited.current.slice(0, from);
-        }
+        if (removed <= 0) return;
+        at = Math.max(0, cut.start - removed);
       }
+      if (cutInheritedAt(at)) syncDraftLineage(bot.name, inheritedRevs.current, home, true);
     };
     el.addEventListener("beforeinput", onBeforeInput);
     el.addEventListener("input", onNativeInput);
@@ -549,7 +575,7 @@ function ComposerBox({
       el.removeEventListener("beforeinput", onBeforeInput);
       el.removeEventListener("input", onNativeInput);
     };
-  }, [maxChars]);
+  }, [maxChars, bot.name, home, bornGen]);
   const countId = useId();
 
   const listPlugins = store.pluginsList;
@@ -881,7 +907,7 @@ function ComposerBox({
   useLayoutEffect(() => {
     if (!draft || draft.bot !== bot.name || takenDrafts.has(draft)) return;
     takenDrafts.add(draft);
-    inherited.current = "";
+    inheritedRevs.current.clear();
     edit(draft.text);
     // text the app put here (Edit's old message too) does not open the command menu; typing in it does
     const q = commandQuery(draft.text);
@@ -922,7 +948,7 @@ function ComposerBox({
     if (!put.trim() || cleared()) return;
     const held = recall.current ? recall.current.draft : nowText.current;
     front.current = frontAfter(front.current, held, put);
-    inherited.current = "";
+    inheritedRevs.current.clear();
     edit([put, held].filter((w) => w.trim()).join("\n\n"));
   });
   // This box listens as the one opened in `home`, here and for the spent words below: boxWords.ts reaches only the boxes of the workspace
@@ -933,26 +959,36 @@ function ComposerBox({
   // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Only as whole
   // words at the start (`leftOfReopened`): a message written over them that begins with the same letters is not cut. Mid-walk through
   // earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
-  const takeSpent = useCommittedRef((taken: string, rev?: number) => {
-    if (cleared() || (rev !== undefined && rev !== bornRev) || !inherited.current.startsWith(taken)) return;
+  const takeSpent = useCommittedRef((taken: string, rev?: number, prependedOwn?: string) => {
+    if (cleared()) return;
+    const surviving = rev !== undefined ? (inheritedRevs.current.get(rev) ?? "") : (inheritedRevs.current.get(bornRev) ?? "");
     const held = recall.current ? recall.current.draft : nowText.current;
-    const left = leftOfReopened(taken, held);
+    let left: string;
+    if (prependedOwn) {
+      const prefix = `${prependedOwn}\n\n`;
+      const fit = cutDraft(`${prefix}${taken}`);
+      if (!fit.startsWith(prefix) || !surviving.startsWith(fit)) return;
+      left = leftOfAdopted(prependedOwn, taken, held, true);
+    } else {
+      if (!surviving.startsWith(taken)) return;
+      left = leftOfReopened(taken, held);
+    }
     if (left !== held) edit(left);
   });
-  useEffect(() => listenForSpent(bot.name, (taken, rev) => takeSpent.current(taken, rev), home), [bot.name, home, takeSpent]);
+  useEffect(() => listenForSpent(bot.name, (taken, rev, prependedOwn) => takeSpent.current(taken, rev, prependedOwn), home), [bot.name, home, takeSpent]);
   /** A send, or a Set aside, went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if
-   *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which read the draft with
-   *  the words in it and takes them out by their text (`takeSpent`; item 324) when its mounted draft revision still matches the write this
-   *  box left (`leftRev`), else out of the draft this box left, which is then all that holds the words. That last only while the draft is
-   *  still the write this box left (`draftRev`): one written since, even to the very words or to words that begin with them, is the
-   *  person's own and is left as it is (`settleSent`; CodeRabbit on #1096). After a deliberate sign-out nothing is left of the draft it
-   *  went from, and a box opened since holds none of its words: nothing changes. */
-  const wentFrom = (taken: string) => {
+   *  any, in the workspace this box was opened in (a box of the other workspace is not this send's to change), which takes them out by their
+   *  surviving prefix for `leftRev` (`takeSpent`; item 324), else out of the draft this box left, which is then all that holds the words.
+   *  That last only while the draft is still the write this box left (`draftRev`): one written since, even to the very words or to words that
+   *  begin with them, is the person's own and is left as it is (`settleSent`; CodeRabbit on #1096). When `prependedOwn` is set, adoption
+   *  prepended that workspace's draft after the send or Set aside began. After a deliberate sign-out nothing is left of the draft it went
+   *  from, and a box opened since holds none of its words: nothing changes. */
+  const wentFrom = (taken: string, prependedOwn?: string) => {
     if (cleared()) return;
-    if (mounted.current) return spend(taken);
+    if (mounted.current) return spend(taken, prependedOwn);
     const rev = leftRev.current;
-    if (handSpent(bot.name, taken, home, rev ?? undefined)) return;
-    if (rev !== null) settleSent(bot.name, taken, rev, home);
+    if (handSpent(bot.name, taken, home, rev ?? undefined, prependedOwn)) return;
+    if (rev !== null) settleSent(bot.name, taken, rev, home, prependedOwn);
   };
   const add = useCallback(
     (files: File[], focus = true) => {
@@ -1051,6 +1087,7 @@ function ComposerBox({
     }
     // what this save takes from the box, to tell it from what is put in meanwhile
     const taken = text;
+    const preAdopt = home === "" && !isCodingKey(bot.name) && adoptedOwn.current === null;
     const saved = good;
     setSending(true);
     setErr(null);
@@ -1061,7 +1098,7 @@ function ComposerBox({
       // draft is left to take out or to say was set aside (item 377).
       if (cleared()) return;
       // the box may have gone while the files were saved: what the draft took then leaves the draft the box left, or the box open for the chat
-      wentFrom(taken);
+      wentFrom(taken, preAdopt ? adoptedOwn.current ?? undefined : undefined);
       setFolders([]);
       sentCarried();
       // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
@@ -1151,6 +1188,7 @@ function ComposerBox({
       if (words.length) putWordsBack(bot.name, words, typed, home);
       else if (recall.current) {
         setDraft(bot.name, typed, home);
+        syncDraftLineage(bot.name, inheritedRevs.current, home, false);
         if (walkShort.current) markLeftOut(bot.name, home);
       }
       // which write the draft is now, to tell a draft written later (by another box, or by the person typing it again) from this one (`wentFrom`)
@@ -1195,6 +1233,7 @@ function ComposerBox({
     const body = full();
     // what this send takes from the box, to tell it from words typed while a slow send is on its way (`spend`)
     const taken = text;
+    const preAdopt = home === "" && !isCodingKey(bot.name) && adoptedOwn.current === null;
     // What the send took leaves the box once, at the moment the send has gone, whether the caller says so (`settle`, for one that must have it
     // done before the page can leave) or the box does when the send returns: a second settling would take a repeat of the same words that the
     // person typed since.
@@ -1203,7 +1242,7 @@ function ComposerBox({
       if (settled) return;
       settled = true;
       if (cleared()) return;
-      wentFrom(taken);
+      wentFrom(taken, preAdopt ? adoptedOwn.current ?? undefined : undefined);
       setFolders([]);
       sentCarried();
       // Home can fail to open the chat after reporting the send. Its files belong to the bubble

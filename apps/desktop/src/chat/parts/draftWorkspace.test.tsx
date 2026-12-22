@@ -188,7 +188,7 @@ describe("a draft in the box stays with its workspace", () => {
     expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
   });
 
-  it("clears a stale left-out mark when an unflushed shrink fits exactly on adoption, even after remounting", async () => {
+    it("clears a stale left-out mark when an unflushed shrink fits exactly on adoption, even after remounting", async () => {
     const own = "a".repeat(DRAFT_CAP - 3);
     setDraft("buddy", own, "shop-a");
     setDraft("buddy", "xy");
@@ -210,6 +210,71 @@ describe("a draft in the box stays with its workspace", () => {
     expect(box().value).toBe(`${own}\n\nx`);
     expect(draftLeftOut("buddy", "shop-a")).toBe(false);
     expect(host.querySelector('[data-testid="composer-left-out"]')).toBeNull();
+  });
+
+  describe("pending send and Set aside across first-workspace adoption", () => {
+    it.each([
+      { label: "plain workspace draft", own: "own", sent: "Hi", appended: "", expected: "own" },
+      { label: "workspace draft starting with the sent words plus appended text", own: "Hi from a", sent: "Hi", appended: " there", expected: "Hi from a\n\nthere" },
+      { label: "truncated adopted draft", own: "a".repeat(DRAFT_CAP - 3), sent: "xy", appended: "", expected: "a".repeat(DRAFT_CAP - 3) },
+    ])("settles a pending send started before adoption ($label)", async ({ own, sent, appended, expected }) => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      setDraft("buddy", own, "shop-a");
+      await draw("buddy", { onSend });
+      await type(sent);
+      await enter();
+      await inShop("shop-a");
+      if (appended) await type(`${box().value}${appended}`);
+      await act(async () => {
+        end(true);
+      });
+      expect(box().value).toBe(expected);
+      expect(getDraft("buddy", "shop-a")).toBe(expected);
+    });
+
+    it("settles a pending send started before adoption when the person switches away before it finishes", async () => {
+      let end: (went: boolean) => void = () => undefined;
+      const onSend = () => new Promise<boolean>((resolve) => (end = resolve));
+      setDraft("buddy", "own", "shop-a");
+      await draw("buddy", { onSend });
+      await type("Hi");
+      await enter();
+      await inShop("shop-a");
+      expect(box().value).toBe("own\n\nHi");
+      await inShop("shop-b");
+      await act(async () => {
+        end(true);
+      });
+      expect(getDraft("buddy", "shop-a")).toBe("own");
+    });
+
+    it("settles a pending Set aside started before adoption while keeping the adopted workspace draft", async () => {
+      let saved: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => (saved = resolve));
+      setDraftFiles(() => ({
+        saveFile: async (folder, name) => {
+          await gate;
+          return `/saved/${folder}/${name}`;
+        },
+        readFile: async () => new Uint8Array(),
+        removeFiles: async () => undefined,
+      }));
+      setDraft("buddy", "own", "shop-a");
+      handLoose("buddy", [new File(["hello"], "notes.txt")]);
+      await draw("buddy", { onSendFiles: async () => true });
+      await type("Hi");
+      await act(async () => {
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+      });
+      await inShop("shop-a");
+      expect(box().value).toBe("own\n\nHi");
+      await act(async () => {
+        saved();
+      });
+      await vi.waitFor(() => expect(box().value).toBe("own"));
+      expect(getDraft("buddy", "shop-a")).toBe("own");
+    });
   });
 
   it("removes sent chips only in the workspace of a slow send, even with the same id elsewhere", async () => {
@@ -858,6 +923,54 @@ describe("a draft in the box stays with its workspace", () => {
         });
         expect(box().value).toBe("");
         expect(getDraft("buddy", "shop-a")).toBe("");
+      });
+
+      it("keeps identically replaced text whole across another reopen and when settling a closed box", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(0, 2, "insertFromPaste", "Hi");
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
+
+        // Partial identical replacement (1..2 "i" -> "Hi") also survives a third box.
+        clearDrafts();
+        await sentAndBack();
+        await editWithBeforeInput(1, 2, "insertFromPaste", "Hi");
+        await inShop("shop-b");
+        await inShop("shop-a");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("Hi");
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
+
+        // Staying in shop-b after identical replacement leaves the closed draft whole via settleSent.
+        clearDrafts();
+        await sentAndBack();
+        await editWithBeforeInput(0, 2, "insertFromPaste", "Hi");
+        await inShop("shop-b");
+        await act(async () => {
+          end(true);
+        });
+        expect(getDraft("buddy", "shop-a")).toBe("Hi");
+      });
+
+      it("strips the sent prefix in a third box after appending in the second box", async () => {
+        await sentAndBack();
+        await editWithBeforeInput(2, 2, "insertText", "Hi again");
+        await inShop("shop-b");
+        await inShop("shop-a");
+        expect(box().value).toBe("Hi again");
+        await act(async () => {
+          end(true);
+        });
+        expect(box().value).toBe("again");
+        expect(getDraft("buddy", "shop-a")).toBe("again");
       });
 
       it("leaves a message written over the words that went in the box that opened again, though it begins with the same letters", async () => {

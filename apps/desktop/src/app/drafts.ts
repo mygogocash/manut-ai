@@ -28,6 +28,11 @@ const leftOut = new Set<string>();
  *  was the box's, and settles nothing once any other has come after it. Held apart from the drafts, which stay plain text for the snapshot. */
 const revs = new Map<string, number>();
 let revSeq = 0;
+/** Per-slot surviving prefix provenance across remounts, keyed by draft revision (in-memory only, bounded to `MAX_LINEAGE`
+ *  revisions per slot): lets a box reopened multiple times still strip a pending send's prefix after an append while preserving
+ *  any replaced or retyped text. */
+const MAX_LINEAGE = 20;
+const lineage = new Map<string, Map<number, string>>();
 const fns = changes();
 
 export function getDraft(key: string, shop?: string): string {
@@ -49,9 +54,14 @@ export function setDraft(key: string, text: string, shop?: string): void {
   // moved to the end first: the newest write is the last, and the snapshot leaves out the oldest of another workspace's drafts (`otherDrafts`)
   drafts.delete(slot);
   if (t) {
+    const rev = ++revSeq;
     drafts.set(slot, t);
-    revs.set(slot, ++revSeq);
-  } else revs.delete(slot);
+    revs.set(slot, rev);
+    lineage.set(slot, new Map([[rev, t]]));
+  } else {
+    revs.delete(slot);
+    lineage.delete(slot);
+  }
   fns.emitSnapshot();
 }
 
@@ -70,9 +80,9 @@ export function leftOfDraft(sent: string, now: string): string {
  *  after them is the next message: it stays, and its next Enter does not send the words that went a second time. The words are taken only
  *  as whole words at the start, so that they are followed by a space or a line break, or end the box, or end in a gap themselves. A message
  *  written over them that merely begins with the same letters is the person's, and none of it is cut (`High priority` over `Hi`; item 361,
- *  CodeRabbit on #1096). Composer checks that the reopened box read the same draft revision the sending box left (`bornRev`), verifies that
- *  this prefix survived each edit, and tracks `beforeinput`/`input` edits that touch it (replacements, transposes, and collapsed backward
- *  deletes), so a single-edit change to the prefix or a third box opened after retyping keeps the new words whole. */
+ *  CodeRabbit on #1096). Composer carries surviving per-revision prefixes across remounts (`draftLineage`/`syncDraftLineage`) and tracks
+ *  `beforeinput`/`input` edits touching them (replacements, transposes, and collapsed backward deletes), so appending across reopens still
+ *  strips the sent prefix while any replaced or retyped text (even identical text) advances the revision and stays whole. */
 export function leftOfReopened(sent: string, now: string): string {
   if (!sent.trim()) return now;
   if (now === sent) return "";
@@ -81,16 +91,70 @@ export function leftOfReopened(sent: string, now: string): string {
   return /\s$/.test(sent) || /^\s/.test(after) ? after.replace(/^\s+/, "") : now;
 }
 
+/** What a draft or box holds once a send (or Set aside) started before first-workspace adoption settles after adoption prepended `own`.
+ *  Removes only the unchanged portion of `sent` that fit after `own\n\n`, preserving `own` and any words typed after `sent`. */
+export function leftOfAdopted(own: string, sent: string, now: string, reopened = false): string {
+  if (!sent.trim()) return now;
+  const prefix = `${own}\n\n`;
+  const fit = cutDraft(`${prefix}${sent}`);
+  if (!fit.startsWith(prefix) || !now.startsWith(prefix)) return now;
+  const sentInBox = fit.slice(prefix.length);
+  const tail = now.slice(prefix.length);
+  const left = reopened ? leftOfReopened(sentInBox, tail) : leftOfDraft(sentInBox, tail);
+  return left ? `${prefix}${left}` : own;
+}
+
+/** Surviving revision-to-prefix map for `key` (defensive clone), falling back to the current revision and draft text. */
+export function draftLineage(key: string, shop?: string): Map<number, string> {
+  const slot = slotOf(key, shop);
+  const kept = lineage.get(slot);
+  if (kept) return new Map(kept);
+  const text = drafts.get(slot);
+  const rev = revs.get(slot);
+  return text && rev !== undefined ? new Map([[rev, text]]) : new Map();
+}
+
+/** Syncs `key`'s surviving revision prefixes with what an open box holds (`live`). When `touched` is true and the current revision's
+ *  prefix no longer matches the stored text (for example an identical full or partial replacement over the prefix), advances the draft
+ *  revision so older pending sends cannot settle it in `settleSent` or across another reopen. Bounded to `MAX_LINEAGE` entries. */
+export function syncDraftLineage(key: string, live: ReadonlyMap<number, string>, shop?: string, touched = false): void {
+  const slot = slotOf(key, shop);
+  const curText = drafts.get(slot);
+  let curRev = revs.get(slot);
+  if (!curText || curRev === undefined) {
+    lineage.delete(slot);
+    return;
+  }
+  const next = new Map<number, string>();
+  for (const [r, p] of live) {
+    if (p && curText.startsWith(p)) next.set(r, p);
+  }
+  if (touched && live.get(curRev) !== curText) {
+    curRev = ++revSeq;
+    revs.set(slot, curRev);
+  }
+  if (!next.has(curRev)) next.set(curRev, curText);
+  while (next.size > MAX_LINEAGE) {
+    const drop = [...next.keys()].find((r) => r !== curRev);
+    if (drop === undefined) break;
+    next.delete(drop);
+  }
+  lineage.set(slot, next);
+}
+
 /** A send that ends after its box has gone took `sent` from a draft that is all that holds the words now (item 361): no box of the chat is
  *  open in `shop` to be told (boxWords.ts `handSpent`), and the words must not come back when the person returns. `rev` is the draft's
  *  revision as the box left it (`draftRev`), and the draft is settled only while it still is that write. A draft written since is not this
  *  send's to change, whether another box wrote it or the person typed it anew, and the same words written again, or a message that merely
  *  begins with them, are another draft (the words of a draft cannot say, and the settling a prefix gave cut the front off a replacement).
  *  A second delivery finds the draft already settled, which is a new write, and does nothing. The draft is kept to DRAFT_CAP, so `sent` is
- *  cut as the draft was: a send of more than a draft holds takes the whole of it. */
-export function settleSent(key: string, sent: string, rev: number, shop?: string): void {
+ *  cut as the draft was: a send of more than a draft holds takes the whole of it. When `adoptedOwn` is given, adoption prepended that
+ *  workspace's draft ahead of `sent`, so `leftOfAdopted` removes only the adopted tail while keeping `adoptedOwn`. */
+export function settleSent(key: string, sent: string, rev: number, shop?: string, adoptedOwn?: string): void {
   if (draftRev(key, shop) !== rev) return;
-  setDraft(key, leftOfDraft(cutDraft(sent), getDraft(key, shop)), shop);
+  const cur = getDraft(key, shop);
+  const left = adoptedOwn ? leftOfAdopted(adoptedOwn, sent, cur) : leftOfDraft(cutDraft(sent), cur);
+  setDraft(key, left, shop);
 }
 
 /** What a chat is left with when the words of the files made by Attach as file are put back (item 324): those words first, then what
@@ -280,8 +344,11 @@ function putBack(
   for (const [k, v] of inOrder(Object.entries(saved))) {
     const slot = slotOf(k, shop);
     if (typedNow.has(slot) || !v) continue;
-    drafts.set(slot, cutDraft(v));
-    revs.set(slot, ++revSeq);
+    const kept = cutDraft(v);
+    const rev = ++revSeq;
+    drafts.set(slot, kept);
+    revs.set(slot, rev);
+    lineage.set(slot, new Map([[rev, kept]]));
     if (short.includes(k)) leftOut.add(slot);
   }
   for (const [k, w] of inOrder(Object.entries(words))) {
@@ -289,8 +356,10 @@ function putBack(
     if (typedNow.has(slot) || !w.trim()) continue;
     const { text, cut } = wordsBack([w], drafts.get(slot) ?? "");
     if (text) {
+      const rev = ++revSeq;
       drafts.set(slot, text);
-      revs.set(slot, ++revSeq);
+      revs.set(slot, rev);
+      lineage.set(slot, new Map([[rev, text]]));
     }
     if (cut && text) leftOut.add(slot);
   }
@@ -383,9 +452,17 @@ onAdopt((shop) => {
     // a draft that only moved is the write it was, which a box that named none when it began still means (`settleSent`); one that joined
     // the words the workspace already had is a new one
     const rev = revs.get(slot);
+    const oldLineage = lineage.get(slot);
     revs.delete(slot);
-    if (own || rev === undefined) revs.set(to, ++revSeq);
-    else revs.set(to, rev);
+    lineage.delete(slot);
+    if (own || rev === undefined) {
+      const nextRev = ++revSeq;
+      revs.set(to, nextRev);
+      lineage.set(to, new Map([[nextRev, kept]]));
+    } else {
+      revs.set(to, rev);
+      lineage.set(to, oldLineage ? new Map(oldLineage) : new Map([[rev, kept]]));
+    }
     if (leftOut.delete(slot) || kept !== joined) markLeftOut(slot, shop);
   }
   for (const [slot, owners] of [...unsent]) {
@@ -411,13 +488,14 @@ onAdopt((shop) => {
 });
 
 /** A deliberate sign-out (item 377, app/signOutClear.ts): every draft kept on this computer goes, in every workspace, under none and in the
- *  coding chats, with the marks that one came back short, the revisions, the pre-adoption snapshot (`adopted`) and the words of files made
- *  by Attach as file. Drafts are kept by workspace and chat, not by account, so they cannot be told apart by whose they are. The open
- *  workspace stays as it is, and so does `revSeq`, so a revision a box took before this never matches a draft written after it
- *  (`settleSent`). Every reader is told. */
+ *  coding chats, with the marks that one came back short, the revisions, the prefix lineage (`lineage`), the pre-adoption snapshot (`adopted`)
+ *  and the words of files made by Attach as file. Drafts are kept by workspace and chat, not by account, so they cannot be told apart by whose
+ *  they are. The open workspace stays as it is, and so does `revSeq`, so a revision a box took before this never matches a draft written after
+ *  it (`settleSent`). Every reader is told. */
 export function forgetDrafts(): void {
   drafts.clear();
   revs.clear();
+  lineage.clear();
   leftOut.clear();
   unsent.clear();
   adopted.clear();
@@ -428,6 +506,7 @@ export function forgetDrafts(): void {
 export function clearDrafts(): void {
   drafts.clear();
   revs.clear();
+  lineage.clear();
   leftOut.clear();
   unsent.clear();
   adopted.clear();

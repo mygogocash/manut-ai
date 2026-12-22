@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { cutDraft, DRAFT_CAP, MAX_OTHER_DRAFTS } from "./draftCut";
 import { draftShop, setDraftShop } from "./draftScope";
-import { adoptedDraft, allDrafts, allUnsentWords, clearDrafts, dropUnsentWords, draftLeftOut, draftRev, forgetDrafts, getDraft, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, unsentWordsOf, wordsBack } from "./drafts";
+import { adoptedDraft, allDrafts, allUnsentWords, clearDrafts, draftLeftOut, draftLineage, draftRev, dropUnsentWords, forgetDrafts, getDraft, leftOfAdopted, leftOfDraft, leftOfReopened, leftOutKeys, loadDrafts, markLeftOut, MAX_DRAFT, onDraftAdopt, onDraftChange, otherDrafts, putWordsBack, setDraft, setDraftLeftOut, setUnsentWords, settleSent, syncDraftLineage, unsentWordsOf, wordsBack } from "./drafts";
 
 describe("leftOfDraft", () => {
   it("is empty when nothing was typed since: the send took everything", () => {
@@ -76,6 +76,60 @@ describe("leftOfReopened", () => {
   it("takes nothing out for a send that took no words, and trims nothing the person typed", () => {
     expect(leftOfReopened("", "  next one")).toBe("  next one");
     expect(leftOfReopened("   ", "next one")).toBe("next one");
+  });
+});
+
+describe("leftOfAdopted", () => {
+  it("removes the sent tail after an adopted workspace prefix and preserves the workspace draft and appended words", () => {
+    expect(leftOfAdopted("own", "Hi", "own\n\nHi")).toBe("own");
+    expect(leftOfAdopted("own", "Hi", "own\n\nHi there")).toBe("own\n\nthere");
+    expect(leftOfAdopted("Hi from a", "Hi", "Hi from a\n\nHi there")).toBe("Hi from a\n\nthere");
+    expect(leftOfAdopted("own", "Hi", "own\n\nHigh priority", true)).toBe("own\n\nHigh priority");
+    expect(leftOfAdopted("own", "Hi", "own\n\nHi there", true)).toBe("own\n\nthere");
+    expect(leftOfAdopted("own", "   ", "own\n\nHi")).toBe("own\n\nHi");
+    expect(leftOfAdopted("own", "Hi", "edited\n\nHi")).toBe("edited\n\nHi");
+  });
+
+  it("handles a truncated adopted draft and leaves a full-cap workspace draft untouched", () => {
+    const near = "a".repeat(DRAFT_CAP - 3);
+    expect(leftOfAdopted(near, "xy", `${near}\n\nx`)).toBe(near);
+    const full = "a".repeat(DRAFT_CAP);
+    expect(leftOfAdopted(full, "xy", full)).toBe(full);
+  });
+});
+
+describe("draftLineage and syncDraftLineage", () => {
+  afterEach(clearDrafts);
+
+  it("carries surviving older revisions across appends, drops trimmed ones, and advances rev on touched identical text", () => {
+    setDraftShop("shop-a");
+    setDraft("buddy", "Hi");
+    const r1 = draftRev("buddy");
+    expect(draftLineage("buddy")).toEqual(new Map([[r1, "Hi"]]));
+    // Appending keeps r1's prefix in lineage alongside the new rev
+    const live = draftLineage("buddy");
+    setDraft("buddy", "Hi again");
+    const r2 = draftRev("buddy");
+    syncDraftLineage("buddy", live, "shop-a", false);
+    expect(draftLineage("buddy")).toEqual(
+      new Map([
+        [r1, "Hi"],
+        [r2, "Hi again"],
+      ]),
+    );
+    // Identical replacement (`touched = true`) advances draftRev even though text is unchanged
+    setDraft("buddy", "Hi");
+    const before = draftRev("buddy");
+    syncDraftLineage("buddy", new Map(), "shop-a", true);
+    const after = draftRev("buddy");
+    expect(after).toBeGreaterThan(before);
+    expect(draftLineage("buddy")).toEqual(new Map([[after, "Hi"]]));
+    // Returned map is a defensive clone and forgetDrafts clears lineage
+    const clone = draftLineage("buddy");
+    clone.clear();
+    expect(draftLineage("buddy").size).toBe(1);
+    forgetDrafts();
+    expect(draftLineage("buddy")).toEqual(new Map());
   });
 });
 

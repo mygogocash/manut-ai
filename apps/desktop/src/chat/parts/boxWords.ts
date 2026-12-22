@@ -64,20 +64,20 @@ export function handWords(key: string, put: readonly string[], shop?: string): b
 // send tells that box what it took (and the draft revision its box left, so a box opened after a later write leaves the new draft whole),
 // and the box takes those words out as the box that began the send would have (Composer `spend`): words typed after them stay. It takes
 // them as whole words at the start only (app/drafts.ts `leftOfReopened`), so a message that merely begins with the same letters is not cut.
-type SpentPayload = { readonly taken: string; readonly rev?: number };
-type Spent = (taken: string, rev?: number) => void;
+type SpentPayload = { readonly taken: string; readonly rev?: number; readonly adoptedOwn?: string };
+type Spent = (taken: string, rev?: number, adoptedOwn?: string) => void;
 const spent = channel<(payload: SpentPayload) => void>();
 
 /** The box of chat `key`, opened in workspace `shop` (the open one when none is named), takes out of what it holds the words a send took,
  *  when that send ends after the box that began it has gone. */
 export function listenForSpent(key: string, take: Spent, shop: string = draftShop()): () => void {
-  return spent.listen(key, ({ taken, rev }) => take(taken, rev), shop);
+  return spent.listen(key, ({ taken, rev, adoptedOwn }) => take(taken, rev, adoptedOwn), shop);
 }
 
 /** Tells the box open for chat `key` in workspace `shop` (the open one when none is named) that a send took `taken` from draft revision
- *  `rev` (if known). False when no box is open, and then there is nothing to take them from. */
-export function handSpent(key: string, taken: string, shop?: string, rev?: number): boolean {
-  return spent.hand(key, { taken, rev }, shop);
+ *  `rev` (if known), optionally after adoption prepended `adoptedOwn`. False when no box is open, and then there is nothing to take them from. */
+export function handSpent(key: string, taken: string, shop?: string, rev?: number, adoptedOwn?: string): boolean {
+  return spent.hand(key, { taken, rev, adoptedOwn }, shop);
 }
 
 // A draft taken into a chat from Home's Drafts (app/stash.ts) hands its files to the chat's box, which reads them back from their saved
