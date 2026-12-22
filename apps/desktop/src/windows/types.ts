@@ -17,6 +17,7 @@ export const LIMITS = Object.freeze({
   viewBytes: 16 * 1024 * 1024,
   items: 100,
   options: 16,
+  questions: 16,
   dimension: 1000,
   depth: 12,
   fields: 16,
@@ -50,12 +51,27 @@ export interface SnapshotIdentity extends Generation {
   readonly sequence: number;
 }
 
-interface AskReference {
-  readonly itemId: string;
-  readonly requestId: string;
+/** The presentation of an ask that a person was shown and pressed on (item 265b): the render receipt and the presentation version its card
+ *  was drawn with. A window makes an answer only while the ask still carries exactly these, on its first attempt and on every retry, so a
+ *  press is never carried over to an ask that was revised after the person saw it. */
+export interface AskShown {
   readonly renderReceipt: string;
   // This version belongs to the owner's presentation, not ApprovalItem or the runtime's revision.
   readonly presentationVersion: number;
+}
+
+interface AskReference extends AskShown {
+  readonly itemId: string;
+  readonly requestId: string;
+}
+
+/** One sub-question of a multi-question interview in a lane snapshot (item 265b). Main issues positional ids (`q0`, `q1`, ... for questions;
+ *  `c0`, `c1`, ... and `other` for options) so the window never decides the agent-facing words for a choice. */
+export interface AskQuestion {
+  readonly id: string;
+  readonly question: string;
+  readonly multi: boolean;
+  readonly options: readonly { readonly id: string; readonly label: string }[];
 }
 
 export type ViewItem =
@@ -67,6 +83,10 @@ export type ViewItem =
       readonly exactAction: string;
       readonly options: readonly { readonly id: string; readonly label: string }[];
       readonly state: "open" | "pending" | "settled";
+      /** Present and `true` only on an open or pending multi-pick clarification ask (item 265b). Absent otherwise. */
+      readonly multi?: true;
+      /** Present only on an open or pending multi-question interview clarification ask (item 265b; 2..LIMITS.questions). Mutually exclusive with `multi`. */
+      readonly questions?: readonly AskQuestion[];
     });
 
 export type Pane = "diff" | "preview" | "tests" | "files";
@@ -132,6 +152,21 @@ export interface Snapshot {
   readonly view: SnapshotView;
 }
 
+/** One sub-question's answer inside a multi-question interview response (item 265b). `choiceIds` is empty when skipped, carries choice ids
+ *  main issued (`c0`, `c1`, ...) and/or `"other"`, and `text` is non-empty only when `"other"` is selected. */
+export interface ClarificationAnswerEntry {
+  readonly questionId: string;
+  readonly choiceIds: readonly string[];
+  readonly text: string;
+}
+
+/** The three mutually exclusive payload shapes for a `clarification-response` action (items 265 and 265b): single-pick (`choiceId` + `text`),
+ *  multi-pick (`choiceIds` + `text`), or multi-question interview (`answers`). */
+export type ClarificationPayload =
+  | { readonly choiceId: string; readonly text: string }
+  | { readonly choiceIds: readonly string[]; readonly text: string }
+  | { readonly answers: readonly ClarificationAnswerEntry[] };
+
 type LaneAction =
   | { readonly kind: "draft"; readonly text: string }
   | { readonly kind: "send"; readonly text: string }
@@ -144,7 +179,7 @@ type LaneAction =
   | { readonly kind: "file-discard"; readonly bufferId: string; readonly bufferVersion: number }
   | { readonly kind: "preview-reload"; readonly resourceId: string }
   | (AskReference & { readonly kind: "approval-response"; readonly choiceId: string })
-  | (AskReference & { readonly kind: "clarification-response"; readonly choiceId: string; readonly text: string });
+  | (AskReference & { readonly kind: "clarification-response" } & ClarificationPayload);
 // A terminal's actions name the stream they were made against (`generation`, the owner's own count of how many times the display's
 // copy of the screen was started over), not the screen sequence of a snapshot: the program prints while the person types, so a key
 // typed against the last screen would be refused as stale nearly every time the program echoes. The owner refuses a stream that has

@@ -179,7 +179,7 @@ with `windows_forget`; full count or byte budgets refuse new reservations. Relea
 resets the generation's operation high-water mark, and an old or capacity-refused id cannot execute
 on retry. No emitted page event enters this registry or supplies authoritative data.
 
-All 23 limits and protocol version are compared directly with `src/windows/types.ts` in Rust tests.
+All 24 limits (23 from 163b plus `questions` from 265b) and protocol version are compared directly with `src/windows/types.ts` in Rust tests.
 The later client must normalize masked Tauri command errors into protocol results and arrange receipt
 release. Rust is the transport ledger; the TypeScript `IntentLedger` remains a reference/test stand-in,
 not a second live queue. Existing owner domain checks and the sole approval settlement path remain
@@ -339,8 +339,12 @@ it ends as `refused` (`not_available`) once the store shows the ask settled, end
 It never ends as `accepted`; only the runtime's own word is that.
 
 Differences from this design, and what is left: the receipt is a token and a counted version, not a signature. Reloading main with a
-receipt out, and a changed epoch, are 163m's (below, done). A question that takes several picks, and an interview of several questions,
-stay words in the window, since the protocol's one `choiceId` and one `text` cannot carry them (item 265, below).
+receipt out, and a changed epoch, are 163m's (below, done). Multi-pick questions and multi-question interviews within protocol bounds are
+now interactive in the window too (item 265b, below). A question the window cannot draw with controls stays answerable in main: one past
+a card's limits (`LIMITS.questions` questions, `LIMITS.options - 1` choices per question, `LIMITS.labelBytes` per choice label) or with a
+request id the protocol cannot carry (`carriesId`: empty, over `LIMITS.idBytes`, or with a lone surrogate) is words in the window; one
+whose words together are over `LIMITS.textBytes` refuses main's whole view (`too_large`) and is words clipped to that size on the core's
+path; and one whose item id the protocol cannot carry is not drawn in the window at all.
 
 **Everything the card answers, implemented in 265.** The window offers every button main's card shows for an ask, by the card's own reading
 (`code/KitCardParts.tsx` `cardButtons`, which the card draws too): Deny, Allow once, Allow for the session, and for a coding session's ask
@@ -355,6 +359,57 @@ string for a choice (never the window's copy), the trimmed words only for `other
 goes through `settleQuestionOutcome` (`chat/cards/respond.ts`), which keeps a question's answer in the same book as an approval's, by its own
 key: main's question card, the paired phone and the window all answer through it, so two of them pressing at once send one answer and the
 second hears who won. A question has no approval-core rule: the runtime takes its answer once, and the store marks it answered only then.
+
+**Multi-pick questions and multi-question interviews, implemented in 265b.** The `clarification-response` wire schema and Rust validator
+(`src-tauri/src/windows.rs`, `src/windows/protocol.ts`) keep the single-pick `{ choiceId, text }` shape unchanged and add two mutually
+exclusive bounded shapes: `{ choiceIds, text }` for a multi-pick question (`1..LIMITS.options` unique choice ids) and `{ answers }` for a
+multi-question interview (`1..LIMITS.questions` entries, each `{ questionId, choiceIds, text }` with `0..LIMITS.options` unique ids so
+skipped sub-questions send `choiceIds: []`). Both Rust and TypeScript refuse non-empty `text` whenever `other` (`OWN_WORDS`) is not in
+`choiceIds`, refuse blank `text` when `other` is selected, and refuse mixed or extra fields fail-closed. In snapshots, an open or pending
+clarification ask carries optional `multi: true` or optional `questions` (`2..LIMITS.questions`, mutually exclusive, never on approvals or
+settled asks) with main-issued positional ids (`q0`, `q1`, ... and `c0`, `c1`, ...). Main translates validated ids back to the agent's exact
+option strings and original `qid` keys (`windows/questionParts.ts`, `windows/laneOwner.ts`) and settles through `settleQuestionOutcome`.
+While the second window holds the lane, `judgeQuestion` (`chat/cards/respond.ts`) and `Clarify`/`Interview` (`chat/cards/Cards.slot.tsx`)
+hide main's interactive controls, and restore them on release, for every question the window draws with controls (`windowQuestionParts`,
+below) and for no other, so every other question stays answerable in main: one over a card's limits, or with a request id the protocol
+cannot carry, is words in the window; one whose words together are over `LIMITS.textBytes` refuses main's whole view (`too_large`) and is
+words clipped to that size on the core's path; and one whose item id the protocol cannot carry is left out of the window.
+
+One test says which questions the window draws with controls: `windowQuestionParts` (`windows/questionParts.ts`), the card's parts from
+`questionParts` with an item id and a request id the protocol carries and words that are there and within `LIMITS.textBytes`. An id the
+protocol carries is one `carriesId` (`windows/protocol.ts`) passes, which is the decoders' own check: not empty, within `LIMITS.idBytes`,
+and with no lone surrogate, which a Rust string cannot hold (a surrogate pair, such as an emoji's, is one character and is carried). The
+lane's rows take the same check for their ids (`build` in `laneProjection.ts`, `wordRow`, `askRow` for an approval's request id, and the
+core's `askWordsRow`), so a row whose id the protocol cannot carry is left out, or drawn as words, and never refuses the whole view. A
+question card's words go through `wellFormed` after `revealHidden` (`questionParts`), so a lone surrogate in a question or a choice shows
+as U+FFFD, while an answer is still made from the agent's own strings; an approval card's title and the whole of what it asks go through
+`wellFormed` too (`askParts`), as main's card draws them, and its answer is a button. The window's row (`questionRow`), main's answer path (`laneOwner.ts`), `judgeQuestion` and
+`Clarify` all read `windowQuestionParts`, so a question the window does not draw with controls (it shows it as words, or not at all) is
+not refused in main as held there. While main is not answering and
+the window draws a card from the core (221c), the window turns the ids into the agent's words itself, with the same `clarificationAnswer`:
+a choice's exact string, a multi-pick's JSON array as one string, and an interview's answers keyed by the agent's `qid`s; it refuses a
+choice the journal masked, which would answer with the mask.
+
+An answer is bound to the presentation the person pressed on, end to end, for approvals and questions alike. The card passes the
+`renderReceipt` and `presentationVersion` of the row it drew (`AskShown`), and `laneActions.ts` makes the intent only while the view's row
+still carries exactly those, on the first attempt and on each retry. Main refuses a press on a revised ask as `stale_sequence`, which
+`intentRunner` retries after reading the view again; the retry ends as `not_available` with nothing sent, where it used to take the
+revised row's new receipt and answer an ask the person never saw. The print a receipt is issued for (`askPrint`) holds what an answer
+settles though the card does not draw it: the generation the core gave the ask, an approval's revision (item 237n) and an interview's own
+`qid`s. Main keys an ask by its request id and replaces a card in place when the core opens the request again, so an ask opened again, or
+revised, in the same words is a new presentation, and a press on the old one, or a retry of it, settles nothing. On the core's path the
+stamp is the generation the core gave the ask (`core-${ask_gen}`), which the feed compares before it sends; the core opens a reused request
+id as a new generation and does not revise an ask in place.
+
+Both decoders read own words as blank the way JavaScript's `trim` does: the shell's `js_blank` counts U+FEFF as white space and U+0085 as
+words, where Rust's own `trim` reads both the other way. An interview's answers together must fit one intent: its Submit stays off, and
+the card says why, while the action's JSON is over `LIMITS.intentBytes` less `INTENT_ENVELOPE_BYTES` (2 KiB for the intent's envelope,
+which is 1,047 bytes at most today), on either path. A single-pick sub-question is a radio group: a press chooses and does not unchoose,
+Clear unchooses after it moves focus to the first radio, the arrow keys step from the focused radio, one radio is the tab stop, and the
+question's legend names the group. A question with no choices left, one that asks only for words or one whose every choice the journal
+masked, draws no group of choices and no hint to pick, only the field for the person's own words. Main's question card takes the focus
+when the window takes its controls and the focus is lost (on nothing, or on a control that went with them), and not when the card is
+drawn while the window already holds them.
 
 ### The fixed window, implemented in 163f
 

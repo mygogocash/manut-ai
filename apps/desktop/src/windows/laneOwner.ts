@@ -1,10 +1,10 @@
 import { buttonId, type QuestionOptions, type QuestionSettlement, type Settlement, type SettleOptions } from "../chat/cards/respond";
-import type { ApprovalChoice } from "../lib/protocol";
+import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
 import type { ApprovalItem, ClarifyItem } from "../state/types";
 import { AskReceipts } from "./askReceipts";
 import type { Delivery, WindowBridge } from "./bridge";
 import { carriesMask } from "./laneActions";
-import { askParts, askPrint, draftHidden, OWN_WORDS, plainCard, projectLane, questionAnswer, questionParts, type AskStamper, type CardReading, type LanePresentation } from "./laneProjection";
+import { askParts, askPrint, clarificationAnswer, draftHidden, plainCard, projectLane, windowQuestionParts, type AskStamper, type CardReading, type LanePresentation } from "./laneProjection";
 import type { PaneOwner } from "./paneOwner";
 import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type LaneTarget, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 
@@ -48,7 +48,7 @@ export interface LaneAccess {
   /** The question `itemId` as the lane's chat holds it right now, as `ask` does for an approval (item 265). */
   question?(target: LaneTarget, itemId: string): { readonly item: ClarifyItem; readonly shop: string | null; readonly open: boolean } | null;
   /** Answers question `item` of the lane through the question's one settlement (chat/cards/respond.ts), as a press from the lane's window. */
-  answer?(target: LaneTarget, item: ClarifyItem, answer: string, how: Pick<QuestionOptions, "shop" | "seen" | "beforeSend">): Promise<QuestionSettlement>;
+  answer?(target: LaneTarget, item: ClarifyItem, answer: string | ClarifyAnswers, how: Pick<QuestionOptions, "shop" | "seen" | "beforeSend">): Promise<QuestionSettlement>;
   /** Takes the live buttons of the lane's asks away from the main window, until the returned function gives them back. */
   hold?(target: LaneTarget): () => void;
   /** The window asked to give the lane back to main (item 163g). It only asks the display's state machine to do so and returns at once,
@@ -157,7 +157,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   };
   /** What the person sees of an ask now and may answer, under the scope it is read in; null for an ask not shown as a card. */
   const printOf = (item: ApprovalItem | ClarifyItem, shop: string | null): string | null => {
-    const parts = item.kind === "approval" ? askParts(item, cardOf(item)) : questionParts(item);
+    const parts = item.kind === "approval" ? askParts(item, cardOf(item)) : windowQuestionParts(item);
     return parts && JSON.stringify([askPrint(item, parts, shop), access.scope()]);
   };
 
@@ -323,8 +323,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           if (ended) return ended;
           break;
         }
-        // A question's answer (item 265), by the same receipt and the question's one settlement: the choice is named by the id main gave
-        // it and is sent as the agent's own words for it, and only the text option carries words the person typed.
+        // A question's answer (items 265 and 265b), by the same receipt and the question's one settlement: single-pick choices, multi-pick
+        // choice ids, and interview per-question choice ids are all translated back to the agent's own words in main; free text is accepted
+        // only when "other" is explicitly offered and selected.
         case "clarification-response": {
           const ref = intent.action;
           const found = access.answer ? access.question?.(target, ref.itemId) : null;
@@ -332,11 +333,22 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           const key = keyOf(found.item);
           const live = receipts.verify(key, ref);
           if (!live) return refused("stale_sequence");
-          const parts = questionParts(found.item);
-          if (!parts || !parts.options.some((o) => o.id === ref.choiceId)) return refused("not_available");
-          // words typed for a choice that takes none are not an answer the card could have sent
-          if (ref.choiceId !== OWN_WORDS && ref.text !== "") return refused("not_available");
-          const answer = questionAnswer(found.item, ref.choiceId, ref.text);
+          const parts = windowQuestionParts(found.item);
+          if (!parts) return refused("not_available");
+          // Confirm every id named in the payload matches an option published in `parts` as well as main's canonical item.
+          if ("answers" in ref) {
+            if (!parts.questions) return refused("not_available");
+            const byQ = new Map(parts.questions.map((q) => [q.id, q]));
+            for (const entry of ref.answers) {
+              const q = byQ.get(entry.questionId);
+              if (!q || !entry.choiceIds.every((id) => q.options.some((o) => o.id === id))) return refused("not_available");
+            }
+          } else if ("choiceIds" in ref) {
+            if (!parts.multi || !ref.choiceIds.every((id) => parts.options.some((o) => o.id === id))) return refused("not_available");
+          } else {
+            if (parts.multi || parts.questions || !parts.options.some((o) => o.id === ref.choiceId)) return refused("not_available");
+          }
+          const answer = clarificationAnswer(found.item, ref);
           if (answer === null) return refused("not_available");
           const seen = (canon: ClarifyItem): string | null => {
             const now = access.question?.(target, canon.id);

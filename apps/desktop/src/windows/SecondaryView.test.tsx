@@ -179,6 +179,54 @@ describe("the ready screen is the lane", () => {
     expect(settled).not.toContain("second-ask-words");
   });
 
+  it("draws a multi-pick question with checkboxes, optional Other field, and one filled Answer button (item 265b)", () => {
+    const options = [{ id: "c0", label: "Lint" }, { id: "c1", label: "Tests" }, { id: "other", label: "Something else (added to your picks)" }];
+    const markup = view([ask({ askKind: "clarification", itemId: "clarify-m1", title: "Which checks?", exactAction: "", multi: true, options })]);
+    expect(markup).toContain('data-testid="second-ask-multi"');
+    expect(markup).toMatch(/<input type="checkbox"[^>]*data-testid="second-ask-c0"/);
+    expect(markup).toMatch(/<input type="checkbox"[^>]*data-testid="second-ask-c1"/);
+    expect(markup).toMatch(/<input[^>]*data-testid="second-ask-words"/);
+    // one filled primary button, disabled until at least one pick or custom text is given
+    expect(markup.match(/k-btn k-primary/g)).toHaveLength(1);
+    expect(markup).toMatch(/<button[^>]*disabled=""[^>]*data-testid="second-ask-answer"/);
+    // pending announces politely once without duplicate live regions
+    const pending = view([ask({ askKind: "clarification", itemId: "clarify-m1", title: "Which checks?", exactAction: "", multi: true, state: "pending", options })]);
+    expect(pending).not.toContain('data-testid="second-ask-c0"');
+    expect(pending.match(/data-testid="second-ask-pending"/g)).toHaveLength(1);
+  });
+
+  it("draws a multi-question interview with grouped fieldsets, radios, checkboxes, Other inputs, count, and one filled Submit button (item 265b)", () => {
+    const ivAsk = ask({
+      askKind: "clarification",
+      itemId: "clarify-iv1",
+      title: "3 questions",
+      exactAction: "",
+      options: [{ id: "submit", label: "Submit" }],
+      questions: [
+        { id: "q0", question: "Target?", multi: false, options: [{ id: "c0", label: "Staging" }, { id: "c1", label: "Prod" }, { id: "other", label: "Something else" }] },
+        { id: "q1", question: "Checks?", multi: true, options: [{ id: "c0", label: "Lint" }, { id: "c1", label: "Tests" }, { id: "other", label: "Something else (added to your picks)" }] },
+        { id: "q2", question: "Notes?", multi: false, options: [{ id: "other", label: "Your answer (optional)" }] },
+      ],
+    });
+    const markup = view([ivAsk]);
+    expect(markup).toContain('data-testid="second-ask-interview"');
+    expect(markup).toContain('data-testid="second-iv-q-q0"');
+    expect(markup).toContain('data-testid="second-iv-q-q1"');
+    expect(markup).toContain('data-testid="second-iv-q-q2"');
+    expect(markup).toContain('role="radiogroup"');
+    expect(markup).toMatch(/role="radio"[^>]*data-testid="second-iv-q0-c0"/);
+    expect(markup).toMatch(/<input type="checkbox"[^>]*data-testid="second-iv-q1-c0"/);
+    expect(markup).toMatch(/data-testid="second-iv-q2-words"/);
+    expect(markup).toContain("0 of 3 answered");
+    expect(markup).toContain("3 will be skipped");
+    expect(markup.match(/k-btn k-primary/g)).toHaveLength(1);
+    expect(markup).toMatch(/<button[^>]*data-testid="second-ask-submit"[^>]*>Submit<\/button>/);
+    // waiting disables all controls
+    const waitingMarkup = view([ivAsk], { waiting: true });
+    expect(waitingMarkup).toMatch(/<button[^>]*disabled=""[^>]*data-testid="second-ask-submit"/);
+    expect(waitingMarkup).toMatch(/<input type="checkbox"[^>]*disabled=""[^>]*data-testid="second-iv-q1-c0"/);
+  });
+
 
   it("has no buttons on an ask that is going or settled, and says which; and none for an ask answered while it is being answered", () => {
     const going = view([ask({ state: "pending" })]);

@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Button, Checkbox } from "@manut/ui-kit";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { showsCode, type CodeView } from "../code/viewChoice";
 import { t, type Key } from "../i18n";
 import { composing } from "../lib/ime";
@@ -7,12 +8,12 @@ import { askKey, CLOSING_NOTES, withCore, type CoreAskNote, type CoreFeed, type 
 import { createHeldSends, type HeldList, type HeldSends } from "./heldSends";
 import { useSavedCodeView } from "./codeViewRead";
 import { createIntentRunner, type IntentRunner } from "./intentRunner";
-import { createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
+import { answerFits, createLaneActions, MAX_DRAFT_CHARS, type AskNote, type BoxNote, type LaneActions, type LaneState } from "./laneActions";
 import { createPaneActions, type PaneActions } from "./paneActions";
 import { createWindowDraft } from "./windowDraft";
 import { PaneView } from "./PaneView";
 import { onCloseRequest } from "./secondaryMenu";
-import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
+import type { AskQuestion, AskShown, ClarificationAnswerEntry, ClarificationPayload, Receipt, Result, Snapshot, ViewItem } from "./protocol";
 import { OWN_WORDS } from "./types";
 import type { ViewState } from "./viewClient";
 
@@ -50,8 +51,27 @@ interface AskHow {
   readonly note: Key | null;
   readonly closed: boolean;
   readonly waiting: boolean;
-  answer(choiceId: string, text?: string): void;
+  /** Answers the card's ask, an approval or a question. `shown` is the stamp of the row the card drew (item 265b), which the answer is bound
+   *  to on either path: a press on an ask that was revised after it was drawn sends nothing. */
+  answer(shown: AskShown, choice: string | ClarificationPayload, text?: string): void;
 }
+
+/** Per-sub-question draft inside a multi-question interview (item 265b). */
+interface InterviewQuestionDraft {
+  readonly chosen: readonly string[];
+  readonly words: string;
+}
+
+/** Draft state held per ask card across main/core handoff and retries: single/multi `"other"` text, multi-pick checkboxes, and per-question
+ *  interview picks. Dropped when the same source publishes a newer presentationVersion (replaced ask). */
+interface AskDraft {
+  readonly words: string;
+  readonly picked: readonly string[];
+  readonly iv: Readonly<Record<string, InterviewQuestionDraft>>;
+}
+
+const EMPTY_Q_DRAFT: InterviewQuestionDraft = Object.freeze({ chosen: Object.freeze([]), words: "" });
+const EMPTY_ASK_DRAFT: AskDraft = Object.freeze({ words: "", picked: Object.freeze([]), iv: Object.freeze({}) });
 
 /** The window's own reading of the core while its rows are drawn (item 221c): what it holds, and its answer through the core. */
 interface CoreCards {
@@ -61,20 +81,86 @@ interface CoreCards {
   readonly showOlder: CoreFeed["showOlder"];
 }
 
+/** Moves selection and focus across a WAI-ARIA radiogroup on arrow keys (CodeRabbit UI rule: roles match behaviour). The step starts from
+ *  the radio the key was pressed on, as the pattern has it, so with nothing chosen yet ArrowDown on the first radio chooses the second and
+ *  never the first again. The chosen radio is the start only when the key came from no radio. */
+function onRadioGroupKey(e: KeyboardEvent<HTMLDivElement>, options: readonly { readonly id: string }[], current: string | undefined, disabled: boolean, select: (id: string) => void) {
+  if (disabled || options.length === 0) return;
+  const step = e.key === "ArrowDown" || e.key === "ArrowRight" ? 1 : e.key === "ArrowUp" || e.key === "ArrowLeft" ? -1 : 0;
+  if (step === 0) return;
+  e.preventDefault();
+  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+  const focused = buttons.indexOf(e.target as HTMLButtonElement);
+  const from = focused !== -1 ? focused : options.findIndex((o) => o.id === current);
+  const next = from === -1 ? (step > 0 ? 0 : options.length - 1) : (from + step + options.length) % options.length;
+  select(options[next]!.id);
+  buttons[next]?.focus();
+}
+
+/** Builds the interview answer payload and count of answered questions from the current draft and published questions. */
+function interviewSummary(questions: readonly AskQuestion[], iv: Readonly<Record<string, InterviewQuestionDraft>>): { entries: ClarificationAnswerEntry[]; given: number } {
+  let given = 0;
+  const entries: ClarificationAnswerEntry[] = questions.map((q) => {
+    const qDraft = iv[q.id] ?? EMPTY_Q_DRAFT;
+    const validIds = new Set(q.options.filter((o) => o.id !== OWN_WORDS).map((o) => o.id));
+    const hasOwn = q.options.some((o) => o.id === OWN_WORDS);
+    const trimmed = hasOwn ? qDraft.words.trim() : "";
+    if (q.multi) {
+      const chosen = q.options.filter((o) => o.id !== OWN_WORDS && qDraft.chosen.includes(o.id)).map((o) => o.id);
+      const choiceIds = [...chosen, ...(trimmed ? [OWN_WORDS] : [])];
+      if (choiceIds.length > 0) given++;
+      return { questionId: q.id, choiceIds, text: trimmed };
+    }
+    if (trimmed) {
+      given++;
+      return { questionId: q.id, choiceIds: [OWN_WORDS], text: trimmed };
+    }
+    const single = qDraft.chosen.find((id) => validIds.has(id));
+    if (single) {
+      given++;
+      return { questionId: q.id, choiceIds: [single], text: "" };
+    }
+    return { questionId: q.id, choiceIds: [], text: "" };
+  });
+  return { entries, given };
+}
+
 /** One ask as a card with its buttons: the card's title, the whole of what it asks for, and the choices main offers the window, in the words
- *  main gave them. An ask that is going or settled has no buttons and says which. Everything drawn is text, and nothing of the action is cut. */
-function AskCard({ row, how, words, setWords }: { row: AskRow; how: AskHow; words: string; setWords(words: string): void }) {
+ *  main gave them. Supports approvals, single-pick questions (item 265), multi-pick questions and multi-question interviews (item 265b).
+ *  An ask that is going or settled has no controls and says which. Everything drawn is text, and nothing of the action is cut. */
+function AskCard({ row, how, draft, setDraft }: { row: AskRow; how: AskHow; draft: AskDraft; setDraft(patch: Partial<AskDraft>): void }) {
   const { busy, note, waiting } = how;
-  // An answer disables the buttons that were just pressed, and one the core says is over takes them away: focus goes to the title first
+  const off = busy || waiting;
+  // An answer disables the controls that were just pressed, and one the core says is over takes them away: focus goes to the title first
   // (CodeRabbit on #969), so a keyboard user is never left on a control that is gone.
   const title = useRef<HTMLHeadingElement>(null);
-  const answer = (choiceId: string, text?: string) => {
+  const answer = (choice: string | ClarificationPayload, text?: string) => {
     title.current?.focus();
-    how.answer(choiceId, text);
+    // bound to the presentation this card drew, the one the person pressed on (item 265b): taken from `row` here, at the press, never
+    // read again from a newer view, so a revised ask is never answered with a pick on its old words
+    how.answer({ renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion }, choice, text);
   };
-  // a question's own words (item 265): typed here and sent with its text option, kept while an answer that was not taken is tried again
   const question = row.askKind === "clarification";
-  const own = question ? row.options.find((o) => o.id === OWN_WORDS) : undefined;
+  const interview = question && !!row.questions?.length;
+  const multi = question && !!row.multi && !interview;
+  const own = question && !interview ? row.options.find((o) => o.id === OWN_WORDS) : undefined;
+  // The choices the card's buttons or boxes offer: every option of an approval, and a question's but its own words, which have a field of
+  // their own. A question can have none, when it asks only for words or when the journal masked every choice (`questionRow`, item 265b),
+  // and then no group is drawn: an empty group would be named and read out with nothing in it.
+  const choiceOptions = question ? row.options.filter((o) => o.id !== OWN_WORDS) : row.options;
+  const open = row.state === "open" && !how.closed;
+
+  const validMultiPicked = multi ? row.options.filter((o) => o.id !== OWN_WORDS && draft.picked.includes(o.id)).map((o) => o.id) : [];
+  const multiTrimmed = own ? draft.words.trim() : "";
+  const multiReady = validMultiPicked.length > 0 || multiTrimmed.length > 0;
+  const ivState = interview ? interviewSummary(row.questions!, draft.iv) : null;
+  // Each answer field is bounded by itself, and the answers together by what one intent carries (item 265b): over that, Submit stays off
+  // and the card says why, rather than send what the shell refuses as too large.
+  const ivFits = ivState ? answerFits(row, { answers: ivState.entries }) : true;
+  // the ids a question's controls are named by: its legend, read as the group's name (item 265b), so the name is the words the person sees
+  const uid = useId();
+  const legendOf = (questionId: string) => `${uid}-${questionId}-legend`;
+
   return (
     <li className="lane-row lane-ask" data-testid="second-ask" data-state={row.state} data-item={row.itemId}>
       <h2 ref={title} tabIndex={-1} className="lane-ask-title">
@@ -85,50 +171,235 @@ function AskCard({ row, how, words, setWords }: { row: AskRow; how: AskHow; word
           {row.exactAction}
         </pre>
       )}
-      {row.state === "open" && !how.closed && (
+      {open && !multi && !interview && choiceOptions.length > 0 && (
         <div className="lane-ask-choices" role="group" aria-label={t("second.askChoices")}>
-          {row.options
-            .filter((option) => !(question && option.id === OWN_WORDS))
-            .map((option) => (
-              <button
-                key={option.id}
-                type="button"
-                // Allow once is the card's one filled button, as main's card draws it; every other choice is quiet (item 265)
-                className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
-                disabled={busy || waiting}
-                data-testid={`second-ask-${option.id}`}
-                onClick={() => answer(option.id)}
-              >
-                {option.label}
-              </button>
-            ))}
+          {choiceOptions.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              // Allow once is the card's one filled button, as main's card draws it; every other choice is quiet (item 265)
+              className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
+              disabled={off}
+              data-testid={`second-ask-${option.id}`}
+              onClick={() => answer(option.id)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       )}
-      {row.state === "open" && !how.closed && own && (
+      {open && !multi && !interview && own && (
         <form
           className="lane-ask-own"
           onSubmit={(e) => {
             e.preventDefault();
-            if (words.trim()) answer(OWN_WORDS, words.trim());
+            if (draft.words.trim()) answer(OWN_WORDS, draft.words.trim());
           }}
         >
           <input
             className="lane-input"
-            value={words}
+            value={draft.words}
             maxLength={MAX_DRAFT_CHARS}
-            disabled={busy || waiting}
+            disabled={off}
             placeholder={own.label}
             aria-label={own.label}
             data-testid="second-ask-words"
-            onChange={(e) => setWords(e.target.value)}
+            onChange={(e) => setDraft({ words: e.target.value })}
             // Return while an input method is composing picks the word, never sends the answer
             onKeyDown={(e) => {
               if (e.key === "Enter" && composing(e)) e.preventDefault();
             }}
           />
-          <button type="submit" className="lane-act primary" disabled={busy || waiting || !words.trim()} data-testid="second-ask-answer">
+          <button type="submit" className="lane-act primary" disabled={off || !draft.words.trim()} data-testid="second-ask-answer">
             {t("card.answer")}
           </button>
+        </form>
+      )}
+      {open && multi && (
+        <form
+          className="lane-ask-multi"
+          data-testid="second-ask-multi"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!multiReady) return;
+            const choiceIds = [...validMultiPicked, ...(multiTrimmed ? [OWN_WORDS] : [])];
+            answer({ choiceIds, text: multiTrimmed });
+          }}
+        >
+          {choiceOptions.length > 0 && (
+            <>
+              <p className="lane-ask-hint">{t("card.pickAny")}</p>
+              <div className="lane-ask-checks" role="group" aria-label={t("second.askMultiChoices")}>
+                {choiceOptions.map((option) => (
+                  <Checkbox
+                    key={option.id}
+                    checked={validMultiPicked.includes(option.id)}
+                    disabled={off}
+                    label={option.label}
+                    testId={`second-ask-${option.id}`}
+                    onChange={(checked) => {
+                      const next = checked ? [...validMultiPicked, option.id] : validMultiPicked.filter((id) => id !== option.id);
+                      setDraft({ picked: next });
+                    }}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+          {own && (
+            <input
+              className="lane-input"
+              value={draft.words}
+              maxLength={MAX_DRAFT_CHARS}
+              disabled={off}
+              placeholder={own.label}
+              aria-label={own.label}
+              data-testid="second-ask-words"
+              onChange={(e) => setDraft({ words: e.target.value })}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && composing(e)) e.preventDefault();
+              }}
+            />
+          )}
+          <div className="lane-ask-foot">
+            <Button type="submit" kind="primary" disabled={off || !multiReady} testId="second-ask-answer">
+              {t("card.answer")}
+            </Button>
+          </div>
+        </form>
+      )}
+      {open && interview && ivState && (
+        <form
+          className="lane-ask-iv"
+          data-testid="second-ask-interview"
+          aria-label={t("second.askInterview")}
+          onSubmit={(e) => {
+            e.preventDefault();
+            // Return in a field submits the form however Submit is drawn: answers over the bound are not sent from here either
+            if (!ivFits) return;
+            answer({ answers: ivState.entries });
+          }}
+        >
+          <ol className="lane-iv-list">
+            {row.questions!.map((q, i) => {
+              const choices = q.options.filter((o) => o.id !== OWN_WORDS);
+              const qOwn = q.options.find((o) => o.id === OWN_WORDS);
+              const qDraft = draft.iv[q.id] ?? EMPTY_Q_DRAFT;
+              const validChosen = choices.filter((o) => qDraft.chosen.includes(o.id)).map((o) => o.id);
+              const selectedRadio = validChosen[0];
+              const setQ = (next: InterviewQuestionDraft) => setDraft({ iv: { ...draft.iv, [q.id]: next } });
+              return (
+                <li key={q.id} className="lane-iv-q" data-testid={`second-iv-q-${q.id}`}>
+                  <fieldset className="lane-iv-set">
+                    <legend className="lane-iv-legend" id={legendOf(q.id)}>
+                      <span className="lane-iv-n" aria-hidden="true">
+                        {i + 1}
+                      </span>
+                      <span className="lane-iv-text">
+                        {q.question}
+                        {choices.length > 0 && <span className="lane-iv-hint"> · {t(q.multi ? "card.pickAny" : "card.pickOne")}</span>}
+                      </span>
+                    </legend>
+                    {/* no group for a question with no choices left (the journal masked them all): its own words are its answer */}
+                    {choices.length === 0 ? null : q.multi ? (
+                      <div className="lane-ask-checks" role="group" aria-labelledby={legendOf(q.id)}>
+                        {choices.map((opt) => (
+                          <Checkbox
+                            key={opt.id}
+                            checked={validChosen.includes(opt.id)}
+                            disabled={off}
+                            label={opt.label}
+                            testId={`second-iv-${q.id}-${opt.id}`}
+                            onChange={(checked) => {
+                              const next = checked ? [...validChosen, opt.id] : validChosen.filter((id) => id !== opt.id);
+                              setQ({ chosen: next, words: qDraft.words });
+                            }}
+                          />
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          className="lane-iv-radios"
+                          role="radiogroup"
+                          aria-labelledby={legendOf(q.id)}
+                          onKeyDown={(e) => onRadioGroupKey(e, choices, selectedRadio, off, (id) => setQ({ chosen: [id], words: "" }))}
+                        >
+                          {choices.map((opt, idx) => {
+                            const on = selectedRadio === opt.id;
+                            // one tab stop in the group: the chosen radio, or the first while none is
+                            const tab = selectedRadio ? (on ? 0 : -1) : idx === 0 ? 0 : -1;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={on}
+                                tabIndex={tab}
+                                className={`lane-radio-row${on ? " on" : ""}`}
+                                disabled={off}
+                                data-testid={`second-iv-${q.id}-${opt.id}`}
+                                // a radio is chosen by a click or Space and never unchosen by one, as the pattern has it: Clear does that
+                                onClick={() => setQ({ chosen: [opt.id], words: "" })}
+                              >
+                                <span className="lane-radio-dot" aria-hidden="true" />
+                                <span className="lane-radio-label">{opt.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {selectedRadio && (
+                          <button
+                            type="button"
+                            className="lane-act lane-iv-clear"
+                            disabled={off}
+                            aria-describedby={legendOf(q.id)}
+                            data-testid={`second-iv-${q.id}-clear`}
+                            onClick={(e) => {
+                              // This button goes once nothing is chosen, so focus moves first, to the group's first radio, which is
+                              // then its tab stop; the question is skipped unless something else is chosen or typed.
+                              e.currentTarget.closest("fieldset")?.querySelector<HTMLButtonElement>('[role="radio"]')?.focus();
+                              setQ({ chosen: [], words: qDraft.words });
+                            }}
+                          >
+                            {t("second.askClear")}
+                          </button>
+                        )}
+                      </>
+                    )}
+                    {qOwn && (
+                      <input
+                        className="lane-input"
+                        value={qDraft.words}
+                        maxLength={MAX_DRAFT_CHARS}
+                        disabled={off}
+                        placeholder={qOwn.label}
+                        aria-label={t(choices.length > 0 ? "card.otherN" : "card.answerN", { n: i + 1 })}
+                        data-testid={`second-iv-${q.id}-words`}
+                        onChange={(e) => setQ({ chosen: q.multi ? validChosen : [], words: e.target.value })}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && composing(e)) e.preventDefault();
+                        }}
+                      />
+                    )}
+                  </fieldset>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="lane-ask-foot">
+            <Button type="submit" kind="primary" disabled={off || !ivFits} testId="second-ask-submit">
+              {t("card.submit")}
+            </Button>
+            <span className="lane-ask-count" data-testid="second-ask-count">
+              {t("card.answered", { given: ivState.given, n: row.questions!.length })}
+              {ivState.given < row.questions!.length ? t("card.skipped", { n: row.questions!.length - ivState.given }) : ""}
+            </span>
+            {/* one polite region, always there, so the words are read out when they come and again only when they change */}
+            <span className="lane-ask-count lane-ask-limit" role="status" data-testid="second-ask-too-long">
+              {ivFits ? "" : t("second.askTooLong")}
+            </span>
+          </div>
         </form>
       )}
       {row.state === "pending" && (
@@ -164,26 +435,26 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
         note: said ? CORE_NOTES[said] : null,
         closed: !!said && CLOSING_NOTES.has(said),
         waiting: false,
-        answer: (choiceId, text) => void core.answer(row.itemId, choiceId, text),
+        answer: (shown, choice, text) => void core.answer(row.itemId, shown, choice, text),
       };
     }
     const said = state.askNotes[row.itemId];
-    return { busy: state.answering.includes(row.itemId), note: said ? ASK_NOTES[said] : null, closed: false, waiting, answer: (choiceId, text) => void actions.answer(row.itemId, choiceId, text) };
+    return { busy: state.answering.includes(row.itemId), note: said ? ASK_NOTES[said] : null, closed: false, waiting, answer: (shown, choice, text) => void actions.answer(row.itemId, shown, choice, text) };
   };
-  // The words typed for an ask live here, not in the card, so a card that is drawn from the other source keeps them (CodeRabbit on
+  // Drafts typed or selected for an ask live here, not in the card, so a card that is drawn from the other source keeps them (CodeRabbit on
   // #969). Main counts an ask's `presentationVersion` from 1 and the core stamps its own `ask_gen`, so the two differ for one ask and
   // the version is compared only within one source: the same source with a new version is a replaced ask, and starts empty.
-  const [typed, setTyped] = useState<Record<string, { source: string; version: number; words: string }>>({});
+  const [drafts, setDrafts] = useState<Record<string, AskDraft & { readonly source: string; readonly version: number }>>({});
   const sourceOf = (row: AskRow) => (core?.state.asks.has(row.itemId) ? "core" : "main");
-  const wordsOf = (row: AskRow) => {
-    const kept = typed[row.itemId];
-    return kept && (kept.source !== sourceOf(row) || kept.version === row.presentationVersion) ? kept.words : "";
+  const draftOf = (row: AskRow): AskDraft => {
+    const kept = drafts[row.itemId];
+    return kept && (kept.source !== sourceOf(row) || kept.version === row.presentationVersion) ? kept : EMPTY_ASK_DRAFT;
   };
-  // An ask that is no longer in the list leaves no words behind, and the words of one that moved to the other source are stamped with
+  // An ask that is no longer in the list leaves no draft behind, and the draft of one that moved to the other source is stamped with
   // the new source and version, so a later replacement by that source is told apart from the move.
   useEffect(() => {
     const asks = new Map(view.items.flatMap((i) => (i.kind === "ask" ? [[i.itemId, i] as const] : [])));
-    setTyped((now) => {
+    setDrafts((now) => {
       let changed = false;
       const next: typeof now = {};
       for (const [k, kept] of Object.entries(now)) {
@@ -195,9 +466,9 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
         const source = sourceOf(row);
         if (kept.source !== source) {
           changed = true;
-          next[k] = { source, version: row.presentationVersion, words: kept.words };
+          next[k] = { ...kept, source, version: row.presentationVersion };
         } else if (kept.version !== row.presentationVersion) {
-          // The same source published a new version: the ask was replaced, and the old words (already hidden by `wordsOf`) must not
+          // The same source published a new version: the ask was replaced, and the old draft (already hidden by `draftOf`) must not
           // come back as the replacement's draft when it later moves to the other source (CodeRabbit on #1016).
           changed = true;
         } else next[k] = kept;
@@ -265,7 +536,20 @@ function Transcript({ view, state, waiting, actions, core }: { view: LaneSnapsho
       )}
       {view.items.map((row) =>
         row.kind === "ask" ? (
-          <AskCard key={row.itemId} row={row} how={howOf(row)} words={wordsOf(row)} setWords={(words) => setTyped((now) => ({ ...now, [row.itemId]: { source: sourceOf(row), version: row.presentationVersion, words } }))} />
+          <AskCard
+            key={row.itemId}
+            row={row}
+            how={howOf(row)}
+            draft={draftOf(row)}
+            setDraft={(patch) =>
+              setDrafts((now) => {
+                const cur = now[row.itemId];
+                const source = sourceOf(row);
+                const base = cur && (cur.source !== source || cur.version === row.presentationVersion) ? cur : EMPTY_ASK_DRAFT;
+                return { ...now, [row.itemId]: { ...base, ...patch, source, version: row.presentationVersion } };
+              })
+            }
+          />
         ) : (
           <li key={row.itemId} className="lane-row" data-testid="second-row">
             {row.text}
