@@ -854,6 +854,105 @@ describe("what is kept and claimed once", () => {
     expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-c"))).toBe(false);
     expect(kept3.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
   });
+
+  it("validates malformed uncertainBefore on read, skips self-counting on resend, and preserves already-bound boundScope on resend handoff", async () => {
+    const { promoteHeldExplicitDismissalToPending } = await import("./offer");
+    const prompt = "Import my ChatGPT chats";
+
+    // 1. Malformed uncertainBefore (-1, 1.5, "1", null) entries are dropped on read; >0 on unanchored normalizes to 0.
+    const validHashStore = fakeStorage();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-h"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: prompt,
+      at: 100,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+    });
+    const validHash = JSON.parse(validHashStore.get("manut.chatgptOffer.pendingExplicit")!)[0].hash as string;
+
+    const m1 = fakeStorage();
+    resetChatgptOfferForTests();
+    m1.set(
+      "manut.chatgptOffer.pendingExplicit",
+      JSON.stringify([
+        { shop: "shop-a", chat: "buddy", hash: validHash, at: 100, afterDurableId: "", occurrenceAfter: 0, uncertainBefore: -1, afterCount: 0, afterInWindowCount: 0 },
+        { shop: "shop-a", chat: "buddy", hash: validHash, at: 100, afterDurableId: "", occurrenceAfter: 0, uncertainBefore: 1.5, afterCount: 0, afterInWindowCount: 0 },
+        { shop: "shop-a", chat: "buddy", hash: validHash, at: 100, afterDurableId: "", occurrenceAfter: 0, uncertainBefore: "1", afterCount: 0, afterInWindowCount: 0 },
+        { shop: "shop-a", chat: "buddy", hash: validHash, at: 100, afterDurableId: "", occurrenceAfter: 0, uncertainBefore: null, afterCount: 0, afterInWindowCount: 0 },
+        { shop: "shop-a", chat: "buddy", hash: validHash, at: 100, afterDurableId: null, occurrenceAfter: 0, uncertainBefore: 2, afterCount: 0, afterInWindowCount: 0 },
+      ]),
+    );
+    // Trigger readPendingExplicit via noteLocalSendAfterPendingExplicit (different chat keeps entries intact while validating):
+    // Reconcile against unrelated message to keep unanchored entry, or verify directly by reconciling [msg-1(100)].
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [
+      { id: "msg-1", role: "user", text: prompt, ts: 100 },
+      { id: "msg-2", role: "user", text: prompt, ts: 105 },
+    ]);
+    // Only the 5th entry survived (all 4 malformed entries were dropped), and because its uncertainBefore normalized to 0
+    // on an unanchored entry with 2 in-window messages (> 1 + 0 + 0), it retired as ambiguous without dismissing either.
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-1"))).toBe(false);
+    expect(isExplicitChatgptOfferDismissed(explicitOfferScope("shop-a", "buddy", "msg-2"))).toBe(false);
+    expect(m1.get("manut.chatgptOffer.pendingExplicit")).toBeUndefined();
+
+    // 2. Own-entry skip: calling noteLocalSendAfterPendingExplicit for a localId whose own entry has uncertainBefore > 0
+    //    must NOT increment its own afterCount.
+    const m2 = fakeStorage();
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-self"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: prompt,
+      at: 100,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+      uncertainBefore: 1,
+    });
+    noteLocalSendAfterPendingExplicit("shop-a", "buddy", "local-self", prompt, 120);
+    const savedSelf = JSON.parse(m2.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(savedSelf).toHaveLength(1);
+    expect(savedSelf[0].afterCount).toBe(0);
+
+    // 3. Bound early return: resend handoff leaves an already-bound boundScope entry untouched.
+    const m3 = new Map<string, string>();
+    let failDismissed = false;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => m3.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        if (failDismissed && k === "manut.chatgptOffer.dismissed") throw new Error("QuotaExceededError");
+        m3.set(k, v);
+      },
+      removeItem: (k: string) => {
+        m3.delete(k);
+      },
+    });
+    resetChatgptOfferForTests();
+    dismissExplicitChatgptOffer(explicitOfferScope("shop-a", "buddy", "local-bound"), true, {
+      shop: "shop-a",
+      chat: "buddy",
+      text: prompt,
+      at: 100,
+      afterDurableId: "",
+      occurrenceAfter: 0,
+    });
+    failDismissed = true;
+    reconcilePendingExplicitChatgptOffers("shop-a", "buddy", [{ id: "msg-bound", role: "user", text: prompt, ts: 101 }]);
+    const beforeResend = JSON.parse(m3.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(beforeResend).toHaveLength(1);
+    expect(beforeResend[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-bound"));
+
+    promoteHeldExplicitDismissalToPending("local-bound", {
+      afterDurableId: "",
+      occurrenceAfter: 0,
+      uncertainBefore: 0,
+      at: 300,
+      text: prompt,
+    });
+    const afterResend = JSON.parse(m3.get("manut.chatgptOffer.pendingExplicit") ?? "[]");
+    expect(afterResend).toHaveLength(1);
+    expect(afterResend[0].at).toBe(100);
+    expect(afterResend[0].boundScope).toBe(explicitOfferScope("shop-a", "buddy", "msg-bound"));
+  });
 });
 
 describe("first result and explicit request detection", () => {
