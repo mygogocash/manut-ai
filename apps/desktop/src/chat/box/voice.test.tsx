@@ -117,3 +117,62 @@ describe("what voice mode reads and where voice is offered", () => {
     expect(voiceOffered()).toBe(false);
   });
 });
+
+describe("Thai voice draft controls, retry, cancel and readiness (#1151)", () => {
+  it("shows explicit Stop and Cancel buttons while the microphone listens and announces readiness when finished", () => {
+    const listening = above({
+      mic: { kind: "listening", route: "apple" },
+      onMicStop: vi.fn(),
+      onMicCancel: vi.fn(),
+    });
+    expect(listening).toContain('data-testid="voice-mic-stop"');
+    expect(listening).toContain('data-testid="voice-mic-cancel"');
+
+    const ready = above({
+      mic: off,
+      ready: t("voice.micReady"),
+    });
+    expect(ready).toContain('data-testid="voice-ready"');
+    expect(ready).toContain('aria-live="polite"');
+    expect(words(ready)).toContain(t("voice.micReady"));
+  });
+
+  it("shows Retry on retryable refusals and keyboard fallback guidance when unsupported across all four locales", () => {
+    const retryable = above({
+      mic: off,
+      note: t("voice.err.unavailable", { lang: t("voice.lang.th") }),
+      onRetry: vi.fn(),
+    });
+    expect(retryable).toContain('data-testid="voice-retry"');
+
+    const unsupported = above({
+      mic: off,
+      note: t("voice.err.unsupported", { lang: t("voice.lang.th") }),
+      fallbackHint: t("voice.keyboardFallback"),
+    });
+    expect(unsupported).not.toContain('data-testid="voice-retry"');
+    expect(words(unsupported)).toContain(t("voice.keyboardFallback"));
+
+    for (const l of LANGS) {
+      setLang(l);
+      const liveHtml = above({
+        mic: { kind: "listening", route: "apple" },
+        onMicStop: vi.fn(),
+        onMicCancel: vi.fn(),
+      });
+      expect(words(liveHtml), l).toContain(t("voice.stop"));
+      expect(words(liveHtml), l).toContain(t("voice.cancel"));
+      expect(liveHtml, l).not.toContain("\u2014");
+
+      const doneHtml = above({
+        mic: off,
+        ready: t("voice.micReady"),
+        note: t("voice.micInterrupted"),
+        onRetry: vi.fn(),
+      });
+      expect(words(doneHtml), l).toContain(t("voice.retry"));
+      expect(words(doneHtml), l).toContain(t("voice.micReady"));
+      expect(doneHtml, l).not.toContain("\u2014");
+    }
+  });
+});
