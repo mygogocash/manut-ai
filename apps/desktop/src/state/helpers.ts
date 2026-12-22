@@ -268,23 +268,40 @@ function findLocalTwin<T extends { role?: string; kind?: string; id: string; tex
   );
 }
 
-/** Returns 1-to-1 `[localId, durableId]` pairs in creation order for every unhydrated `local-N` user row in `prevItems`
- *  that `res.messages` replaces, claiming each durable row at most once. */
-export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
-  const pairs: [string, string][] = [];
+/** Shared two-pass 1-to-1 matcher pairing unhydrated `local-N` user rows in `prevItems` to durable rows in `server`.
+ *  Durable user rows already in `prevItems` pre-claim their own server ids; Pass 1 matches non-errored local rows in
+ *  arrival order so a failed send can never steal a newer successful send's server row; Pass 2 matches remaining errored
+ *  local rows (e.g. a lost-answer send that actually reached the runtime) against unclaimed server rows. */
+function matchLocalTwins<T extends { role?: string; kind?: string; id: string; text: string; ts: number }>(
+  prevItems: readonly ChatItem[],
+  server: readonly T[],
+): Map<string, T> {
+  const matched = new Map<string, T>();
+  const serverIds = new Set(server.map((s) => s.id));
   const claimed = new Set<string>();
   for (const item of prevItems) {
-    if (item.kind === "user" && !item.id.startsWith("local-")) claimed.add(item.id);
-  }
-  for (const item of prevItems) {
-    if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
-    const twin = findLocalTwin(item, messages, claimed);
-    if (twin && twin.id !== item.id) {
-      claimed.add(twin.id);
-      pairs.push([item.id, twin.id]);
+    if (item.kind === "user" && !item.leaving && !item.id.startsWith("local-") && serverIds.has(item.id)) {
+      claimed.add(item.id);
     }
   }
-  return pairs;
+  for (const pass of [false, true] as const) {
+    for (const item of prevItems) {
+      if (item.kind !== "user" || item.held || item.leaving || !item.id.startsWith("local-")) continue;
+      if (Boolean(item.error) !== pass) continue;
+      const twin = findLocalTwin(item, server, claimed);
+      if (twin && twin.id !== item.id) {
+        claimed.add(twin.id);
+        matched.set(item.id, twin);
+      }
+    }
+  }
+  return matched;
+}
+
+/** Returns 1-to-1 `[localId, durableId]` pairs for every unhydrated `local-N` user row in `prevItems` that `res.messages`
+ *  replaces, matching non-errored rows before errored ones and claiming each durable row at most once. */
+export function hydratedLocalPairs(prevItems: readonly ChatItem[], messages: readonly ChatOpenResult["messages"][number][]): [string, string][] {
+  return [...matchLocalTwins(prevItems, messages)].map(([localId, twin]) => [localId, twin.id]);
 }
 
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
@@ -312,7 +329,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
   const lastUser = [...server].reverse().find((m) => m.kind === "user");
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
   const ids = new Set(server.map((m) => m.id));
-  const claimed = new Set<string>();
+  const localTwins = matchLocalTwins(chat.items, server);
   const lastServerTs = server.length ? server[server.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
     if (i.kind !== "user" && i.kind !== "assistant") return true;
@@ -322,7 +339,6 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     // over (`local.handoff` clears the mark) it is matched as before.
     if (i.kind === "user" && i.leaving) return true;
     if (ids.has(i.id)) {
-      claimed.add(i.id);
       const twin = server.find((s) => s.id === i.id);
       if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       return false;
@@ -335,8 +351,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     }
     if (i.kind === "user" && i.id.startsWith("local-")) {
       const sent = i.sent ?? i.text;
-      const twin = findLocalTwin(i, server, claimed);
-      if (twin) claimed.add(twin.id);
+      const twin = localTwins.get(i.id);
       // what this app already saw (the send went through) stays read until the history says when
       if (twin && i.readAt !== undefined && twin.readAt === undefined) twin.readAt = i.readAt;
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)

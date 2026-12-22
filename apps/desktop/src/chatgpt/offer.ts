@@ -54,7 +54,22 @@ let dismissedEphemeralExplicit: string[] = [];
 let pendingExplicit: PendingExplicitEntry[] | null = null;
 const trackedLocalSendsAfterPending = new Map<string, { shop: string; chat: string; hash: string }>();
 const dismissedLocalPendingEntries = new Map<string, { scope: string; entry: PendingExplicitEntry | null }>();
+const pendingRetryTarget = new Map<string, string>();
 let liveCompletedChats: string[] = [];
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function pendingEntryKey(p: PendingExplicitEntry): string {
+  return `${p.shop}\0${p.chat}\0${p.hash}\0${p.at}\0${p.afterDurableId ?? "__null__"}\0${p.occurrenceAfter}`;
+}
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -284,7 +299,7 @@ export function dismissExplicitChatgptOffer(
     const lastColon = scope.lastIndexOf(":");
     const localId = lastColon >= 0 ? scope.slice(lastColon + 1) : scope;
     if (isEphemeralMessageId(localId)) {
-      dismissedLocalPendingEntries.set(localId, { scope, entry: savedEntry });
+      setBoundedMap(dismissedLocalPendingEntries, localId, { scope, entry: savedEntry }, MAX_DISMISSED_EXPLICIT_SCOPES);
     }
     if (changed) emit();
     return;
@@ -311,24 +326,26 @@ export function noteLocalSendAfterPendingExplicit(shop: string | null, chat: str
     return e;
   });
   if (!matched) return;
-  trackedLocalSendsAfterPending.set(localId, { shop: shopKey, chat, hash });
+  setBoundedMap(trackedLocalSendsAfterPending, localId, { shop: shopKey, chat, hash }, MAX_DISMISSED_EXPLICIT_SCOPES);
   writePendingExplicit(next);
 }
 
-/** Reverses `noteLocalSendAfterPendingExplicit` when a tracked local send fails or is dropped before reaching the runtime,
- *  so failed sends never shift the tail-relative reconciliation index; also removes any in-memory dismissal and persisted
- *  pending fingerprint created for a dismissed held/failed `local-N` row itself so it cannot suppress a later identical send. */
-export function undoLocalSendAfterPendingExplicit(localId: string): void {
+/** Reverses `noteLocalSendAfterPendingExplicit` when a tracked local send is confirmed not delivered (dropped held row,
+ *  `queue.unsent`, `drafts.cleared`, `shop.switched`, or unmatched errored row on `chat.opened`), and removes the persisted
+ *  pending fingerprint for a dismissed `local-N` row itself (keeping its in-memory dismissal when `keepInMemoryDismissal` is
+ *  true so a visible errored bubble does not re-open a dismissed card). */
+export function undoLocalSendAfterPendingExplicit(localId: string, opts?: { keepInMemoryDismissal?: boolean }): void {
   let emitted = false;
   const dismissedSelf = dismissedLocalPendingEntries.get(localId);
   if (dismissedSelf) {
     dismissedLocalPendingEntries.delete(localId);
-    if (dismissedEphemeralExplicit.includes(dismissedSelf.scope)) {
+    if (!opts?.keepInMemoryDismissal && dismissedEphemeralExplicit.includes(dismissedSelf.scope)) {
       dismissedEphemeralExplicit = dismissedEphemeralExplicit.filter((s) => s !== dismissedSelf.scope);
       emitted = true;
     }
     if (dismissedSelf.entry) {
       const d = dismissedSelf.entry;
+      pendingRetryTarget.delete(pendingEntryKey(d));
       const cur = readPendingExplicit();
       const filtered = cur.filter(
         (e) =>
@@ -436,6 +453,19 @@ export function reconcilePendingExplicitChatgptOffers(
       nextRemaining.push(p);
       continue;
     }
+    const pKey = pendingEntryKey(p);
+    const boundScope = pendingRetryTarget.get(pKey);
+    if (boundScope !== undefined) {
+      // Previously matched to boundScope when writing manut.chatgptOffer.dismissed failed: only retry persisting boundScope
+      // so the retained fingerprint can never match a second identical message within ±120s.
+      if (persistDismissedExplicit(boundScope)) {
+        consumed = true;
+        pendingRetryTarget.delete(pKey);
+      } else {
+        nextRemaining.push(p);
+      }
+      continue;
+    }
     let target: { id: string; hash: string; ts: number } | undefined;
     if (p.afterDurableId === "") {
       // Start-of-chat anchor (chatLoaded was true with no preceding durable message): index across all matching-hash
@@ -471,9 +501,11 @@ export function reconcilePendingExplicitChatgptOffers(
       nextRemaining.push(p);
       continue;
     }
-    if (persistDismissedExplicit(explicitOfferScope(shop, chat, target.id))) {
+    const targetScope = explicitOfferScope(shop, chat, target.id);
+    if (persistDismissedExplicit(targetScope)) {
       consumed = true;
     } else {
+      setBoundedMap(pendingRetryTarget, pKey, targetScope, MAX_PENDING_EXPLICIT_SCOPES);
       nextRemaining.push(p);
     }
   }
@@ -618,6 +650,7 @@ export function resetChatgptOfferForTests(): void {
   pendingExplicit = null;
   trackedLocalSendsAfterPending.clear();
   dismissedLocalPendingEntries.clear();
+  pendingRetryTarget.clear();
   liveCompletedChats = [];
 }
 

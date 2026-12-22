@@ -667,19 +667,41 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     // Track local sends that arrive after an unanchored (chatLoaded === false) pending explicit dismissal so tail-relative
-    // reconciliation survives earlier unloaded messages, and undo the increment if the send fails or is dropped.
+    // reconciliation survives earlier unloaded messages, and clear confirmed unsent/dropped rows immediately. `send.failed`
+    // and `steerUnknown` drops are NOT cleared here because the message may have reached the runtime; `chat.opened` resolves them.
     if (a.type === "local.user" && !a.replay) {
       noteLocalSendAfterPendingExplicit(state.shops.current, a.bot, a.id, a.sent ?? a.text);
-    } else if (a.type === "send.failed" || a.type === "queue.drop") {
+    } else if (a.type === "queue.drop") {
+      const dropped = prev.chats[a.bot]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === a.id);
+      if (!dropped?.steerUnknown) undoLocalSendAfterPendingExplicit(a.id);
+    } else if (a.type === "queue.unsent") {
       undoLocalSendAfterPendingExplicit(a.id);
+    } else if (a.type === "drafts.cleared" || a.type === "shop.switched") {
+      for (const chat of Object.values(prev.chats)) {
+        for (const item of chat.items) {
+          if (item.kind === "user" && (item.held || item.leaving) && !item.steerUnknown) {
+            undoLocalSendAfterPendingExplicit(item.id);
+          }
+        }
+      }
     }
     // Reconcile any dismissed unhydrated local-N explicit ChatGPT offer onto its durable runtime id when history hydrates
-    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened).
+    // (both same-run local rows and pre-hydration dismissals persisted across a reload before chat.opened). Errored local rows
+    // with no server twin are confirmed non-delivered so their pending fingerprints/afterCount bumps are cleared here while
+    // keeping their in-memory dismissal so the errored bubble stays suppressed on screen.
     if (a.type === "chat.opened") {
       const prevItems = prev.chats[a.bot]?.items;
       if (prevItems?.length) {
-        for (const [localId, durableId] of hydratedLocalPairs(prevItems, a.res.messages)) {
+        const pairs = hydratedLocalPairs(prevItems, a.res.messages);
+        const matchedLocalIds = new Set<string>();
+        for (const [localId, durableId] of pairs) {
+          matchedLocalIds.add(localId);
           reconcileExplicitChatgptOfferId(state.shops.current, a.bot, localId, durableId);
+        }
+        for (const item of prevItems) {
+          if (item.kind === "user" && isEphemeralMessageId(item.id) && Boolean(item.error) && !matchedLocalIds.has(item.id)) {
+            undoLocalSendAfterPendingExplicit(item.id, { keepInMemoryDismissal: true });
+          }
         }
       }
       reconcilePendingExplicitChatgptOffers(state.shops.current, a.bot, a.res.messages);
@@ -1262,12 +1284,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       r = await bridge.request("shops.list", {});
     } catch (e) {
       // A runtime that says the person is signed out holds no shop of theirs: the account row and the switcher stop naming
-      // them (a deleted account's shop above all, item 124). Confirmed signed-out or op-less workspace-less runtimes also mark
-      // shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list as it was.
+      // them (a deleted account's shop above all, item 124). Confirmed signed-out or `unknown_op` workspace-less runtimes also
+      // mark shops.loaded = true so UI waiting on workspace discovery settles. Any other refusal keeps the list and loaded state as-is.
       const code = (e as { code?: unknown } | null)?.code;
       if (
         (code === "signed_out" && (state.shops.list.length > 0 || !state.shops.loaded)) ||
-        ((code === "unknown_op" || code === "method_not_found" || code === "not_found") && !state.shops.loaded)
+        (code === "unknown_op" && !state.shops.loaded)
       ) {
         dispatch({ type: "shops", list: [], current: null, left: state.shops.left });
       }
