@@ -15,6 +15,6 @@ export const signin: Record<keyof typeof en, string> = {
   "signin.signOut.title": "要在这台电脑上退出登录吗？",
   "signin.signOut.body": "团队会继续工作。退出登录只会影响这台电脑。",
   "signin.signOut.builds": "这台 Mac 上 Kit 的构建将会暂停。",
-  "signin.signOut.stay": "留在这里",
+  "signin.signOut.stay": "保持登录",
   "signin.signOut.signingOut": "正在退出登录…",
 };

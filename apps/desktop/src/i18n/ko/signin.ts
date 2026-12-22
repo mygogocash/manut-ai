@@ -15,6 +15,6 @@ export const signin: Record<keyof typeof en, string> = {
   "signin.signOut.title": "이 컴퓨터에서 로그아웃할까요?",
   "signin.signOut.body": "팀은 계속 일해요. 이 컴퓨터에서만 로그아웃돼요.",
   "signin.signOut.builds": "이 Mac의 Kit 빌드는 일시 중지돼요.",
-  "signin.signOut.stay": "머무르기",
+  "signin.signOut.stay": "로그인 유지",
   "signin.signOut.signingOut": "로그아웃하는 중…",
 };

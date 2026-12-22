@@ -274,7 +274,7 @@ describe("checking the address as the person leaves the field (item 370)", () =>
     expect(flow.get().notice).toBeNull();
   });
 
-  it("does not emit a duplicate update when blur runs twice, and does nothing while sending or on the code step", async () => {
+  it("does not emit a duplicate update when blur runs twice, and does nothing on the code step", async () => {
     const { backend } = fakeBackend();
     const { flow } = flowOf(backend);
     let ticks = 0;

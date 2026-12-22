@@ -12,7 +12,7 @@ export const signin = {
   // Sign-in polite announcement and Sign out ask (item 370, flows/account.md)
   "signin.announced": "Signed in",
   "signin.signOut.title": "Sign out on this computer?",
-  "signin.signOut.body": "Your team keeps working. Signing out leaves this computer only.",
+  "signin.signOut.body": "Your team keeps working. Only this computer is signed out.",
   "signin.signOut.builds": "Kit's builds on this Mac will pause.",
   "signin.signOut.stay": "Stay",
   "signin.signOut.signingOut": "Signing out…",

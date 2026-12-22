@@ -2,7 +2,7 @@
 // Item 370 (flows/account.md): Sign out asks "Sign out, or Stay" with focus starting on Stay and adds "Kit's builds on
 // this Mac will pause." when Run as a machine is on; EmailSignIn focuses the Email field on load, validates on blur,
 // and announces "Signed in" in a pre-mounted polite live region once sign-in lands.
-import { act, createElement as h } from "react";
+import { act, createElement as h, useEffect, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
@@ -174,7 +174,7 @@ vi.mock("./MakeShop", () => ({ MakeShop: () => null, makeShopOffer: () => null }
 
 import { DeveloperPage } from "./DeveloperPage";
 import { EmailSignIn } from "./EmailSignIn";
-import { SignInPanel } from "./SignInPanel";
+import { SignInPanel, useSignOutAsk } from "./SignInPanel";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -187,6 +187,18 @@ function key(k: string, opts: { shiftKey?: boolean } = {}) {
     document.dispatchEvent(ev);
   });
   return ev;
+}
+
+/** Simulates keyboard Enter on the currently focused button, as a browser does: fires keydown("Enter") on the focused
+ *  button and activates click() only if the dialog did not cancel the keydown event. */
+function pressEnterOnFocused() {
+  const active = document.activeElement as HTMLElement | null;
+  expect(active?.tagName).toBe("BUTTON");
+  const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+  act(() => {
+    active!.dispatchEvent(ev);
+    if (!ev.defaultPrevented) active!.click();
+  });
 }
 
 function setInputValue(el: HTMLInputElement, value: string) {
@@ -222,7 +234,7 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
     expect(dlg).not.toBeNull();
     expect(dlg?.getAttribute("role")).toBe("alertdialog");
     expect(dlg?.getAttribute("aria-modal")).toBe("true");
-    expect(q("signout-body")?.textContent).toBe("Your team keeps working. Signing out leaves this computer only.");
+    expect(q("signout-body")?.textContent).toBe("Your team keeps working. Only this computer is signed out.");
     expect(q("signout-builds")).toBeNull();
 
     // Focus starts on Stay.
@@ -257,14 +269,45 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
     expect(env.signOutCalls).toBe(0);
     expect(document.activeElement).toBe(trigger);
 
-    // Clicking the backdrop veil also stays signed in and returns focus.
+    // Clicking the backdrop veil prevents default browser focus clear, stays signed in, and returns focus.
     act(() => trigger.click());
+    const veilDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
     act(() => {
-      q("signout-ask-veil")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      q("signout-ask-veil")!.dispatchEvent(veilDown);
     });
+    expect(veilDown.defaultPrevented).toBe(true);
     expect(q("signout-ask")).toBeNull();
     expect(env.signOutCalls).toBe(0);
     expect(document.activeElement).toBe(trigger);
+
+    // Keyboard-only Enter on Stay (focused by default) closes without signing out and returns focus to trigger.
+    act(() => trigger.click());
+    expect(document.activeElement).toBe(q("signout-stay"));
+    pressEnterOnFocused();
+    expect(q("signout-ask")).toBeNull();
+    expect(env.signOutCalls).toBe(0);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("supports keyboard-only Shift+Tab and Enter on Sign out to confirm sign-out once", async () => {
+    act(() => root.render(h(SignInPanel, { noApi: "signin.noApi" })));
+    const trigger = q("dev-sign-out") as HTMLButtonElement;
+    act(() => trigger.focus());
+    act(() => trigger.click());
+    expect(document.activeElement).toBe(q("signout-stay"));
+
+    key("Tab", { shiftKey: true });
+    expect(document.activeElement).toBe(q("signout-confirm"));
+    pressEnterOnFocused();
+    expect(env.signOutCalls).toBe(1);
+    expect(document.activeElement).toBe(q("signout-confirm"));
+
+    await act(async () => {
+      env.setSession(SIGNED_OUT);
+      env.signOutDeferred!.resolve({ revoked: true });
+    });
+    expect(q("signout-ask")).toBeNull();
+    expect(document.activeElement).toBe(q("dev-email-address"));
   });
 
   it("says Kit's builds on this Mac will pause when Run as a machine is on, including when loaded on open", () => {
@@ -282,12 +325,16 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
     expect(q("signout-builds")?.textContent).toBe("Kit's builds on this Mac will pause.");
   });
 
-  it("signs out once on confirm, ignores duplicate clicks and Escape while busy without dropping focus, and focuses Email after signing out", async () => {
+  it("signs out once on confirm, ignores duplicate clicks in one tick and Escape/veil while busy without dropping focus, and focuses Email after signing out", async () => {
     act(() => root.render(h(SignInPanel, { noApi: "signin.noApi" })));
     act(() => q("dev-sign-out")!.click());
     const confirm = q("signout-confirm") as HTMLButtonElement;
     act(() => confirm.focus());
-    act(() => confirm.click());
+    // Two clicks in a single act() before React re-renders exercise the synchronous busyRef guard.
+    act(() => {
+      confirm.click();
+      confirm.click();
+    });
 
     expect(env.signOutCalls).toBe(1);
     expect(confirm.textContent).toBe("Signing out…");
@@ -296,14 +343,20 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
     // Focus stays on the button rather than dropping to document.body while signing out.
     expect(document.activeElement).toBe(confirm);
 
-    // Second click, Stay click, and Escape do nothing while in flight.
+    // Another click, Stay click, backdrop mousedown, and Escape do nothing while in flight, and backdrop mousedown is prevented.
     act(() => confirm.click());
     act(() => q("signout-stay")!.click());
+    const busyVeilDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    act(() => {
+      q("signout-ask-veil")!.dispatchEvent(busyVeilDown);
+    });
+    expect(busyVeilDown.defaultPrevented).toBe(true);
     key("Escape");
     expect(env.signOutCalls).toBe(1);
     expect(q("signout-ask")).not.toBeNull();
+    expect(document.activeElement).toBe(confirm);
 
-    // Once sign-out finishes (API not reached), the signed-out notice shows and Email is focused.
+    // Once sign-out finishes (API not reached), the signed-out notice shows and Email is focused after the mount microtask.
     await act(async () => {
       env.setSession(SIGNED_OUT);
       env.signOutDeferred!.resolve({ revoked: false });
@@ -313,7 +366,7 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
     expect(document.activeElement).toBe(q("dev-email-address"));
   });
 
-  it("closes the ask automatically if the session ends externally, and drops a late answer after unmount", async () => {
+  it("closes the ask automatically if the session ends externally, and does not call onRevoked after unmount", async () => {
     act(() => root.render(h(SignInPanel, { noApi: "signin.noApi" })));
     act(() => q("dev-sign-out")!.click());
     expect(q("signout-ask")).not.toBeNull();
@@ -322,13 +375,20 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
     expect(q("signout-ask")).toBeNull();
     expect(env.signOutCalls).toBe(0);
 
-    // Unmount while sign-out is in flight: resolving afterwards must not throw or touch state.
-    act(() => env.setSession(SIGNED_IN));
-    act(() => q("dev-sign-out")!.click());
-    act(() => q("signout-confirm")!.click());
+    // Probe useSignOutAsk directly with a spy onRevoked: unmounting while signOut() is pending must drop the late answer.
+    const onRevoked = vi.fn();
+    let probe: ReturnType<typeof useSignOutAsk> | null = null;
+    function Probe() {
+      probe = useSignOutAsk("https://api.example.com", true, onRevoked);
+      return null;
+    }
+    act(() => root.render(h(Probe)));
+    act(() => probe!.ask());
+    act(() => probe!.confirm());
     const pending = env.signOutDeferred!;
     act(() => root.unmount());
     await act(async () => pending.resolve({ revoked: false }));
+    expect(onRevoked).not.toHaveBeenCalled();
     root = createRoot(host);
   });
 
@@ -369,8 +429,10 @@ describe("Sign out ask (item 370, flows/account.md)", () => {
 });
 
 describe("EmailSignIn focus on load, blur validation, and polite Signed in announcement (item 370)", () => {
-  it("focuses the Email field on load when nothing else holds focus, and leaves focus alone when a Settings tab or search field holds it", () => {
-    act(() => root.render(h(EmailSignIn, { origin: null, held: false })));
+  it("focuses the Email field on load when nothing else holds focus, leaves focus on an already-focused tab, and lets a parent SettingsWindow claim tab focus first", async () => {
+    await act(async () => {
+      root.render(h(EmailSignIn, { origin: null, held: false }));
+    });
     expect(document.activeElement).toBe(q("dev-email-address"));
 
     // Unmount, place focus on an external Settings tab, and mount again: do not steal focus.
@@ -382,15 +444,43 @@ describe("EmailSignIn focus on load, blur validation, and polite Signed in annou
       tab.focus();
       expect(document.activeElement).toBe(tab);
       root = createRoot(host);
-      act(() => root.render(h(EmailSignIn, { origin: null, held: false })));
+      await act(async () => {
+        root.render(h(EmailSignIn, { origin: null, held: false }));
+      });
       expect(document.activeElement).toBe(tab);
     } finally {
       tab.remove();
     }
+
+    // Mount under a parent that mirrors SettingsWindow's effect: focuses its selected tab when nothing inside holds focus.
+    // Because child effects run before parent effects, EmailSignIn defers its mount focus by a microtask so the tab wins.
+    act(() => root.unmount());
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    expect(document.activeElement).toBe(document.body);
+    function SettingsWindowParent() {
+      const box = useRef<HTMLDivElement>(null);
+      useEffect(() => {
+        const own = box.current;
+        if (own && !own.contains(document.activeElement)) own.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+      }, []);
+      return h(
+        "div",
+        { ref: box },
+        h("button", { type: "button", role: "tab", "aria-selected": "true", "data-testid": "parent-tab" }, "General"),
+        h(EmailSignIn, { origin: null, held: false }),
+      );
+    }
+    root = createRoot(host);
+    await act(async () => {
+      root.render(h(SettingsWindowParent));
+    });
+    expect(document.activeElement).toBe(q("parent-tab"));
   });
 
-  it("validates a non-empty bad email on blur, stays quiet on empty blur or valid email, and clears on edit", () => {
-    act(() => root.render(h(EmailSignIn, { origin: null, held: false })));
+  it("validates a non-empty bad email on blur, stays quiet on empty blur or valid email, and clears on edit", async () => {
+    await act(async () => {
+      root.render(h(EmailSignIn, { origin: null, held: false }));
+    });
     const input = q("dev-email-address") as HTMLInputElement;
     expect(document.activeElement).toBe(input);
 

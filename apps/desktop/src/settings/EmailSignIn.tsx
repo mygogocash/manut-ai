@@ -237,22 +237,36 @@ function shouldFocusOnLoad(root: HTMLFormElement): boolean {
   return at.id === "frun-title";
 }
 
-/** Puts the keyboard where the next thing to type is: the Email box on load (when nothing else holds focus), the code box
- *  once a code is on its way and again after each try that did not sign in, and the Email box when the person goes back or
- *  an ask for a code did not go through. */
+/** Puts the keyboard where the next thing to type is: the Email box on load (after parent effects such as
+ *  SettingsWindow's tab-focus effect have run, and only when nothing else claimed focus), the code box once a code is
+ *  on its way and again after each try that did not sign in, and the Email box when the person goes back or an ask for
+ *  a code did not go through. */
 function useFocusMoves(form: RefObject<HTMLFormElement | null>, s: EmailFlowState): void {
-  const before = useRef<EmailFlowState | null>(null);
+  const latest = useRef(s);
+  latest.current = s;
+  useEffect(() => {
+    // React runs child effects before parent effects, so wait one microtask before claiming mount focus; SettingsWindow
+    // focuses its active tab synchronously in its own effect, and re-checking here lets that tab keep focus.
+    let alive = true;
+    queueMicrotask(() => {
+      if (!alive) return;
+      const cur = form.current;
+      const state = latest.current;
+      if (!cur || cur.closest("[inert]") || state.step !== "email" || state.busy !== null) return;
+      if (shouldFocusOnLoad(cur)) cur.querySelector<HTMLInputElement>('[data-testid="dev-email-address"]')?.focus();
+    });
+    return () => {
+      alive = false;
+    };
+  }, [form]);
+
+  const before = useRef(s);
   useEffect(() => {
     const was = before.current;
     before.current = s;
     const root = form.current;
-    if (!root || root.closest("[inert]")) return;
+    if (!root || root.closest("[inert]") || was === s) return;
     const box = (id: string) => root.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
-    if (was === null) {
-      if (s.step === "email" && s.busy === null && shouldFocusOnLoad(root)) box("dev-email-address")?.focus();
-      return;
-    }
-    if (was === s) return;
     if (s.step === "code" && s.busy === null && (was.step !== "code" || was.busy !== null)) box("dev-email-code")?.focus();
     else if (s.step === "email" && s.busy === null && (was.step !== "email" || was.busy === "sending")) box("dev-email-address")?.focus();
   }, [form, s]);
