@@ -22,6 +22,7 @@ import { filterMade, latestEvent, type MadeChip, type MadeState } from "./made";
 import type { ChangeNote, ChangeState } from "./madeChanges";
 import { changedSince, linksOf, linkWhenText, markText, unsourcedLinks, type LinkNotice, type LinkStopState, type MadeLinksState } from "./madeLinks";
 import { ResultRevisionCompare, type ResultRevisionNotice } from "./ResultRevisionCompare";
+import type { MenuPriceReviewState } from "./menuPriceCheck";
 import { versionLabelOf, type ResultRevisionThread } from "./resultRevisions";
 
 const CHIPS: readonly MadeChip[] = ["all", ...MADE_KINDS];
@@ -67,6 +68,7 @@ export interface MadeRevisionsProps {
   notice: ResultRevisionNotice | null;
   comparePair: { readonly itemId: string; readonly leftRev: number; readonly rightRev: number } | null;
   authorized: boolean;
+  menuPriceStateFor?: (item: MadeItem) => MenuPriceReviewState | null;
   onRequestChange: (item: MadeItem, note: string) => void;
   onAccept: (item: MadeItem, targetRev: number, seenLatestRev: number) => void;
   onCompare: (item: MadeItem, leftRev: number, rightRev: number) => void;
@@ -641,6 +643,7 @@ function Canvas(p: MadeViewProps & { item: MadeItem; practice: boolean; readyLin
             authorized={p.revisions.authorized}
             notice={p.revisions.notice}
             comparePair={pair}
+            menuPriceState={p.revisions.menuPriceStateFor?.(item) ?? null}
             onRequestChange={(note) => p.revisions?.onRequestChange(item, note)}
             onAccept={(targetRev, seenLatestRev) => p.revisions?.onAccept(item, targetRev, seenLatestRev)}
             onOpenCompare={(leftRev, rightRev) => p.revisions?.onCompare(item, leftRev, rightRev)}
