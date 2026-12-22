@@ -106,6 +106,18 @@ export class MadeLoader {
     this.set({ ...s, items: s.items.map((i) => (i.id === id ? { ...i, title: name } : i)) });
   }
 
+  /** Updates the private promotional draft text of item `id` in workspace `shop` without altering its publish status. */
+  updatedDraftText(shop: string, id: string, text: string): void {
+    const s = this.state;
+    if (s.kind !== "ready" || s.shop !== shop) return;
+    this.set({
+      ...s,
+      items: s.items.map((i) =>
+        i.id === id && i.body && i.body.format !== "rows" ? { ...i, body: { ...i.body, text } } : i,
+      ),
+    });
+  }
+
   /** Item `id` of workspace `shop` deleted (item 237q2), taken off the list as it is, only while the list is that workspace's. */
   removed(shop: string, id: string): void {
     const s = this.state;
