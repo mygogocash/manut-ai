@@ -94,7 +94,7 @@ export function ResultRevisionCompare({
       : [];
 
   const isSelectedAccepted = activeEntry !== null && thread.acceptedRev === activeEntry.rev;
-  const canAcceptSelected = activeEntry !== null && activeEntry.status !== "failed" && !isSelectedAccepted;
+  const canAcceptSelected = authorized && activeEntry !== null && activeEntry.status !== "failed" && !isSelectedAccepted;
 
   const toggleCompare = () => {
     if (!canCompare) return;
@@ -112,6 +112,7 @@ export function ResultRevisionCompare({
   };
 
   const submitChange = () => {
+    if (!authorized) return;
     const trimmed = draftNote.trim();
     if (!trimmed) return;
     onRequestChange(trimmed);
@@ -176,7 +177,10 @@ export function ResultRevisionCompare({
       <div className="rev-actions">
         <Button
           kind="secondary"
-          onClick={() => setRequestOpen((open) => !open)}
+          disabled={!authorized}
+          onClick={() => {
+            if (authorized) setRequestOpen((open) => !open);
+          }}
           testId="made-rev-request-btn"
         >
           {t("made.rev.requestBtn")}
@@ -218,7 +222,7 @@ export function ResultRevisionCompare({
         {t("made.rev.boundary")}
       </p>
 
-      {requestOpen && (
+      {authorized && requestOpen && (
         <form
           className="rev-form"
           data-testid="made-rev-form"
@@ -259,7 +263,7 @@ export function ResultRevisionCompare({
             <strong className="rev-title">
               {t("made.rev.compareTitle", { left: leftEntry.label, right: rightEntry.label })}
             </strong>
-            {thread.acceptedRev !== rightEntry.rev && rightEntry.status !== "failed" && (
+            {authorized && thread.acceptedRev !== rightEntry.rev && rightEntry.status !== "failed" && (
               <Button
                 kind="primary"
                 onClick={() => onAccept(rightEntry.rev, thread.latestRev)}

@@ -444,8 +444,8 @@ export function ArtifactsPage() {
   linkStopRef.current = linkStop;
   const bots = useStore().bots;
   const shops = useStore().shops;
-  const revisionAuthorized = !helpedShop(shops);
-  const reviewerName = shops.list.find((s) => s.id === viewing)?.owner ?? "";
+  const revisionAuthorized = shops?.list ? !helpedShop(shops) : true;
+  const reviewerName = shops?.list?.find((s) => s.id === viewing)?.owner ?? "";
   // What the team made (item 237q): read for the workspace shown, again when it changes; a read for the one before is dropped.
   const [made, setMade] = useState<MadeState>({ kind: "reading" });
   const [chip, setChip] = useState<MadeChip>("all");
@@ -1034,6 +1034,7 @@ export function ArtifactsPage() {
   };
 
   const requestItemRevision = (item: MadeItem, note: string) => {
+    if (!revisionAuthorized) return;
     const now = Date.now();
     const cur = threadForItem(item);
     const req = requestRevisionChange(cur, { note, actor: reviewerName, at: now });
@@ -1058,6 +1059,7 @@ export function ArtifactsPage() {
   };
 
   const acceptItemRevision = (item: MadeItem, targetRev: number, seenLatestRev: number) => {
+    if (!revisionAuthorized) return;
     const cur = threadForItem(item);
     const outcome = acceptRevision(cur, {
       shopId: unreadShopId,

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { MadeItem } from "../runtime/made";
 import { ResultRevisionCompare } from "./ResultRevisionCompare";
-import { acceptRevision, applyRevisionResponse, createInitialRevisionThread } from "./resultRevisions";
+import { applyRevisionResponse, createInitialRevisionThread } from "./resultRevisions";
 
 const NOW = Date.UTC(2026, 11, 23, 3, 0, 0);
 
@@ -115,16 +115,26 @@ describe("ResultRevisionCompare (#1158)", () => {
     expect(el.querySelector('[data-testid="made-rev-history"]')?.querySelectorAll("li").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("explains restricted or unavailable sources without rendering restricted content", () => {
+  it("explains restricted or unavailable sources without rendering restricted content and gates write controls fail-closed", () => {
     const t0 = createInitialRevisionThread("shop-a", ITEM, "Ton", { nowMs: NOW });
-    const accepted = acceptRevision(t0, { shopId: "shop-a", targetRev: 1, seenLatestRev: 1, reviewer: "Owner", at: NOW + 10 });
+    const v2 = applyRevisionResponse(t0, {
+      shopId: "shop-a",
+      rev: 2,
+      summary: "Unaccepted v2 draft",
+      previewText: "Logo: 18,500 (5 days)",
+      author: "Ton",
+      at: NOW + 10,
+    });
+    const onRequestChange = vi.fn();
+    const onAccept = vi.fn();
     const el = mount(
       <ResultRevisionCompare
-        thread={accepted.state}
+        thread={v2.state}
         nowMs={NOW + 1000}
         authorized={false}
-        onRequestChange={() => {}}
-        onAccept={() => {}}
+        comparePair={{ leftRev: 1, rightRev: 2 }}
+        onRequestChange={onRequestChange}
+        onAccept={onAccept}
         onOpenCompare={() => {}}
         onCloseCompare={() => {}}
         onReturnSource={() => {}}
@@ -135,6 +145,19 @@ describe("ResultRevisionCompare (#1158)", () => {
     const gap = el.querySelector('[data-testid="made-rev-source-gap"]');
     expect(gap?.getAttribute("data-status")).toBe("restricted");
     expect(gap?.textContent).toContain("restricted");
-    expect(el.querySelector<HTMLButtonElement>('[data-testid="made-rev-accept-btn"]')?.disabled).toBe(true);
+    // Unaccepted draft with authorized=false: both Request change and Accept are disabled, and compare-accept is hidden.
+    const acceptBtn = el.querySelector<HTMLButtonElement>('[data-testid="made-rev-accept-btn"]');
+    const reqBtn = el.querySelector<HTMLButtonElement>('[data-testid="made-rev-request-btn"]');
+    expect(acceptBtn?.disabled).toBe(true);
+    expect(reqBtn?.disabled).toBe(true);
+    expect(el.querySelector('[data-testid="made-rev-compare-accept"]')).toBeNull();
+
+    act(() => {
+      acceptBtn?.click();
+      reqBtn?.click();
+    });
+    expect(onAccept).not.toHaveBeenCalled();
+    expect(onRequestChange).not.toHaveBeenCalled();
+    expect(el.querySelector('[data-testid="made-rev-form"]')).toBeNull();
   });
 });
