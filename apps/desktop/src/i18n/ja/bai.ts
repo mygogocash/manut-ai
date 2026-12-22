@@ -71,4 +71,12 @@ export const bai: Record<keyof typeof en, string> = {
   "bai.h.alreadySent": "このメッセージは一度送信済みのため、もう一度は送っていません。もう一度聞くには、新しいメッセージを送ってください。",
   "bai.h.refused": "Manut AI はこのメッセージを受け付けられませんでした。もう一度送るか、Settings › Manut の AI で別の方法を選んでください。",
   "bai.h.noFiles": "ファイルの添付はコーディングエージェントで使えます。Manut AI の無料枠では、テキストをメッセージに貼り付けてください。",
+  // UX G03 (#1112): Practice sample route, locked keychain refusal, and Connected routing note
+  "bai.sample": "練習サンプル",
+  "bai.sampleHint": "練習モードに内蔵されたサンプル回答のみを使います。AI プロバイダーには接続しません。",
+  "bai.sampleWho": "練習サンプル",
+  "bai.sampleAnswer": "練習サンプルの回答です。AI プロバイダーには接続しておらず、このコンピューターの外に何も送られていません。実際の回答には、設定 › Manut の AI でご自身の AI キーまたはコーディングエージェントを選んでください。",
+  "bai.sampleNoFiles": "練習サンプルの回答では添付ファイルを読み取れません。ファイルを扱うにはコーディングエージェントを選ぶか、本文にテキストを貼り付けてください。",
+  "bai.err.keychainLocked": "このコンピューターのキーチェーンがロックされているか利用できないため、保存された AI キーを読み取れませんでした。ロックを解除して再試行するか、別の経路を選んでください。",
+  "bai.connectedNote": "接続済みワークスペースのチャットは現在、ここで選んだ経路ではなく Manut AI のサービスで回答します。",
 };

@@ -1,5 +1,5 @@
 import { Button } from "@manut/ui-kit";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import { getHost } from "../sessions/host";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
@@ -16,6 +16,7 @@ import { PAGE_ROWS } from "./fileTree";
 import { DOUBLE_CLICK_MS, FILES_TREE_PX, isFolded } from "./filesLayout";
 import { FileActions } from "./fileEdit";
 import { FileActionDialog } from "./FileActions";
+import { setLaneFileActionHold } from "./laneViewHold";
 import { ReadOnlyFile } from "./ReadOnlyFile";
 import { neighbourOf } from "./tabRules";
 import "./filesplit.css";
@@ -179,6 +180,13 @@ export function LaneFiles({ dir, mark, running = false }: { dir: string | null; 
     if (from && path) renameFileTab(dir, from.path, path);
     if (path) await showFile(dir, path, host, "keep"); else forgetFile(dir);
   }), [dir, host]);
+  const actionState = useSyncExternalStore(actions.subscribe, actions.get, actions.get);
+  const fileActionActive = actionState !== null;
+  useEffect(() => {
+    if (!dir || !fileActionActive) return;
+    setLaneFileActionHold(dir, true);
+    return () => setLaneFileActionHold(dir, false);
+  }, [dir, fileActionActive]);
   useEffect(() => () => { request.current++; }, [dir]);
   const editorHost = useMemo(() => ({
     editors: host.editors?.bind(host),

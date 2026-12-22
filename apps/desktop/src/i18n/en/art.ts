@@ -71,4 +71,7 @@ export const art = {
   // the third switch: a chat with Manut shared as a read-only link for seven days (gap-share-chat)
   "art.set.chats": "Allow sharing chats by link",
   "art.set.chatsHint": "Share a chat with Manut as a read-only link anyone with the URL can open for 7 days, from Share… in its menu. Each one is asked first, and amounts, phone numbers, emails and handles are left out unless you include them, but a name written in plain words can still show. While this is off, Share… offers nothing and nothing is sent.",
+  // which item the team made, and which version of it, a page published from it is (item 1132a, src/runtime/artifactAsks.ts)
+  "art.ask.source": "From “{item}” · version of {day}, {time}",
+  "art.err.source": "This item cannot be shared: Manut AI could not tell which item and version it is.",
 };

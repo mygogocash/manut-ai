@@ -1082,32 +1082,41 @@ fn withheld(e: &Entry, is_marked: Option<bool>) -> Option<&'static str> {
     }
 }
 
-/// Adds a server, or changes one (`draft.adding`). Everything is checked before anything is written. Then the secret values
-/// go to the keychain, each sealed to where it goes ([`seal_of`]), the secrets the entry no longer names leave it, and the file
-/// is written last, so a refusal leaves the list as it was; a server that could not be written leaves no item of its own in the
-/// keychain.
-///
-/// A value left empty keeps the one that is kept, so the save reads it to check its seal. One sealed to the entry as the list
-/// had it is sealed again to the entry as it is now: a change made here, in Settings, is the person's. One sealed to anything
-/// else is not kept, and the person types it again (`secrets.value_again`): its server was changed outside the app, which a
-/// save must not take as the person's choice of where the value goes, or it was saved by slice a, before values were sealed,
-/// or by a save that did not finish. Listing never reads a value, and a save reads only the kept values of the server it saves.
-///
-/// Every save is a new generation ([`Entry::generation`]): each of the server's values is sealed again with it, a typed one and
-/// a kept one alike, and the file that names the generation is written last. Until then no value of this save goes anywhere,
-/// and once it is written every value carries it, so a session gets the values of one finished save, never some of each.
-///
-/// An Edit carries the digest its form was drawn from ([`Draft::digest`]); one that is not the server's digest now is refused
-/// (`form.list_changed`) before anything is read.
-///
-/// A name cannot be changed (it keys the keychain items and every agent's tool names), nor what a server is (a program or an
-/// address): remove it and add it again.
-pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
-    if !cx.available {
-        return Err(no("form", "unavailable"));
+/// Validates the fields without I/O and returns the secret names, normalising a bearer token's name.
+fn checked_fields(draft: &Draft, kept: &[String]) -> Checked<Vec<String>> {
+    check_name(&draft.name)?;
+    match draft.kind {
+        Kind::Program => {
+            check_program_syntax(&draft.program)?;
+            check_args(&draft.args)?;
+        }
+        Kind::Address => check_address(&draft.address)?,
     }
-    let (_one_at_a_time, _across, mut servers) = for_a_change(cx)?;
+    // The secrets' names: a bearer token is the one secret [`BEARER`] whatever the row said.
+    let names: Vec<String> = if draft.bearer {
+        if draft.secrets.len() != 1 && draft.kind == Kind::Address {
+            return Err(no("secrets", "bearer_count"));
+        }
+        vec![BEARER.to_string()]
+    } else {
+        draft.secrets.iter().map(|s| s.name.clone()).collect()
+    };
+    check_secret_names(draft.kind, draft.bearer, &names)?;
+    for (i, secret) in draft.secrets.iter().enumerate() {
+        let row = (i + 1).to_string();
+        if !secret.value.is_empty() {
+            if let Err(why) = check_value(draft.kind, draft.bearer, &secret.value) {
+                return Err(no("secrets", why).with(row));
+            }
+        } else if !kept.contains(&names[i]) {
+            return Err(no("secrets", "value_missing").with(row));
+        }
+    }
+    Ok(names)
+}
 
+/// Checks `draft` against the existing list `servers` and agent names (`cx.agents`), shared by [`save`] and [`check`].
+fn check_list_entry(cx: &Context, servers: &[Entry], draft: &Draft) -> Checked<(Option<usize>, Option<Entry>)> {
     check_name(&draft.name)?;
     let at = servers.iter().position(|e| e.name == draft.name);
     let old: Option<Entry> = at.map(|i| servers[i].clone());
@@ -1130,79 +1139,126 @@ pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
     // An Edit is of the server as the page was shown it. Another copy of the app may have saved it since (a new address and the
     // token for it), and this form's empty values would then keep that copy's values and seal them to what this form still
     // names. So an Edit whose server is not the one its form was drawn from is refused before any value is read, and the page
-    // shows the list as it is now (`form.list_changed`). The lock above makes the comparison and the write one step.
+    // shows the list as it is now (`form.list_changed`).
     if old.as_ref().is_some_and(|o| draft.digest != recipient(o)) {
         return Err(no("form", "list_changed"));
     }
     if old.as_ref().is_some_and(|o| o.kind != draft.kind) {
         return Err(no("kind", "fixed"));
     }
+    Ok((at, old))
+}
 
-    match draft.kind {
-        Kind::Program => {
-            check_program_syntax(&draft.program)?;
-            if (cx.runnable)(&draft.program).is_none() {
-                return Err(no("program", "not_found"));
-            }
-            check_args(&draft.args)?;
-        }
-        Kind::Address => check_address(&draft.address)?,
-    }
-
-    // The secrets' names: a bearer token is the one secret [`BEARER`] whatever the row said.
-    let names: Vec<String> = if draft.bearer {
-        if draft.secrets.len() != 1 && draft.kind == Kind::Address {
-            return Err(no("secrets", "bearer_count"));
-        }
-        vec![BEARER.to_string()]
-    } else {
-        draft.secrets.iter().map(|s| s.name.clone()).collect()
-    };
-    check_secret_names(draft.kind, draft.bearer, &names)?;
-
-    // The entry as it will be kept, whose values are sealed to it, with this save's own generation.
-    let generation = new_generation().ok_or_else(|| no("form", "failed"))?;
-    let now = (cx.now)();
-    let mut entry = Entry {
+/// Build the same entry for the size preview and the save. Only Save computes the real seal and mark.
+fn entry_for(draft: &Draft, names: Vec<String>, old: Option<&Entry>, now: u64, generation: String) -> Entry {
+    Entry {
         name: draft.name.clone(),
         kind: draft.kind,
         program: if draft.kind == Kind::Program { draft.program.clone() } else { String::new() },
         args: if draft.kind == Kind::Program { draft.args.clone() } else { Vec::new() },
         address: if draft.kind == Kind::Address { draft.address.clone() } else { String::new() },
         bearer: draft.bearer,
-        secrets: names.clone(),
+        secrets: names,
         sealed: String::new(),
         generation,
-        on: old.as_ref().is_none_or(|o| o.on),
-        added: old.as_ref().map_or(now, |o| o.added),
-        changed: now.max(old.as_ref().map_or(0, |o| o.added)),
+        on: old.is_none_or(|o| o.on),
+        added: old.map_or(now, |o| o.added),
+        changed: now.max(old.map_or(0, |o| o.added)),
         mark: String::new(),
-    };
-    entry.sealed = recipient(&entry);
+    }
+}
 
-    // A value left empty keeps the one that is kept, if one is: a secret that was not on the entry, or that signed in another
-    // way (a header before, a bearer token now), has none to keep and so needs a value. A kept value sealed to the entry as the
-    // list has it is sealed again below to this save's entry, as every value of the server is, so all of them carry one
-    // generation; any other is typed again. None can be sealed to this save's entry already: its generation is new.
+/// Checks `draft`'s format, name rules, runnable program presence, kept secret presence, and file-size cap without taking
+/// [`for_a_change`], calling [`new_generation`], calling [`Vault::value`]/[`Vault::put`]/[`Vault::clear`], writing any file,
+/// starting any program, or logging anything (UX U05). Kept secret rows use [`Vault::kept`] alone.
+pub fn check(cx: &Context, draft: &Draft) -> Checked {
+    if !cx.available {
+        return Err(no("form", "unavailable"));
+    }
+    let mut servers = load(cx).ok_or_else(|| no("form", "file_unreadable"))?;
+    let (at, old) = check_list_entry(cx, &servers, draft)?;
     let kept_names: &[String] = match &old {
         Some(o) if o.bearer == draft.bearer => &o.secrets,
         _ => &[],
     };
+    let names = checked_fields(draft, kept_names)?;
+    if draft.kind == Kind::Program && (cx.runnable)(&draft.program).is_none() {
+        return Err(no("program", "not_found"));
+    }
+    for (i, secret) in draft.secrets.iter().enumerate() {
+        if secret.value.is_empty() && !cx.vault.kept(&account(&draft.name, &names[i])).map_err(keychain_refusal)? {
+            return Err(no("secrets", "value_missing").with((i + 1).to_string()));
+        }
+    }
+    // Verify the file-size cap with placeholder 64-hex digests so `check` agrees with `save` on `form.too_big` without calling
+    // `new_generation()`, reading `entry-key`, or writing to disk.
+    let placeholder = "0".repeat(DIGEST_LEN);
+    let mut preview = entry_for(draft, names, old.as_ref(), (cx.now)(), placeholder.clone());
+    preview.sealed = placeholder.clone();
+    preview.mark = placeholder;
+    match at {
+        Some(i) => servers[i] = preview,
+        None => servers.push(preview),
+    }
+    encode(&servers)?;
+    Ok(())
+}
+
+/// Adds a server, or changes one (`draft.adding`). Everything is checked before anything is written. Then the secret values
+/// go to the keychain, each sealed to where it goes ([`seal_of`]), the secrets the entry no longer names leave it, and the file
+/// is written last, so a refusal leaves the list as it was; a server that could not be written leaves no item of its own in the
+/// keychain.
+///
+/// A value left empty keeps the one that is kept, so the save reads it to check its seal. One sealed to the entry as the list
+/// had it is sealed again to the entry as it is now: a change made here, in Settings, is the person's. One sealed to anything
+/// else is not kept, and the person types it again (`secrets.value_again`): its server was changed outside the app, which a
+/// save must not take as the person's choice of where the value goes, or it was saved by slice a, before values were sealed,
+/// or by a save that did not finish. Listing never reads a value, and a save reads only the kept values of the server it saves.
+///
+/// Every save is a new generation ([`Entry::generation`]): each of the server's values is sealed again with it, a typed one and
+/// a kept one alike, and the file that names the generation is written last. Until then no value of this save goes anywhere,
+/// and once it is written every value carries it, so a session gets the values of one finished save, never some of each.
+///
+/// An Edit carries the digest its form was drawn from ([`Draft::digest`]); one that is not the server's digest now is refused
+/// (`form.list_changed`) before any secret value is read.
+///
+/// A name cannot be changed (it keys the keychain items and every agent's tool names), nor what a server is (a program or an
+/// address): remove it and add it again.
+pub fn save(cx: &Context, draft: &Draft) -> Checked<Listing> {
+    if !cx.available {
+        return Err(no("form", "unavailable"));
+    }
+    let (_one_at_a_time, _across, mut servers) = for_a_change(cx)?;
+
+    let (at, old) = check_list_entry(cx, &servers, draft)?;
+    let kept_names: &[String] = match &old {
+        Some(o) if o.bearer == draft.bearer => &o.secrets,
+        _ => &[],
+    };
+    let names = checked_fields(draft, kept_names)?;
+    if draft.kind == Kind::Program && (cx.runnable)(&draft.program).is_none() {
+        return Err(no("program", "not_found"));
+    }
+
+    // The entry as it will be kept, whose values are sealed to it, with this save's own generation.
+    let generation = new_generation().ok_or_else(|| no("form", "failed"))?;
+    let mut entry = entry_for(draft, names.clone(), old.as_ref(), (cx.now)(), generation);
+    entry.sealed = recipient(&entry);
+
+    // A value left empty keeps the one that is kept, if one is: a secret that was not on the entry, or that signed in another
+    // way (a header before, a bearer token now), has none to keep and so needs a value (`checked_fields` already checked that).
+    // A kept value sealed to the entry as the list has it is sealed again below to this save's entry, as every value of the
+    // server is, so all of them carry one generation; any other is typed again. None can be sealed to this save's entry already:
+    // its generation is new.
     // The entry this draft names, in the generation the list has: a kept value sealed to it was saved here for exactly what the
     // draft names, and is kept too (a server changed outside the app, put back as it was saved).
     let put_back = old.as_ref().map(|o| Entry { generation: o.generation.clone(), ..entry.clone() });
     let mut reseal: Vec<(usize, Zeroizing<String>)> = Vec::new();
     for (i, secret) in draft.secrets.iter().enumerate() {
-        let row = (i + 1).to_string();
         if !secret.value.is_empty() {
-            if let Err(why) = check_value(draft.kind, draft.bearer, &secret.value) {
-                return Err(no("secrets", why).with(row));
-            }
             continue;
         }
-        if !kept_names.contains(&names[i]) {
-            return Err(no("secrets", "value_missing").with(row));
-        }
+        let row = (i + 1).to_string();
         let Some(item) = cx.vault.value(&account(&draft.name, &names[i])).map_err(keychain_refusal)? else {
             return Err(no("secrets", "value_missing").with(row));
         };
@@ -2065,6 +2121,11 @@ mod tests {
         reads: Mutex<Vec<String>>,
         /// Every item put, by account, in the order they were.
         puts: Mutex<Vec<String>>,
+        /// Total `value`, `put`, `clear`, and `kept` calls (including `KEY_ACCOUNT`), so a read-only check proves zero writes or secret reads.
+        value_calls: Mutex<usize>,
+        put_calls: Mutex<usize>,
+        clear_calls: Mutex<usize>,
+        kept_calls: Mutex<Vec<String>>,
         /// Run once, the next time a value is asked for and before it is read: what another thread does between a hand-over's
         /// reading of the list and its reading of a value.
         between: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -2072,12 +2133,14 @@ mod tests {
 
     impl Vault for Arc<Memory> {
         fn kept(&self, account: &str) -> Result<bool, &'static str> {
+            self.kept_calls.lock().unwrap().push(account.to_string());
             if *self.fail_kept.lock().unwrap() {
                 return Err("keychain");
             }
             Ok(self.items.lock().unwrap().contains_key(account))
         }
         fn value(&self, account: &str) -> Result<Option<Zeroizing<String>>, &'static str> {
+            *self.value_calls.lock().unwrap() += 1;
             // The key the app marks entries with is read by every listing, save, switch and hand-over; what these tests count and
             // time is the secrets' items, so the key's reads are left out of both (`the_mark_key_*` tests look at it).
             if account == KEY_ACCOUNT {
@@ -2098,6 +2161,7 @@ mod tests {
             Ok(self.items.lock().unwrap().get(account).map(|v| Zeroizing::new(v.clone())))
         }
         fn put(&self, account: &str, value: &str) -> Result<(), &'static str> {
+            *self.put_calls.lock().unwrap() += 1;
             // the key, made once, is not one of the puts these tests count or make fail (as `value` says)
             if account == KEY_ACCOUNT {
                 self.items.lock().unwrap().insert(account.to_string(), value.to_string());
@@ -2114,6 +2178,7 @@ mod tests {
             Ok(())
         }
         fn clear(&self, account: &str) -> Result<(), &'static str> {
+            *self.clear_calls.lock().unwrap() += 1;
             if *self.fail_clear.lock().unwrap() {
                 return Err("keychain");
             }
@@ -2885,7 +2950,9 @@ mod tests {
         for i in 0..MAX_SERVERS {
             save(&f.cx, &program(&format!("server-{i}"), vec![])).unwrap();
         }
-        assert_eq!(refused(save(&f.cx, &program("one-more", vec![]))), ("form", "too_many", None));
+        let extra = program("one-more", vec![]);
+        assert_eq!(refused(check(&f.cx, &extra)), ("form", "too_many", None));
+        assert_eq!(refused(save(&f.cx, &extra)), ("form", "too_many", None));
     }
 
     #[test]
@@ -2908,6 +2975,7 @@ mod tests {
         let before = on_disk(&f);
         // a refused save changed nothing: not the file, not the list, and made no item in the vault
         let with_secret = Draft { secrets: vec![secret("K", KEY)], ..big("one-more") };
+        assert_eq!(refused(check(&f.cx, &with_secret)), ("form", "too_big", None));
         assert_eq!(refused(save(&f.cx, &with_secret)), ("form", "too_big", None));
         assert_eq!(on_disk(&f), before);
         assert!(f.keychain.accounts().is_empty());
@@ -4384,6 +4452,164 @@ mod tests {
         assert!(env.lines().any(|l| l == format!("ODD={odd}")), "{env}");
         assert!(!env.contains(CODEX_VAR), "the app's names are gone before the program starts: {env}");
         assert_eq!(args, "[--flag]\n[two words]\n[$HOME]\n[-c]\n[${X}]\n");
+    }
+
+    /// UX U05: a valid check leaves the config file byte-identical, makes zero `value`/`put`/`clear` vault calls (using `kept`
+    /// only for kept secret rows), does not change the entry's generation, and never creates a lock file or directory.
+    #[test]
+    fn a_valid_check_touches_neither_the_file_nor_secret_values_nor_the_generation() {
+        let f = fixture("check-clean");
+        // On a fresh home with no file yet, checking a valid add creates neither the folder nor any file or vault item.
+        check(&f.cx, &program("fresh", vec![secret("API_KEY", KEY)])).unwrap();
+        assert!(!dir(&f.home).exists(), "check created no folder or lock file");
+        assert_eq!((*f.keychain.value_calls.lock().unwrap(), *f.keychain.put_calls.lock().unwrap(), *f.keychain.clear_calls.lock().unwrap()), (0, 0, 0));
+
+        // Save a server with a secret, then snapshot disk bytes, generation, and reset vault call counters.
+        save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
+        let before_bytes = std::fs::read(file(&f.home)).unwrap();
+        let before_gen = entry(&f, "shop-db").generation.clone();
+        let edit_draft = change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")]));
+        *f.keychain.value_calls.lock().unwrap() = 0;
+        *f.keychain.put_calls.lock().unwrap() = 0;
+        *f.keychain.clear_calls.lock().unwrap() = 0;
+        f.keychain.kept_calls.lock().unwrap().clear();
+
+        // Check an edit that keeps its secret, and also check a new address addition.
+        check(&f.cx, &edit_draft).unwrap();
+        check(&f.cx, &address("shop-api", vec![secret("", TOKEN)], true)).unwrap();
+
+        assert_eq!(std::fs::read(file(&f.home)).unwrap(), before_bytes, "config file is byte-identical");
+        assert_eq!(entry(&f, "shop-db").generation, before_gen, "generation did not change");
+        assert_eq!(*f.keychain.value_calls.lock().unwrap(), 0, "check must never call vault.value");
+        assert_eq!(*f.keychain.put_calls.lock().unwrap(), 0, "check must never call vault.put");
+        assert_eq!(*f.keychain.clear_calls.lock().unwrap(), 0, "check must never call vault.clear");
+        assert_eq!(*f.keychain.kept_calls.lock().unwrap(), vec!["shop-db/SHOP_KEY".to_string()], "kept row checked via vault.kept only");
+    }
+
+    /// UX U05: a table of invalid drafts gets the exact same refusal from `check` as from `save`.
+    #[test]
+    fn check_returns_the_exact_same_refusal_as_save_for_a_table_of_drafts() {
+        let f = fixture("check-parity");
+        save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
+        let listed_digest = list(&f.cx).servers[0].digest.clone();
+        let mk = |mut d: Draft, f_mut: fn(&mut Draft)| {
+            f_mut(&mut d);
+            d
+        };
+        let cases: Vec<(&str, Draft)> = vec![
+            ("empty name", program("", vec![])),
+            ("bad name chars", program("bad name!", vec![])),
+            ("name too long", program(&"a".repeat(MAX_NAME + 1), vec![])),
+            ("already listed", program("shop-db", vec![])),
+            ("alike listed", program("Shop_DB", vec![])),
+            ("reserved name", program("manut-threads", vec![])),
+            ("agent name", program("github", vec![])),
+            ("edit not listed", Draft { adding: false, digest: String::new(), ..program("nobody", vec![]) }),
+            ("edit stale digest", Draft { adding: false, digest: "0".repeat(DIGEST_LEN), ..program("shop-db", vec![]) }),
+            ("edit kind fixed", Draft { adding: false, digest: listed_digest.clone(), ..address("shop-db", vec![], false) }),
+            ("empty program", mk(program("p1", vec![]), |d| d.program = String::new())),
+            ("relative program", mk(program("p2", vec![]), |d| d.program = "./server".into())),
+            ("program reference", mk(program("p3", vec![]), |d| d.program = "/usr/bin/${FOO}".into())),
+            ("program not found", mk(program("p4", vec![]), |d| d.program = "not-installed-program".into())),
+            ("empty arg line", mk(program("p5", vec![]), |d| d.args = vec!["ok".into(), String::new()])),
+            ("arg reference", mk(program("p6", vec![]), |d| d.args = vec!["--key=${SECRET}".into()])),
+            ("too many args", mk(program("p7", vec![]), |d| d.args = vec!["x".into(); MAX_ARGS + 1])),
+            ("empty address", mk(address("a1", vec![], false), |d| d.address = String::new())),
+            ("bad address scheme", mk(address("a2", vec![], false), |d| d.address = "ftp://mcp.example/sse".into())),
+            ("plain http off host", mk(address("a3", vec![], false), |d| d.address = "http://mcp.example/sse".into())),
+            ("bad address userinfo", mk(address("a4", vec![], false), |d| d.address = "https://user:pass@mcp.example/sse".into())),
+            ("bearer on program", mk(program("s1", vec![secret("A", KEY)]), |d| d.bearer = true)),
+            ("bearer count zero", address("s2", vec![], true)),
+            ("bad env name", program("s3", vec![secret("2BAD", KEY)])),
+            ("bad header name", address("s4", vec![secret("Bad Header", KEY)], false)),
+            ("duplicate header", address("s5", vec![secret("X-Key", KEY), secret("x-key", KEY_2)], false)),
+            ("reserved header bearer", address("s6", vec![secret("Bearer", KEY)], false)),
+            ("new secret missing value", program("s7", vec![secret("NEW_KEY", "")])),
+            ("secret value control char", program("s8", vec![secret("A", "line\nbreak")])),
+            ("secret value reference", program("s9", vec![secret("A", "${ENV_KEY}")])),
+            ("bad bearer token", address("s10", vec![secret("", "bad token;")], true)),
+            ("edit new secret missing", Draft { adding: false, digest: listed_digest, ..program("shop-db", vec![secret("SHOP_KEY", ""), secret("EXTRA", "")]) }),
+        ];
+        for (label, draft) in &cases {
+            let from_check = check(&f.cx, draft).expect_err(label);
+            let from_save = save(&f.cx, draft).expect_err(label);
+            assert_eq!(from_check, from_save, "refusal mismatch for {label}");
+        }
+    }
+
+    #[test]
+    fn check_and_save_distinguish_a_missing_kept_item_from_a_failed_lookup() {
+        let f = fixture("check-kept");
+        save(&f.cx, &program("shop-db", vec![secret("SHOP_KEY", KEY)])).unwrap();
+        let edit = change(&f.cx, program("shop-db", vec![secret("SHOP_KEY", "")]));
+        let before = on_disk(&f);
+
+        *f.keychain.fail_kept.lock().unwrap() = true;
+        *f.keychain.fail_value.lock().unwrap() = true;
+        assert_eq!(refused(check(&f.cx, &edit)), ("form", "keychain", None));
+        assert_eq!(refused(save(&f.cx, &edit)), ("form", "keychain", None));
+
+        *f.keychain.fail_kept.lock().unwrap() = false;
+        *f.keychain.fail_value.lock().unwrap() = false;
+        f.keychain.items.lock().unwrap().remove(&account("shop-db", "SHOP_KEY")).unwrap();
+        assert_eq!(refused(check(&f.cx, &edit)), ("secrets", "value_missing", Some("1".into())));
+        assert_eq!(refused(save(&f.cx, &edit)), ("secrets", "value_missing", Some("1".into())));
+        assert_eq!(on_disk(&f), before);
+    }
+
+    /// UX U05: a refusal JSON from `check` never contains a secret value, `user:pass@`, or `?token=` from the draft.
+    #[test]
+    fn check_refusal_json_never_leaks_secret_userinfo_or_query_token() {
+        let f = fixture("check-redact");
+        let secret_val = "sk-LIVE-SECRET-998877";
+        let userinfo = "user:pass@";
+        let query_token = "?token=tok-SECRET-query-55";
+
+        let drafts = [
+            // Invalid address with userinfo + query token + secret in header
+            Draft {
+                adding: true,
+                digest: String::new(),
+                name: "bad-url".into(),
+                kind: Kind::Address,
+                program: String::new(),
+                args: vec![],
+                address: format!("https://{userinfo}mcp.example/sse{query_token}"),
+                bearer: false,
+                secrets: vec![secret("X-Key", secret_val)],
+            },
+            // Secret value typed into secret name + secret value in value + query token in address
+            Draft {
+                adding: true,
+                digest: String::new(),
+                name: "bad-secret".into(),
+                kind: Kind::Address,
+                program: String::new(),
+                args: vec![],
+                address: format!("https://mcp.example/sse{query_token}"),
+                bearer: false,
+                secrets: vec![secret(&format!("{userinfo}{secret_val}"), secret_val)],
+            },
+            // Secret value with control char in program secret + userinfo/query in args
+            Draft {
+                adding: true,
+                digest: String::new(),
+                name: "bad-val".into(),
+                kind: Kind::Program,
+                program: "npx".into(),
+                args: vec![format!("https://{userinfo}mcp.example{query_token}")],
+                address: String::new(),
+                bearer: false,
+                secrets: vec![secret("API_KEY", &format!("{secret_val}\n"))],
+            },
+        ];
+        for draft in &drafts {
+            let err = check(&f.cx, draft).expect_err("expected refusal");
+            let json = serde_json::to_string(&err).unwrap();
+            assert!(!json.contains(secret_val), "secret leaked in {json}");
+            assert!(!json.contains(userinfo), "userinfo leaked in {json}");
+            assert!(!json.contains(query_token), "query token leaked in {json}");
+        }
     }
 
     /// The real keychain, in a scratch keychain of the test's own that is deleted when it ends (api_link.rs's

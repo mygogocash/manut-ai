@@ -98,12 +98,15 @@ export interface Refusal {
 }
 
 export type Outcome = { ok: true; list: AppServersList } | { ok: false; refusal: Refusal };
+export type CheckOutcome = { ok: true } | { ok: false; refusal: Refusal };
 
 export interface AppServersShell {
   list(): Promise<Outcome>;
   /** Adds a server, or changes one (`draft.adding` says which). `project` is the folder Settings › MCP and Skills has chosen, if any: a new
    *  name must be new to the servers that project has of its own as well. */
   save(draft: AppDraft, project?: string): Promise<Outcome>;
+  /** Checks a server draft's format and name rules without saving, reading secret values, or starting any program (UX U05). */
+  check(draft: AppDraft, project?: string): Promise<CheckOutcome>;
   switch(name: string, on: boolean): Promise<Outcome>;
   remove(name: string): Promise<Outcome>;
   /** Trusts a noted folder again (`heldIn` of a server): the shell forgets it, and what it alone held back is handed again. */
@@ -209,6 +212,15 @@ export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/
   return {
     list: () => call("mcp_servers_list"),
     save: (draft, project) => call("mcp_servers_save", { draft, cwd: project || null }),
+    check: async (draft, project): Promise<CheckOutcome> => {
+      try {
+        const { invoke } = await core();
+        await invoke<unknown>("mcp_servers_check", { draft, cwd: project || null });
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, refusal: readRefusal(e) };
+      }
+    },
     switch: (name, on) => call("mcp_servers_switch", { name, on }),
     remove: (name) => call("mcp_servers_remove", { name }),
     forgetFolder: (folder) => call("mcp_servers_forget_folder", { folder }),
@@ -216,11 +228,11 @@ export function tauriAppServersShell(core: Core = () => import("@tauri-apps/api/
 }
 
 export interface MockCall {
-  op: "list" | "save" | "switch" | "remove" | "forget";
+  op: "list" | "save" | "check" | "switch" | "remove" | "forget";
   /** The folder a `forget` was given. */
   folder?: string;
   draft?: AppDraft;
-  /** The project folder a save was given, when one was chosen. */
+  /** The project folder a save or check was given, when one was chosen. */
   project?: string;
   name?: string;
   on?: boolean;
@@ -229,10 +241,12 @@ export interface MockCall {
 interface MockState {
   list: AppServersList;
   calls: MockCall[];
-  /** The next save, switch or removal is refused with this, once. */
+  /** The next save, check, switch or removal is refused with this, once. */
   refuse?: Refusal;
-  /** The next save, switch or removal waits until this settles, once, so a spec can look at the page while a command is under way. */
+  /** The next save, check, switch or removal waits until this settles, once, so a spec can look at the page while a command is under way. */
   hold?: Promise<void>;
+  /** Hold just the next list read so a spec can observe a refresh after a stale edit. */
+  holdList?: Promise<void>;
   /** Saves so far, across every shell on this list, so that no two saves ever give a server the same digest. */
   saves?: number;
 }
@@ -247,11 +261,11 @@ export interface MockGlobals {
  *  nothing it answers could carry one. A server a spec lists without a `digest` has the empty one. */
 export function mockAppServersShell(g: MockGlobals): AppServersShell {
   const m: MockState = (g.__manutAppServers ??= { list: { available: true, readable: true, keychain: true, servers: [] }, calls: [] });
-  const refuse = (field: RefusalField, why: string, named?: string): Outcome => ({ ok: false, refusal: { field, why, ...(named ? { with: named } : {}) } });
+  const refuse = (field: RefusalField, why: string, named?: string): { ok: false; refusal: Refusal } => ({ ok: false, refusal: { field, why, ...(named ? { with: named } : {}) } });
   const digestOf = (s: AppServer): string => (typeof s.digest === "string" ? s.digest : "");
   const answer = (): Outcome => ({ ok: true, list: structuredClone({ ...m.list, servers: m.list.servers.map((s) => ({ ...s, digest: digestOf(s) })) }) });
   // each save gives the server a new digest, as the shell's new save generation does; the count is in the shared state
-  const refused = (): Outcome | null => {
+  const refused = (): { ok: false; refusal: Refusal } | null => {
     const r = m.refuse;
     m.refuse = undefined;
     return r ? { ok: false, refusal: r } : null;
@@ -261,36 +275,62 @@ export function mockAppServersShell(g: MockGlobals): AppServersShell {
     m.hold = undefined;
     if (h) await h;
   };
+  /** Check only tests for a kept item. Save also verifies its seal. */
+  const validateDraft = (draft: AppDraft, operation: "check" | "save"): { err: { ok: false; refusal: Refusal } } | { err: null; at: number; old: AppServer | null; names: string[]; keptBefore: string[] } => {
+    if (!draft.name) return { err: refuse("name", "empty") };
+    const at = m.list.servers.findIndex((s) => s.name === draft.name);
+    if (draft.adding && at >= 0) return { err: refuse("name", "listed") };
+    if (!draft.adding && at < 0) return { err: refuse("form", "not_listed") };
+    if (!draft.adding && draft.digest !== digestOf(m.list.servers[at]!)) return { err: refuse("form", "list_changed") };
+    if (draft.kind === "program") {
+      if (!draft.program) return { err: refuse("program", "empty") };
+    } else {
+      if (!draft.address) return { err: refuse("address", "empty") };
+      if (!draft.address.startsWith("https://") && !draft.address.startsWith("http://")) return { err: refuse("address", "scheme") };
+      if (draft.address.startsWith("http://") && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:[/?]|$)/i.test(draft.address)) return { err: refuse("address", "plain_http") };
+    }
+    // a header cannot take the name of the bearer token's one secret, as the shell's `check_secret_names` has it
+    if (draft.kind === "address" && !draft.bearer) {
+      const reserved = draft.secrets.findIndex((s) => s.name.toLowerCase() === "bearer");
+      if (reserved >= 0) return { err: refuse("secrets", "header_reserved", String(reserved + 1)) };
+    }
+    const old = at >= 0 ? m.list.servers[at]! : null;
+    const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
+    const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
+    // A server changed outside the app or saved by an earlier version keeps no value: the shell's would be sealed to another entry. The
+    // shell keeps one for a changed server whose program or address is put back; this stand-in knows no seal and asks for each again.
+    const unsealed = old?.withheld === "changed" || old?.withheld === "earlier";
+    for (const [i, s] of draft.secrets.entries()) {
+      if (s.value !== "") continue;
+      if (!keptBefore.includes(names[i]!)) return { err: refuse("secrets", "value_missing", String(i + 1)) };
+      if (operation === "save" && unsealed) return { err: refuse("secrets", "value_again", String(i + 1)) };
+    }
+    return { err: null, at, old, names, keptBefore };
+  };
   return {
     async list() {
       m.calls.push({ op: "list" });
+      const pending = m.holdList;
+      m.holdList = undefined;
+      if (pending) await pending;
       return answer();
+    },
+    async check(draft, project) {
+      m.calls.push({ op: "check", draft: structuredClone(draft), ...(project ? { project } : {}) });
+      await held();
+      const no = refused();
+      if (no) return no;
+      const checked = validateDraft(draft, "check");
+      return checked.err ?? { ok: true };
     },
     async save(draft, project) {
       m.calls.push({ op: "save", draft: structuredClone(draft), ...(project ? { project } : {}) });
       await held();
       const no = refused();
       if (no) return no;
-      const at = m.list.servers.findIndex((s) => s.name === draft.name);
-      if (draft.adding && at >= 0) return refuse("name", "listed");
-      if (!draft.adding && at < 0) return refuse("form", "not_listed");
-      if (!draft.adding && draft.digest !== digestOf(m.list.servers[at]!)) return refuse("form", "list_changed");
-      // a header cannot take the name of the bearer token's one secret, as the shell's `check_secret_names` has it
-      if (draft.kind === "address" && !draft.bearer) {
-        const reserved = draft.secrets.findIndex((s) => s.name.toLowerCase() === "bearer");
-        if (reserved >= 0) return refuse("secrets", "header_reserved", String(reserved + 1));
-      }
-      const old = at >= 0 ? m.list.servers[at]! : null;
-      const names = draft.bearer ? ["bearer"] : draft.secrets.map((s) => s.name);
-      const keptBefore = old && old.bearer === draft.bearer ? old.secrets.filter((s) => s.kept).map((s) => s.name) : [];
-      // A server changed outside the app or saved by an earlier version keeps no value: the shell's would be sealed to another entry. The
-      // shell keeps one for a changed server whose program or address is put back; this stand-in knows no seal and asks for each again.
-      const unsealed = old?.withheld === "changed" || old?.withheld === "earlier";
-      for (const [i, s] of draft.secrets.entries()) {
-        if (s.value !== "") continue;
-        if (!keptBefore.includes(names[i]!)) return refuse("secrets", "value_missing", String(i + 1));
-        if (unsealed) return refuse("secrets", "value_again", String(i + 1));
-      }
+      const checked = validateDraft(draft, "save");
+      if (checked.err) return checked.err;
+      const { at, old, names, keptBefore } = checked;
       const now = Math.floor(Date.now() / 1000);
       const next: AppServer = {
         name: draft.name,
@@ -353,6 +393,9 @@ const noShell: AppServersShell = {
     return { ok: true, list: { available: false, readable: true, keychain: true, servers: [] } };
   },
   async save() {
+    return { ok: false, refusal: { field: "form", why: "unavailable" } };
+  },
+  async check() {
     return { ok: false, refusal: { field: "form", why: "unavailable" } };
   },
   async switch() {

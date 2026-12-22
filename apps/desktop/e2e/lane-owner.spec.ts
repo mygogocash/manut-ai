@@ -459,6 +459,12 @@ test.describe("the lane's own window", () => {
   test("follows the choice main keeps: the pane and its line in the developer's view, the conversation alone in the owner's, the same ask in both", async ({ page }) => {
     await open(page);
     await expect(page.getByTestId("second-pane")).toBeVisible();
+    await expect(page.getByTestId("second-code-view")).toHaveText("Developer");
+    await expect(page.getByTestId("second-code-view")).toHaveAttribute("title", "Follows the view chosen in the main window for this Mac user account.");
+    // Detached windows are read-only followers and never render an interactive view switch.
+    await expect(page.getByTestId("code-view-switch")).toHaveCount(0);
+    await expect(page.getByTestId("lane-view-overflow")).toHaveCount(0);
+    await expect(page.getByRole("radiogroup")).toHaveCount(0);
     await expect(page.getByTestId("second-pane-hint")).toContainText("An owner sees only Kit's note. A developer gets the Diff, the Preview and the Tests.");
     await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", "developer");
     // the line is in this window as text; the main window holds the setting, so the window offers no link to it, and its one button is the
@@ -473,12 +479,14 @@ test.describe("the lane's own window", () => {
     await main.goto("/");
     await main.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
     await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", "owner");
+    await expect(page.getByTestId("second-code-view")).toHaveText("Simple");
     await expect(page.getByTestId("second-pane")).toHaveCount(0);
     await expect(page.getByTestId("second-pane-hint")).toHaveCount(0);
     await expect(page.locator(".lane-body")).not.toHaveClass(/with-pane/);
     await conversation(page);
     // the window kept what main published, so the developer's view is back at once, from the same page
     await main.evaluate(() => localStorage.setItem("manut.code.view", "developer"));
+    await expect(page.getByTestId("second-code-view")).toHaveText("Developer");
     await expect(page.getByTestId("second-pane")).toBeVisible();
     await expect(page.getByTestId("second-view-diff")).toContainText("src/a.ts (+1 -1)");
     await conversation(page);
@@ -575,10 +583,478 @@ test.describe("the lane's own window", () => {
   });
 });
 
+// ---- the owner's preview in the Simple view (item 372) --------------------------------------------------------------------------------
+
+test.describe("the owner's preview in the Simple view", () => {
+  const PREVIEW_URL = "http://localhost:5173/";
+  type PreviewCall = { op: string; dir?: string; url?: string };
+  const previewCalls = (page: Page) => page.evaluate(() => ((window as any).__manutPreviewCalls ?? []) as PreviewCall[]);
+  const previewOps = async (page: Page) => (await previewCalls(page)).map((c) => c.op);
+
+  async function setupPreview(page: Page, mode: string = "serve") {
+    await page.route("http://localhost:5173/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body><main><h1>Order form preview</h1><p>Click through the page Kit made.</p></main></body></html>",
+      }),
+    );
+    await page.addInitScript(
+      ([root, repo, m]) => {
+        localStorage.removeItem("manut.kit.projects");
+        localStorage.removeItem("manut.lane.ownerPreview");
+        localStorage.setItem("manut.secondWindow", "on");
+        const w = window as any;
+        w.__manutBranches = { [root]: "main" };
+        w.__manutMockTaken = [];
+        w.__manutTasks = { remotes: { [root]: { source: "github", repo } }, boards: { [`github:${repo}`]: [] } };
+        w.__manutMockPreview = { projects: {}, mode: m, delay: 300, readError: null, startWait: 60_000 };
+      },
+      [ROOT, REPO, mode] as const,
+    );
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
+    await page.reload();
+  }
+
+  test("lets an owner open, start, view, reload, open in browser, hide, and stop the preview without auto-starting or developer clutter", async ({ page }) => {
+    await setupPreview(page);
+    await laneOpen(page);
+
+    const toggle = head(page).getByTestId("owner-preview-toggle");
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByTestId("owner-preview-pane")).toHaveCount(0);
+    // Nothing starts until the owner clicks Start preview.
+    expect(await previewOps(page)).not.toContain("start");
+
+    await toggle.click();
+    const previewPane = page.getByTestId("owner-preview-pane");
+    await expect(previewPane).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveAccessibleName("Start preview");
+    expect(await previewOps(page)).not.toContain("start");
+
+    // Zero developer clutter inside the Simple view preview pane.
+    const paneText = await previewPane.innerText();
+    for (const clutter of ["pnpm", "vite", "PROMPTPAY_ID", "STRIPE_SECRET_KEY", "kit/"]) {
+      expect(paneText, clutter).not.toContain(clutter);
+    }
+    await expect(page.getByTestId("lane-pane")).toHaveCount(0);
+    await expect(page.getByTestId("lane-design-toggle")).toHaveCount(0);
+
+    // Clicking Start preview runs the lane preview and shows the titled sandboxed iframe.
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("Preview is ready.");
+    const frame = previewPane.getByTestId("owner-preview-frame");
+    await expect(frame).toBeVisible();
+    await expect(frame).toHaveAttribute("src", PREVIEW_URL);
+    await expect(frame).toHaveAttribute("sandbox", "allow-scripts allow-same-origin allow-forms");
+    await expect(frame).toHaveAttribute("referrerpolicy", "no-referrer");
+    await expect(frame).toHaveAttribute("title", /Preview of Add a PromptPay QR to the checkout/);
+    await expect(frame.contentFrame().getByRole("heading", { name: "Order form preview" })).toBeVisible();
+
+    // Open in browser hands the loopback address to the host opener.
+    await previewPane.getByTestId("owner-preview-open").click();
+    await expect.poll(async () => (await previewCalls(page)).filter((c) => c.op === "open")).toEqual([{ op: "open", url: PREVIEW_URL }]);
+
+    // Hiding the preview pane while running returns focus to the header toggle and surfaces header Stop so nothing runs unseen.
+    await previewPane.getByTestId("owner-preview-close").click();
+    await expect(previewPane).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(head(page).getByTestId("owner-preview")).toHaveAttribute("data-state", "running");
+    await expect(head(page).getByTestId("owner-preview-stop")).toBeVisible();
+
+    // Reopening restores the live preview; Escape closes it and restores focus to the toggle.
+    await toggle.click();
+    await expect(previewPane).toBeVisible();
+    await previewPane.getByTestId("owner-preview-stop").focus();
+    await page.keyboard.press("Escape");
+    await expect(previewPane).toHaveCount(0);
+    await expect(toggle).toBeFocused();
+
+    // Stopping from the header stops the preview; reopening shows Stopped with Start preview and no iframe.
+    await head(page).getByTestId("owner-preview-stop").click();
+    await expect(head(page).getByTestId("owner-preview")).toHaveCount(0);
+    await toggle.click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("Preview stopped.");
+    await expect(previewPane.getByTestId("owner-preview-frame")).toHaveCount(0);
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveAccessibleName("Start preview");
+  });
+
+  test("shows plain owner messages on start failure, crash, and unsafe scripts without exposing exit codes or logs", async ({ page }) => {
+    await setupPreview(page, "refuse:missing:pnpm");
+    await laneOpen(page);
+    await head(page).getByTestId("owner-preview-toggle").click();
+    const previewPane = page.getByTestId("owner-preview-pane");
+
+    // Refused start shows plain message and allows retry.
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("A tool needed for this preview is not installed on this computer.");
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveAccessibleName("Try again");
+
+    // Crash shows plain message with no exit code, stack trace, or secret values.
+    await page.evaluate(() => {
+      (window as any).__manutMockPreview.mode = "crash";
+    });
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-state")).toHaveText("The preview stopped on its own.");
+    const crashText = await previewPane.innerText();
+    expect(crashText).not.toContain("exit 1");
+    expect(crashText).not.toContain("Cannot find module");
+    expect(crashText).not.toContain("sk-FAKE");
+
+    // A project whose scripts look like they deploy or publish offers no Start button.
+    await page.evaluate(() => {
+      (window as any).__manutMockPreview.projects = new Proxy(
+        {},
+        { get: () => ({ packageJson: JSON.stringify({ scripts: { dev: "vite", predev: "vercel deploy --prod" } }), files: ["package.json"], envExample: null }) },
+      );
+      (window as any).__manutMockPreview.mode = "serve";
+    });
+    // Closing and reopening triggers a fresh read of the lane folder.
+    await previewPane.getByTestId("owner-preview-close").click();
+    await head(page).getByTestId("owner-preview-toggle").click();
+    await expect(previewPane.getByTestId("owner-preview-none")).toHaveText("This preview cannot be started safely.");
+    await expect(previewPane.getByTestId("owner-preview-start")).toHaveCount(0);
+  });
+
+  test("keeps a running preview alive across Simple and Developer view switches and stacks cleanly in a narrow window", async ({ page }) => {
+    await setupPreview(page);
+    await laneOpen(page);
+    await head(page).getByTestId("owner-preview-toggle").click();
+    const previewPane = page.getByTestId("owner-preview-pane");
+    await previewPane.getByTestId("owner-preview-start").click();
+    await expect(previewPane.getByTestId("owner-preview-frame")).toBeVisible();
+
+    // Switching to Developer view shows the same running preview on the Preview chip without restarting it.
+    await switchTo(page, "developer");
+    await expect(page.getByTestId("owner-preview-pane")).toHaveCount(0);
+    await page.getByTestId("lane-chip-preview").click();
+    await expect(page.getByTestId("lane-preview-state")).toHaveText(`Running at ${PREVIEW_URL}`);
+    expect((await previewOps(page)).filter((op) => op === "start")).toHaveLength(1);
+
+    // Switching back to Simple view keeps the preview pane open and running.
+    await switchTo(page, "owner");
+    await expect(previewPane.getByTestId("owner-preview-frame")).toBeVisible();
+
+    // Narrow viewport stacks the preview under the chat with no horizontal overflow.
+    await page.setViewportSize({ width: 760, height: 820 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    const chatBox = (await lane(page).locator(".ss-chat").boundingBox())!;
+    const paneBox = (await previewPane.boundingBox())!;
+    expect(paneBox.y).toBeGreaterThanOrEqual(chatBox.y + chatBox.height - 2);
+  });
+});
+
+// ---- switching between Simple and Developer inside an open lane (UX G05 #1113) --------------------------------------------------------
+
+test.describe("switching between Simple and Developer in an open lane (UX G05 #1113)", () => {
+  const STAGED_FILES = {
+    files: { paths: ["src/checkout.ts", "README.md"], cut: false },
+    contents: {
+      "src/checkout.ts": { path: "src/checkout.ts", kind: "text", content: "export const qr = true;\n", cut: false, tracked: true },
+      "README.md": { path: "README.md", kind: "markdown", content: "# Portal\n", cut: false, tracked: true },
+    },
+  };
+
+  async function setupSwitchLane(page: Page, view: View) {
+    await page.route("http://localhost:5173/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body><h1>Live preview</h1></body></html>",
+      }),
+    );
+    await page.addInitScript(
+      ([root, repo, folder]) => {
+        localStorage.removeItem("manut.kit.projects");
+        localStorage.removeItem("manut.lane.ownerPreview");
+        localStorage.setItem("manut.secondWindow", "on");
+        const w = window as any;
+        w.__manutBranches = { [root]: "main" };
+        w.__manutMockTaken = [];
+        w.__manutTasks = { remotes: { [root]: { source: "github", repo } }, boards: { [`github:${repo}`]: [] } };
+        w.__manutLaneFolder = { "*": folder };
+        w.__manutMockPreview = { projects: {}, mode: "serve", delay: 150, readError: null, startWait: 60_000 };
+      },
+      [ROOT, REPO, STAGED_FILES] as const,
+    );
+    await page.goto("/");
+    await page.evaluate((v) => localStorage.setItem("manut.code.view", v), view);
+    await page.reload();
+  }
+
+  for (const width of [1024, 1440] as const) {
+    test(`round-trips Simple <-> Developer at ${width}px with pointer and keyboard in one action across both themes, preserving lane, draft, ask, file, panel width, preview, focus, and terminal shortcuts`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 820 });
+      await setupSwitchLane(page, "developer");
+      const id = await laneOpen(page);
+
+      // Seed an open approval card, unsent composer draft, custom pane width, running preview, and open file on Files tab.
+      await send(page, id, "/kit install");
+      const approval = page.getByTestId("card-approval");
+      await expect(approval).toBeVisible();
+      await expect(approval.locator(".card-cmd")).toHaveText("pnpm add qrcode");
+
+      const composer = lane(page).getByTestId("composer");
+      await composer.fill("Keep this unsent draft intact");
+
+      // Set a custom lane pane width via the workspace size store and start a preview, then switch to Files and open src/checkout.ts.
+      await page.evaluate(async (root) => {
+        const ws = (await import(/* @vite-ignore */ "/src/code/workspaceSizes.ts" as string)) as { setPaneWidthIn(scope: { workspace: string; project: string }, width: number): void };
+        ws.setPaneWidthIn({ workspace: "", project: root }, 460);
+      }, ROOT);
+      await expect(page.getByTestId("lane-pane")).toHaveAttribute("style", /--lane-pane-w:\s*460px/);
+
+      await page.getByTestId("lane-chip-preview").click();
+      await page.getByTestId("lane-preview-start").click();
+      await expect(page.getByTestId("lane-preview-state")).toContainText("Running at http://localhost:5173/");
+
+      await page.getByTestId("lane-chip-files").click();
+      // Narrow panes fold the file tree behind the Show files toggle; open it when folded.
+      const fold = page.getByTestId("lane-files-fold");
+      if (await fold.isVisible()) await fold.click();
+      await expect(page.getByTestId("lane-files-tree")).toBeVisible();
+      const srcDir = page.getByTestId("lane-files-tree").getByRole("treeitem", { name: "src" });
+      if ((await srcDir.count()) > 0 && (await srcDir.getAttribute("aria-expanded")) !== "true") await srcDir.click();
+      await page.getByTestId("lane-files-tree").getByRole("treeitem", { name: "checkout.ts" }).click();
+      await expect(page.getByTestId("lane-files-main")).toContainText("export const qr = true;");
+
+      const callsBefore = await page.evaluate(() => ({
+        starts: ((window as any).__manutSessionCalls ?? []).filter((c: { op: string }) => c.op === "chat.start").length,
+        inputs: ((window as any).__manutSessionCalls ?? []).filter((c: { op: string }) => c.op === "chat.input").length,
+        previewStarts: ((window as any).__manutPreviewCalls ?? []).filter((c: { op: string }) => c.op === "start").length,
+      }));
+      expect(callsBefore.previewStarts).toBe(1);
+
+      const simpleBtn = head(page).getByTestId("code-view-simple");
+      const devBtn = head(page).getByTestId("code-view-developer");
+
+      // Full-width switch is visible and narrow overflow is hidden at both 1024px and 1440px.
+      await expect(simpleBtn).toBeVisible();
+      await expect(devBtn).toBeVisible();
+      await expect(head(page).getByTestId("lane-view-overflow")).toBeHidden();
+      await expect(simpleBtn).toHaveAttribute("title", /this Mac user account/);
+      await expect(devBtn).toHaveAttribute("title", /this Mac user account/);
+
+      for (const scheme of ["dark", "light"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+
+        // Pointer switch Developer -> Simple in one click.
+        await simpleBtn.click();
+        await expect(lane(page)).toHaveAttribute("data-code-view", "owner");
+        await expect(simpleBtn).toHaveAttribute("aria-checked", "true");
+        await expect(composer).toHaveValue("Keep this unsent draft intact");
+        await expect(approval).toBeVisible();
+        await expect(page.getByTestId("owner-preview-frame")).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} ${scheme} owner`).toBe(true);
+
+        // Keyboard switch Simple -> Developer in one action (ArrowRight), preserving focus on the chosen option.
+        await simpleBtn.focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+        await expect(devBtn).toBeFocused();
+        await expect(devBtn).toHaveAttribute("aria-checked", "true");
+        await expect(composer).toHaveValue("Keep this unsent draft intact");
+        await expect(approval).toBeVisible();
+        await expect(page.getByTestId("lane-pane")).toHaveAttribute("data-view", "files");
+        await expect(page.getByTestId("lane-pane")).toHaveAttribute("style", /--lane-pane-w:\s*460px/);
+        await expect(page.getByTestId("lane-files-main")).toContainText("export const qr = true;");
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${width} ${scheme} developer`).toBe(true);
+      }
+
+      // Keyboard switch Developer -> Simple -> Developer via ArrowLeft / End.
+      await devBtn.focus();
+      await page.keyboard.press("ArrowLeft");
+      await expect(simpleBtn).toBeFocused();
+      await expect(lane(page)).toHaveAttribute("data-code-view", "owner");
+      await page.keyboard.press("End");
+      await expect(devBtn).toBeFocused();
+      await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+
+      // Terminal shortcut (Ctrl+`) still toggles the bottom terminal panel, and Cmd/Ctrl+Shift+D never hijacks view switching.
+      await composer.blur();
+      await page.keyboard.press("Control+Backquote");
+      await expect(page.getByTestId("termpanel")).toBeVisible();
+      await page.keyboard.press("Control+Backquote");
+      await expect(page.getByTestId("termpanel")).toBeHidden();
+      await page.keyboard.press("Meta+Shift+KeyD");
+      await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+
+      // Zero duplicated tasks, approvals, or preview starts across all switches.
+      const callsAfter = await page.evaluate(() => ({
+        starts: ((window as any).__manutSessionCalls ?? []).filter((c: { op: string }) => c.op === "chat.start").length,
+        inputs: ((window as any).__manutSessionCalls ?? []).filter((c: { op: string }) => c.op === "chat.input").length,
+        previewStarts: ((window as any).__manutPreviewCalls ?? []).filter((c: { op: string }) => c.op === "start").length,
+      }));
+      expect(callsAfter).toEqual(callsBefore);
+    });
+  }
+
+  test("blocks unsafe transitions with a plain-language reason while a file action is open, and unblocks once cancelled", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await setupSwitchLane(page, "developer");
+    await laneOpen(page);
+
+    await page.getByTestId("lane-chip-files").click();
+    const fold = page.getByTestId("lane-files-fold");
+    if (await fold.isVisible()) await fold.click();
+    await page.getByTestId("lane-file-new").click();
+    await expect(page.getByTestId("lane-file-action")).toBeVisible();
+
+    const simpleBtn = head(page).getByTestId("code-view-simple");
+    const devBtn = head(page).getByTestId("code-view-developer");
+    await expect(simpleBtn).toHaveAttribute("aria-disabled", "true");
+    await expect(simpleBtn).toHaveAttribute("title", "Finish or cancel the current file change before switching to Simple view.");
+
+    // Clicking and arrowing while held do not change the view and announce the reason.
+    await simpleBtn.click({ force: true });
+    await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+    await expect(head(page).getByTestId("lane-view-live")).toHaveText("Finish or cancel the current file change before switching to Simple view.");
+
+    await devBtn.focus();
+    await page.keyboard.press("ArrowLeft");
+    await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+
+    // Cancelling the file action releases the hold and allows switching immediately.
+    await page.getByTestId("lane-file-action").getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByTestId("lane-file-action")).toHaveCount(0);
+    await expect(simpleBtn).not.toHaveAttribute("aria-disabled", "true");
+    await simpleBtn.click();
+    await expect(lane(page)).toHaveAttribute("data-code-view", "owner");
+  });
+
+  test("collapses to an accessible overflow menu on narrow screens with keyboard navigation and Mac-account scope note", async ({ page }) => {
+    await page.setViewportSize({ width: 760, height: 820 });
+    await setupSwitchLane(page, "owner");
+    await laneOpen(page);
+
+    const overflow = head(page).getByTestId("lane-view-overflow");
+    await expect(head(page).getByTestId("code-view-switch")).toBeHidden();
+    await expect(overflow).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // Keyboard open, check scope note, arrow to Developer, press Enter, and confirm focus returns to overflow trigger.
+    await overflow.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByTestId("lane-view-overflow-menu");
+    await expect(menu).toBeVisible();
+    await expect(menu.getByTestId("lane-view-overflow-scope")).toHaveText("Applies to this Mac user account only. Detached windows follow this view.");
+    await expect(menu.getByTestId("lane-view-overflow-simple")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByTestId("lane-view-overflow-developer")).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+    await expect(overflow).toBeFocused();
+    await expect(page.getByTestId("lane-pane")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+    // Switch back to Simple via overflow menu and confirm focus returns cleanly.
+    await overflow.click();
+    await page.getByTestId("lane-view-overflow-simple").click();
+    await expect(lane(page)).toHaveAttribute("data-code-view", "owner");
+    await expect(overflow).toBeFocused();
+  });
+
+  test("recovers cleanly when localStorage refuses to save the view preference", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await setupSwitchLane(page, "owner");
+    await laneOpen(page);
+
+    // Make writes to manut.code.view throw QuotaExceededError.
+    await page.evaluate(() => {
+      const orig = Storage.prototype.setItem;
+      (window as any).__origSetItem = orig;
+      Storage.prototype.setItem = function (key: string, value: string) {
+        if (key === "manut.code.view") throw new DOMException("QuotaExceededError", "QuotaExceededError");
+        return orig.call(this, key, value);
+      };
+    });
+
+    await head(page).getByTestId("code-view-developer").click();
+    await expect(lane(page)).toHaveAttribute("data-code-view", "developer");
+    await expect(head(page).getByTestId("lane-view-unkept")).toBeVisible();
+    await expect(head(page).getByTestId("lane-view-live")).toHaveText("View changed for this session, but could not be saved for this Mac user account.");
+
+    // Restore storage and click Try again to recover persistence.
+    await page.evaluate(() => {
+      Storage.prototype.setItem = (window as any).__origSetItem;
+    });
+    await head(page).getByTestId("lane-view-retry").click();
+    await expect(head(page).getByTestId("lane-view-unkept")).toHaveCount(0);
+    await expect(head(page).getByTestId("lane-view-live")).toHaveText("View preference saved for this Mac user account.");
+    expect(await page.evaluate(() => localStorage.getItem("manut.code.view"))).toBe("developer");
+  });
+
+  test("renders localized view-switch labels and scope text in Japanese, Korean, and Chinese", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 820 });
+    await setupSwitchLane(page, "owner");
+
+    const cases = [
+      { lang: "ja", simple: "シンプル", developer: "開発者", scope: /Mac ユーザーアカウント/ },
+      { lang: "ko", simple: "간단히", developer: "개발자", scope: /Mac 사용자 계정/ },
+      { lang: "zh", simple: "简洁", developer: "开发者", scope: /Mac 用户账号/ },
+    ] as const;
+
+    for (const c of cases) {
+      await page.evaluate((l) => localStorage.setItem("manut.lang", l), c.lang);
+      await page.reload();
+      const id = await startIn(page, "Add a PromptPay QR to the checkout.");
+      await openSession(page, id);
+      await expect(lane(page)).toBeVisible();
+      await expect(head(page).getByTestId("code-view-simple"), c.lang).toHaveText(c.simple);
+      await expect(head(page).getByTestId("code-view-developer"), c.lang).toHaveText(c.developer);
+      await expect(head(page).getByTestId("code-view-simple"), c.lang).toHaveAttribute("title", c.scope);
+    }
+  });
+});
+
 // ---- pictures -------------------------------------------------------------------------------------------------------------------------
 
 test.describe("pictures", () => {
   test.skip(!SHOTS, "MANUT_SHOTS=<dir> keeps the pictures");
+
+  test("the owner's preview in Simple view, dark, light, and narrow", async ({ page }) => {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.route("http://localhost:5173/**", (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: "text/html; charset=utf-8",
+        body: "<!doctype html><html><body style='font-family:system-ui;padding:24px;color:#111'><h2>Order form</h2><p>PromptPay QR checkout ready to try.</p><button style='padding:8px 14px;border-radius:8px;border:1px solid #ccc'>Place order</button></body></html>",
+      }),
+    );
+    await page.addInitScript(
+      ([root, repo]) => {
+        localStorage.removeItem("manut.kit.projects");
+        localStorage.removeItem("manut.lane.ownerPreview");
+        const w = window as any;
+        w.__manutBranches = { [root]: "main" };
+        w.__manutMockTaken = [];
+        w.__manutTasks = { remotes: { [root]: { source: "github", repo } }, boards: { [`github:${repo}`]: [] } };
+        w.__manutMockPreview = { projects: {}, mode: "serve", delay: 200, readError: null, startWait: 60_000 };
+      },
+      [ROOT, REPO] as const,
+    );
+    await page.goto("/");
+    await page.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
+    await page.reload();
+    await laneOpen(page);
+    await head(page).getByTestId("owner-preview-toggle").click();
+    await page.getByTestId("owner-preview-start").click();
+    await expect(page.getByTestId("owner-preview-frame")).toBeVisible();
+    for (const scheme of ["dark", "light"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.setViewportSize({ width: 1280, height: 820 });
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: join(SHOTS, `owner-preview-running-${scheme}.png`), animations: "disabled" });
+      await page.setViewportSize({ width: 760, height: 820 });
+      await page.waitForTimeout(200);
+      await page.screenshot({ path: join(SHOTS, `owner-preview-narrow-${scheme}.png`), animations: "disabled" });
+    }
+  });
 
   test("the main window's lane in both views, dark and light, with the step's ask open in the owner's", async ({ page }) => {
     mkdirSync(SHOTS, { recursive: true });

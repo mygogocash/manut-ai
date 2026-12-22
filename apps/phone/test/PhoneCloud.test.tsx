@@ -830,3 +830,45 @@ describe("removing a cloud chat from the drawer (item 339b)", () => {
     expect(api.paths().some((p) => p.includes("/removal") || p.endsWith("/remove"))).toBe(false);
   });
 });
+
+describe("removing a cloud chat from More (item 339c)", () => {
+  it("walks an owner through the 3-step approval sheet from More, clears the offline copy, and removes the row from More and the drawer", async () => {
+    const { api, kept } = show({ paired: true });
+    fireEvent.click(await screen.findByTestId("shell-tab-more"));
+    const moreChats = await screen.findByTestId("more-cloud-chats");
+    const row = within(moreChats).getByTestId("more-cloud-chat");
+    fireEvent.click(within(row).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(row).getByTestId("more-chat-remove"));
+
+    const sheet = await screen.findByTestId("phone-remove-sheet");
+    expect(sheet.className).toContain("pf-sheet");
+    expect(sheet.className).toContain("mo-fade");
+    expect(within(sheet).getByTestId("phone-remove-title").textContent).toContain("Restock jasmine rice");
+    fireEvent.click(await within(sheet).findByTestId("phone-remove-confirm"));
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("phone-remove-sheet")).toBeNull();
+      expect(screen.queryByTestId("more-cloud-chats")).toBeNull();
+    });
+    expect(kept.state.cleared).toBeGreaterThanOrEqual(1);
+    expect(api.paths().filter((p) => p.includes("/chat/threads/remov"))).toEqual([
+      "POST /v1/web/chat/threads/removal",
+      "POST /v1/web/chat/threads/removal/decision",
+      "POST /v1/web/chat/threads/remove",
+    ]);
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const afterDrawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    expect(within(afterDrawer).queryByTestId("phone-cloud-chat")).toBeNull();
+    expect(screen.getAllByText(removeChatEn.removed).length).toBeGreaterThan(0);
+  });
+
+  it("never renders cloud chat Remove in More for a helper and hits no removal routes", async () => {
+    const { api } = show({ role: "helper" });
+    await screen.findByText(s.companion.noOwned);
+    fireEvent.click(await screen.findByTestId("shell-tab-more"));
+    await screen.findByTestId("more-grid");
+    expect(screen.queryByTestId("more-cloud-chats")).toBeNull();
+    expect(screen.queryByTestId("more-chat-remove")).toBeNull();
+    expect(api.paths().some((p) => p.includes("/removal") || p.endsWith("/remove"))).toBe(false);
+  });
+});

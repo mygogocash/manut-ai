@@ -422,10 +422,10 @@ describe("cloudCustomizeApi and readCloudBudget", () => {
     });
 
     const api = cloudCustomizeApi(client, SHOP, WORDS, { now: () => time });
-    const badTenant = await api.openForget({ id: "wrong-shop", text: "X", status: "confirmed", source: "", corrected: false });
+    const badTenant = await api.openForget({ id: "wrong-shop", text: "X", status: "confirmed", source: "", corrected: false, notUsed: null });
     expect(badTenant).toEqual({ ok: false, code: "bad_response" });
 
-    const fact = { id: "f1", text: "Closed Mondays", status: "confirmed" as const, source: "", corrected: false };
+    const fact = { id: "f1", text: "Closed Mondays", status: "confirmed" as const, source: "", corrected: false, notUsed: null };
     const opened = await api.openForget(fact);
     expect(opened.ok).toBe(true);
     if (!opened.ok) return;
@@ -456,6 +456,37 @@ describe("cloudCustomizeApi and readCloudBudget", () => {
       const { client } = makeTransport(() => reply);
       expect(await readCloudBudget(client, SHOP)).toEqual(expected);
     }
+  });
+});
+
+describe("cloudCustomizeApi and a fact Manut keeps but does not use (item 378)", () => {
+  const fact = (id: string, status: unknown, notUsed?: unknown) =>
+    ({ id, text: `Fact ${id}`, status, source: { kind: "owner" }, updatedAt: 1, ...(notUsed === undefined ? {} : { notUsed }) });
+
+  it("reads the API's notUsed in any state, shows every state the API holds back as waiting, and keeps the list whole", async () => {
+    const { client } = makeTransport(() => ({ status: 200, body: { facts: [
+      fact("f1", "confirmed"), fact("f2", "confirmed", "looks_like_password"), fact("f3", "stale", "looks_like_card_number"),
+      fact("f4", "disputed", "looks_like_id_number"), fact("f5", "overruled", "looks_like_bank_account"), fact("f6", "waiting"),
+      fact("f7", "stale"), fact("f8", "trusted", null),
+    ] } }));
+    const list = await cloudCustomizeApi(client, SHOP, WORDS, { now: () => NOW }).list();
+    expect(list.ok && list.value.map((f) => [f.id, f.status, f.notUsed])).toEqual([
+      ["f1", "confirmed", null], ["f2", "confirmed", "looks_like_password"], ["f3", "waiting", "looks_like_card_number"],
+      ["f4", "waiting", "looks_like_id_number"], ["f5", "waiting", "other"], ["f6", "waiting", null], ["f7", "waiting", null],
+      ["f8", "waiting", null],
+    ]);
+  });
+
+  it("still refuses the whole list for a fact it cannot read: a status that is not text, no words, or no source", async () => {
+    for (const bad of [fact("f2", 7), fact("f2", null), { ...fact("f2", "confirmed"), text: 3 }, { ...fact("f2", "confirmed"), source: null }]) {
+      const { client } = makeTransport(() => ({ status: 200, body: { facts: [fact("f1", "confirmed"), bad] } }));
+      expect(await cloudCustomizeApi(client, SHOP, WORDS, { now: () => NOW }).list(), JSON.stringify(bad)).toEqual({ ok: false, code: "bad_response" });
+    }
+  });
+
+  it("reads it on a change's answer too", async () => {
+    const { client } = makeTransport(() => ({ status: 200, body: fact("f2", "confirmed", "looks_like_password") }));
+    expect(await cloudCustomizeApi(client, SHOP, WORDS, { now: () => NOW }).confirm("f2")).toMatchObject({ ok: true, value: { id: "f2", notUsed: "looks_like_password" } });
   });
 });
 
@@ -883,7 +914,7 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     expect(await sched.remove("rt-1", { ...rtAsk.value, revision: 1 })).toEqual({ ok: false, code: "approval_required" });
 
     const cust = cloudCustomizeApi(client, SHOP, WORDS, { now: () => NOW });
-    const fact = { id: "f-1", text: "Fact", status: "confirmed" as const, source: WORDS.sourceOwner, corrected: false };
+    const fact = { id: "f-1", text: "Fact", status: "confirmed" as const, source: WORDS.sourceOwner, corrected: false, notUsed: null };
     const memAsk = await cust.openForget(fact);
     if (!memAsk.ok) throw new Error("expected memAsk");
     expect(await cust.decideForget(memAsk.value, true)).toEqual({ ok: true, value: null });

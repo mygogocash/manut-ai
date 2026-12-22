@@ -12,6 +12,7 @@ export const ko: OwnerStrings = {
   tabSent: "답장을 보냈습니다",
   tabDeclined: "답장을 보내지 않았습니다",
   tabExpired: "요청 기간 만료",
+  tabWithdrawn: "요청이 종료되었습니다",
   tabFailed: "답장을 보내지 못했습니다",
   tabUnknown: "전송 여부를 알 수 없습니다",
   offline: "오프라인입니다. 연결한 뒤에 응답해 주세요.",
@@ -60,6 +61,9 @@ export const ko: OwnerStrings = {
   expiredTag: "만료됨",
   expiredTitle: (member, customer) =>
     `${member}이(가) ${customer} 님에게 답장을 보내 달라고 요청했지만 24시간 안에 응답이 없어 아무것도 전송되지 않았습니다.`,
+  withdrawnTag: "종료됨",
+  withdrawnTitle: (member, customer) =>
+    `${member}이(가) 팀에서 제외되어 이 요청은 종료되었습니다. ${customer} 님에게는 아무것도 전송되지 않았습니다.`,
   failedTag: "실패",
   failedTitle: (customer) =>
     `승인했지만 LINE에서 답장을 받아 주지 않았습니다. ${customer} 님에게는 아무것도 전송되지 않았습니다.`,
@@ -71,6 +75,7 @@ export const ko: OwnerStrings = {
       ? `이 요청은 ${clock}에 이미 응답되어 이번 응답은 사용되지 않았습니다.`
       : "이 요청은 이미 응답되어 이번 응답은 사용되지 않았습니다.",
   nothingSentTwice: "두 번 전송되지 않았습니다.",
+  endedBeforeAnswer: "이 요청은 이미 종료되어 이번 응답은 사용되지 않았습니다.",
 
   approvedBy: (helper, clock) => (clock ? `${helper}이(가) ${clock}에 승인했습니다.` : `${helper}이(가) 승인했습니다.`),
   declinedBy: (helper, clock) =>

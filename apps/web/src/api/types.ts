@@ -1,4 +1,4 @@
-import type { Fact } from "@manut/shop-memory";
+import type { Fact as KeptFact } from "@manut/shop-memory";
 
 /// The shapes in docs/pilot-api.md, word for word. Both sides build to that file, so a change here starts
 /// there. Times are ISO 8601 strings in UTC; money is integer satang. A fact's times are the one exception: epoch
@@ -12,7 +12,9 @@ export type ApprovalState =
   | "dispatching"
   | "confirmed"
   | "failed"
-  | "unknown";
+  | "unknown"
+  /// The request ended because the owner removed the team member who asked (item 373): nothing was sent.
+  | "withdrawn";
 
 export type ApprovalView = {
   shopName: string;
@@ -277,11 +279,13 @@ export type ShopTemplate = {
 };
 
 /// One first-week question and its answer as the team now knows it: the owner's fact, whose words are null once the
-/// owner had the team forget it.
+/// owner had the team forget it. `notUsed` is there only when the team keeps that fact but does not use it, because its
+/// words, kept before item 364, look like they hold a password or a PIN, a card number or a full ID number (item 378): the
+/// kind, as on `Fact`, never the words.
 export type ShopQuestion = {
   id: string;
   text: string;
-  answer: { factId: string; text: string | null; answeredAt: string } | null;
+  answer: { factId: string; text: string | null; answeredAt: string; notUsed?: string } | null;
 };
 export type ShopQuestions = { tenant: string; template: string | null; questions: ShopQuestion[] };
 export type NewAnswer = { tenant: string; questionId: string; text: string };
@@ -399,8 +403,11 @@ export type AuditQuery = { before?: string; limit?: number };
 
 /// What Buddy's team knows about a shop (docs/pilot-api.md, "Memory"). The facts, where each came from and the owner's
 /// say over them are `@manut/shop-memory`'s own shapes, so the console, the practice-mode fake and the API cannot
-/// disagree about them.
-export type { Fact, FactSource } from "@manut/shop-memory";
+/// disagree about them. The API adds `notUsed` on the way out to a fact the team keeps but does not use for its words (item
+/// 378: kept before memory refused words that look like a password or a PIN, a card number or a full ID number), naming the
+/// reason; it is never stored. Any value there, a reason this console does not know included, means the fact is not used.
+export type Fact = KeptFact & { notUsed?: string };
+export type { FactSource } from "@manut/shop-memory";
 
 /// Every fact the team holds for the shop, waiting ones included and oldest first, and how many texts it was told to
 /// forget. The fingerprints of those are never sent.

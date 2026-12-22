@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../../i18n";
 import { AppServers, AppServersView, type AppServersViewProps } from "./AppServers";
+import { createFormatChecker } from "./appServersCheck";
 import { emptyForm, formFrom, withBearer, withKind, type FormState } from "./appServersForm";
 import type { AppServer, AppServersList } from "./appServersShell";
 import { McpSkillsView } from "./McpSkillsPage";
@@ -55,7 +56,26 @@ const LIST: AppServersList = { available: true, readable: true, keychain: true, 
 
 function draw(over: Partial<AppServersViewProps> = {}) {
   return renderToString(
-    <AppServersView state={{ kind: "list", list: LIST }} form={null} refusal={null} line={null} removing={null} busy={false} onAdd={noop} onEdit={noop} onForm={noop} onSave={noop} onCancel={noop} onSwitch={noop} onAskRemove={noop} onRemove={noop} onForget={noop} {...over} />,
+    <AppServersView
+      state={{ kind: "list", list: LIST }}
+      form={null}
+      refusal={null}
+      check={{ kind: "idle", gen: 0 }}
+      line={null}
+      removing={null}
+      busy={false}
+      onAdd={noop}
+      onEdit={noop}
+      onForm={noop}
+      onCheck={noop}
+      onSave={noop}
+      onCancel={noop}
+      onSwitch={noop}
+      onAskRemove={noop}
+      onRemove={noop}
+      onForget={noop}
+      {...over}
+    />,
   );
 }
 
@@ -346,6 +366,50 @@ describe("the form to add a server", () => {
   it("offers Cancel", () => {
     expect(draw({ form: adding() })).toContain('data-testid="app-f-cancel"');
   });
+
+  it("renders the Check format button as type=button with the standing note and a single polite status region", () => {
+    const html = draw({ form: adding() });
+    expect(html).toContain('data-testid="app-f-check"');
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*data-testid="app-f-check"|data-testid="app-f-check"[^>]*type="button"/);
+    expect(words(html)).toContain(t("mcp.app.check"));
+    expect(words(html)).toContain(t("mcp.app.check.note"));
+    expect(html.match(/role="status"/g)).toHaveLength(1);
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it.each(["keychain", "failed"])("reports a failed check for form.%s without Save's warning", async (why) => {
+    const check = await createFormatChecker().run(async () => ({ ok: false, refusal: { field: "form", why } }));
+    expect(check.kind).toBe("failed");
+    const text = words(draw({ form: adding(), check }));
+    expect(text).toContain(t("mcp.app.check.failed"));
+    expect(text).not.toContain(t("mcp.app.why.form.keychain"));
+    expect(text).not.toContain(t("mcp.app.why.form.failed"));
+  });
+
+  it("renders checking, passed, refused, and failed format-check states without duplicate live regions", () => {
+    const checking = draw({ form: adding(), check: { kind: "checking", gen: 1 } });
+    expect(checking).toContain('data-state="checking"');
+    expect(checking).toMatch(/aria-busy="true"[^>]*data-testid="app-f-check"|data-testid="app-f-check"[^>]*aria-busy="true"/);
+    expect(words(checking)).toContain(t("mcp.app.checking"));
+    expect(checking.match(/role="status"/g)).toHaveLength(1);
+
+    const passed = draw({ form: adding(), check: { kind: "passed", gen: 1 } });
+    expect(passed).toContain('data-state="passed"');
+    expect(words(passed)).toContain(t("mcp.app.check.passed"));
+    expect(passed.match(/role="status"/g)).toHaveLength(1);
+
+    const refused = draw({ form: adding(), check: { kind: "refused", gen: 1, refusal: { field: "program", why: "relative" } } });
+    expect(refused).toContain('data-state="refused"');
+    expect(words(refused)).toContain(t("mcp.app.why.program.relative"));
+    expect(refused).toMatch(/aria-invalid="true"[^>]*data-testid="app-f-program"|data-testid="app-f-program"[^>]*aria-invalid="true"/);
+    expect(refused.match(/role="status"/g)).toHaveLength(1);
+    expect(refused).not.toContain('role="alert"');
+
+    const failed = draw({ form: adding(), check: { kind: "failed", gen: 1 } });
+    expect(failed).toContain('data-state="failed"');
+    expect(words(failed)).toContain(t("mcp.app.check.failed"));
+    expect(failed.match(/role="status"/g)).toHaveLength(1);
+  });
 });
 
 describe("the form to change a server", () => {
@@ -398,6 +462,8 @@ describe("every language", () => {
       const states = [
         draw({ removing: "shop-db", line: { field: "form", why: "file" } }),
         draw({ form: formFrom(PROGRAM), refusal: { field: "secrets", why: "value_missing", with: "2" } }),
+        draw({ form: formFrom(PROGRAM), check: { kind: "passed", gen: 1 } }),
+        draw({ form: formFrom(PROGRAM), check: { kind: "failed", gen: 1 } }),
         draw({ form: withBearer(withKind(emptyForm(), "address"), true), refusal: { field: "name", why: "agent", with: "codex" } }),
         draw({ state: { kind: "list", list: { available: true, readable: true, keychain: true, servers: [] } } }),
         draw({ state: { kind: "list", list: { available: true, readable: false, keychain: true, servers: [] } } }),

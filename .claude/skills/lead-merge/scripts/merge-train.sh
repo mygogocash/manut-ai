@@ -8,10 +8,11 @@
 #
 # One call is one train, at most. It:
 #  1. takes, in queue order, up to TRAIN entries of merge-queue.txt that are open into alpha (a stacked entry waits and
-#     takes no place, as in pipeline-q.sh), green on their own heads, reviewed clean by CodeRabbit (unless CR_GATE=off),
-#     and that merge into alpha and into each other without a conflict. An entry that conflicts with the ones before it
-#     is left for a later train. The front entry must qualify, or there is no train and the queue goes on as before: its
-#     own path takes alpha in and holds on a conflict, as today;
+#     takes no place, as in pipeline-q.sh), green on their own heads (unless opt-in TRAIN_SKIP_HEAD_CI=1 skips only the
+#     per-head check so locally gated entries share the train's full GitHub CI run), reviewed clean by CodeRabbit (unless
+#     CR_GATE=off), and that merge into alpha and into each other without a conflict. An entry that conflicts with the
+#     ones before it is left for a later train. The front entry must qualify, or there is no train and the queue goes on
+#     as before: its own path takes alpha in and holds on a conflict, as today;
 #  2. makes, in the lead's repository but in no worktree (git merge-tree and git commit-tree), alpha plus one merge commit
 #     per entry, in order, each exactly the commit finish-item.sh's `git merge --no-ff <head> -F <message>` makes (the
 #     message cleaned as git merge cleans it, by git stripspace), and pushes the last as train/<alpha's first 8>-<n>;
@@ -78,7 +79,7 @@ prune_single() {
 # returns 1 (it does not qualify), 2 (stacked: it waits and takes no place) or 3 (it conflicts with the train so far but
 # merges into alpha alone: a later train takes it).
 eligible() {
-  local e=$1 wt pr item title d br head info st base hb hs dr msg tree m clean
+  local e=$1 wt pr item title d br head info st base hb hs dr msg tree m clean head_ci_note
   IFS=: read -r wt pr item title <<<"$e"
   why=""
   info=$(gh api "repos/$repo/pulls/$pr" --jq '"\(.state) \(.base.ref) \(.head.ref) \(.head.sha) \(.draft)"' 2>/dev/null) || info=""
@@ -97,16 +98,24 @@ eligible() {
   git -C "$lw" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" 2>/dev/null || { why="could not fetch $br"; return 1; }
   head=$(git -C "$lw" rev-parse -q --verify "refs/remotes/origin/$br") || { why="$br is not on GitHub"; return 1; }
   [ "$hs" = "$head" ] || { why="#$pr's head on GitHub is ${hs:0:8}, its branch ${head:0:8}"; return 1; }
-  [ "$(ci_of "$br" "$head" | cut -d' ' -f1)" = green ] || { why="#$pr is not green on its head ${head:0:8}"; return 1; }
+  # With TRAIN_SKIP_HEAD_CI=1 (opt-in, default off), locally gated pull requests skip the individual-head CI check and
+  # share the train's full GitHub CI run; the train still requires green CI on train/<sha>-<k> and bisects on red.
+  if [ "${TRAIN_SKIP_HEAD_CI:-0}" != "1" ]; then
+    [ "$(ci_of "$br" "$head" | cut -d' ' -f1)" = green ] || { why="#$pr is not green on its head ${head:0:8}"; return 1; }
+  fi
   if git -C "$lw" merge-base --is-ancestor "$head" "$tip"; then why="#$pr's head is already in alpha"; return 1; fi
   # The message: the lead's, or the queue's own once written (pipeline-q.sh's msg_for), else one that names the train. A
   # train's own is not kept in merge-msgs/, since a later merge of the entry alone would then name a train it was not in.
   msg="$qd/merge-msgs/$pr.txt"
   if [ ! -s "$msg" ]; then
     msg="$work/$pr.txt"
+    head_ci_note=""
+    if [ "${TRAIN_SKIP_HEAD_CI:-0}" = "1" ]; then
+      head_ci_note=" (individual head CI skipped via TRAIN_SKIP_HEAD_CI=1)"
+    fi
     # review_words (pipeline-q.sh) says what was known of CodeRabbit's review, which CR_GATE=off does not wait for.
-    printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: CI green on a merge train from\nalpha %s that held this merge and those before it in the same push, %s.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' \
-      "$pr" "$item" "$title" "${alpha:0:8}" "$(review_words)" > "$msg" || { why="could not write #$pr's merge message"; return 1; }
+    printf 'Merge #%s (item %s): %s\n\nMerged by the merge queue of the lead session for the owner: CI green on a merge train from\nalpha %s that held this merge and those before it in the same push%s, %s.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' \
+      "$pr" "$item" "$title" "${alpha:0:8}" "$head_ci_note" "$(review_words)" > "$msg" || { why="could not write #$pr's merge message"; return 1; }
   fi
   grep -q '^Co-Authored-By: ' "$msg" || { why="#$pr's merge message has no Co-Authored-By line"; return 1; }
   # merge-tree exits 1 on a conflict; with pipefail the assignment carries that status. A clean merge prints the tree alone.

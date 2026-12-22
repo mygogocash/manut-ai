@@ -3,6 +3,7 @@
 // can answer, the demo's own commands, and the model line. The shell's side is a stand-in (buddyKit.ts) that sends what
 // the shell's Claude adapter sends.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Fact, MemoryState } from "@manut/shop-memory";
 import { setLang, t } from "../../i18n";
 import type { BridgeEvent } from "../../lib/protocol";
 import { createStore, selectAsks } from "../../state/store";
@@ -970,5 +971,29 @@ describe("Manut's facts in Practice, once the owner settles a doubt (item 237w)"
     expect(prompt).toContain("Open until 8 pm on weekdays");
     expect(prompt).toContain("A website takes about 3 weeks");
     expect(prompt).not.toContain("Open until 6 pm");
+  });
+});
+
+describe("Manut's facts in Practice, kept before item 364 with words that look private (item 378)", () => {
+  /** Puts facts in Practice's memory as a build from before item 364 left them (every way in refuses such words today). */
+  function keepFromBefore(host: MockHost, staged: Pick<Fact, "text" | "status">[]): void {
+    const h = host as unknown as { memory: MemoryState };
+    const at = (T0 - 86_400) * 1000;
+    const facts = staged.map((one, i): Fact => ({ id: `f${h.memory.nextId + i}`, text: one.text, status: one.status, createdAt: at, updatedAt: at, source: { kind: "owner" } }));
+    h.memory = { ...h.memory, facts: [...h.memory.facts, ...facts], nextId: h.memory.nextId + staged.length };
+  }
+
+  it("never hands the agent such a fact, confirmed or not, and still hands it the rest of what the team knows", async () => {
+    const { rt, host, agent } = await open();
+    keepFromBefore(host, [
+      { text: "Wifi password: qz8a-Candle2026", status: "confirmed" },
+      { text: "Deposits go to card 4111 1111 1111 1111 (qz8b)", status: "confirmed" },
+      { text: "Owner's ID 1-2345-67890-12-1 qz8c", status: "confirmed" },
+    ]);
+    await rt.request("chat.send", { bot: "buddy", text: "What do you know about us?" });
+    await vi.advanceTimersByTimeAsync(1_500);
+    const prompt = agent.starts[0].prompt;
+    expect(prompt).toContain("Rush work costs 25% more");
+    expect(prompt).not.toMatch(/qz8[a-c]|Candle2026|4111 1111|1-2345/);
   });
 });

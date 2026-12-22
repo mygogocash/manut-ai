@@ -83,28 +83,42 @@ export function Ring() {
 /// The card. `title` is the page's one heading (an `h1`), which names the card for a screen reader; `tag` is the small
 /// status word at the end of the brand's row, when there is one ("Joined", "Sent"); `shop` names the shop a card is about, in
 /// the brand's row; `ring` puts a turning ring before the heading for a card that is waiting on something. Everything else a
-/// card says goes in `children`.
+/// card says goes in `children`. `focusTitle` puts the focus on the heading as the card appears, for a card that replaces
+/// the buttons a person just pressed: the focus does not fall to the page when they go, and a screen reader reads the
+/// card's status line first (the redesign's approvals flow: ended cards read their status line first).
 export function LinkCard({
   title,
   tag,
   shop,
   ring = false,
+  focusTitle = false,
   children,
 }: {
   title: ReactNode;
   tag?: ReactNode;
   shop?: string | undefined;
   ring?: boolean;
+  focusTitle?: boolean;
   children?: ReactNode;
 }) {
   const titleId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  // A layout effect, as `ActionLink`'s `autoFocus`, so the focus is on the heading in the commit that draws the card.
+  useLayoutEffect(() => {
+    if (focusTitle) titleRef.current?.focus();
+  }, [focusTitle]);
   return (
     <article className="box lc" aria-labelledby={titleId}>
       <div className="lc-top">
         <Brand shop={shop} />
         {tag ? <div className="lc-tag">{tag}</div> : null}
       </div>
-      <h1 className={ring ? "big lc-title lc-wait" : "big lc-title"} id={titleId}>
+      <h1
+        ref={titleRef}
+        className={ring ? "big lc-title lc-wait" : "big lc-title"}
+        id={titleId}
+        {...(focusTitle ? { tabIndex: -1 } : {})}
+      >
         {ring ? <Ring /> : null}
         {ring ? <span>{title}</span> : title}
       </h1>

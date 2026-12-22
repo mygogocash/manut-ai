@@ -49,6 +49,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Read-only view indicator in a detached lane window (UX G05, #1113): follows main's preference without offering a second writer. */
+.lane-view-ro {
+  flex: none;
+  padding: 2px 8px;
+  font-size: var(--fs-12);
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill, 999px);
+  white-space: nowrap;
+}
 .lane-banner {
   padding: 6px 16px;
   color: var(--muted);

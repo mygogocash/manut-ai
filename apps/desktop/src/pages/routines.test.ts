@@ -7,7 +7,7 @@ import { createRoutine, type ActionKind } from "@manut/routine-rules";
 import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import type { RoutineRow } from "../runtime/routines";
+import { mergeRecentRuns, type RoutineRow } from "../runtime/routines";
 import {
   FORM_ACTIONS,
   FORM_START,
@@ -19,6 +19,7 @@ import {
   nameLine,
   nightWindow,
   nextLine,
+  offReasonLine,
   whenLine,
   problemText,
   refusalText,
@@ -342,7 +343,7 @@ describe("how the form and the switches move", () => {
   const act = (s: RoutinesUi, ...as: Parameters<typeof routinesReduce>[1][]) => as.reduce(routinesReduce, s);
 
   it("starts with the form closed and nothing on its way", () => {
-    expect(start).toEqual({ form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, error: null });
+    expect(start).toEqual({ form: null, problem: null, saving: false, switching: null, ask: null, removing: null, night: null, open: null, error: null });
   });
 
   it("opens the form as a fresh one each time, and closes it", () => {
@@ -742,5 +743,43 @@ describe("night replies, as the page asks them and as the runtime answers", () =
     expect(nightWindow({ nightReplies: null, nightWindow: { from: "21:00", to: "08:00" } })).toEqual({ from: "21:00", to: "08:00" });
     expect(nightWindow({ nightReplies: { from: "22:00", to: "07:00", timeZone: "Asia/Bangkok", since: 1 }, nightWindow: { from: "21:00", to: "08:00" } })).toEqual({ from: "22:00", to: "07:00" });
     expect(nightWindow(base)).toBeNull();
+  });
+});
+
+describe("item 365: opening a routine, paused with everyone, and off reason", () => {
+  it("toggles an opened routine, clears it on workspace reset, and clears it when removed", () => {
+    const opened = routinesReduce(ROUTINES_START, { type: "toggleOpen", routine: "r1" });
+    expect(opened.open).toBe("r1");
+    expect(routinesReduce(opened, { type: "toggleOpen", routine: "r1" }).open).toBeNull();
+    expect(routinesReduce(opened, { type: "toggleOpen", routine: "r2" }).open).toBe("r2");
+    expect(routinesReduce(opened, { type: "reset" }).open).toBeNull();
+    const removing = routinesReduce(opened, { type: "begin", what: "remove", routine: "r1" });
+    expect(routinesReduce(removing, { type: "done", what: "remove" }).open).toBeNull();
+  });
+
+  it("hides Next when a routine is paused with everyone", () => {
+    expect(nextLine({ next: NOW / 1000 + 3600, enabled: true, pausedWithEveryone: true, timeZone: "Asia/Bangkok" }, NOW)).toBeNull();
+    expect(nextLine({ next: NOW / 1000 + 3600, enabled: true, pausedWithEveryone: false, timeZone: "Asia/Bangkok" }, NOW)).toContain("Next:");
+  });
+
+  it("names the removed member in offReasonLine, honours custom names, and falls back when unknown", () => {
+    expect(offReasonLine({ enabled: false, pausedReason: "member_removed", member: "ton" })).toBe("Off: Ton was removed from the team");
+    expect(offReasonLine({ enabled: false, pausedReason: "member_removed", member: "ton" }, { ton: "P'Ton" })).toBe("Off: P'Ton was removed from the team");
+    expect(offReasonLine({ enabled: false, pausedReason: "member_removed", member: null })).toBe("Off: its team member was removed");
+    expect(offReasonLine({ enabled: false, pausedReason: null, member: "ton" })).toBeNull();
+    expect(offReasonLine({ enabled: true, pausedReason: "member_removed", member: "ton" })).toBeNull();
+  });
+
+  it("maps member_off refusal to the localized member-off explanation", () => {
+    expect(refusalText("member_off", "raw")).toBe(t("routines.err.memberOff"));
+  });
+
+  it("preserves distinct jobs in mergeRecentRuns when they land in the same second", () => {
+    const first = { status: "done" as const, at: 1_000, reason: null, job: "job-a" };
+    const second = { status: "done" as const, at: 1_000, reason: null, job: "job-b" };
+    expect(mergeRecentRuns([first], second).map((r) => r.job)).toEqual(["job-b", "job-a"]);
+    // Same job still dedupes, and a null-job run at the same instant still dedupes.
+    expect(mergeRecentRuns([first], { ...first, status: "failed" })).toHaveLength(1);
+    expect(mergeRecentRuns([{ status: "running", at: 1_000, reason: null, job: null }], first)).toHaveLength(1);
   });
 });

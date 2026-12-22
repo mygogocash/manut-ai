@@ -724,3 +724,82 @@ describe("the owner's note when a job is done again (item 238g)", () => {
     }
   });
 });
+
+// Item 378 (the owner, 15 Dec 2026): a fact kept before item 364 whose words look like they hold a password or a PIN, a card
+// number or a full ID number is never in any member's request or in Manut's, confirmed or not, while the rest of what the team
+// knows still is. The numbers and the password are made up.
+describe("facts kept before item 364 that look private", () => {
+  const PRIVATE = ["Wifi password: Candle2026!", "Pay deposits to card 4111 1111 1111 1111", "Owner's ID 1-2345-67890-12-1"];
+  const LEAKS = /Candle2026|4111|1111 1111|2345|67890/;
+
+  /// The shop's memory as storage holds it from before item 364: its usual facts, and three confirmed ones whose words look
+  /// private, written straight into the state because no write since item 364 keeps them.
+  function keptBefore(base: MemoryState = memory()): MemoryState {
+    const at = { createdAt: 10, updatedAt: 10 };
+    return {
+      ...base,
+      facts: [
+        ...base.facts,
+        { id: "f90", text: PRIVATE[0]!, status: "confirmed", source: { kind: "owner" }, ...at },
+        { id: "f91", text: PRIVATE[1]!, status: "confirmed", source: { kind: "document", name: "notes", date: NOV_3 }, ...at },
+        { id: "f92", text: PRIVATE[2]!, status: "confirmed", source: { kind: "edits", count: 2 }, ...at },
+      ],
+      nextId: base.nextId + 90,
+    };
+  }
+  const mask = (text: string) => text;
+
+  it("leaves them out of every member's request, and keeps the confirmed facts that hold nothing private", () => {
+    const jobs: PromptInput["job"][] = [
+      nam().job,
+      { member: "pim", topic: "the 12.12 jasmine gift set" },
+      { member: "pim", page: "our opening hours and how to book" },
+      { member: "ton", numbers: [{ label: "Orders", value: "14" }] },
+      { member: "ton", priceList: "the candles we sell" },
+    ];
+    for (const job of jobs) {
+      const result = built(nam({ memory: keptBefore(), job }));
+      expect(JSON.stringify(result.request), job.member).not.toMatch(LEAKS);
+      expect(result.request.system).toContain("Free shipping on orders over ฿800");
+      expect(result.dropped.facts).toBe(0);
+    }
+  });
+
+  it("says the team knows nothing yet when they are all it holds", () => {
+    const { request } = built(nam({ memory: keptBefore(emptyState()) }));
+    expect(request.system).toMatch(/nothing yet/i);
+    expect(JSON.stringify(request)).not.toMatch(LEAKS);
+  });
+
+  it("leaves them out of Manut's instructions and Manut's chat", () => {
+    const text = buddyPrompt({ shop: { name: "Baan Mali", sells: "scented candles" }, memory: keptBefore(), team: [], practice: true });
+    expect(text).not.toMatch(LEAKS);
+    expect(text).toContain("Reply warmly and end with ค่ะ");
+    const chat = buildBuddyChat({
+      shop: { name: "Baan Mali", sells: "scented candles" },
+      memory: keptBefore(),
+      history: [],
+      newest: "Which scent sold best?",
+      model: "claude-haiku-5-5",
+      maxOutputTokens: 1_024,
+      mask,
+    });
+    if (!chat.ok) throw new Error(`refused: ${chat.reason}`);
+    expect(JSON.stringify(chat.request)).not.toMatch(LEAKS);
+    expect(chat.request.system).toContain("Free shipping on orders over ฿800");
+    expect(chat.dropped.facts).toBe(0);
+  });
+
+  it("never counts them among the facts a request too large drops", () => {
+    // Pim's job has no conversation, whose turns would go first. The whole request's size is that of the two facts the team
+    // uses, so one token under it drops exactly the oldest of them.
+    const job: PromptInput["job"] = { member: "pim", topic: "the 12.12 jasmine gift set" };
+    const whole = built(nam({ memory: keptBefore(), job }));
+    expect(whole.estimatedTokens).toBe(built(nam({ job })).estimatedTokens);
+    const result = built(nam({ memory: keptBefore(), job, limitTokens: whole.estimatedTokens - 1 }));
+    expect(result.dropped.facts).toBe(1);
+    expect(result.request.system).not.toContain("Free shipping on orders over ฿800");
+    expect(result.request.system).toContain("Reply warmly and end with ค่ะ");
+    expect(JSON.stringify(result)).not.toMatch(LEAKS);
+  });
+});

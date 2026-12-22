@@ -28,7 +28,7 @@ import { runSamples } from "./runSamples";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { keyedProps, keyShown, useKeys } from "../app/keyHints";
 import { currentKeys, isMacHere, type Keys } from "../app/keys";
-import { paneView, setPaneView, usePane, type PaneView } from "./paneState";
+import { getLanePaneMemory, paneView, patchLanePaneMemory, setPaneView, usePane, type PaneView } from "./paneState";
 import { usePaneHint } from "./paneHint";
 import { hhmm } from "../app/time";
 import { t, type Key } from "../i18n";
@@ -41,7 +41,7 @@ import { PaneDiffView, useOpenLine, type PaneDiffProps, type PaneScopes } from "
 import { useEditorChoice } from "./editor";
 import { getHost } from "../sessions/host";
 import type { SessionRec } from "../sessions/agents";
-import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
+import type { DiffFolds } from "./viewedDiff";
 import type { Current, Scope } from "./paneReview";
 import { CommitWords, type CommitHost } from "./CommitWords";
 import { titlesFor, useTitleModel } from "../lib/titleModel";
@@ -314,15 +314,31 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const folder = folderRead.got;
   const files = filesShown(folder, fromEvents);
   // The review (item 146): the Diff's scopes exist where the shell can read the folder, and the review itself is read only while the
-  // Diff shows a scope that needs it.
-  const [scope, setScope] = useState<Scope>("all");
-  const [current, setCurrent] = useState<Current>(NONE);
+  // Diff shows a scope that needs it. Initialized from bounded in-memory per-lane pane memory so a Simple <-> Developer round trip
+  // restores the selected Diff scope, file, fold state, and Tests output fold seamlessly.
+  const [scope, setScopeState] = useState<Scope>(() => getLanePaneMemory(chatKey).scope);
+  const [current, setCurrentState] = useState<Current>(() => getLanePaneMemory(chatKey).current);
   const prefs = useDiffPrefs();
   const viewed = useViewedDiffs(chatKey);
-  const [folds, setFolds] = useState<DiffFolds>(OPEN_FILES);
-  // whether the Tests view's fold of the run's output is open: kept here, not by the view that draws it, which is not drawn while another
-  // view is up, and not by the fold, which is not drawn for a run that printed nothing
-  const [outputOpen, setOutputOpen] = useState(false);
+  const [folds, setFoldsState] = useState<DiffFolds>(() => getLanePaneMemory(chatKey).folds);
+  // whether the Tests view's fold of the run's output is open: kept in pane memory too so it survives a view switch
+  const [outputOpen, setOutputOpenState] = useState<boolean>(() => getLanePaneMemory(chatKey).outputOpen);
+  const setScope = (next: Scope) => {
+    setScopeState(next);
+    patchLanePaneMemory(chatKey, { scope: next });
+  };
+  const setCurrent = (next: Current) => {
+    setCurrentState(next);
+    patchLanePaneMemory(chatKey, { current: next });
+  };
+  const setFolds = (next: DiffFolds) => {
+    setFoldsState(next);
+    patchLanePaneMemory(chatKey, { folds: next });
+  };
+  const setOutputOpen = (next: boolean) => {
+    setOutputOpenState(next);
+    patchLanePaneMemory(chatKey, { outputOpen: next });
+  };
   const read = useLaneReview(diffDir, mark, view === "diff" && scope !== "all" && folder !== null, undefined, since);
   // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
   // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.

@@ -379,11 +379,13 @@ describe("the list for what is typed", () => {
     expect(rows[0].id).toBe("lane:s1");
     rows[0].run();
     expect(calls).toEqual(["openLane(s1)"]);
-    // Equal title hits keep provider order; an exact command title beats a lane's prefix. (My team is the page's name since
-    // item 323, so the lanes are named after it.)
+    // Typed results keep visible source groups (Chats before Actions), and rank within each group by Paradev's score.
     expect(flat(buildGroups(c, "my team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
-    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "My team plans" }];
-    expect(flat(buildGroups(c, "my team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
+    c.lanes!.rows = [
+      { ...c.lanes!.rows[1], id: "s2", title: "My team plans" },
+      { ...c.lanes!.rows[1], id: "s3", title: "My team" },
+    ];
+    expect(buildGroups(c, "my team", []).find((g) => g.key === "chats")!.rows.map((r) => r.id)).toEqual(["lane:s3", "lane:s2"]);
     c.lanes!.codeMode = false;
     c.lanes!.current = null;
     expect(buildGroups(c, "", []).some((g) => g.key === "lanes")).toBe(false);
@@ -399,10 +401,10 @@ describe("the list for what is typed", () => {
     expect(buildGroups(ctx(), "", []).map((g) => g.key)).toEqual(["go", "do"]);
   });
 
-  it("ranks every kind together, then offers History, and finds by the words shown", () => {
+  it("groups typed results into Chats, Actions and Settings, then offers History, and finds by the words shown", () => {
     const groups = buildGroups(ctx({}, everyPlace()), "e", [chat(1), chat(2)]);
-    expect(groups.map((g) => g.key)).toEqual(["results", "history"]);
-    const settings = buildGroups(ctx(), "voice", []).find((g) => g.key === "results")!;
+    expect(groups.map((g) => g.key)).toEqual(["chats", "actions", "settings", "history"]);
+    const settings = buildGroups(ctx(), "voice", []).find((g) => g.key === "settings")!;
     expect(settings.rows.map((r) => r.label)).toEqual(["Settings › Voice"]);
   });
 
@@ -416,7 +418,7 @@ describe("the list for what is typed", () => {
   it("shows the chats History's search found, at most the first few, and ends with a row that searches History", () => {
     const found = Array.from({ length: CHAT_LIMIT + 3 }, (_, i) => chat(i));
     const groups = buildGroups(ctx(), "refund", found);
-    expect(groups.find((g) => g.key === "results")!.rows.filter((r) => r.id.startsWith("chat:"))).toHaveLength(CHAT_LIMIT);
+    expect(groups.find((g) => g.key === "chats")!.rows.filter((r) => r.id.startsWith("chat:"))).toHaveLength(CHAT_LIMIT);
     const last = flat(groups).at(-1)!;
     expect(last.label).toBe('Search History for "refund"');
     last.run();

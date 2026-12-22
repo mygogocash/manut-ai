@@ -940,7 +940,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       db.memory[tenant] = result.state;
       audit(tenant, PRACTICE_OPERATOR, action, { factId: result.fact.id });
     }
-    return result.fact;
+    return factView(result.fact);
+  }
+
+  /// A fact as the API answers it (item 378): one whose words look like they hold a password or a PIN, a card number or a full
+  /// ID number, kept from before memory refused such words, carries `notUsed` with the reason, added on the way out, so what
+  /// is kept never changes by a read.
+  function factView(fact: Fact): Fact {
+    const reason = shopMemory.notUsedReason(fact);
+    return reason ? { ...fact, notUsed: reason } : fact;
   }
 
   /// A shop's people: only its owner for a shop that was never given any.
@@ -1588,7 +1596,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       run(() => {
         admin();
         const shop = memoryTenant(tenant);
-        return { tenant: shop, ...shopMemory.exportFacts(memoryOf(shop)) };
+        const kept = shopMemory.exportFacts(memoryOf(shop));
+        return { tenant: shop, ...kept, facts: kept.facts.map(factView) };
       }),
 
     rememberFact: (input) =>
@@ -3283,12 +3292,13 @@ function sampleMemory(at: number): MemoryState {
 }
 
 /// One first-week question as the API answers it: its answer's words read from what the team knows, null once the owner
-/// had the team forget them.
+/// had the team forget them, and `notUsed` when the team keeps that fact but does not use it (item 378), as the API adds it.
 function questionView(question: FakeQuestion, facts: readonly Fact[]): ShopQuestion {
   if (question.factId === undefined) return { id: question.id, text: question.text, answer: null };
   const fact = facts.find((candidate) => candidate.id === question.factId);
+  const reason = fact ? shopMemory.notUsedReason(fact) : null;
   return { id: question.id, text: question.text,
-    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "" } };
+    answer: { factId: question.factId, text: fact?.text ?? null, answeredAt: question.answeredAt ?? "", ...(reason ? { notUsed: reason } : {}) } };
 }
 
 /// The three shop templates as the API serves them from `@manut/shop-templates` (`GET /v1/admin/templates`), copied for

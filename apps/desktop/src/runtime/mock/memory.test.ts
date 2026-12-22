@@ -3,6 +3,7 @@
 // customer's fact that waits, and Forget, which must leave no word of the fact behind. The runtime counts seconds, as
 // everywhere in the protocol, while the package counts milliseconds, so the times are checked at that seam too.
 import { beforeEach, describe, expect, it } from "vitest";
+import type { Fact, MemoryState } from "@manut/shop-memory";
 import type { BridgeError } from "../../lib/protocol";
 import type { MemoryFact } from "../memory";
 import { RemovalIntent } from "../removalIntent";
@@ -369,5 +370,51 @@ describe("Memory's doubts in Practice (item 237w)", () => {
     const again = byText(await facts2(), "A website takes about 3 weeks");
     expect((await rt2.request("memory.correct", { shop: OWN_SHOP, fact: again.id, text: "A website takes about 4 weeks" })).fact)
       .toMatchObject({ status: "confirmed", text: "A website takes about 4 weeks" });
+  });
+});
+
+describe("a fact kept before item 364 whose words look private, in Practice (item 378)", () => {
+  const PIN = "Ships in 2 days, door PIN 4821";
+  const CARD = "Pay to card 4111 1111 1111 1111";
+  /** Puts facts in Practice's memory as a build from before item 364 left them: nothing today can write such words, since every
+   *  way in refuses them, so the test reaches past the runtime to the host's own state. */
+  function keepFromBefore(host: MockHost, staged: Pick<Fact, "text" | "status">[]): string[] {
+    const h = host as unknown as { memory: MemoryState };
+    const ids = staged.map((_, i) => `f${h.memory.nextId + i}`);
+    const at = (T0 - 86_400) * 1000;
+    const facts = staged.map((one, i): Fact => ({ id: ids[i]!, text: one.text, status: one.status, createdAt: at, updatedAt: at, source: { kind: "owner" } }));
+    h.memory = { ...h.memory, facts: [...h.memory.facts, ...facts], nextId: h.memory.nextId + staged.length };
+    return ids;
+  }
+
+  it("lists it, kept, with the reason the team does not use it, whatever its state, and every other fact with none", async () => {
+    const { host, facts } = await open();
+    const before = await facts();
+    const [pin, card] = keepFromBefore(host, [{ text: PIN, status: "confirmed" }, { text: CARD, status: "waiting" }]);
+    const all = await facts();
+    expect(all.slice(0, before.length)).toEqual(before);
+    expect(before.every((f) => f.notUsed === null)).toBe(true);
+    expect(all.slice(before.length).map((f) => [f.id, f.text, f.status, f.notUsed])).toEqual([
+      [pin, PIN, "confirmed", "looks_like_password"],
+      [card, CARD, "waiting", "looks_like_card_number"],
+    ]);
+  });
+
+  it("keeps it until the owner forgets it: other changes leave it where it is, still not used", async () => {
+    const { rt, host, facts } = await open();
+    const [pin] = keepFromBefore(host, [{ text: PIN, status: "confirmed" }]);
+    await rt.request("memory.remember", { shop: OWN_SHOP, text: "We ship on weekdays" });
+    const waiting = (await facts()).find((f) => f.status === "waiting" && f.notUsed === null)!;
+    await rt.request("memory.confirm", { shop: OWN_SHOP, fact: waiting.id });
+    expect((await facts()).find((f) => f.id === pin)).toMatchObject({ text: PIN, status: "confirmed", notUsed: "looks_like_password" });
+  });
+
+  it("forgets it through Forget's approval like any fact, and no later answer holds a word of it", async () => {
+    const { rt, host, facts } = await open();
+    const [pin] = keepFromBefore(host, [{ text: PIN, status: "confirmed" }]);
+    expect(await forget(rt, { shop: OWN_SHOP, fact: pin })).toEqual({ fact: pin });
+    expect(JSON.stringify(await facts())).not.toContain("4821");
+    // The words stay refused after a Forget as they were before it: memory never keeps them.
+    expect(await refusal(rt.request("memory.remember", { shop: OWN_SHOP, text: PIN }))).toMatchObject({ code: "looks_like_password" });
   });
 });

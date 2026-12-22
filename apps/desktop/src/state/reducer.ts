@@ -147,8 +147,8 @@ export type Action =
        *  hand-over (`local.handoff`) or a failure clears it. */
       leaving?: boolean;
     }
-  /** Row `id` is being handed to the agent now: it can be the row a turn starts with. */
-  | { type: "local.handoff"; bot: string; id: string }
+  /** Row `id` is being handed to the agent now: it can be the row a turn starts with (refreshing `ts` and final wire `sent` when supplied). */
+  | { type: "local.handoff"; bot: string; id: string; now?: number; sent?: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
@@ -806,7 +806,20 @@ function reduceSend(state: AppState, a: Action): AppState | undefined {
       });
     case "local.handoff":
       return state.chats[a.bot]?.items.some((i) => i.kind === "user" && i.id === a.id && (i.preparing || i.leaving))
-        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ preparing: _p, leaving: _l, ...m }) => m)(i) : i))))
+        ? touchChat(state, a.bot, (c) =>
+            withItems(
+              c,
+              c.items.map((i) =>
+                i.kind === "user" && i.id === a.id
+                  ? (({ preparing: _p, leaving: _l, ...m }) => ({
+                      ...m,
+                      ...(a.now !== undefined ? { ts: a.now / 1000 } : {}),
+                      ...(a.sent !== undefined ? { sent: a.sent } : {}),
+                    }))(i)
+                  : i,
+              ),
+            ),
+          )
         : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };

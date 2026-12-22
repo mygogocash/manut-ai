@@ -12,8 +12,14 @@
 /// (`doubtFact`), and either holds the fact back from every reply. Only the owner settles a doubt: "Which is right?"
 /// (`/v1/memory/pick`) is the owner's session's alone, and Still true or Correct on a fact in doubt is refused to anyone
 /// else inside the shop's object (memory-store.ts, `settles`).
+///
+/// What the team does not use (item 378): a fact kept before item 364 whose words look like they hold a password or a PIN, a
+/// card number or a full ID number is never handed to a worker (`usableFacts`, by the package's `usable`), and every fact the
+/// owner's and the operator's routes answer says so with `notUsed`, the kind its words look like, so each screen shows it as
+/// not used with the reason and Forget. It is worked out on the way out and never stored: the shop's record, its export and its
+/// audit entries stay exactly as they were, and nothing is deleted by itself.
 
-import { emptyState, FACT_STATUSES, normalise, REFUSALS, usable, type Fact, type FactSource, type Refusal } from "@manut/shop-memory";
+import { emptyState, FACT_STATUSES, normalise, notUsedReason, REFUSALS, usable, type Fact, type FactSource, type Refusal } from "@manut/shop-memory";
 import type { AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
@@ -77,6 +83,23 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/// A fact as the owner's and the operator's routes answer it: as the shop's object keeps it, with `notUsed` when the team does
+/// not use it because its words look like they hold a password or a PIN, a card number or a full ID number (item 378, the
+/// package's `notUsedReason`). The field names the kind only, never the words, and is left out for every other fact, so an
+/// answer about one of those is the same as before. Anything that is not a fact's shape is passed on as it came.
+function shown(fact: unknown): unknown {
+  if (!isRecord(fact) || typeof fact.text !== "string") return fact;
+  const reason = notUsedReason({ text: fact.text });
+  return reason ? { ...fact, notUsed: reason } : fact;
+}
+
+/// A change's answer as the routes give it: the fact it made or left (`shown`), or, for a pick, both sides, since the side the
+/// owner did not pick may be a fact kept before item 364. Forget's `{ id }` holds no fact and passes as it came.
+function shownAnswer(body: unknown): unknown {
+  if (isRecord(body) && "fact" in body && "overruled" in body) return { ...body, fact: shown(body.fact), overruled: shown(body.overruled) };
+  return shown(body);
+}
+
 function memoryWrite(env: MemoryEnv, tenant: string, path: string, body: Record<string, unknown>): Promise<Response> {
   return tenantCall(env, tenant, path, {
     method: "POST",
@@ -110,8 +133,9 @@ export async function memoryRoute(
   return change ? operatorChange(request, env, ctx, change) : json({ error: "not_found" }, 404);
 }
 
-/// Every fact the team holds for the shop, waiting ones included, oldest first, and how many texts it was told to
-/// forget. Never the fingerprints of those: the count is all the owner or an operator needs.
+/// Every fact the team holds for the shop, waiting ones included, oldest first, each saying whether the team does not use it
+/// for its words (`shown`, item 378), and how many texts it was told to forget. Never the fingerprints of those: the count is
+/// all the owner or an operator needs. An answer from the shop's object that holds no list of facts is the object failing.
 async function readMemory(env: MemoryEnv, tenant: string): Promise<Response> {
   try {
     const response = await tenantCall(env, tenant, `/memory?tenant=${encodeURIComponent(tenant)}`);
@@ -119,8 +143,9 @@ async function readMemory(env: MemoryEnv, tenant: string): Promise<Response> {
       await response.body?.cancel();
       return json({ error: "memory_unavailable" }, 503);
     }
-    const memory = (await response.json()) as { facts: Fact[]; forgottenCount: number };
-    return json({ tenant, facts: memory.facts, forgottenCount: memory.forgottenCount });
+    const memory: unknown = await response.json();
+    if (!isRecord(memory) || !Array.isArray(memory.facts)) return json({ error: "memory_unavailable" }, 503);
+    return json({ tenant, facts: memory.facts.map(shown), forgottenCount: memory.forgottenCount });
   } catch {
     return json({ error: "memory_unavailable" }, 503);
   }
@@ -190,7 +215,8 @@ async function sessionRoute(request: Request, url: URL, env: PeopleEnv, change: 
 }
 
 /// One change in the shop's object, recorded in its audit log under `actor`. Answers what the object answers: the fact
-/// on success (Forget answers its id), or the package's refusal with its status.
+/// on success, saying whether the team uses it (`shownAnswer`; Forget answers its id), or the package's refusal with its
+/// status.
 async function writeMemory(env: MemoryEnv, tenant: string, change: Change, body: Record<string, unknown>,
   actor: AuditActor): Promise<Response> {
   try {
@@ -199,7 +225,8 @@ async function writeMemory(env: MemoryEnv, tenant: string, change: Change, body:
       await response.body?.cancel();
       return json({ error: "memory_unavailable" }, 503);
     }
-    return json(await response.json(), response.status);
+    const answer: unknown = await response.json();
+    return json(response.status === 200 ? shownAnswer(answer) : answer, response.status);
   } catch {
     return json({ error: "memory_unavailable" }, 503);
   }
@@ -228,8 +255,9 @@ function isFact(value: unknown): value is Fact {
 
 /// What a worker may read of a shop's memory: the facts the owner's own data says or the owner confirmed, oldest first,
 /// as `@manut/shop-memory`'s `usable` decides. A fact a customer told the team waits for the owner's "It's true", and
-/// until then this never hands it out, so it can never reach a model. Like `proposeFact`, a function the job flow's
-/// workers call (workers.ts), with no route to it.
+/// until then this never hands it out, so it can never reach a model; one kept before item 364 whose words look like they
+/// hold a password or a PIN, a card number or a full ID number is never handed out either (item 378), though it stays kept.
+/// Like `proposeFact`, a function the job flow's workers call (workers.ts), with no route to it.
 ///
 /// It never throws. A stored fact that is not whole is left out rather than passed on, and a shop's object that cannot
 /// be reached or answers anything but its facts is `memory_unavailable`: a worker must hear that, not run as if the team
